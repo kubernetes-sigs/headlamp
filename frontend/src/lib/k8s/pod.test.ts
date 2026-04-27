@@ -676,6 +676,16 @@ describe('Pod.getLogs streaming and formatting', () => {
     });
   });
 
+  it.each([
+    { showPrevious: true, follow: true },
+    { showPrevious: false, follow: false },
+  ])('skips onReconnectStop for showPrevious=$showPrevious and follow=$follow', options => {
+    const onReconnectStop = vi.fn();
+    makePod().getLogs('app', () => {}, { ...options, onReconnectStop });
+    vi.mocked(stream).mock.calls[0][2].failCb?.();
+    expect(onReconnectStop).not.toHaveBeenCalled();
+  });
+
   it('calls onReconnectStop once on failCb when follow is true', () => {
     const onReconnectStop = vi.fn();
     makePod().getLogs('app', () => {}, { follow: true, onReconnectStop });
