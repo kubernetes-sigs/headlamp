@@ -603,14 +603,11 @@ export function ProjectDetailsContent({ project }: { project: ProjectDefinition 
     };
   }, [registeredTabs, project]);
 
-  // Set initial selected tab to the first available tab
   const tabIds = Object.keys(allTabs);
-  if (tabIds.length > 0 && !selectedTab) {
-    setSelectedTab(tabIds[0]);
-  }
-
-  // Get the definition for the currently selected tab
-  const selectedTabData = selectedTab ? allTabs[selectedTab] : undefined;
+  const renderableTabIds = tabIds.filter(tabId => allTabs[tabId]?.component);
+  const effectiveSelectedTab =
+    selectedTab && allTabs[selectedTab]?.component ? selectedTab : renderableTabIds[0] ?? false;
+  const selectedTabData = effectiveSelectedTab ? allTabs[effectiveSelectedTab] : undefined;
 
   const dispatchTabChangeEvent = useEventCallback(HeadlampEventType.PROJECT_DETAILS_TAB_CHANGE);
   const previousTabRef = useRef<ProjectDetailsTab>();
@@ -687,7 +684,7 @@ export function ProjectDetailsContent({ project }: { project: ProjectDefinition 
         >
           <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
             <Tabs
-              value={selectedTab}
+              value={effectiveSelectedTab}
               onChange={handleTabChange}
               variant="scrollable"
               scrollButtons="auto"
