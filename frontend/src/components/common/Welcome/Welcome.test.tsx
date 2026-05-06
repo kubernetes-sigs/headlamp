@@ -22,6 +22,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from '../../../App';
 import { isElectron } from '../../../helpers/isElectron';
 import { Cluster } from '../../../lib/k8s/cluster';
+import { getClusterAuthQueryState } from '../../../lib/k8s/clusterAuthType';
 import { setAppSettings, setConfig } from '../../../redux/configSlice';
 import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
@@ -54,7 +55,8 @@ function renderWelcome(welcomeStore: typeof store = store) {
 
 /** Marks the cluster as signed in, like a successful auth check in RouteSwitcher's AuthRoute. */
 function signIn(cluster: string) {
-  queryClient.setQueryData(['auth', cluster], {});
+  const { queryKey } = getClusterAuthQueryState(cluster, store.getState().config);
+  queryClient.setQueryData(queryKey, {});
 }
 
 describe('Welcome', () => {

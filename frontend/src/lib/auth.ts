@@ -121,14 +121,16 @@ async function setCookieToken(cluster: string, token: string | null) {
  */
 export function setToken(cluster: string, token: string | null) {
   const setTokenMethodToUse = store.getState().ui.functionsToOverride.setToken;
-  if (setTokenMethodToUse) {
-    return Promise.resolve(setTokenMethodToUse(cluster, token)).then(result => {
-      resetAccessibleNamespaces(cluster);
-      return result;
-    });
-  }
+  const write = setTokenMethodToUse
+    ? Promise.resolve(setTokenMethodToUse(cluster, token))
+    : setCookieToken(cluster, token);
 
-  return setCookieToken(cluster, token).then(result => {
+  return write.then(result => {
+    if (!token) {
+      // Removing an active token must not start a probe while logout is navigating away.
+      queryClient.cancelQueries({ queryKey: ['auth', cluster] });
+      queryClient.removeQueries({ queryKey: ['auth', cluster] });
+    }
     // Accessible namespaces depend on the user's identity, so drop them on any token change.
     resetAccessibleNamespaces(cluster);
     if (token) {

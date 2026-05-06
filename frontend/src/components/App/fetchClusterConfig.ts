@@ -32,9 +32,16 @@ let pendingConfigFetch: ReturnType<typeof fetchServerConfig> | undefined;
 
 export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
   if (!pendingConfigFetch) {
-    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch)).finally(() => {
-      pendingConfigFetch = undefined;
-    });
+    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch))
+      .then(async config => {
+        if (config.isDynamicClusterEnabled) {
+          await fetchStatelessClusterKubeConfigs(dispatch);
+        }
+        return config;
+      })
+      .finally(() => {
+        pendingConfigFetch = undefined;
+      });
   }
   return pendingConfigFetch;
 }
@@ -108,9 +115,5 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     })
   );
 
-  // Do not await a nested operation on this queue.
-  if (config?.isDynamicClusterEnabled) {
-    fetchStatelessClusterKubeConfigs(dispatch);
-  }
   return configToStore;
 }
