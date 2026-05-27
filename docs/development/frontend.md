@@ -87,6 +87,18 @@ regression checks. With the frontend running at `localhost:3000`, run them with:
 cd e2e-tests && npx playwright test tests/welcome.spec.ts --project=chromium
 ```
 
+## Unit tests
+
+The frontend unit and component tests use [Vitest](https://vitest.dev/).
+Run them from the repository root with:
+
+```bash
+npm run frontend:test
+```
+
+This also reports the test coverage. To run the tests once instead of in
+watch mode, use `npm run frontend:test -- --run`.
+
 ## Unit test reliability
 
 Sidebar hook tests mock CRD listing and resource availability rather than
