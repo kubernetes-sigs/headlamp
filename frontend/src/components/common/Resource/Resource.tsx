@@ -1236,7 +1236,7 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
               {data.key}
             </StatusLabel>
             {data.isOutOfSync && (
-              <Box aria-label="hidden" display="flex" alignItems="center" px={1}>
+              <Box display="flex" alignItems="center" px={1}>
                 <HoverInfoLabel
                   label=""
                   aria-label="error"
@@ -1536,8 +1536,8 @@ export function ContainerInfo(props: ContainerInfoProps) {
           </StatusLabel>
           {!!stateDetails && stateDetails.message && (
             <LightTooltip role="tooltip" title={stateDetails.message} interactive id={tooltipID}>
-              <Box aria-label="hidden" display="inline" px={1} style={{ verticalAlign: 'bottom' }}>
-                <Icon icon="mdi:alert-outline" width="1.3rem" height="1.3rem" aria-label="hidden" />
+              <Box aria-hidden="true" display="inline" px={1} style={{ verticalAlign: 'bottom' }}>
+                <Icon icon="mdi:alert-outline" width="1.3rem" height="1.3rem" />
               </Box>
             </LightTooltip>
           )}
