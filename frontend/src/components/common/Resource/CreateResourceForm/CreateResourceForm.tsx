@@ -34,6 +34,7 @@ import type { RecursivePartial } from '../../../../lib/k8s/api/v1/factories';
 import Namespace from '../../../../lib/k8s/namespace';
 import type { KubeServicePort } from '../../../../lib/k8s/service';
 import { useId } from '../../../../lib/util';
+import { areContainersValid, parseWholeNumberInput } from './formHelpers';
 import { ContainerTextField } from './workloadFields';
 
 /** An option for a select field. */
@@ -147,30 +148,7 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
   }
   switch (field.type) {
     case 'containers':
-      return (
-        Array.isArray(value) &&
-        value.length > 0 &&
-        value.every(
-          (c: any) =>
-            c?.name &&
-            typeof c.name === 'string' &&
-            c.name.trim().length > 0 &&
-            c?.image &&
-            typeof c.image === 'string' &&
-            c.image.trim().length > 0 &&
-            (c.ports === undefined ||
-              c.ports === null ||
-              (Array.isArray(c.ports) &&
-                c.ports.every(
-                  (p: any) =>
-                    p &&
-                    typeof p === 'object' &&
-                    Number.isInteger(p.containerPort) &&
-                    p.containerPort >= 1 &&
-                    p.containerPort <= 65535
-                )))
-        )
-      );
+      return areContainersValid(value);
     case 'ports':
       return (
         Array.isArray(value) &&
@@ -236,18 +214,10 @@ export default function CreateResourceForm(props: CreateResourceFormProps) {
   /** Handle a number input change. Empty clears the value. Only whole
    *  numbers within `field.min` are saved. `0` is allowed. */
   function handleNumberChange(field: FormField, raw: string) {
-    if (raw === '') {
-      handleFieldChange(field.path, undefined);
-      return;
+    const parsed = parseWholeNumberInput(raw, field.min);
+    if (parsed !== null) {
+      handleFieldChange(field.path, parsed);
     }
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-      return;
-    }
-    if (field.min !== undefined && parsed < field.min) {
-      return;
-    }
-    handleFieldChange(field.path, parsed);
   }
 
   function renderField(field: FormField) {

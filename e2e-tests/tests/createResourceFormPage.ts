@@ -18,11 +18,12 @@ import { expect, Locator, Page } from '@playwright/test';
 import { runA11yScan } from './a11yHelper';
 
 /** Page object for the resource-creation activity that hosts the Form tab
- *  backed by CreateResourceForm. Selectors target the pod flow. */
+ *  backed by CreateResourceForm. Selectors target the pod flow unless another
+ *  activity title is given (e.g. 'Create / Apply' for the sidebar Create button). */
 export class CreateResourceFormPage {
   private assistantPromptHandled = false;
 
-  constructor(private page: Page) {}
+  constructor(private page: Page, private activityTitle = 'Create Pod') {}
 
   async a11y() {
     await runA11yScan(this.page, expect);
@@ -89,9 +90,28 @@ export class CreateResourceFormPage {
     await expect(this.nameInput()).toBeVisible();
   }
 
-  /** The "Create Pod" activity panel, labelled by its title. */
+  /** Open the sidebar "Create" activity, switch to the Form tab and pick a
+   *  resource type in its picker. */
+  async openCreateFormFor(resourceType: string) {
+    const page = this.page;
+    await this.dismissAssistantPromptWhenShown();
+
+    // The sidebar shows a labelled button, or an icon button when collapsed.
+    await page
+      .getByRole('button', { name: /^Create( \/ Apply)?$/ })
+      .first()
+      .click();
+    await expect(this.activityPanel()).toBeVisible();
+
+    await this.formTab().click();
+    await page.getByRole('combobox', { name: 'Resource Type' }).click();
+    await page.getByRole('option', { name: resourceType, exact: true }).click();
+    await expect(this.nameInput()).toBeVisible();
+  }
+
+  /** The resource-creation activity panel, labelled by its title. */
   activityPanel(): Locator {
-    return this.page.getByRole('complementary', { name: 'Create Pod', exact: true });
+    return this.page.getByRole('complementary', { name: this.activityTitle, exact: true });
   }
 
   /** The title-bar "X" of the activity. Matched by its `title` attribute so the

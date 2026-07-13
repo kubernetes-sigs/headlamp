@@ -32,6 +32,7 @@ import Deployment from '../../../lib/k8s/deployment';
 import Endpoints from '../../../lib/k8s/endpoints';
 import EndpointSlice from '../../../lib/k8s/endpointSlices';
 import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
 import PersistentVolumeClaim from '../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
@@ -44,6 +45,7 @@ import CreateDeploymentForm from '../../deployments/CreateDeploymentForm';
 import CreateEndpointsForm from '../../endpoints/CreateEndpointsForm';
 import CreateEndpointSliceForm from '../../endpointSlices/CreateEndpointSliceForm';
 import CreateJobForm from '../../job/CreateJobForm';
+import CreateJobSetForm from '../../jobset/CreateJobSetForm';
 import CreatePodForm from '../../pod/CreatePodForm';
 import CreateReplicaSetForm from '../../replicaset/CreateReplicaSetForm';
 import CreateServiceForm from '../../service/CreateServiceForm';
@@ -59,6 +61,7 @@ export const RESOURCE_DEFINITIONS = {
   ReplicaSet: { class: ReplicaSet, form: CreateReplicaSetForm },
   Job: { class: Job, form: CreateJobForm },
   CronJob: { class: CronJob, form: CreateCronJobForm },
+  JobSet: { class: JobSet, form: CreateJobSetForm },
   StatefulSet: { class: StatefulSet, form: CreateStatefulSetForm },
   PersistentVolumeClaim: { class: PersistentVolumeClaim, form: CreatePVCForm },
   Service: { class: Service, form: CreateServiceForm },
