@@ -1744,12 +1744,13 @@ function startElectron() {
     setMenu(mainWindow, currentMenu);
 
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-      // allow urls belonging to the app's own frontend to open in electron
+      // Allow URLs belonging to the app's own frontend to open in Electron.
       if (isAppUrl(url, startUrl)) {
         return { action: 'allow' };
       }
-      // otherwise open url in a browser and prevent default, but only for
-      // safe schemes; renderer-supplied custom schemes never reach the OS.
+
+      // Open only http(s) URLs externally. Other schemes cannot reach the OS
+      // handler or run with the app's privileges.
       if (isSafeExternalUrl(url)) {
         shell.openExternal(url);
       }
@@ -1846,7 +1847,6 @@ function startElectron() {
         return;
       }
       event.preventDefault();
-      // Only safe schemes reach the OS shell opener.
       if (isSafeExternalUrl(encodedUrl)) {
         shell.openExternal(encodedUrl);
       }
