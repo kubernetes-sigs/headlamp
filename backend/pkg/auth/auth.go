@@ -182,10 +182,10 @@ var refreshGroup singleflight.Group
 var latestCookieDelivery sync.Map
 
 type cookieDeliveryState struct {
-	mu                  sync.Mutex
-	committedGeneration uint64
-	references          int
-	lastActivity        time.Time
+	gate                chan struct{}
+	committedGeneration atomic.Uint64
+	references          atomic.Int64
+	lastActivity        atomic.Int64
 }
 
 var refreshGeneration atomic.Uint64
@@ -459,8 +459,10 @@ type tokenRefreshResult struct {
 func (r *tokenRefreshResult) claimCookieWrite(
 	ctx context.Context,
 	destination string,
+	cookieCapability ...bool,
 ) (*cookieDelivery, bool) {
-	if r.cookieClaims == nil || ctx.Err() != nil {
+	cookieCapable := len(cookieCapability) == 0 || cookieCapability[0]
+	if r.cookieClaims == nil || ctx.Err() != nil || !cookieCapable {
 		return nil, false
 	}
 
@@ -469,15 +471,21 @@ func (r *tokenRefreshResult) claimCookieWrite(
 	var state *cookieDeliveryState
 
 	for {
-		stateValue, loaded := latestCookieDelivery.LoadOrStore(key, &cookieDeliveryState{})
+		stateValue, loaded := latestCookieDelivery.LoadOrStore(
+			key,
+			&cookieDeliveryState{gate: make(chan struct{}, 1)},
+		)
+
 		state = stateValue.(*cookieDeliveryState)
-		state.mu.Lock()
+		if !tryLockDeliveryState(ctx, state) {
+			return nil, false
+		}
 
 		current, ok := latestCookieDelivery.Load(key)
 		if ok && current == state {
-			state.references++
-			state.lastActivity = time.Now()
-			state.mu.Unlock()
+			state.references.Add(1)
+			state.lastActivity.Store(time.Now().UnixNano())
+			<-state.gate
 
 			if !loaded {
 				scheduleCookieDeliveryCleanup(key, state)
@@ -486,7 +494,7 @@ func (r *tokenRefreshResult) claimCookieWrite(
 			break
 		}
 
-		state.mu.Unlock()
+		<-state.gate
 	}
 
 	return &cookieDelivery{
@@ -516,22 +524,17 @@ func (d *cookieDelivery) finish(committed bool) {
 		return
 	}
 
-	if !d.locked {
-		d.state.mu.Lock()
-		d.locked = true
-	}
-
 	if !committed && d.acquired {
 		d.result.releaseCookieWrite(d.destination)
-	} else if committed && d.result.generation > d.state.committedGeneration {
-		d.state.committedGeneration = d.result.generation
+	} else if committed && d.result.generation > d.state.committedGeneration.Load() {
+		d.state.committedGeneration.Store(d.result.generation)
 	}
 
-	d.state.references--
-	d.state.lastActivity = time.Now()
+	d.state.references.Add(-1)
+	d.state.lastActivity.Store(time.Now().UnixNano())
 
 	if d.locked {
-		d.state.mu.Unlock()
+		<-d.state.gate
 	}
 }
 
@@ -546,15 +549,20 @@ func scheduleCookieDeliveryCleanupAfter(key string, state *cookieDeliveryState, 
 }
 
 func runCookieDeliveryCleanup(key string, state *cookieDeliveryState, idleTTL time.Duration) {
-	if !state.mu.TryLock() {
+	select {
+	case state.gate <- struct{}{}:
+	default:
 		scheduleCookieDeliveryCleanupAfter(key, state, idleTTL)
 
 		return
 	}
-	defer state.mu.Unlock()
 
-	remaining := idleTTL - time.Since(state.lastActivity)
-	if state.references > 0 || remaining > 0 {
+	defer func() { <-state.gate }()
+
+	lastActivity := time.Unix(0, state.lastActivity.Load())
+
+	remaining := idleTTL - time.Since(lastActivity)
+	if state.references.Load() > 0 || remaining > 0 {
 		if remaining <= 0 {
 			remaining = idleTTL
 		}
@@ -623,7 +631,7 @@ func (w *refreshResponseWriter) WriteHeader(statusCode int) {
 		return
 	}
 
-	setWriteDeadline(w.ResponseWriter, time.Now().Add(cookieDeliveryWriteTimeout))
+	prepareResponseDeliveryIO(w.ResponseWriter)
 	w.ResponseWriter.WriteHeader(statusCode)
 
 	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
@@ -647,7 +655,7 @@ func (w *refreshResponseWriter) FlushError() error {
 		return http.NewResponseController(w.ResponseWriter).Flush()
 	}
 
-	setWriteDeadline(w.ResponseWriter, time.Now().Add(cookieDeliveryWriteTimeout))
+	prepareResponseDeliveryIO(w.ResponseWriter)
 	err := http.NewResponseController(w.ResponseWriter).Flush()
 	w.delivery.finish(err == nil)
 	setWriteDeadline(w.ResponseWriter, time.Time{})
@@ -661,7 +669,7 @@ func (w *refreshResponseWriter) Write(payload []byte) (int, error) {
 		return w.ResponseWriter.Write(payload)
 	}
 
-	setWriteDeadline(w.ResponseWriter, time.Now().Add(cookieDeliveryWriteTimeout))
+	prepareResponseDeliveryIO(w.ResponseWriter)
 	written, err := w.ResponseWriter.Write(payload)
 	flushErr := http.NewResponseController(w.ResponseWriter).Flush()
 	w.delivery.finish(err == nil && flushErr == nil && valid)
@@ -706,7 +714,7 @@ func (w *refreshResponseWriter) prepareCookies() bool {
 	)
 
 	_, claimed := w.delivery.result.cookieClaims.LoadOrStore(claimKey, struct{}{})
-	if !claimed && w.delivery.result.generation >= w.delivery.state.committedGeneration {
+	if !claimed && w.delivery.result.generation >= w.delivery.state.committedGeneration.Load() {
 		w.delivery.acquired = true
 		if w.delivery.stage != nil {
 			if err := w.delivery.stage(); err != nil {
@@ -727,21 +735,11 @@ func (w *refreshResponseWriter) prepareCookies() bool {
 }
 
 func tryLockDeliveryState(ctx context.Context, state *cookieDeliveryState) bool {
-	const retryInterval = time.Millisecond
-
-	for {
-		if state.mu.TryLock() {
-			return true
-		}
-
-		timer := time.NewTimer(retryInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-
-			return false
-		case <-timer.C:
-		}
+	select {
+	case state.gate <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -806,10 +804,11 @@ func (w *refreshResponseWriter) ensureStagedCookies() {
 }
 
 type hijackedCommitWriter struct {
-	writer   *bufio.Writer
-	delivery *cookieDelivery
-	conn     net.Conn
-	headers  []byte
+	writer     *bufio.Writer
+	delivery   *cookieDelivery
+	conn       net.Conn
+	headers    []byte
+	headerDone bool
 }
 
 func (w *hijackedCommitWriter) Write(payload []byte) (int, error) {
@@ -826,8 +825,14 @@ func (w *hijackedCommitWriter) Write(payload []byte) (int, error) {
 		return written, err
 	}
 
+	if w.headerDone {
+		return written, nil
+	}
+
 	w.headers = append(w.headers, payload...)
 	if bytes.Contains(w.headers, []byte("\r\n\r\n")) {
+		w.headerDone = true
+		w.headers = nil
 		w.delivery.finish(true)
 		_ = w.conn.SetWriteDeadline(time.Time{})
 	}
@@ -837,6 +842,12 @@ func (w *hijackedCommitWriter) Write(payload []byte) (int, error) {
 
 func setWriteDeadline(writer http.ResponseWriter, deadline time.Time) {
 	_ = http.NewResponseController(writer).SetWriteDeadline(deadline)
+}
+
+func prepareResponseDeliveryIO(writer http.ResponseWriter) {
+	controller := http.NewResponseController(writer)
+	_ = controller.EnableFullDuplex()
+	_ = controller.SetWriteDeadline(time.Now().Add(cookieDeliveryWriteTimeout))
 }
 
 func cookieDeliveryKey(chainID, destination string) string {
@@ -856,7 +867,27 @@ func removeString(values []string, remove string) []string {
 func getNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType string, token string, tokenURL string, ctx context.Context, sessionTTL time.Duration,
 ) (*tokenRefreshResult, error) {
-	result, err, _ := refreshGroup.Do(token, func() (interface{}, error) {
+	return awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+		return refreshTokenFromIDP(
+			refreshCtx,
+			clientID,
+			clientSecret,
+			tokenCache,
+			tokenType,
+			token,
+			tokenURL,
+			sessionTTL,
+			refreshChainID(refreshCtx, tokenCache, token),
+		)
+	})
+}
+
+func awaitSharedRefresh(
+	ctx context.Context,
+	key string,
+	refresh func(context.Context) (*tokenRefreshResult, error),
+) (*tokenRefreshResult, error) {
+	resultCh := refreshGroup.DoChan(key, func() (interface{}, error) {
 		// Detach from the caller's context so that one request's cancellation (e.g.
 		// the client disconnecting) doesn't abort the shared refresh that other
 		// concurrent requests for the same token are waiting on. Bound it with its
@@ -867,37 +898,38 @@ func getNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface
 		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
 		defer cancel()
 
-		chainID := token
+		return refresh(refreshCtx)
+	})
 
-		cachedChain, chainErr := tokenCache.Get(refreshCtx, refreshChainKeyPrefix+token)
-		if chainErr == nil {
-			if cached, ok := cachedChain.(string); ok && cached != "" {
-				chainID = cached
-			}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-resultCh:
+		if result.Err != nil {
+			return nil, result.Err
 		}
 
-		return refreshTokenFromIDP(
-			refreshCtx,
-			clientID,
-			clientSecret,
-			tokenCache,
-			tokenType,
-			token,
-			tokenURL,
-			sessionTTL,
-			chainID,
-		)
-	})
+		refreshed, ok := result.Val.(*tokenRefreshResult)
+		if !ok {
+			return nil, fmt.Errorf("unexpected refresh result type %T", result.Val)
+		}
+
+		return refreshed, nil
+	}
+}
+
+func refreshChainID(ctx context.Context, tokenCache cache.Cache[interface{}], token string) string {
+	cachedChain, err := tokenCache.Get(ctx, refreshChainKeyPrefix+token)
 	if err != nil {
-		return nil, err
+		return token
 	}
 
-	refreshed, ok := result.(*tokenRefreshResult)
-	if !ok {
-		return nil, fmt.Errorf("unexpected refresh result type %T", result)
+	chainID, ok := cachedChain.(string)
+	if !ok || chainID == "" {
+		return token
 	}
 
-	return refreshed, nil
+	return chainID
 }
 
 // refreshTokenFromIDP performs the actual refresh-token exchange with the IdP
@@ -1108,9 +1140,9 @@ func recentRefreshResult(
 func refreshSuccessorToken(ctx context.Context, clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType, token, tokenURL string, sessionTTL time.Duration, chainID string,
 ) (*tokenRefreshResult, error) {
-	result, err, _ := refreshGroup.Do(token, func() (interface{}, error) {
+	return awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
 		return refreshTokenFromIDP(
-			ctx,
+			refreshCtx,
 			clientID,
 			clientSecret,
 			tokenCache,
@@ -1121,16 +1153,6 @@ func refreshSuccessorToken(ctx context.Context, clientID, clientSecret string, t
 			chainID,
 		)
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	refreshed, ok := result.(*tokenRefreshResult)
-	if !ok {
-		return nil, fmt.Errorf("unexpected refresh result type %T", result)
-	}
-
-	return refreshed, nil
 }
 
 func refreshedTokenIsValid(token *oauth2.Token, tokenType string) bool {
@@ -1300,27 +1322,34 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		ctx = oidc.InsecureIssuerURLContext(ctx, validatorIssuerURL)
 	}
 
-	// get provider
-	provider, err := oidc.NewProvider(ctx, issuerURL)
+	result, err := awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+		provider, err := oidc.NewProvider(refreshCtx, issuerURL)
+		if err != nil {
+			return nil, fmt.Errorf("getting provider: %w", err)
+		}
+
+		newToken, err := refreshTokenFromIDP(
+			refreshCtx,
+			oidcAuthConfig.ClientID,
+			oidcAuthConfig.ClientSecret,
+			cache,
+			tokenType,
+			token,
+			provider.Endpoint().TokenURL,
+			sessionTTL,
+			refreshChainID(refreshCtx, cache, token),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("refreshing token: %w", err)
+		}
+
+		return newToken, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("getting provider: %w", err)
-	}
-	// get refresh token
-	newToken, err := getNewToken(
-		oidcAuthConfig.ClientID,
-		oidcAuthConfig.ClientSecret,
-		cache,
-		tokenType,
-		token,
-		provider.Endpoint().TokenURL,
-		ctx,
-		sessionTTL,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("refreshing token: %w", err)
+		return nil, err
 	}
 
-	newAuthToken := oauthTokenValue(newToken.token, tokenType)
+	newAuthToken := oauthTokenValue(result.token, tokenType)
 	if newAuthToken != "" {
 		if err := CacheOIDCRefreshOwner(
 			ctx, cache, newAuthToken, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
@@ -1335,7 +1364,7 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		}
 	}
 
-	return newToken, nil
+	return result, nil
 }
 
 type MeHandlerOptions struct {
@@ -1618,7 +1647,6 @@ type RefreshAndSetTokenParams struct {
 	OIDCValidatorIdpIssuerURL string
 	BaseURL                   string
 	SessionTTL                int
-	DeferCookieDelivery       bool
 }
 
 func setRefreshedIDTokenCookie(
@@ -1718,11 +1746,24 @@ func deliverRefreshCookiesNow(params RefreshAndSetTokenParams, delivery *cookieD
 	return true
 }
 
+func canDeliverRefreshCookie(params RefreshAndSetTokenParams) bool {
+	if params.Request.Header.Get("Authorization") == "" {
+		return true
+	}
+
+	tokenCookie, err := GetTokenFromCookie(params.Request, params.Cluster)
+
+	return err == nil && tokenCookie != ""
+}
+
 // RefreshAndSetToken refreshes an expiring token, updates the auth cookie,
 // and records telemetry based on the provided parameters.
-//
-//nolint:funlen // Updates both response cookies and current request identity.
-func RefreshAndSetToken(params RefreshAndSetTokenParams) *cookieDelivery {
+func RefreshAndSetToken(params RefreshAndSetTokenParams) {
+	_ = refreshAndSetToken(params, false)
+}
+
+//nolint:funlen // Coordinates refresh, request identity, and deferred cookie delivery.
+func refreshAndSetToken(params RefreshAndSetTokenParams, deferDelivery bool) *cookieDelivery {
 	// The token type to use
 	tokenType := "id_token"
 	if params.OIDCUseAccessToken {
@@ -1768,20 +1809,25 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) *cookieDelivery {
 		return nil
 	}
 
+	cookieDestination := params.Cluster + "\x00" + params.BaseURL
+	claimCookie := canDeliverRefreshCookie(params)
+
 	// Every caller uses the refreshed credential even if another response owns
 	// cookie delivery.
 	params.Request.Header.Set("Authorization", "Bearer "+newTokenString)
 
-	cookieDestination := params.Cluster + "\x00" + params.BaseURL
-
 	var delivery *cookieDelivery
 
-	claimedDelivery, claimed := refreshResult.claimCookieWrite(params.Ctx, cookieDestination)
+	claimedDelivery, claimed := refreshResult.claimCookieWrite(
+		params.Ctx,
+		cookieDestination,
+		claimCookie,
+	)
 	delivery = claimedDelivery
 
 	if claimed {
 		delivery.stage = stageRefreshCookies(params, newToken, newTokenString, delivery)
-		if !params.DeferCookieDelivery && !deliverRefreshCookiesNow(params, delivery) {
+		if !deferDelivery && !deliverRefreshCookiesNow(params, delivery) {
 			return nil
 		}
 	}
@@ -1803,12 +1849,18 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) *cookieDelivery {
 // instead of split out into the caller (e.g. the middleware): the caller no
 // longer needs its own IsTokenAboutToExpire check before deciding whether to
 // invoke a refresh.
-func RefreshTokenIfNeeded(params RefreshAndSetTokenParams) (bool, *cookieDelivery) {
+func RefreshTokenIfNeeded(params RefreshAndSetTokenParams) bool {
+	refreshed, _ := refreshTokenIfNeeded(params, false)
+
+	return refreshed
+}
+
+func refreshTokenIfNeeded(params RefreshAndSetTokenParams, deferDelivery bool) (bool, *cookieDelivery) {
 	if !IsTokenAboutToExpire(params.Token) {
 		return false, nil
 	}
 
-	delivery := RefreshAndSetToken(params)
+	delivery := refreshAndSetToken(params, deferDelivery)
 
 	return true, delivery
 }

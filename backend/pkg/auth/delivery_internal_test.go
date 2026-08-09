@@ -3,6 +3,7 @@ package auth
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -10,9 +11,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
 
@@ -418,6 +423,176 @@ func TestRefreshResponseWriterBoundsSlowCookieFlush(t *testing.T) {
 	}
 
 	<-firstDone
+}
+
+//nolint:funlen // The live-server test holds a request body open until the response is delivered.
+func TestRefreshResponseWriterEnablesFullDuplexForWithheldBody(t *testing.T) {
+	chain := "withheld-body-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+
+	delivery, claimed := result.claimCookieWrite(context.Background(), destination)
+	if !claimed {
+		t.Fatal("expected delivery claim")
+	}
+
+	handled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writer := &refreshResponseWriter{
+			ResponseWriter: w,
+			delivery:       delivery,
+			ctx:            context.Background(),
+		}
+		writer.WriteHeader(http.StatusOK)
+		close(handled)
+	}))
+	t.Cleanup(server.Close)
+
+	dialer := &net.Dialer{}
+
+	conn, err := dialer.DialContext(
+		context.Background(),
+		"tcp",
+		strings.TrimPrefix(server.URL, "http://"),
+	)
+	if err != nil {
+		t.Fatalf("dialing test server failed: %v", err)
+	}
+
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = io.WriteString(
+		conn,
+		"POST / HTTP/1.1\r\nHost: headlamp.test\r\nContent-Length: 10\r\n\r\n",
+	)
+	if err != nil {
+		t.Fatalf("writing request headers failed: %v", err)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodPost})
+	if err != nil {
+		t.Fatalf("reading response while request body was withheld failed: %v", err)
+	}
+
+	_ = response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("response status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not finish after flushing the response")
+	}
+}
+
+//nolint:funlen // Coordinates an old token flight, successor follower, cancellation, and blocked endpoint.
+func TestRefreshSuccessorUsesNewFlightContext(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	releaseEndpoint := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	t.Cleanup(releaseEndpoint)
+
+	var calls atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		close(entered)
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "ACCESS_NEW",
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"refresh_token": "REFRESH_NEW",
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = tokenCache.Close() })
+
+	expired := &oauth2.Token{
+		AccessToken: "ACCESS_EXPIRED",
+		Expiry:      time.Now().Add(-time.Minute),
+	}
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		"oidc-refreshed-token-OLD",
+		expired,
+	))
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		"oidc-token-ACCESS_EXPIRED",
+		"REFRESH_SUCCESSOR",
+	))
+
+	oldCtx, cancelOld := context.WithCancel(context.Background())
+	oldDone := make(chan error, 1)
+
+	go func() {
+		_, err := refreshTokenFromIDP(
+			oldCtx,
+			"cid",
+			"secret",
+			tokenCache,
+			"access_token",
+			"OLD",
+			server.URL,
+			time.Hour,
+			"OLD",
+		)
+		oldDone <- err
+	}()
+
+	<-entered
+
+	followerDone := make(chan error, 1)
+
+	go func() {
+		_, err := getNewToken(
+			"cid",
+			"secret",
+			tokenCache,
+			"access_token",
+			"ACCESS_EXPIRED",
+			server.URL,
+			context.Background(),
+			time.Hour,
+		)
+		followerDone <- err
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	cancelOld()
+
+	select {
+	case err := <-oldDone:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("canceled old-token caller did not return while the successor exchange was blocked")
+	}
+
+	releaseEndpoint()
+	require.NoError(t, <-followerDone)
+	assert.Equal(t, int32(1), calls.Load())
 }
 
 func requirePrepareCookies(t *testing.T, writer *refreshResponseWriter) {

@@ -94,6 +94,7 @@ func TestNewOIDCTokenRefreshMiddleware_BaseURL(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 		"/dev/internal/headlamp/clusters/"+cluster+"/apis/metrics.k8s.io/v1beta1/pods", nil)
 	req.Header.Set("Authorization", "Bearer "+oldToken)
+	addBrowserToken(req, cluster, oldToken)
 
 	middleware := auth.NewOIDCTokenRefreshMiddleware(config)(handler)
 	invalidRequest := req.Clone(req.Context())
@@ -192,6 +193,16 @@ func TestSetTokenFromCookie(t *testing.T) {
 	got := req.Header.Get("Authorization")
 	want := "Bearer " + testToken
 	assert.Equal(t, want, got)
+}
+
+func addBrowserToken(req *http.Request, cluster, token string) {
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
 func setupConcurrentRefreshMiddleware(t *testing.T, cluster, token string) (http.Handler, func() int) {
@@ -309,6 +320,7 @@ func TestNewOIDCTokenRefreshMiddleware_RefreshesEachCookieDestination(t *testing
 			context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 		)
 		req.Header.Set("Authorization", "Bearer "+token)
+		addBrowserToken(req, cluster, token)
 
 		rec := httptest.NewRecorder()
 
@@ -325,6 +337,49 @@ func TestNewOIDCTokenRefreshMiddleware_RefreshesEachCookieDestination(t *testing
 	mu.Lock()
 	assert.Equal(t, 1, calls, "both cookie destinations must share the token refresh")
 	mu.Unlock()
+}
+
+func TestNewOIDCTokenRefreshMiddleware_HeaderOnlyRequestDoesNotConsumeBrowserCookie(t *testing.T) {
+	const cluster = "header-only"
+
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+	middleware, callCount := setupConcurrentRefreshMiddleware(t, cluster, token)
+
+	headerReq := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+	)
+	headerReq.Header.Set("Authorization", "Bearer "+token)
+
+	headerRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(headerRec, headerReq)
+
+	headerResp := headerRec.Result()
+	_, wroteCookie := findAuthCookie(headerResp, cluster)
+	_ = headerResp.Body.Close()
+
+	assert.False(t, wroteCookie)
+	assert.Equal(t, "Bearer NEW", headerReq.Header.Get("Authorization"))
+
+	browserReq := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+	)
+	browserReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(browserReq, cluster, token)
+
+	browserRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(browserRec, browserReq)
+
+	browserResp := browserRec.Result()
+	cookie, wroteCookie := findAuthCookie(browserResp, cluster)
+	_ = browserResp.Body.Close()
+
+	require.True(t, wroteCookie)
+	assert.Equal(t, "NEW", cookie)
+	assert.Equal(t, 1, callCount())
 }
 
 //nolint:funlen // Coordinates an early response with a concurrent final response.
@@ -374,6 +429,7 @@ func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse
 		nil,
 	)
 	req.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(req, cluster, token)
 
 	firstRec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
 	firstDone := make(chan struct{})
@@ -392,6 +448,7 @@ func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse
 		nil,
 	)
 	secondReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(secondReq, cluster, token)
 
 	secondRec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
 
@@ -465,6 +522,7 @@ func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *test
 	)
 	canceledReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/clusters/"+cluster+"/api", nil)
 	canceledReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(canceledReq, cluster, token)
 
 	canceledRec := httptest.NewRecorder()
 
@@ -477,6 +535,7 @@ func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *test
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	liveReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(liveReq, cluster, token)
 
 	liveRec := httptest.NewRecorder()
 
@@ -541,6 +600,7 @@ func TestNewOIDCTokenRefreshMiddleware_PreservesDownstreamTokenCookies(t *testin
 				nil,
 			)
 			req.Header.Set("Authorization", "Bearer "+token)
+			addBrowserToken(req, cluster, token)
 
 			rec := httptest.NewRecorder()
 
@@ -632,6 +692,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	firstReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(firstReq, cluster, token)
 
 	firstRec := httptest.NewRecorder()
 
@@ -648,6 +709,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	secondReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(secondReq, cluster, token)
 
 	secondRec := httptest.NewRecorder()
 
@@ -701,6 +763,7 @@ func runConcurrentRefreshRequests(
 				context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 			)
 			req.Header.Set("Authorization", "Bearer "+token)
+			addBrowserToken(req, cluster, token)
 
 			rr := httptest.NewRecorder()
 
@@ -771,6 +834,7 @@ func assertDelayedRefreshFollower(
 		nil,
 	)
 	delayedReq.Header.Set("Authorization", "Bearer "+token)
+	addBrowserToken(delayedReq, cluster, token)
 
 	delayedRec := httptest.NewRecorder()
 

@@ -1105,6 +1105,79 @@ func TestGetNewToken_ConcurrentRefresh_Deduplicates(t *testing.T) {
 		"expected writes for the ID token, refresh chain, retired refresh token, and recent outcome")
 }
 
+//nolint:funlen // Coordinates leader cancellation while the shared endpoint remains blocked.
+func TestGetNewToken_LeaderCancellationDoesNotCancelSharedRefresh(t *testing.T) {
+	var (
+		callMu sync.Mutex
+		calls  int
+	)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	releaseEndpoint := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	t.Cleanup(releaseEndpoint)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		callMu.Lock()
+		calls++
+		callMu.Unlock()
+		close(entered)
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	}))
+	t.Cleanup(srv.Close)
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"}}
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan error, 1)
+
+	go func() {
+		_, err := auth.GetNewToken(
+			"cid", "secret", fc, "id_token", "OLD", srv.URL, leaderCtx, time.Hour,
+		)
+		leaderDone <- err
+	}()
+
+	<-entered
+
+	followerReady := make(chan struct{})
+	followerDone := make(chan error, 1)
+
+	go func() {
+		close(followerReady)
+
+		_, err := auth.GetNewToken(
+			"cid", "secret", fc, "id_token", "OLD", srv.URL, context.Background(), time.Hour,
+		)
+		followerDone <- err
+	}()
+
+	<-followerReady
+	time.Sleep(20 * time.Millisecond)
+	cancelLeader()
+
+	select {
+	case err := <-leaderDone:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("canceled leader did not return while the shared exchange was blocked")
+	}
+
+	releaseEndpoint()
+	require.NoError(t, <-followerDone)
+
+	callMu.Lock()
+	assert.Equal(t, 1, calls, "canceling the leader must retain one shared token exchange")
+	callMu.Unlock()
+}
+
 // TestGetNewToken_ReusesRecentRefreshForSameOldToken reproduces the race
 // flagged in review: the middleware can observe an about-to-expire token,
 // then only reach GetNewToken after a concurrent request already refreshed
@@ -1168,6 +1241,28 @@ func TestGetNewToken_ExpiredRecentRefreshUsesSuccessorRefreshToken(t *testing.T)
 		key string
 		val interface{}
 	}{"oidc-token-OLD", refreshNew})
+}
+
+func TestGetNewToken_ExpiredRecentIDTokenUsesSuccessorRefreshToken(t *testing.T) {
+	srv, callCount := newCallCountingTokenServer(t)
+	expiredIDToken := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(-time.Minute).Unix()),
+	})
+	expired := (&oauth2.Token{
+		AccessToken: "ACCESS_STILL_VALID",
+		Expiry:      time.Now().Add(time.Hour),
+	}).WithExtra(map[string]interface{}{"id_token": expiredIDToken})
+	fc := &fakeCache{store: map[string]interface{}{
+		"oidc-refreshed-token-OLD":     expired,
+		"oidc-token-" + expiredIDToken: "REFRESH_SUCCESSOR",
+	}}
+
+	refreshed, err := auth.GetNewToken(
+		"cid", "secret", fc, "id_token", "OLD", srv.URL, context.Background(), time.Hour,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "NEW", refreshed.Extra("id_token"))
+	assert.Equal(t, 1, callCount(), "the successor's refresh token should be exchanged once")
 }
 
 //nolint:funlen // Regression test coordinates both token generations at the blocked IdP exchange.
@@ -1331,6 +1426,83 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
 	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
+}
+
+//nolint:funlen // Coordinates concurrent callers and a blocked discovery endpoint.
+func TestRefreshAndCacheNewToken_DeduplicatesDiscovery(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		discoveryCalls int
+		tokenCalls     int
+	)
+
+	discoveryEntered := make(chan struct{})
+	releaseDiscovery := make(chan struct{})
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		discoveryCalls++
+		mu.Unlock()
+		close(discoveryEntered)
+		<-releaseDiscovery
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"issuer":         srv.URL,
+			"token_endpoint": srv.URL + "/token",
+			"jwks_uri":       srv.URL + "/jwks",
+		}))
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		tokenCalls++
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-OLD", "REFRESH_OLD"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), tokenCache, "OLD", "cid", srv.URL, time.Hour,
+	))
+
+	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+	errs := make(chan error, 2)
+
+	for range 2 {
+		go func() {
+			_, err := auth.RefreshAndCacheNewToken(
+				context.Background(),
+				config,
+				tokenCache,
+				"id_token",
+				"OLD",
+				srv.URL,
+				"",
+				time.Hour,
+			)
+			errs <- err
+		}()
+	}
+
+	<-discoveryEntered
+	time.Sleep(20 * time.Millisecond)
+	close(releaseDiscovery)
+
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+
+	mu.Lock()
+	assert.Equal(t, 1, discoveryCalls)
+	assert.Equal(t, 1, tokenCalls)
+	mu.Unlock()
 }
 
 func TestRefreshAndCacheNewToken_ValidatorIssuerOverride(t *testing.T) {
@@ -1841,7 +2013,7 @@ func TestRefreshTokenIfNeeded_SkipsWhenNotExpiring(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
 
-	refreshed, _ := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
+	refreshed := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
 		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
 		Cache:            &fakeCache{},
@@ -1888,7 +2060,7 @@ func TestRefreshTokenIfNeeded_RefreshesWhenExpiring(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
 
-	refreshed, _ := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
+	refreshed := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
 		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
 		Cache:            fc,
