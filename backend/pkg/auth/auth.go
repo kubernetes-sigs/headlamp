@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -60,6 +61,32 @@ type oidcRefreshResult struct {
 }
 
 var oidcRefreshGroup singleflight.Group
+
+var refreshCookieVersion atomic.Uint64
+
+func nextRefreshCookieVersion() uint64 {
+	candidate := uint64(time.Now().UnixNano())
+
+	for {
+		previous := refreshCookieVersion.Load()
+		if candidate <= previous {
+			if previous == math.MaxUint64 {
+				candidate = uint64(time.Now().UnixNano())
+				if !refreshCookieVersion.CompareAndSwap(previous, candidate) {
+					continue
+				}
+
+				return candidate
+			}
+
+			candidate = previous + 1
+		}
+
+		if refreshCookieVersion.CompareAndSwap(previous, candidate) {
+			return candidate
+		}
+	}
+}
 
 func oidcRefreshOwnerValue(clientID, issuerURL string) string {
 	return clientID + "\x00" + issuerURL
@@ -142,6 +169,12 @@ func DecodeBase64JSON(base64JSON string) (map[string]interface{}, error) {
 	}
 
 	return payloadMap, nil
+}
+
+func setCookieName(value string) string {
+	name, _, _ := strings.Cut(value, "=")
+
+	return strings.TrimSpace(name)
 }
 
 // clusterPathRegex matches /clusters/<cluster>/...

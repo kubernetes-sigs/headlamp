@@ -800,25 +800,33 @@ func newOIDCProviderServer(t *testing.T, issuerURL string, tokenHandler http.Han
 }
 
 func findAuthCookie(resp *http.Response, cluster string) (string, bool) {
-	want := fmt.Sprintf("headlamp-auth-%s.0", auth.SanitizeClusterName(cluster))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	prefix := "headlamp-auth-" + auth.SanitizeClusterName(cluster) + "."
+
 	for _, cookie := range resp.Cookies() {
-		if cookie.Name == want {
-			return cookie.Value, true
+		if strings.HasPrefix(cookie.Name, prefix) && cookie.MaxAge >= 0 {
+			req.AddCookie(cookie)
 		}
 	}
 
-	return "", false
+	token, err := auth.GetTokenFromCookie(req, cluster)
+
+	return token, err == nil && token != ""
 }
 
 func findIDTokenCookie(resp *http.Response, cluster string) (string, bool) {
-	want := fmt.Sprintf("headlamp-id-token-%s.0", auth.SanitizeClusterName(cluster))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	prefix := "headlamp-id-token-" + auth.SanitizeClusterName(cluster) + "."
+
 	for _, cookie := range resp.Cookies() {
-		if cookie.Name == want {
-			return cookie.Value, true
+		if strings.HasPrefix(cookie.Name, prefix) && cookie.MaxAge >= 0 {
+			req.AddCookie(cookie)
 		}
 	}
 
-	return "", false
+	token, err := auth.GetIDTokenFromCookie(req, cluster)
+
+	return token, err == nil && token != ""
 }
 
 var oauthSuccessBody = map[string]any{
