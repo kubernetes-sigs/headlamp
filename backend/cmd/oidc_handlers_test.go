@@ -73,7 +73,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -410,36 +409,20 @@ func driveOIDCCallbackWithPrefix(
 func authCookieValue(t *testing.T, rr *httptest.ResponseRecorder, cluster string) string {
 	t.Helper()
 
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+
 	prefix := "headlamp-auth-" + auth.SanitizeClusterName(cluster) + "."
-
-	type chunk struct {
-		idx int
-		val string
-	}
-
-	var chunks []chunk
-
-	for _, c := range rr.Result().Cookies() {
-		if !strings.HasPrefix(c.Name, prefix) || c.Value == "" {
-			continue
+	for _, cookie := range rr.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, prefix) && cookie.MaxAge >= 0 {
+			req.AddCookie(cookie)
 		}
-
-		idx, err := strconv.Atoi(strings.TrimPrefix(c.Name, prefix))
-		require.NoError(t, err, "unexpected auth cookie name %q", c.Name)
-
-		chunks = append(chunks, chunk{idx: idx, val: c.Value})
 	}
 
-	require.NotEmpty(t, chunks, "no headlamp-auth-%s.N cookies were set", cluster)
+	token, err := auth.GetTokenFromCookie(req, cluster)
+	require.NoError(t, err)
+	require.NotEmpty(t, token, "no auth cookie token was set for %s", cluster)
 
-	sort.Slice(chunks, func(i, j int) bool { return chunks[i].idx < chunks[j].idx })
-
-	var b strings.Builder
-	for _, c := range chunks {
-		b.WriteString(c.val)
-	}
-
-	return b.String()
+	return token
 }
 
 // TestOIDCStart_StateIsRandom32Bytes covers target #1: each /oidc call
@@ -785,16 +768,25 @@ func TestOIDCRefreshAndMeWithBaseURL(t *testing.T) {
 
 	var refreshedCookie *http.Cookie
 
+	effectiveRequest := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/clusters/"+cluster,
+		nil,
+	)
 	for _, cookie := range rr.Result().Cookies() {
-		if cookie.Name == "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0" &&
-			cookie.Value == renewedToken {
+		effectiveRequest.AddCookie(cookie)
+
+		if strings.HasPrefix(cookie.Name, "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".v") {
 			refreshedCookie = cookie
-			break
 		}
 	}
 
 	require.NotNil(t, refreshedCookie, "renewed auth cookie was not set")
 	assert.Equal(t, baseURL+"/clusters/"+cluster, refreshedCookie.Path)
+	effectiveToken, err := auth.GetTokenFromCookie(effectiveRequest, cluster)
+	require.NoError(t, err)
+	assert.Equal(t, renewedToken, effectiveToken)
 }
 
 //nolint:funlen,wsl_v5 // Covers the complete user-scoped refresh and cookie replacement lifecycle.
@@ -1233,6 +1225,17 @@ type oidcFailingSetCache struct {
 }
 
 func (c *oidcFailingSetCache) Set(_ context.Context, key string, _ interface{}) error {
+	c.key = key
+
+	return c.err
+}
+
+func (c *oidcFailingSetCache) SetWithTTL(
+	_ context.Context,
+	key string,
+	_ interface{},
+	_ time.Duration,
+) error {
 	c.key = key
 
 	return c.err

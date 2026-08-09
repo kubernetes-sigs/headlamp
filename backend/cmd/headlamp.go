@@ -1666,8 +1666,13 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		if err := config.Cache.Set(context.Background(),
-			fmt.Sprintf("oidc-token-%s", rawUserToken), oauth2Token.RefreshToken); err != nil {
+		sessionTTL := time.Duration(config.SessionTTL) * time.Second
+		if sessionTTL <= 0 {
+			sessionTTL = 24 * time.Hour
+		}
+
+		if err := config.Cache.SetWithTTL(context.Background(),
+			fmt.Sprintf("oidc-token-%s", rawUserToken), oauth2Token.RefreshToken, sessionTTL); err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
 			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
 
@@ -1680,7 +1685,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			rawUserToken,
 			oauthConfig.Config.ClientID,
 			oauthConfig.IssuerURL,
-			time.Duration(config.SessionTTL)*time.Second,
+			sessionTTL,
 		); err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
 			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)

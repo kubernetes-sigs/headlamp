@@ -223,14 +223,13 @@ func TestHandleMultiplexerAuthBootstrapsPreUpgradeCookie(t *testing.T) {
 	for _, cookie := range rr.Result().Cookies() {
 		require.False(t, strings.HasPrefix(cookie.Name, "headlamp-auth-"))
 
-		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") && cookie.Value == token {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") && cookie.MaxAge > 0 {
 			multiplexerCookie = cookie
 		}
 	}
 
 	require.NotNil(t, multiplexerCookie)
 	require.Equal(t, "/wsMultiplexer", multiplexerCookie.Path)
-	require.Equal(t, token, multiplexerCookie.Value)
 
 	socketRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
 	socketRequest.AddCookie(multiplexerCookie)
@@ -286,7 +285,10 @@ func TestHandleMultiplexerAuthBootstrapsLargeChunkedCookie(t *testing.T) {
 	require.Equal(t, token, socketToken)
 }
 
-func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(t *testing.T) {
+//nolint:funlen // Covers login and multiplexer bootstrap.
+func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(
+	t *testing.T,
+) {
 	const (
 		cluster = "session-expiry"
 		token   = "long-lived-token"
@@ -321,8 +323,23 @@ func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(t *testing.T) {
 	var sourceExpiry, socketExpiry time.Time
 
 	for _, cookie := range loginResponse.Result().Cookies() {
-		if strings.HasPrefix(cookie.Name, "headlamp-auth-expiry-") {
-			sourceExpiry = cookie.Expires
+		if strings.HasPrefix(cookie.Name, "hm.") {
+			for _, group := range strings.Split(cookie.Value, "~") {
+				parts := strings.Split(group, "!")
+				for _, record := range parts[1:] {
+					fields := strings.Split(record, ":")
+					if (len(fields) != 6 && len(fields) != 7) || fields[0] != "a" {
+						continue
+					}
+
+					seconds, err := strconv.ParseInt(fields[4], 36, 64)
+					require.NoError(t, err)
+
+					if seconds > sourceExpiry.Unix() {
+						sourceExpiry = time.Unix(seconds, 0)
+					}
+				}
+			}
 		}
 	}
 
