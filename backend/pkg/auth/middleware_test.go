@@ -373,6 +373,8 @@ func TestNewOIDCTokenRefreshMiddleware_HeaderOnlyRequestDoesNotConsumeBrowserCoo
 
 	assert.False(t, wroteCookie)
 	assert.Equal(t, "Bearer NEW", headerReq.Header.Get("Authorization"))
+	assert.Equal(t, "Bearer NEW", headerResp.Header.Get("Authorization"))
+	assert.Equal(t, "private, no-store", headerResp.Header.Get("Cache-Control"))
 
 	browserReq := httptest.NewRequestWithContext(
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
