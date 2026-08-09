@@ -2,9 +2,12 @@ package auth
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -128,17 +132,36 @@ func TestRefreshResponseWriterHijackCommitsAfterUpgradeWrite(t *testing.T) {
 		t.Fatal("hijacked connection did not receive a write deadline")
 	}
 
-	_, _ = rw.WriteString(
-		"HTTP/1.1 101 Switching Protocols\r\nX-Large: " + strings.Repeat("x", 16*1024) + "\r\n",
+	_, err = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	require.NoError(t, err)
+
+	if delivery.finished.Load() {
+		t.Fatal("delivery committed while the complete response remained buffered")
+	}
+
+	_, err = rw.WriteString(
+		"X-Large: " + strings.Repeat("x", 16*1024) + "\r\n",
 	)
+	require.NoError(t, err)
 
 	if delivery.finished.Load() {
 		t.Fatal("delivery committed before the complete upgrade header block")
 	}
 
-	_, _ = rw.WriteString("Set-Cookie: " + underlying.Header().Get("Set-Cookie") + "\r\n\r\n")
+	_, err = io.WriteString(
+		rw,
+		"Set-Cookie: "+underlying.Header().Get("Set-Cookie")+"\r\n\r\n",
+	)
+	if err != nil {
+		t.Fatalf("writing buffered upgrade response failed: %v", err)
+	}
+
+	if delivery.finished.Load() {
+		t.Fatal("delivery committed before the outer buffered writer was flushed")
+	}
+
 	if err := rw.Flush(); err != nil {
-		t.Fatalf("flushing upgrade failed: %v", err)
+		t.Fatalf("flushing upgrade response failed: %v", err)
 	}
 
 	if !delivery.finished.Load() {
@@ -208,6 +231,72 @@ func TestRefreshResponseWriterHijackFailureReleasesClaim(t *testing.T) {
 	retry.finish(true)
 }
 
+//nolint:funlen // Coordinates hijack, injected transport failure, and follow-up claim.
+func TestRefreshResponseWriterHijackFlushFailureReleasesClaim(t *testing.T) {
+	chain := "hijack-flush-failure-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+
+	delivery, claimed := result.claimCookieWrite(context.Background(), destination)
+	if !claimed {
+		t.Fatal("expected delivery claim")
+	}
+
+	failingConn := &failingWriteConn{
+		Conn: &discardConn{},
+	}
+	underlying := &hijackResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		hijack: func() (net.Conn, *bufio.ReadWriter, error) {
+			return failingConn, bufio.NewReadWriter(
+				bufio.NewReader(failingConn),
+				bufio.NewWriterSize(failingConn, 8),
+			), nil
+		},
+	}
+	delivery.stage = func() error {
+		underlying.Header().Add("Set-Cookie", "headlamp-auth-cluster.0=new")
+
+		delivery.setCookies = []string{"headlamp-auth-cluster.0=new"}
+
+		return nil
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            context.Background(),
+	}
+
+	_, rw, err := writer.Hijack()
+	require.NoError(t, err)
+
+	_, err = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	require.NoError(t, err)
+
+	_, err = rw.WriteString("Set-Cookie: refreshed\r\n\r\n")
+	require.NoError(t, err)
+	require.Error(t, rw.Flush())
+	assert.True(t, delivery.finished.Load())
+
+	follower, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed, "failed upgrade flush must release the cookie claim")
+
+	followerWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       follower,
+		ctx:            context.Background(),
+	}
+	require.True(t, followerWriter.prepareCookies())
+	follower.finish(true)
+}
+
 func TestRefreshResponseWriterFlushFailureReleasesClaim(t *testing.T) {
 	chain := "flush-failure-chain"
 	destination := "cluster\x00base"
@@ -235,6 +324,7 @@ func TestRefreshResponseWriterFlushFailureReleasesClaim(t *testing.T) {
 	}
 
 	writer.WriteHeader(200)
+	require.Error(t, writer.FlushError())
 
 	if !delivery.finished.Load() {
 		t.Fatal("failed flush did not finish delivery")
@@ -353,6 +443,278 @@ func TestRefreshResponseWriterDoesNotFlushAfterLostClaim(t *testing.T) {
 	}
 }
 
+func TestRefreshResponseWriterLostClaimCommitsPendingStatusBeforeBody(t *testing.T) {
+	chain := "lost-claim-status-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	winner, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	winnerWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       winner,
+		ctx:            context.Background(),
+	}
+	require.True(t, winnerWriter.prepareCookies())
+	winner.finish(true)
+
+	follower, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	recorder := httptest.NewRecorder()
+	followerWriter := &refreshResponseWriter{
+		ResponseWriter: recorder,
+		delivery:       follower,
+		ctx:            context.Background(),
+	}
+
+	followerWriter.WriteHeader(http.StatusForbidden)
+	_, err := followerWriter.Write([]byte("forbidden"))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+}
+
+func TestRefreshResponseWriterTreatsUnsupportedFlushAsOptional(t *testing.T) {
+	chain := "unsupported-flush-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+
+	delivery, claimed := result.claimCookieWrite(context.Background(), destination)
+	if !claimed {
+		t.Fatal("expected delivery claim")
+	}
+
+	underlying := &unsupportedFlushResponseWriter{header: make(http.Header)}
+	delivery.stage = func() error {
+		underlying.Header().Add("Set-Cookie", "headlamp-auth-cluster.0=new")
+
+		delivery.setCookies = []string{"headlamp-auth-cluster.0=new"}
+
+		return nil
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            context.Background(),
+	}
+
+	written, err := writer.Write([]byte("payload"))
+	require.NoError(t, err)
+	assert.Equal(t, len("payload"), written)
+	assert.Equal(t, http.StatusOK, underlying.status)
+	assert.True(t, underlying.deadline.IsZero(), "cookie deadline must be cleared before body write")
+	assert.True(t, delivery.finished.Load())
+	assertCookieHeader(t, underlying.Header().Values("Set-Cookie"), "headlamp-auth-cluster.0=new")
+}
+
+func TestRefreshResponseWriterDefersHeaderFlushForContentTypeDetection(t *testing.T) {
+	chain := "content-type-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	underlying := &unsupportedFlushResponseWriter{header: make(http.Header)}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            context.Background(),
+	}
+
+	writer.WriteHeader(http.StatusOK)
+	assert.Zero(t, underlying.status, "header must remain uncommitted until content is inspected")
+
+	_, err := writer.Write([]byte("<html>ok</html>"))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, underlying.status)
+	assert.Equal(t, "text/html; charset=utf-8", underlying.Header().Get("Content-Type"))
+}
+
+func TestRefreshResponseWriterDetectsContentTypeWithoutExplicitStatus(t *testing.T) {
+	writer := newTestRefreshResponseWriter(make(http.Header))
+	underlying := writer.ResponseWriter.(*recordingHeaderResponseWriter)
+
+	_, err := writer.Write([]byte("<html>implicit</html>"))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, underlying.Code)
+	assert.Equal(t, "text/html; charset=utf-8", underlying.Header().Get("Content-Type"))
+}
+
+func TestRefreshResponseWriterRespectsContentTypeAndEncodingSuppression(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		header http.Header
+	}{
+		{
+			name:   "explicitly absent content type",
+			header: http.Header{"Content-Type": nil},
+		},
+		{
+			name:   "gzip content",
+			header: http.Header{"Content-Encoding": []string{"gzip"}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			writer := newTestRefreshResponseWriter(test.header)
+
+			_, err := writer.Write([]byte("payload"))
+
+			require.NoError(t, err)
+			assert.NotEqual(t, http.DetectContentType([]byte("payload")), test.header.Get("Content-Type"))
+		})
+	}
+}
+
+func TestRefreshResponseWriterWritesHeadersOnceAcrossChunksAndFlushes(t *testing.T) {
+	writer := newTestRefreshResponseWriter(make(http.Header))
+	underlying := writer.ResponseWriter.(*recordingHeaderResponseWriter)
+
+	writer.WriteHeader(http.StatusAccepted)
+	_, err := writer.Write([]byte("first"))
+	require.NoError(t, err)
+	_, err = writer.Write([]byte("second"))
+	require.NoError(t, err)
+	require.NoError(t, writer.FlushError())
+
+	assert.Equal(t, 1, underlying.writeHeaderCalls)
+	assert.Equal(t, http.StatusAccepted, underlying.Code)
+}
+
+func TestRefreshResponseWriterSnapshotsHeadersAtFirstFinalStatus(t *testing.T) {
+	header := make(http.Header)
+	header.Set("X-Before", "kept")
+	writer := newTestRefreshResponseWriter(header)
+	underlying := writer.ResponseWriter.(*recordingHeaderResponseWriter)
+
+	writer.WriteHeader(http.StatusCreated)
+	underlying.Header().Set("X-After", "ignored")
+
+	_, err := writer.Write([]byte("payload"))
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusCreated, underlying.Code)
+	assert.Equal(t, "kept", underlying.Header().Get("X-Before"))
+	assert.Empty(t, underlying.Header().Get("X-After"))
+}
+
+func newTestRefreshResponseWriter(header http.Header) *refreshResponseWriter {
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      "response-header-chain",
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, _ := result.claimCookieWrite(context.Background(), "cluster\x00base")
+
+	return &refreshResponseWriter{
+		ResponseWriter: &recordingHeaderResponseWriter{
+			ResponseRecorder: httptest.NewRecorder(),
+			customHeader:     header,
+		},
+		delivery: delivery,
+		ctx:      context.Background(),
+	}
+}
+
+func TestRefreshResponseWriterWriteHeaderDoesNotHoldDeliveryGate(t *testing.T) {
+	chain := "header-stall-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	first, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	firstWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       first,
+		ctx:            context.Background(),
+	}
+	firstWriter.WriteHeader(http.StatusAccepted)
+	assert.False(t, first.locked, "WriteHeader must not acquire the cookie-delivery gate")
+
+	follower, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	followerWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       follower,
+		ctx:            context.Background(),
+	}
+	acquired := make(chan bool, 1)
+
+	go func() {
+		acquired <- followerWriter.prepareCookies()
+	}()
+
+	select {
+	case ok := <-acquired:
+		require.True(t, ok)
+	case <-time.After(time.Second):
+		t.Fatal("follower blocked behind WriteHeader")
+	}
+
+	follower.finish(true)
+
+	_ = firstWriter.FlushError()
+}
+
+func TestRefreshResponseWriterCancellationAfterWriteHeaderReleasesClaim(t *testing.T) {
+	chain := "header-cancellation-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled, claimed := result.claimCookieWrite(ctx, destination)
+	require.True(t, claimed)
+
+	writer := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       canceled,
+		ctx:            ctx,
+	}
+	writer.WriteHeader(http.StatusCreated)
+	cancel()
+	require.NoError(t, writer.FlushError())
+	assert.Equal(t, http.StatusCreated, writer.ResponseWriter.(*httptest.ResponseRecorder).Code)
+
+	follower, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed, "canceled delivery did not release its uncommitted claim")
+	follower.finish(true)
+}
+
 //nolint:funlen // Coordinates a blocked flush with a follower attempting the same cookie claim.
 func TestRefreshResponseWriterBoundsSlowCookieFlush(t *testing.T) {
 	oldTimeout := cookieDeliveryWriteTimeout
@@ -390,6 +752,8 @@ func TestRefreshResponseWriterBoundsSlowCookieFlush(t *testing.T) {
 
 	go func() {
 		writer.WriteHeader(http.StatusOK)
+		_ = writer.FlushError()
+
 		close(firstDone)
 	}()
 
@@ -451,6 +815,8 @@ func TestRefreshResponseWriterEnablesFullDuplexForWithheldBody(t *testing.T) {
 			ctx:            context.Background(),
 		}
 		writer.WriteHeader(http.StatusOK)
+		_ = writer.FlushError()
+
 		close(handled)
 	}))
 	t.Cleanup(server.Close)
@@ -506,7 +872,6 @@ func TestRefreshSuccessorUsesNewFlightContext(t *testing.T) {
 	releaseEndpoint := func() {
 		releaseOnce.Do(func() { close(release) })
 	}
-	t.Cleanup(releaseEndpoint)
 
 	var calls atomic.Int32
 
@@ -523,7 +888,11 @@ func TestRefreshSuccessorUsesNewFlightContext(t *testing.T) {
 			"refresh_token": "REFRESH_NEW",
 		})
 	}))
-	t.Cleanup(server.Close)
+
+	t.Cleanup(func() {
+		releaseEndpoint()
+		server.Close()
+	})
 
 	tokenCache := cache.New[interface{}]()
 
@@ -595,6 +964,126 @@ func TestRefreshSuccessorUsesNewFlightContext(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
+func TestLatestRefreshPublicationWinsAgainstCleanup(t *testing.T) {
+	const chain = "cleanup-publication-chain"
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	oldResult := &tokenRefreshResult{chainID: chain, generation: 1}
+	state := &latestRefreshState{
+		gate:   make(chan struct{}, 1),
+		result: oldResult,
+	}
+	state.lastActivity.Store(time.Now().Add(-time.Hour).UnixNano())
+	latestRefreshByChain.Store(chain, state)
+
+	state.gate <- struct{}{}
+
+	cleanupDone := make(chan struct{})
+
+	go func() {
+		runLatestRefreshCleanup(chain, state, time.Millisecond)
+		close(cleanupDone)
+	}()
+
+	newResult := &tokenRefreshResult{chainID: chain, generation: 2}
+	publishDone := make(chan struct{})
+
+	go func() {
+		recordLatestRefreshResult(chain, newResult)
+		close(publishDone)
+	}()
+
+	<-state.gate
+	<-cleanupDone
+	<-publishDone
+
+	require.Same(t, newResult, latestRefreshResult(chain))
+}
+
+func TestLatestRefreshCleanupUsesRemainingIdleInterval(t *testing.T) {
+	const chain = "cleanup-remaining-chain"
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	const idleTTL = 300 * time.Millisecond
+
+	state := &latestRefreshState{
+		gate:   make(chan struct{}, 1),
+		result: &tokenRefreshResult{chainID: chain, generation: 1},
+	}
+	state.lastActivity.Store(time.Now().Add(-idleTTL / 2).UnixNano())
+	latestRefreshByChain.Store(chain, state)
+
+	runLatestRefreshCleanup(chain, state, idleTTL)
+	time.Sleep(2 * idleTTL)
+
+	if _, ok := latestRefreshByChain.Load(chain); ok {
+		t.Fatal("latest refresh state was retained beyond the remaining idle interval")
+	}
+}
+
+func TestRefreshAndCacheNewTokenRecoversLatestUndeliveredOutcome(t *testing.T) {
+	const oldToken = "OLD_RECOVERY"
+
+	validIDToken := makeJWTWithPayloadForInternalTest(t, time.Now().Add(time.Hour))
+	refreshed := (&oauth2.Token{
+		AccessToken:  "ACCESS_RECOVERED",
+		RefreshToken: "REFRESH_RECOVERED",
+		Expiry:       time.Now().Add(time.Hour),
+	}).WithExtra(map[string]interface{}{"id_token": validIDToken})
+	result := &tokenRefreshResult{
+		token:        refreshed,
+		cookieClaims: &sync.Map{},
+		chainID:      oldToken,
+		generation:   refreshGeneration.Add(1),
+	}
+
+	discoveryCalled := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		discoveryCalled = true
+
+		http.Error(w, "discovery should not run", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = tokenCache.Close() })
+	require.NoError(t, tokenCache.SetWithTTL(
+		context.Background(),
+		recoveryTokenKeyPrefix+oldToken,
+		result,
+		time.Hour,
+	))
+
+	recovered, err := refreshAndCacheNewToken(
+		context.Background(),
+		&kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		tokenCache,
+		"id_token",
+		oldToken,
+		server.URL,
+		"",
+		time.Hour,
+	)
+	require.NoError(t, err)
+	assert.Same(t, result, recovered)
+	assert.False(t, discoveryCalled)
+}
+
+func makeJWTWithPayloadForInternalTest(t *testing.T, expiry time.Time) string {
+	t.Helper()
+
+	payload := base64.RawURLEncoding.EncodeToString(
+		[]byte(fmt.Sprintf(`{"exp":%d}`, expiry.Unix())),
+	)
+
+	return "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0." + payload + "."
+}
+
 func requirePrepareCookies(t *testing.T, writer *refreshResponseWriter) {
 	t.Helper()
 
@@ -623,6 +1112,25 @@ type hijackResponseWriter struct {
 func (w *hijackResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return w.hijack()
 }
+
+type failingWriteConn struct {
+	net.Conn
+}
+
+func (c *failingWriteConn) Write(_ []byte) (int, error) {
+	return 0, errors.New("injected hijack flush failure")
+}
+
+type discardConn struct{}
+
+func (*discardConn) Read([]byte) (int, error)          { return 0, io.EOF }
+func (*discardConn) Write(payload []byte) (int, error) { return len(payload), nil }
+func (*discardConn) Close() error                      { return nil }
+func (*discardConn) LocalAddr() net.Addr               { return nil }
+func (*discardConn) RemoteAddr() net.Addr              { return nil }
+func (*discardConn) SetDeadline(time.Time) error       { return nil }
+func (*discardConn) SetReadDeadline(time.Time) error   { return nil }
+func (*discardConn) SetWriteDeadline(time.Time) error  { return nil }
 
 type deadlineRecordingConn struct {
 	net.Conn
@@ -660,6 +1168,54 @@ type blockedFlushResponseWriter struct {
 	deadline   time.Time
 	started    chan struct{}
 	once       sync.Once
+}
+
+type unsupportedFlushResponseWriter struct {
+	header   http.Header
+	status   int
+	body     bytes.Buffer
+	deadline time.Time
+}
+
+type recordingHeaderResponseWriter struct {
+	*httptest.ResponseRecorder
+	customHeader     http.Header
+	writeHeaderCalls int
+}
+
+func (w *recordingHeaderResponseWriter) Header() http.Header {
+	if w.customHeader != nil {
+		return w.customHeader
+	}
+
+	return w.ResponseRecorder.Header()
+}
+
+func (w *recordingHeaderResponseWriter) WriteHeader(statusCode int) {
+	w.writeHeaderCalls++
+	w.ResponseRecorder.WriteHeader(statusCode)
+}
+
+func (w *unsupportedFlushResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *unsupportedFlushResponseWriter) WriteHeader(statusCode int) {
+	w.status = statusCode
+}
+
+func (w *unsupportedFlushResponseWriter) Write(payload []byte) (int, error) {
+	if !w.deadline.IsZero() {
+		return 0, errors.New("cookie deadline remained set during body write")
+	}
+
+	return w.body.Write(payload)
+}
+
+func (w *unsupportedFlushResponseWriter) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+
+	return nil
 }
 
 func (w *blockedFlushResponseWriter) SetWriteDeadline(deadline time.Time) error {

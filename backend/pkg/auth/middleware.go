@@ -207,7 +207,7 @@ func serveWithRefreshDelivery(
 	next.ServeHTTP(refreshWriter, r)
 
 	if !delivery.finished.Load() {
-		refreshWriter.WriteHeader(http.StatusOK)
+		_ = refreshWriter.FlushError()
 	}
 }
 

@@ -236,6 +236,7 @@ func setupConcurrentRefreshMiddleware(t *testing.T, cluster, token string) (http
 		Cache:            fc,
 		TelemetryHandler: &telemetry.RequestHandler{},
 		OidcIdpIssuerURL: srv.URL,
+		// C will be generated successfully, but its caller cancels before cookie delivery.
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -642,7 +643,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		callMu.Unlock()
 
 		idToken := "TOKEN_B"
-		expiresIn := 1
+		expiresIn := -1
 
 		if call > 1 {
 			idToken = "TOKEN_C"
@@ -667,6 +668,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 	var downstreamMu sync.Mutex
 
 	downstreamCalls := 0
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		downstreamMu.Lock()
 		downstreamCalls++
@@ -676,6 +678,8 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		if call == 1 {
 			close(firstDownstream)
 			<-releaseFirst
+		} else {
+			cancelSecond()
 		}
 
 		w.WriteHeader(http.StatusOK)
@@ -706,7 +710,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 	<-firstDownstream
 
 	secondReq := httptest.NewRequestWithContext(
-		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+		secondCtx, http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	secondReq.Header.Set("Authorization", "Bearer "+token)
 	addBrowserToken(secondReq, cluster, token)
@@ -718,17 +722,17 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 	<-firstDone
 
 	firstResp := firstRec.Result()
-	_, firstWroteCookie := findAuthCookie(firstResp, cluster)
+	firstCookie, firstWroteCookie := findAuthCookie(firstResp, cluster)
 	_ = firstResp.Body.Close()
 
-	assert.False(t, firstWroteCookie, "the delayed older generation must not write its cookie")
+	require.True(t, firstWroteCookie, "the live older response should receive the latest refresh")
+	assert.Equal(t, "TOKEN_C", firstCookie)
 
 	secondResp := secondRec.Result()
-	cookie, secondWroteCookie := findAuthCookie(secondResp, cluster)
+	_, secondWroteCookie := findAuthCookie(secondResp, cluster)
 	_ = secondResp.Body.Close()
 
-	require.True(t, secondWroteCookie)
-	assert.Equal(t, "TOKEN_C", cookie)
+	assert.False(t, secondWroteCookie)
 
 	callMu.Lock()
 	assert.Equal(t, 2, calls)
