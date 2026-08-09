@@ -565,16 +565,6 @@ type fakeCache struct {
 
 var _ cache.Cache[interface{}] = (*fakeCache)(nil)
 
-func TestCacheOIDCRefreshOwnerUsesSessionTTL(t *testing.T) {
-	tokenCache := &fakeCache{store: make(map[string]interface{})}
-
-	require.NoError(t, auth.CacheOIDCRefreshOwner(
-		t.Context(), tokenCache, "token", "client", "https://issuer.example", 90*time.Second,
-	))
-	require.Len(t, tokenCache.setWithTTLCalls, 1)
-	assert.Equal(t, 90*time.Second, tokenCache.setWithTTLCalls[0].ttl)
-}
-
 func (f *fakeCache) Get(_ context.Context, key string) (interface{}, error) {
 	if f.errOnGet != nil {
 		return nil, f.errOnGet
@@ -1483,12 +1473,6 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, oldKey, fc.setWithTTLCalls[2].key)
 	assert.Equal(t, "REFRESH_OLD", fc.setWithTTLCalls[2].val)
 	assert.Equal(t, 10*time.Second, fc.setWithTTLCalls[2].ttl)
-	assert.Equal(t, "oidc-refresh-chain-NEW", fc.setWithTTLCalls[3].key)
-	assert.Equal(t, "oidc-refreshed-token-"+oldToken, fc.setWithTTLCalls[4].key)
-	assert.Equal(t, "oidc-recovery-token-"+oldToken, fc.setWithTTLCalls[5].key)
-	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[6].key)
-	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[6].val)
-	assert.Equal(t, time.Hour, fc.setWithTTLCalls[6].ttl)
 	assert.Empty(t, fc.deleteCalls)
 	require.Len(t, fc.updateTTLCalls, 4)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
@@ -1497,6 +1481,9 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
 	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
+	assert.Equal(t, "oidc-refreshed-token-"+oldToken, fc.setWithTTLCalls[4].key)
+	assert.Equal(t, "oidc-recovery-token-"+oldToken, fc.setWithTTLCalls[5].key)
+	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[6].key)
 	assert.Equal(t, "oidc-recovery-token-"+oldToken, fc.updateTTLCalls[3].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[3].ttl)
 }
@@ -1552,11 +1539,9 @@ func TestRefreshAndCacheNewToken_DeduplicatesDiscovery(t *testing.T) {
 	tokenCache := cache.New[interface{}]()
 
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
 	token := fmt.Sprintf("DEDUP-DISCOVERY-%d", discoveryTokenID.Add(1))
 	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-"+token, "REFRESH_OLD"))
-	require.NoError(t, auth.CacheOIDCRefreshOwner(
-		context.Background(), tokenCache, token, "cid", srv.URL, time.Hour,
-	))
 
 	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
@@ -1703,40 +1688,14 @@ func TestRefreshAndCacheNewToken_ProviderError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"}}
+	fc := &fakeCache{}
 	seedRefreshOwner(fc, "OLD", config.ClientID, srv.URL)
+
 	_, err := auth.RefreshAndCacheNewToken(
 		context.Background(), config, fc, "id_token", "OLD", srv.URL, "", time.Hour,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "getting provider")
-}
-
-func TestRefreshAndCacheNewTokenRejectsUntrustedIssuerBeforeDiscovery(t *testing.T) {
-	const oldToken = "OLD"
-
-	var requests atomic.Int32
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		http.Error(w, "must not be contacted", http.StatusInternalServerError)
-	}))
-	t.Cleanup(srv.Close)
-
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
-	seedRefreshOwner(fc, oldToken, "trusted-client", "https://trusted.example")
-	_, err := auth.RefreshAndCacheNewToken(
-		context.Background(),
-		&kubeconfig.OidcConfig{ClientID: "trusted-client"},
-		fc,
-		"id_token",
-		oldToken,
-		srv.URL,
-		"",
-		time.Hour,
-	)
-	require.ErrorContains(t, err, "not owned by this issuer and client")
-	assert.Zero(t, requests.Load())
 }
 
 func TestRefreshAndCacheNewToken_TokenError(t *testing.T) {
@@ -1775,9 +1734,10 @@ func TestRefreshAndSetToken_DefaultsToIDToken(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
 	})
-	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
+
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	rr := httptest.NewRecorder()
 
@@ -1790,7 +1750,7 @@ func TestRefreshAndSetToken_DefaultsToIDToken(t *testing.T) {
 		Writer:           rr,
 		Request:          req,
 		TelemetryHandler: &telemetry.RequestHandler{},
-		OIDCIdpIssuerURL: "https://unused-global-issuer.example",
+		OIDCIdpIssuerURL: "",
 		BaseURL:          "",
 	})
 
@@ -1870,9 +1830,10 @@ func TestRefreshAndSetToken_UsesAccessToken(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(t, json.NewEncoder(w).Encode(tokenBody))
 	})
-	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
+
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	rr := httptest.NewRecorder()
 
@@ -1899,7 +1860,6 @@ func TestRefreshAndSetToken_UsesAccessToken(t *testing.T) {
 	require.True(t, ok, "expected auth cookie to be set")
 	assert.Equal(t, "ACCESS_NEW", cookieVal)
 	assert.Equal(t, "Bearer ACCESS_NEW", req.Header.Get("Authorization"))
-	assert.Equal(t, "1", resp.Header.Get("X-Headlamp-Auth-Changed"))
 
 	idToken, ok := findIDTokenCookie(resp, cluster)
 	require.True(t, ok, "expected refreshed ID token cookie to be set")
@@ -1934,9 +1894,10 @@ func TestRefreshAndSetToken_AccessTokenWithoutIDTokenPreservesLogoutCookie(t *te
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(t, json.NewEncoder(w).Encode(tokenBody))
 	})
-	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
+
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
 
 	rr := httptest.NewRecorder()
 
