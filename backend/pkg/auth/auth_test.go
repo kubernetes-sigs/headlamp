@@ -874,8 +874,8 @@ func TestGetNewToken_Success(t *testing.T) {
 
 	// CacheRefreshedToken side-effects, plus the recent-refresh-outcome write
 	// keyed by the old token (see refreshedTokenKeyPrefix).
-	if len(fc.setCalls) != 1 || len(fc.setWithTTLCalls) != 3 {
-		t.Fatalf("expected Set=1, SetWithTTL=3; got Set=%d, SetWithTTL=%d",
+	if len(fc.setCalls) != 1 || len(fc.setWithTTLCalls) != 4 {
+		t.Fatalf("expected Set=1, SetWithTTL=4; got Set=%d, SetWithTTL=%d",
 			len(fc.setCalls), len(fc.setWithTTLCalls))
 	}
 
@@ -900,7 +900,7 @@ func TestGetNewToken_Success(t *testing.T) {
 	assert.Equal(t, "oidc-id-token-OLD", fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
 
-	refreshCall := fc.setWithTTLCalls[2]
+	refreshCall := fc.setWithTTLCalls[3]
 	if refreshCall.key != "oidc-refreshed-token-OLD" || refreshCall.ttl != 10*time.Second {
 		t.Fatalf("SetWithTTL = {%q,%v,%v}, want key %q, ttl %v",
 			refreshCall.key, refreshCall.val, refreshCall.ttl, "oidc-refreshed-token-OLD", 10*time.Second)
@@ -928,10 +928,11 @@ func TestGetNewToken_IDTokenOmittedRetainsRotatedRefreshToken(t *testing.T) {
 	require.Len(t, fc.setCalls, 1)
 	assert.Equal(t, "oidc-token-OLD", fc.setCalls[0].key)
 	assert.Equal(t, refreshNew, fc.setCalls[0].val)
-	require.Len(t, fc.setWithTTLCalls, 2)
+	require.Len(t, fc.setWithTTLCalls, 3)
 	assert.Equal(t, "oidc-id-token-OLD", fc.setWithTTLCalls[0].key)
-	assert.Equal(t, "oidc-refreshed-token-OLD", fc.setWithTTLCalls[1].key)
-	assert.NotNil(t, fc.setWithTTLCalls[1].val)
+	assert.Equal(t, "oidc-refresh-chain-OLD", fc.setWithTTLCalls[1].key)
+	assert.Equal(t, "oidc-refreshed-token-OLD", fc.setWithTTLCalls[2].key)
+	assert.NotNil(t, fc.setWithTTLCalls[2].val)
 	assert.Empty(t, fc.deleteCalls)
 }
 
@@ -1098,8 +1099,8 @@ func TestGetNewToken_ConcurrentRefresh_Deduplicates(t *testing.T) {
 	}
 
 	require.Len(t, fc.setCalls, 1, "expected exactly one cache write for the new refresh token")
-	require.Len(t, fc.setWithTTLCalls, 3,
-		"expected writes for the refreshed ID token, retired refresh token, and recent-refresh outcome")
+	require.Len(t, fc.setWithTTLCalls, 4,
+		"expected writes for the ID token, refresh chain, retired refresh token, and recent outcome")
 }
 
 // TestGetNewToken_ReusesRecentRefreshForSameOldToken reproduces the race
@@ -1195,6 +1196,7 @@ func TestGetNewToken_ExpiredRecentRefreshJoinsSuccessorSingleflight(t *testing.T
 		Expiry:      time.Now().Add(-time.Minute),
 	}
 	tokenCache := cache.New[interface{}]()
+
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 
 	ctx := context.Background()
@@ -1307,17 +1309,18 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, "oidc-token-NEW", fc.setCalls[0].key)
 	assert.Equal(t, refreshNew, fc.setCalls[0].val)
 
-	require.Len(t, fc.setWithTTLCalls, 4)
+	require.Len(t, fc.setWithTTLCalls, 5)
 	assert.Equal(t, "oidc-id-token-NEW", fc.setWithTTLCalls[0].key)
 	assert.Equal(t, "NEW", fc.setWithTTLCalls[0].val)
 	assert.Positive(t, fc.setWithTTLCalls[0].ttl)
 	assert.Equal(t, oldKey, fc.setWithTTLCalls[1].key)
 	assert.Equal(t, "REFRESH_OLD", fc.setWithTTLCalls[1].val)
 	assert.Equal(t, 10*time.Second, fc.setWithTTLCalls[1].ttl)
-	assert.Equal(t, "oidc-refreshed-token-"+oldToken, fc.setWithTTLCalls[2].key)
-	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[3].key)
-	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[3].val)
-	assert.Equal(t, time.Hour, fc.setWithTTLCalls[3].ttl)
+	assert.Equal(t, "oidc-refresh-chain-NEW", fc.setWithTTLCalls[2].key)
+	assert.Equal(t, "oidc-refreshed-token-"+oldToken, fc.setWithTTLCalls[3].key)
+	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[4].key)
+	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[4].val)
+	assert.Equal(t, time.Hour, fc.setWithTTLCalls[4].ttl)
 	assert.Empty(t, fc.deleteCalls)
 	require.Len(t, fc.updateTTLCalls, 2)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)

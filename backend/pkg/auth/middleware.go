@@ -167,6 +167,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				OIDCValidatorIdpIssuerURL: config.OidcValidatorIdpIssuerURL,
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
+				DeferCookieDelivery:       true,
 			})
 			if !refreshAttempted {
 				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
@@ -179,18 +180,37 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				MarkOIDCRefreshedRequest(r)
 			}
 
-			responseWriter := w
-			if delivery != nil {
-				responseWriter = &refreshResponseWriter{
-					ResponseWriter: w,
-					delivery:       delivery,
-				}
-				defer delivery.releaseIfCanceled(ctx)
-			}
-
-			next.ServeHTTP(responseWriter, r)
+			serveWithRefreshDelivery(ctx, w, r, next, delivery)
 		})
 	}
+}
+
+func serveWithRefreshDelivery(
+	ctx context.Context,
+	w http.ResponseWriter,
+	r *http.Request,
+	next http.Handler,
+	delivery *cookieDelivery,
+) {
+	if delivery == nil {
+		next.ServeHTTP(w, r)
+
+		return
+	}
+
+	refreshWriter := &refreshResponseWriter{
+		ResponseWriter: w,
+		delivery:       delivery,
+		ctx:            ctx,
+	}
+	defer delivery.finish(false)
+
+	next.ServeHTTP(refreshWriter, r)
+
+	if !delivery.finished.Load() {
+		refreshWriter.WriteHeader(http.StatusOK)
+	}
+
 }
 
 // shouldUseUnsafeServiceAccountToken reports whether the config is running

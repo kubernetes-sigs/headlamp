@@ -327,6 +327,66 @@ func TestNewOIDCTokenRefreshMiddleware_RefreshesEachCookieDestination(t *testing
 	mu.Unlock()
 }
 
+func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse(t *testing.T) {
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	const cluster = "informational-response"
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		assert.Empty(t, w.Header().Values("Set-Cookie"), "cookies must be staged only after a final claim")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusOK)
+	})
+	middleware := setupRefreshMiddlewareWithHandler(
+		t,
+		[]string{cluster},
+		token,
+		srv.URL,
+		next,
+	)
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/"+cluster+"/api",
+		nil,
+	)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+
+	middleware.ServeHTTP(rec, req)
+
+	resp := rec.Result()
+	cookie, ok := findAuthCookie(resp, cluster)
+	_ = resp.Body.Close()
+
+	require.True(t, ok)
+	assert.Equal(t, "NEW", cookie)
+}
+
+type informationalResponseWriter struct {
+	*httptest.ResponseRecorder
+	informational []int
+}
+
+func (w *informationalResponseWriter) WriteHeader(statusCode int) {
+	if statusCode >= 100 && statusCode < 200 {
+		w.informational = append(w.informational, statusCode)
+		w.Header().Del("Set-Cookie")
+
+		return
+	}
+
+	w.ResponseRecorder.WriteHeader(statusCode)
+}
+
+//nolint:funlen // Coordinates cancellation during refresh with a live follower.
 func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *testing.T) {
 	token := makeJWTWithPayload(t, map[string]interface{}{
 		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
@@ -349,8 +409,9 @@ func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *test
 
 	const cluster = "canceled-winner"
 
-	next := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		cancel()
+		w.WriteHeader(http.StatusOK)
 	})
 	middleware := setupRefreshMiddlewareWithHandler(
 		t,
@@ -396,6 +457,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 	token := makeJWTWithPayload(t, map[string]interface{}{
 		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
 	})
+
 	var (
 		callMu sync.Mutex
 		calls  int
@@ -409,6 +471,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 
 		idToken := "TOKEN_B"
 		expiresIn := 1
+
 		if call > 1 {
 			idToken = "TOKEN_C"
 			expiresIn = 3600
@@ -428,6 +491,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 
 	firstDownstream := make(chan struct{})
 	releaseFirst := make(chan struct{})
+
 	var downstreamMu sync.Mutex
 
 	downstreamCalls := 0
@@ -456,9 +520,11 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	firstReq.Header.Set("Authorization", "Bearer "+token)
+
 	firstRec := httptest.NewRecorder()
 
 	firstDone := make(chan struct{})
+
 	go func() {
 		middleware.ServeHTTP(firstRec, firstReq)
 		close(firstDone)
@@ -470,6 +536,7 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
 	)
 	secondReq.Header.Set("Authorization", "Bearer "+token)
+
 	secondRec := httptest.NewRecorder()
 
 	middleware.ServeHTTP(secondRec, secondReq)
@@ -479,11 +546,13 @@ func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCooki
 	firstResp := firstRec.Result()
 	_, firstWroteCookie := findAuthCookie(firstResp, cluster)
 	_ = firstResp.Body.Close()
+
 	assert.False(t, firstWroteCookie, "the delayed older generation must not write its cookie")
 
 	secondResp := secondRec.Result()
 	cookie, secondWroteCookie := findAuthCookie(secondResp, cluster)
 	_ = secondResp.Body.Close()
+
 	require.True(t, secondWroteCookie)
 	assert.Equal(t, "TOKEN_C", cookie)
 
