@@ -2699,9 +2699,9 @@ func clearCookiePrefixChunk(
 	secure bool,
 	cookiePath, prefix string,
 	index int,
-) {
+) bool {
 	if registryCleanupHeaders(w) >= maxRegistryCleanupHeaders {
-		return
+		return false
 	}
 
 	// G124: Secure is set from IsSecureContext so localhost development still works.
@@ -2715,6 +2715,8 @@ func clearCookiePrefixChunk(
 		MaxAge:   -1,
 	}
 	http.SetCookie(w, cookie)
+
+	return true
 }
 
 // splitToken splits a token into chunks of a given size.

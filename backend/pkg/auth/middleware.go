@@ -152,6 +152,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			authorizationBeforeRefresh := r.Header.Get("Authorization")
+
 			refreshAttempted, delivery := refreshTokenIfNeeded(RefreshAndSetTokenParams{
 				Ctx:                       ctx,
 				OIDCAuthConfig:            oidcAuthConfig,
@@ -175,7 +176,8 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			authorizationAfterRefresh := r.Header.Get("Authorization")
-			if authorizationAfterRefresh != "" && authorizationAfterRefresh != authorizationBeforeRefresh {
+			if authorizationAfterRefresh != "" &&
+				authorizationAfterRefresh != authorizationBeforeRefresh {
 				MarkOIDCRefreshedRequest(r)
 			}
 
@@ -202,11 +204,15 @@ func serveWithRefreshDelivery(
 		delivery:       delivery,
 		ctx:            ctx,
 	}
-	defer delivery.finish(false)
+	defer func() {
+		if !refreshWriter.hijacked {
+			delivery.finish(false)
+		}
+	}()
 
 	next.ServeHTTP(refreshWriter, r)
 
-	if !delivery.finished.Load() {
+	if !refreshWriter.hijacked && !delivery.finished.Load() {
 		_ = refreshWriter.FlushError()
 	}
 }
