@@ -2140,14 +2140,6 @@ func TestCanceledBrowserFollowerRegistersCookieIntentBeforeSharedRefreshComplete
 		oidcKeyPrefix+token,
 		"REFRESH_OLD",
 	))
-	require.NoError(t, CacheOIDCRefreshOwner(
-		context.Background(),
-		tokenCache,
-		token,
-		"cid",
-		server.URL,
-		time.Hour,
-	))
 	require.NoError(t, tokenCache.Set(
 		context.Background(),
 		oidcIDTokenKeyPrefix+token,
@@ -2269,14 +2261,6 @@ func TestCanceledSuccessorFollowerKeepsPendingCookieIntent(t *testing.T) {
 
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 	require.NoError(t, tokenCache.Set(context.Background(), oidcKeyPrefix+token, "REFRESH_B"))
-	require.NoError(t, CacheOIDCRefreshOwner(
-		context.Background(),
-		tokenCache,
-		token,
-		"cid",
-		server.URL,
-		time.Hour,
-	))
 	require.NoError(t, tokenCache.Set(
 		context.Background(),
 		refreshChainKeyPrefix+token,

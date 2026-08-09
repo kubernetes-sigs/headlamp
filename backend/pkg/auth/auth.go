@@ -52,23 +52,7 @@ import (
 )
 
 const (
-	oldTokenTTL             = time.Second * 10 // seconds
-	oidcKeyPrefix           = "oidc-token-"
-	oidcIDTokenKeyPrefix    = "oidc-id-token-"        // #nosec G101 -- cache key prefix, not a credential
-	oidcOwnerKeyPrefix      = "oidc-token-owner-"     // #nosec G101 -- cache key prefix, not a credential
-	refreshedTokenKeyPrefix = "oidc-refreshed-token-" //nolint:gosec // cache key prefix, not a credential
-	recoveryTokenKeyPrefix  = "oidc-recovery-token-"  //nolint:gosec // cache key prefix, not a credential
-	refreshChainKeyPrefix   = "oidc-refresh-chain-"   // #nosec G101 -- cache key prefix, not a credential
-	defaultIDTokenTTL       = 24 * time.Hour
-	clusterLogField         = "cluster"
-	idCookieMetaPrefix      = "oidc-id-cookie-meta-"
-	maxIDCookieHistory      = 16
-	maxIDCleanupHeaders     = maxIDTokenChunks
-	maxCookieDestinations   = 64
-	// refreshTimeout bounds the detached context used for the shared IdP
-	// exchange in GetNewToken, so a hung IdP can't block waiting callers
-	// indefinitely.
-	refreshTimeout = 30 * time.Second
+	oidcOwnerKeyPrefix = "oidc-token-owner-" // #nosec G101 -- cache key prefix, not a credential
 )
 
 func oidcRefreshOwnerValue(clientID, issuerURL string) string {
@@ -133,6 +117,25 @@ func expireOIDCRefreshOwner(
 
 	return nil
 }
+
+const (
+	oldTokenTTL             = time.Second * 10 // seconds
+	oidcKeyPrefix           = "oidc-token-"
+	oidcIDTokenKeyPrefix    = "oidc-id-token-"        // #nosec G101 -- cache key prefix, not a credential
+	refreshedTokenKeyPrefix = "oidc-refreshed-token-" //nolint:gosec // cache key prefix, not a credential
+	recoveryTokenKeyPrefix  = "oidc-recovery-token-"  //nolint:gosec // cache key prefix, not a credential
+	refreshChainKeyPrefix   = "oidc-refresh-chain-"   // #nosec G101 -- cache key prefix, not a credential
+	defaultIDTokenTTL       = 24 * time.Hour
+	clusterLogField         = "cluster"
+	idCookieMetaPrefix      = "oidc-id-cookie-meta-"
+	maxIDCookieHistory      = 16
+	maxIDCleanupHeaders     = maxIDTokenChunks
+	maxCookieDestinations   = 64
+	// refreshTimeout bounds the detached context used for the shared IdP
+	// exchange in GetNewToken, so a hung IdP can't block waiting callers
+	// indefinitely.
+	refreshTimeout = 30 * time.Second
+)
 
 // refreshGroup deduplicates concurrent OIDC refreshes for the same token.
 //
@@ -3303,7 +3306,7 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		issuerURL,
 	)
 
-	result, err := awaitSharedRefresh(ctx, key, policy, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+	return awaitSharedRefresh(ctx, key, policy, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
 		result, err := refreshTokenAfterCache(
 			refreshCtx,
 			oidcAuthConfig,
@@ -3321,11 +3324,6 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 
 		return result, err
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
 }
 
 func retainValidatedRecoveryOwner(
@@ -3411,16 +3409,6 @@ func refreshTokenAfterCache(
 	chainID := refreshChainID(ctx, tokenCache, token)
 	if recoveryResult != nil {
 		chainID = recoveryResult.chainID
-	}
-
-	if err := requireOIDCRefreshOwner(
-		ctx,
-		tokenCache,
-		token,
-		oidcAuthConfig.ClientID,
-		issuerURL,
-	); err != nil {
-		return nil, err
 	}
 
 	provider, err := oidc.NewProvider(ctx, issuerURL)

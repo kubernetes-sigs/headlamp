@@ -2174,7 +2174,8 @@ func TestDeferredLoginCleanupRetainsSeveralCutoffsUntilBootstrap(t *testing.T) {
 		bootstrapRequest.AddCookie(cookie)
 	}
 
-	setRequestSessionExpiry(bootstrapRequest, time.Now().Add(time.Hour))
+	require.True(t, PreserveSessionExpiry(bootstrapRequest, cluster))
+	bootstrapRequest.Header.Del("Cookie")
 
 	bootstrapResponse := httptest.NewRecorder()
 	require.NoError(t, SetMultiplexerTokenCookie(
@@ -2185,6 +2186,7 @@ func TestDeferredLoginCleanupRetainsSeveralCutoffsUntilBootstrap(t *testing.T) {
 		"",
 		3600,
 	))
+	jar.SetCookies(callbackURL, bootstrapResponse.Result().Cookies())
 	jar.SetCookies(clusterURL, bootstrapResponse.Result().Cookies())
 	jar.SetCookies(logoutURL, bootstrapResponse.Result().Cookies())
 	jar.SetCookies(socketURL, bootstrapResponse.Result().Cookies())
@@ -2206,6 +2208,22 @@ func TestDeferredLoginCleanupRetainsSeveralCutoffsUntilBootstrap(t *testing.T) {
 		}
 
 		assert.Equal(t, 1, count, "obsolete cutoff cookies remain for %s", candidate.prefix)
+	}
+
+	registryRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, callbackURL.String(), nil)
+	for _, cookie := range jar.Cookies(callbackURL) {
+		registryRequest.AddCookie(cookie)
+	}
+
+	for _, markerName := range []string{
+		"headlamp-login-auth-" + EncodeClusterForURL(cluster),
+		"headlamp-login-id-token-" + EncodeClusterForURL(cluster),
+		"headlamp-login-multiplexer-" + EncodeClusterForURL(cluster),
+	} {
+		entries := loginMarkerRegistryEntries(registryRequest, markerName)
+		require.NotEmpty(t, entries)
+		assert.Empty(t, entries[len(entries)-1].CleanupCutoffs)
+		assert.Zero(t, entries[len(entries)-1].PreviousCutoff)
 	}
 }
 
