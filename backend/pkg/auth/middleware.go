@@ -210,7 +210,6 @@ func serveWithRefreshDelivery(
 	if !delivery.finished.Load() {
 		refreshWriter.WriteHeader(http.StatusOK)
 	}
-
 }
 
 // shouldUseUnsafeServiceAccountToken reports whether the config is running

@@ -896,9 +896,11 @@ func TestGetNewToken_Success(t *testing.T) {
 	}
 
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 1)
+	require.Len(t, fc.updateTTLCalls, 2)
 	assert.Equal(t, "oidc-id-token-OLD", fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
+	assert.Equal(t, "oidc-refresh-chain-OLD", fc.updateTTLCalls[1].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
 
 	refreshCall := fc.setWithTTLCalls[3]
 	if refreshCall.key != "oidc-refreshed-token-OLD" || refreshCall.ttl != 10*time.Second {
@@ -1322,11 +1324,13 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[4].val)
 	assert.Equal(t, time.Hour, fc.setWithTTLCalls[4].ttl)
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 2)
+	require.Len(t, fc.updateTTLCalls, 3)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
-	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[1].key)
+	assert.Equal(t, "oidc-refresh-chain-"+oldToken, fc.updateTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
+	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
 }
 
 func TestRefreshAndCacheNewToken_ValidatorIssuerOverride(t *testing.T) {
@@ -1469,6 +1473,45 @@ func TestRefreshAndSetToken_DefaultsToIDToken(t *testing.T) {
 	idToken, ok := findIDTokenCookie(resp, cluster)
 	require.True(t, ok, "expected refreshed ID token cookie to be set")
 	assert.Equal(t, "NEW", idToken)
+}
+
+func TestRefreshAndSetToken_ImmediateFollowerUpdatesAuthorization(t *testing.T) {
+	const (
+		oldToken = "OLD"
+		cluster  = "immediate-follower"
+	)
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+	seedRefreshOwner(fc, oldToken, config.ClientID, srv.URL)
+
+	for range 2 {
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			"/clusters/"+cluster,
+			nil,
+		)
+		rec := httptest.NewRecorder()
+
+		auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+			Ctx:              context.Background(),
+			OIDCAuthConfig:   config,
+			Cache:            fc,
+			Token:            oldToken,
+			Cluster:          cluster,
+			Writer:           rec,
+			Request:          req,
+			TelemetryHandler: &telemetry.RequestHandler{},
+			OIDCIdpIssuerURL: srv.URL,
+		})
+
+		assert.Equal(t, "Bearer NEW", req.Header.Get("Authorization"))
+	}
 }
 
 func TestRefreshAndSetToken_UsesAccessToken(t *testing.T) {
@@ -1680,11 +1723,13 @@ func TestRefreshAndSetToken_AccessTokenWithoutIDTokenPreservesLogoutCookie(t *te
 	assert.Equal(t, "ID_ORIGINAL", idTokenCacheCall.val)
 	assert.Equal(t, 24*time.Hour, idTokenCacheCall.ttl)
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 2)
+	require.Len(t, fc.updateTTLCalls, 3)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
-	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[1].key)
+	assert.Equal(t, "oidc-refresh-chain-"+oldToken, fc.updateTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
+	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
 }
 
 func TestTwoRefreshesFromOldAccessTokenRetainLogoutHint(t *testing.T) {

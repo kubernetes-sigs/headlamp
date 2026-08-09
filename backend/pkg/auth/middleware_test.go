@@ -327,6 +327,7 @@ func TestNewOIDCTokenRefreshMiddleware_RefreshesEachCookieDestination(t *testing
 	mu.Unlock()
 }
 
+//nolint:funlen // Coordinates an early response with a concurrent final response.
 func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse(t *testing.T) {
 	token := makeJWTWithPayload(t, map[string]interface{}{
 		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
@@ -338,9 +339,25 @@ func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse
 
 	const cluster = "informational-response"
 
+	firstInformational := make(chan struct{})
+	releaseFirst := make(chan struct{})
+
+	var nextMu sync.Mutex
+
+	nextCalls := 0
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		assert.Empty(t, w.Header().Values("Set-Cookie"), "cookies must be staged only after a final claim")
-		w.WriteHeader(http.StatusEarlyHints)
+		nextMu.Lock()
+		nextCalls++
+		call := nextCalls
+		nextMu.Unlock()
+
+		if call == 1 {
+			assert.Empty(t, w.Header().Values("Set-Cookie"), "cookies must be staged only after a final claim")
+			w.WriteHeader(http.StatusEarlyHints)
+			close(firstInformational)
+			<-releaseFirst
+		}
+
 		w.WriteHeader(http.StatusOK)
 	})
 	middleware := setupRefreshMiddlewareWithHandler(
@@ -358,16 +375,42 @@ func TestNewOIDCTokenRefreshMiddleware_RestagesCookiesAfterInformationalResponse
 	)
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	rec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+	firstRec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+	firstDone := make(chan struct{})
 
-	middleware.ServeHTTP(rec, req)
+	go func() {
+		middleware.ServeHTTP(firstRec, req)
+		close(firstDone)
+	}()
 
-	resp := rec.Result()
-	cookie, ok := findAuthCookie(resp, cluster)
-	_ = resp.Body.Close()
+	<-firstInformational
+
+	secondReq := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/"+cluster+"/api",
+		nil,
+	)
+	secondReq.Header.Set("Authorization", "Bearer "+token)
+
+	secondRec := &informationalResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+
+	middleware.ServeHTTP(secondRec, secondReq)
+	close(releaseFirst)
+	<-firstDone
+
+	secondResp := secondRec.Result()
+	cookie, ok := findAuthCookie(secondResp, cluster)
+	_ = secondResp.Body.Close()
 
 	require.True(t, ok)
 	assert.Equal(t, "NEW", cookie)
+
+	firstResp := firstRec.Result()
+	_, firstWroteCookie := findAuthCookie(firstResp, cluster)
+	_ = firstResp.Body.Close()
+
+	assert.False(t, firstWroteCookie)
 }
 
 type informationalResponseWriter struct {
@@ -450,6 +493,75 @@ func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *test
 	mu.Lock()
 	assert.Equal(t, 1, calls, "the live follower should reuse the canceled refresh result")
 	mu.Unlock()
+}
+
+//nolint:funlen // Table covers replacement and deletion cookie precedence.
+func TestNewOIDCTokenRefreshMiddleware_PreservesDownstreamTokenCookies(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		value  string
+		maxAge int
+	}{
+		{name: "replacement", value: "replacement"},
+		{name: "deletion", maxAge: -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const cluster = "token-management"
+
+			token := makeJWTWithPayload(t, map[string]interface{}{
+				"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+				"jti": test.name,
+			})
+			srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+			})
+			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.SetCookie(w, &http.Cookie{
+					Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+					Value:    test.value,
+					MaxAge:   test.maxAge,
+					HttpOnly: true,
+					Secure:   true,
+					SameSite: http.SameSiteStrictMode,
+				})
+				w.WriteHeader(http.StatusOK)
+			})
+			middleware := setupRefreshMiddlewareWithHandler(
+				t,
+				[]string{cluster},
+				token,
+				srv.URL,
+				next,
+			)
+			req := httptest.NewRequestWithContext(
+				context.Background(),
+				http.MethodGet,
+				"/clusters/"+cluster+"/api",
+				nil,
+			)
+			req.Header.Set("Authorization", "Bearer "+token)
+
+			rec := httptest.NewRecorder()
+
+			middleware.ServeHTTP(rec, req)
+
+			resp := rec.Result()
+			defer func() { _ = resp.Body.Close() }()
+
+			var matches []*http.Cookie
+
+			for _, cookie := range resp.Cookies() {
+				if cookie.Name == "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0" {
+					matches = append(matches, cookie)
+				}
+			}
+
+			require.Len(t, matches, 1)
+			assert.Equal(t, test.value, matches[0].Value)
+			assert.Equal(t, test.maxAge, matches[0].MaxAge)
+		})
+	}
 }
 
 //nolint:funlen // Regression test coordinates delayed cookie delivery across two refresh generations.
