@@ -152,7 +152,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			authorizationBeforeRefresh := r.Header.Get("Authorization")
-			RefreshAndSetToken(RefreshAndSetTokenParams{
+			refreshAttempted := RefreshTokenIfNeeded(RefreshAndSetTokenParams{
 				Ctx:                       ctx,
 				OIDCAuthConfig:            oidcAuthConfig,
 				Cache:                     config.Cache,
@@ -168,6 +168,11 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
 			})
+			if !refreshAttempted {
+				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
+
+				status = "token_valid"
+			}
 
 			authorizationAfterRefresh := r.Header.Get("Authorization")
 			if authorizationAfterRefresh != "" && authorizationAfterRefresh != authorizationBeforeRefresh {
