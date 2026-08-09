@@ -20,6 +20,7 @@ import (
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -181,6 +182,68 @@ func TestRefreshResponseWriterHijackCommitsAfterUpgradeWrite(t *testing.T) {
 	}
 }
 
+func TestRefreshResponseWriterHijackCommitsBufferedSwitchingProtocols(t *testing.T) {
+	chain := "buffered-101-chain"
+	destination := "cluster\x00base"
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, claimed := result.claimCookieWrite(context.Background(), destination)
+	require.True(t, claimed)
+
+	rawServerConn, clientConn := net.Pipe()
+	serverConn := &deadlineRecordingConn{Conn: rawServerConn}
+
+	t.Cleanup(func() {
+		_ = serverConn.Close()
+		_ = clientConn.Close()
+	})
+
+	underlying := &hijackResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		hijack: func() (net.Conn, *bufio.ReadWriter, error) {
+			return serverConn, bufio.NewReadWriter(
+				bufio.NewReader(serverConn),
+				bufio.NewWriter(serverConn),
+			), nil
+		},
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            context.Background(),
+	}
+	writer.WriteHeader(http.StatusSwitchingProtocols)
+	require.NoError(t, writer.FlushError())
+
+	conn, readWriter, err := writer.Hijack()
+	require.NoError(t, err)
+	assert.True(t, delivery.finished.Load())
+	assert.Equal(t, http.StatusSwitchingProtocols, underlying.Code)
+	assert.Same(t, serverConn, conn)
+	assert.True(t, serverConn.writeDeadline.IsZero())
+
+	received := make(chan string, 1)
+	go func() {
+		payload := make([]byte, len("websocket-frame"))
+
+		_, readErr := io.ReadFull(clientConn, payload)
+		if readErr == nil {
+			received <- string(payload)
+		}
+	}()
+
+	_, err = readWriter.WriteString("websocket-frame")
+	require.NoError(t, err)
+	require.NoError(t, readWriter.Flush())
+	assert.Equal(t, "websocket-frame", <-received)
+}
+
 func TestRefreshResponseWriterHijackFailureReleasesClaim(t *testing.T) {
 	chain := "hijack-failure-chain"
 	destination := "cluster\x00base"
@@ -213,6 +276,8 @@ func TestRefreshResponseWriterHijackFailureReleasesClaim(t *testing.T) {
 	if _, _, err := writer.Hijack(); err == nil {
 		t.Fatal("expected hijack failure")
 	}
+
+	assert.Empty(t, underlying.Header().Values("Set-Cookie"))
 
 	retry, claimed := result.claimCookieWrite(context.Background(), destination)
 	if !claimed {
@@ -618,6 +683,19 @@ func TestRefreshResponseWriterSnapshotsHeadersAtFirstFinalStatus(t *testing.T) {
 	assert.Empty(t, underlying.Header().Get("X-After"))
 }
 
+func TestRefreshResponseWriterPreservesDynamicTrailers(t *testing.T) {
+	writer := newTestRefreshResponseWriter(make(http.Header))
+	underlying := writer.ResponseWriter.(*recordingHeaderResponseWriter)
+
+	writer.WriteHeader(http.StatusOK)
+	underlying.Header().Set(http.TrailerPrefix+"X-Result", "complete")
+
+	_, err := writer.Write([]byte("payload"))
+	require.NoError(t, err)
+
+	assert.Equal(t, "complete", underlying.Header().Get(http.TrailerPrefix+"X-Result"))
+}
+
 func newTestRefreshResponseWriter(header http.Header) *refreshResponseWriter {
 	result := &tokenRefreshResult{
 		token:        &oauth2.Token{AccessToken: "token"},
@@ -983,7 +1061,7 @@ func TestLatestRefreshPublicationWinsAgainstCleanup(t *testing.T) {
 	cleanupDone := make(chan struct{})
 
 	go func() {
-		runLatestRefreshCleanup(chain, state, time.Millisecond)
+		runLatestRefreshCleanup(chain, state, 300*time.Millisecond)
 		close(cleanupDone)
 	}()
 
@@ -1023,6 +1101,508 @@ func TestLatestRefreshCleanupUsesRemainingIdleInterval(t *testing.T) {
 	if _, ok := latestRefreshByChain.Load(chain); ok {
 		t.Fatal("latest refresh state was retained beyond the remaining idle interval")
 	}
+}
+
+func TestRecoveryRetirementIsFixedPerAlias(t *testing.T) {
+	result := &tokenRefreshResult{sourceToken: "TOKEN_B"}
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = tokenCache.Close() })
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		recoveryTokenKeyPrefix+"TOKEN_A",
+		"result",
+	))
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		recoveryTokenKeyPrefix+"TOKEN_B",
+		"result",
+	))
+
+	result.retireRecovery(tokenCache, recoveryTokenKeyPrefix+"TOKEN_A")
+	result.retireRecovery(tokenCache, recoveryTokenKeyPrefix+"TOKEN_A")
+
+	_, retiredA := result.recoveryRetirementKeys().Load(recoveryTokenKeyPrefix + "TOKEN_A")
+	_, retiredB := result.recoveryRetirementKeys().Load(recoveryTokenKeyPrefix + "TOKEN_B")
+
+	assert.True(t, retiredA)
+	assert.True(t, retiredB)
+}
+
+func TestPendingCookieDestinationsSurviveRefreshGenerations(t *testing.T) {
+	const (
+		chain       = "shared-pending-generation-chain"
+		destination = "cluster\x00base"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	first := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "A",
+	}
+	recordPendingCookieDelivery(chain, destination, "A")
+	recordLatestRefreshResult(chain, first)
+	assert.True(t, first.hasPendingCookieDelivery())
+
+	latest := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "B",
+	}
+	recordLatestRefreshResult(chain, latest)
+
+	assert.True(t, latest.hasPendingCookieDelivery())
+	latest.markPendingCookieDelivery(destination)
+
+	committed := &cookieDeliveryState{}
+	committed.committedGeneration.Store(first.generation)
+	latestCookieDelivery.Store(cookieDeliveryKey(chain, destination), committed)
+	assert.True(t, first.hasPendingCookieDelivery())
+
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
+	latest.completeCookieDelivery(destination)
+
+	_, pending := first.pendingCookieDestinations().Load(
+		pendingCookieIntentKey{destination: destination, ownerToken: "A"},
+	)
+	assert.False(t, pending)
+	assert.False(t, first.hasPendingCookieDelivery())
+	assert.False(t, latest.hasPendingCookieDelivery())
+}
+
+//nolint:funlen // Coordinates a blocked header-only leader with a canceled browser follower.
+func TestCanceledBrowserFollowerRegistersCookieIntentBeforeSharedRefreshCompletes(t *testing.T) {
+	const (
+		token       = "CANCELED_BROWSER_FOLLOWER"
+		cluster     = "canceled-browser-follower"
+		destination = cluster + "\x00"
+	)
+
+	latestRefreshByChain.Delete(token)
+	t.Cleanup(func() { latestRefreshByChain.Delete(token) })
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	var enterOnce sync.Once
+
+	var server *httptest.Server
+
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                 server.URL,
+				"authorization_endpoint": server.URL + "/authorize",
+				"token_endpoint":         server.URL + "/token",
+				"jwks_uri":               server.URL + "/keys",
+			}))
+
+			return
+		}
+
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "NEW_ACCESS",
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"refresh_token": "NEW_REFRESH",
+		}))
+	}))
+	t.Cleanup(server.Close)
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		oidcKeyPrefix+token,
+		"REFRESH_OLD",
+	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		token,
+		"cid",
+		server.URL,
+		time.Hour,
+	))
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		oidcIDTokenKeyPrefix+token,
+		"OLD_ID_TOKEN",
+	))
+
+	newParams := func(ctx context.Context, browser bool) RefreshAndSetTokenParams {
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/clusters/"+cluster, nil)
+		if !browser {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		return RefreshAndSetTokenParams{
+			Ctx:                ctx,
+			OIDCAuthConfig:     &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+			Cache:              tokenCache,
+			Token:              token,
+			Cluster:            cluster,
+			Writer:             httptest.NewRecorder(),
+			Request:            request,
+			TelemetryHandler:   &telemetry.RequestHandler{},
+			OIDCUseAccessToken: true,
+			OIDCIdpIssuerURL:   server.URL,
+			SessionTTL:         3600,
+		}
+	}
+
+	leaderDone := make(chan struct{})
+
+	go func() {
+		_ = refreshAndSetToken(newParams(context.Background(), false), true)
+
+		close(leaderDone)
+	}()
+
+	<-entered
+
+	followerCtx, cancelFollower := context.WithCancel(context.Background())
+	cancelFollower()
+
+	followerStarted := make(chan struct{})
+	followerDone := make(chan struct{})
+
+	go func() {
+		close(followerStarted)
+
+		_ = refreshAndSetToken(newParams(followerCtx, true), true)
+
+		close(followerDone)
+	}()
+
+	<-followerStarted
+	<-followerDone
+
+	close(release)
+	<-leaderDone
+
+	result := latestRefreshResult(token)
+	require.NotNil(t, result)
+	_, pending := result.pendingCookieDestinations().Load(
+		pendingCookieIntentKey{destination: destination, ownerToken: token},
+	)
+	assert.True(t, pending)
+	assert.True(t, result.hasPendingCookieDelivery())
+}
+
+func TestDeliveredCookieDestinationCannotReopenPendingRecovery(t *testing.T) {
+	const (
+		chain       = "late-follower-delivery-chain"
+		delivered   = "cluster-a\x00base"
+		undelivered = "cluster-b\x00base"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, delivered))
+	latestCookieDelivery.Delete(cookieDeliveryKey(chain, undelivered))
+
+	t.Cleanup(func() {
+		latestRefreshByChain.Delete(chain)
+		latestCookieDelivery.Delete(cookieDeliveryKey(chain, delivered))
+		latestCookieDelivery.Delete(cookieDeliveryKey(chain, undelivered))
+	})
+
+	result := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "A",
+	}
+	recordLatestRefreshResult(chain, result)
+	recordPendingCookieDelivery(chain, delivered, "A")
+	recordPendingCookieDelivery(chain, undelivered, "A")
+
+	deliveredState := &cookieDeliveryState{}
+	deliveredState.committedGeneration.Store(result.generation)
+	latestCookieDelivery.Store(cookieDeliveryKey(chain, delivered), deliveredState)
+
+	// A late follower for the completed destination must not make it pending again.
+	result.markPendingCookieDelivery(delivered)
+	assert.True(t, result.hasPendingCookieDelivery())
+
+	result.markPendingCookieDelivery(undelivered)
+
+	undeliveredState := &cookieDeliveryState{}
+	undeliveredState.committedGeneration.Store(result.generation)
+	latestCookieDelivery.Store(cookieDeliveryKey(chain, undelivered), undeliveredState)
+	assert.False(t, result.hasPendingCookieDelivery())
+}
+
+func TestBrowserIntentRemainsUnboundUntilOwningRefreshPublishes(t *testing.T) {
+	const (
+		chain       = "successor-browser-intent-chain"
+		destination = "cluster\x00base"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	completed := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "A",
+	}
+	recordLatestRefreshResult(chain, completed)
+
+	committed := &cookieDeliveryState{}
+	committed.committedGeneration.Store(completed.generation)
+	latestCookieDelivery.Store(cookieDeliveryKey(chain, destination), committed)
+	t.Cleanup(func() { latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination)) })
+
+	recordPendingCookieDelivery(chain, destination, "B")
+	key := pendingCookieIntentKey{destination: destination, ownerToken: "B"}
+	value, pending := completed.pendingCookieDestinations().Load(key)
+	require.True(t, pending)
+	assert.Zero(t, value.(pendingCookieIntent).generation)
+
+	successor := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "B",
+	}
+	recordLatestRefreshResult(chain, successor)
+
+	value, pending = completed.pendingCookieDestinations().Load(key)
+	require.True(t, pending)
+	assert.Equal(t, successor.generation, value.(pendingCookieIntent).generation)
+	assert.True(t, successor.hasPendingCookieDelivery())
+}
+
+func TestRefreshFlightKeyScopesCacheAndOIDCConfiguration(t *testing.T) {
+	firstCache := cache.New[interface{}]()
+	secondCache := cache.New[interface{}]()
+
+	t.Cleanup(func() {
+		require.NoError(t, firstCache.Close())
+		require.NoError(t, secondCache.Close())
+	})
+
+	base := refreshFlightKey(firstCache, "client", "secret", "id_token", "OLD", "issuer-a")
+	assert.Equal(
+		t,
+		base,
+		refreshFlightKey(firstCache, "client", "secret", "id_token", "OLD", "issuer-a"),
+	)
+	assert.NotEqual(
+		t,
+		base,
+		refreshFlightKey(secondCache, "client", "secret", "id_token", "OLD", "issuer-a"),
+	)
+	assert.NotEqual(
+		t,
+		base,
+		refreshFlightKey(firstCache, "client-b", "secret", "id_token", "OLD", "issuer-a"),
+	)
+	assert.NotEqual(
+		t,
+		base,
+		refreshFlightKey(firstCache, "client", "secret", "id_token", "OLD", "issuer-b"),
+	)
+}
+
+func TestRecoveryRetirementSpansIntermediateRotations(t *testing.T) {
+	const (
+		chain       = "multi-rotation-recovery-chain"
+		destination = "cluster\x00base"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	recordPendingCookieDelivery(chain, destination, "A")
+
+	for _, token := range []string{"A", "B", "C"} {
+		result := &tokenRefreshResult{
+			token:       &oauth2.Token{AccessToken: "ACCESS_" + token},
+			chainID:     chain,
+			generation:  refreshGeneration.Add(1),
+			sourceToken: token,
+		}
+		recordLatestRefreshResult(chain, result)
+		cacheRecoveryOutcome(context.Background(), tokenCache, token, result, time.Hour)
+	}
+
+	latest := latestRefreshResult(chain)
+	require.NotNil(t, latest)
+	latest.completeCookieDelivery(destination)
+	latest.retireRecovery(tokenCache, recoveryTokenKeyPrefix+"A")
+
+	for _, token := range []string{"A", "B", "C"} {
+		key := recoveryTokenKeyPrefix + token
+		_, retired := latest.recoveryRetirementKeys().Load(key)
+		assert.Truef(t, retired, "recovery alias %s was not retired", key)
+	}
+}
+
+func TestHeaderOnlyRecoveryIsRetiredInsideSharedOperation(t *testing.T) {
+	const (
+		chain    = "header-only-shared-retirement-chain"
+		oldValue = "HEADER_ONLY_SHARED"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	result := &tokenRefreshResult{
+		token:       &oauth2.Token{AccessToken: "access"},
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: oldValue,
+	}
+	recordLatestRefreshResult(chain, result)
+	cacheRecoveryOutcome(context.Background(), tokenCache, oldValue, result, time.Hour)
+
+	_, retired := result.recoveryRetirementKeys().Load(recoveryTokenKeyPrefix + oldValue)
+	assert.True(t, retired)
+	assert.False(t, result.hasPendingCookieDelivery())
+}
+
+//nolint:funlen // Coordinates retirement, restoration, and cache assertions.
+func TestRecoveryRestoreSerializesWithRetirement(t *testing.T) {
+	const (
+		chain       = "recovery-retirement-serialization-chain"
+		source      = "SERIALIZED_RECOVERY"
+		destination = "cluster\x00base"
+	)
+
+	latestRefreshByChain.Delete(chain)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	baseCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, baseCache.Close()) })
+
+	key := recoveryTokenKeyPrefix + source
+	require.NoError(t, baseCache.Set(context.Background(), key, "initial"))
+
+	blockedCache := &blockingUpdateTTLCache{
+		Cache:   baseCache,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	result := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: source,
+	}
+	recordLatestRefreshResult(chain, result)
+	result.sharedRecoveryAliasKeys().Store(key, struct{}{})
+
+	retired := make(chan struct{})
+
+	go func() {
+		result.retireRecovery(blockedCache, key)
+		close(retired)
+	}()
+
+	<-blockedCache.entered
+
+	restored := make(chan struct{})
+
+	go func() {
+		recordPendingCookieDelivery(
+			chain,
+			destination,
+			source,
+			cacheScopeOf(blockedCache),
+		)
+		restorePendingCookieRecovery(
+			RefreshAndSetTokenParams{
+				Ctx:        context.Background(),
+				Cache:      blockedCache,
+				SessionTTL: int(time.Hour.Seconds()),
+			},
+			result,
+			key,
+			destination,
+		)
+		close(restored)
+	}()
+
+	close(blockedCache.release)
+	<-retired
+	<-restored
+
+	cached, err := baseCache.Get(context.Background(), key)
+	require.NoError(t, err)
+	assert.Same(t, result, cached)
+	_, stillRetired := result.recoveryRetirementKeys().Load(key)
+	assert.False(t, stillRetired)
+	assert.True(t, result.hasPendingCookieDelivery())
+}
+
+func TestRetiringMissingAliasDoesNotScheduleTracking(t *testing.T) {
+	const chain = "missing-recovery-alias-chain"
+
+	result := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "MISSING_RECOVERY",
+	}
+	recordLatestRefreshResult(chain, result)
+	t.Cleanup(func() { latestRefreshByChain.Delete(chain) })
+
+	key := recoveryTokenKeyPrefix + result.sourceToken
+	result.sharedRecoveryAliasKeys().Store(key, struct{}{})
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+	result.retireRecovery(tokenCache, key)
+
+	_, tracked := result.recoveryRetirementKeys().Load(key)
+	_, retained := result.sharedRecoveryAliasKeys().Load(key)
+
+	assert.False(t, tracked)
+	assert.False(t, retained)
+}
+
+func TestFailedUntrackedRefreshLeavesNoProcessState(t *testing.T) {
+	const chain = "FAILED_UNTRACKED_REFRESH"
+
+	latestRefreshByChain.Delete(chain)
+	recordPendingCookieDelivery(chain, "cluster\x00base", chain)
+	stateValue, loaded := latestRefreshByChain.Load(chain)
+	require.True(t, loaded)
+	require.NotNil(t, stateValue.(*latestRefreshState).cleanupTimer.Load())
+
+	abandonFailedPendingCookieDelivery(chain, nil)
+
+	_, loaded = latestRefreshByChain.Load(chain)
+	assert.False(t, loaded)
+	assert.Nil(t, stateValue.(*latestRefreshState).cleanupTimer.Load())
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	resolvedChain, trusted := pendingCookieRefreshChain(
+		context.Background(),
+		tokenCache,
+		"id_token",
+		chain,
+	)
+	assert.Equal(t, chain, resolvedChain)
+	assert.False(t, trusted)
 }
 
 func TestRefreshAndCacheNewTokenRecoversLatestUndeliveredOutcome(t *testing.T) {
@@ -1071,6 +1651,64 @@ func TestRefreshAndCacheNewTokenRecoversLatestUndeliveredOutcome(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Same(t, result, recovered)
+	assert.False(t, discoveryCalled)
+}
+
+func TestRefreshAndCacheNewTokenUsesNewerChainResultForExpiredRecovery(t *testing.T) {
+	const oldToken = "OLD_RECOVERY_NEWER"
+
+	expired := (&oauth2.Token{
+		AccessToken: "ACCESS_EXPIRED",
+		Expiry:      time.Now().Add(-time.Minute),
+	}).WithExtra(map[string]interface{}{"id_token": "ID_EXPIRED"})
+	recovery := &tokenRefreshResult{
+		token:        expired,
+		cookieClaims: &sync.Map{},
+		chainID:      oldToken,
+		generation:   refreshGeneration.Add(1),
+	}
+	latest := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "ACCESS_CURRENT",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		cookieClaims: &sync.Map{},
+		chainID:      oldToken,
+		generation:   refreshGeneration.Add(1),
+	}
+	recordLatestRefreshResult(oldToken, latest)
+	t.Cleanup(func() { latestRefreshByChain.Delete(oldToken) })
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = tokenCache.Close() })
+	require.NoError(t, tokenCache.SetWithTTL(
+		context.Background(),
+		recoveryTokenKeyPrefix+oldToken,
+		recovery,
+		time.Hour,
+	))
+
+	discoveryCalled := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		discoveryCalled = true
+
+		http.Error(w, "discovery should not run", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	recovered, err := refreshAndCacheNewToken(
+		context.Background(),
+		&kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		tokenCache,
+		"access_token",
+		oldToken,
+		server.URL,
+		"",
+		time.Hour,
+	)
+	require.NoError(t, err)
+	assert.Same(t, latest, recovered)
 	assert.False(t, discoveryCalled)
 }
 
@@ -1135,6 +1773,20 @@ func (*discardConn) SetWriteDeadline(time.Time) error  { return nil }
 type deadlineRecordingConn struct {
 	net.Conn
 	writeDeadline time.Time
+}
+
+type blockingUpdateTTLCache struct {
+	cache.Cache[interface{}]
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *blockingUpdateTTLCache) UpdateTTL(ctx context.Context, key string, ttl time.Duration) error {
+	c.once.Do(func() { close(c.entered) })
+	<-c.release
+
+	return c.Cache.UpdateTTL(ctx, key, ttl)
 }
 
 func (c *deadlineRecordingConn) SetWriteDeadline(deadline time.Time) error {

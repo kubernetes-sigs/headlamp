@@ -29,6 +29,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -180,14 +181,30 @@ func expireOIDCRefreshOwner(
 // case.
 var refreshGroup singleflight.Group
 
-var latestCookieDelivery sync.Map
-
-var latestRefreshByChain sync.Map
+var (
+	latestCookieDelivery sync.Map
+	latestRefreshByChain sync.Map
+)
 
 type latestRefreshState struct {
-	gate         chan struct{}
-	result       *tokenRefreshResult
-	lastActivity atomic.Int64
+	gate            chan struct{}
+	result          *tokenRefreshResult
+	pendingCookies  *sync.Map
+	retiredKeys     *sync.Map
+	recoveryAliases *sync.Map
+	recoveryGate    *sync.Mutex
+	cacheScope      any
+	lastActivity    atomic.Int64
+	cleanupTimer    atomic.Pointer[time.Timer]
+}
+
+type pendingCookieIntentKey struct {
+	destination string
+	ownerToken  string
+}
+
+type pendingCookieIntent struct {
+	generation uint64
 }
 
 type cookieDeliveryState struct {
@@ -474,11 +491,21 @@ func GetNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface
 }
 
 type tokenRefreshResult struct {
-	token        *oauth2.Token
-	cookieClaims *sync.Map
-	notification atomic.Bool
-	chainID      string
-	generation   uint64
+	token                 *oauth2.Token
+	cookieClaims          *sync.Map
+	notification          atomic.Bool
+	chainID               string
+	generation            uint64
+	sourceToken           string
+	pendingCookies        sync.Map
+	sharedPendingCookies  *sync.Map
+	retiredKeys           sync.Map
+	sharedRetiredKeys     *sync.Map
+	recoveryAliases       sync.Map
+	sharedRecoveryAliases *sync.Map
+	recoveryGate          sync.Mutex
+	sharedRecoveryGate    *sync.Mutex
+	cacheScope            any
 }
 
 func (r *tokenRefreshResult) claimCookieWrite(
@@ -537,6 +564,268 @@ func (r *tokenRefreshResult) releaseCookieWrite(destination string) {
 	r.cookieClaims.Delete(fmt.Sprintf("%d\x00%s", r.generation, destination))
 }
 
+func (r *tokenRefreshResult) retireRecovery(tokenCache cache.Cache[interface{}], incomingKey string) {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	r.retireRecoveryLocked(tokenCache, incomingKey)
+}
+
+func (r *tokenRefreshResult) retireRecoveryIfIdle(
+	tokenCache cache.Cache[interface{}],
+	incomingKey string,
+) {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	if !r.hasPendingCookieDeliveryLocked() {
+		r.retireRecoveryLocked(tokenCache, incomingKey)
+	}
+}
+
+func (r *tokenRefreshResult) retireRecoveryLocked(tokenCache cache.Cache[interface{}], incomingKey string) {
+	aliases := map[string]struct{}{
+		incomingKey:                            {},
+		recoveryTokenKeyPrefix + r.sourceToken: {},
+	}
+	r.sharedRecoveryAliasKeys().Range(func(key, _ any) bool {
+		alias, ok := key.(string)
+		if ok {
+			aliases[alias] = struct{}{}
+		}
+
+		return true
+	})
+
+	for key := range aliases {
+		if key == recoveryTokenKeyPrefix {
+			continue
+		}
+
+		marker := new(byte)
+
+		retirements := r.recoveryRetirementKeys()
+		if _, loaded := retirements.LoadOrStore(key, marker); loaded {
+			continue
+		}
+
+		err := tokenCache.UpdateTTL(context.Background(), key, oldTokenTTL)
+		if err != nil {
+			retirements.CompareAndDelete(key, marker)
+
+			if errors.Is(err, cache.ErrNotFound) {
+				r.sharedRecoveryAliasKeys().Delete(key)
+			}
+
+			continue
+		}
+
+		time.AfterFunc(oldTokenTTL, func() {
+			gate := r.cookieRecoveryGate()
+			gate.Lock()
+			defer gate.Unlock()
+
+			if !retirements.CompareAndDelete(key, marker) {
+				return
+			}
+
+			if _, err := tokenCache.Get(context.Background(), key); errors.Is(err, cache.ErrNotFound) {
+				r.sharedRecoveryAliasKeys().Delete(key)
+			}
+		})
+	}
+}
+
+func cacheScopeOf(tokenCache cache.Cache[interface{}]) any {
+	valueType := reflect.TypeOf(tokenCache)
+	if valueType != nil && valueType.Comparable() {
+		return tokenCache
+	}
+
+	return nil
+}
+
+func (r *tokenRefreshResult) hasPendingCookieDelivery() bool {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	return r.hasPendingCookieDeliveryLocked()
+}
+
+func (r *tokenRefreshResult) hasPendingCookieDeliveryLocked() bool {
+	if latest := latestRefreshResult(r.chainID); latest != nil && latest.generation > r.generation {
+		return latest.hasPendingCookieDeliveryLocked()
+	}
+
+	pending := false
+
+	r.pendingCookieDestinations().Range(func(key, value any) bool {
+		intentKey, ok := key.(pendingCookieIntentKey)
+		if !ok {
+			return true
+		}
+
+		intent, ok := value.(pendingCookieIntent)
+		if !ok {
+			return true
+		}
+
+		generation := intent.generation
+		if generation == 0 {
+			pending = true
+
+			return false
+		}
+
+		state, loaded := latestCookieDelivery.Load(cookieDeliveryKey(r.chainID, intentKey.destination))
+		if loaded && state.(*cookieDeliveryState).committedGeneration.Load() >= generation {
+			r.pendingCookieDestinations().CompareAndDelete(key, value)
+
+			return true
+		}
+
+		pending = true
+
+		return false
+	})
+
+	return pending
+}
+
+func (r *tokenRefreshResult) markPendingCookieDelivery(destination string) {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	r.markPendingCookieDeliveryLocked(destination, r.sourceToken)
+}
+
+func (r *tokenRefreshResult) markPendingCookieDeliveryLocked(destination, ownerToken string) {
+	if destination == "" {
+		return
+	}
+
+	key := pendingCookieIntentKey{destination: destination, ownerToken: ownerToken}
+	for {
+		current, loaded := r.pendingCookieDestinations().LoadOrStore(
+			key,
+			pendingCookieIntent{generation: r.generation},
+		)
+		if !loaded {
+			return
+		}
+
+		intent, ok := current.(pendingCookieIntent)
+		if !ok || intent.generation >= r.generation {
+			return
+		}
+
+		if r.pendingCookieDestinations().CompareAndSwap(
+			key,
+			current,
+			pendingCookieIntent{generation: r.generation},
+		) {
+			return
+		}
+	}
+}
+
+func (r *tokenRefreshResult) bindPendingCookieIntentsLocked() {
+	r.pendingCookieDestinations().Range(func(key, value any) bool {
+		intentKey, keyOK := key.(pendingCookieIntentKey)
+
+		intent, valueOK := value.(pendingCookieIntent)
+		if keyOK && valueOK &&
+			intentKey.ownerToken == r.sourceToken &&
+			intent.generation == 0 {
+			r.pendingCookieDestinations().CompareAndSwap(
+				key,
+				value,
+				pendingCookieIntent{generation: r.generation},
+			)
+		}
+
+		return true
+	})
+}
+
+func (r *tokenRefreshResult) completeCookieDelivery(destination string) {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	r.completeCookieDeliveryLocked(destination)
+}
+
+func (r *tokenRefreshResult) completeCookieDeliveryLocked(destination string) {
+	if latest := latestRefreshResult(r.chainID); latest != nil && latest.generation > r.generation {
+		return
+	}
+
+	r.pendingCookieDestinations().Range(func(key, value any) bool {
+		intentKey, keyOK := key.(pendingCookieIntentKey)
+
+		intent, valueOK := value.(pendingCookieIntent)
+		if keyOK && valueOK &&
+			intentKey.destination == destination &&
+			intent.generation <= r.generation {
+			r.pendingCookieDestinations().CompareAndDelete(key, value)
+		}
+
+		return true
+	})
+}
+
+func (r *tokenRefreshResult) completeCookieDeliveryAndRetire(
+	tokenCache cache.Cache[interface{}],
+	recoveryKey, destination string,
+) {
+	gate := r.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	r.completeCookieDeliveryLocked(destination)
+
+	if !r.hasPendingCookieDeliveryLocked() {
+		r.retireRecoveryLocked(tokenCache, recoveryKey)
+	}
+}
+
+func (r *tokenRefreshResult) pendingCookieDestinations() *sync.Map {
+	if r.sharedPendingCookies != nil {
+		return r.sharedPendingCookies
+	}
+
+	return &r.pendingCookies
+}
+
+func (r *tokenRefreshResult) recoveryRetirementKeys() *sync.Map {
+	if r.sharedRetiredKeys != nil {
+		return r.sharedRetiredKeys
+	}
+
+	return &r.retiredKeys
+}
+
+func (r *tokenRefreshResult) sharedRecoveryAliasKeys() *sync.Map {
+	if r.sharedRecoveryAliases != nil {
+		return r.sharedRecoveryAliases
+	}
+
+	return &r.recoveryAliases
+}
+
+func (r *tokenRefreshResult) cookieRecoveryGate() *sync.Mutex {
+	if r.sharedRecoveryGate != nil {
+		return r.sharedRecoveryGate
+	}
+
+	return &r.recoveryGate
+}
+
 type cookieDelivery struct {
 	result      *tokenRefreshResult
 	destination string
@@ -547,6 +836,8 @@ type cookieDelivery struct {
 	finished    atomic.Bool
 	acquired    bool
 	locked      bool
+	recovery    cache.Cache[interface{}]
+	recoveryKey string
 }
 
 func (d *cookieDelivery) finish(committed bool) {
@@ -558,6 +849,18 @@ func (d *cookieDelivery) finish(committed bool) {
 		d.result.releaseCookieWrite(d.destination)
 	} else if committed && d.result.generation > d.state.committedGeneration.Load() {
 		d.state.committedGeneration.Store(d.result.generation)
+	}
+
+	if committed {
+		if d.recovery != nil {
+			d.result.completeCookieDeliveryAndRetire(
+				d.recovery,
+				d.recoveryKey,
+				d.destination,
+			)
+		} else {
+			d.result.completeCookieDelivery(d.destination)
+		}
 	}
 
 	d.state.references.Add(-1)
@@ -582,32 +885,159 @@ func recordLatestRefreshResult(chainID string, result *tokenRefreshResult) {
 	for {
 		value, loaded := latestRefreshByChain.LoadOrStore(
 			chainID,
-			&latestRefreshState{gate: make(chan struct{}, 1)},
+			newLatestRefreshState(),
 		)
 
 		state := value.(*latestRefreshState)
+		if state.recoveryGate == nil {
+			state.recoveryGate = &sync.Mutex{}
+		}
+
+		state.recoveryGate.Lock()
 		state.gate <- struct{}{}
 
 		current, ok := latestRefreshByChain.Load(chainID)
 		if !ok || current != state {
 			<-state.gate
+			state.recoveryGate.Unlock()
 
 			continue
 		}
+
+		prepareLatestRefreshState(state, result.cacheScope)
+		result.sharedPendingCookies = state.pendingCookies
+		result.sharedRetiredKeys = state.retiredKeys
+		result.sharedRecoveryAliases = state.recoveryAliases
+		result.sharedRecoveryGate = state.recoveryGate
+		result.bindPendingCookieIntentsLocked()
 
 		if state.result == nil || state.result.generation < result.generation {
 			state.result = result
 		}
 
 		state.lastActivity.Store(time.Now().UnixNano())
-		<-state.gate
 
 		if !loaded {
 			scheduleLatestRefreshCleanup(chainID, state)
 		}
 
+		<-state.gate
+		state.recoveryGate.Unlock()
+
 		return
 	}
+}
+
+func newLatestRefreshState() *latestRefreshState {
+	return &latestRefreshState{
+		gate:            make(chan struct{}, 1),
+		pendingCookies:  &sync.Map{},
+		retiredKeys:     &sync.Map{},
+		recoveryAliases: &sync.Map{},
+		recoveryGate:    &sync.Mutex{},
+	}
+}
+
+func prepareLatestRefreshState(state *latestRefreshState, cacheScope any) {
+	state.pendingCookies = orSyncMap(state.pendingCookies)
+	state.retiredKeys = orSyncMap(state.retiredKeys)
+	state.recoveryAliases = orSyncMap(state.recoveryAliases)
+
+	if state.recoveryGate == nil {
+		state.recoveryGate = &sync.Mutex{}
+	}
+
+	if state.cacheScope != nil && cacheScope != nil && state.cacheScope != cacheScope {
+		state.pendingCookies = &sync.Map{}
+		state.retiredKeys = &sync.Map{}
+		state.recoveryAliases = &sync.Map{}
+		state.result = nil
+	}
+
+	if cacheScope != nil {
+		state.cacheScope = cacheScope
+	}
+}
+
+func orSyncMap(value *sync.Map) *sync.Map {
+	if value == nil {
+		return &sync.Map{}
+	}
+
+	return value
+}
+
+func recordPendingCookieDelivery(
+	chainID, destination, ownerToken string,
+	cacheScopes ...any,
+) {
+	var cacheScope any
+	if len(cacheScopes) > 0 {
+		cacheScope = cacheScopes[0]
+	}
+
+	for {
+		value, loaded := latestRefreshByChain.LoadOrStore(
+			chainID,
+			newLatestRefreshState(),
+		)
+
+		state := value.(*latestRefreshState)
+		if state.recoveryGate == nil {
+			state.recoveryGate = &sync.Mutex{}
+		}
+
+		state.recoveryGate.Lock()
+		state.gate <- struct{}{}
+
+		current, ok := latestRefreshByChain.Load(chainID)
+		if !ok || current != state {
+			<-state.gate
+			state.recoveryGate.Unlock()
+
+			continue
+		}
+
+		prepareLatestRefreshState(state, cacheScope)
+		state.pendingCookies.LoadOrStore(
+			pendingCookieIntentKey{destination: destination, ownerToken: ownerToken},
+			pendingCookieIntent{},
+		)
+		state.lastActivity.Store(time.Now().UnixNano())
+
+		if !loaded {
+			scheduleLatestRefreshCleanup(chainID, state)
+		}
+
+		<-state.gate
+		state.recoveryGate.Unlock()
+
+		return
+	}
+}
+
+func abandonFailedPendingCookieDelivery(chainID string, cacheScope any) {
+	value, ok := latestRefreshByChain.Load(chainID)
+	if !ok {
+		return
+	}
+
+	state := value.(*latestRefreshState)
+	state.recoveryGate.Lock()
+	state.gate <- struct{}{}
+
+	current, loaded := latestRefreshByChain.Load(chainID)
+	if loaded && current == state && state.result == nil &&
+		(state.cacheScope == nil || cacheScope == nil || state.cacheScope == cacheScope) {
+		latestRefreshByChain.CompareAndDelete(chainID, state)
+
+		if timer := state.cleanupTimer.Swap(nil); timer != nil {
+			timer.Stop()
+		}
+	}
+
+	<-state.gate
+	state.recoveryGate.Unlock()
 }
 
 func latestRefreshResult(chainID string) *tokenRefreshResult {
@@ -644,9 +1074,10 @@ func scheduleLatestRefreshCleanupAfter(
 	state *latestRefreshState,
 	idleTTL time.Duration,
 ) {
-	time.AfterFunc(idleTTL, func() {
+	timer := time.AfterFunc(idleTTL, func() {
 		runLatestRefreshCleanup(chainID, state, idleTTL)
 	})
+	state.cleanupTimer.Store(timer)
 }
 
 func runLatestRefreshCleanup(chainID string, state *latestRefreshState, idleTTL time.Duration) {
@@ -657,9 +1088,11 @@ func runLatestRefreshCleanup(chainID string, state *latestRefreshState, idleTTL 
 	remaining := idleTTL - time.Since(lastActivity)
 	if remaining > 0 {
 		<-state.gate
-		time.AfterFunc(remaining, func() {
+
+		timer := time.AfterFunc(remaining, func() {
 			runLatestRefreshCleanup(chainID, state, idleTTL)
 		})
+		state.cleanupTimer.Store(timer)
 
 		return
 	}
@@ -716,14 +1149,30 @@ func (w *refreshResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, errors.New("response writer does not support hijacking")
 	}
 
-	if !w.prepareCookies() {
+	if w.headerWritten {
+		setWriteDeadline(w.ResponseWriter, time.Time{})
+
+		return hijacker.Hijack()
+	}
+
+	valid := w.prepareCookies()
+	if !valid {
 		w.delivery.finish(false)
+	}
+
+	if w.pendingStatus != 0 {
+		return w.hijackAfterStatusCommit(hijacker)
 	}
 
 	setWriteDeadline(w.ResponseWriter, time.Now().Add(cookieDeliveryWriteTimeout))
 
 	conn, readWriter, err := hijacker.Hijack()
 	if err != nil {
+		if !w.delivery.finished.Load() {
+			w.delivery.removeStagedCookies(w.Header())
+			w.delivery.setCookies = nil
+		}
+
 		w.delivery.finish(false)
 		setWriteDeadline(w.ResponseWriter, time.Time{})
 
@@ -745,6 +1194,25 @@ func (w *refreshResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	})
 
 	return wrappedConn, bufio.NewReadWriter(readWriter.Reader, writer), nil
+}
+
+func (w *refreshResponseWriter) hijackAfterStatusCommit(
+	hijacker http.Hijacker,
+) (net.Conn, *bufio.ReadWriter, error) {
+	prepareResponseDeliveryIO(w.ResponseWriter)
+	w.commitStatus()
+
+	if err := flushOptional(w.ResponseWriter); err != nil {
+		w.delivery.finish(false)
+		setWriteDeadline(w.ResponseWriter, time.Time{})
+
+		return nil, nil, err
+	}
+
+	w.delivery.finish(true)
+	setWriteDeadline(w.ResponseWriter, time.Time{})
+
+	return hijacker.Hijack()
 }
 
 func (w *refreshResponseWriter) WriteHeader(statusCode int) {
@@ -886,6 +1354,12 @@ func resetHeader(header, snapshot http.Header) {
 
 func pendingTrailerValues(current, snapshot http.Header) http.Header {
 	trailers := make(http.Header)
+
+	for name, values := range current {
+		if strings.HasPrefix(name, http.TrailerPrefix) {
+			trailers[name] = append([]string(nil), values...)
+		}
+	}
 
 	for _, trailerLine := range snapshot.Values("Trailer") {
 		for _, name := range strings.Split(trailerLine, ",") {
@@ -1145,7 +1619,9 @@ func removeString(values []string, remove string) []string {
 func getNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType string, token string, tokenURL string, ctx context.Context, sessionTTL time.Duration,
 ) (*tokenRefreshResult, error) {
-	return awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+	key := refreshFlightKey(tokenCache, clientID, clientSecret, tokenType, token, tokenURL)
+
+	return awaitSharedRefresh(ctx, key, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
 		return refreshTokenFromIDP(
 			refreshCtx,
 			clientID,
@@ -1326,6 +1802,8 @@ func retainAndCacheRefreshedToken(
 		cookieClaims: &sync.Map{},
 		chainID:      chainID,
 		generation:   refreshGeneration.Add(1),
+		sourceToken:  token,
+		cacheScope:   cacheScopeOf(tokenCache),
 	}
 	recordLatestRefreshResult(chainID, result)
 
@@ -1357,10 +1835,28 @@ func cacheRecoveryOutcome(
 		ttl = defaultIDTokenTTL
 	}
 
+	gate := result.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
 	if err := tokenCache.SetWithTTL(ctx, recoveryTokenKeyPrefix+token, result, ttl); err != nil {
 		logger.Log(logger.LevelError, nil, err, "failed to cache refresh recovery outcome")
 	}
+
+	recoveryKey := recoveryTokenKeyPrefix + token
+	result.recoveryRetirementKeys().Delete(recoveryKey)
+	result.sharedRecoveryAliasKeys().Store(recoveryKey, struct{}{})
+
+	if destination, ok := ctx.Value(refreshCookieIntentKey{}).(string); ok {
+		result.markPendingCookieDeliveryLocked(destination, result.sourceToken)
+	}
+
+	if !result.hasPendingCookieDeliveryLocked() {
+		result.retireRecoveryLocked(tokenCache, recoveryKey)
+	}
 }
+
+type refreshCookieIntentKey struct{}
 
 func cacheRefreshChain(
 	ctx context.Context,
@@ -1440,7 +1936,9 @@ func recentRefreshResult(
 func refreshSuccessorToken(ctx context.Context, clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType, token, tokenURL string, sessionTTL time.Duration, chainID string,
 ) (*tokenRefreshResult, error) {
-	return awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+	key := refreshFlightKey(tokenCache, clientID, clientSecret, tokenType, token, tokenURL)
+
+	return awaitSharedRefresh(ctx, key, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
 		return refreshTokenFromIDP(
 			refreshCtx,
 			clientID,
@@ -1612,54 +2110,31 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		ctx = oidc.InsecureIssuerURLContext(ctx, validatorIssuerURL)
 	}
 
-	result, err := awaitSharedRefresh(ctx, token, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
-		cachedResult, _, err := recentRefreshResult(refreshCtx, cache, tokenType, token)
-		if err != nil {
-			return nil, fmt.Errorf("getting recent refresh: %w", err)
-		}
+	key := refreshFlightKey(
+		cache,
+		oidcAuthConfig.ClientID,
+		oidcAuthConfig.ClientSecret,
+		tokenType,
+		token,
+		issuerURL+"\x00"+validatorIssuerURL,
+	)
 
-		if cachedResult != nil {
-			return cachedResult, nil
-		}
-
-		recoveryResult := recoveryRefreshResult(refreshCtx, cache, tokenType, token)
-		if recoveryResult != nil {
-			return recoveryResult, nil
-		}
-
-		chainID := refreshChainID(refreshCtx, cache, token)
-
-		if err := requireOIDCRefreshOwner(
+	result, err := awaitSharedRefresh(ctx, key, func(refreshCtx context.Context) (*tokenRefreshResult, error) {
+		result, err := refreshTokenAfterCache(
 			refreshCtx,
-			cache,
-			token,
-			oidcAuthConfig.ClientID,
-			issuerURL,
-		); err != nil {
-			return nil, err
-		}
-
-		provider, err := oidc.NewProvider(refreshCtx, issuerURL)
-		if err != nil {
-			return nil, fmt.Errorf("getting provider: %w", err)
-		}
-
-		newToken, err := refreshTokenFromIDP(
-			refreshCtx,
-			oidcAuthConfig.ClientID,
-			oidcAuthConfig.ClientSecret,
+			oidcAuthConfig,
 			cache,
 			tokenType,
 			token,
-			provider.Endpoint().TokenURL,
+			issuerURL,
 			sessionTTL,
-			chainID,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("refreshing token: %w", err)
+			chainID, _ := pendingCookieRefreshChain(refreshCtx, cache, tokenType, token)
+			abandonFailedPendingCookieDelivery(chainID, cacheScopeOf(cache))
 		}
 
-		return newToken, nil
+		return result, err
 	})
 	if err != nil {
 		return nil, err
@@ -1683,22 +2158,176 @@ func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 	return result, nil
 }
 
+func refreshFlightKey(
+	tokenCache cache.Cache[interface{}],
+	clientID, clientSecret, tokenType, token, endpoint string,
+) string {
+	return fmt.Sprintf(
+		"%T:%p\x00%s\x00%s\x00%s\x00%s\x00%s",
+		tokenCache,
+		tokenCache,
+		clientID,
+		clientSecret,
+		tokenType,
+		token,
+		endpoint,
+	)
+}
+
+func refreshTokenAfterCache(
+	ctx context.Context,
+	oidcAuthConfig *kubeconfig.OidcConfig,
+	tokenCache cache.Cache[interface{}],
+	tokenType, token, issuerURL string,
+	sessionTTL time.Duration,
+) (*tokenRefreshResult, error) {
+	cachedResult, _, err := recentRefreshResult(ctx, tokenCache, tokenType, token)
+	if err != nil {
+		return nil, fmt.Errorf("getting recent refresh: %w", err)
+	}
+
+	if cachedResult != nil {
+		return cachedResult, nil
+	}
+
+	recoveryResult, recoverySuccessor := recoveryRefreshResult(ctx, tokenCache, tokenType, token)
+	if recoveryResult != nil && recoverySuccessor == "" {
+		return recoveryResult, nil
+	}
+
+	chainID := refreshChainID(ctx, tokenCache, token)
+	if recoveryResult != nil {
+		chainID = recoveryResult.chainID
+	}
+
+	if err := requireOIDCRefreshOwner(
+		ctx,
+		tokenCache,
+		token,
+		oidcAuthConfig.ClientID,
+		issuerURL,
+	); err != nil {
+		return nil, err
+	}
+
+	provider, err := oidc.NewProvider(ctx, issuerURL)
+	if err != nil {
+		return nil, fmt.Errorf("getting provider: %w", err)
+	}
+
+	refreshToken := recoverySuccessor
+	if refreshToken == "" {
+		refreshToken = token
+	}
+
+	return refreshProviderToken(
+		ctx,
+		oidcAuthConfig,
+		tokenCache,
+		tokenType,
+		token,
+		refreshToken,
+		provider.Endpoint().TokenURL,
+		sessionTTL,
+		chainID,
+	)
+}
+
+func refreshProviderToken(
+	ctx context.Context,
+	oidcAuthConfig *kubeconfig.OidcConfig,
+	tokenCache cache.Cache[interface{}],
+	tokenType, token, refreshToken, tokenURL string,
+	sessionTTL time.Duration,
+	chainID string,
+) (*tokenRefreshResult, error) {
+	var result *tokenRefreshResult
+
+	var err error
+
+	if refreshToken != token {
+		result, err = refreshSuccessorToken(
+			ctx,
+			oidcAuthConfig.ClientID,
+			oidcAuthConfig.ClientSecret,
+			tokenCache,
+			tokenType,
+			refreshToken,
+			tokenURL,
+			sessionTTL,
+			chainID,
+		)
+	} else {
+		result, err = refreshTokenFromIDP(
+			ctx,
+			oidcAuthConfig.ClientID,
+			oidcAuthConfig.ClientSecret,
+			tokenCache,
+			tokenType,
+			token,
+			tokenURL,
+			sessionTTL,
+			chainID,
+		)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("refreshing token: %w", err)
+	}
+
+	return result, nil
+}
+
 func recoveryRefreshResult(
 	ctx context.Context,
 	tokenCache cache.Cache[interface{}],
 	tokenType, token string,
-) *tokenRefreshResult {
+) (*tokenRefreshResult, string) {
 	cached, err := tokenCache.Get(ctx, recoveryTokenKeyPrefix+token)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 
 	result, ok := cached.(*tokenRefreshResult)
-	if !ok || result == nil || !refreshedTokenIsValid(result.token, tokenType) {
-		return nil
+	if !ok || result == nil {
+		return nil, ""
 	}
 
-	return result
+	if latest := latestRefreshResult(result.chainID); latest != nil &&
+		latest.generation > result.generation {
+		result = latest
+	}
+
+	if refreshedTokenIsValid(result.token, tokenType) {
+		return result, ""
+	}
+
+	return result, oauthTokenValue(result.token, tokenType)
+}
+
+func pendingCookieRefreshChain(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	tokenType, token string,
+) (string, bool) {
+	lookupCtx := context.WithoutCancel(ctx)
+	chainID := refreshChainID(lookupCtx, tokenCache, token)
+	trusted := false
+
+	if recovery, _ := recoveryRefreshResult(lookupCtx, tokenCache, tokenType, token); recovery != nil {
+		chainID = recovery.chainID
+		trusted = true
+	}
+
+	if _, err := tokenCache.Get(lookupCtx, oidcKeyPrefix+token); err == nil {
+		trusted = true
+	}
+
+	if _, err := tokenCache.Get(lookupCtx, refreshedTokenKeyPrefix+token); err == nil {
+		trusted = true
+	}
+
+	return chainID, trusted
 }
 
 type MeHandlerOptions struct {
@@ -2090,6 +2719,32 @@ func canDeliverRefreshCookie(params RefreshAndSetTokenParams) bool {
 	return err == nil && tokenCookie != ""
 }
 
+func restorePendingCookieRecovery(
+	params RefreshAndSetTokenParams,
+	result *tokenRefreshResult,
+	recoveryKey, destination string,
+) {
+	gate := result.cookieRecoveryGate()
+	gate.Lock()
+	defer gate.Unlock()
+
+	result.markPendingCookieDeliveryLocked(destination, params.Token)
+
+	if !result.hasPendingCookieDeliveryLocked() {
+		return
+	}
+
+	ttl := time.Duration(params.SessionTTL) * time.Second
+	if ttl <= 0 {
+		ttl = defaultIDTokenTTL
+	}
+
+	ctx := context.WithoutCancel(params.Ctx)
+	if err := params.Cache.SetWithTTL(ctx, recoveryKey, result, ttl); err == nil {
+		result.recoveryRetirementKeys().Delete(recoveryKey)
+	}
+}
+
 // RefreshAndSetToken refreshes an expiring token, updates the auth cookie,
 // and records telemetry based on the provided parameters.
 func RefreshAndSetToken(params RefreshAndSetTokenParams) {
@@ -2107,6 +2762,33 @@ func refreshAndSetToken(params RefreshAndSetTokenParams, deferDelivery bool) *co
 	idpIssuerURL := params.OIDCAuthConfig.IdpIssuerURL
 	if idpIssuerURL == "" {
 		idpIssuerURL = params.OIDCIdpIssuerURL
+	}
+
+	cookieDestination := params.Cluster + "\x00" + params.BaseURL
+
+	claimCookie := canDeliverRefreshCookie(params)
+	if claimCookie {
+		chainID, trusted := pendingCookieRefreshChain(params.Ctx, params.Cache, tokenType, params.Token)
+		if trusted {
+			recordPendingCookieDelivery(
+				chainID,
+				cookieDestination,
+				params.Token,
+				cacheScopeOf(params.Cache),
+			)
+
+			if result := latestRefreshResult(chainID); result != nil &&
+				result.sourceToken == params.Token {
+				restorePendingCookieRecovery(
+					params,
+					result,
+					recoveryTokenKeyPrefix+params.Token,
+					cookieDestination,
+				)
+			}
+		}
+
+		params.Ctx = context.WithValue(params.Ctx, refreshCookieIntentKey{}, cookieDestination)
 	}
 
 	refreshResult, err := refreshAndCacheNewToken(
@@ -2143,9 +2825,6 @@ func refreshAndSetToken(params RefreshAndSetTokenParams, deferDelivery bool) *co
 		return nil
 	}
 
-	cookieDestination := params.Cluster + "\x00" + params.BaseURL
-	claimCookie := canDeliverRefreshCookie(params)
-
 	// Every caller uses the refreshed credential even if another response owns
 	// cookie delivery.
 	params.Request.Header.Set("Authorization", "Bearer "+newTokenString)
@@ -2158,6 +2837,23 @@ func refreshAndSetToken(params RefreshAndSetTokenParams, deferDelivery bool) *co
 		claimCookie,
 	)
 	delivery = claimedDelivery
+
+	recoveryKey := recoveryTokenKeyPrefix + params.Token
+	if delivery != nil {
+		delivery.recovery = params.Cache
+		delivery.recoveryKey = recoveryKey
+	}
+
+	if !claimCookie {
+		refreshResult.retireRecoveryIfIdle(params.Cache, recoveryKey)
+	} else {
+		restorePendingCookieRecovery(
+			params,
+			refreshResult,
+			recoveryKey,
+			cookieDestination,
+		)
+	}
 
 	if claimed {
 		delivery.stage = stageRefreshCookies(params, newToken, newTokenString, delivery)

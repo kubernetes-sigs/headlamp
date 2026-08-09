@@ -910,11 +910,13 @@ func TestGetNewToken_Success(t *testing.T) {
 	}
 
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 2)
+	require.Len(t, fc.updateTTLCalls, 3)
 	assert.Equal(t, "oidc-id-token-OLD", fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
 	assert.Equal(t, "oidc-refresh-chain-OLD", fc.updateTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
+	assert.Equal(t, "oidc-recovery-token-OLD", fc.updateTTLCalls[2].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
 
 	refreshCall := fc.setWithTTLCalls[3]
 	if refreshCall.key != "oidc-refreshed-token-OLD" || refreshCall.ttl != 10*time.Second {
@@ -1118,7 +1120,7 @@ func TestGetNewToken_ConcurrentRefresh_Deduplicates(t *testing.T) {
 
 	require.Len(t, fc.setCalls, 1, "expected exactly one cache write for the new refresh token")
 	require.Len(t, fc.setWithTTLCalls, 5,
-		"expected writes for ID token, refresh chain, retired refresh, recent and recovery outcomes")
+		"expected writes for ID token, recovery, refresh chain, retired refresh, and recent outcome")
 }
 
 //nolint:funlen // Coordinates leader cancellation while the shared endpoint remains blocked.
@@ -1461,13 +1463,15 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[5].val)
 	assert.Equal(t, time.Hour, fc.setWithTTLCalls[5].ttl)
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 3)
+	require.Len(t, fc.updateTTLCalls, 4)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
 	assert.Equal(t, "oidc-refresh-chain-"+oldToken, fc.updateTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
-	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
+	assert.Equal(t, "oidc-recovery-token-"+oldToken, fc.updateTTLCalls[2].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
+	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[3].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[3].ttl)
 }
 
 //nolint:funlen // Coordinates concurrent callers and a blocked discovery endpoint.
@@ -2015,13 +2019,15 @@ func TestRefreshAndSetToken_AccessTokenWithoutIDTokenPreservesLogoutCookie(t *te
 	assert.Equal(t, "ID_ORIGINAL", idTokenCacheCall.val)
 	assert.Equal(t, 24*time.Hour, idTokenCacheCall.ttl)
 	assert.Empty(t, fc.deleteCalls)
-	require.Len(t, fc.updateTTLCalls, 3)
+	require.Len(t, fc.updateTTLCalls, 4)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[0].ttl)
 	assert.Equal(t, "oidc-refresh-chain-"+oldToken, fc.updateTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[1].ttl)
 	assert.Equal(t, "oidc-token-owner-"+oldToken, fc.updateTTLCalls[2].key)
 	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[2].ttl)
+	assert.Equal(t, "oidc-recovery-token-"+oldToken, fc.updateTTLCalls[3].key)
+	assert.Equal(t, 10*time.Second, fc.updateTTLCalls[3].ttl)
 }
 
 func TestTwoRefreshesFromOldAccessTokenRetainLogoutHint(t *testing.T) {

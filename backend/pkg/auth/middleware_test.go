@@ -222,8 +222,13 @@ func setupConcurrentRefreshMiddleware(t *testing.T, cluster, token string) (http
 		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
 	})
 
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + token: "REFRESH_OLD"}}
-	seedRefreshOwner(fc, token, "cid", srv.URL)
+	fc := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, fc.Close()) })
+	require.NoError(t, fc.Set(context.Background(), "oidc-token-"+token, "REFRESH_OLD"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), fc, token, "cid", srv.URL, time.Hour,
+	))
 
 	kubeConfigStore := kubeconfig.NewContextStore()
 	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
@@ -236,7 +241,6 @@ func setupConcurrentRefreshMiddleware(t *testing.T, cluster, token string) (http
 		Cache:            fc,
 		TelemetryHandler: &telemetry.RequestHandler{},
 		OidcIdpIssuerURL: srv.URL,
-		// C will be generated successfully, but its caller cancels before cookie delivery.
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -275,8 +279,14 @@ func setupRefreshMiddlewareWithHandler(
 ) http.Handler {
 	t.Helper()
 
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + token: "REFRESH_OLD"}}
-	seedRefreshOwner(fc, token, "cid", providerURL)
+	fc := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, fc.Close()) })
+	require.NoError(t, fc.Set(context.Background(), "oidc-token-"+token, "REFRESH_OLD"))
+
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), fc, token, "cid", providerURL, time.Hour,
+	))
 	kubeConfigStore := kubeconfig.NewContextStore()
 
 	for _, cluster := range clusters {
