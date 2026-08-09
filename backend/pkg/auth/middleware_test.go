@@ -241,19 +241,261 @@ func setupConcurrentRefreshMiddleware(t *testing.T, cluster, token string) (http
 	return auth.NewOIDCTokenRefreshMiddleware(config)(handler), callCount
 }
 
-// TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie exercises
-// the full middleware flow (expiry check, discovery, deduplicated refresh, cookie write)
-// under concurrent requests for the same expiring token, covering issue #6793's
-// acceptance criteria: exactly one token-endpoint call, and no stale cookie clobbering.
-func TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie(t *testing.T) {
-	const cluster = "test"
+func setupRefreshMiddleware(
+	t *testing.T,
+	clusters []string,
+	token, providerURL string,
+) http.Handler {
+	t.Helper()
 
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	return setupRefreshMiddlewareWithHandler(t, clusters, token, providerURL, next)
+}
+
+func setupRefreshMiddlewareWithHandler(
+	t *testing.T,
+	clusters []string,
+	token, providerURL string,
+	next http.Handler,
+) http.Handler {
+	t.Helper()
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + token: "REFRESH_OLD"}}
+	seedRefreshOwner(fc, token, "cid", providerURL)
+	kubeConfigStore := kubeconfig.NewContextStore()
+
+	for _, cluster := range clusters {
+		require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+			Name:     cluster,
+			OidcConf: &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		}))
+	}
+
+	config := auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:  kubeConfigStore,
+		Cache:            fc,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		OidcIdpIssuerURL: providerURL,
+	}
+
+	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
+}
+
+func TestNewOIDCTokenRefreshMiddleware_RefreshesEachCookieDestination(t *testing.T) {
 	token := makeJWTWithPayload(t, map[string]interface{}{
 		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
 	})
 
-	middleware, callCount := setupConcurrentRefreshMiddleware(t, cluster, token)
+	var calls int
 
+	var mu sync.Mutex
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+	clusters := []string{"first", "second"}
+	middleware := setupRefreshMiddleware(t, clusters, token, srv.URL)
+
+	for _, cluster := range clusters {
+		req := httptest.NewRequestWithContext(
+			context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+		)
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		rec := httptest.NewRecorder()
+
+		middleware.ServeHTTP(rec, req)
+
+		resp := rec.Result()
+		cookie, ok := findAuthCookie(resp, cluster)
+		_ = resp.Body.Close()
+
+		require.True(t, ok, "each cluster destination needs its own cookie write")
+		assert.Equal(t, "NEW", cookie)
+	}
+
+	mu.Lock()
+	assert.Equal(t, 1, calls, "both cookie destinations must share the token refresh")
+	mu.Unlock()
+}
+
+func TestNewOIDCTokenRefreshMiddleware_CanceledWinnerReleasesCookieClaim(t *testing.T) {
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var calls int
+
+	var mu sync.Mutex
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	const cluster = "canceled-winner"
+
+	next := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		cancel()
+	})
+	middleware := setupRefreshMiddlewareWithHandler(
+		t,
+		[]string{cluster},
+		token,
+		srv.URL,
+		next,
+	)
+	canceledReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/clusters/"+cluster+"/api", nil)
+	canceledReq.Header.Set("Authorization", "Bearer "+token)
+
+	canceledRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(canceledRec, canceledReq)
+
+	canceledResp := canceledRec.Result()
+	_ = canceledResp.Body.Close()
+
+	liveReq := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+	)
+	liveReq.Header.Set("Authorization", "Bearer "+token)
+
+	liveRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(liveRec, liveReq)
+
+	liveResp := liveRec.Result()
+	cookie, liveWroteCookie := findAuthCookie(liveResp, cluster)
+	_ = liveResp.Body.Close()
+
+	require.True(t, liveWroteCookie)
+	assert.Equal(t, "NEW", cookie)
+	assert.Equal(t, "Bearer NEW", liveReq.Header.Get("Authorization"))
+
+	mu.Lock()
+	assert.Equal(t, 1, calls, "the live follower should reuse the canceled refresh result")
+	mu.Unlock()
+}
+
+//nolint:funlen // Regression test coordinates delayed cookie delivery across two refresh generations.
+func TestNewOIDCTokenRefreshMiddleware_DelayedResponseDoesNotOverwriteNewerCookie(t *testing.T) {
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+	var (
+		callMu sync.Mutex
+		calls  int
+	)
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		callMu.Lock()
+		calls++
+		call := calls
+		callMu.Unlock()
+
+		idToken := "TOKEN_B"
+		expiresIn := 1
+		if call > 1 {
+			idToken = "TOKEN_C"
+			expiresIn = 3600
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "ACCESS_" + idToken,
+			"token_type":    "Bearer",
+			"expires_in":    expiresIn,
+			"refresh_token": "REFRESH_" + idToken,
+			"id_token":      idToken,
+		}))
+	})
+
+	const cluster = "delayed-refresh"
+
+	firstDownstream := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var downstreamMu sync.Mutex
+
+	downstreamCalls := 0
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		downstreamMu.Lock()
+		downstreamCalls++
+		call := downstreamCalls
+		downstreamMu.Unlock()
+
+		if call == 1 {
+			close(firstDownstream)
+			<-releaseFirst
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
+	middleware := setupRefreshMiddlewareWithHandler(
+		t,
+		[]string{cluster},
+		token,
+		srv.URL,
+		next,
+	)
+
+	firstReq := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+	)
+	firstReq.Header.Set("Authorization", "Bearer "+token)
+	firstRec := httptest.NewRecorder()
+
+	firstDone := make(chan struct{})
+	go func() {
+		middleware.ServeHTTP(firstRec, firstReq)
+		close(firstDone)
+	}()
+
+	<-firstDownstream
+
+	secondReq := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil,
+	)
+	secondReq.Header.Set("Authorization", "Bearer "+token)
+	secondRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(secondRec, secondReq)
+	close(releaseFirst)
+	<-firstDone
+
+	firstResp := firstRec.Result()
+	_, firstWroteCookie := findAuthCookie(firstResp, cluster)
+	_ = firstResp.Body.Close()
+	assert.False(t, firstWroteCookie, "the delayed older generation must not write its cookie")
+
+	secondResp := secondRec.Result()
+	cookie, secondWroteCookie := findAuthCookie(secondResp, cluster)
+	_ = secondResp.Body.Close()
+	require.True(t, secondWroteCookie)
+	assert.Equal(t, "TOKEN_C", cookie)
+
+	callMu.Lock()
+	assert.Equal(t, 2, calls)
+	callMu.Unlock()
+}
+
+func runConcurrentRefreshRequests(
+	middleware http.Handler,
+	cluster, token string,
+) ([]string, []string, []bool) {
 	const concurrency = 10
 
 	var (
@@ -262,7 +504,9 @@ func TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie(t
 		start = make(chan struct{})
 	)
 
-	responses := make([]*http.Response, concurrency)
+	authorization := make([]string, concurrency)
+	cookies := make([]string, concurrency)
+	cookiesWritten := make([]bool, concurrency)
 
 	ready.Add(concurrency)
 
@@ -284,7 +528,11 @@ func TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie(t
 
 			middleware.ServeHTTP(rr, req)
 
-			responses[i] = rr.Result()
+			resp := rr.Result()
+			cookies[i], cookiesWritten[i] = findAuthCookie(resp, cluster)
+			_ = resp.Body.Close()
+
+			authorization[i] = req.Header.Get("Authorization")
 		}(i)
 	}
 
@@ -292,13 +540,66 @@ func TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie(t
 	close(start)
 	wg.Wait()
 
+	return authorization, cookies, cookiesWritten
+}
+
+// TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie exercises
+// the full middleware flow (expiry check, discovery, deduplicated refresh, cookie write)
+// under concurrent requests for the same expiring token, covering issue #6793's
+// acceptance criteria: exactly one token-endpoint call, and no stale cookie clobbering.
+func TestNewOIDCTokenRefreshMiddleware_ConcurrentRequests_DedupesAndSetsCookie(t *testing.T) {
+	const cluster = "test"
+
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+
+	middleware, callCount := setupConcurrentRefreshMiddleware(t, cluster, token)
+	authorization, cookies, cookieWritten := runConcurrentRefreshRequests(middleware, cluster, token)
+
 	assert.Equal(t, 1, callCount(), "expected exactly one token-endpoint call for concurrent middleware requests")
 
-	for i, resp := range responses {
-		defer func() { _ = resp.Body.Close() }()
+	cookiesWritten := 0
 
-		cookieVal, ok := findAuthCookie(resp, cluster)
-		require.Truef(t, ok, "expected auth cookie for goroutine %d", i)
-		assert.Equal(t, "NEW", cookieVal, "goroutine %d should receive current refreshed token", i)
+	for i, cookieVal := range cookies {
+		if cookieWritten[i] {
+			cookiesWritten++
+
+			assert.Equal(t, "NEW", cookieVal, "goroutine %d should receive current refreshed token", i)
+		}
+
+		assert.Equal(t, "Bearer NEW", authorization[i], "goroutine %d should use the refreshed token", i)
 	}
+
+	assert.Equal(t, 1, cookiesWritten, "only the refresh winner should write an auth cookie")
+	assertDelayedRefreshFollower(t, middleware, cluster, token, callCount)
+}
+
+func assertDelayedRefreshFollower(
+	t *testing.T,
+	middleware http.Handler,
+	cluster, token string,
+	callCount func() int,
+) {
+	t.Helper()
+
+	delayedReq := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/"+cluster+"/api",
+		nil,
+	)
+	delayedReq.Header.Set("Authorization", "Bearer "+token)
+
+	delayedRec := httptest.NewRecorder()
+
+	middleware.ServeHTTP(delayedRec, delayedReq)
+
+	delayedResp := delayedRec.Result()
+	defer func() { _ = delayedResp.Body.Close() }()
+
+	_, ok := findAuthCookie(delayedResp, cluster)
+	assert.False(t, ok, "a cached-refresh follower should not rewrite the auth cookie")
+	assert.Equal(t, "Bearer NEW", delayedReq.Header.Get("Authorization"))
+	assert.Equal(t, 1, callCount(), "a delayed follower should reuse the cached refresh outcome")
 }

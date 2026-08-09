@@ -152,7 +152,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			authorizationBeforeRefresh := r.Header.Get("Authorization")
-			refreshAttempted := RefreshTokenIfNeeded(RefreshAndSetTokenParams{
+			refreshAttempted, delivery := RefreshTokenIfNeeded(RefreshAndSetTokenParams{
 				Ctx:                       ctx,
 				OIDCAuthConfig:            oidcAuthConfig,
 				Cache:                     config.Cache,
@@ -179,7 +179,16 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				MarkOIDCRefreshedRequest(r)
 			}
 
-			next.ServeHTTP(w, r)
+			responseWriter := w
+			if delivery != nil {
+				responseWriter = &refreshResponseWriter{
+					ResponseWriter: w,
+					delivery:       delivery,
+				}
+				defer delivery.releaseIfCanceled(ctx)
+			}
+
+			next.ServeHTTP(responseWriter, r)
 		})
 	}
 }

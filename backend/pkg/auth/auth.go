@@ -18,7 +18,6 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -29,6 +28,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -174,6 +174,8 @@ func expireOIDCRefreshOwner(
 // its Do call returns). refreshedTokenKeyPrefix below covers that non-overlapping
 // case.
 var refreshGroup singleflight.Group
+
+var latestCookieDelivery sync.Map
 
 const JWTExpirationTTL = 10 * time.Second // seconds
 
@@ -420,6 +422,112 @@ func CacheRefreshedToken(token *oauth2.Token, tokenType string, oldToken string,
 func GetNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType string, token string, tokenURL string, ctx context.Context, sessionTTL time.Duration,
 ) (*oauth2.Token, error) {
+	result, err := getNewToken(
+		clientID,
+		clientSecret,
+		tokenCache,
+		tokenType,
+		token,
+		tokenURL,
+		ctx,
+		sessionTTL,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return result.token, nil
+}
+
+type tokenRefreshResult struct {
+	token        *oauth2.Token
+	cookieClaims *sync.Map
+	notification atomic.Bool
+}
+
+func (r *tokenRefreshResult) claimCookieWrite(ctx context.Context, destination string) bool {
+	if r.cookieClaims == nil || ctx.Err() != nil {
+		return false
+	}
+
+	_, claimed := r.cookieClaims.LoadOrStore(destination, struct{}{})
+	if !claimed {
+		latestCookieDelivery.Store(destination, r)
+	}
+
+	return !claimed
+}
+
+func (r *tokenRefreshResult) releaseCookieWrite(destination string) {
+	r.cookieClaims.Delete(destination)
+	latestCookieDelivery.CompareAndDelete(destination, r)
+}
+
+type cookieDelivery struct {
+	result       *tokenRefreshResult
+	destination  string
+	setCookies   []string
+	wasCommitted bool
+}
+
+func (d *cookieDelivery) releaseIfCanceled(ctx context.Context) {
+	if ctx.Err() != nil && !d.wasCommitted {
+		d.result.releaseCookieWrite(d.destination)
+	}
+}
+
+type refreshResponseWriter struct {
+	http.ResponseWriter
+	delivery *cookieDelivery
+}
+
+func (w *refreshResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *refreshResponseWriter) WriteHeader(statusCode int) {
+	w.prepareCookies()
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *refreshResponseWriter) Write(payload []byte) (int, error) {
+	w.prepareCookies()
+
+	return w.ResponseWriter.Write(payload)
+}
+
+func (w *refreshResponseWriter) prepareCookies() {
+	if w.delivery.wasCommitted {
+		return
+	}
+
+	w.delivery.wasCommitted = true
+	latest, ok := latestCookieDelivery.Load(w.delivery.destination)
+	if ok && latest == w.delivery.result {
+		return
+	}
+
+	values := w.Header()["Set-Cookie"]
+	for _, staged := range w.delivery.setCookies {
+		values = removeString(values, staged)
+	}
+
+	w.Header()["Set-Cookie"] = values
+}
+
+func removeString(values []string, remove string) []string {
+	for i, value := range values {
+		if value == remove {
+			return append(values[:i], values[i+1:]...)
+		}
+	}
+
+	return values
+}
+
+func getNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface{}],
+	tokenType string, token string, tokenURL string, ctx context.Context, sessionTTL time.Duration,
+) (*tokenRefreshResult, error) {
 	result, err, _ := refreshGroup.Do(token, func() (interface{}, error) {
 		// Detach from the caller's context so that one request's cancellation (e.g.
 		// the client disconnecting) doesn't abort the shared refresh that other
@@ -446,12 +554,12 @@ func GetNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface
 		return nil, err
 	}
 
-	newToken, ok := result.(*oauth2.Token)
+	refreshed, ok := result.(*tokenRefreshResult)
 	if !ok {
 		return nil, fmt.Errorf("unexpected refresh result type %T", result)
 	}
 
-	return newToken, nil
+	return refreshed, nil
 }
 
 // refreshTokenFromIDP performs the actual refresh-token exchange with the IdP
@@ -468,11 +576,27 @@ func GetNewToken(clientID, clientSecret string, tokenCache cache.Cache[interface
 // token the IdP already rotated out.
 func refreshTokenFromIDP(ctx context.Context, clientID, clientSecret string, tokenCache cache.Cache[interface{}],
 	tokenType, token, tokenURL string, sessionTTL time.Duration,
-) (*oauth2.Token, error) {
-	if cached, err := tokenCache.Get(ctx, refreshedTokenKeyPrefix+token); err == nil {
-		if cachedToken, ok := cached.(*oauth2.Token); ok {
-			return cachedToken, nil
-		}
+) (*tokenRefreshResult, error) {
+	cachedResult, successor, err := recentRefreshResult(ctx, tokenCache, tokenType, token)
+	if err != nil {
+		return nil, err
+	}
+
+	if cachedResult != nil {
+		return cachedResult, nil
+	}
+
+	if successor != "" {
+		return refreshSuccessorToken(
+			ctx,
+			clientID,
+			clientSecret,
+			tokenCache,
+			tokenType,
+			successor,
+			tokenURL,
+			sessionTTL,
+		)
 	}
 
 	// get refresh token
@@ -486,21 +610,29 @@ func refreshTokenFromIDP(ctx context.Context, clientID, clientSecret string, tok
 		return nil, fmt.Errorf("failed to get refresh token")
 	}
 
-	// Create OAuth2 config with client credentials and token endpoint
-	conf := &oauth2.Config{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		Endpoint: oauth2.Endpoint{
-			TokenURL: tokenURL,
-		},
-	}
-
-	// Request new token using the refresh token
-	newToken, err := conf.TokenSource(ctx, &oauth2.Token{RefreshToken: rToken}).Token()
+	newToken, err := exchangeRefreshToken(ctx, clientID, clientSecret, tokenURL, rToken)
 	if err != nil {
 		return nil, err
 	}
 
+	return retainAndCacheRefreshedToken(
+		ctx,
+		newToken,
+		tokenCache,
+		tokenType,
+		token,
+		rToken,
+		sessionTTL,
+	)
+}
+
+func retainAndCacheRefreshedToken(
+	ctx context.Context,
+	newToken *oauth2.Token,
+	tokenCache cache.Cache[interface{}],
+	tokenType, token, refreshToken string,
+	sessionTTL time.Duration,
+) (*tokenRefreshResult, error) {
 	newAuthToken := oauthTokenValue(newToken, tokenType)
 	if newAuthToken == "" && tokenType == "id_token" {
 		newAuthToken = token
@@ -520,7 +652,7 @@ func refreshTokenFromIDP(ctx context.Context, clientID, clientSecret string, tok
 
 	// Update the refresh token cache after determining the effective authentication
 	// token, since providers may omit id_token in refresh responses.
-	if err := CacheRefreshedToken(retainedToken, tokenType, token, rToken, tokenCache); err != nil {
+	if err := CacheRefreshedToken(retainedToken, tokenType, token, refreshToken, tokenCache); err != nil {
 		return nil, fmt.Errorf("caching refreshed token: %w", err)
 	}
 
@@ -535,16 +667,130 @@ func refreshTokenFromIDP(ctx context.Context, clientID, clientSecret string, tok
 	// grace period, so a request that checked the old token before this
 	// refresh happened but only reaches GetNewToken afterwards reuses this
 	// result instead of retrying the exchange with a now-stale refresh token.
+	result := &tokenRefreshResult{
+		token:        retainedToken,
+		cookieClaims: &sync.Map{},
+	}
+
+	cacheRefreshOutcome(ctx, tokenCache, token, result)
+
+	return result, nil
+}
+
+func recentRefreshResult(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	tokenType, token string,
+) (*tokenRefreshResult, string, error) {
+	cached, err := tokenCache.Get(ctx, refreshedTokenKeyPrefix+token)
+	if err != nil {
+		return nil, "", nil
+	}
+
+	var cachedResult *tokenRefreshResult
+
+	switch cachedValue := cached.(type) {
+	case *tokenRefreshResult:
+		cachedResult = cachedValue
+	case *oauth2.Token:
+		cachedResult = &tokenRefreshResult{
+			token:        cachedValue,
+			cookieClaims: &sync.Map{},
+		}
+	default:
+		return nil, "", nil
+	}
+
+	if refreshedTokenIsValid(cachedResult.token, tokenType) {
+		return cachedResult, "", nil
+	}
+
+	successor := oauthTokenValue(cachedResult.token, tokenType)
+	if successor != "" && successor != token {
+		return nil, successor, nil
+	}
+
+	if err := tokenCache.Delete(ctx, refreshedTokenKeyPrefix+token); err != nil &&
+		!errors.Is(err, cache.ErrNotFound) {
+		return nil, "", fmt.Errorf("deleting expired refreshed token: %w", err)
+	}
+
+	return nil, "", nil
+}
+
+func refreshSuccessorToken(ctx context.Context, clientID, clientSecret string, tokenCache cache.Cache[interface{}],
+	tokenType, token, tokenURL string, sessionTTL time.Duration,
+) (*tokenRefreshResult, error) {
+	result, err, _ := refreshGroup.Do(token, func() (interface{}, error) {
+		return refreshTokenFromIDP(
+			ctx,
+			clientID,
+			clientSecret,
+			tokenCache,
+			tokenType,
+			token,
+			tokenURL,
+			sessionTTL,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	refreshed, ok := result.(*tokenRefreshResult)
+	if !ok {
+		return nil, fmt.Errorf("unexpected refresh result type %T", result)
+	}
+
+	return refreshed, nil
+}
+
+func refreshedTokenIsValid(token *oauth2.Token, tokenType string) bool {
+	if tokenType == "id_token" {
+		idToken := oauthTokenValue(token, tokenType)
+
+		parts := strings.SplitN(idToken, ".", 3)
+		if len(parts) == 3 {
+			payload, err := DecodeBase64JSON(parts[1])
+			if err == nil {
+				expiry, err := GetExpiryUnixTimeUTC(payload)
+				return err == nil && time.Now().Before(expiry)
+			}
+		}
+	}
+
+	return token.Valid()
+}
+
+func cacheRefreshOutcome(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	token string,
+	refreshedResult *tokenRefreshResult,
+) {
 	if err := tokenCache.SetWithTTL(
 		ctx,
 		refreshedTokenKeyPrefix+token,
-		retainedToken,
+		refreshedResult,
 		oldTokenTTL,
 	); err != nil {
 		logger.Log(logger.LevelError, nil, err, "failed to cache refresh outcome")
 	}
+}
 
-	return retainedToken, nil
+func exchangeRefreshToken(
+	ctx context.Context,
+	clientID, clientSecret, tokenURL, refreshToken string,
+) (*oauth2.Token, error) {
+	conf := &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Endpoint: oauth2.Endpoint{
+			TokenURL: tokenURL,
+		},
+	}
+
+	return conf.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 }
 
 // ConfigureTLSContext configures TLS settings for the HTTP client in the context.
@@ -628,7 +874,35 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 	tokenType, token, issuerURL, validatorIssuerURL string,
 	sessionTTL time.Duration,
 ) (*oauth2.Token, error) {
-	if err := requireOIDCRefreshOwner(ctx, cache, token, oidcAuthConfig.ClientID, issuerURL); err != nil {
+	result, err := refreshAndCacheNewToken(
+		ctx,
+		oidcAuthConfig,
+		cache,
+		tokenType,
+		token,
+		issuerURL,
+		validatorIssuerURL,
+		sessionTTL,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return result.token, nil
+}
+
+func refreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.OidcConfig,
+	cache cache.Cache[interface{}],
+	tokenType, token, issuerURL, validatorIssuerURL string,
+	sessionTTL time.Duration,
+) (*tokenRefreshResult, error) {
+	if err := requireOIDCRefreshOwner(
+		ctx,
+		cache,
+		token,
+		oidcAuthConfig.ClientID,
+		issuerURL,
+	); err != nil {
 		return nil, err
 	}
 
@@ -644,7 +918,7 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		return nil, fmt.Errorf("getting provider: %w", err)
 	}
 	// get refresh token
-	newToken, err := GetNewToken(
+	newToken, err := getNewToken(
 		oidcAuthConfig.ClientID,
 		oidcAuthConfig.ClientSecret,
 		cache,
@@ -658,7 +932,7 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		return nil, fmt.Errorf("refreshing token: %w", err)
 	}
 
-	newAuthToken := oauthTokenValue(newToken, tokenType)
+	newAuthToken := oauthTokenValue(newToken.token, tokenType)
 	if newAuthToken != "" {
 		if err := CacheOIDCRefreshOwner(
 			ctx, cache, newAuthToken, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
@@ -1001,7 +1275,7 @@ func refreshedTokenString(newToken *oauth2.Token, useAccessToken bool) (string, 
 // and records telemetry based on the provided parameters.
 //
 //nolint:funlen // Updates both response cookies and current request identity.
-func RefreshAndSetToken(params RefreshAndSetTokenParams) {
+func RefreshAndSetToken(params RefreshAndSetTokenParams) *cookieDelivery {
 	// The token type to use
 	tokenType := "id_token"
 	if params.OIDCUseAccessToken {
@@ -1013,47 +1287,30 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) {
 		idpIssuerURL = params.OIDCIdpIssuerURL
 	}
 
-	refreshKey := fmt.Sprintf(
-		"%T:%p:%s:%s:%x",
-		params.Cache,
+	refreshResult, err := refreshAndCacheNewToken(
+		params.Ctx,
+		params.OIDCAuthConfig,
 		params.Cache,
 		tokenType,
+		params.Token,
 		idpIssuerURL,
-		sha256.Sum256([]byte(params.Token)),
+		params.OIDCValidatorIdpIssuerURL,
+		time.Duration(params.SessionTTL)*time.Second,
 	)
-
-	value, err, _ := oidcRefreshGroup.Do(refreshKey, func() (interface{}, error) {
-		token, refreshErr := RefreshAndCacheNewToken(
-			params.Ctx,
-			params.OIDCAuthConfig,
-			params.Cache,
-			tokenType,
-			params.Token,
-			idpIssuerURL,
-			params.OIDCValidatorIdpIssuerURL,
-			time.Duration(params.SessionTTL)*time.Second,
-		)
-		if refreshErr != nil {
-			return nil, refreshErr
-		}
-
-		return &oidcRefreshResult{token: token}, nil
-	})
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{clusterLogField: params.Cluster},
 			err, "failed to refresh token")
 		params.TelemetryHandler.RecordError(params.Span, err, "Token refresh failed")
 		params.TelemetryHandler.RecordErrorCount(params.Ctx, attribute.String("error", "token_refresh_failure"))
 
-		return
+		return nil
 	}
 
-	refreshResult := value.(*oidcRefreshResult)
+	if refreshResult == nil || refreshResult.token == nil {
+		return nil
+	}
+
 	newToken := refreshResult.token
-
-	if newToken == nil {
-		return
-	}
 
 	newTokenString, err := refreshedTokenString(newToken, params.OIDCUseAccessToken)
 	if err != nil {
@@ -1061,25 +1318,40 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) {
 			err, "failed to extract token string")
 		params.TelemetryHandler.RecordError(params.Span, err, "Token extraction failed")
 
-		return
+		return nil
 	}
 
-	if err := SetTokenCookie(
-		params.Writer,
-		params.Request,
-		params.Cluster,
-		newTokenString,
-		params.BaseURL,
-		params.SessionTTL,
-	); err != nil {
-		logger.Log(logger.LevelError, map[string]string{clusterLogField: params.Cluster},
-			err, "failed to retain refreshed authentication token")
-		params.TelemetryHandler.RecordError(params.Span, err, "Refreshed token cookie storage failed")
+	cookieDestination := params.Cluster + "\x00" + params.BaseURL
+	var delivery *cookieDelivery
 
-		return
+	if refreshResult.claimCookieWrite(params.Ctx, cookieDestination) {
+		existingCookies := append([]string(nil), params.Writer.Header()["Set-Cookie"]...)
+
+		if err := SetTokenCookie(
+			params.Writer,
+			params.Request,
+			params.Cluster,
+			newTokenString,
+			params.BaseURL,
+			params.SessionTTL,
+		); err != nil {
+			logger.Log(logger.LevelError, map[string]string{clusterLogField: params.Cluster},
+				err, "failed to retain refreshed authentication token")
+			params.TelemetryHandler.RecordError(params.Span, err, "Refreshed token cookie storage failed")
+			refreshResult.releaseCookieWrite(cookieDestination)
+
+			return nil
+		}
+
+		setRefreshedIDTokenCookie(params, newToken, newTokenString)
+
+		currentCookies := params.Writer.Header()["Set-Cookie"]
+		delivery = &cookieDelivery{
+			result:      refreshResult,
+			destination: cookieDestination,
+			setCookies:  append([]string(nil), currentCookies[len(existingCookies):]...),
+		}
 	}
-
-	setRefreshedIDTokenCookie(params, newToken, newTokenString)
 
 	// The current request must use the renewed credential, not only the next browser request.
 	params.Request.Header.Set("Authorization", "Bearer "+newTokenString)
@@ -1089,6 +1361,8 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) {
 	}
 
 	params.TelemetryHandler.RecordEvent(params.Span, "Token refreshed successfully")
+
+	return delivery
 }
 
 // RefreshTokenIfNeeded checks whether params.Token is close to expiring and, if
@@ -1100,12 +1374,12 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) {
 // instead of split out into the caller (e.g. the middleware): the caller no
 // longer needs its own IsTokenAboutToExpire check before deciding whether to
 // invoke a refresh.
-func RefreshTokenIfNeeded(params RefreshAndSetTokenParams) bool {
+func RefreshTokenIfNeeded(params RefreshAndSetTokenParams) (bool, *cookieDelivery) {
 	if !IsTokenAboutToExpire(params.Token) {
-		return false
+		return false, nil
 	}
 
-	RefreshAndSetToken(params)
+	delivery := RefreshAndSetToken(params)
 
-	return true
+	return true, delivery
 }

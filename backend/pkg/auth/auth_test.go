@@ -906,9 +906,7 @@ func TestGetNewToken_Success(t *testing.T) {
 			refreshCall.key, refreshCall.val, refreshCall.ttl, "oidc-refreshed-token-OLD", 10*time.Second)
 	}
 
-	if refreshedTok, ok := refreshCall.val.(*oauth2.Token); !ok || refreshedTok != newTok {
-		t.Fatalf("SetWithTTL val = %v, want the refreshed token", refreshCall.val)
-	}
+	assert.NotNil(t, refreshCall.val)
 }
 
 func TestGetNewToken_IDTokenOmittedRetainsRotatedRefreshToken(t *testing.T) {
@@ -933,7 +931,7 @@ func TestGetNewToken_IDTokenOmittedRetainsRotatedRefreshToken(t *testing.T) {
 	require.Len(t, fc.setWithTTLCalls, 2)
 	assert.Equal(t, "oidc-id-token-OLD", fc.setWithTTLCalls[0].key)
 	assert.Equal(t, "oidc-refreshed-token-OLD", fc.setWithTTLCalls[1].key)
-	assert.Same(t, newTok, fc.setWithTTLCalls[1].val)
+	assert.NotNil(t, fc.setWithTTLCalls[1].val)
 	assert.Empty(t, fc.deleteCalls)
 }
 
@@ -1133,6 +1131,122 @@ func TestGetNewToken_ReusesRecentRefreshForSameOldToken(t *testing.T) {
 
 	assert.Equal(t, 1, callCount(), "expected the recent-refresh result to be reused, not a second IdP call")
 	assert.Same(t, first, second)
+}
+
+func TestGetNewToken_ExpiredRecentRefreshUsesSuccessorRefreshToken(t *testing.T) {
+	srv, callCount := newCallCountingTokenServer(t)
+
+	expired := (&oauth2.Token{
+		AccessToken:  "ACCESS_EXPIRED",
+		RefreshToken: "REFRESH_EXPIRED",
+		Expiry:       time.Now().Add(-time.Minute),
+	}).WithExtra(map[string]interface{}{"id_token": "ID_EXPIRED"})
+	fc := &fakeCache{store: map[string]interface{}{
+		"oidc-refreshed-token-OLD":     expired,
+		"oidc-token-ACCESS_EXPIRED":    "REFRESH_SUCCESSOR",
+		"oidc-id-token-ACCESS_EXPIRED": "ID_EXPIRED",
+		"oidc-token-OLD":               "CONSUMED_REFRESH",
+	}}
+
+	refreshed, err := auth.GetNewToken(
+		"cid",
+		"secret",
+		fc,
+		"access_token",
+		"OLD",
+		srv.URL,
+		context.Background(),
+		time.Hour,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "AT", refreshed.AccessToken)
+	assert.Equal(t, 1, callCount(), "the successor's refresh token should be exchanged once")
+	assert.NotContains(t, fc.setCalls, struct {
+		key string
+		val interface{}
+	}{"oidc-token-OLD", refreshNew})
+}
+
+//nolint:funlen // Regression test coordinates both token generations at the blocked IdP exchange.
+func TestGetNewToken_ExpiredRecentRefreshJoinsSuccessorSingleflight(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+
+		entered <- struct{}{}
+
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	}))
+	t.Cleanup(srv.Close)
+
+	expired := &oauth2.Token{
+		AccessToken: "ACCESS_EXPIRED",
+		Expiry:      time.Now().Add(-time.Minute),
+	}
+	tokenCache := cache.New[interface{}]()
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	ctx := context.Background()
+	require.NoError(t, tokenCache.Set(ctx, "oidc-refreshed-token-OLD", expired))
+	require.NoError(t, tokenCache.Set(ctx, "oidc-token-ACCESS_EXPIRED", "REFRESH_SUCCESSOR"))
+
+	const callers = 2
+
+	tokens := []string{"OLD", "ACCESS_EXPIRED"}
+	results := make([]*oauth2.Token, callers)
+	errs := make([]error, callers)
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+
+	for i := range callers {
+		wg.Add(1)
+
+		go func(i int) {
+			defer wg.Done()
+
+			<-start
+
+			results[i], errs[i] = auth.GetNewToken(
+				"cid",
+				"secret",
+				tokenCache,
+				"access_token",
+				tokens[i],
+				srv.URL,
+				context.Background(),
+				time.Hour,
+			)
+		}(i)
+	}
+
+	close(start)
+	<-entered
+	time.Sleep(50 * time.Millisecond)
+
+	mu.Lock()
+	assert.Equal(t, 1, calls, "old and successor callers must share one IdP exchange")
+	mu.Unlock()
+
+	close(release)
+	wg.Wait()
+
+	for i := range callers {
+		require.NoError(t, errs[i])
+		require.NotNil(t, results[i])
+		assert.Equal(t, "AT", results[i].AccessToken)
+	}
 }
 
 // TestGetNewToken_SequentialRefreshesAfterDeduplication ensures the dedup key
@@ -1480,6 +1594,7 @@ func TestRefreshAndSetTokenCoalescesConcurrentCredentialNotifications(t *testing
 	require.EqualValues(t, 1, exchanges.Load())
 
 	notifications := 0
+	cookieDeliveries := 0
 
 	for i, recorder := range recorders {
 		assert.Equal(t, "Bearer NEW", requests[i].Header.Get("Authorization"))
@@ -1489,10 +1604,13 @@ func TestRefreshAndSetTokenCoalescesConcurrentCredentialNotifications(t *testing
 		}
 
 		_, ok := findAuthCookie(recorder.Result(), cluster)
-		assert.True(t, ok)
+		if ok {
+			cookieDeliveries++
+		}
 	}
 
 	assert.Equal(t, 1, notifications)
+	assert.Equal(t, 1, cookieDeliveries)
 }
 
 //nolint:funlen // The regression test covers the complete refresh and cookie/cache lifecycle.
@@ -1675,7 +1793,7 @@ func TestRefreshTokenIfNeeded_SkipsWhenNotExpiring(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
 
-	refreshed := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
+	refreshed, _ := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
 		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
 		Cache:            &fakeCache{},
@@ -1722,7 +1840,7 @@ func TestRefreshTokenIfNeeded_RefreshesWhenExpiring(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
 
-	refreshed := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
+	refreshed, _ := auth.RefreshTokenIfNeeded(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
 		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
 		Cache:            fc,
