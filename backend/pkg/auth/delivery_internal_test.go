@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +27,114 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 )
+
+type ownerTTLRecordingCache struct {
+	cache.Cache[interface{}]
+	setTTLs    map[string]time.Duration
+	updateTTLs map[string]time.Duration
+}
+
+func (c *ownerTTLRecordingCache) SetWithTTL(
+	ctx context.Context,
+	key string,
+	value interface{},
+	ttl time.Duration,
+) error {
+	c.setTTLs[key] = ttl
+
+	return c.Cache.SetWithTTL(ctx, key, value, ttl)
+}
+
+func (c *ownerTTLRecordingCache) UpdateTTL(ctx context.Context, key string, ttl time.Duration) error {
+	c.updateTTLs[key] = ttl
+
+	return c.Cache.UpdateTTL(ctx, key, ttl)
+}
+
+func TestPendingRecoveryRetainsAndThenExpiresRefreshOwner(t *testing.T) {
+	const (
+		token       = "PENDING_OWNER"
+		chain       = "pending-owner-chain"
+		destination = "pending-owner\x00base"
+		issuerURL   = "https://issuer.example"
+	)
+
+	base := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+	recording := &ownerTTLRecordingCache{
+		Cache:      base,
+		setTTLs:    make(map[string]time.Duration),
+		updateTTLs: make(map[string]time.Duration),
+	}
+	result := &tokenRefreshResult{
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: token,
+	}
+	result.markPendingCookieDelivery(destination)
+
+	require.NoError(t, updateOIDCRefreshOwnerAfterRefresh(
+		t.Context(),
+		recording,
+		token,
+		"client",
+		issuerURL,
+		time.Hour,
+		result,
+	))
+	assert.Equal(t, time.Hour, recording.setTTLs[oidcOwnerKeyPrefix+token])
+	assert.Empty(t, recording.updateTTLs)
+
+	result.completeCookieDeliveryAndRetire(
+		recording,
+		recoveryTokenKeyPrefix+token,
+		destination,
+	)
+	assert.Equal(t, oldTokenTTL, recording.updateTTLs[oidcOwnerKeyPrefix+token])
+}
+
+func TestRetainedRecoveryRenewsOwnerWithoutExpiringCurrentToken(t *testing.T) {
+	const (
+		token     = "CURRENT_TOKEN"
+		issuerURL = "https://issuer.example"
+	)
+
+	base := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+	recording := &ownerTTLRecordingCache{
+		Cache:      base,
+		setTTLs:    make(map[string]time.Duration),
+		updateTTLs: make(map[string]time.Duration),
+	}
+	recovery := &tokenRefreshResult{
+		token:       &oauth2.Token{AccessToken: token, Expiry: time.Now().Add(time.Hour)},
+		sourceToken: token,
+	}
+	require.NoError(t, base.Set(
+		t.Context(),
+		recoveryTokenKeyPrefix+token,
+		recovery,
+	))
+
+	require.NoError(t, retainValidatedRecoveryOwner(
+		t.Context(),
+		recording,
+		token,
+		"client",
+		issuerURL,
+		time.Hour,
+	))
+	assert.Equal(t, time.Hour, recording.setTTLs[oidcOwnerKeyPrefix+token])
+
+	recovery.retireRecovery(recording, recoveryTokenKeyPrefix+token)
+	assert.NotContains(t, recording.updateTTLs, oidcOwnerKeyPrefix+token)
+}
 
 func TestCookieDeliveryStateExpiresOnlyAfterIdle(t *testing.T) {
 	const (
@@ -63,6 +173,301 @@ func TestCookieDeliveryStateExpiresOnlyAfterIdle(t *testing.T) {
 
 		return !ok
 	})
+}
+
+func TestCanceledUntrackedDeliveryReleasesAuthNotification(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+
+	result := &tokenRefreshResult{chainID: "canceled-untracked-notification"}
+	notification := result.claimAuthNotification(t.Context(), "destination")
+	require.NotNil(t, notification)
+
+	delivery := &cookieDelivery{
+		result:           result,
+		authNotification: notification,
+		authDestination:  "destination",
+		authHeader:       http.Header{authChangeHeader: {"1"}},
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       delivery,
+		ctx:            ctx,
+	}
+
+	cancel()
+
+	assert.False(t, writer.prepareUntrackedDelivery())
+
+	_, retained := result.authNotifications.Load("destination")
+	assert.False(t, retained)
+	assert.Empty(t, delivery.authHeader.Get(authChangeHeader))
+}
+
+func TestCanceledUntrackedDeliveryAbortsAfterStaging(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		chainID:      "canceled-after-staging",
+		generation:   refreshGeneration.Add(1),
+		cookieClaims: &sync.Map{},
+	}
+	delivery := &cookieDelivery{
+		result:          result,
+		needsAuthChange: true,
+		authDestination: "destination",
+		stage: func() error {
+			cancel()
+
+			return nil
+		},
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       delivery,
+		ctx:            ctx,
+	}
+
+	assert.False(t, writer.prepareUntrackedDelivery())
+	assert.Empty(t, writer.Header().Get(authChangeHeader))
+
+	_, retained := result.authNotifications.Load("destination")
+	assert.False(t, retained)
+}
+
+func TestUntrackedDeliveryRejectsLatestRefreshWithMismatchedPolicy(t *testing.T) {
+	const chain = "mixed-policy-header-only"
+
+	latestRefreshByChain.Delete(refreshStateKey{chainID: chain})
+	t.Cleanup(func() { latestRefreshByChain.Delete(refreshStateKey{chainID: chain}) })
+
+	expected := refreshValidationPolicy{
+		clientID:  "client",
+		tokenType: "access_token",
+		endpoint:  "https://issuer.example",
+	}
+	original := &tokenRefreshResult{
+		token:            &oauth2.Token{AccessToken: "VALID"},
+		validationPolicy: &expected,
+		chainID:          chain,
+		generation:       refreshGeneration.Add(1),
+		lifetime:         time.Hour,
+	}
+	insecure := expected
+	insecure.skipTLSVerify = true
+	latest := &tokenRefreshResult{
+		token:            &oauth2.Token{AccessToken: "INSECURE"},
+		validationPolicy: &insecure,
+		chainID:          chain,
+		generation:       refreshGeneration.Add(1),
+		lifetime:         time.Hour,
+	}
+	recordLatestRefreshResult(chain, latest)
+
+	delivery := &cookieDelivery{
+		result:         original,
+		expectedPolicy: &expected,
+		refreshState:   retainActiveRefreshState(chain, nil),
+		useAccessToken: true,
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       delivery,
+		ctx:            t.Context(),
+	}
+	t.Cleanup(func() { delivery.finish(false) })
+
+	require.True(t, writer.prepareUntrackedDelivery())
+	writer.commitStatus()
+	assert.Same(t, original, delivery.result)
+	assert.Equal(t, "Bearer VALID", writer.Header().Get("Authorization"))
+}
+
+func TestFailedNotificationOwnerHandsOffToHeaderOnlyFollower(t *testing.T) {
+	result := &tokenRefreshResult{chainID: "notification-handoff"}
+	owner := &cookieDelivery{
+		result:          result,
+		needsAuthChange: true,
+		authDestination: "destination",
+	}
+	ownerHeader := make(http.Header)
+	owner.stageAuthNotification(t.Context(), ownerHeader)
+	require.NotNil(t, owner.authNotification)
+
+	follower := &cookieDelivery{
+		result:          result,
+		needsAuthChange: true,
+		authDestination: "destination",
+	}
+	followerHeader := make(http.Header)
+	followerDone := make(chan struct{})
+
+	go func() {
+		follower.stageAuthNotification(t.Context(), followerHeader)
+		close(followerDone)
+	}()
+
+	select {
+	case <-followerDone:
+		t.Fatal("follower committed before the earlier claim finished")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	owner.finish(false)
+
+	select {
+	case <-followerDone:
+	case <-time.After(time.Second):
+		t.Fatal("follower did not receive the released notification")
+	}
+
+	assert.Equal(t, "1", followerHeader.Get(authChangeHeader))
+	require.NotNil(t, follower.authNotification)
+	follower.finish(true)
+}
+
+func TestCookieDeliveryStateCoordinatesParallelVersions(t *testing.T) {
+	state := &cookieDeliveryState{gate: make(chan struct{}, 1)}
+	firstGeneration := refreshGeneration.Add(1)
+
+	first := state.cookieVersionFor(100, firstGeneration)
+	parallel := state.cookieVersionFor(100, firstGeneration)
+	assert.Equal(t, first, parallel)
+
+	relogin := state.cookieVersionFor(200, firstGeneration)
+	assert.NotEqual(t, first, relogin)
+	assert.Equal(t, relogin, state.cookieVersionFor(100, firstGeneration))
+
+	successor := state.cookieVersionFor(200, firstGeneration+1)
+	assert.NotEqual(t, relogin, successor)
+	assert.Equal(t, successor, state.cookieVersionFor(200, firstGeneration+1))
+
+	latest := state.cookieVersionFor(200, firstGeneration+2)
+	delayed := state.cookieVersionFor(100, firstGeneration+3)
+
+	assert.Greater(t, latest, successor)
+	assert.Greater(t, delayed, latest)
+	assert.Equal(t, delayed, state.cookieVersionFor(100, firstGeneration+3))
+}
+
+func TestCachedRefreshReinstallsCookieAboveNewLoginCutoff(t *testing.T) {
+	const destination = "cluster\x00base"
+
+	result := &tokenRefreshResult{
+		cookieClaims: &sync.Map{},
+		chainID:      "reinstalled-login-refresh",
+		generation:   refreshGeneration.Add(1),
+	}
+	owner, claimed := result.claimCookieWrite(t.Context(), destination)
+	require.True(t, claimed)
+
+	owner.cookieEpoch = 100
+	owner.cookieVersion = owner.state.cookieVersionFor(owner.cookieEpoch, result.generation)
+	owner.finish(false)
+
+	follower, claimed := result.claimCookieWrite(t.Context(), destination)
+	require.True(t, claimed)
+
+	follower.cookieEpoch = 200
+	follower.cookieVersion = follower.state.cookieVersionFor(follower.cookieEpoch, result.generation)
+
+	t.Cleanup(func() { follower.finish(false) })
+
+	assert.Greater(t, follower.cookieVersion, follower.cookieEpoch)
+	assert.NotEqual(t, owner.cookieVersion, follower.cookieVersion)
+}
+
+func TestRefreshCleanupRetainsPendingBrowserIntent(t *testing.T) {
+	const chain = "pending-intent-cleanup"
+
+	stateKey := refreshStateKey{chainID: chain}
+	latestRefreshByChain.Delete(stateKey)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	require.True(t, recordPendingCookieDelivery(chain, "cluster", "old"))
+	state := currentLatestRefreshState(chain)
+	require.NotNil(t, state)
+
+	assert.Greater(
+		t,
+		state.recoveryDeadline.Load(),
+		time.Now().Add(refreshTimeout).UnixNano(),
+	)
+
+	runLatestRefreshCleanup(stateKey, state, time.Millisecond)
+	_, retained := latestRefreshByChain.Load(stateKey)
+	assert.True(t, retained)
+}
+
+func TestSuccessorRefreshExtendsPreviousRecoveryDeadline(t *testing.T) {
+	const chain = "successor-recovery-deadline"
+
+	stateKey := refreshStateKey{chainID: chain}
+	latestRefreshByChain.Delete(stateKey)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	previous := &tokenRefreshResult{
+		chainID:    chain,
+		generation: refreshGeneration.Add(1),
+		lifetime:   time.Hour,
+	}
+	recordLatestRefreshResult(chain, previous)
+	recordPendingCookieDelivery(chain, "cluster", previous.sourceToken)
+
+	shortDeadline := time.Now().Add(time.Second).UnixNano()
+	state := currentLatestRefreshState(chain)
+	require.NotNil(t, state)
+	state.recoveryDeadline.Store(shortDeadline)
+	previous.recoveryDeadline.Store(shortDeadline)
+
+	successor := &tokenRefreshResult{
+		chainID:    chain,
+		generation: refreshGeneration.Add(1),
+		lifetime:   time.Hour,
+	}
+	recordLatestRefreshResult(chain, successor)
+
+	assert.Greater(t, state.recoveryDeadline.Load(), time.Now().Add(59*time.Minute).UnixNano())
+	assert.Greater(t, successor.recoveryDeadline.Load(), time.Now().Add(59*time.Minute).UnixNano())
+}
+
+func TestRefreshCookieDestinationScopesHostnames(t *testing.T) {
+	const cluster = "shared-session"
+
+	firstRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+cluster, nil)
+	firstRequest.Host = "FIRST.example.test:8443"
+	secondRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+cluster, nil)
+	secondRequest.Host = "second.example.test"
+
+	firstDestination := refreshCookieDestination(RefreshAndSetTokenParams{
+		Request: firstRequest,
+		Cluster: cluster,
+	})
+	secondDestination := refreshCookieDestination(RefreshAndSetTokenParams{
+		Request: secondRequest,
+		Cluster: cluster,
+	})
+	firstRequest.Host = "first.example.test:9443"
+	normalizedFirst := refreshCookieDestination(RefreshAndSetTokenParams{
+		Request: firstRequest,
+		Cluster: cluster,
+	})
+
+	assert.Equal(t, firstDestination, normalizedFirst)
+	assert.NotEqual(t, firstDestination, secondDestination)
+
+	result := &tokenRefreshResult{
+		cookieClaims: &sync.Map{},
+		chainID:      "shared-host-session",
+		generation:   refreshGeneration.Add(1),
+	}
+	firstDelivery, firstClaimed := result.claimCookieWrite(t.Context(), firstDestination)
+	secondDelivery, secondClaimed := result.claimCookieWrite(t.Context(), secondDestination)
+	require.True(t, firstClaimed)
+	require.True(t, secondClaimed)
+	assert.NotSame(t, firstDelivery.state, secondDelivery.state)
+
+	firstDelivery.finish(false)
+	secondDelivery.finish(false)
 }
 
 //nolint:funlen // The deterministic upgrade test coordinates hijacking, flushing, and cookie commit.
@@ -182,6 +587,238 @@ func TestRefreshResponseWriterHijackCommitsAfterUpgradeWrite(t *testing.T) {
 	}
 }
 
+func TestRefreshDeliverySkipsFlushAfterImmediateHijackReturn(t *testing.T) {
+	const (
+		chain       = "immediate-hijack-return-chain"
+		destination = "cluster\x00base"
+	)
+
+	previousTimeout := cookieDeliveryWriteTimeout
+	cookieDeliveryWriteTimeout = 20 * time.Millisecond
+
+	t.Cleanup(func() { cookieDeliveryWriteTimeout = previousTimeout })
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, claimed := result.claimCookieWrite(t.Context(), destination)
+	require.True(t, claimed)
+
+	rawServerConn, clientConn := net.Pipe()
+
+	t.Cleanup(func() {
+		_ = rawServerConn.Close()
+		_ = clientConn.Close()
+	})
+
+	recorder := httptest.NewRecorder()
+	underlying := &hijackResponseWriter{
+		ResponseRecorder: recorder,
+		hijack: func() (net.Conn, *bufio.ReadWriter, error) {
+			return rawServerConn, bufio.NewReadWriter(
+				bufio.NewReader(rawServerConn),
+				bufio.NewWriter(rawServerConn),
+			), nil
+		},
+	}
+
+	var hijacked net.Conn
+
+	serveWithRefreshDelivery(
+		t.Context(),
+		underlying,
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/test", nil),
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			require.NoError(t, err)
+
+			hijacked = conn
+		}),
+		delivery,
+	)
+
+	assert.False(t, delivery.finished.Load())
+	assert.False(t, recorder.Flushed)
+	requireEventually(t, time.Second, delivery.finished.Load)
+	assert.NoError(t, hijacked.Close())
+}
+
+//nolint:funlen // Coordinates a delayed upgrade across two refresh generations.
+func TestDelayedHeaderOnlyHijackUsesLatestGeneration(t *testing.T) {
+	const chain = "header-only-upgrade-chain"
+
+	stateKey := refreshStateKey{chainID: chain}
+	latestRefreshByChain.Delete(stateKey)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	policy := refreshValidationPolicy{
+		clientID:  "client",
+		tokenType: "access_token",
+		endpoint:  "https://issuer.example",
+	}
+	initial := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "B",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		validationPolicy: &policy,
+		chainID:          chain,
+		generation:       refreshGeneration.Add(1),
+	}
+	recordLatestRefreshResult(chain, initial)
+
+	delivery := &cookieDelivery{
+		result: initial,
+		responseHeaders: http.Header{
+			"Authorization": {"Bearer B"},
+		},
+		expectedPolicy: &policy,
+		useAccessToken: true,
+	}
+	latest := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "C",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		validationPolicy: &policy,
+		chainID:          chain,
+		generation:       refreshGeneration.Add(1),
+	}
+	recordLatestRefreshResult(chain, latest)
+
+	rawServerConn, clientConn := net.Pipe()
+
+	t.Cleanup(func() {
+		_ = rawServerConn.Close()
+		_ = clientConn.Close()
+	})
+
+	underlying := &hijackResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		hijack: func() (net.Conn, *bufio.ReadWriter, error) {
+			return rawServerConn, bufio.NewReadWriter(
+				bufio.NewReader(rawServerConn),
+				bufio.NewWriter(rawServerConn),
+			), nil
+		},
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            t.Context(),
+	}
+
+	conn, _, err := writer.Hijack()
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer C", underlying.Header().Get("Authorization"))
+	assert.Equal(t, "private, no-store", underlying.Header().Get("Cache-Control"))
+	require.NoError(t, conn.Close())
+}
+
+func TestRefreshResponseWriterDefersContentDetectionForEmptyWrite(t *testing.T) {
+	const (
+		chain       = "empty-write-chain"
+		destination = "cluster\x00base"
+	)
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, claimed := result.claimCookieWrite(t.Context(), destination)
+	require.True(t, claimed)
+
+	recorder := httptest.NewRecorder()
+	writer := &refreshResponseWriter{
+		ResponseWriter: recorder,
+		delivery:       delivery,
+		ctx:            t.Context(),
+	}
+
+	written, err := writer.Write(nil)
+	require.NoError(t, err)
+	assert.Zero(t, written)
+	assert.Empty(t, recorder.Header().Get("Content-Type"))
+	assert.False(t, writer.headerWritten)
+	assert.False(t, delivery.finished.Load())
+
+	_, err = writer.Write([]byte("<html><body>content</body></html>"))
+	require.NoError(t, err)
+	assert.Equal(t, "text/html; charset=utf-8", recorder.Header().Get("Content-Type"))
+	assert.True(t, delivery.finished.Load())
+}
+
+func TestRefreshResponseWriterIgnoresInformationalStatusAfterFinalSelection(t *testing.T) {
+	underlying := &recordingHeaderResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       &cookieDelivery{},
+		ctx:            t.Context(),
+	}
+
+	writer.WriteHeader(http.StatusOK)
+	writer.WriteHeader(http.StatusEarlyHints)
+
+	assert.Zero(t, underlying.writeHeaderCalls)
+	require.NoError(t, writer.FlushError())
+	assert.Equal(t, 1, underlying.writeHeaderCalls)
+	assert.Equal(t, http.StatusOK, underlying.Code)
+}
+
+func TestRefreshResponseWriterRestagesNotificationAfterEarlyHints(t *testing.T) {
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "token"},
+		chainID:      "early-hints-notification",
+		generation:   refreshGeneration.Add(1),
+		cookieClaims: &sync.Map{},
+	}
+	delivery := &cookieDelivery{
+		result:          result,
+		needsAuthChange: true,
+		authDestination: "destination",
+	}
+	underlying := &informationalHeaderResetWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+	}
+	writer := &refreshResponseWriter{
+		ResponseWriter: underlying,
+		delivery:       delivery,
+		ctx:            t.Context(),
+	}
+
+	require.True(t, writer.prepareUntrackedDelivery())
+	writer.WriteHeader(http.StatusEarlyHints)
+	assert.Empty(t, underlying.Header().Get(authChangeHeader))
+
+	writer.WriteHeader(http.StatusOK)
+	require.NoError(t, writer.FlushError())
+	assert.Equal(t, "1", underlying.Result().Header.Get(authChangeHeader))
+	assert.Equal(t, []int{http.StatusEarlyHints}, underlying.informational)
+}
+
+type informationalHeaderResetWriter struct {
+	*httptest.ResponseRecorder
+	informational []int
+}
+
+func (w *informationalHeaderResetWriter) WriteHeader(statusCode int) {
+	if statusCode >= 100 && statusCode < 200 {
+		w.informational = append(w.informational, statusCode)
+		clear(w.Header())
+
+		return
+	}
+
+	w.ResponseRecorder.WriteHeader(statusCode)
+}
+
 func TestHijackedOversizedHeaderReleasesUndeliveredClaim(t *testing.T) {
 	const (
 		chain       = "oversized-hijack-chain"
@@ -200,6 +837,7 @@ func TestHijackedOversizedHeaderReleasesUndeliveredClaim(t *testing.T) {
 
 	claimKey := fmt.Sprintf("%d\x00%s", result.generation, destination)
 	result.cookieClaims.Store(claimKey, struct{}{})
+
 	delivery.acquired = true
 
 	rawServerConn, clientConn := net.Pipe()
@@ -342,6 +980,93 @@ func TestRefreshResponseWriterStagesCookieAgainstCommittedHeaderSnapshot(t *test
 	require.NotEmpty(t, authCookies)
 	assert.NotEqual(t, "downstream", authCookies[0].Value)
 	assert.True(t, delivery.finished.Load())
+}
+
+func TestDeferredRefreshUsesSnapshottedCookiesForMigrationCleanup(t *testing.T) {
+	const (
+		chain       = "snapshotted-cookie-cleanup"
+		cluster     = "snapshot"
+		destination = cluster + "\x00\x00"
+	)
+
+	result := &tokenRefreshResult{
+		token:        &oauth2.Token{AccessToken: "NEW"},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	delivery, claimed := result.claimCookieWrite(t.Context(), destination)
+	require.True(t, claimed)
+
+	delivery.cookieVersion = result.generation
+
+	request := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/clusters/"+cluster,
+		nil,
+	)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + cluster + ".0",
+		Value:    "OLD",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	delivery.cookieRequest = request.Clone(t.Context())
+	delivery.cookieRequest.Header = request.Header.Clone()
+	request.Header.Del("Cookie")
+
+	recorder := httptest.NewRecorder()
+	params := RefreshAndSetTokenParams{
+		Writer:             recorder,
+		Request:            request,
+		Cluster:            cluster,
+		TelemetryHandler:   &telemetry.RequestHandler{},
+		OIDCUseAccessToken: true,
+		SessionTTL:         3600,
+	}
+	delivery.stage = stageRefreshCookies(params, result.token, "NEW", delivery)
+
+	require.NoError(t, delivery.stage())
+	assert.Contains(
+		t,
+		recorder.Header().Values("Set-Cookie"),
+		"headlamp-auth-"+cluster+".0=; Path=/clusters/"+cluster+"; Max-Age=0; SameSite=Lax",
+	)
+	delivery.finish(false)
+}
+
+func TestRefreshCleanupRetainsCurrentLoginAfterExplicitReplacement(t *testing.T) {
+	const cluster = "current-cleanup"
+
+	request := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"https://example.test/clusters/"+cluster,
+		nil,
+	)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + cluster + ".current.0",
+		Value:    "old",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + cluster + ".v2.0",
+		Value:    "new",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	recorder := httptest.NewRecorder()
+
+	clearOlderVersionedTokenCookies(recorder, request, cluster, "", 3)
+
+	assert.NotContains(t, recorder.Header().Values("Set-Cookie"),
+		"headlamp-auth-"+cluster+".current.0=; Path=/clusters/"+cluster+"; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
 }
 
 func TestRefreshResponseWriterHijackFailureReleasesClaim(t *testing.T) {
@@ -560,7 +1285,7 @@ func TestRefreshResponseWriterExplicitFlushStagesCookieAndCommits(t *testing.T) 
 	}
 }
 
-func TestRefreshResponseWriterDoesNotFlushAfterLostClaim(t *testing.T) {
+func TestRefreshResponseWriterCanRepeatCommittedCookieDelivery(t *testing.T) {
 	chain := "lost-claim-chain"
 	destination := "cluster\x00base"
 	latestCookieDelivery.Delete(cookieDeliveryKey(chain, destination))
@@ -603,9 +1328,48 @@ func TestRefreshResponseWriterDoesNotFlushAfterLostClaim(t *testing.T) {
 		t.Fatalf("writing follower response failed: %v", err)
 	}
 
-	if underlying.flushed {
-		t.Fatal("a response that lost the cookie claim forced a network flush")
+	assert.True(t, underlying.flushed)
+
+	claims := 0
+
+	result.cookieClaims.Range(func(_, _ any) bool {
+		claims++
+
+		return true
+	})
+	assert.Zero(t, claims)
+}
+
+func TestConcurrentFollowersShareCookieGeneration(t *testing.T) {
+	result := &tokenRefreshResult{
+		cookieClaims: &sync.Map{},
+		chainID:      "shared-cookie-generation",
+		generation:   refreshGeneration.Add(1),
 	}
+	first, firstClaimed := result.claimCookieWrite(t.Context(), "cluster\x00base")
+	second, secondClaimed := result.claimCookieWrite(t.Context(), "cluster\x00base")
+	require.True(t, firstClaimed)
+	require.True(t, secondClaimed)
+
+	first.cookieEpoch = 100
+	second.cookieEpoch = 100
+	firstWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       first,
+		ctx:            t.Context(),
+	}
+	secondWriter := &refreshResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		delivery:       second,
+		ctx:            t.Context(),
+	}
+	assert.True(t, firstWriter.prepareCookies())
+	first.finish(true)
+
+	assert.True(t, secondWriter.prepareCookies())
+	assert.Equal(t, first.cookieVersion, second.cookieVersion)
+
+	second.finish(true)
 }
 
 func TestRefreshResponseWriterLostClaimCommitsPendingStatusBeforeBody(t *testing.T) {
@@ -1195,7 +1959,7 @@ func TestLatestRefreshCleanupUsesRemainingIdleInterval(t *testing.T) {
 		gate:   make(chan struct{}, 1),
 		result: &tokenRefreshResult{chainID: chain, generation: 1},
 	}
-	state.lastActivity.Store(time.Now().Add(-idleTTL / 2).UnixNano())
+	state.recoveryDeadline.Store(time.Now().Add(idleTTL / 2).UnixNano())
 	latestRefreshByChain.Store(stateKey, state)
 
 	runLatestRefreshCleanup(stateKey, state, idleTTL)
@@ -1204,6 +1968,55 @@ func TestLatestRefreshCleanupUsesRemainingIdleInterval(t *testing.T) {
 	if _, ok := latestRefreshByChain.Load(stateKey); ok {
 		t.Fatal("latest refresh state was retained beyond the remaining idle interval")
 	}
+}
+
+func TestRetainActiveRefreshStateRetriesAfterCleanupReplacement(t *testing.T) {
+	const chain = "active-delivery-cleanup-race"
+
+	stateKey := refreshStateKey{chainID: chain}
+	oldState := newLatestRefreshState()
+	oldState.result = &tokenRefreshResult{chainID: chain, generation: 1}
+	newState := newLatestRefreshState()
+	newState.result = &tokenRefreshResult{chainID: chain, generation: 2}
+
+	latestRefreshByChain.Store(stateKey, oldState)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	oldState.gate <- struct{}{}
+
+	retained := make(chan *latestRefreshState, 1)
+	go func() {
+		retained <- retainActiveRefreshState(chain, nil)
+	}()
+
+	latestRefreshByChain.Store(stateKey, newState)
+	<-oldState.gate
+
+	assert.Same(t, newState, <-retained)
+	assert.Zero(t, oldState.activeDeliveries.Load())
+	assert.Equal(t, int64(1), newState.activeDeliveries.Load())
+}
+
+func TestHeaderOnlyDeliveryReleasesRetainedRefreshState(t *testing.T) {
+	const chain = "header-only-retained-state"
+
+	stateKey := refreshStateKey{chainID: chain}
+	result := &tokenRefreshResult{
+		chainID:    chain,
+		generation: refreshGeneration.Add(1),
+	}
+	recordLatestRefreshResult(chain, result)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	delivery := &cookieDelivery{
+		result:       result,
+		refreshState: retainActiveRefreshState(chain, nil),
+	}
+	require.NotNil(t, delivery.refreshState)
+	assert.Equal(t, int64(1), delivery.refreshState.activeDeliveries.Load())
+
+	delivery.finish(false)
+	assert.Equal(t, int64(0), delivery.refreshState.activeDeliveries.Load())
 }
 
 func TestRecoveryRetirementIsFixedPerAlias(t *testing.T) {
@@ -1281,7 +2094,7 @@ func TestCanceledBrowserFollowerRegistersCookieIntentBeforeSharedRefreshComplete
 	const (
 		token       = "CANCELED_BROWSER_FOLLOWER"
 		cluster     = "canceled-browser-follower"
-		destination = cluster + "\x00"
+		destination = cluster + "\x00\x00example.com"
 	)
 
 	entered := make(chan struct{})
@@ -1340,6 +2153,14 @@ func TestCanceledBrowserFollowerRegistersCookieIntentBeforeSharedRefreshComplete
 		oidcIDTokenKeyPrefix+token,
 		"OLD_ID_TOKEN",
 	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		token,
+		"cid",
+		server.URL,
+		time.Hour,
+	))
 
 	newParams := func(ctx context.Context, browser bool) RefreshAndSetTokenParams {
 		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/clusters/"+cluster, nil)
@@ -1397,8 +2218,8 @@ func TestCanceledBrowserFollowerRegistersCookieIntentBeforeSharedRefreshComplete
 	_, pending := result.pendingCookieDestinations().Load(
 		pendingCookieIntentKey{destination: destination, ownerToken: token},
 	)
-	assert.True(t, pending)
-	assert.True(t, result.hasPendingCookieDelivery())
+	assert.False(t, pending)
+	assert.False(t, result.hasPendingCookieDelivery())
 }
 
 //nolint:funlen // Coordinates a successor refresh with an already-published previous generation.
@@ -1406,13 +2227,14 @@ func TestCanceledSuccessorFollowerKeepsPendingCookieIntent(t *testing.T) {
 	const (
 		token       = "CANCELED_SUCCESSOR_FOLLOWER"
 		cluster     = "canceled-successor-follower"
-		destination = cluster + "\x00"
+		destination = cluster + "\x00\x00example.com"
 	)
 
 	var (
 		entered     = make(chan struct{})
 		release     = make(chan struct{})
 		enteredOnce sync.Once
+		releaseOnce sync.Once
 		server      *httptest.Server
 	)
 
@@ -1437,7 +2259,11 @@ func TestCanceledSuccessorFollowerKeepsPendingCookieIntent(t *testing.T) {
 			"refresh_token": "REFRESH_C",
 		}))
 	}))
-	t.Cleanup(server.Close)
+
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
 
 	tokenCache := cache.New[interface{}]()
 
@@ -1455,6 +2281,14 @@ func TestCanceledSuccessorFollowerKeepsPendingCookieIntent(t *testing.T) {
 		context.Background(),
 		refreshChainKeyPrefix+token,
 		token,
+	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		token,
+		"cid",
+		server.URL,
+		time.Hour,
 	))
 
 	stateKey := refreshStateKey{chainID: token, cacheScope: cacheScopeOf(tokenCache)}
@@ -1523,7 +2357,7 @@ func TestCanceledSuccessorFollowerKeepsPendingCookieIntent(t *testing.T) {
 	})
 	cancelFollower()
 	<-followerDone
-	close(release)
+	releaseOnce.Do(func() { close(release) })
 	<-leaderDone
 
 	latest := latestRefreshResult(token, cacheScopeOf(tokenCache))
@@ -1630,6 +2464,7 @@ func TestCompletedDeliveryDoesNotBindDelayedSuccessorRecoveryIntent(t *testing.T
 
 	stateKey := refreshStateKey{chainID: chain}
 	deliveryKey := cookieDeliveryKey(chain, destination)
+
 	latestRefreshByChain.Delete(stateKey)
 	latestCookieDelivery.Delete(deliveryKey)
 	t.Cleanup(func() {
@@ -1733,6 +2568,112 @@ func TestRefreshFlightKeyScopesCacheAndTokenAcrossOIDCConfiguration(t *testing.T
 	)
 }
 
+func TestRefreshValidationPolicyIncludesEffectiveTransport(t *testing.T) {
+	transport := &http.Transport{
+		//nolint:gosec // The test verifies that an explicitly insecure caller cannot share results.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+	ctx := context.WithValue(
+		context.Background(),
+		oauth2.HTTPClient,
+		&http.Client{Transport: transport},
+	)
+
+	base := tokenURLRefreshValidationPolicy(
+		"client",
+		"secret",
+		"access_token",
+		"https://issuer.example/token",
+	)
+	insecure := effectiveRefreshValidationPolicy(ctx, base)
+	result := &tokenRefreshResult{validationPolicy: &insecure}
+
+	require.Error(t, result.validatePolicy(base))
+	assert.True(t, insecure.skipTLSVerify)
+
+	oidcPolicy := oidcRefreshValidationPolicy(
+		&kubeconfig.OidcConfig{
+			ClientID:     "client",
+			ClientSecret: "secret",
+		},
+		"access_token",
+		"https://issuer.example",
+		"",
+	)
+	oidcInsecure := effectiveRefreshValidationPolicy(ctx, oidcPolicy)
+	result.validationPolicy = &oidcInsecure
+	require.Error(t, result.validatePolicy(oidcPolicy))
+}
+
+func TestRefreshValidationPolicyRejectsDifferentCustomRootPool(t *testing.T) {
+	firstPool := x509.NewCertPool()
+	secondPool := x509.NewCertPool()
+
+	firstPool.AddCert(&x509.Certificate{Raw: []byte("first-root"), RawSubject: []byte("first")})
+	secondPool.AddCert(&x509.Certificate{Raw: []byte("second-root"), RawSubject: []byte("second")})
+
+	first := tokenURLRefreshValidationPolicy(
+		"client",
+		"secret",
+		"access_token",
+		"https://issuer.example/token",
+	)
+	first.rootCAs = firstPool
+	second := first
+	second.rootCAs = secondPool
+
+	require.Error(t, (&tokenRefreshResult{validationPolicy: &first}).validatePolicy(second))
+	require.NoError(t, (&tokenRefreshResult{validationPolicy: &first}).validatePolicy(first))
+}
+
+func TestRefreshCookieVersionRejectsForgedEpochOverflow(t *testing.T) {
+	original := refreshCookieVersion.Swap(uint64(time.Now().UnixNano()))
+
+	t.Cleanup(func() { refreshCookieVersion.Store(original) })
+
+	forged := refreshedCookieVersion(math.MaxUint64, 10)
+	assert.LessOrEqual(t, forged, uint64(time.Now().Add(time.Minute).UnixNano()))
+
+	refreshCookieVersion.Store(math.MaxUint64)
+
+	recovered := nextRefreshCookieVersion()
+	assert.LessOrEqual(t, recovered, uint64(time.Now().Add(time.Minute).UnixNano()))
+}
+
+func TestPendingBrowserIntentSurvivesRefreshExchangeTimeout(t *testing.T) {
+	const chain = "slow-refresh-intent"
+
+	latestRefreshByChain.Delete(refreshStateKey{chainID: chain})
+	t.Cleanup(func() { latestRefreshByChain.Delete(refreshStateKey{chainID: chain}) })
+
+	require.True(t, recordPendingCookieDelivery(
+		chain,
+		"cluster\x00example",
+		"OLD",
+		nil,
+		oldTokenTTL,
+		uint64(0),
+	))
+
+	value, ok := latestRefreshByChain.Load(refreshStateKey{chainID: chain})
+	require.True(t, ok)
+
+	deadline := time.Unix(0, value.(*latestRefreshState).recoveryDeadline.Load())
+	assert.GreaterOrEqual(t, time.Until(deadline), refreshTimeout-time.Second)
+}
+
+func TestQueuedSuccessfulRefreshCountsAsSharedSuccessorOnCancellation(t *testing.T) {
+	policy := refreshValidationPolicy{tokenType: "access_token"}
+	result := &tokenRefreshResult{validationPolicy: &policy}
+
+	assert.True(t, successfulSharedRefresh(singleflight.Result{
+		Val: result,
+	}, policy))
+	assert.False(t, successfulSharedRefresh(singleflight.Result{
+		Err: errors.New("refresh failed"),
+	}, policy))
+}
+
 func TestCachedRefreshRejectsWeakerValidationPolicy(t *testing.T) {
 	skipTLS := true
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -1771,6 +2712,14 @@ func TestCachedRefreshRejectsWeakerValidationPolicy(t *testing.T) {
 		refreshedTokenKeyPrefix+"OLD",
 		result,
 	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		"OLD",
+		"client",
+		server.URL,
+		time.Hour,
+	))
 
 	_, err := refreshAndCacheNewToken(
 		context.Background(),
@@ -1786,6 +2735,108 @@ func TestCachedRefreshRejectsWeakerValidationPolicy(t *testing.T) {
 	assert.Contains(t, err.Error(), "incompatible with certificate or issuer validation policy")
 }
 
+//nolint:funlen // Exercises terminal policy rejection, intent release, and recovery retirement.
+func TestTerminalPolicyFailureRetiresPendingRecovery(t *testing.T) {
+	const (
+		token   = "POLICY_FAILURE_OLD"
+		cluster = "policy-failure"
+	)
+
+	insecure := true
+	weakPolicy := oidcRefreshValidationPolicy(
+		&kubeconfig.OidcConfig{
+			ClientID:      "client",
+			ClientSecret:  "secret",
+			SkipTLSVerify: &insecure,
+		},
+		"access_token",
+		"https://issuer.example",
+		"",
+	)
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	result := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "POLICY_FAILURE_NEW",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		validationPolicy: &weakPolicy,
+		cookieClaims:     &sync.Map{},
+		chainID:          token,
+		generation:       refreshGeneration.Add(1),
+		sourceToken:      token,
+		cacheScope:       cacheScopeOf(tokenCache),
+	}
+	recordLatestRefreshResult(token, result)
+	t.Cleanup(func() {
+		latestRefreshByChain.Delete(refreshStateKey{
+			chainID:    token,
+			cacheScope: cacheScopeOf(tokenCache),
+		})
+	})
+	require.NoError(t, tokenCache.Set(
+		t.Context(),
+		refreshedTokenKeyPrefix+token,
+		result,
+	))
+	require.NoError(t, tokenCache.Set(
+		t.Context(),
+		recoveryTokenKeyPrefix+token,
+		result,
+	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		t.Context(),
+		tokenCache,
+		token,
+		"client",
+		"https://issuer.example",
+		time.Hour,
+	))
+
+	request := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/clusters/"+cluster,
+		nil,
+	)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + SanitizeClusterName(cluster) + ".0",
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	params := RefreshAndSetTokenParams{
+		Ctx:                t.Context(),
+		OIDCAuthConfig:     &kubeconfig.OidcConfig{ClientID: "client", ClientSecret: "secret"},
+		Cache:              tokenCache,
+		Token:              token,
+		Cluster:            cluster,
+		Writer:             httptest.NewRecorder(),
+		Request:            request,
+		TelemetryHandler:   &telemetry.RequestHandler{},
+		OIDCUseAccessToken: true,
+		OIDCIdpIssuerURL:   "https://issuer.example",
+		SessionTTL:         int(time.Hour.Seconds()),
+	}
+
+	_ = refreshAndSetToken(params, true)
+
+	_, pending := result.pendingCookieDestinations().Load(
+		pendingCookieIntentKey{
+			destination: refreshCookieDestination(params),
+			ownerToken:  token,
+		},
+	)
+	assert.False(t, pending)
+
+	_, retiring := result.recoveryRetirementKeys().Load(recoveryTokenKeyPrefix + token)
+	assert.True(t, retiring)
+}
+
+//nolint:funlen // Coordinates two generations and a delayed policy-incompatible cookie write.
 func TestDelayedCookieDeliveryRejectsWeakerValidationPolicy(t *testing.T) {
 	const (
 		chain       = "mixed-policy-delivery-chain"
@@ -1835,6 +2886,7 @@ func TestDelayedCookieDeliveryRejectsWeakerValidationPolicy(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	delivery, claimed := original.claimCookieWrite(t.Context(), destination)
 	require.True(t, claimed)
+
 	delivery.stageLatest = stageLatestRefreshCookies(
 		RefreshAndSetTokenParams{
 			Request:            request,
@@ -1875,6 +2927,7 @@ func TestRefreshConfigurationsShareGuardButNotValidationResult(t *testing.T) {
 		entered     = make(chan struct{})
 		release     = make(chan struct{})
 		enteredOnce sync.Once
+		releaseOnce sync.Once
 		exchanges   atomic.Int32
 		server      *httptest.Server
 	)
@@ -1903,7 +2956,11 @@ func TestRefreshConfigurationsShareGuardButNotValidationResult(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	t.Cleanup(server.Close)
+
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
 
 	tokenCache := cache.New[interface{}]()
 
@@ -1970,7 +3027,7 @@ func TestRefreshConfigurationsShareGuardButNotValidationResult(t *testing.T) {
 	require.Never(t, func() bool {
 		return exchanges.Load() > 1
 	}, 30*time.Millisecond, 5*time.Millisecond)
-	close(release)
+	releaseOnce.Do(func() { close(release) })
 
 	require.NoError(t, <-leaderDone)
 	require.Error(t, <-followerDone)
@@ -2053,8 +3110,9 @@ func TestLatestGenerationAdvancesBlockedCookieDelivery(t *testing.T) {
 	assert.True(t, latest.hasPendingCookieDelivery())
 }
 
-func TestRefreshStateUsesSessionLifetime(t *testing.T) {
-	const chain = "short-session-refresh-state"
+func TestRefreshStateUsesRecoveryDeadline(t *testing.T) {
+	const chain = "short-recovery-refresh-state"
+
 	stateKey := refreshStateKey{chainID: chain}
 	latestRefreshByChain.Delete(stateKey)
 	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
@@ -2063,15 +3121,20 @@ func TestRefreshStateUsesSessionLifetime(t *testing.T) {
 		chainID:     chain,
 		generation:  refreshGeneration.Add(1),
 		sourceToken: "SHORT",
-		lifetime:    20 * time.Millisecond,
+		lifetime:    time.Hour,
 	}
 	recordLatestRefreshResult(chain, result)
 
-	requireEventually(t, time.Second, func() bool {
-		_, ok := latestRefreshByChain.Load(stateKey)
+	value, ok := latestRefreshByChain.Load(stateKey)
+	require.True(t, ok)
 
-		return !ok
-	})
+	state := value.(*latestRefreshState)
+	state.recoveryDeadline.Store(time.Now().Add(-time.Second).UnixNano())
+
+	runLatestRefreshCleanup(stateKey, state, time.Millisecond)
+
+	_, ok = latestRefreshByChain.Load(stateKey)
+	assert.False(t, ok)
 }
 
 func TestCompletedRefreshStateIsReleasedAfterFinalCookieDelivery(t *testing.T) {
@@ -2079,6 +3142,7 @@ func TestCompletedRefreshStateIsReleasedAfterFinalCookieDelivery(t *testing.T) {
 		chain       = "completed-refresh-release"
 		destination = "cluster\x00base"
 	)
+
 	stateKey := refreshStateKey{chainID: chain}
 	latestRefreshByChain.Delete(stateKey)
 	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
@@ -2098,7 +3162,65 @@ func TestCompletedRefreshStateIsReleasedAfterFinalCookieDelivery(t *testing.T) {
 	delivery.finish(true)
 
 	_, remains := latestRefreshByChain.Load(stateKey)
-	assert.False(t, remains)
+	assert.True(t, remains)
+}
+
+func TestCompletedDeliveryRetainsLatestResultForDelayedRecovery(t *testing.T) {
+	const chain = "completed-multi-generation-recovery"
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	cacheScope := cacheScopeOf(tokenCache)
+	stateKey := refreshStateKey{chainID: chain, cacheScope: cacheScope}
+
+	latestRefreshByChain.Delete(stateKey)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	first := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "B",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+		sourceToken:  "A",
+		cacheScope:   cacheScope,
+	}
+	recordLatestRefreshResult(chain, first)
+	firstDelivery, claimed := first.claimCookieWrite(t.Context(), "cluster\x00base")
+	require.True(t, claimed)
+	firstDelivery.finish(true)
+
+	latest := &tokenRefreshResult{
+		token: &oauth2.Token{
+			AccessToken: "C",
+			Expiry:      time.Now().Add(time.Hour),
+		},
+		chainID:     chain,
+		generation:  refreshGeneration.Add(1),
+		sourceToken: "B",
+		cacheScope:  cacheScope,
+	}
+	recordLatestRefreshResult(chain, latest)
+
+	require.NoError(t, tokenCache.Set(
+		t.Context(),
+		recoveryTokenKeyPrefix+"A",
+		first,
+	))
+
+	recovered, _, err := recoveryRefreshResult(
+		t.Context(),
+		tokenCache,
+		"access_token",
+		"A",
+	)
+	require.NoError(t, err)
+	assert.Same(t, latest, recovered)
+	assert.Equal(t, "C", recovered.token.AccessToken)
 }
 
 func TestLatestRefreshAndCookieClaimsAreScopedByCache(t *testing.T) {
@@ -2147,6 +3269,68 @@ func TestLatestRefreshAndCookieClaimsAreScopedByCache(t *testing.T) {
 	require.True(t, firstClaimed)
 	require.True(t, secondClaimed)
 	assert.NotSame(t, firstDelivery.state, secondDelivery.state)
+}
+
+func TestRefreshStateBoundsCookieDestinations(t *testing.T) {
+	const chain = "bounded-cookie-destinations"
+
+	stateKey := refreshStateKey{chainID: chain}
+	latestRefreshByChain.Delete(stateKey)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+
+	result := &tokenRefreshResult{
+		cookieClaims: &sync.Map{},
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+	}
+	recordLatestRefreshResult(chain, result)
+
+	deliveries := make([]*cookieDelivery, 0, maxCookieDestinations)
+
+	var fallback *cookieDelivery
+
+	for index := 0; index <= maxCookieDestinations; index++ {
+		delivery, claimed := result.claimCookieWrite(
+			t.Context(),
+			fmt.Sprintf("host-%d\x00", index),
+		)
+		if index < maxCookieDestinations {
+			require.True(t, claimed)
+
+			deliveries = append(deliveries, delivery)
+		} else {
+			require.True(t, claimed)
+			assert.Nil(t, delivery.state)
+			fallback = delivery
+		}
+	}
+
+	for _, delivery := range deliveries {
+		delivery.finish(false)
+	}
+
+	state := currentLatestRefreshState(chain)
+	require.NotNil(t, state)
+	assert.Equal(t, int64(maxCookieDestinations), state.cookieDestinationCount.Load())
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/fallback", nil)
+	recorder := httptest.NewRecorder()
+	fallback.ownerToken = "OLD"
+	fallback.stage = stageRefreshCookies(RefreshAndSetTokenParams{
+		Writer:           recorder,
+		Request:          request,
+		Cluster:          "fallback",
+		TelemetryHandler: &telemetry.RequestHandler{},
+		SessionTTL:       3600,
+	}, &oauth2.Token{AccessToken: "NEW"}, "NEW", fallback)
+	writer := &refreshResponseWriter{
+		ResponseWriter: recorder,
+		delivery:       fallback,
+		ctx:            t.Context(),
+	}
+	require.True(t, writer.prepareCookies())
+	assert.NotEmpty(t, recorder.Header().Values("Set-Cookie"))
+	fallback.finish(true)
 }
 
 func TestRecoveryRetirementSpansIntermediateRotations(t *testing.T) {
@@ -2285,6 +3469,9 @@ func TestRecoveryRestoreSerializesWithRetirement(t *testing.T) {
 	assert.Same(t, result, cached)
 	_, stillRetired := result.recoveryRetirementKeys().Load(key)
 	assert.False(t, stillRetired)
+
+	_, trackedAlias := result.sharedRecoveryAliasKeys().Load(key)
+	assert.True(t, trackedAlias)
 	assert.True(t, result.hasPendingCookieDelivery())
 }
 
@@ -2343,6 +3530,7 @@ func TestFailedUntrackedRefreshLeavesNoProcessState(t *testing.T) {
 	assert.False(t, trusted)
 }
 
+//nolint:funlen // Coordinates recovery policy, cache ownership, and discovery bypass.
 func TestRefreshAndCacheNewTokenRecoversLatestUndeliveredOutcome(t *testing.T) {
 	const oldToken = "OLD_RECOVERY"
 
@@ -2376,6 +3564,21 @@ func TestRefreshAndCacheNewTokenRecoversLatestUndeliveredOutcome(t *testing.T) {
 		result,
 		time.Hour,
 	))
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		oldToken,
+		"cid",
+		server.URL,
+		time.Hour,
+	))
+	policy := oidcRefreshValidationPolicy(
+		&kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		"id_token",
+		server.URL,
+		"",
+	)
+	result.validationPolicy = &policy
 
 	recovered, err := refreshAndCacheNewToken(
 		context.Background(),
@@ -2411,6 +3614,7 @@ func TestRefreshAndCacheNewTokenUsesNewerChainResultForExpiredRecovery(t *testin
 		generation:   refreshGeneration.Add(1),
 		cacheScope:   cacheScopeOf(tokenCache),
 	}
+
 	latest := &tokenRefreshResult{
 		token: &oauth2.Token{
 			AccessToken: "ACCESS_CURRENT",
@@ -2442,6 +3646,22 @@ func TestRefreshAndCacheNewTokenUsesNewerChainResultForExpiredRecovery(t *testin
 		http.Error(w, "discovery should not run", http.StatusInternalServerError)
 	}))
 	t.Cleanup(server.Close)
+	require.NoError(t, CacheOIDCRefreshOwner(
+		context.Background(),
+		tokenCache,
+		oldToken,
+		"cid",
+		server.URL,
+		time.Hour,
+	))
+	policy := oidcRefreshValidationPolicy(
+		&kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		"access_token",
+		server.URL,
+		"",
+	)
+	recovery.validationPolicy = &policy
+	latest.validationPolicy = &policy
 
 	recovered, err := refreshAndCacheNewToken(
 		context.Background(),
@@ -2456,6 +3676,56 @@ func TestRefreshAndCacheNewTokenUsesNewerChainResultForExpiredRecovery(t *testin
 	require.NoError(t, err)
 	assert.Same(t, latest, recovered)
 	assert.False(t, discoveryCalled)
+}
+
+func TestRecentRefreshResultPrefersLatestUsableGeneration(t *testing.T) {
+	const chain = "latest-cached-generation"
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	stateKey := refreshStateKey{
+		chainID:    chain,
+		cacheScope: cacheScopeOf(tokenCache),
+	}
+
+	nearExpiry := makeJWTWithPayloadForInternalTest(t, time.Now().Add(time.Second))
+	cached := &tokenRefreshResult{
+		token: (&oauth2.Token{AccessToken: "near", Expiry: time.Now().Add(time.Hour)}).
+			WithExtra(map[string]interface{}{"id_token": nearExpiry}),
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+		cacheScope:   cacheScopeOf(tokenCache),
+		cookieClaims: &sync.Map{},
+	}
+	latestToken := makeJWTWithPayloadForInternalTest(t, time.Now().Add(time.Hour))
+	latest := &tokenRefreshResult{
+		token: (&oauth2.Token{AccessToken: "current", Expiry: time.Now().Add(time.Hour)}).
+			WithExtra(map[string]interface{}{"id_token": latestToken}),
+		chainID:      chain,
+		generation:   refreshGeneration.Add(1),
+		cacheScope:   cacheScopeOf(tokenCache),
+		cookieClaims: &sync.Map{},
+	}
+	recordLatestRefreshResult(chain, latest)
+	t.Cleanup(func() { latestRefreshByChain.Delete(stateKey) })
+	assert.Same(t, latest, latestRefreshResult(chain, cacheScopeOf(tokenCache)))
+	require.NoError(t, tokenCache.Set(
+		t.Context(),
+		refreshedTokenKeyPrefix+"OLD",
+		cached,
+	))
+
+	result, successor, err := recentRefreshResult(
+		t.Context(),
+		tokenCache,
+		"id_token",
+		"OLD",
+	)
+	require.NoError(t, err)
+	assert.Empty(t, successor)
+	assert.Same(t, latest, result)
 }
 
 func makeJWTWithPayloadForInternalTest(t *testing.T, expiry time.Time) string {
