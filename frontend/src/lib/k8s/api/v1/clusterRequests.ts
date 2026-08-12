@@ -442,12 +442,38 @@ export function jsonPatch(
   return clusterRequest(url, opts);
 }
 
-export function put(
+export type PutPayload<T> = {
+  [P in keyof T]?: T[P] extends (infer U)[]
+    ? PutPayload<U>[]
+    : T[P] extends object | undefined
+    ? PutPayload<T[P]>
+    : T[P];
+};
+
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
   url: string,
-  json: Partial<KubeObjectInterface>,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError?: boolean,
+  requestOptions?: ClusterRequestParams & { isJSON?: true }
+): Promise<T>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError: boolean,
+  requestOptions: ClusterRequestParams & { isJSON: false }
+): Promise<Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError: boolean,
+  requestOptions: ClusterRequestParams
+): Promise<T | Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
   autoLogoutOnAuthError = true,
   requestOptions: ClusterRequestParams = {}
-) {
+): Promise<T | Response> {
   const body = JSON.stringify(json);
   const { cluster: clusterName, ...restOptions } = requestOptions;
   const opts = {
@@ -467,5 +493,3 @@ export function remove(url: string, requestOptions: ClusterRequestParams = {}) {
   const opts = { method: 'DELETE', headers: JSON_HEADERS, cluster, ...restOptions };
   return clusterRequest(url, opts);
 }
-
-// @todo: apiEndpoint.put has a type of any, which needs improving.

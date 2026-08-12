@@ -20,13 +20,14 @@
  */
 
 import nock from 'nock';
-import { Mock, MockedFunction } from 'vitest';
+import { expectTypeOf, Mock, MockedFunction } from 'vitest';
 import WS from 'vitest-websocket-mock';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import * as cluster from '../../../cluster';
 import { encodeClusterPath } from '../../../oidcLogout';
 import * as apiProxy from '../../apiProxy';
+import type { KubeObjectInterface } from '../../KubeObject';
 
 const baseApiUrl = getAppUrl();
 const wsUrl = baseApiUrl.replace('http', 'ws');
@@ -57,6 +58,38 @@ const mockMultipleResource: [group: string, version: string, resource: string][]
   ['groupC', 'v1', 'resourceC'],
   ['groupD', 'v1', 'resourceD'],
 ];
+
+interface TestResource extends KubeObjectInterface {
+  spec: { replicas: number };
+  status: { readyReplicas: number };
+}
+
+describe('PUT request types', () => {
+  it('preserves response and factory types', () => {
+    const payload = { metadata: { name: 'test' }, spec: { replicas: 2 } };
+    const jsonPut = () => apiProxy.put<TestResource>(testPath, payload);
+    const defaultPut = () => apiProxy.put(testPath, payload);
+    const rawPut = () => apiProxy.put<TestResource>(testPath, payload, true, { isJSON: false });
+    const dynamicPut = (isJSON: boolean) =>
+      apiProxy.put<TestResource>(testPath, payload, true, { isJSON });
+    const client = apiProxy.apiFactory<TestResource>(...mockSingleResource);
+    const namespacedClient = apiProxy.apiFactoryWithNamespace<TestResource>(...mockSingleResource);
+    const factoryPut = () => client.put(payload);
+    const namespacedFactoryPut = () => namespacedClient.put(payload);
+
+    expectTypeOf(jsonPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(defaultPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(rawPut).returns.toEqualTypeOf<Promise<Response>>();
+    expectTypeOf(dynamicPut).returns.toEqualTypeOf<Promise<TestResource | Response>>();
+    expectTypeOf(factoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(namespacedFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    const invalidPut = () =>
+      // @ts-expect-error Explicit response types reject incompatible payloads.
+      apiProxy.put<TestResource>(testPath, { metadata: 'invalid' });
+    expectTypeOf(invalidPut).toBeFunction();
+  });
+});
+
 const mockConfigMap = {
   apiVersion: 'v1',
   kind: 'ConfigMap',
