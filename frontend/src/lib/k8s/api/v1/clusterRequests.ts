@@ -447,12 +447,51 @@ export function jsonPatch(
   return clusterRequest(url, opts);
 }
 
-export function put(
+type KnownProperties<T> = {
+  [P in keyof T as string extends P
+    ? never
+    : number extends P
+    ? never
+    : symbol extends P
+    ? never
+    : P]: T[P];
+};
+
+export type PutPayload<T extends KubeObjectInterface = KubeObjectInterface> = Omit<
+  KnownProperties<T>,
+  'kind' | 'metadata' | 'status'
+> & {
+  // Keep arbitrary Kubernetes fields compatible with interface-typed payloads.
+  [key: string]: any;
+  kind?: T['kind'];
+  metadata?: Partial<T['metadata']>;
+  status?: T['status'];
+};
+
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
   url: string,
-  json: Partial<KubeObjectInterface>,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError?: boolean,
+  requestOptions?: ClusterRequestParams & { isJSON?: true }
+): Promise<T>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError: boolean | undefined,
+  requestOptions: ClusterRequestParams & { isJSON: false }
+): Promise<Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError?: boolean,
+  requestOptions?: ClusterRequestParams
+): Promise<T | Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
   autoLogoutOnAuthError = true,
   requestOptions: ClusterRequestParams = {}
-) {
+): Promise<T | Response> {
   const body = JSON.stringify(json);
   const { cluster: clusterName, ...restOptions } = requestOptions;
   const opts = {
@@ -472,5 +511,3 @@ export function remove(url: string, requestOptions: ClusterRequestParams = {}) {
   const opts = { method: 'DELETE', headers: JSON_HEADERS, cluster, ...restOptions };
   return clusterRequest(url, opts);
 }
-
-// @todo: apiEndpoint.put has a type of any, which needs improving.

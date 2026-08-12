@@ -20,13 +20,14 @@
  */
 
 import nock from 'nock';
-import { Mock, MockedFunction } from 'vitest';
+import { expectTypeOf, Mock, MockedFunction } from 'vitest';
 import WS from 'vitest-websocket-mock';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import * as cluster from '../../../cluster';
 import { encodeClusterPath } from '../../../oidcLogout';
 import * as apiProxy from '../../apiProxy';
+import type { KubeObjectInterface } from '../../KubeObject';
 
 const baseApiUrl = getAppUrl();
 const wsUrl = baseApiUrl.replace('http', 'ws');
@@ -57,6 +58,93 @@ const mockMultipleResource: [group: string, version: string, resource: string][]
   ['groupC', 'v1', 'resourceC'],
   ['groupD', 'v1', 'resourceD'],
 ];
+
+interface TestResource extends KubeObjectInterface {
+  spec: { replicas: number };
+  status: { readyReplicas: number };
+}
+
+interface TestRole extends KubeObjectInterface {
+  rules: { verbs: string[] }[];
+}
+
+interface InterfacePayload {
+  metadata: { name: string };
+  data: Record<string, string>;
+}
+
+describe('PUT request types', () => {
+  it('preserves response and factory types', () => {
+    const payload = { metadata: { name: 'test' }, spec: { replicas: 2 } };
+    const interfacePayload: InterfacePayload = {
+      metadata: { name: 'config' },
+      data: { key: 'value' },
+    };
+    const jsonPut = () => apiProxy.put<TestResource>(testPath, payload);
+    const defaultPut = () => apiProxy.put(testPath, payload);
+    const interfacePut = () => apiProxy.put(testPath, interfacePayload);
+    const defaultInlinePut = () =>
+      apiProxy.put(testPath, {
+        metadata: { name: 'config' },
+        data: { key: 'value' },
+      });
+    const rawPut = () => apiProxy.put<TestResource>(testPath, payload, true, { isJSON: false });
+    const rawPutWithUndefinedLogout = () =>
+      apiProxy.put<TestResource>(testPath, payload, undefined, { isJSON: false });
+    const dynamicPut = (isJSON: boolean) =>
+      apiProxy.put<TestResource>(testPath, payload, true, { isJSON });
+    const forwardedOptionsPut = (requestOptions: apiProxy.ClusterRequestParams | undefined) =>
+      apiProxy.put<TestResource>(testPath, payload, true, requestOptions);
+    const client = apiProxy.apiFactory<TestResource>(...mockSingleResource);
+    const defaultClient = apiProxy.apiFactory(...mockSingleResource);
+    const namespacedClient = apiProxy.apiFactoryWithNamespace<TestResource>(...mockSingleResource);
+    const multiClient = apiProxy.apiFactory<TestResource>(...mockMultipleResource);
+    const multiNamespacedClient = apiProxy.apiFactoryWithNamespace<TestResource>(
+      ...mockMultipleResource
+    );
+    const factoryPut = () => client.put(payload);
+    const interfaceFactoryPut = () => defaultClient.put(interfacePayload);
+    const defaultFactoryPut = () =>
+      defaultClient.put({
+        metadata: { name: 'config' },
+        data: { key: 'value' },
+      });
+    const namespacedFactoryPut = () => namespacedClient.put(payload);
+    const multiFactoryPut = () => multiClient.put(payload);
+    const multiNamespacedFactoryPut = () => multiNamespacedClient.put(payload);
+    const roleClient = apiProxy.apiFactory<TestRole>(...mockSingleResource);
+    const rolePut = () =>
+      roleClient.put({ metadata: { name: 'reader' }, rules: [{ verbs: ['get'] }] });
+    const invalidRolePut = () =>
+      // @ts-expect-error PUT replaces the object, so required resource fields remain required.
+      roleClient.put({ metadata: { name: 'reader' } });
+
+    expectTypeOf(jsonPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(defaultPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(interfacePut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(defaultInlinePut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(rawPut).returns.toEqualTypeOf<Promise<Response>>();
+    expectTypeOf(rawPutWithUndefinedLogout).returns.toEqualTypeOf<Promise<Response>>();
+    expectTypeOf(dynamicPut).returns.toEqualTypeOf<Promise<TestResource | Response>>();
+    expectTypeOf(forwardedOptionsPut).returns.toEqualTypeOf<Promise<TestResource | Response>>();
+    expectTypeOf(factoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(interfaceFactoryPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(defaultFactoryPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
+    expectTypeOf(namespacedFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(multiFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(multiNamespacedFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
+    expectTypeOf(rolePut).returns.toEqualTypeOf<Promise<TestRole>>();
+    expectTypeOf(invalidRolePut).toBeFunction();
+    const invalidPut = () =>
+      apiProxy.put<TestResource>(testPath, {
+        // @ts-expect-error Explicit response types reject incompatible payloads.
+        metadata: 'invalid',
+        spec: { replicas: 2 },
+      });
+    expectTypeOf(invalidPut).toBeFunction();
+  });
+});
+
 const mockConfigMap = {
   apiVersion: 'v1',
   kind: 'ConfigMap',
