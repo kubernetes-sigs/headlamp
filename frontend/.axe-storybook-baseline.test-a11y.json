@@ -8,7 +8,6 @@
   ],
   "baseline": {
     "DropZoneBox/Upload Files": ["aria-allowed-role"],
-    "Settings/NumRowsInput/Default": ["aria-input-field-name"],
     "Settings/SettingsCluster/Default": ["heading-order"],
     "Settings/SettingsCluster/With Saved Settings": ["heading-order"],
     "Settings/SettingsCluster/Namespace Validation": ["heading-order"],
