@@ -26,7 +26,6 @@
     "cluster/Chooser/Many Clusters": ["empty-heading"],
     "cluster/Chooser/No Clusters": ["empty-heading"],
     "DropZoneBox/Upload Files": ["aria-allowed-role"],
-    "common/Loader/With Empty Title": ["aria-progressbar-name"],
     "common/ReleaseNotes/ReleaseNotes/Default": ["heading-order"],
     "common/ReleaseNotes/ReleaseNotesModal/Show": ["heading-order"],
     "GlobalSearch/Basic Example": ["color-contrast"],
@@ -43,7 +42,6 @@
     "Settings/SettingsCluster/Multiple Allowed Namespaces": ["heading-order"],
     "Sidebar/SidebarItem/Section Header": ["color-contrast"],
     "Sidebar/SidebarItem/Collapsed Section Header": ["list"],
-    "AdvancedSearch/ResourceSearch/Default": ["aria-progressbar-name"],
     "cluster/KubeConfigLoader/File Upload": ["label"],
     "cluster/KubeConfigLoader/Invalid YAML Error": ["label"],
     "Resource/CreateResourceForm/Namespace Autocomplete": ["label"],
@@ -70,16 +68,13 @@
     "Deployments/CreateDeploymentForm/Empty": ["label"],
     "GlobalSearch/GlobalSearchContent/With Empty Input": [
       "aria-input-field-name",
-      "aria-progressbar-name",
       "aria-tooltip-name"
     ],
     "GlobalSearch/GlobalSearchContent/Loading Resources": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
     "GlobalSearch/GlobalSearchContent/Found Some Results": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
@@ -97,14 +92,11 @@
     "ReplicaSets/CreateReplicaSetForm/Pod Template Extras": ["label"],
     "ReplicaSets/CreateReplicaSetForm/Empty": ["label"],
     "Service/CreateServiceForm/Default": ["label"],
-    "home/ClusterTable/Connecting": ["aria-progressbar-name"],
     "GlobalSearch/GlobalSearchContent/Bare Namespace Query": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
     "GlobalSearch/GlobalSearchContent/Combined Namespace Query": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
