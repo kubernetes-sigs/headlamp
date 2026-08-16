@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/gorilla/mux"
 )
 
 // Details provides information about a specific resource kind.
@@ -99,8 +101,27 @@ func isDirectOrProxiedEndpoint(urlPath, endpoint string) bool {
 
 // ReturnAuthErrorResponse return the AuthErrorResponse if the user is not Authorized
 // this will returns directly without asking to K8's Server.
-func ReturnAuthErrorResponse(w http.ResponseWriter, r *http.Request, contextKey string) error {
+//
+// The message intentionally does not name a user: the cache only knows that the caller was
+// denied, not which identity the cluster resolved the credentials to, so naming one would
+// be fabricated.
+func ReturnAuthErrorResponse(w http.ResponseWriter, r *http.Request) error {
 	last, kubeVerb := GetKindAndVerb(r)
+	group, namespace := GetGroupAndNamespace(r)
+
+	scope := "at the cluster scope"
+	if namespace != "" {
+		scope = fmt.Sprintf("in the namespace %q", namespace)
+	}
+
+	message := fmt.Sprintf("%s is forbidden: cannot ", last) +
+		fmt.Sprintf("%s resource %q in API group %q %s", kubeVerb, last, group, scope)
+	if last == "" || kubeVerb == unknownVerb {
+		last = requestPathSubject(r)
+		kubeVerb = "access"
+		message = fmt.Sprintf("%s is forbidden: cannot ", last) +
+			fmt.Sprintf("%s path %q %s", kubeVerb, last, scope)
+	}
 
 	// AuthErrorResponse will be the actual message which will be
 	// further transformed into JSON body for sending to the client.
@@ -108,9 +129,8 @@ func ReturnAuthErrorResponse(w http.ResponseWriter, r *http.Request, contextKey 
 		Kind:       "Status",
 		APIVersion: "v1",
 		MetaData:   Metadata{}, // In this case the Metadata will always be empty.
-		Message: fmt.Sprintf("%s is forbidden: User \"system:serviceaccount:default:%s\" cannot ", last, contextKey) +
-			fmt.Sprintf("%s resource \"%s\" in API group \"\" at the cluster scope", kubeVerb, last),
-		Reason: "Forbidden", // For this scenario the reason should be forbidden.
+		Message:    message,
+		Reason:     "Forbidden", // For this scenario the reason should be forbidden.
 		Details: Details{
 			Kind: last,
 		},
@@ -128,6 +148,18 @@ func ReturnAuthErrorResponse(w http.ResponseWriter, r *http.Request, contextKey 
 	}
 
 	return nil
+}
+
+func requestPathSubject(r *http.Request) string {
+	if apiPath := strings.Trim(mux.Vars(r)["api"], "/"); apiPath != "" {
+		return apiPath
+	}
+
+	if path := strings.Trim(r.URL.Path, "/"); path != "" {
+		return path
+	}
+
+	return "request path"
 }
 
 // WriteResponseToClient returns UnAuthorized error response when the user Unauthorized

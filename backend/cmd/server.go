@@ -495,7 +495,7 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 	}
 
 	if !allowed {
-		if err := k8cache.ReturnAuthErrorResponse(w, cacheReq, contextKey); err != nil {
+		if err := k8cache.ReturnAuthErrorResponse(w, cacheReq); err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to return authorization response")
 		}
 
