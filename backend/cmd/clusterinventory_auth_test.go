@@ -94,6 +94,7 @@ func TestInventoryRoutesRequireUserAuthentication(t *testing.T) {
 	for _, path := range []string{
 		"api/v1/pods", "version", "helm/releases/list", "serviceproxy/default/api?request=/",
 		"portforward/list", "drain-node-status",
+		"namespace/default/pod/web/container/app/copy?path=/tmp",
 	} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+cluster+"/"+path, nil)
@@ -101,6 +102,57 @@ func TestInventoryRoutesRequireUserAuthentication(t *testing.T) {
 			handler.ServeHTTP(response, req)
 			require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 		})
+	}
+}
+
+// TestInventoryTransferUsesEachUsersToken checks the upload and download routes
+// end to end: anonymous requests stop at Headlamp, and signed-in users' tokens
+// are the only credential that reaches the pod exec endpoint.
+func TestInventoryTransferUsesEachUsersToken(t *testing.T) {
+	received := make(chan string, 8)
+
+	apiServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/namespaces/default/pods/web/exec", r.URL.Path)
+
+		received <- r.Header.Get("Authorization")
+
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(apiServer.Close)
+
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name: "inventory", Source: kubeconfig.ClusterInventory,
+		KubeContext: &api.Context{Cluster: "inventory", AuthInfo: "inventory"},
+		Cluster:     &api.Cluster{Server: apiServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo:    &api.AuthInfo{}, OidcConf: &kubeconfig.OidcConfig{ClientID: "headlamp"},
+	})
+	router := mux.NewRouter()
+	handleClusterTransfer(cfg, router)
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for _, cookie := range []string{"", "user-a"} {
+			t.Run(method+" cookie="+cookie, func(t *testing.T) {
+				req := httptest.NewRequestWithContext(t.Context(), method,
+					"/clusters/inventory/namespace/default/pod/web/container/app/copy?path=/tmp&filename=a.txt", nil)
+
+				if cookie == "" {
+					response := httptest.NewRecorder()
+					router.ServeHTTP(response, req)
+					require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
+					require.Empty(t, received)
+
+					return
+				}
+
+				req.AddCookie(&http.Cookie{
+					Name: "headlamp-auth-inventory.0", Value: cookie,
+					Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+				})
+				router.ServeHTTP(httptest.NewRecorder(), req)
+				require.Len(t, received, 1)
+				require.Equal(t, "Bearer "+cookie, <-received)
+			})
+		}
 	}
 }
 

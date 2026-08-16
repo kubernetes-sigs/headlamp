@@ -68,6 +68,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/transfer"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -2719,6 +2720,27 @@ func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 		Methods("GET")
 }
 
+// handleClusterTransfer registers the routes that copy files to and from containers.
+func handleClusterTransfer(c *HeadlampConfig, router *mux.Router) {
+	copyPath := "/clusters/{clusterName}/namespace/{namespace}/pod/{pod}/container/{container}/copy"
+
+	router.Handle(copyPath,
+		c.authenticatedHandler(transfer.DownloadHandler(resolvedTransferContext))).Methods("GET")
+	router.Handle(copyPath,
+		c.authenticatedHandler(transfer.UploadHandler(resolvedTransferContext))).Methods("POST")
+}
+
+// resolvedTransferContext returns the connection authenticatedHandler resolved
+// for a transfer request.
+func resolvedTransferContext(r *http.Request) (*kubeconfig.Context, error) {
+	resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext)
+	if !ok || resolved.context == nil {
+		return nil, errors.New("cluster not found")
+	}
+
+	return resolved.context, nil
+}
+
 func (c *HeadlampConfig) handleError(w http.ResponseWriter, ctx context.Context,
 	span trace.Span, err error, msg string, status int,
 ) {
@@ -3043,6 +3065,7 @@ func (c *HeadlampConfig) handleClusterRequests(router *mux.Router) {
 		router.PathPrefix(path + "/").Handler(http.NotFoundHandler())
 	}
 
+	handleClusterTransfer(c, router)
 	handleClusterAPI(c, router)
 }
 
