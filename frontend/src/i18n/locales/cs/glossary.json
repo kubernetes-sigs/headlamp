@@ -309,6 +309,7 @@
   "System UUID": "UUID systému",
   "TCP Routes": "",
   "TCPRoutes": "",
+  "TLS Routes": "",
   "TLS Validation": "Ověření TLS",
   "TTL After Finished": "",
   "Target": "Cíl",
