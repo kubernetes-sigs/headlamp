@@ -120,6 +120,7 @@
   "To": "대상",
   "Reference Grants": "참조 허가",
   "TCPRoutes": "TCP 라우트",
+  "TLS Routes": "",
   "UDPRoutes": "UDP 라우트",
   "Horizontal Pod Autoscalers": "수평 파드 오토스케일러",
   "Ingress Classes": "인그레스 클래스",
