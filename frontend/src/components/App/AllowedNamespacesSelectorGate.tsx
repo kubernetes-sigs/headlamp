@@ -234,6 +234,10 @@ export function AllowedNamespacesSelectorProvider({
     [registerCluster, waiting, discoveryWaiting]
   );
 
+  // Keep one return shape regardless of how many clusters there are. Swapping
+  // the element type at this slot would remount `children` the moment the
+  // cluster list goes from empty to populated (e.g. while cluster
+  // configuration is still loading).
   return (
     <AllowedNamespacesSelectorContext.Provider value={selectorContext}>
       {allClusters.map(cluster => (

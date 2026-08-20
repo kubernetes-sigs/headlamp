@@ -457,8 +457,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     expect(vi.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
     const provider = result.getByTestId('allowed-namespaces-provider');
-    expect(provider.getAttribute('data-clusters')).toContain('my-cluster');
-    expect(provider.getAttribute('data-clusters')).toContain('other-cluster');
+    // Project views resolve every configured cluster themselves, so Layout only
+    // resolves URL-derived clusters and cluster config can't change the route gate.
+    expect(provider.getAttribute('data-clusters')).toBe('my-cluster');
     expect(result.getByTestId('route-switcher').getAttribute('data-requires-token')).toBe('false');
   });
 

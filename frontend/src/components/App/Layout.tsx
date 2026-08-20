@@ -109,7 +109,6 @@ export default function Layout({}: LayoutProps) {
   const isFullWidth = useTypedSelector(state => state.ui.isFullWidth);
   const { t } = useTranslation();
   const allClusters = useClustersConf();
-  const location = useLocation();
 
   useClusterDefinedSettings();
 
@@ -196,11 +195,8 @@ export default function Layout({}: LayoutProps) {
   }, [backstageOrigin]);
 
   const selectedClusters = useSelectedClusters();
-  const { pathname } = location;
-  const configuredClusters = pathname.startsWith('/project/') ? Object.keys(allClusters || {}) : [];
-  const clustersToResolve = [
-    ...new Set([...configuredClusters, cluster || '', ...selectedClusters].filter(Boolean)),
-  ];
+  const { pathname } = useLocation();
+  const clustersToResolve = [...new Set([cluster || '', ...selectedClusters].filter(Boolean))];
 
   const urlClusters = getSelectedClusters();
   const clustersNotInURL =
@@ -214,7 +210,7 @@ export default function Layout({}: LayoutProps) {
 
   const panels = useUIPanelsGroupedBySide();
 
-  if (!arePluginsLoaded || !isThemeConfigReady) {
+  if (!arePluginsLoaded || !isThemeConfigReady || allClusters === null) {
     return <Loader title={t('Loading')} color="inherit" style={{ color: 'GrayText' }} />;
   }
 
@@ -322,6 +318,8 @@ export default function Layout({}: LayoutProps) {
                 <Div />
                 <Container {...containerProps} sx={{ height: '100%' }}>
                   <NavigationTabs />
+                  {/* The key only derives from the URL, never from cluster
+                      configuration, so config arriving does not remount routes. */}
                   <AllowedNamespacesSelectorGate
                     key={JSON.stringify([pathname, [...clustersToResolve].sort()])}
                   >
