@@ -45,7 +45,7 @@ import { ViewYaml } from '../advancedSearch/ResourceSearch';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Table from '../common/Table';
 import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
-import { PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
+import { getNamespaceLookupState, PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
 
 /** A YAML document that cannot be created as a Kubernetes resource, and why. */
 export interface RejectedYamlDocument {
@@ -208,10 +208,18 @@ export function CreateNew() {
       return t('{{source}}, document {{index}}: {{reason}}', { source, index, reason });
     });
 
-  const { items: allProjectNamespaces } = Namespace.useList({
+  const projectNamespaceList = Namespace.useList({
     clusters: allClusters ? Object.keys(allClusters) : [],
     labelSelector: PROJECT_ID_LABEL,
   });
+  const allProjectNamespaces = projectNamespaceList.items;
+  // A namespace missing from the lookup (still loading, failed or unreadable) may already carry
+  // the project ID, and creating the project would then silently join it.
+  const namespaceLookupState = getNamespaceLookupState(projectNamespaceList);
+  const namespaceLookupError =
+    namespaceLookupState === 'failed'
+      ? t("Not every namespace could be read, so the project name can't be checked for duplicates")
+      : undefined;
 
   const existingProjectNames = useMemo(() => {
     const result = new Set<string>();
@@ -328,6 +336,9 @@ export function CreateNew() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (namespaceLookupState !== 'complete') {
+      return;
+    }
 
     const errors: any = {};
     if (!name.trim()) {
@@ -396,10 +407,12 @@ export function CreateNew() {
                     sx={{ minWidth: 400 }}
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    error={!!errors.name || projectNameExists}
+                    error={!!errors.name || projectNameExists || !!namespaceLookupError}
                     helperText={
                       errors.name ||
-                      (projectNameExists ? t('A project with this name already exists') : undefined)
+                      (projectNameExists
+                        ? t('A project with this name already exists')
+                        : namespaceLookupError)
                     }
                   />
                 </Grid>
@@ -613,7 +626,11 @@ export function CreateNew() {
                 >
                   <Trans>Cancel</Trans>
                 </Button>
-                <Button variant="contained" type="submit">
+                <Button
+                  variant="contained"
+                  type="submit"
+                  disabled={namespaceLookupState !== 'complete'}
+                >
                   <Trans>Create</Trans>
                 </Button>
               </DialogActions>

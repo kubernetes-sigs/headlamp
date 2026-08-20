@@ -77,6 +77,7 @@ export const useProject = (name: string) => {
     isError,
     isFetching,
     isLoading,
+    isPartial,
   } = Namespace.useList({
     clusters: clusters.map(c => c.name),
     labelSelector: PROJECT_ID_LABEL + '=' + name,
@@ -93,12 +94,13 @@ export const useProject = (name: string) => {
 
     return {
       isLoading,
+      // Namespaces the user could not read may belong to the project too.
       project:
-        project && (isError || isFetching || isLoading)
+        project && (isError || isFetching || isLoading || isPartial)
           ? { ...project, namespaceDiscoveryComplete: false }
           : project,
     };
-  }, [isError, isFetching, isLoading, name, namespaces, projectGrouping, projectKey]);
+  }, [isError, isFetching, isLoading, isPartial, name, namespaces, projectGrouping, projectKey]);
 };
 
 function ProjectListContent() {

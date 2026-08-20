@@ -235,6 +235,20 @@ describe('useProject', () => {
 
     expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
   });
+
+  it('marks a project incomplete when some namespaces could not be read', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: false,
+      isPartial: true,
+    } as any);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
 });
 
 describe('ProjectList events', () => {

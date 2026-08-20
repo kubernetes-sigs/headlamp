@@ -127,7 +127,7 @@ async function loadUrl(content = yaml) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  namespaces.mockReturnValue({ items: [] });
+  namespaces.mockReturnValue({ items: [], hasCompleteSnapshot: true });
   apply.mockResolvedValue({});
 });
 
@@ -153,12 +153,43 @@ it('blocks duplicate normalized project names from existing namespaces', () => {
       { metadata: { labels: {} } },
       { metadata: { labels: { [PROJECT_ID_LABEL]: 'New Project' } } },
     ],
+    hasCompleteSnapshot: true,
   });
   renderForm();
   fillProject();
   fireEvent.submit(screen.getByRole('button', { name: 'Create' }).closest('form')!);
 
   expect(screen.getByText('A project with this name already exists')).toBeInTheDocument();
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    'a namespace could not be read',
+    { items: [], hasCompleteSnapshot: true, isPartial: true },
+    true,
+  ],
+  [
+    'a cluster failed',
+    { items: [], hasCompleteSnapshot: true, isError: true, errors: [new Error('nope')] },
+    true,
+  ],
+  ['a cluster is still loading', { items: [], hasCompleteSnapshot: false }, false],
+])('does not create a project while %s', async (_case, list, showsReason) => {
+  // A namespace missing from the lookup may already carry the project ID.
+  namespaces.mockReturnValue(list);
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  const createBtn = screen.getByRole('button', { name: 'Create' });
+  expect(createBtn).toBeDisabled();
+  expect(
+    screen.queryByText(
+      "Not every namespace could be read, so the project name can't be checked for duplicates"
+    ) !== null
+  ).toBe(showsReason);
+  fireEvent.submit(createBtn.closest('form')!);
   expect(apply).not.toHaveBeenCalled();
 });
 
