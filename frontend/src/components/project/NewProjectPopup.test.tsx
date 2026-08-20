@@ -106,6 +106,7 @@ vi.mock('@iconify/react', () => ({
 // Registers the app's routes (via setDefaultRoutes) so createRouteURL below has routes to resolve.
 import '../../lib/router';
 import { useClustersConf } from '../../lib/k8s';
+import { AllowedNamespacesSelectorContext } from '../../lib/k8s/allowedNamespacesContext';
 import { EventStatus, HeadlampEventType } from '../../redux/headlampEventSlice';
 import { recordHeadlampEvents, TestContext } from '../../test';
 import { NewProjectPopup } from './NewProjectPopup';
@@ -1029,6 +1030,71 @@ describe('NewProjectPopup', () => {
       expect(mockCreate).not.toHaveBeenCalled();
     }
   );
+
+  test('does not query or create in a selected cluster still waiting for namespace discovery', async () => {
+    render(
+      <TestContext>
+        <AllowedNamespacesSelectorContext.Provider
+          value={{
+            registerCluster: () => () => {},
+            waiting: false,
+            discoveryPendingClusters: ['cluster-1'],
+          }}
+        >
+          <NewProjectPopup open onClose={mockOnClose} />
+        </AllowedNamespacesSelectorContext.Provider>
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'new-project' } });
+    fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+    fireEvent.click(screen.getByText('cluster-1'));
+    const nsInput = screen.getByLabelText('Namespace');
+    fireEvent.change(nsInput, { target: { value: 'new-ns' } });
+    fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+    // Its requests would not be limited to the discovered namespaces yet
+    expect(MockKubeObject.useList).toHaveBeenLastCalledWith({ clusters: [] });
+    const createBtn = screen.getByRole('button', { name: 'Create' });
+    expect(createBtn).toBeDisabled();
+    fireEvent.click(createBtn);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  test('does not create a project while browser-stored clusters could not be loaded', async () => {
+    // A namespace in those clusters may already carry the project ID.
+    mockUseTypedSelector.mockImplementation((selector: (state: any) => any) =>
+      selector({
+        projects: { customCreateProject: {} },
+        config: { isDynamicClusterEnabled: true, statelessClustersUnavailable: true },
+      })
+    );
+
+    render(
+      <TestContext>
+        <NewProjectPopup open onClose={mockOnClose} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'new-project' } });
+    fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+    fireEvent.click(screen.getByText('cluster-1'));
+    const nsInput = screen.getByLabelText('Namespace');
+    fireEvent.change(nsInput, { target: { value: 'new-ns' } });
+    fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+    expect(
+      screen.getByText(
+        "Not every namespace could be read, so the project name can't be checked for duplicates"
+      )
+    ).toBeInTheDocument();
+    const createBtn = screen.getByRole('button', { name: 'Create' });
+    expect(createBtn).toBeDisabled();
+    fireEvent.click(createBtn);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
 
   test('reports an unlisted existing namespace instead of replacing it', async () => {
     // The namespace exists but was not listed (e.g. excluded by the allowed namespaces), so its

@@ -41,7 +41,13 @@ import { createRouteURL } from '../../lib/router/createRouteURL';
 import { EventStatus, HeadlampEventType, useEventCallback } from '../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import { DefaultCreateProject } from '../../redux/projectsSlice';
-import { getNamespaceLookupState, PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
+import { useDiscoveryPendingClusters } from '../App/AllowedNamespacesSelectorGate';
+import {
+  getNamespaceLookupState,
+  PROJECT_ID_LABEL,
+  toKubernetesName,
+  useStatelessClustersUnavailable,
+} from './projectUtils';
 
 const EMPTY_NAMESPACES: Namespace[] = [];
 
@@ -209,8 +215,13 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<ApiError>();
 
   const clusters = Object.values(useClustersConf() ?? {});
+  const pendingClusters = useDiscoveryPendingClusters();
+  const queriedClusters = useMemo(
+    () => selectedClusters.filter(cluster => !pendingClusters.includes(cluster)),
+    [selectedClusters, pendingClusters]
+  );
   const namespaceList = Namespace.useList({
-    clusters: selectedClusters,
+    clusters: queriedClusters,
   });
   const namespaces = namespaceList.items;
 
@@ -267,9 +278,16 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
   const isNamespaceUnverified = unverifiedNamespaceNames.has(effectiveNamespace);
   // Every selected cluster must have listed its namespaces successfully and completely: a
   // namespace missing from the list may already carry this project ID, and labelling another
-  // namespace would then silently join that project instead of creating a new one.
+  // namespace would then silently join that project instead of creating a new one. A cluster
+  // still waiting for namespace discovery is not queried yet, and browser-stored clusters that
+  // could not be loaded are not known at all.
+  const areStatelessClustersUnavailable = useStatelessClustersUnavailable();
   const namespaceLookupState =
-    unverifiedNamespaceNames.size > 0 ? 'failed' : getNamespaceLookupState(namespaceList);
+    unverifiedNamespaceNames.size > 0 || areStatelessClustersUnavailable
+      ? 'failed'
+      : queriedClusters.length < selectedClusters.length
+      ? 'pending'
+      : getNamespaceLookupState(namespaceList);
   const isProjectNameUnverifiable = namespaceLookupState === 'failed';
 
   const isReadyToCreate =

@@ -26,22 +26,31 @@ import { useTypedSelector } from '../../redux/hooks';
 import type { ProjectDefinition } from '../../redux/projectsSlice';
 import AllowedNamespacesSelectorGate, {
   AllowedNamespacesSelectorProvider,
+  useDiscoveryPendingClusters,
 } from '../App/AllowedNamespacesSelectorGate';
 import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
-import { StatusLabel } from '../common';
+import { Loader, StatusLabel } from '../common';
 import Link from '../common/Link';
 import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import Table, { TableColumn } from '../common/Table/Table';
 import { NewProjectPopup } from './NewProjectPopup';
 import { findProject, groupNamespacesIntoProjects, projectLinkSearch } from './projectGrouping';
-import { getHealthIcon, getResourcesHealth, PROJECT_ID_LABEL } from './projectUtils';
+import {
+  getHealthIcon,
+  getResourcesHealth,
+  PROJECT_ID_LABEL,
+  useStatelessClustersUnavailable,
+} from './projectUtils';
 import { useProjectItems } from './useProjectResources';
 
 export { groupNamespacesIntoProjects } from './projectGrouping';
 
 const useProjects = () => {
   const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {});
+  const pendingClusters = useDiscoveryPendingClusters();
+  const clusters = Object.values(clusterConf ?? {}).filter(
+    cluster => !pendingClusters.includes(cluster.name)
+  );
   const projectGrouping = useTypedSelector(state => state.projects.projectGrouping);
 
   const namespaceList = Namespace.useList({
@@ -59,12 +68,23 @@ const useProjects = () => {
     errors,
     watchErrors,
     hasSnapshot: hasCompleteListSnapshot(namespaceList),
+    /** Some clusters still wait for namespace discovery and have not been listed yet. */
+    isDiscoveryPending: Object.keys(clusterConf ?? {}).some(cluster =>
+      pendingClusters.includes(cluster)
+    ),
   };
 };
 
 export const useProject = (name: string) => {
   const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {});
+  const pendingClusters = useDiscoveryPendingClusters();
+  const clusters = Object.values(clusterConf ?? {}).filter(
+    cluster => !pendingClusters.includes(cluster.name)
+  );
+  const hasPendingClusters = Object.keys(clusterConf ?? {}).some(cluster =>
+    pendingClusters.includes(cluster)
+  );
+  const areStatelessClustersUnavailable = useStatelessClustersUnavailable();
   const location = useLocation();
   const projectGrouping = useTypedSelector(state => state.projects.projectGrouping);
   const projectKey = useMemo(
@@ -84,8 +104,11 @@ export const useProject = (name: string) => {
   });
 
   return useMemo(() => {
+    const foundProject = namespaces
+      ? findProject(groupNamespacesIntoProjects(namespaces, projectGrouping), name, projectKey)
+      : undefined;
     const project = namespaces
-      ? findProject(groupNamespacesIntoProjects(namespaces, projectGrouping), name, projectKey) ?? {
+      ? foundProject ?? {
           id: name,
           clusters: [],
           namespaces: [],
@@ -93,14 +116,35 @@ export const useProject = (name: string) => {
       : undefined;
 
     return {
-      isLoading,
-      // Namespaces the user could not read may belong to the project too.
+      // Once the project is shown, a cluster joining later only adds members: keep showing it
+      // (as incomplete) instead of replacing it with a loader. Before that, a cluster still
+      // being listed or waiting for discovery may be the only one holding the project.
+      isLoading: !foundProject && (isLoading || hasPendingClusters),
+      // Namespaces the user could not read, or in a cluster still waiting for namespace
+      // discovery or not loaded at all, may belong to the project too.
       project:
-        project && (isError || isFetching || isLoading || isPartial)
+        project &&
+        (isError ||
+          isFetching ||
+          isLoading ||
+          isPartial ||
+          hasPendingClusters ||
+          areStatelessClustersUnavailable)
           ? { ...project, namespaceDiscoveryComplete: false }
           : project,
     };
-  }, [isError, isFetching, isLoading, isPartial, name, namespaces, projectGrouping, projectKey]);
+  }, [
+    areStatelessClustersUnavailable,
+    hasPendingClusters,
+    isError,
+    isFetching,
+    isLoading,
+    isPartial,
+    name,
+    namespaces,
+    projectGrouping,
+    projectKey,
+  ]);
 };
 
 function ProjectListContent() {
@@ -108,7 +152,7 @@ function ProjectListContent() {
   const [showCreate, setShowCreate] = useState(false);
   const pluginApiResources = useTypedSelector(state => state.projects.apiResources);
 
-  const { projects, errors, watchErrors, hasSnapshot } = useProjects();
+  const { projects, errors, watchErrors, hasSnapshot, isDiscoveryPending } = useProjects();
   const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.PROJECT_LIST_VIEW);
 
   useEffect(() => {
@@ -229,16 +273,23 @@ function ProjectListContent() {
           minHeight="400px"
           textAlign="center"
         >
-          <Icon
-            icon="mdi:folder-multiple"
-            style={{ fontSize: 64, color: '#ccc', marginBottom: 16 }}
-          />
-          <Typography variant="h6" gutterBottom>
-            {t('No projects found')}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" paragraph>
-            {t('Create your first project to organize your Kubernetes resources')}
-          </Typography>
+          {isDiscoveryPending ? (
+            // A cluster still waiting for namespace discovery may hold projects
+            <Loader noContainer title={t('Loading')} />
+          ) : (
+            <>
+              <Icon
+                icon="mdi:folder-multiple"
+                style={{ fontSize: 64, color: '#ccc', marginBottom: 16 }}
+              />
+              <Typography variant="h6" gutterBottom>
+                {t('No projects found')}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" paragraph>
+                {t('Create your first project to organize your Kubernetes resources')}
+              </Typography>
+            </>
+          )}
           <Button
             variant="contained"
             startIcon={<Icon icon="mdi:plus" />}
@@ -255,7 +306,8 @@ function ProjectListContent() {
     <>
       {showCreate && <NewProjectPopup open={showCreate} onClose={() => setShowCreate(false)} />}
       <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
-      <Box display="flex" justifyContent="flex-end" mb={2} mt={2}>
+      <Box display="flex" justifyContent="flex-end" alignItems="center" gap={2} mb={2} mt={2}>
+        {isDiscoveryPending && <Loader noContainer size={24} title={t('Loading')} />}
         <Button
           variant="contained"
           startIcon={<Icon icon="mdi:plus" />}

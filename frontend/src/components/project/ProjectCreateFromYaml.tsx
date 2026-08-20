@@ -42,10 +42,19 @@ import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { ViewYaml } from '../advancedSearch/ResourceSearch';
+import AllowedNamespacesSelectorGate, {
+  AllowedNamespacesSelectorProvider,
+  useDiscoveryPendingClusters,
+} from '../App/AllowedNamespacesSelectorGate';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Table from '../common/Table';
 import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
-import { getNamespaceLookupState, PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
+import {
+  getNamespaceLookupState,
+  PROJECT_ID_LABEL,
+  toKubernetesName,
+  useStatelessClustersUnavailable,
+} from './projectUtils';
 
 /** A YAML document that cannot be created as a Kubernetes resource, and why. */
 export interface RejectedYamlDocument {
@@ -181,7 +190,26 @@ type CreationState =
     }
   | { stage: 'error'; error: ApiError };
 
+/**
+ * Resolves configured namespace selectors on every cluster before the form
+ * looks up existing project names across them.
+ *
+ * @returns The gated project creation form.
+ */
 export function CreateNew() {
+  const clusterConf = useClustersConf();
+  const clusters = Object.values(clusterConf ?? {}).map(cluster => cluster.name);
+
+  return (
+    <AllowedNamespacesSelectorProvider clusters={clusters}>
+      <AllowedNamespacesSelectorGate>
+        <CreateNewForm />
+      </AllowedNamespacesSelectorGate>
+    </AllowedNamespacesSelectorProvider>
+  );
+}
+
+function CreateNewForm() {
   const { t } = useTranslation();
   const [items, setItems] = useState<KubeObjectInterface[]>([]);
   const [name, setName] = useState('');
@@ -208,14 +236,23 @@ export function CreateNew() {
       return t('{{source}}, document {{index}}: {{reason}}', { source, index, reason });
     });
 
+  const pendingClusters = useDiscoveryPendingClusters();
+  const clusterNames = allClusters ? Object.keys(allClusters) : [];
+  const queriedClusters = clusterNames.filter(cluster => !pendingClusters.includes(cluster));
   const projectNamespaceList = Namespace.useList({
-    clusters: allClusters ? Object.keys(allClusters) : [],
+    clusters: queriedClusters,
     labelSelector: PROJECT_ID_LABEL,
   });
   const allProjectNamespaces = projectNamespaceList.items;
-  // A namespace missing from the lookup (still loading, failed or unreadable) may already carry
-  // the project ID, and creating the project would then silently join it.
-  const namespaceLookupState = getNamespaceLookupState(projectNamespaceList);
+  // A namespace missing from the lookup (still loading, failed, unreadable, or in a cluster
+  // still waiting for namespace discovery or not loaded at all) may already carry the project
+  // ID, and creating the project would then silently join it.
+  const areStatelessClustersUnavailable = useStatelessClustersUnavailable();
+  const namespaceLookupState = areStatelessClustersUnavailable
+    ? 'failed'
+    : queriedClusters.length < clusterNames.length
+    ? 'pending'
+    : getNamespaceLookupState(projectNamespaceList);
   const namespaceLookupError =
     namespaceLookupState === 'failed'
       ? t("Not every namespace could be read, so the project name can't be checked for duplicates")
