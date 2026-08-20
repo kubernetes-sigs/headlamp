@@ -222,3 +222,24 @@ export const toKubernetesName = (name: string): string => {
   // Validate using existing Kubernetes validation
   return Namespace.isValidNamespaceFormat(converted) ? converted : '';
 };
+
+/**
+ * Whether a namespace list shows every project label in scope: `pending` until every request
+ * has data, `failed` once any request failed or a namespace could not be read. A project name
+ * can only be checked for duplicates when the lookup is `complete`, as a namespace missing from
+ * the list may already carry it.
+ *
+ * @param list - The result of `Namespace.useList`.
+ * @returns The state of the lookup.
+ */
+export function getNamespaceLookupState(list: {
+  hasCompleteSnapshot?: boolean;
+  isError?: boolean;
+  errors?: unknown[] | null;
+  isPartial?: boolean;
+}): 'pending' | 'failed' | 'complete' {
+  if (list.isError || (list.errors?.length ?? 0) > 0 || list.isPartial) {
+    return 'failed';
+  }
+  return list.hasCompleteSnapshot ? 'complete' : 'pending';
+}

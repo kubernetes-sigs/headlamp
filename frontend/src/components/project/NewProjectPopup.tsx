@@ -33,15 +33,15 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { Trans, useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router';
 import { useClustersConf } from '../../lib/k8s';
-import { apply } from '../../lib/k8s/api/v1/apply';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
+import { isUnverifiedNamespace } from '../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { EventStatus, HeadlampEventType, useEventCallback } from '../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import { DefaultCreateProject } from '../../redux/projectsSlice';
-import { PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
+import { getNamespaceLookupState, PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
 
 const EMPTY_NAMESPACES: Namespace[] = [];
 
@@ -115,7 +115,13 @@ function useOwnProjectWrites(
     };
   };
 
-  return { otherNamespaces, begin };
+  return {
+    otherNamespaces,
+    begin,
+    /** Whether an earlier attempt already labelled the namespace in the cluster with `label` */
+    wasWritten: (cluster: string, label: string) =>
+      acknowledged.get(projectWriteKey(projectId, cluster, namespace)) === label,
+  };
 }
 
 /**
@@ -203,18 +209,18 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<ApiError>();
 
   const clusters = Object.values(useClustersConf() ?? {});
-  const { items: namespaces } = Namespace.useList({
+  const namespaceList = Namespace.useList({
     clusters: selectedClusters,
   });
+  const namespaces = namespaceList.items;
 
   const projectId = toKubernetesName(projectName);
   const effectiveNamespace = selectedNamespace || toNamespaceName(typedNamespace);
-  const { otherNamespaces, begin: beginWrites } = useOwnProjectWrites(
-    projectId,
-    effectiveNamespace,
-    selectedClusters,
-    namespaces
-  );
+  const {
+    otherNamespaces,
+    begin: beginWrites,
+    wasWritten,
+  } = useOwnProjectWrites(projectId, effectiveNamespace, selectedClusters, namespaces);
 
   const existingProjectNames = useMemo(() => {
     const result = new Set<string>();
@@ -249,6 +255,23 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
     ? namespaceToProjectMap.has(effectiveNamespace)
     : false;
 
+  // Placeholders for namespaces the user cannot get have unknown labels, so labelling one
+  // could silently move it out of the project it already belongs to.
+  const unverifiedNamespaceNames = useMemo(
+    () =>
+      new Set(
+        (namespaces ?? []).filter(ns => isUnverifiedNamespace(ns)).map(ns => ns.metadata.name)
+      ),
+    [namespaces]
+  );
+  const isNamespaceUnverified = unverifiedNamespaceNames.has(effectiveNamespace);
+  // Every selected cluster must have listed its namespaces successfully and completely: a
+  // namespace missing from the list may already carry this project ID, and labelling another
+  // namespace would then silently join that project instead of creating a new one.
+  const namespaceLookupState =
+    unverifiedNamespaceNames.size > 0 ? 'failed' : getNamespaceLookupState(namespaceList);
+  const isProjectNameUnverifiable = namespaceLookupState === 'failed';
+
   const isReadyToCreate =
     selectedClusters.length &&
     (selectedNamespace || typedNamespace) &&
@@ -256,7 +279,9 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
     projectId !== '' &&
     effectiveNamespace !== '' &&
     !projectNameExists &&
-    !isNamespaceAlreadyAssigned;
+    !isNamespaceAlreadyAssigned &&
+    !isNamespaceUnverified &&
+    namespaceLookupState === 'complete';
 
   useEffect(() => {
     if (selectedNamespace && namespaceToProjectMap.has(selectedNamespace)) {
@@ -288,9 +313,10 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
       const existingNamespaces =
         namespaces?.filter(it => it.metadata.name === effectiveNamespace) ?? [];
       const clustersWithExistingNamespace = existingNamespaces.map(it => it.cluster);
-      // Create new namespace in all selected clusters that don't already have it
+      // Create new namespace in all selected clusters that don't already have it, except where
+      // an earlier attempt created it and the list has not reported it yet
       const clustersWithoutNamespace = selectedClusters.filter(
-        it => !clustersWithExistingNamespace.includes(it)
+        it => !clustersWithExistingNamespace.includes(it) && !wasWritten(it, projectName)
       );
       // Namespaces that already carry the label, e.g. from an earlier attempt, are done
       const namespacesToPatch: Namespace[] = [];
@@ -332,7 +358,9 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
             },
           } as any,
         } as KubeObjectInterface;
-        await apply(namespace, cluster);
+        // Create only: a namespace this dialog did not list may exist with labels it cannot
+        // see, and replacing it (as apply does on a conflict) would drop them.
+        await Namespace.apiEndpoint.post(namespace, {}, cluster);
         attempt.markWritten(cluster);
       }
 
@@ -395,10 +423,14 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
               }, 0);
             }
           }}
-          error={projectNameExists}
+          error={projectNameExists || isProjectNameUnverifiable}
           helperText={
             projectNameExists
               ? t('A project with this name already exists')
+              : isProjectNameUnverifiable
+              ? t(
+                  "Not every namespace could be read, so the project name can't be checked for duplicates"
+                )
               : t('translation|Enter a name for your new project.')
           }
           autoComplete="off"
@@ -442,14 +474,23 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
               setSelectedNamespace(undefined);
             }
           }}
-          getOptionDisabled={option => namespaceToProjectMap.has(option)}
+          getOptionDisabled={option =>
+            namespaceToProjectMap.has(option) || unverifiedNamespaceNames.has(option)
+          }
           disabled={isCreating}
           renderInput={params => (
             <TextField
               {...params}
               label={t('Namespace')}
               placeholder={t('Type or select a namespace')}
-              helperText={t('Select existing or type to create a new namespace')}
+              error={isNamespaceUnverified}
+              helperText={
+                isNamespaceUnverified
+                  ? t(
+                      "You don't have permission to check whether this namespace already belongs to a project"
+                    )
+                  : t('Select existing or type to create a new namespace')
+              }
               variant="outlined"
               size="small"
             />
