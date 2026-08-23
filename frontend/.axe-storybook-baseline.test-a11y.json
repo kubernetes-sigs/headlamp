@@ -35,12 +35,6 @@
       "heading-order"
     ],
     "Settings/NumRowsInput/Default": ["aria-input-field-name"],
-    "Settings/SettingsCluster/Default": ["heading-order"],
-    "Settings/SettingsCluster/With Saved Settings": ["heading-order"],
-    "Settings/SettingsCluster/Namespace Validation": ["heading-order"],
-    "Settings/SettingsCluster/With Appearance": ["heading-order"],
-    "Settings/SettingsCluster/Dynamic Cluster": ["heading-order"],
-    "Settings/SettingsCluster/Multiple Allowed Namespaces": ["heading-order"],
     "Sidebar/SidebarItem/Section Header": ["color-contrast"],
     "Sidebar/SidebarItem/Collapsed Section Header": ["list"],
     "AdvancedSearch/ResourceSearch/Default": ["aria-progressbar-name"],
