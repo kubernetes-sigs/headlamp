@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -92,6 +93,7 @@ type Config struct {
 	NodeShellNamespace         string `koanf:"node-shell-namespace"`
 	ProxyURLs                  string `koanf:"proxy-urls"`
 	BackstageOrigin            string `koanf:"backstage-origin"`
+	AllowedFrameAncestors      string `koanf:"allowed-frame-ancestors"`
 
 	ClusterInventoryProviderFile string `koanf:"cluster-inventory-provider-file"`
 
@@ -278,6 +280,112 @@ func (c *Config) Validate() error {
 
 	if err := c.validateDiscoverySources(); err != nil {
 		return err
+	}
+
+	if err := c.validateAllowedFrameAncestors(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// cspHostSource matches a CSP host-source without a scheme: "*" or an
+// optionally "*."-prefixed dotted hostname, followed by an optional numeric or
+// "*" port.
+var cspHostSource = regexp.MustCompile(`^(\*|(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:([0-9]+|\*))?$`)
+
+func validateCSPURLOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return err
+	}
+
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+
+	if u.Host == "" {
+		return errors.New("missing host")
+	}
+
+	if u.User != nil {
+		return errors.New("userinfo is not allowed")
+	}
+
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("path, query, and fragment components are not allowed")
+	}
+
+	return validateCSPHostSource(u.Host)
+}
+
+func validateCSPHostSource(source string) error {
+	if !cspHostSource.MatchString(source) {
+		return errors.New("not a valid CSP host-source")
+	}
+
+	return nil
+}
+
+func validateCSPOrigin(origin string) error {
+	if origin == "'self'" || origin == "'none'" {
+		return nil
+	}
+
+	if strings.ContainsAny(origin, " \t\r\n;\"'<>\\") {
+		return errors.New("contains unallowed characters")
+	}
+
+	if origin == "http:" || origin == "https:" {
+		return nil
+	}
+
+	if strings.Contains(origin, "://") {
+		return validateCSPURLOrigin(origin)
+	}
+
+	if strings.Contains(origin, "/") {
+		return errors.New("paths without scheme are not allowed")
+	}
+
+	// "https:*" or "http:8080" would parse as a host named "https" or "http",
+	// which is almost certainly a mistyped scheme-source.
+	if strings.HasPrefix(origin, "http:") || strings.HasPrefix(origin, "https:") {
+		return errors.New("a scheme-source cannot have a host or port; use scheme://host")
+	}
+
+	return validateCSPHostSource(origin)
+}
+
+func (c *Config) validateAllowedFrameAncestors() error {
+	if c.AllowedFrameAncestors == "" {
+		return nil
+	}
+
+	sources := 0
+	hasNone := false
+
+	for _, entry := range strings.Split(c.AllowedFrameAncestors, ",") {
+		t := strings.TrimSpace(entry)
+		if t == "" {
+			continue
+		}
+
+		if err := validateCSPOrigin(t); err != nil {
+			return fmt.Errorf("invalid allowed-frame-ancestors entry %q: %w", t, err)
+		}
+
+		sources++
+
+		if t == "'none'" {
+			hasNone = true
+		}
+	}
+
+	// 'none' only blocks framing when it is the only source; next to any other
+	// source the browser ignores it and the other source still allows framing.
+	if hasNone && sources > 1 {
+		return errors.New("invalid allowed-frame-ancestors: 'none' cannot be combined with other sources")
 	}
 
 	return nil
@@ -771,6 +879,7 @@ func flagset(appName string) *flag.FlagSet {
 	f := flag.NewFlagSet("config", flag.ContinueOnError)
 
 	addGeneralFlags(f, appName)
+	addSecurityFlags(f)
 	addCacheFlags(f)
 	addOIDCFlags(f)
 	addProxyAuthFlags(f)
@@ -1075,4 +1184,10 @@ func addClusterDiscoveryFlags(f *flag.FlagSet) {
 
 	f.String("cluster-inventory-provider-file", "",
 		"Removed: Cluster Inventory requires per-user OIDC; provider files are no longer supported")
+}
+
+func addSecurityFlags(f *flag.FlagSet) {
+	f.String("allowed-frame-ancestors", "", "Comma-separated list of origins allowed to embed Headlamp "+
+		"in an iframe (e.g., 'https://example.com,https://app.example.com'). If set, emits Content-Security-Policy "+
+		"with frame-ancestors and skips X-Frame-Options.")
 }
