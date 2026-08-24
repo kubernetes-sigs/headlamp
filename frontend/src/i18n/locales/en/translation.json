@@ -1259,6 +1259,7 @@
   "Used": "Used",
   "Hard": "Hard",
   "Limit": "Limit",
+  "Object Counts": "Object Counts",
   "Users": "Users",
   "Aggregation Rule": "Aggregation Rule",
   "Cluster Role Selector": "Cluster Role Selector",
