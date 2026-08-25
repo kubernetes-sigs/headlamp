@@ -27,6 +27,7 @@ import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfi
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster, getSelectedClusters } from '../../../cluster';
 import type { Cluster } from '../../cluster';
+import { ApiError } from '../v2/ApiError';
 import type { ClusterRequest } from './clusterRequests';
 import { clusterRequest, post, request } from './clusterRequests';
 import { JSON_HEADERS } from './constants';
@@ -121,20 +122,92 @@ export async function getClusterUserInfo(cluster = ''): Promise<ClusterUserInfo>
   }
 }
 
+// A health check answers fast, so one that takes longer is reported as a timeout instead of
+// holding back the next check for the default request timeout.
+const HEALTH_CHECK_TIMEOUT_MS = 10_000;
+
+const AUTH_ERROR_STATUSES = [401, 403];
+
 /**
  * Checks cluster health
  * Will throw an error if the cluster is not healthy.
+ *
+ * A cluster that is down is reported as soon as it fails. Being unauthorized is only
+ * reported once every other cluster has answered, so it cannot hide another cluster's outage.
+ *
+ * @param cluster - The cluster to check. By default, every selected cluster.
+ * @param signal - Cancels the checks.
  */
-export async function testClusterHealth(cluster?: string) {
+export async function testClusterHealth(cluster?: string, signal?: AbortSignal): Promise<any[]> {
   const clusterNames = cluster ? [cluster] : getSelectedClusters();
 
+  // Once a cluster is known to be down, the checks of the others are stopped too, so none
+  // is still open when the next check starts.
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort(signal?.reason);
+  if (signal?.aborted) {
+    abortFromCaller();
+  } else {
+    signal?.addEventListener('abort', abortFromCaller, { once: true });
+  }
+
   const healthChecks = clusterNames.map(clusterName => {
-    return clusterRequest('/healthz', { isJSON: false, cluster: clusterName }).catch(error => {
-      throw new Error(`Cluster ${clusterName} is not healthy: ${error.message}`);
+    return clusterRequest('/healthz', {
+      isJSON: false,
+      cluster: clusterName,
+      timeout: HEALTH_CHECK_TIMEOUT_MS,
+      signal: controller.signal,
+    }).catch(error => {
+      if (controller.signal.aborted) {
+        throw error;
+      }
+      throw new ApiError(`Cluster ${clusterName} is not healthy: ${error.message}`, {
+        status: error?.status,
+        cluster: clusterName,
+      });
     });
   });
 
-  return Promise.all(healthChecks);
+  return new Promise<any[]>((resolve, reject) => {
+    const results: any[] = [];
+    let authError: ApiError | undefined;
+    let pending = healthChecks.length;
+
+    const settleOne = () => {
+      pending -= 1;
+      if (pending === 0) {
+        signal?.removeEventListener('abort', abortFromCaller);
+        if (authError) {
+          reject(authError);
+        } else {
+          resolve(results);
+        }
+      }
+    };
+
+    if (pending === 0) {
+      signal?.removeEventListener('abort', abortFromCaller);
+      resolve(results);
+    }
+    healthChecks.forEach((check, index) => {
+      check.then(
+        result => {
+          results[index] = result;
+          settleOne();
+        },
+        // A check cancelled with abort(null) rejects with null.
+        (error: ApiError | null) => {
+          if (error && AUTH_ERROR_STATUSES.includes(error.status ?? 0)) {
+            authError ??= error;
+          } else {
+            reject(error);
+            controller.abort();
+          }
+          settleOne();
+        }
+      );
+    });
+  });
 }
 
 export async function setCluster(clusterReq: ClusterRequest) {
