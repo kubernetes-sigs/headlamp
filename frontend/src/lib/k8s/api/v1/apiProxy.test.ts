@@ -20,7 +20,7 @@
  */
 
 import nock from 'nock';
-import { Mock, MockedFunction } from 'vitest';
+import { Mock, MockedFunction, onTestFinished } from 'vitest';
 import WS from 'vitest-websocket-mock';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
@@ -1148,6 +1148,49 @@ describe('apiProxy', () => {
         await expect(apiProxy.testClusterHealth(clusterName)).rejects.toThrow(errorResponse.error);
       }
     );
+
+    it('Keeps the response status on the rejected error', async () => {
+      nock.cleanAll();
+      nock(baseApiUrl)
+        .persist()
+        .get(`/clusters/${clusterName}${apiPath}`)
+        .reply(401, { message: errorResponse401.error });
+
+      await expect(apiProxy.testClusterHealth(clusterName)).rejects.toMatchObject({
+        status: 401,
+        cluster: clusterName,
+      });
+    });
+
+    // A fast 401 from one cluster must not hide that another one is down, so every cluster
+    // is waited for and a failure other than authentication wins.
+    it('Reports an outage of one cluster over an unauthorized one', async () => {
+      nock.cleanAll();
+      nock(baseApiUrl).get(`/clusters/unauthorized${apiPath}`).reply(401, errorResponse401);
+      nock(baseApiUrl).get(`/clusters/down${apiPath}`).delay(50).reply(500, errorResponse500);
+      window.history.pushState({}, '', '/c/unauthorized+down/pods');
+      onTestFinished(() => window.history.pushState({}, '', '/'));
+
+      await expect(apiProxy.testClusterHealth()).rejects.toMatchObject({
+        status: 500,
+        cluster: 'down',
+      });
+    });
+
+    it('Reports an authentication failure when no cluster is down', async () => {
+      nock.cleanAll();
+      nock(baseApiUrl).get(`/clusters/unauthorized${apiPath}`).reply(401, errorResponse401);
+      nock(baseApiUrl)
+        .get(`/clusters/healthy${apiPath}`)
+        .reply(200, 'ok', { 'content-type': 'text/plain' });
+      window.history.pushState({}, '', '/c/unauthorized+healthy/pods');
+      onTestFinished(() => window.history.pushState({}, '', '/'));
+
+      await expect(apiProxy.testClusterHealth()).rejects.toMatchObject({
+        status: 401,
+        cluster: 'unauthorized',
+      });
+    });
   });
 
   describe('setCluster, deleteCluster', () => {
