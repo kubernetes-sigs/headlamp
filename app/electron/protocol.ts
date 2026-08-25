@@ -77,29 +77,45 @@ export function readProtocolScheme(manifestPath: string): string {
  * from the host component, so an empty host would silently navigate to the
  * app root instead of the requested route.
  *
+ * URLs carrying credentials or a port are rejected too. Routing only uses the
+ * host, path, and query, so `headlamp://user:pass@c/pods` would silently drop
+ * the userinfo and navigate to `c/pods`, and the visible authority would not
+ * be the one that was acted on.
+ *
  * @param value - Candidate deep-link URL.
  * @param protocolScheme - Expected protocol scheme without a trailing colon.
- * @returns Whether the URL uses the configured protocol scheme and has a host.
+ * @returns Whether the URL uses the configured protocol scheme and has a bare host.
  */
 export function isProtocolUrl(value: string, protocolScheme: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === `${protocolScheme}:` && url.hostname !== '';
+    return (
+      url.protocol === `${protocolScheme}:` &&
+      url.hostname !== '' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.port === ''
+    );
   } catch {
     return false;
   }
 }
 
 /**
- * Finds the first URL for the configured protocol in a process command line.
+ * Finds the first argument with the configured protocol scheme. The handler
+ * validates the result so invalid product links can show the same error as
+ * links received through the open-url event.
  *
  * @param commandLine - Process arguments supplied at startup or by Electron.
  * @param protocolScheme - Expected protocol scheme without a trailing colon.
- * @returns The first matching protocol URL, if one is present.
+ * @returns The first matching argument, if one is present.
  */
 export function findProtocolUrl(
   commandLine: readonly string[],
   protocolScheme: string
 ): string | undefined {
-  return commandLine.find(value => isProtocolUrl(value, protocolScheme));
+  const prefix = `${protocolScheme.toLowerCase()}:`;
+  return commandLine.find(
+    value => value.trimStart().slice(0, prefix.length).toLowerCase() === prefix
+  );
 }

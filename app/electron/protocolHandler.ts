@@ -17,7 +17,7 @@
 import { app, BrowserWindow, dialog } from 'electron';
 import i18n from './i18next.config';
 import { dispatchOAuthCallback } from './oauthProvider';
-import { isProtocolUrl } from './protocol';
+import { findProtocolUrl, isProtocolUrl } from './protocol';
 
 /** Configures product protocol callback validation and fallback behavior. */
 export interface ProtocolHandlerOptions {
@@ -103,7 +103,7 @@ export function createProtocolHandler(options: ProtocolHandlerOptions): Protocol
 
   /** Handles the first product protocol URL in an argument list. */
   function handleFirstProtocolUrl(argv: readonly string[]): boolean {
-    const callbackUrl = argv.find(value => isProtocolUrl(value, options.protocolScheme));
+    const callbackUrl = findProtocolUrl(argv, options.protocolScheme);
     if (callbackUrl) {
       handle(callbackUrl);
       return true;

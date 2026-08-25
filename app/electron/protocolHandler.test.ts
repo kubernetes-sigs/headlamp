@@ -286,6 +286,31 @@ describe('createProtocolHandler', () => {
     unregister();
   });
 
+  it.each([
+    ['startup', 'headlamp://c:123/pods'],
+    ['second-instance', 'HEADLAMP://user@c/pods'],
+  ])('reports an invalid product link in %s arguments', (entryPoint, value) => {
+    const protocolHandler = createProtocolHandler({
+      protocolScheme: 'headlamp',
+      startUrl: 'file:///headlamp/index.html',
+      getMainWindow: () => null,
+    });
+    const argv = ['electron', 'other-app://cluster', value];
+
+    if (entryPoint === 'startup') {
+      protocolHandler.setReady(argv);
+    } else {
+      protocolHandler.setReady([]);
+      electronMocks.listeners.get('second-instance')?.({}, argv);
+    }
+
+    expect(dialog.showErrorBox).toHaveBeenCalledOnce();
+    expect(dialog.showErrorBox).toHaveBeenCalledWith(
+      'Invalid URL',
+      `Application opened with an invalid URL: ${value}`
+    );
+  });
+
   it('dispatches the startup callback before callbacks queued while starting up', () => {
     const dispatched: string[] = [];
     const protocolHandler = createProtocolHandler({
