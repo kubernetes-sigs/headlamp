@@ -26,7 +26,15 @@ import Typography from '@mui/material/Typography';
 import useAutocomplete from '@mui/material/useAutocomplete';
 import { UseAutocompleteReturnValue } from '@mui/material/useAutocomplete';
 import Fuse, { Expression, FuseResultMatch } from 'fuse.js';
-import { lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  HTMLAttributes,
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { generatePath, useHistory, useLocation, useRouteMatch } from 'react-router';
@@ -95,6 +103,36 @@ interface SearchResult {
   subLabelMatch?: FuseResultMatch;
   k8sLabelsMatch?: FuseResultMatch;
   namespaceMatch?: FuseResultMatch;
+}
+
+type SearchAutocomplete = UseAutocompleteReturnValue<SearchResult, false, false, true>;
+
+interface VirtualizedSearchListData {
+  autocomplete: SearchAutocomplete;
+  options: SearchResult[];
+}
+
+interface OptionGroup<T> {
+  group?: string;
+  options: readonly T[];
+}
+
+function isOptionGroup<T>(option: T | OptionGroup<T>): option is OptionGroup<T> {
+  return Array.isArray((option as OptionGroup<T>).options);
+}
+
+export function flattenAutocompleteOptions<T>(options: ReadonlyArray<T | OptionGroup<T>>): T[] {
+  return options.flatMap(option => (isOptionGroup(option) ? option.options : [option]));
+}
+
+export function findRenderedOptionIndex<T extends { id: string }>(
+  renderedOptions: readonly T[],
+  highlightedOption: T
+) {
+  const referenceIndex = renderedOptions.findIndex(option => option === highlightedOption);
+  return referenceIndex >= 0
+    ? referenceIndex
+    : renderedOptions.findIndex(option => option.id === highlightedOption.id);
 }
 
 /**
@@ -509,18 +547,23 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recent, results, query]);
 
+  const displayedOptions = !query ? recentItems : results;
+  const listRef = useRef<FixedSizeList>(null);
+  const renderedOptionsRef = useRef<SearchResult[]>([]);
+
   const autocomplete = useAutocomplete<SearchResult, false, false, true>({
-    options: !query ? recentItems : results,
+    options: displayedOptions,
     freeSolo: true, // free user input, not just autocomplete options
     autoHighlight: true, // highlight first option on open
     openOnFocus: true,
     disableListWrap: true, // wrapping doesn't work with virtualized list
     filterOptions: options => options, // we handle filtering ourself
     onHighlightChange(_, option, reason) {
-      if (reason === 'keyboard' && option) {
-        const index = results.indexOf(option);
-        const list = listRef.current;
-        list?.scrollToItem(index);
+      if ((reason === 'keyboard' || reason === 'auto') && option) {
+        const index = findRenderedOptionIndex(renderedOptionsRef.current, option);
+        if (index >= 0) {
+          listRef.current?.scrollToItem(index);
+        }
       }
     },
     inputValue: query,
@@ -536,7 +579,8 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
     onClose: onBlur,
   });
 
-  const listRef = useRef<FixedSizeList>(null);
+  const renderedOptions = flattenAutocompleteOptions(autocomplete.groupedOptions);
+  renderedOptionsRef.current = renderedOptions;
 
   return (
     <Box {...autocomplete.getRootProps()}>
@@ -589,17 +633,16 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         sx={theme => ({ zIndex: theme.zIndex.modal, width: '100%', maxWidth: maxWidth + 'px' })}
       >
         <Paper
-          component="ul"
           variant="outlined"
           sx={{ position: 'relative', padding: 0, margin: 0 }}
-          {...autocomplete.getListboxProps()}
+          {...(autocomplete.getListboxProps() as unknown as HTMLAttributes<HTMLDivElement>)}
         >
-          {autocomplete.groupedOptions.length > 0 && (
+          {renderedOptions.length > 0 && (
             <FixedSizeList
               ref={listRef}
-              height={Math.min(10, autocomplete.groupedOptions.length) * 50}
-              itemCount={autocomplete.groupedOptions.length}
-              itemData={autocomplete}
+              height={Math.min(10, renderedOptions.length) * 50}
+              itemCount={renderedOptions.length}
+              itemData={{ autocomplete, options: renderedOptions }}
               itemSize={50}
               width={'100%'}
             >
@@ -639,16 +682,16 @@ function SearchRow({
   style,
   index,
 }: {
-  data: UseAutocompleteReturnValue<SearchResult, false, false, true>;
+  data: VirtualizedSearchListData;
   style: any;
   index: number;
 }) {
-  const autocomplete = data;
-  const option = autocomplete.groupedOptions[index] as SearchResult;
+  const { autocomplete, options } = data;
+  const option = options[index];
 
   return (
     <Box
-      {...autocomplete.getOptionProps({ option, index })}
+      {...(autocomplete.getOptionProps({ option, index }) as HTMLAttributes<HTMLDivElement>)}
       key={option.id}
       sx={theme => ({
         display: 'flex',
@@ -663,7 +706,6 @@ function SearchRow({
         },
       })}
       style={style}
-      component="li"
     >
       <Box width="32px" display="flex" alignItems="center" justifyContent="center">
         {option?.icon ?? null}
