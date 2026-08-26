@@ -2961,6 +2961,97 @@ func TestRestrictedEndpointsBypassedWithoutConfiguredToken(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Covers each plugin bootstrap mode and non-fetchable package asset class.
+func TestPluginLoadingRoutesAllowRequestsWithoutBackendToken(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
+	pluginDir := t.TempDir()
+	userPluginDir := t.TempDir()
+	staticPluginDir := t.TempDir()
+
+	for _, pluginRoot := range []struct {
+		dir      string
+		basePath string
+	}{
+		{dir: pluginDir, basePath: "browser-dev"},
+		{dir: userPluginDir, basePath: "headless-user"},
+		{dir: staticPluginDir, basePath: "headless-bundled"},
+	} {
+		packageDir := filepath.Join(pluginRoot.dir, pluginRoot.basePath)
+		require.NoError(t, os.MkdirAll(filepath.Join(packageDir, "images"), 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(packageDir, "styles"), 0o750))
+
+		for name, content := range map[string]string{
+			"main.js":         "window.plugins = window.plugins || {};",
+			"package.json":    `{"name":"example","version":"1.0.0"}`,
+			"images/logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`,
+			"styles/main.css": ".example { display: block; }",
+		} {
+			require.NoError(t, os.WriteFile(filepath.Join(packageDir, filepath.FromSlash(name)), []byte(content), 0o600))
+		}
+	}
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir:       pluginDir,
+				UserPluginDir:   userPluginDir,
+				StaticPluginDir: staticPluginDir,
+			},
+			Cache: cache.New[interface{}](),
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	for _, route := range []struct {
+		name        string
+		path        string
+		contentType string
+	}{
+		{
+			name:        "browser development plugin list",
+			path:        "/plugins",
+			contentType: "application/json",
+		},
+		{
+			name:        "browser development plugin package",
+			path:        "/plugins/browser-dev/package.json",
+			contentType: "application/json",
+		},
+		{
+			name:        "desktop headless user plugin script",
+			path:        "/user-plugins/headless-user/main.js",
+			contentType: "javascript",
+		},
+		{
+			name:        "desktop headless bundled plugin package",
+			path:        "/static-plugins/headless-bundled/package.json",
+			contentType: "application/json",
+		},
+		{
+			name:        "packaged stylesheet asset",
+			path:        "/static-plugins/headless-bundled/styles/main.css",
+			contentType: "text/css",
+		},
+		{
+			name:        "packaged image asset",
+			path:        "/static-plugins/headless-bundled/images/logo.svg",
+			contentType: "image/svg+xml",
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, route.path, nil)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, req)
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Header().Get("Content-Type"), route.contentType)
+		})
+	}
+}
+
 // TestRestrictedEndpointsBypassedInCluster checks the other half of the gate:
 // when UseInCluster is true it must never fire, since there's no desktop app
 // to hand a token to. A non-empty env var is set to make sure that doesn't

@@ -602,6 +602,11 @@ func addPluginRoutes(config *HeadlampConfig, r *mux.Router) {
 
 	addPluginListRoute(config, r)
 
+	// Plugin discovery, code, package metadata, and package assets are part of the
+	// frontend bootstrap path. Browser development servers and desktop headless
+	// browsers do not have Electron IPC credentials, and resource elements cannot
+	// attach fetch headers. Keep these GET routes public; plugin mutation is gated
+	// by the backend token in addPluginDeleteRoute.
 	// Serve development plugins
 	pluginHandler := http.StripPrefix(config.BaseURL+"/plugins/",
 		spa.BrotliSidecars(config.PluginDir, http.FileServer(http.Dir(config.PluginDir))))

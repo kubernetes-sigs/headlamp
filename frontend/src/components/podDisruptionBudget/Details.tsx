@@ -59,8 +59,8 @@ export default function PDBDetails(props: { name?: string; namespace?: string; c
           },
           {
             name: t('translation|Unhealthy Pod Eviction Policy'),
-            value: item.spec.unhealthyPodEvictionPolicy,
-            hide: !item.spec.unhealthyPodEvictionPolicy,
+            value: item.spec?.unhealthyPodEvictionPolicy,
+            hide: !item.spec?.unhealthyPodEvictionPolicy,
           },
           {
             name: t('glossary|Selector'),
