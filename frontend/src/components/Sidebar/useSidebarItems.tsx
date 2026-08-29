@@ -23,7 +23,8 @@ import { hasConfiguredClusterSources } from '../../helpers/clusterPresentation';
 import { isElectron } from '../../helpers/isElectron';
 import { useClusterPresentation } from '../../helpers/useClusterPresentation';
 import { formatClusterPathParam } from '../../lib/cluster';
-import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
+import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
+import { useApiGroupAvailable } from '../../lib/k8s/api/v2/useApiGroupAvailable';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
 import DeviceClass from '../../lib/k8s/deviceClass';
@@ -78,6 +79,55 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
   const allClustersConf = useClustersConf();
   const { t } = useTranslation();
   const theme = useTheme();
+  const cluster = useCluster();
+  // useCluster() may return an arbitrary selected cluster when multiple clusters
+  // are selected, so skip the availability check in that case to avoid hiding
+  // the Gateway API section just because the (arbitrarily) picked cluster
+  // doesn't have it, even though other selected clusters might.
+  const gatewayApiCluster = selectedClusters.length > 1 ? null : cluster;
+  const isGatewayAPIV1Available = useApiGroupAvailable(
+    'gateway.networking.k8s.io',
+    'v1',
+    gatewayApiCluster
+  );
+  // Headlamp's Gateway API resources fall back to older versions when v1 isn't
+  // served (v1beta1 for Gateway/GatewayClass/HTTPRoute, v1alpha2 for the TCP, UDP
+  // and gRPC routes, v1alpha3 for BackendTLSPolicy), so check every supported
+  // version before hiding the section.
+  const isGatewayAPIV1Beta1Available = useApiGroupAvailable(
+    'gateway.networking.k8s.io',
+    'v1beta1',
+    gatewayApiCluster
+  );
+  const isGatewayAPIV1Alpha2Available = useApiGroupAvailable(
+    'gateway.networking.k8s.io',
+    'v1alpha2',
+    gatewayApiCluster
+  );
+  const isGatewayAPIV1Alpha3Available = useApiGroupAvailable(
+    'gateway.networking.k8s.io',
+    'v1alpha3',
+    gatewayApiCluster
+  );
+  // BackendTrafficPolicies live in the experimental Gateway API group instead,
+  // so they are checked (and hidden) on their own.
+  const isGatewayAPIExperimentalAvailable = useApiGroupAvailable(
+    'gateway.networking.x-k8s.io',
+    'v1alpha1',
+    gatewayApiCluster
+  );
+  const gatewayAPIVersionChecks = [
+    isGatewayAPIV1Available,
+    isGatewayAPIV1Beta1Available,
+    isGatewayAPIV1Alpha2Available,
+    isGatewayAPIV1Alpha3Available,
+    isGatewayAPIExperimentalAvailable,
+  ];
+  const isGatewayAPIAvailable = gatewayAPIVersionChecks.includes(true)
+    ? true
+    : gatewayAPIVersionChecks.every(available => available === false)
+    ? false
+    : undefined;
 
   const { data: availableGatewayL4RouteKinds } = useGatewayL4RouteAvailability();
   const gatewayKinds = useMemo(
@@ -366,6 +416,7 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
         name: 'gatewayapi',
         label: t('glossary|Gateway (beta)'),
         icon: 'mdi:lan-connect',
+        hide: isGatewayAPIAvailable === false,
         subList: [
           {
             name: 'gateways',
@@ -410,6 +461,7 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
           {
             name: 'backendtrafficpolicies',
             label: t('glossary|BackendTrafficPolicies'),
+            hide: isGatewayAPIExperimentalAvailable === false,
           },
         ],
       },
@@ -702,6 +754,8 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
     poolStatusEnabled,
     schedulingWorkloadsEnabled,
     compositePodGroupsEnabled,
+    isGatewayAPIAvailable,
+    isGatewayAPIExperimentalAvailable,
     t,
   ]);
 

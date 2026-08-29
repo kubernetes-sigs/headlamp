@@ -89,6 +89,18 @@ describe('invalidateClusterUserInfo', () => {
     expect(queryClient.getQueryData(['auth', 'cluster-b'])).toBeUndefined();
     expect(queryClient.getQueryState(['pods', 'cluster-b'])?.isInvalidated).toBe(false);
   });
+
+  it('resets cached API group availability for the cluster whose identity changed', () => {
+    const changed = ['apiGroupAvailable', 'cluster-a', 'gateway.networking.k8s.io', 'v1'];
+    const other = ['apiGroupAvailable', 'cluster-b', 'gateway.networking.k8s.io', 'v1'];
+    queryClient.setQueryData(changed, false);
+    queryClient.setQueryData(other, false);
+
+    resetAccessibleNamespaces('cluster-a');
+
+    expect(queryClient.getQueryData(changed)).toBeUndefined();
+    expect(queryClient.getQueryData(other)).toBe(false);
+  });
 });
 
 describe('credential auth cache lifecycle', () => {
