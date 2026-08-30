@@ -15,8 +15,11 @@
  */
 
 import Grid from '@mui/material/Grid';
+import { uniqBy } from 'lodash';
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
+import { hasListResults } from '../../lib/k8s/api/v2/useKubeObjectList';
 import CronJob from '../../lib/k8s/cronJob';
 import DaemonSet from '../../lib/k8s/daemonSet';
 import Deployment from '../../lib/k8s/deployment';
@@ -28,11 +31,13 @@ import ReplicaSet from '../../lib/k8s/replicaSet';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import type { Workload, WorkloadClass } from '../../lib/k8s/Workload';
 import { getReadyReplicas, getTotalReplicas } from '../../lib/util';
+import { useNamespaces } from '../../redux/filterSlice';
 import Link from '../common/Link';
 import { PageGrid } from '../common/Resource';
 import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
+import TileChart from '../common/TileChart';
 import { WorkloadCircleChart } from './Charts';
 
 interface WorkloadDict {
@@ -40,23 +45,25 @@ interface WorkloadDict {
 }
 
 export default function Overview() {
-  const podsList = Pod.useList();
+  const namespaces = useNamespaces();
+  const listOptions = { namespace: namespaces };
+  const podsList = Pod.useList(listOptions);
   const [pods] = podsList;
-  const deploymentsList = Deployment.useList();
+  const deploymentsList = Deployment.useList(listOptions);
   const [deployments] = deploymentsList;
-  const statefulSetsList = StatefulSet.useList();
+  const statefulSetsList = StatefulSet.useList(listOptions);
   const [statefulSets] = statefulSetsList;
-  const daemonSetsList = DaemonSet.useList();
+  const daemonSetsList = DaemonSet.useList(listOptions);
   const [daemonSets] = daemonSetsList;
-  const replicaSetsList = ReplicaSet.useList();
+  const replicaSetsList = ReplicaSet.useList(listOptions);
   const [replicaSets] = replicaSetsList;
-  const jobsList = Job.useList();
+  const jobsList = Job.useList(listOptions);
   const [jobs] = jobsList;
-  const cronJobsList = CronJob.useList();
+  const cronJobsList = CronJob.useList(listOptions);
   const [cronJobs] = cronJobsList;
-  const jobSetsList = JobSet.useList();
+  const jobSetsList = JobSet.useList(listOptions);
   const [jobSets] = jobSetsList;
-  const leaderWorkerSetsList = LeaderWorkerSet.useList();
+  const leaderWorkerSetsList = LeaderWorkerSet.useList(listOptions);
   const [leaderWorkerSets] = leaderWorkerSetsList;
   const lists = [
     podsList,
@@ -90,6 +97,39 @@ export default function Overview() {
     .filter(result => !hasCompleteListSnapshot(result))
     .flatMap(result => result.errors ?? [])
     .find(error => errors.includes(error));
+  // A list fans out over the namespaces and clusters it was asked for and reports an error
+  // for each request that failed. Repeated failures within a cluster collapse, but each
+  // affected cluster stays. An error that names no cluster, such as a network failure, says
+  // nothing to group it by, so it is kept.
+  const tableErrors = uniqBy(errors, error =>
+    error.cluster ? JSON.stringify([error.cluster, error.status]) : error
+  );
+
+  // A namespace that answered with nothing contributes a real zero, so the charts go by
+  // whether any request answered rather than by whether the answer holds an item.
+  const workloadHasData: Record<string, boolean> = {
+    [Pod.className]: hasListResults(podsList),
+    [Deployment.className]: hasListResults(deploymentsList),
+    [StatefulSet.className]: hasListResults(statefulSetsList),
+    [DaemonSet.className]: hasListResults(daemonSetsList),
+    [ReplicaSet.className]: hasListResults(replicaSetsList),
+    [Job.className]: hasListResults(jobsList),
+    [CronJob.className]: hasListResults(cronJobsList),
+    [JobSet.className]: hasListResults(jobSetsList),
+    [LeaderWorkerSet.className]: hasListResults(leaderWorkerSetsList),
+  };
+
+  const workloadErrors: Record<string, ApiError[] | null> = {
+    [Pod.className]: podsList.errors,
+    [Deployment.className]: deploymentsList.errors,
+    [StatefulSet.className]: statefulSetsList.errors,
+    [DaemonSet.className]: daemonSetsList.errors,
+    [ReplicaSet.className]: replicaSetsList.errors,
+    [Job.className]: jobsList.errors,
+    [CronJob.className]: cronJobsList.errors,
+    [JobSet.className]: jobSetsList.errors,
+    [LeaderWorkerSet.className]: leaderWorkerSetsList.errors,
+  };
 
   const workloadsData: WorkloadDict = useMemo(
     () => ({
@@ -199,32 +239,44 @@ export default function Overview() {
     <PageGrid>
       <SectionBox py={2} mt={1}>
         <Grid container justifyContent="flex-start" alignItems="flex-start" spacing={2}>
-          {workloads.map(workload => (
-            <Grid item lg={3} md={4} xs={6} key={workload.className} style={{ minWidth: 0 }}>
-              <WorkloadCircleChart
-                workloadData={workloadsData[workload.className] || null}
-                title={<ChartLink workload={workload} />}
-                loaderTitle={workloadLabel[workload.className]}
-                partialLabel={t('translation|Failed')}
-                totalLabel={
-                  workload === Pod || perItemHealth[workload.className]
-                    ? t('translation|Healthy')
-                    : t('translation|Running')
-                }
-                categorize={
-                  workload === Pod
-                    ? item => (item as Pod).getHealth()
-                    : perItemHealth[workload.className]
-                }
-              />
-            </Grid>
-          ))}
+          {workloads.map(workload => {
+            const items = workloadsData[workload.className];
+            const errors = workloadErrors[workload.className];
+
+            return (
+              <Grid item lg={3} md={4} xs={6} key={workload.className} style={{ minWidth: 0 }}>
+                {!!errors?.length && !workloadHasData[workload.className] ? (
+                  <TileChart
+                    title={workloadLabel[workload.className]}
+                    legend={t('translation|Unavailable')}
+                  />
+                ) : (
+                  <WorkloadCircleChart
+                    workloadData={items || null}
+                    title={<ChartLink workload={workload} />}
+                    loaderTitle={workloadLabel[workload.className]}
+                    partialLabel={t('translation|Failed')}
+                    totalLabel={
+                      workload === Pod || perItemHealth[workload.className]
+                        ? t('translation|Healthy')
+                        : t('translation|Running')
+                    }
+                    categorize={
+                      workload === Pod
+                        ? item => (item as Pod).getHealth()
+                        : perItemHealth[workload.className]
+                    }
+                  />
+                )}
+              </Grid>
+            );
+          })}
         </Grid>
       </SectionBox>
       <ResourceListView
         title={t('Workloads')}
         errorMessage={blockingError && jointItems?.length === 0 ? blockingError.message : undefined}
-        errors={errors}
+        errors={tableErrors}
         watchErrors={watchErrors}
         reflectInURL
         columns={[
