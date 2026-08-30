@@ -16,7 +16,8 @@
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { storeClusterSettings } from '../../helpers/clusterSettings';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { SelectedClustersContext } from '../../lib/k8s/SelectedClustersContext';
 import { TestContext } from '../../test';
@@ -36,6 +37,18 @@ function renderErrorMessage(
       </SelectedClustersContext.Provider>
     </TestContext>
   );
+}
+
+const HINT =
+  'Headlamp is requesting resources across the whole cluster. If you only have access to ' +
+  'some namespaces, list them under Allowed namespaces in the cluster settings.';
+
+function renderForbidden() {
+  return renderErrorMessage({
+    errors: [
+      new ApiError('forbidden', { status: 403, cluster: 'cluster-a', namespacedResource: true }),
+    ],
+  });
 }
 
 describe('ClusterGroupErrorMessage', () => {
@@ -163,5 +176,87 @@ describe('ClusterGroupErrorMessage', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(2);
     expect(screen.getByText('Failed to load resources')).toBeInTheDocument();
     expect(screen.getByText('kube-system · Watch-only failure')).toBeInTheDocument();
+  });
+
+  describe('namespace scoping hint', () => {
+    beforeEach(() => localStorage.clear());
+    afterEach(() => localStorage.clear());
+
+    it('offers the namespace scoping hint when nothing narrows the requests', () => {
+      renderForbidden();
+
+      expect(screen.getByText(HINT, { exact: false })).toBeInTheDocument();
+    });
+
+    it('stays quiet when the allowed namespaces are already listed', () => {
+      storeClusterSettings('cluster-a', { allowedNamespaces: ['team-a'] });
+
+      renderForbidden();
+
+      expect(screen.queryByText(HINT, { exact: false })).not.toBeInTheDocument();
+    });
+
+    // The request layer scopes lists by the selector too, so claiming the whole cluster was
+    // asked for would be untrue, and would point at a setting that is already filled in.
+    it('stays quiet when a namespaces selector is configured', () => {
+      storeClusterSettings('cluster-a', { allowedNamespacesSelector: 'team=frontend' });
+
+      renderForbidden();
+
+      expect(screen.queryByText(HINT, { exact: false })).not.toBeInTheDocument();
+    });
+
+    // A page may list given namespaces itself, as the project details do, without setting the
+    // namespace filter. Such a request did not ask the whole cluster.
+    it('does not offer the hint when the forbidden request named its namespace', () => {
+      renderErrorMessage({
+        errors: [
+          new ApiError('forbidden', {
+            status: 403,
+            cluster: 'cluster-a',
+            namespace: 'team-a',
+            namespacedResource: true,
+          }),
+        ],
+      });
+
+      expect(screen.queryByText(HINT, { exact: false })).not.toBeInTheDocument();
+    });
+
+    it('does not offer the hint for a cluster scoped resource', () => {
+      renderErrorMessage({
+        errors: [new ApiError('forbidden', { status: 403, namespacedResource: false })],
+      });
+
+      expect(screen.queryByText(HINT, { exact: false })).not.toBeInTheDocument();
+    });
+
+    // A list page may show a namespaced and a cluster scoped kind together, as the roles
+    // and role bindings pages do, so the scope is read from each error rather than the page.
+    it('offers the hint when the forbidden list of a mixed page is the namespaced one', () => {
+      renderErrorMessage({
+        errors: [
+          new ApiError('unavailable', { status: 503, namespacedResource: false }),
+          new ApiError('forbidden', {
+            status: 403,
+            cluster: 'cluster-a',
+            namespacedResource: true,
+          }),
+        ],
+      });
+
+      expect(screen.getByText(HINT, { exact: false })).toBeInTheDocument();
+    });
+
+    it('does not offer the hint when only the cluster scoped list of a mixed page is forbidden', () => {
+      renderErrorMessage({
+        errors: [
+          new ApiError('forbidden', { status: 403, namespacedResource: false }),
+          new ApiError('unavailable', { status: 503, namespacedResource: true }),
+        ],
+      });
+
+      expect(screen.queryByText(HINT, { exact: false })).not.toBeInTheDocument();
+    });
   });
 });
