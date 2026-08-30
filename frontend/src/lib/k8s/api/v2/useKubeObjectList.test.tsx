@@ -26,6 +26,7 @@ import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
 import {
   DEFAULT_LIST_LIMIT,
+  describeEndpointError,
   isWatchedListStillRequested,
   kubeObjectListQuery,
   ListResponse,
@@ -1007,6 +1008,61 @@ describe('useKubeObjectList', () => {
 
     await expect((query.queryFn as any)()).rejects.toBe(error);
     expect(error).toMatchObject({ cluster: 'restricted', namespace: 'team-a', status: 403 });
+  });
+
+  // Whoever shows a forbidden list needs to know whether asking for fewer namespaces could
+  // help, and a page may mix kinds of both scopes, so the scope travels with the error.
+  it.each([
+    { scope: 'namespaced', isNamespaced: true },
+    { scope: 'cluster scoped', isNamespaced: false },
+  ])('records on a failed list that the resource is $scope', async ({ isNamespaced }) => {
+    const error = new ApiError('Forbidden', { status: 403 });
+    mockClusterFetch.mockRejectedValueOnce(error);
+
+    const query = kubeObjectListQuery(
+      class {
+        static apiVersion = 'v1';
+        static apiName = 'things';
+        static kind = 'Thing';
+        static isNamespaced = isNamespaced;
+      } as any,
+      { version: 'v1', resource: 'things' },
+      undefined,
+      'cluster-a',
+      {}
+    );
+
+    await expect((query.queryFn as any)()).rejects.toBe(error);
+    expect(error).toMatchObject({ cluster: 'cluster-a', namespacedResource: isNamespaced });
+  });
+
+  // A resource with several API versions is probed before it is listed, so a forbidden
+  // probe is where its list fails, and it needs the same context as a failed list.
+  it('describes a failed endpoint probe like a failed list without changing the cached error', () => {
+    const probeError = new ApiError('Forbidden', { status: 403 });
+
+    const described = describeEndpointError(probeError, 'cluster-a', 'team-a', true);
+
+    expect(described).not.toBe(probeError);
+    expect(described).toMatchObject({
+      message: 'Forbidden',
+      status: 403,
+      cluster: 'cluster-a',
+      namespace: 'team-a',
+      namespacedResource: true,
+    });
+    expect(probeError).toMatchObject({
+      cluster: undefined,
+      namespace: undefined,
+      namespacedResource: undefined,
+    });
+  });
+
+  it('leaves a probe that did not fail, or did not fail with an ApiError, as it was', () => {
+    const networkError = new TypeError('Failed to fetch') as unknown as ApiError;
+
+    expect(describeEndpointError(null, 'cluster-a', undefined, true)).toBeNull();
+    expect(describeEndpointError(networkError, 'cluster-a', undefined, true)).toBe(networkError);
   });
 
   it('preserves non-ApiError failures from allowed namespace requests', async () => {

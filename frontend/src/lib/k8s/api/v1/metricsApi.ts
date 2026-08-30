@@ -17,7 +17,7 @@
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
 import type { KubeMetrics } from '../../cluster';
-import type { ApiError } from '../v2/ApiError';
+import { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
 
 /**
@@ -47,6 +47,10 @@ export async function metrics(
     } catch (err) {
       if (isDebugVerbose('k8s/apiProxy@metrics')) {
         console.debug('k8s/apiProxy@metrics', { err, url });
+      }
+
+      if (err instanceof ApiError && !err.cluster && clusterName) {
+        err.cluster = clusterName;
       }
 
       if (onError) {
