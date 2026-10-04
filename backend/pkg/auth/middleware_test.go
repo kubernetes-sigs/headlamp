@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/internal/testutil"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -63,7 +64,7 @@ func TestNewOIDCTokenRefreshMiddleware(t *testing.T) {
 func TestNewOIDCTokenRefreshMiddleware_BaseURL(t *testing.T) {
 	const cluster = "main"
 
-	oldToken := makeTestToken(t, map[string]interface{}{"exp": float64(time.Now().Unix())})
+	oldToken := testutil.MakeUnsignedJWT(t, map[string]interface{}{"exp": float64(time.Now().Unix())})
 
 	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
