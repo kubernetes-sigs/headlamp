@@ -742,6 +742,30 @@ describe('useGetAllRelations', () => {
     expect(jobConfigMapRelation.predicate(node(job({})), node(configMap))).toBe(false);
   });
 
+  it('only links a RoleBinding to a Role when roleRef.kind is Role', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({
+      items: [],
+    } as unknown as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, 'rolebinding-role');
+    const role = new Role(
+      { metadata: { uid: 'role', name: 'admin', namespace: 'namespace-a' } } as any,
+      'cluster-a'
+    );
+    const binding = (kind: string) =>
+      new RoleBinding(
+        {
+          metadata: { uid: 'rb', name: 'rb', namespace: 'namespace-a' },
+          roleRef: { kind, name: 'admin', apiGroup: 'rbac.authorization.k8s.io' },
+          subjects: [],
+        } as any,
+        'cluster-a'
+      );
+
+    expect(relation.predicate(node(binding('Role')), node(role))).toBe(true);
+    expect(relation.predicate(node(binding('ClusterRole')), node(role))).toBe(false);
+  });
+
   it('links StatefulSets to the ServiceAccount they use', () => {
     vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
