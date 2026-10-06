@@ -16,13 +16,22 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import React, { type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../../App';
 import type { KubeContainer } from '../../lib/k8s/cluster';
+import Node from '../../lib/k8s/node';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import { lightTheme } from '../App/defaultAppThemes';
 import NodeDetails, { NodeReadyLabel } from './Details';
+
+const theme = createMuiTheme(lightTheme);
+
+// cyclic imports fix
+// eslint-disable-next-line no-unused-vars
+const _dont_delete_me = App;
 
 const {
   useList,
@@ -33,6 +42,7 @@ const {
   mockDrainNode,
   mockDrainNodeStatus,
   mockEnqueueSnackbar,
+  mockDetailsGrid,
   renderModeRef,
   node,
 } = vi.hoisted(() => {
@@ -40,13 +50,14 @@ const {
   return {
     useList: vi.fn(),
     useGet: vi.fn(),
-    useMetrics: vi.fn(() => [null, null]),
+    useMetrics: vi.fn((): [any, any] => [null, null]),
     useNodeSummaryStats: vi.fn(() => [null, null]),
     mockApply: vi.fn(),
     mockDrainNode: vi.fn(),
     mockDrainNodeStatus: vi.fn(),
     mockEnqueueSnackbar: vi.fn(),
-    renderModeRef: { full: false },
+    mockDetailsGrid: vi.fn(),
+    renderModeRef: { full: false, captureOnly: false },
     node: {
       metadata: { name: 'worker' },
       spec: sharedSpec,
@@ -114,35 +125,36 @@ vi.mock('./NodeShellAction', () => ({
   NodeShellAction: () => <div data-testid="node-shell-action" />,
 }));
 
-vi.mock('../../lib/k8s/node', () => ({
-  default: {
-    useGet: (...args: any[]) => useGet(...args),
-    useMetrics: () => useMetrics(),
-    useNodeSummaryStats: () => useNodeSummaryStats(),
-  },
-}));
+vi.mock('../../lib/k8s/node', async () => {
+  const actual = await vi.importActual<typeof import('../../lib/k8s/node')>('../../lib/k8s/node');
+  actual.default.useGet = ((...args: any[]) => useGet(...args)) as any;
+  actual.default.useMetrics = (() => useMetrics()) as any;
+  actual.default.useNodeSummaryStats = (() => useNodeSummaryStats()) as any;
+  return actual;
+});
+
 vi.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
 
 // Keep the real allocation section and its table. Other node details and
 // actions do not participate in resource accounting.
 vi.mock('../common/Resource', () => ({
-  ConditionsSection: () => <div data-testid="conditions-section" />,
-  OwnedPodsSection: () => <div data-testid="owned-pods-section" />,
+  ConditionsSection: () => null,
+  OwnedPodsSection: () => null,
   MetadataDictGrid: ({ dict }: any) => (
     <div data-testid="metadata-dict">{JSON.stringify(dict)}</div>
   ),
-  DetailsGrid: ({
-    headerSection,
-    actions,
-    extraInfo,
-    extraSections,
-  }: {
+  DetailsGrid: (props: {
     headerSection?: (item: any) => ReactNode;
     actions?: (item: any) => { id: string; action: ReactNode }[];
     extraInfo?: (item: any) => { name: string; value: ReactNode; hide?: boolean }[];
     extraSections: (item: any) => { id: string; section: ReactNode }[];
   }) => {
+    const { headerSection, actions, extraInfo, extraSections } = props;
     const [currentNode] = useGet();
+    mockDetailsGrid(props);
+    if (renderModeRef.captureOnly) {
+      return null;
+    }
     if (!renderModeRef.full) {
       return extraSections(node).find(section => section.id === 'headlamp.node-resource-allocation')
         ?.section;
@@ -212,6 +224,8 @@ function pod({
 }
 
 function renderAllocation(pods: ReturnType<typeof pod>[] | null) {
+  renderModeRef.full = false;
+  renderModeRef.captureOnly = false;
   useList.mockReturnValue({ items: pods, isSuccess: true });
   render(
     <TestContext>
@@ -233,6 +247,7 @@ describe('Node resource allocation: pod overhead', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     renderModeRef.full = false;
+    renderModeRef.captureOnly = false;
     useGet.mockReturnValue([node, null]);
   });
 
@@ -331,6 +346,7 @@ describe('NodeDetails sections and actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     renderModeRef.full = true;
+    renderModeRef.captureOnly = false;
     useGet.mockReturnValue([node, null]);
     useList.mockReturnValue({ items: [], isSuccess: true });
     mockApply.mockResolvedValue({});
@@ -521,5 +537,112 @@ describe('NodeDetails sections and actions', () => {
       </TestContext>
     );
     expect(screen.getByText('No')).toBeInTheDocument();
+  });
+});
+
+function renderWithTheme(ui: React.ReactElement, routerMap?: Record<string, string>) {
+  return render(
+    <ThemeProvider theme={theme}>
+      <TestContext routerMap={routerMap}>{ui}</TestContext>
+    </ThemeProvider>
+  );
+}
+
+describe('NodeDetails', () => {
+  const makeNodeWithoutStatus = () =>
+    new Node({
+      apiVersion: 'v1',
+      kind: 'Node',
+      metadata: {
+        name: 'node-without-status',
+        creationTimestamp: '2022-01-01T00:00:00Z',
+        uid: 'node-without-status-uid',
+      },
+      spec: {
+        podCIDR: '10.244.0.0/24',
+        taints: [],
+      },
+    });
+
+  beforeEach(() => {
+    mockDetailsGrid.mockReset();
+    renderModeRef.captureOnly = true;
+    renderModeRef.full = false;
+    useGet.mockReturnValue([null, null]);
+    useMetrics.mockReturnValue([[], null]);
+    useList.mockReturnValue([[], null]);
+  });
+
+  it('passes Node resource and route params to DetailsGrid', () => {
+    renderWithTheme(<NodeDetails name="test-node" />, { name: 'test-node' });
+
+    expect(mockDetailsGrid).toHaveBeenCalled();
+    const props = mockDetailsGrid.mock.calls[0][0];
+    expect(props.name).toBe('test-node');
+    expect(props.resourceType).toBe(Node);
+  });
+
+  describe('when node status is undefined (regression test)', () => {
+    it('safely builds extraInfo without throwing or crashing on missing status', () => {
+      renderWithTheme(<NodeDetails name="node-without-status" />, { name: 'node-without-status' });
+
+      const props = mockDetailsGrid.mock.calls[0][0];
+      const node = makeNodeWithoutStatus();
+
+      expect(() => props.extraInfo(node)).not.toThrow();
+      const extraInfo = props.extraInfo(node);
+      expect(Array.isArray(extraInfo)).toBe(true);
+
+      const readyField = extraInfo.find((f: any) => String(f.name).includes('Ready'));
+      expect(readyField).toBeDefined();
+
+      const { container } = renderWithTheme(readyField.value);
+      expect(container.textContent).toContain('No');
+    });
+
+    it('safely renders headerSection (ChartsSection) without throwing on missing status conditions', () => {
+      renderWithTheme(<NodeDetails name="node-without-status" />, { name: 'node-without-status' });
+
+      const props = mockDetailsGrid.mock.calls[0][0];
+      const node = makeNodeWithoutStatus();
+
+      expect(() => props.headerSection(node)).not.toThrow();
+
+      renderWithTheme(props.headerSection(node));
+      expect(screen.getByText('Not ready yet!')).toBeInTheDocument();
+    });
+
+    it('safely handles extraSections (AllocatedResources, SystemInfo) without crashing', () => {
+      renderWithTheme(<NodeDetails name="node-without-status" />, { name: 'node-without-status' });
+
+      const props = mockDetailsGrid.mock.calls[0][0];
+      const node = makeNodeWithoutStatus();
+
+      expect(() => props.extraSections(node)).not.toThrow();
+      const sections = props.extraSections(node);
+      expect(sections).toHaveLength(4);
+
+      const allocationSection = sections.find(
+        (s: any) => s.id === 'headlamp.node-resource-allocation'
+      );
+      expect(allocationSection).toBeDefined();
+      expect(() => renderWithTheme(allocationSection.section)).not.toThrow();
+
+      const systemInfoSection = sections.find((s: any) => s.id === 'headlamp.node-system-info');
+      expect(systemInfoSection).toBeDefined();
+      const { container: sysContainer } = renderWithTheme(systemInfoSection.section);
+      expect(sysContainer).toBeEmptyDOMElement();
+    });
+
+    it('safely handles actions without throwing when node status is omitted', () => {
+      renderWithTheme(<NodeDetails name="node-without-status" />, { name: 'node-without-status' });
+
+      const props = mockDetailsGrid.mock.calls[0][0];
+      const node = makeNodeWithoutStatus();
+
+      expect(() => props.actions(node)).not.toThrow();
+      const actions = props.actions(node);
+      expect(actions.length).toBeGreaterThan(0);
+    });
   });
 });
