@@ -40,12 +40,18 @@ export type DetailsViewFunc = HeaderActionType;
 export type AppBarActionType = ((...args: any[]) => ReactNode) | null | ReactElement | ReactNode;
 export type RowActionType = ((item: any) => JSX.Element | null | ReactNode) | null;
 
-export type HeaderAction = {
-  id: string;
-  action?: HeaderActionType | NewHeaderActionType;
-  /** @deprecated Used to differentiate legacy component-returning actions. New actions should use isLegacy: false (or be undefined and assume new if not exported via old API). */
-  isLegacy?: boolean;
-};
+export type HeaderAction =
+  | {
+      id: string;
+      action?: HeaderActionType;
+      /** @deprecated Used to differentiate legacy component-returning actions. `false` selects the new props-based renderer; `true` or `undefined` uses legacy component rendering. */
+      isLegacy?: true;
+    }
+  | {
+      id: string;
+      action: NewHeaderActionType;
+      isLegacy: false;
+    };
 
 export type RowAction = {
   id: string;
@@ -145,20 +151,34 @@ export const actionButtonsSlice = createSlice({
   name: 'actionButtons',
   initialState,
   reducers: {
-    setDetailsViewHeaderAction(
-      state,
-      action: PayloadAction<HeaderActionType | NewHeaderActionType | HeaderAction>
-    ) {
+    setDetailsViewHeaderAction(state, action: PayloadAction<HeaderActionType | HeaderAction>) {
       let headerAction = action.payload as HeaderAction;
 
-      if (headerAction.id === undefined) {
-        if (headerAction.action === undefined) {
-          headerAction = { id: '', action: headerAction as unknown as HeaderActionType };
+      if ((headerAction as Partial<HeaderAction>).id === undefined) {
+        if (typeof headerAction === 'object' && headerAction !== null && 'action' in headerAction) {
+          headerAction =
+            headerAction.isLegacy === false
+              ? { id: '', action: headerAction.action, isLegacy: false }
+              : { id: '', action: headerAction.action, isLegacy: headerAction.isLegacy };
         } else {
-          headerAction = { id: '', action: headerAction.action };
+          headerAction = { id: '', action: action.payload as HeaderActionType };
         }
       }
-      headerAction.id = headerAction.id || `generated-id-${Date.now().toString(36)}`;
+      if (!headerAction.id) {
+        // Legacy registrations arrive without an ID. Date.now() alone can
+        // collide for registrations in the same millisecond, and the
+        // deduplication below would then treat the second one as an update.
+        // So generate an ID that is unique within the current state before
+        // looking up an existing action.
+        const baseId = `generated-id-${Date.now().toString(36)}`;
+        let uniqueId = baseId;
+        let counter = 0;
+        while (state.headerActions.some(a => a.id === uniqueId)) {
+          counter += 1;
+          uniqueId = `${baseId}-${counter}`;
+        }
+        headerAction.id = uniqueId;
+      }
 
       const existingIndex = state.headerActions.findIndex(a => a.id === headerAction.id);
 
