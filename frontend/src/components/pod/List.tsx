@@ -161,20 +161,26 @@ export function makePodStatusLabel(pod: Pod, showContainerStatus: boolean, t: TF
   );
 }
 
-function getReadinessGatesStatus(pods: Pod) {
-  const readinessGates = pods?.spec?.readinessGates?.map(gate => gate.conditionType) || [];
-  const readinessGatesMap: { [key: string]: string } = {};
-  if (readinessGates.length === 0) {
-    return readinessGatesMap;
+export function getReadinessGatesStatus(pod: Pod) {
+  const readinessGates = pod?.spec?.readinessGates;
+  if (!readinessGates?.length) {
+    return [];
   }
 
-  pods?.status?.conditions?.forEach(condition => {
-    if (readinessGates.includes(condition.type)) {
-      readinessGatesMap[condition.type] = condition.status;
+  // Keep the first condition of each type, like kubectl.
+  const conditionStatuses = new Map<string, string>();
+  pod.status?.conditions?.forEach(({ type, status }) => {
+    if (!conditionStatuses.has(type)) {
+      conditionStatuses.set(type, status);
     }
   });
 
-  return readinessGatesMap;
+  // One entry per gate in the spec, repeated ones included, like kubectl. A gate with no
+  // condition yet is <none>.
+  return readinessGates.map(({ conditionType }) => ({
+    conditionType,
+    status: conditionStatuses.get(conditionType) ?? '<none>',
+  }));
 }
 
 function getContainerDisplayStatus(container: KubeContainerStatus, t: TFunction) {
@@ -750,34 +756,34 @@ export function PodListRenderer(props: PodListProps) {
           label: t('glossary|Readiness Gates'),
           getValue: pod => {
             const readinessGatesStatus = getReadinessGatesStatus(pod);
-            const total = Object.keys(readinessGatesStatus).length;
+            const total = readinessGatesStatus.length;
 
             if (total === 0) {
               return '';
             }
 
-            const statusTrueCount = Object.values(readinessGatesStatus).filter(
-              status => status === 'True'
+            const statusTrueCount = readinessGatesStatus.filter(
+              ({ status }) => status === 'True'
             ).length;
 
             return statusTrueCount;
           },
           render: pod => {
             const readinessGatesStatus = getReadinessGatesStatus(pod);
-            const total = Object.keys(readinessGatesStatus).length;
+            const total = readinessGatesStatus.length;
 
             if (total === 0) {
               return null;
             }
 
-            const statusTrueCount = Object.values(readinessGatesStatus).filter(
-              status => status === 'True'
+            const statusTrueCount = readinessGatesStatus.filter(
+              ({ status }) => status === 'True'
             ).length;
 
             return (
               <LightTooltip
-                title={Object.keys(readinessGatesStatus)
-                  .map(conditionType => `${conditionType}: ${readinessGatesStatus[conditionType]}`)
+                title={readinessGatesStatus
+                  .map(({ conditionType, status }) => `${conditionType}: ${status}`)
                   .join('\n')}
                 interactive
               >
@@ -788,18 +794,18 @@ export function PodListRenderer(props: PodListProps) {
           sort: (p1: Pod, p2: Pod) => {
             const readinessGatesStatus1 = getReadinessGatesStatus(p1);
             const readinessGatesStatus2 = getReadinessGatesStatus(p2);
-            const total1 = Object.keys(readinessGatesStatus1).length;
-            const total2 = Object.keys(readinessGatesStatus2).length;
+            const total1 = readinessGatesStatus1.length;
+            const total2 = readinessGatesStatus2.length;
 
             if (total1 !== total2) {
               return total1 - total2;
             }
 
-            const statusTrueCount1 = Object.values(readinessGatesStatus1).filter(
-              status => status === 'True'
+            const statusTrueCount1 = readinessGatesStatus1.filter(
+              ({ status }) => status === 'True'
             ).length;
-            const statusTrueCount2 = Object.values(readinessGatesStatus2).filter(
-              status => status === 'True'
+            const statusTrueCount2 = readinessGatesStatus2.filter(
+              ({ status }) => status === 'True'
             ).length;
 
             return statusTrueCount1 - statusTrueCount2;
