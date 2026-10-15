@@ -502,4 +502,32 @@ describe('Settings guided tooltips', () => {
 
     expect(screen.queryByRole('checkbox', { name: 'Enable guided tooltips' })).toBeNull();
   });
+
+  function storeWithAdminActionDelay(display: DisplayMode) {
+    const adminStore = configureStore({ reducer: reducers });
+    adminStore.dispatch(setAppSettings({ actionDelay: 7000 }));
+    adminStore.dispatch(
+      setAdminSettings({
+        defaults: { actionDelay: 0 },
+        display: { actionDelay: display },
+        clusterDefinedSettings: {},
+        clusterDefined: {},
+      })
+    );
+    return adminStore;
+  }
+
+  it('shows the admin action delay and locks it when the admin disables it', () => {
+    renderWithProviders(<Settings />, storeWithAdminActionDelay('disabled'));
+
+    const select = screen.getByRole('combobox', { name: 'Action delay' });
+    expect(select).toHaveTextContent('0 (immediately)');
+    expect(select).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('hides the action delay when the admin hides it', () => {
+    renderWithProviders(<Settings />, storeWithAdminActionDelay('hidden'));
+
+    expect(screen.queryByRole('combobox', { name: 'Action delay' })).toBeNull();
+  });
 });
