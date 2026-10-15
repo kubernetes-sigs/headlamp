@@ -350,6 +350,8 @@
   "Reason": "Ereignis",
   "Count": "",
   "Last Seen": "Zuletzt gesehen",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} Sek.)",
   "Offline": "Offline",
   "Dismiss": "Schließen",
   "Lost connection to the cluster.": "",

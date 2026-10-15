@@ -348,6 +348,8 @@
   "Reason": "Alasan",
   "Count": "Hitungan",
   "Last Seen": "Terakhir Dilihat",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} dtk)",
   "Offline": "Offline",
   "Dismiss": "Tutup",
   "Lost connection to the cluster.": "Koneksi terputus ke kluster.",

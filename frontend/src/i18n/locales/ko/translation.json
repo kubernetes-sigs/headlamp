@@ -348,6 +348,8 @@
   "Reason": "이유",
   "Count": "",
   "Last Seen": "마지막 확인",
+  "Runs in {{ seconds }}s": "{{ seconds }}초 후 실행",
+  "({{ seconds }}s)": "({{ seconds }}초)",
   "Offline": "오프라인",
   "Dismiss": "닫기",
   "Lost connection to the cluster.": "클러스터와의 연결이 끊겼습니다.",

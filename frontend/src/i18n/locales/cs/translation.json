@@ -354,6 +354,8 @@
   "Reason": "Důvod",
   "Count": "Počet",
   "Last Seen": "Naposledy online",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} s)",
   "Offline": "Offline",
   "Dismiss": "Zrušit",
   "Lost connection to the cluster.": "Došlo ke ztrátě připojení ke clusteru.",

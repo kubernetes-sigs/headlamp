@@ -350,6 +350,8 @@
   "Reason": "وجہ",
   "Count": "تعداد",
   "Last Seen": "آخری بار دیکھا گیا",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} سیکنڈ)",
   "Offline": "آف لائن",
   "Dismiss": "مسترد کریں",
   "Lost connection to the cluster.": "کلسٹر سے رابطہ منقطع ہو گیا",

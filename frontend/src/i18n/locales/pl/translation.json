@@ -354,6 +354,8 @@
   "Reason": "Przyczyna",
   "Count": "Liczba",
   "Last Seen": "Ostatnio widziane",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} s)",
   "Offline": "Offline",
   "Dismiss": "Odrzuć",
   "Lost connection to the cluster.": "Utracono połączenie z klastrem.",

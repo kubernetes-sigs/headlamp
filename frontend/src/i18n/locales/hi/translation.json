@@ -350,6 +350,8 @@
   "Reason": "",
   "Count": "",
   "Last Seen": "",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} से)",
   "Offline": "",
   "Dismiss": "",
   "Lost connection to the cluster.": "",

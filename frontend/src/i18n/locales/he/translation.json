@@ -352,6 +352,8 @@
   "Reason": "Reason",
   "Count": "Count",
   "Last Seen": "Last Seen",
+  "Runs in {{ seconds }}s": "",
+  "({{ seconds }}s)": "({{ seconds }} שנ׳)",
   "Offline": "Offline",
   "Dismiss": "Dismiss",
   "Lost connection to the cluster.": "Lost connection to the cluster.",
