@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import { visuallyHidden } from '@mui/utils';
 import _ from 'lodash';
 import { useSnackbar } from 'notistack';
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router-dom';
 import { CLUSTER_ACTION_GRACE_PERIOD, ClusterAction } from '../../redux/clusterActionSlice';
@@ -26,6 +29,51 @@ import { useTypedSelector } from '../../redux/hooks';
 export interface PureActionsNotifierProps {
   clusterActions: { [x: string]: ClusterAction };
   dispatch: (action: { type: string }) => void;
+}
+
+function ActionMessage({ message, executeAt }: { message: string; executeAt?: number }) {
+  const { t } = useTranslation();
+  const [seconds, setSeconds] = useState(() =>
+    executeAt === undefined ? 0 : Math.max(0, Math.ceil((executeAt - Date.now()) / 1000))
+  );
+  // Announced once; the ticking countdown is hidden from assistive tech so the
+  // snackbar's role="alert" container is not re-announced every second.
+  const [initialSeconds] = useState(seconds);
+
+  React.useEffect(() => {
+    if (executeAt === undefined || executeAt <= Date.now()) {
+      return;
+    }
+    // The initial value comes from the state initializer; only ticks update it.
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((executeAt - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (remaining === 0) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [executeAt]);
+  // Hide the countdown once the action is no longer pending.
+  const shownSeconds = executeAt === undefined ? 0 : seconds;
+
+  return (
+    <>
+      {message}
+      {initialSeconds > 0 && executeAt !== undefined && (
+        <Box component="span" sx={visuallyHidden}>
+          {' '}
+          {t('translation|Runs in {{ seconds }}s', { seconds: initialSeconds })}
+        </Box>
+      )}
+      {shownSeconds > 0 && (
+        <span aria-hidden="true">
+          {' '}
+          {t('translation|({{ seconds }}s)', { seconds: shownSeconds })}
+        </span>
+      )}
+    </>
+  );
 }
 
 function PureActionsNotifier({ dispatch, clusterActions }: PureActionsNotifierProps) {
@@ -88,13 +136,19 @@ function PureActionsNotifier({ dispatch, clusterActions }: PureActionsNotifierPr
 
       if (!snackbarRefs.current[refKey]) {
         snackbarRefs.current[refKey] = uniqueKey;
-        enqueueSnackbar(clusterAction.message, {
-          key: uniqueKey,
-          autoHideDuration: clusterAction.autoHideDuration || CLUSTER_ACTION_GRACE_PERIOD,
-          action,
-          style: { whiteSpace: 'pre-line' },
-          ...clusterAction.snackbarProps,
-        });
+        enqueueSnackbar(
+          <ActionMessage
+            message={clusterAction.message}
+            executeAt={clusterAction.state === 'start' ? clusterAction.executeAt : undefined}
+          />,
+          {
+            key: uniqueKey,
+            autoHideDuration: clusterAction.autoHideDuration || CLUSTER_ACTION_GRACE_PERIOD,
+            action,
+            style: { whiteSpace: 'pre-line' },
+            ...clusterAction.snackbarProps,
+          }
+        );
       }
     }
   }
