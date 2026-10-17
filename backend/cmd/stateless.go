@@ -500,6 +500,8 @@ func (c *HeadlampConfig) parseKubeConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	c.markTokenLoginDisabled(contexts)
+
 	clientConfig := clientConfig{
 		Clusters:                contexts,
 		IsDynamicClusterEnabled: c.EnableDynamicClusters,

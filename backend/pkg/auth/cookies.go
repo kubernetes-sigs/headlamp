@@ -106,11 +106,13 @@ func GetOIDCLogoutCookiePath(baseURL, cluster string) string {
 	return trimmedBaseURL + "/encoded-clusters/" + EncodeClusterForURL(cluster) + "/oidc-logout"
 }
 
+// unsafeCookieNameChars matches what SanitizeClusterName drops: anything but alphanumeric
+// characters, hyphens, and underscores.
+var unsafeCookieNameChars = regexp.MustCompile(`[^a-zA-Z0-9\-_]`)
+
 // SanitizeClusterName ensures cluster names are safe for use in cookie names.
 func SanitizeClusterName(cluster string) string {
-	// Only allow alphanumeric characters, hyphens, and underscores
-	reg := regexp.MustCompile(`[^a-zA-Z0-9\-_]`)
-	sanitized := reg.ReplaceAllString(cluster, "")
+	sanitized := unsafeCookieNameChars.ReplaceAllString(cluster, "")
 
 	// Limit length to prevent issues
 	if len(sanitized) > 50 {
