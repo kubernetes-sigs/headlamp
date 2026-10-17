@@ -64,6 +64,24 @@ export function getClusterAuthQueryState(
 }
 
 /**
+ * Whether the backend refuses a pasted token for the cluster. It marks the clusters by name, and
+ * a same-named entry from another source shares their cookie, so the mark of any source counts.
+ * auth_type cannot tell: it is 'oidc' for any auth provider, and it can be stale.
+ *
+ * @param config - Current configuration state.
+ * @param cluster - Name of the cluster.
+ */
+export function isTokenLoginDisabled(config: ConfigState, cluster: string | null): boolean {
+  if (!cluster || !config.disableTokenLogin) {
+    return false;
+  }
+
+  return [config.clusters, config.allClusters, config.statelessClusters].some(
+    source => source?.[cluster]?.meta_data?.tokenLoginDisabled === true
+  );
+}
+
+/**
  * @returns Auth type of the cluster, or an empty string if the cluster is not found.
  * It could return 'oidc' or '' for example.
  *

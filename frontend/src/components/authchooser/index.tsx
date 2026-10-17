@@ -20,17 +20,19 @@ import Button from '@mui/material/Button';
 import _ from 'lodash';
 import React, { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
+import { isTokenLoginDisabled } from '../../lib/k8s/clusterAuthType';
 import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/queryClient';
 import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
 import { setClusterUseToken } from '../../redux/configSlice';
 import { useTypedSelector } from '../../redux/hooks';
+import type { RootState } from '../../redux/stores/store';
 import { ClusterDialog } from '../cluster/Chooser';
 import { DialogTitle } from '../common/Dialog';
 import Empty from '../common/EmptyContent';
@@ -70,6 +72,11 @@ function AuthChooser({ children }: AuthChooserProps) {
     {}) as ReactRouterLocationStateIface;
   const clusterName = getCluster() as string;
   const oidcAutoLogin = useTypedSelector(state => state.config.oidcAutoLogin);
+  const disableTokenLogin = useTypedSelector(state =>
+    isTokenLoginDisabled(state.config, clusterName)
+  );
+  const store = useStore<RootState>();
+  const serverAuthType = useTypedSelector(state => state.config.clusters?.[clusterName]?.auth_type);
   const { t } = useTranslation();
   const clustersRef = React.useRef<typeof clusters>(null);
   const cancelledRef = React.useRef(false);
@@ -77,6 +84,11 @@ function AuthChooser({ children }: AuthChooserProps) {
   let clusterAuthType = '';
   if (clusters && clusters[clusterName]) {
     clusterAuthType = clusters[clusterName].auth_type;
+  }
+  // A same-named stateless entry can hide the marked OIDC cluster of the server, which is the
+  // one the backend signs in to. A marked alias without OIDC, such as "name;", cannot sign in.
+  if (disableTokenLogin && serverAuthType === 'oidc') {
+    clusterAuthType = 'oidc';
   }
 
   // Whether the last OIDC sign-in was rejected by the cluster's API server.
@@ -236,7 +248,11 @@ function AuthChooser({ children }: AuthChooserProps) {
               dispatch(setClusterUseToken({ cluster, useToken }));
               if (!useToken) {
                 history.replace(from);
-              } else if (!clusterAuthType) {
+              } else if (
+                !clusterAuthType &&
+                // A /config refresh can mark the cluster while the auth check is pending.
+                !isTokenLoginDisabled(store.getState().config, clusterName)
+              ) {
                 // we know that it requires token and also doesn't have oidc configured
                 // so let's redirect to token page
                 history.replace({
@@ -248,7 +264,7 @@ function AuthChooser({ children }: AuthChooserProps) {
               }
             }
           });
-      } else if (cluster.useToken) {
+      } else if (cluster.useToken && !disableTokenLogin) {
         history.replace({
           pathname: generateClusterPath(
             getClusterPrefixedPath('token'),
@@ -289,6 +305,7 @@ function AuthChooser({ children }: AuthChooserProps) {
       )}&popup=true`}
       clusterAuthType={clusterAuthType}
       oidcTokenRejected={oidcTokenRejected}
+      disableTokenLogin={disableTokenLogin}
       handleTryAgain={runTestAuthAgain}
       handleOidcAuth={() => {
         if (clusterName) {
@@ -342,6 +359,8 @@ export interface PureAuthChooserProps {
   oauthUrl: string;
   clusterAuthType: string;
   oidcTokenRejected?: boolean;
+  /** Hides the token login option: the backend refuses a token for the cluster. */
+  disableTokenLogin?: boolean;
   handleOidcAuth: () => void;
   handleTokenAuth: () => void;
   handleTryAgain: () => void;
@@ -358,6 +377,7 @@ export function PureAuthChooser({
   oauthUrl,
   clusterAuthType,
   oidcTokenRejected,
+  disableTokenLogin,
   handleOidcAuth,
   handleTokenAuth,
   handleTryAgain,
@@ -408,9 +428,11 @@ export function PureAuthChooser({
                   </OauthPopup>
                 </Box>
               ) : null}
-              <Box m={2}>
-                <ColorButton onClick={handleTokenAuth}>{t('Use A Token')}</ColorButton>
-              </Box>
+              {disableTokenLogin ? null : (
+                <Box m={2}>
+                  <ColorButton onClick={handleTokenAuth}>{t('Use A Token')}</ColorButton>
+                </Box>
+              )}
               <Box m={2} textAlign="center">
                 <Link routeName="settingsClusterHomeContext" search={{ c: clusterName }}>
                   {t('translation|Cluster settings')}
