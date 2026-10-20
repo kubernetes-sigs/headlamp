@@ -628,7 +628,7 @@ export function useKubeObject<K extends KubeObject>({
 }
 
 /**
- * Probes the provided endpoints and returns the first one that works.
+ * Probes the provided endpoints in order and returns the first one that works.
  *
  * @param endpoints - List of possible endpoints
  * @param cluster - Target cluster name
@@ -666,32 +666,38 @@ const getWorkingEndpoint = async (
   throw firstError;
 };
 
-const probeEndpoints = (
+const probeEndpoints = async (
   endpoints: KubeObjectEndpoint[],
   cluster: string,
   namespace?: string,
   name?: string
 ) => {
-  const promises = endpoints.map(endpoint => {
+  let firstError: unknown;
+  let unauthorizedError: unknown;
+
+  for (const endpoint of endpoints) {
     const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
     // If a name is provided, we probe for that specific resource.
     // Otherwise we probe for the list of resources.
     const url = name ? makeUrl([resourceUrl, name]) : resourceUrl;
 
-    return clusterFetch(url, {
-      method: 'GET',
-      cluster: cluster ?? getCluster() ?? '',
-    }).then(() => endpoint);
-  });
+    try {
+      await clusterFetch(url, {
+        method: 'GET',
+        cluster: cluster ?? getCluster() ?? '',
+      });
+      return endpoint;
+    } catch (error) {
+      if ((error as ApiError)?.status === 401) {
+        unauthorizedError ??= error;
+      }
+      firstError ??= error;
+    }
+  }
 
-  return Promise.any(promises).catch((aggregateError: AggregateError) => {
-    // An unauthorized result is not endpoint-version-specific. Prefer it over
-    // a version-not-found error so namespace fallback stops immediately.
-    throw (
-      aggregateError.errors.find(error => (error as ApiError)?.status === 401) ??
-      aggregateError.errors[0]
-    );
-  });
+  // An unauthorized result is not endpoint-version-specific. Prefer it over a
+  // version-not-found error so namespace fallback stops immediately.
+  throw unauthorizedError ?? firstError ?? new Error('No API endpoints were provided');
 };
 
 /**
