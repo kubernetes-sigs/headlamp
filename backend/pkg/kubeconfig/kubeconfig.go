@@ -1467,9 +1467,12 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 
 	proxy.Transport = stripProxyErrorFromInformational{base: proxy.Transport}
 
-	if c.SharedDynamicCluster {
+	switch {
+	case c.SharedDynamicCluster:
 		proxy.ErrorHandler = sharedDynamicProxyErrorHandler(c.Name)
-	} else {
+	case c.AuthInfo != nil && c.AuthInfo.AuthProvider != nil:
+		proxy.ErrorHandler = authProviderErrorHandler(c.Name)
+	default:
 		proxy.ErrorHandler = proxyErrorHandler(c.Name)
 	}
 
@@ -1511,6 +1514,26 @@ func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter
 		logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
 			"proxying dynamic cluster request")
 		writeProxyBadGateway(w, err)
+	}
+}
+
+// oidcNoSessionMessage is returned by client-go's oidc auth-provider when it has no usable token.
+const oidcNoSessionMessage = "No valid id-token, and cannot refresh without refresh-token"
+
+// authProviderErrorHandler answers 401 instead of 502 when the oidc auth-provider has no
+// session, so the frontend can start the OIDC login. Other errors go to proxyErrorHandler.
+func authProviderErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
+	fallback := proxyErrorHandler(contextName)
+
+	return func(w http.ResponseWriter, r *http.Request, err error) {
+		if err.Error() != oidcNoSessionMessage {
+			fallback(w, r, err)
+
+			return
+		}
+
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		http.Error(w, "no session for this cluster, sign in first", http.StatusUnauthorized)
 	}
 }
 
