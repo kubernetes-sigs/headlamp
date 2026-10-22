@@ -1627,7 +1627,7 @@ func TestKubeconfigChangesSucceedWithoutDirectorySync(t *testing.T) {
 			// Files in the directory can still be replaced, but it cannot be opened to sync it.
 			restrictDirectory(t, filepath.Dir(path), 0o300)
 
-			logs := captureLogs(t)
+			logs := captureLogs(t, "ServeHTTP")
 			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, strings.NewReader(tt.body))
 			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
 
