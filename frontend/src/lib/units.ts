@@ -49,7 +49,13 @@ function parseUnitsOfBytes(value: string): number {
   // (m | "" | k | M | G | T | P | E), so 1k is 1000 while 1Ki is 1024. The
   // uppercase K is not a valid suffix, but it has been read as kilo here for a
   // long time, so it stays accepted.
-  const groups = value.match(/(\d+(?:\.\d+)?)([BkKMGTPEe])?(i)?(\d+)?/) || [];
+  // The number also matches a leading decimal point (".5Gi"), which Kubernetes
+  // accepts and which would otherwise be read as "5Gi".
+  // The exponent takes a sign, because the grammar is
+  // <decimalExponent> ::= "e" <signedNumber> | "E" <signedNumber>. Without it
+  // "1e+9" fell through to the suffix branch, where "e" is not a unit, and was
+  // divided by 1000 instead of multiplied by a billion.
+  const groups = value.match(/(\d+(?:\.\d*)?|\.\d+)([BkKMGTPEe])?(i)?([+-]?\d+)?/) || [];
   const number = parseFloat(groups[1]) * (value.startsWith('-') ? -1 : 1);
 
   // number ex. 1000
