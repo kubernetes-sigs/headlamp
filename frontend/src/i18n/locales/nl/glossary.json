@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "Controleren of verticale automatische schaalaanpassing van pods is ingeschakeld…",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "Claimen",
   "Class Name": "Klassenaam",
   "Client Config: Ca Bundle": "Clientconfiguratie: CA-bundel",

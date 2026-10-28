@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "A podok automatikus vertikális skálázói engedélyezésének ellenőrzése…",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "Igénylés",
   "Class Name": "Osztálynév",
   "Client Config: Ca Bundle": "Ügyfél-konfiguráció: Ca-csomag",

@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "Verificando se o Vertical Pod Autoscaler está habilitado…",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "Claim",
   "Class Name": "Class Name",
   "Client Config: Ca Bundle": "Config. do Cliente: Ca Bundle",
