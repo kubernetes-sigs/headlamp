@@ -384,7 +384,7 @@ func TestStartPortForwardAndRequestHandlerErrors(t *testing.T) {
 			Pod:        "pod1",
 			Port:       "8080",
 			TargetPort: "80",
-		}, "", "c1", "c1")
+		}, "", "c1", "c1", time.Time{})
 		require.Error(t, err)
 	})
 
@@ -392,7 +392,7 @@ func TestStartPortForwardAndRequestHandlerErrors(t *testing.T) {
 		store := kubeconfig.NewContextStore()
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/portforward", nil)
 		rec := httptest.NewRecorder()
-		RequestHandler(store, cache.New[interface{}](), false, false, "missing", rec, req)
+		RequestHandler(store, cache.New[interface{}](), false, nil, false, "missing", rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 }
@@ -422,7 +422,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 			"/portforward",
 			bytes.NewBufferString(body),
 		)
-		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recDup, reqDup)
+		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, nil, "c1", "c1", recDup, reqDup)
 		assert.Equal(t, http.StatusConflict, recDup.Code)
 		inFlightPortForwards.Delete("c1\x00dup-id")
 
@@ -433,7 +433,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 			"/portforward",
 			bytes.NewBufferString(body),
 		)
-		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recRBAC, reqRBAC)
+		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, nil, "c1", "c1", recRBAC, reqRBAC)
 		assert.Equal(t, http.StatusInternalServerError, recRBAC.Code)
 
 		recUnauth := httptest.NewRecorder()
@@ -444,7 +444,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 			bytes.NewBufferString(body),
 		)
 		reqUnauth.Header.Set("Authorization", "Bearer ")
-		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recUnauth, reqUnauth)
+		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, nil, "c1", "c1", recUnauth, reqUnauth)
 		assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 	})
 }

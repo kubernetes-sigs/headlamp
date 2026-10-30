@@ -502,7 +502,7 @@ func TestPortForwardProxyAuthorizationNormalization(t *testing.T) {
 				request.Header.Set(proxyHeader, test.value)
 
 				cookies := httptest.NewRecorder()
-				require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "alice", "", 3600))
+				require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "alice", "", 3600, false))
 
 				for _, cookie := range cookies.Result().Cookies() {
 					if cookie.MaxAge > 0 {

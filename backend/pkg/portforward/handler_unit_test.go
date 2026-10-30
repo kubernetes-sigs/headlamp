@@ -463,7 +463,7 @@ func TestStartPortForward_InputValidation(t *testing.T) {
 			}))
 
 			assertPortForwardBadRequest(t, tt.body, tt.wantBody, func(w *httptest.ResponseRecorder, r *http.Request) {
-				portforward.StartPortForward(store, ch, false, "test-cluster", w, r)
+				portforward.StartPortForward(store, ch, false, nil, "test-cluster", w, r)
 			}, http.MethodPost)
 		})
 	}

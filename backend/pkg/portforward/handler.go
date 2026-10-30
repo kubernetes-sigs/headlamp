@@ -208,6 +208,13 @@ type portForward struct {
 	Status           string       `json:"status"`
 	Error            string       `json:"error"`
 	rConf            *rest.Config `json:"-"` // needed for reconnect on pod restart
+	// impersonationExpiry is the verified identity's token expiry, when this port-forward was
+	// started under an impersonated identity (see kubeconfig.Impersonation.Expiry) -- zero
+	// otherwise. tryReconnectOnce refuses to reconnect past this time: a reconnect reuses rConf,
+	// which carries only the impersonated username/groups, not a token Kubernetes itself could
+	// use to re-verify or expire the identity, so this package is the only thing that can stop a
+	// service-backed port-forward from outliving the user's real session on its own.
+	impersonationExpiry time.Time
 }
 
 // setStatusAndSnapshot updates the Status and Error fields and returns a
@@ -246,17 +253,18 @@ func getFreePort() (int, error) {
 // StartPortForward handles the port forward request.
 func StartPortForward(kubeConfigStore kubeconfig.ContextStore, cache cache.Cache[interface{}],
 	unsafeUseServiceAccountToken bool,
+	impersonation *kubeconfig.Impersonation,
 	contextKey string,
 	w http.ResponseWriter, r *http.Request,
 ) {
 	r = r.Clone(r.Context())
 	r.Method = http.MethodPost
-	RequestHandler(kubeConfigStore, cache, unsafeUseServiceAccountToken, false, contextKey, w, r)
+	RequestHandler(kubeConfigStore, cache, unsafeUseServiceAccountToken, impersonation, false, contextKey, w, r)
 }
 
 //nolint:funlen // Validates and starts a forward using the authenticated owner's cache scope.
 func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
-	unsafeUseServiceAccountToken bool, contextKey, cacheKey string,
+	unsafeUseServiceAccountToken bool, impersonation *kubeconfig.Impersonation, contextKey, cacheKey string,
 	w http.ResponseWriter, r *http.Request,
 ) {
 	var p portForwardRequest
@@ -320,7 +328,12 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 
 	token := ""
 
-	if !unsafeUseServiceAccountToken || !kContext.UsesInClusterServiceAccountToken() {
+	switch {
+	case impersonation != nil:
+		// kContext already carries impersonation here: RequestHandler/RequestHandlerWithContext
+		// applied it (see handleRequestContext) before resolving the owner this cache entry is
+		// scoped to, so there is nothing left to do in this case.
+	case !unsafeUseServiceAccountToken || !kContext.UsesInClusterServiceAccountToken():
 		var err error
 
 		token, err = requestToken(r)
@@ -337,7 +350,12 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		kContext.AuthInfo = &api.AuthInfo{Token: token}
 	}
 
-	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName)
+	var impersonationExpiry time.Time
+	if impersonation != nil {
+		impersonationExpiry = impersonation.Expiry
+	}
+
+	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName, impersonationExpiry)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
 
@@ -562,12 +580,30 @@ func monitorPodAndManagePortForward(
 // handlePodCheck checks if the monitored pod is still alive and either
 // triggers reconnection (service-backed) or marks the PF stopped (direct).
 // Returns true when the caller (monitor loop) should exit.
+//
+// tryReconnectOnce's own expiry guard (see portForward.impersonationExpiry) only covers a
+// reconnect after the pod is found unhealthy; as long as the pod stays healthy, this function's
+// own periodic checkIfPodIsRunning call below -- itself an API call through the
+// ServiceAccount-backed clientset -- would otherwise keep running under an expired impersonated
+// identity indefinitely, with nothing to ever stop it. This check closes that gap by refusing to
+// make that call at all once the verified identity has expired, stopping the port-forward instead.
 func handlePodCheck(
 	clientset *kubernetes.Clientset,
 	cache cache.Cache[interface{}],
 	pfDetails *portForward,
 	logParams map[string]string,
 ) bool {
+	if !pfDetails.impersonationExpiry.IsZero() && time.Now().After(pfDetails.impersonationExpiry) {
+		errMsg := "impersonated identity for this port-forward has expired; stopping monitor"
+		logger.Log(logger.LevelError, logParams, nil, errMsg)
+
+		pfSnapshot := pfDetails.setStatusAndSnapshot(STOPPED, errMsg)
+		portforwardstore(cache, pfSnapshot)
+		safeCloseChan(pfDetails.closeChan)
+
+		return true
+	}
+
 	err := checkIfPodIsRunning(clientset, pfDetails.Namespace, pfDetails.Pod)
 	if err == nil {
 		return false // pod is fine
@@ -704,13 +740,25 @@ func storeReconnecting(cache cache.Cache[interface{}], pfDetails *portForward) {
 // It returns (true, false) on success, (false, true) to abort retries,
 // or (false, false) when the caller should retry.
 //
-//nolint:cyclop // Reconnection state machine handles complex recovery branches
+//nolint:cyclop,funlen // Reconnection state machine handles complex recovery branches
 func tryReconnectOnce(
 	clientset *kubernetes.Clientset,
 	cache cache.Cache[interface{}],
 	pfDetails *portForward,
 	logParams map[string]string,
 ) (ok bool, abort bool) {
+	if !pfDetails.impersonationExpiry.IsZero() && time.Now().After(pfDetails.impersonationExpiry) {
+		// Reached when this port-forward was started under an impersonated identity whose
+		// verified token has since expired. A reconnect would reuse pfDetails.rConf, which
+		// carries only the impersonated username/groups -- Kubernetes itself has no token to
+		// re-verify or expire here, so refusing is the only thing that stops this service-backed
+		// port-forward from outliving the user's real session (see portForward.impersonationExpiry).
+		logger.Log(logger.LevelError, logParams, nil,
+			"impersonated identity for this port-forward has expired; reconnect requires a fresh verified token")
+
+		return false, true
+	}
+
 	newPod, podNamespace, err := resolveServicePod(
 		clientset, pfDetails.ServiceNamespace, pfDetails.Service)
 	if err != nil {
@@ -916,6 +964,7 @@ func runAndMonitorPortForward(
 // It sets up Kubernetes clients, initializes the port forwarder, and manages its lifecycle.
 func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
 	p portForwardRequest, token string, clusterName string, requestClusterName string,
+	impersonationExpiry time.Time,
 ) error {
 	clientset, rConf, err := getKubeClientAndConfig(kContext, token)
 	if err != nil {
@@ -945,20 +994,21 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 	}
 
 	pfDetails := &portForward{
-		mu:               &sync.Mutex{},
-		ID:               p.ID,
-		closeChan:        stopChan,
-		Pod:              p.Pod,
-		Cluster:          requestClusterName,
-		cacheKey:         clusterName,
-		Namespace:        p.Namespace,
-		Service:          p.Service,
-		ServiceNamespace: p.ServiceNamespace,
-		TargetPort:       p.TargetPort,
-		Status:           RUNNING,
-		Port:             p.Port,
-		Error:            "",
-		rConf:            rConf,
+		mu:                  &sync.Mutex{},
+		ID:                  p.ID,
+		closeChan:           stopChan,
+		Pod:                 p.Pod,
+		Cluster:             requestClusterName,
+		cacheKey:            clusterName,
+		Namespace:           p.Namespace,
+		Service:             p.Service,
+		ServiceNamespace:    p.ServiceNamespace,
+		TargetPort:          p.TargetPort,
+		Status:              RUNNING,
+		Port:                p.Port,
+		Error:               "",
+		rConf:               rConf,
+		impersonationExpiry: impersonationExpiry,
 	}
 
 	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)

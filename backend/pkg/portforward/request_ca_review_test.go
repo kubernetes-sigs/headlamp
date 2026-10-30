@@ -99,7 +99,7 @@ func TestPortForwardCAReplacementPinsAuthority(t *testing.T) {
 
 	router := mux.NewRouter()
 	router.PathPrefix("/clusters/{clusterName}/portforward").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		RequestHandler(store, sessions, false, false, "shared", w, r)
+		RequestHandler(store, sessions, false, nil, false, "shared", w, r)
 	})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
@@ -196,7 +196,7 @@ func TestPortForwardCreationPinsCABytes(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer alice")
 
 	response := httptest.NewRecorder()
-	RequestHandler(store, sessions, false, false, "shared", response, request)
+	RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 	require.Equal(t, http.StatusInternalServerError, response.Code)
 	require.Contains(t, response.Body.String(), "creation reached the original authority")
 	require.EqualValues(t, 1, permissionCalls.Load())
@@ -243,7 +243,7 @@ func TestPortForwardCAFileFailureAndEmbeddedPrecedence(t *testing.T) {
 			response := httptest.NewRecorder()
 			before := upstream.calls.Load()
 
-			RequestHandler(store, sessions, false, false, "shared", response, request)
+			RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 
 			if test.embedded {
 				require.Equal(t, http.StatusOK, response.Code)
@@ -305,9 +305,9 @@ func TestPortForwardRequestCAFilesRequireEmbeddedData(t *testing.T) {
 			before := upstream.calls.Load()
 
 			if test.cached {
-				RequestHandler(store, sessions, false, false, "shared", response, request)
+				RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 			} else {
-				RequestHandlerWithContext(kContext, sessions, false, false, "shared", response, request)
+				RequestHandlerWithContext(kContext, sessions, false, nil, false, "shared", response, request)
 			}
 
 			require.Equal(t, test.status, response.Code)

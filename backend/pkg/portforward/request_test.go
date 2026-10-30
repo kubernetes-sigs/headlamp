@@ -105,7 +105,7 @@ func TestPortForwardUnknownProvenanceRequiresDesktopTrust(t *testing.T) {
 		response := httptest.NewRecorder()
 		before := upstream.calls.Load()
 
-		RequestHandler(store, sessions, false, allowLocalCredentials, "shared", response, request)
+		RequestHandler(store, sessions, false, nil, allowLocalCredentials, "shared", response, request)
 
 		if allowLocalCredentials {
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -170,7 +170,7 @@ func TestPortForwardAuthenticatedOwnershipEndToEnd(t *testing.T) {
 	router := mux.NewRouter()
 	router.PathPrefix("/clusters/{clusterName}/portforward").Handler(
 		auth.NewBackendTokenMiddleware(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			RequestHandler(store, sessions, false, false, mux.Vars(r)["clusterName"], w, r)
+			RequestHandler(store, sessions, false, nil, false, mux.Vars(r)["clusterName"], w, r)
 		})))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
@@ -256,7 +256,7 @@ func TestPortForwardAuthenticationFailsClosed(t *testing.T) {
 	router := mux.NewRouter()
 	router.PathPrefix("/clusters/{clusterName}/portforward").Handler(
 		auth.NewBackendTokenMiddleware(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			RequestHandler(store, sessions, false, false, "shared", w, r)
+			RequestHandler(store, sessions, false, nil, false, "shared", w, r)
 		})))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
@@ -287,7 +287,7 @@ func TestPortForwardAuthenticationFailsClosed(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+test.token)
 
 		response := httptest.NewRecorder()
-		RequestHandler(store, sessions, false, false, "shared", response, request)
+		RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 		require.Equal(t, test.want, response.Code)
 	}
 
@@ -296,10 +296,10 @@ func TestPortForwardAuthenticationFailsClosed(t *testing.T) {
 		"/clusters/shared/portforward/list", nil)
 	request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
 	response := httptest.NewRecorder()
-	RequestHandler(store, sessions, false, false, "shared", response, request)
+	RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	response = httptest.NewRecorder()
-	RequestHandler(store, sessions, true, false, "shared", response, request)
+	RequestHandler(store, sessions, true, nil, false, "shared", response, request)
 	require.Equal(t, http.StatusOK, response.Code)
 }
 
@@ -322,7 +322,7 @@ func TestPortForwardCreationKeepsOwnerScope(t *testing.T) {
 			request.Header.Set("Authorization", "Bearer "+token)
 
 			response := httptest.NewRecorder()
-			StartPortForward(store, sessions, false, "shared", response, request)
+			StartPortForward(store, sessions, false, nil, "shared", response, request)
 
 			switch {
 			case token == "forged":
@@ -355,7 +355,7 @@ func TestPortForwardCookieOwnership(t *testing.T) {
 			"/clusters/shared/portforward/list", nil)
 		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
 		cookies := httptest.NewRecorder()
-		require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", token, "", 3600))
+		require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", token, "", 3600, false))
 
 		for _, cookie := range cookies.Result().Cookies() {
 			if cookie.MaxAge > 0 {
@@ -364,7 +364,7 @@ func TestPortForwardCookieOwnership(t *testing.T) {
 		}
 
 		response := httptest.NewRecorder()
-		RequestHandler(store, sessions, false, false, "shared", response, request)
+		RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 		require.Equal(t, http.StatusOK, response.Code)
 
 		if token == "bob" {

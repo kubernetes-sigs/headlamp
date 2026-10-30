@@ -92,7 +92,7 @@ func TestPortForwardValidatesAuthorizationBeforeRefresh(t *testing.T) {
 		}
 
 		cookies := httptest.NewRecorder()
-		require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", oldToken, "", 3600))
+		require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", oldToken, "", 3600, false))
 
 		for _, cookie := range cookies.Result().Cookies() {
 			if cookie.MaxAge > 0 {
