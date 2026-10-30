@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gobwas/glob"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -3746,6 +3747,73 @@ func TestCompileProxyURLPatternsBoundsBoundaryCandidatesBeforeAllocation(t *test
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "boundary alternatives")
+}
+
+func TestExternalProxy_DoesNotForwardCookies(t *testing.T) {
+	var forwardedCookieHeader string
+
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwardedCookieHeader = r.Header.Get("Cookie")
+
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxyServer.Close()
+
+	handler := newExternalProxyHandler(t, proxyServer.URL)
+
+	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
+	require.NoError(t, err)
+
+	req.Header.Set("proxy-to", proxyServer.URL)
+	req.AddCookie(&http.Cookie{
+		Name: "headlamp-auth-" + auth.SanitizeClusterName("some-cluster") + ".0", Value: "cluster-token",
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Empty(t, forwardedCookieHeader, "the Cookie header must never reach an external proxy target")
+}
+
+// TestExternalProxy_ForwardsNonAuthCookiesButStripsHeadlampAuth checks that stripping Headlamp's
+// own auth cookies (see TestExternalProxy_DoesNotForwardCookies) does not take a caller's other
+// cookies with it. A blanket Header.Del("Cookie") would also drop cookies the caller attached for
+// the external target's own purposes, which have nothing to do with Headlamp's session.
+func TestExternalProxy_ForwardsNonAuthCookiesButStripsHeadlampAuth(t *testing.T) {
+	var forwardedCookieHeader string
+
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwardedCookieHeader = r.Header.Get("Cookie")
+
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxyServer.Close()
+
+	handler := newExternalProxyHandler(t, proxyServer.URL)
+
+	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
+	require.NoError(t, err)
+
+	req.Header.Set("proxy-to", proxyServer.URL)
+	req.AddCookie(&http.Cookie{
+		Name: "headlamp-auth-" + auth.SanitizeClusterName("some-cluster") + ".0", Value: "cluster-token",
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	req.AddCookie(&http.Cookie{
+		Name: "session_id", Value: "caller-owned-cookie",
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, forwardedCookieHeader, "session_id=caller-owned-cookie",
+		"a caller's own, non-Headlamp cookie must still reach the external target")
+	assert.NotContains(t, forwardedCookieHeader, "headlamp-auth-",
+		"Headlamp's own auth cookies must never reach an external proxy target")
 }
 
 func TestExternalProxyForwarding(t *testing.T) {

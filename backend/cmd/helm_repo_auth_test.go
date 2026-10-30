@@ -179,7 +179,7 @@ func TestHelmBaseURLLimitsStrictAuthorizationToHelmRoutes(t *testing.T) {
 		req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
 
 		cookies := httptest.NewRecorder()
-		require.NoError(t, auth.SetTokenCookie(cookies, req, "main", "cookie-token", hc.BaseURL, 3600))
+		require.NoError(t, auth.SetTokenCookie(cookies, req, "main", "cookie-token", hc.BaseURL, 3600, false))
 
 		for _, cookie := range cookies.Result().Cookies() {
 			req.AddCookie(cookie)

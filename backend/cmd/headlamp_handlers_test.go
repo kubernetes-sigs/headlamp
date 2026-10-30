@@ -211,7 +211,7 @@ func TestHandleMultiplexerAuthBootstrapsPreUpgradeCookie(t *testing.T) {
 	req.AddCookie(&http.Cookie{
 		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
 		Value:    token,
-		Path:     auth.GetCookiePath(cfg.BaseURL, cluster),
+		Path:     auth.GetCookiePath(cfg.BaseURL, cluster, false),
 		Secure:   true,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
@@ -256,7 +256,7 @@ func TestHandleMultiplexerAuthBootstrapsLargeChunkedCookie(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 	loginRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	loginResponse := httptest.NewRecorder()
-	require.NoError(t, auth.SetTokenCookie(loginResponse, loginRequest, cluster, token, cfg.BaseURL, 60))
+	require.NoError(t, auth.SetTokenCookie(loginResponse, loginRequest, cluster, token, cfg.BaseURL, 60, false))
 
 	request := httptest.NewRequestWithContext(
 		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
@@ -310,7 +310,7 @@ func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(t *testing.T) {
 	loginRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	loginResponse := httptest.NewRecorder()
 	require.NoError(t, auth.SetTokenCookie(
-		loginResponse, loginRequest, cluster, token, cfg.BaseURL, cfg.SessionTTL,
+		loginResponse, loginRequest, cluster, token, cfg.BaseURL, cfg.SessionTTL, false,
 	))
 
 	request := httptest.NewRequestWithContext(
@@ -698,7 +698,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 		initial := httptest.NewRecorder()
 		seed := httptest.NewRequestWithContext(
 			t.Context(), http.MethodPost, "/clusters/dev/set-token", nil)
-		require.NoError(t, auth.SetTokenCookie(initial, seed, "dev", token, "", 60))
+		require.NoError(t, auth.SetTokenCookie(initial, seed, "dev", token, "", 60, false))
 
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/clusters/dev/set-token",
 			strings.NewReader(`{"token":"same-token"}`))

@@ -174,7 +174,7 @@ func TestMultiplexerFencesOwnerRevokedBetweenResolverAndRegistration(t *testing.
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, owner, client, nil)
+	}, owner, client, nil, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
@@ -358,7 +358,7 @@ func TestMultiplexerRejectsLateRegistrationAfterGenerationRevocation(t *testing.
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, "connection-"+strings.Repeat("a", 64), client, nil)
+	}, "connection-"+strings.Repeat("a", 64), client, nil, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
@@ -453,7 +453,7 @@ func TestMultiplexerInvalidatesStatelessHandshakeAcrossConcurrentAccountChange(t
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, connection.OwnerID, client, &token)
+	}, connection.OwnerID, client, &token, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
@@ -612,7 +612,7 @@ func TestReconnectBlockedStatusDoesNotHoldLifecycleLocks(t *testing.T) {
 
 	go func() {
 		found, _ = m.getOrCreateConnection(Message{ClusterID: other.ClusterID, Path: other.Path, UserID: other.UserID},
-			otherClient, nil)
+			otherClient, nil, nil)
 		_, claimErr = m.reconnect(other, "", errors.New("test heartbeat failure"))
 		m.closeConnection(otherKey)
 		m.closeClientConnections(otherClient)
@@ -672,7 +672,7 @@ func dialAuthenticatedMultiplexerClient(t *testing.T, serverURL string) *websock
 
 	cookies := httptest.NewRecorder()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "owner", "", 3600))
+	require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "owner", "", 3600, false))
 
 	for _, cookie := range cookies.Result().Cookies() {
 		if cookie.MaxAge > 0 {
@@ -1094,7 +1094,7 @@ func TestMultiplexerAuthenticatedClientIsolation(t *testing.T) {
 
 		cookies := httptest.NewRecorder()
 		require.NoError(t, auth.SetTokenCookie(cookies, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
-			"shared", token, "", 3600))
+			"shared", token, "", 3600, false))
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		for _, cookie := range cookies.Result().Cookies() {
@@ -1937,9 +1937,9 @@ func TestMultiplexerBoundsCompletedSubscriptionsPerClient(t *testing.T) {
 
 	msg := Message{ClusterID: last.ClusterID, Path: last.Path, UserID: last.UserID, Query: last.Query}
 	changedToken := "changed"
-	_, err = m.getOrCreateConnection(msg, client, &changedToken)
+	_, err = m.getOrCreateConnection(msg, client, &changedToken, nil)
 	require.ErrorContains(t, err, "credentials changed")
-	reopened, err := m.getOrCreateConnection(msg, client, &token)
+	reopened, err := m.getOrCreateConnection(msg, client, &token, nil)
 	require.NoError(t, err)
 	require.NotSame(t, last, reopened)
 	require.Equal(t, msg.Query, reopened.Query)
@@ -2173,7 +2173,7 @@ func TestMultiplexerUsesStoredKubeconfigBearerCredentials(t *testing.T) {
 				ClusterID: "stored", UserID: "user", Path: "/api/v1/pods",
 				Query: "watch=true", Type: multiplexerRequestType,
 			}
-			_, err := m.getOrCreateConnection(msg, client, nil)
+			_, err := m.getOrCreateConnection(msg, client, nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, test.want, <-received)
 		})

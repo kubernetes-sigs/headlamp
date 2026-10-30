@@ -97,7 +97,7 @@ func TestPortForwardRequestTokensPreserveAPIProxy(t *testing.T) {
 
 			if test.cookie {
 				cookies := httptest.NewRecorder()
-				require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "alice", "", 3600))
+				require.NoError(t, auth.SetTokenCookie(cookies, request, "shared", "alice", "", 3600, false))
 
 				for _, value := range cookies.Result().Cookies() {
 					if value.MaxAge > 0 {
@@ -110,7 +110,7 @@ func TestPortForwardRequestTokensPreserveAPIProxy(t *testing.T) {
 
 			before := identityCalls.Load()
 			response := httptest.NewRecorder()
-			RequestHandler(store, sessions, false, false, "shared", response, request)
+			RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 
 			if method == http.MethodGet {
 				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -171,7 +171,7 @@ func TestPortForwardRejectsAPIProxyURLCredentials(t *testing.T) {
 			request.Header.Set("Authorization", "Bearer forged")
 
 			response := httptest.NewRecorder()
-			RequestHandler(store, sessions, false, false, "shared", response, request)
+			RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 			require.Zero(t, calls.Load(), "URL credentials must be rejected before contacting the gateway")
 			require.Zero(t, direct.calls.Load())
@@ -240,7 +240,7 @@ func TestPortForwardAPIProxyReplacementIsolatesSessions(t *testing.T) {
 
 			router := mux.NewRouter()
 			router.PathPrefix("/clusters/{clusterName}/portforward").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				RequestHandler(store, sessions, false, false, "shared", w, r)
+				RequestHandler(store, sessions, false, nil, false, "shared", w, r)
 			})
 			server := httptest.NewServer(router)
 			t.Cleanup(server.Close)
@@ -355,7 +355,7 @@ func TestPortForwardRejectsURLCredentialsWithRequestToken(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portforward/list", nil)
 	request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
 	response := httptest.NewRecorder()
-	RequestHandler(store, sessions, false, false, "shared", response, request)
+	RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 	require.Equal(t, http.StatusOK, response.Code, "trusted configured URL credentials remain supported")
 	require.Contains(t, response.Body.String(), "private-pod")
 
@@ -380,9 +380,9 @@ func TestPortForwardRejectsURLCredentialsWithRequestToken(t *testing.T) {
 				before := calls.Load()
 
 				if stateless {
-					RequestHandlerWithContext(kContext, sessions, false, false, "shared", response, request)
+					RequestHandlerWithContext(kContext, sessions, false, nil, false, "shared", response, request)
 				} else {
-					RequestHandler(store, sessions, false, false, "shared", response, request)
+					RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 				}
 
 				require.Equal(t, http.StatusBadRequest, response.Code)
@@ -447,7 +447,7 @@ func TestPortForwardNormalizesSchemeLessServerCredentials(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portforward/list", nil)
 			request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
 			response := httptest.NewRecorder()
-			RequestHandler(store, sessions, false, false, "shared", response, request)
+			RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 			require.Equal(t, http.StatusOK, response.Code, "configured scheme-less servers must remain supported")
 			require.Contains(t, response.Body.String(), "private-pod")
 
@@ -468,9 +468,9 @@ func TestPortForwardNormalizesSchemeLessServerCredentials(t *testing.T) {
 				before := calls.Load()
 
 				if fresh {
-					RequestHandlerWithContext(kContext, sessions, false, false, "shared", response, request)
+					RequestHandlerWithContext(kContext, sessions, false, nil, false, "shared", response, request)
 				} else {
-					RequestHandler(store, sessions, false, false, "shared", response, request)
+					RequestHandler(store, sessions, false, nil, false, "shared", response, request)
 				}
 
 				if test.credentials {
@@ -500,7 +500,7 @@ func TestPortForwardRejectsEmptySuppliedCredentials(t *testing.T) {
 
 	router := mux.NewRouter()
 	router.HandleFunc("/clusters/{clusterName}/portforward/list", func(w http.ResponseWriter, r *http.Request) {
-		RequestHandler(store, sessions, false, false, "shared", w, r)
+		RequestHandler(store, sessions, false, nil, false, "shared", w, r)
 	})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
@@ -537,7 +537,7 @@ func TestPortForwardUnicodeStaticContext(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portforward/list", nil)
 	request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
 	response := httptest.NewRecorder()
-	RequestHandler(store, sessions, false, false, cluster, response, request)
+	RequestHandler(store, sessions, false, nil, false, cluster, response, request)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, "[]", response.Body.String())
 }
@@ -567,7 +567,7 @@ func TestPortForwardContextReplacementPinsAuthority(t *testing.T) {
 
 	router := mux.NewRouter()
 	router.PathPrefix("/clusters/{clusterName}/portforward").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		RequestHandler(store, sessions, false, false, contextKey, w, r)
+		RequestHandler(store, sessions, false, nil, false, contextKey, w, r)
 	})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
@@ -671,13 +671,13 @@ func TestRequestContextRejectsLocalCredentialProviders(t *testing.T) {
 			response := httptest.NewRecorder()
 			before := upstream.calls.Load()
 
-			RequestHandlerWithContext(kContext, sessions, true, false, "shared", response, request)
+			RequestHandlerWithContext(kContext, sessions, true, nil, false, "shared", response, request)
 			require.Equal(t, test.want, response.Code)
 			require.Equal(t, before, upstream.calls.Load(), "provider must not be resolved before rejection")
 			request.Header.Set("Authorization", "Bearer bob")
 
 			response = httptest.NewRecorder()
-			RequestHandlerWithContext(kContext, sessions, true, false, "shared", response, request)
+			RequestHandlerWithContext(kContext, sessions, true, nil, false, "shared", response, request)
 			require.Equal(t, http.StatusOK, response.Code)
 			require.Equal(t, test.info, kContext.AuthInfo, "request authentication must not modify the original context")
 		})

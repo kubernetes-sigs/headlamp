@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,6 +80,11 @@ var (
 	// errMultiplexerIdentityChanged rejects work submitted on a socket whose
 	// stateless owner was invalidated by an account change.
 	errMultiplexerIdentityChanged = errors.New("multiplexer identity changed; reconnect required")
+	// errImpersonationExpired reports that a reconnect was refused because the connection's
+	// impersonated identity has expired. Unlike a dial failure, retrying later never helps --
+	// expiry is monotonic -- so this must not feed the same backoff-and-retry path as an
+	// ordinary reconnect error.
+	errImpersonationExpired = errors.New("impersonated identity has expired")
 )
 
 // watchExpiredEvent is the watch event the cluster sends when a resource version expires.
@@ -142,6 +148,9 @@ type Connection struct {
 	// usesServiceAccountToken is true when Token was loaded from the
 	// in-cluster service account token file.
 	usesServiceAccountToken bool
+	// impersonation is the verified identity the connection acts as, or nil when it
+	// authenticates with the caller's token.
+	impersonation *kubeconfig.Impersonation
 	// Authentication token.
 	Token *string
 	// RequestToken is the caller credential selected before connection-bound
@@ -271,6 +280,11 @@ type Multiplexer struct {
 	kubeConfigStore kubeconfig.ContextStore
 	// unsafeUseServiceAccountToken forces in-cluster contexts to use their token file.
 	unsafeUseServiceAccountToken bool
+	// resolveImpersonation returns the verified identity a client request acts as on a context,
+	// or nil when impersonation does not apply. It is nil when impersonation is not configured.
+	resolveImpersonation func(
+		r *http.Request, clusterName string, kContext *kubeconfig.Context,
+	) (*kubeconfig.Impersonation, error)
 	// saTokenCache caches service account tokens keyed by file path; refreshed when mtime changes.
 	saTokenCache map[string]saTokenCacheEntry
 	// saTokenMu guards saTokenCache.
@@ -606,7 +620,17 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	key connectionKey,
 	ownerID, query, dialQuery, watchContextKey string,
 	token *string,
+	impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
+	if impersonation != nil && impersonation.Expired() {
+		// Reached by monitorConnection's automatic reconnect, which reuses the identity
+		// stored on the old connection with no client message to re-verify a fresh one
+		// against. Refusing here means the API server never authorizes a Kubernetes
+		// connection under a user whose verified token has since expired.
+		return nil, fmt.Errorf("impersonated identity for %q has expired; reconnect requires a fresh verified token: %w",
+			impersonation.Username, errImpersonationExpired)
+	}
+
 	clusterContext, err := m.resolveSubscriptionContext(key.clusterID, ownerID, watchContextKey)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: key.clusterID}, err, "getting cluster config")
@@ -622,7 +646,7 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		return nil, fmt.Errorf("getting REST config: %w", err)
 	}
 
-	authToken, err := m.clusterConnectionToken(clusterContext, token)
+	authToken, err := m.clusterConnectionToken(clusterContext, token, impersonation)
 	if err != nil {
 		return nil, err
 	}
@@ -637,12 +661,13 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
 	connection.OwnerID = ownerID
 	connection.RequestToken = token
+	connection.impersonation = impersonation
 
 	if isWatchQuery(query) {
 		connection.watchContextKey = selectedContextKey
 	}
 
-	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
+	if impersonation != nil || (m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken()) {
 		connection.usesServiceAccountToken = true
 	}
 
@@ -656,7 +681,7 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	}
 
 	conn, err := m.dialWebSocketContextWithDial(
-		ctx, wsURL, tlsConfig, config.Host, authToken, config.Dial)
+		ctx, wsURL, tlsConfig, config.Host, authToken, impersonation, config.Dial)
 	if err != nil {
 		if ctx.Err() == nil {
 			connection.updateStatusContext(ctx, StateError, err)
@@ -838,17 +863,22 @@ func (m *Multiplexer) resolveSubscriptionContext(
 func (m *Multiplexer) clusterConnectionToken(
 	clusterContext *kubeconfig.Context,
 	requestToken *string,
+	impersonation *kubeconfig.Impersonation,
 ) (*string, error) {
 	if clusterContext.SharedDynamicCluster && !clusterContext.ForwardRequestCredentials {
 		requestToken = nil
 	}
 
-	if clusterContext.RequiresUserAuthentication() &&
-		(requestToken == nil || strings.TrimSpace(*requestToken) == "") {
+	switch {
+	case impersonation != nil:
+		// Impersonation authenticates Headlamp's own service account, never the caller's token.
+		if !clusterContext.UsesInClusterServiceAccountToken() {
+			return nil, errors.New("impersonation requires the in-cluster service account token")
+		}
+	case clusterContext.RequiresUserAuthentication() &&
+		(requestToken == nil || strings.TrimSpace(*requestToken) == ""):
 		return nil, errUserAuthRequired
-	}
-
-	if !m.unsafeUseServiceAccountToken || !clusterContext.UsesInClusterServiceAccountToken() {
+	case !m.unsafeUseServiceAccountToken || !clusterContext.UsesInClusterServiceAccountToken():
 		return requestToken, nil
 	}
 
@@ -892,8 +922,9 @@ func (m *Multiplexer) dialWebSocket(
 	tlsConfig *tls.Config,
 	host string,
 	token *string,
+	impersonation *kubeconfig.Impersonation,
 ) (*websocket.Conn, error) {
-	return m.dialWebSocketContext(context.Background(), wsURL, tlsConfig, host, token)
+	return m.dialWebSocketContext(context.Background(), wsURL, tlsConfig, host, token, impersonation)
 }
 
 // cancellableWebSocketDialerWithDial returns a WebSocket dialer whose
@@ -942,12 +973,14 @@ func cancellableWebSocketDialerWithDial(
 // dialWebSocketContextWithDial.
 func (m *Multiplexer) dialWebSocketContext(
 	ctx context.Context, wsURL string, tlsConfig *tls.Config, host string, token *string,
+	impersonation *kubeconfig.Impersonation,
 ) (*websocket.Conn, error) {
-	return m.dialWebSocketContextWithDial(ctx, wsURL, tlsConfig, host, token, nil)
+	return m.dialWebSocketContextWithDial(ctx, wsURL, tlsConfig, host, token, impersonation, nil)
 }
 
 // dialWebSocketContextWithDial opens a WebSocket to wsURL with tlsConfig,
-// sending host as the Origin and token, when non-nil, as a bearer credential.
+// sending host as the Origin and token, when non-nil, as a bearer credential,
+// and impersonation, when non-nil, as Impersonate-User/Impersonate-Group headers.
 // dial opens the underlying connection, for example through the destination
 // policy; nil uses a plain net.Dialer. The handshake is abandoned when ctx is
 // cancelled.
@@ -957,6 +990,7 @@ func (m *Multiplexer) dialWebSocketContextWithDial(
 	tlsConfig *tls.Config,
 	host string,
 	token *string,
+	impersonation *kubeconfig.Impersonation,
 	dial func(context.Context, string, string) (net.Conn, error),
 ) (*websocket.Conn, error) {
 	dialer, stopCancel := cancellableWebSocketDialerWithDial(ctx, tlsConfig, dial)
@@ -968,6 +1002,14 @@ func (m *Multiplexer) dialWebSocketContextWithDial(
 
 	if token != nil {
 		headers.Set("Authorization", "Bearer "+*token)
+	}
+
+	if impersonation != nil {
+		headers.Set("Impersonate-User", impersonation.Username)
+
+		for _, group := range impersonation.Groups {
+			headers.Add("Impersonate-Group", group)
+		}
 	}
 
 	conn, resp, err := dialer.DialContext(
@@ -1205,14 +1247,28 @@ func (m *Multiplexer) reconnectContext(
 		dialQuery = resumeWatchQuery(query, resourceVersion)
 	}
 
+	// Snapshot under conn.mu rather than reading conn.Token/conn.impersonation directly: the
+	// message-processing goroutine writes both (refreshConnectionToken, checkConnectionIdentity)
+	// under the same lock, concurrently with this heartbeat goroutine, so an unsynchronized read
+	// here is a data race and could also observe a stale impersonation expiry.
 	conn.mu.RLock()
 	token := conn.RequestToken
+	impersonation := conn.impersonation
 	conn.mu.RUnlock()
 
 	newConn, err := m.establishClusterConnectionContext(
-		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
+		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token, impersonation,
 	)
 	if err != nil {
+		if errors.Is(err, errImpersonationExpired) {
+			// Unlike an ordinary dial failure, retrying later never helps -- expiry is
+			// monotonic -- so this must not feed either caller's generic backoff-and-retry
+			// path.
+			m.closeConnection(key)
+
+			return nil, err
+		}
+
 		m.mutex.RLock()
 		active := m.connections[key] == conn
 		m.mutex.RUnlock()
@@ -1654,7 +1710,25 @@ func (m *Multiplexer) processClientMessage(
 		tokenPtr = &token
 	}
 
-	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr)
+	impersonation, err := m.impersonationForMessage(r, msg)
+	if err != nil {
+		m.sendClientErrorContext(r.Context(), lockClientConn, msg.ClusterID, msg.Path, msg.Query, msg.UserID, err)
+
+		// r is the original /wsMultiplexer upgrade request: its cookie is fixed for the
+		// connection's lifetime and can never pick up a token the browser has since
+		// refreshed. Left open, every later message on this socket would keep failing the
+		// same way, for every cluster, forever. Closing it is what lets the frontend's
+		// existing reconnect logic open a fresh handshake, carrying the browser's current
+		// cookie.
+		logger.Log(logger.LevelInfo, map[string]string{logFieldClusterID: msg.ClusterID}, err,
+			"closing multiplexer connection: identity could not be re-verified")
+
+		_ = lockClientConn.Close()
+
+		return
+	}
+
+	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr, impersonation)
 	if err != nil {
 		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
 			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
@@ -1674,7 +1748,7 @@ func (m *Multiplexer) processClientMessage(
 // clientConn after resolving which stateless connection the caller on r may
 // use. token is the caller's credential, if any.
 func (m *Multiplexer) connectionForClientRequest(
-	r *http.Request, msg Message, clientConn *WSConnLock, token *string,
+	r *http.Request, msg Message, clientConn *WSConnLock, token *string, impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	ownerID, err := m.webSocketOwnerID(r, msg.ClusterID, msg.UserID)
 	if err != nil {
@@ -1682,7 +1756,7 @@ func (m *Multiplexer) connectionForClientRequest(
 	}
 
 	return m.getOrCreateConnectionContextWithOwner(
-		r.Context(), msg, ownerID, clientConn, token)
+		r.Context(), msg, ownerID, clientConn, token, impersonation)
 }
 
 // closeClientConnections closes all connections associated with a specific client.
@@ -1927,17 +2001,20 @@ func (m *Multiplexer) readClientMessage(clientConn *websocket.Conn) (Message, bo
 
 // getOrCreateConnection gets an existing connection or creates a new one if it doesn't exist.
 // Reusing a socket requires the same credentials as its upstream handshake.
-func (m *Multiplexer) getOrCreateConnection(msg Message, clientConn *WSConnLock, token *string) (*Connection, error) {
+func (m *Multiplexer) getOrCreateConnection(
+	msg Message, clientConn *WSConnLock, token *string, impersonation *kubeconfig.Impersonation,
+) (*Connection, error) {
 	return m.getOrCreateConnectionContextWithOwner(
-		context.Background(), msg, msg.UserID, clientConn, token)
+		context.Background(), msg, msg.UserID, clientConn, token, impersonation)
 }
 
-// validateConnectionRequest checks the credential requirement and ensures
-// an existing watch still has its pinned context before reuse or reopen.
+// validateConnectionRequest checks the credential requirement -- an impersonated identity
+// satisfies it the same as a token -- and ensures an existing watch still has its pinned
+// context before reuse or reopen.
 func (m *Multiplexer) validateConnectionRequest(
-	msg Message, ownerID, watchContextKey string, token *string,
+	msg Message, ownerID, watchContextKey string, token *string, impersonation *kubeconfig.Impersonation,
 ) error {
-	hasToken := token != nil && strings.TrimSpace(*token) != ""
+	hasToken := impersonation != nil || (token != nil && strings.TrimSpace(*token) != "")
 	if hasToken && watchContextKey == "" {
 		return nil
 	}
@@ -1963,10 +2040,10 @@ func (m *Multiplexer) validateConnectionRequest(
 // the client-supplied user ID as the owner. Only desktop paths and tests may
 // use it.
 func (m *Multiplexer) getOrCreateConnectionContext(
-	ctx context.Context, msg Message, clientConn *WSConnLock, token *string,
+	ctx context.Context, msg Message, clientConn *WSConnLock, token *string, impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	return m.getOrCreateConnectionContextWithOwner(
-		ctx, msg, msg.UserID, clientConn, token)
+		ctx, msg, msg.UserID, clientConn, token, impersonation)
 }
 
 // getOrCreateConnectionContextWithOwner returns the connection for msg on
@@ -1975,7 +2052,8 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 // It returns errSubscriptionInactive when ctx ends before the connection is
 // registered.
 func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
-	ctx context.Context, msg Message, ownerID string, clientConn *WSConnLock, token *string,
+	ctx context.Context, msg Message, ownerID string, clientConn *WSConnLock,
+	token *string, impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	if msg.Reopen && !isWatchQuery(msg.Query) {
 		return nil, fmt.Errorf("reopen is only supported for watches")
@@ -1985,7 +2063,7 @@ func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 	validatedWatchKey := m.pinnedWatchContextKey(connKey)
 
 	for {
-		if err := m.validateConnectionRequest(msg, ownerID, validatedWatchKey, token); err != nil {
+		if err := m.validateConnectionRequest(msg, ownerID, validatedWatchKey, token, impersonation); err != nil {
 			return nil, err
 		}
 
@@ -2005,10 +2083,10 @@ func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 		}
 
 		if conn != nil {
-			return m.reuseOrReconnectLocked(ctx, connKey, conn, msg, token)
+			return m.reuseOrReconnectLocked(ctx, connKey, conn, msg, token, impersonation)
 		}
 
-		return m.reserveAndDialLocked(ctx, connKey, msg, ownerID, clientConn, token)
+		return m.reserveAndDialLocked(ctx, connKey, msg, ownerID, clientConn, token, impersonation)
 	}
 }
 
@@ -2030,7 +2108,8 @@ func connectionWatchKey(conn *Connection) string {
 // reuseOrReconnectLocked handles an existing connection while m.mutex is held,
 // releasing m.mutex before waiting, reconnecting, or returning.
 func (m *Multiplexer) reuseOrReconnectLocked(
-	ctx context.Context, connKey connectionKey, conn *Connection, msg Message, token *string,
+	ctx context.Context, connKey connectionKey, conn *Connection, msg Message,
+	token *string, impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	if call := m.inFlight[connKey]; call != nil {
 		if err := m.refreshConnectionToken(conn, token); err != nil {
@@ -2042,12 +2121,62 @@ func (m *Multiplexer) reuseOrReconnectLocked(
 		call.waiters++
 		m.mutex.Unlock()
 
-		return call.wait(ctx)
+		waited, err := call.wait(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := checkConnectionIdentity(waited, impersonation); err != nil {
+			// The dial this call waited on may have been established for a different
+			// identity, since connKey does not encode it. Reusing it here would be the same
+			// cross-identity leak the exists-from-the-start branch below guards against, so
+			// apply the identical teardown. The map entry is only removed if it is still this
+			// same connection: a concurrent caller may have already superseded it with a
+			// connection of its own by the time this runs, which must not be torn down for a
+			// leak that was this call's own waited, not it.
+			m.mutex.Lock()
+			stillCurrent := m.connections[connKey] == waited
+			m.mutex.Unlock()
+
+			if stillCurrent {
+				m.removeConnection(connKey)
+			}
+
+			waited.safeClose()
+
+			return nil, err
+		}
+
+		return waited, nil
 	}
 
 	m.mutex.Unlock()
 
 	if err := m.refreshConnectionToken(conn, token); err != nil {
+		return nil, err
+	}
+
+	if err := checkConnectionIdentity(conn, impersonation); err != nil {
+		// The existing connection's upstream watch must not be left running under the old
+		// identity: left alone, handleClusterMessages keeps reading from it and forwarding
+		// its events to the client indefinitely, continuing to expose data under privileges
+		// this new message's identity no longer has, even though this one message is
+		// rejected. Closing conn.WSConn (via removeConnection, idempotent regardless of what
+		// else concurrently removes the same entry) breaks its blocked ReadMessage(), which
+		// ends that loop, and removes the stale mapping so the next message establishes a
+		// fresh connection under the new identity instead of finding this one still there.
+		// The map entry is only removed if it is still this same connection, for the same
+		// reason as the waited case above.
+		m.mutex.Lock()
+		stillCurrent := m.connections[connKey] == conn
+		m.mutex.Unlock()
+
+		if stillCurrent {
+			m.removeConnection(connKey)
+		}
+
+		conn.safeClose()
+
 		return nil, err
 	}
 
@@ -2066,7 +2195,7 @@ func (m *Multiplexer) reuseOrReconnectLocked(
 // releases m.mutex, and dials the upstream connection.
 func (m *Multiplexer) reserveAndDialLocked(
 	ctx context.Context, connKey connectionKey, msg Message, ownerID string,
-	clientConn *WSConnLock, token *string,
+	clientConn *WSConnLock, token *string, impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	// Reserve initial dials so CLOSE can invalidate a subscription before its handshake finishes.
 	previous := m.createConnection(
@@ -2079,7 +2208,7 @@ func (m *Multiplexer) reserveAndDialLocked(
 	m.inFlight[connKey] = call
 	m.mutex.Unlock()
 
-	return m.dialInitialConnection(ctx, connKey, previous, call)
+	return m.dialInitialConnection(ctx, connKey, previous, call, impersonation)
 }
 
 // connectionReservationErrorLocked rejects reservation work whose caller
@@ -2103,6 +2232,7 @@ func (m *Multiplexer) connectionReservationErrorLocked(
 // callers. It removes connKey from the in-flight set on return.
 func (m *Multiplexer) dialInitialConnection(
 	ctx context.Context, connKey connectionKey, previous *Connection, call *inFlightDial,
+	impersonation *kubeconfig.Impersonation,
 ) (*Connection, error) {
 	defer previous.releaseReconnect()
 	defer func() {
@@ -2115,7 +2245,7 @@ func (m *Multiplexer) dialInitialConnection(
 	}()
 
 	conn, err := m.establishClusterConnectionContext(
-		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token)
+		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token, impersonation)
 	if err != nil {
 		call.err = err
 
@@ -2137,6 +2267,71 @@ func (m *Multiplexer) dialInitialConnection(
 	call.err = nil
 
 	return conn, nil
+}
+
+// impersonationForMessage returns the verified identity a client message acts as, or nil when
+// impersonation does not apply to the cluster.
+func (m *Multiplexer) impersonationForMessage(r *http.Request, msg Message) (*kubeconfig.Impersonation, error) {
+	if m.resolveImpersonation == nil {
+		// Impersonation is not configured, so the connection uses the caller's token.
+		return nil, nil
+	}
+
+	// A nil context is handled by the resolver, and establishing the connection reports an unknown cluster.
+	kContext, _ := m.resolveSubscriptionContext(msg.ClusterID, msg.UserID, "")
+
+	return m.resolveImpersonation(r, msg.ClusterID, kContext)
+}
+
+// checkConnectionIdentity rejects a request whose identity differs from the one the connection was
+// opened for, so a connection opened for one identity is never reused for another. When the
+// identity matches, it also updates the connection's stored impersonation to this freshly
+// verified one: a later automatic reconnect (see reconnect) reuses conn.impersonation with no
+// client message available to re-verify against, so its Expiry must be the latest one actually
+// verified for this connection, not whatever expiry happened to be on the token present when the
+// connection was first established -- otherwise a reconnect could be wrongly rejected as expired
+// even though a newer token had since been verified for the same identity.
+func checkConnectionIdentity(conn *Connection, impersonation *kubeconfig.Impersonation) error {
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+
+	if !sameImpersonation(conn.impersonation, impersonation) {
+		return errors.New("connection belongs to a different identity")
+	}
+
+	conn.impersonation = impersonation
+
+	return nil
+}
+
+func sameImpersonation(a, b *kubeconfig.Impersonation) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	return a.Username == b.Username && sameGroups(a.Groups, b.Groups)
+}
+
+// sameGroups reports whether a and b contain the same group memberships, ignoring order: group
+// membership is a set, not a sequence, and a refreshed token's claims are not guaranteed to
+// repeat the same order as the token it replaces, even for the identical identity. Comparing
+// them as ordered slices would otherwise reject that refreshed token's connection as "a
+// different identity" purely because of reordering.
+func sameGroups(a, b []string) bool {
+	sortedA := slices.Clone(a)
+	sortedB := slices.Clone(b)
+
+	slices.Sort(sortedA)
+	slices.Sort(sortedB)
+
+	// Compacted after sorting, not just sorted: group membership is a set, so a duplicate
+	// entry (for example a refresh that changes ["dev", "dev"] to ["dev"]) must not be treated
+	// as a different identity -- it has the same authorization semantics either way, and a
+	// length-only comparison would otherwise tear down the connection over it.
+	sortedA = slices.Compact(sortedA)
+	sortedB = slices.Compact(sortedB)
+
+	return slices.Equal(sortedA, sortedB)
 }
 
 // refreshConnectionToken checks that requestToken matches the credential conn
