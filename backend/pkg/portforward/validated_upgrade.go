@@ -17,10 +17,12 @@ limitations under the License.
 package portforward
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -40,13 +42,79 @@ import (
 	"k8s.io/streaming/pkg/httpstream/wsstream"
 )
 
-// validatedSPDYRoundTripperFor is validatedSPDYRoundTripperForTimeout with
-// PortForwardReadinessTimeout.
-func validatedSPDYRoundTripperFor(
+func portForwardSPDYRoundTripperFor(
 	config *rest.Config,
 ) (http.RoundTripper, spdy.Upgrader, error) {
-	return validatedSPDYRoundTripperForTimeout(
-		config, PortForwardReadinessTimeout)
+	if config.Dial != nil {
+		return validatedSPDYRoundTripperForTimeout(config, PortForwardReadinessTimeout)
+	}
+
+	tlsConfig, err := rest.TLSConfigFor(config)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	proxy := config.Proxy
+	if proxy == nil {
+		proxy = http.ProxyFromEnvironment
+	}
+
+	dialer, err := httpstreamspdy.NewRoundTripperWithProxy(tlsConfig, proxy)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	transport := &defaultSPDYRoundTripper{SpdyRoundTripper: dialer}
+	wrapper, err := rest.HTTPWrappersForConfig(config, transport)
+
+	return wrapper, podNotFoundUpgrader{transport}, err
+}
+
+// The pinned SPDY RoundTrip keeps its raw socket private and closes only the
+// response body on a rejected upgrade. Use its proxy-aware Dial to own the socket.
+type defaultSPDYRoundTripper struct {
+	*httpstreamspdy.SpdyRoundTripper
+	conn net.Conn
+}
+
+func (r *defaultSPDYRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Add(httpstream.HeaderConnection, httpstream.HeaderUpgrade)
+	req.Header.Add(httpstream.HeaderUpgrade, httpstreamspdy.HeaderSpdy31)
+
+	conn, err := r.Dial(req)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	// Match client-go's upgrade checks. A rejected response owns its socket
+	// even if the HTTP client follows a redirect before calling NewConnection.
+	if resp.StatusCode == http.StatusSwitchingProtocols &&
+		strings.Contains(strings.ToLower(resp.Header.Get(httpstream.HeaderConnection)), "upgrade") &&
+		strings.Contains(strings.ToLower(resp.Header.Get(httpstream.HeaderUpgrade)), "spdy/3.1") {
+		r.conn = conn
+	} else {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(resp.Body, maxPortForwardBodyBytes), conn}
+	}
+
+	return resp, nil
+}
+
+func (r *defaultSPDYRoundTripper) NewConnection(resp *http.Response) (httpstream.Connection, error) {
+	if r.conn == nil {
+		return r.SpdyRoundTripper.NewConnection(resp)
+	}
+
+	return httpstreamspdy.NewClientConnectionWithPings(r.conn, 5*time.Second)
 }
 
 // validatedSPDYRoundTripperForTimeout returns a SPDY round tripper and
@@ -84,7 +152,7 @@ func validatedSPDYRoundTripperForTimeout(
 	}
 
 	return wrapper, &validatedSPDYUpgrader{
-		Upgrader: spdy.NewUpgraderForStreaming(upgradeRoundTripper),
+		Upgrader: podNotFoundUpgrader{spdy.NewUpgraderForStreaming(upgradeRoundTripper)},
 		deadline: deadline,
 	}, nil
 }
@@ -314,11 +382,19 @@ func (r *validatedWebSocketRoundTripper) RoundTrip(
 
 	conn, response, err := dialer.DialContext(
 		request.Context(), request.URL.String(), request.Header)
-	if err != nil {
-		if errors.Is(err, gwebsocket.ErrBadHandshake) {
-			return response, &httpstream.UpgradeFailureError{Cause: err}
+	if errors.Is(err, gwebsocket.ErrBadHandshake) {
+		if statusErr := podUpgradeError(response); statusErr != nil {
+			err = statusErr
 		}
 
+		if response != nil {
+			_ = response.Body.Close()
+		}
+
+		return nil, &httpstream.UpgradeFailureError{Cause: err}
+	}
+
+	if err != nil {
 		return response, err
 	}
 

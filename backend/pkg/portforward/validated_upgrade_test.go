@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -50,7 +51,7 @@ func TestValidatedUpgradeTransportsUseConfigDialer(t *testing.T) {
 	}
 
 	t.Run("SPDY", func(t *testing.T) {
-		roundTripper, _, err := validatedSPDYRoundTripperFor(config)
+		roundTripper, _, err := portForwardSPDYRoundTripperFor(config)
 		require.NoError(t, err)
 		request, err := http.NewRequestWithContext(
 			t.Context(), http.MethodPost,
@@ -84,6 +85,25 @@ func TestValidatedUpgradeTransportsUseConfigDialer(t *testing.T) {
 }
 
 func TestValidatedSPDYUpgradeUsesDialAndAuthorization(t *testing.T) {
+	testSPDYUpgrade(t, validatedUpgradeConfig(""))
+}
+
+func TestDefaultSPDYUpgradeUsesProxyAndAuthorization(t *testing.T) {
+	config := validatedUpgradeConfig("")
+	config.Dial = nil
+	proxyCalled := false
+	config.Proxy = func(*http.Request) (*url.URL, error) {
+		proxyCalled = true
+		return nil, nil
+	}
+
+	testSPDYUpgrade(t, config)
+	require.True(t, proxyCalled)
+}
+
+func testSPDYUpgrade(t *testing.T, config *rest.Config) {
+	t.Helper()
+
 	var authorization string
 
 	upgraded := make(chan httpstream.Connection, 1)
@@ -101,8 +121,8 @@ func TestValidatedSPDYUpgradeUsesDialAndAuthorization(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	config := validatedUpgradeConfig(server.URL)
-	roundTripper, streamUpgrader, err := validatedSPDYRoundTripperFor(config)
+	config.Host = server.URL
+	roundTripper, streamUpgrader, err := portForwardSPDYRoundTripperFor(config)
 	require.NoError(t, err)
 	fullURL, err := url.Parse(
 		server.URL + "/api/v1/namespaces/default/pods/pod/portforward")
@@ -117,11 +137,11 @@ func TestValidatedSPDYUpgradeUsesDialAndAuthorization(t *testing.T) {
 
 	_ = connection.Close()
 
-	require.Equal(t, "Bearer connection-token", authorization)
-
 	select {
 	case serverConnection := <-upgraded:
 		_ = serverConnection.Close()
+
+		require.Equal(t, "Bearer connection-token", authorization)
 	case <-time.After(time.Second):
 		t.Fatal("SPDY server did not complete upgrade")
 	}
@@ -223,6 +243,93 @@ func TestValidatedWebSocketUpgradeHasHandshakeTimeout(t *testing.T) {
 	}
 }
 
+func rejectedUpgradeServer(t *testing.T, method, body string) (string, <-chan struct{}) {
+	t.Helper()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			if method == http.MethodPost {
+				t.Errorf("expected direct SPDY POST, got %s", r.Method)
+			}
+
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(body))
+	}))
+	closed := make(chan struct{}, 2)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+
+	return server.URL, closed
+}
+
+func TestPortForwardUpgradeNotFound(t *testing.T) {
+	const (
+		missingPod = `{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404,"message":"pod missing"}`
+		proxyError = `{"code":404,"message":"route missing"}`
+	)
+
+	for _, tc := range []struct {
+		name, method, body      string
+		validated, wantNotFound bool
+	}{
+		{"validated WebSocket error survives failed fallback", http.MethodGet, missingPod, true, true},
+		{"validated SPDY error closes the connection", http.MethodPost, missingPod, true, true},
+		{"SPDY pod error closes the connection", http.MethodPost, missingPod, false, true},
+		{"SPDY proxy error closes the connection", http.MethodPost, proxyError, false, false},
+		{"validated proxy error", http.MethodGet, proxyError, true, false},
+		{"proxy error", http.MethodGet, proxyError, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, closed := rejectedUpgradeServer(t, tc.method, tc.body)
+			config := &rest.Config{Host: host}
+			wantClosed := 1
+
+			if tc.method == http.MethodGet {
+				config.Host += "/gateway"
+				wantClosed++ // Both WebSocket and fallback SPDY connections.
+			}
+
+			if tc.validated {
+				config.Dial = (&net.Dialer{}).DialContext
+			}
+
+			forwarder, _, _, _, upgradeErr, err := initPortForwarder(config, "ns", "p", "0:80", "80")
+			require.NoError(t, err)
+
+			defer runtime.KeepAlive(forwarder) // A finalizer must not hide a leaked connection.
+
+			require.Error(t, forwarder.ForwardPorts())
+
+			select {
+			case err := <-upgradeErr:
+				require.True(t, tc.wantNotFound, "unexpected pod error: %v", err)
+				require.Equal(t, http.StatusNotFound, statusCodeFromError(err))
+			default:
+				require.False(t, tc.wantNotFound, "lost the pod NotFound error")
+			}
+
+			for range wantClosed {
+				select {
+				case <-closed:
+				case <-time.After(time.Second):
+					t.Fatal("rejected upgrade left a connection open")
+				}
+			}
+		})
+	}
+}
+
 func TestValidatedWebSocketFallbackUsesSPDY(t *testing.T) {
 	upgraded := make(chan httpstream.Connection, 1)
 	spdyUpgrader := httpstreamspdy.NewResponseUpgrader()
@@ -244,7 +351,7 @@ func TestValidatedWebSocketFallbackUsesSPDY(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	config := validatedUpgradeConfig(server.URL)
-	roundTripper, streamUpgrader, err := validatedSPDYRoundTripperFor(config)
+	roundTripper, streamUpgrader, err := portForwardSPDYRoundTripperFor(config)
 	require.NoError(t, err)
 	fullURL, err := url.Parse(
 		server.URL + "/gateway/api/v1/namespaces/default/pods/pod/portforward")
