@@ -40,6 +40,7 @@ import (
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream" //nolint:staticcheck // SA1019: client-go/tools/portforward still uses this; migrate when upstream does.
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -62,6 +63,9 @@ const (
 	PortForwardReadinessTimeout = 30 * time.Second
 	maxPortForwardBodyBytes     = 64 << 10
 	maxPortForwardIDLength      = 128
+	// podLookupTimeout bounds the best-effort pod existence check so a stalled
+	// lookup only briefly delays the port-forward attempt.
+	podLookupTimeout = 5 * time.Second
 )
 
 var portForwardBodyReadTimeout = 5 * time.Second
@@ -341,7 +345,7 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), statusCodeFromError(err))
 
 		return
 	}
@@ -354,6 +358,28 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 
 		return
 	}
+}
+
+// statusError is an error that carries the HTTP status code that should be
+// reported to the client when it is returned from a request handler.
+type statusError struct {
+	code int
+	err  error
+}
+
+func (e *statusError) Error() string { return e.err.Error() }
+
+func (e *statusError) Unwrap() error { return e.err }
+
+// statusCodeFromError returns the HTTP status code carried by err (or by any
+// error it wraps), defaulting to 500 Internal Server Error.
+func statusCodeFromError(err error) int {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code
+	}
+
+	return http.StatusInternalServerError
 }
 
 // checkPortForwardPermission checks if the current user has permission to create pods/portforward.
@@ -382,12 +408,32 @@ func checkPortForwardPermission(clientset *kubernetes.Clientset, namespace, podN
 	}
 
 	if !result.Status.Allowed {
+		if !result.Status.Denied && result.Status.EvaluationError != "" {
+			return fmt.Errorf("permission evaluation failed: %s", result.Status.EvaluationError)
+		}
+
 		reason := "insufficient permissions"
 		if result.Status.Reason != "" {
 			reason = result.Status.Reason
 		}
 
-		return fmt.Errorf("access denied: %s", reason)
+		return &statusError{code: http.StatusForbidden, err: fmt.Errorf("access denied: %s", reason)}
+	}
+
+	return nil
+}
+
+// checkPodExists returns a 404 statusError if the pod does not exist. Any
+// other failure (for example the user not being allowed to "get" pods, which
+// is independent from being allowed to port-forward to them) is ignored so
+// that the port-forward attempt itself decides the outcome.
+func checkPodExists(clientset *kubernetes.Clientset, namespace, podName string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), podLookupTimeout)
+	defer cancel()
+
+	_, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, v1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return &statusError{code: http.StatusNotFound, err: fmt.Errorf("pod %s/%s not found", namespace, podName)}
 	}
 
 	return nil
@@ -442,6 +488,48 @@ func shouldFallbackToSPDY(err error) bool {
 		httpstream.IsHTTPSProxyError(err)
 }
 
+func isPodNotFoundUpgrade(err error) bool {
+	if statusCodeFromError(err) == http.StatusNotFound || apierrors.IsNotFound(err) {
+		return true
+	}
+
+	var upgradeErr *httpstream.UpgradeFailureError
+
+	return errors.As(err, &upgradeErr) && apierrors.IsNotFound(upgradeErr.Cause)
+}
+
+// podNotFoundUpgrader keeps the status of a failed SPDY upgrade before
+// client-go's port forwarder converts the dial error to a string.
+type podNotFoundUpgrader struct {
+	spdy.Upgrader
+	namespace, podName string
+}
+
+func (u podNotFoundUpgrader) NewConnection(resp *http.Response) (httpstream.Connection, error) {
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, &statusError{
+			code: http.StatusNotFound,
+			err:  fmt.Errorf("pod %s/%s not found", u.namespace, u.podName),
+		}
+	}
+
+	return u.Upgrader.NewConnection(resp)
+}
+
+type statusCapturingDialer struct {
+	httpstream.Dialer
+	upgradeError chan error
+}
+
+func (d statusCapturingDialer) Dial(protocols ...string) (httpstream.Connection, string, error) {
+	conn, protocol, err := d.Dialer.Dial(protocols...)
+	if isPodNotFoundUpgrade(err) {
+		d.upgradeError <- &statusError{code: http.StatusNotFound, err: err}
+	}
+
+	return conn, protocol, err
+}
+
 // buildPortForwardURL constructs the upstream port-forward URL for a pod,
 // preserving any path prefix carried by the kubeconfig server URL (for
 // clusters fronted by a path-routing reverse proxy such as Warpgate).
@@ -486,30 +574,35 @@ func buildPortForwardURL(host, namespace, podName, targetPort string) (*url.URL,
 // It requires a REST config, namespace, pod name, and the port mapping string (e.g., "8080:80").
 // It returns the port forwarder instance, stop/ready channels, an error buffer, or an error.
 func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targetPort string) (
-	*portforward.PortForwarder, chan struct{}, chan struct{}, *bytes.Buffer, error,
+	*portforward.PortForwarder, chan struct{}, chan struct{}, *bytes.Buffer, <-chan error, error,
 ) {
 	roundTripper, upgrader, err := spdy.RoundTripperFor(rConf)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("failed to create SPDY round tripper: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("failed to create SPDY round tripper: %w", err)
 	}
 
 	fullURL, err := buildPortForwardURL(rConf.Host, namespace, podName, targetPort)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 
 	// Path-routed proxies use WebSocket first; direct API endpoints use SPDY.
-	dialer := buildPortForwardDialer(rConf, fullURL, upgrader, roundTripper)
+	upgrader = podNotFoundUpgrader{Upgrader: upgrader, namespace: namespace, podName: podName}
+	upgradeError := make(chan error, 1)
+	dialer := statusCapturingDialer{
+		Dialer:       buildPortForwardDialer(rConf, fullURL, upgrader, roundTripper),
+		upgradeError: upgradeError,
+	}
 
 	stopChan, readyChan := make(chan struct{}), make(chan struct{}, 1)
 	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
 
 	forwarder, err := portforward.New(dialer, []string{portMapping}, stopChan, readyChan, out, errOut)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("failed to create portforwarder: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("failed to create portforwarder: %w", err)
 	}
 
-	return forwarder, stopChan, readyChan, errOut, nil
+	return forwarder, stopChan, readyChan, errOut, upgradeError, nil
 }
 
 // safeCloseChan attempts to close a channel and recovers from a panic
@@ -727,7 +820,7 @@ func tryReconnectOnce(
 
 	portMapping := pfDetails.Port + ":" + pfDetails.TargetPort
 
-	forwarder, stopChan, readyChan, errOut, err := initPortForwarder(
+	forwarder, stopChan, readyChan, errOut, upgradeError, err := initPortForwarder(
 		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort,
 	)
 	if err != nil {
@@ -747,7 +840,7 @@ func tryReconnectOnce(
 
 	safeCloseChan(oldCloseChan)
 
-	err = runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
+	err = runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut, upgradeError)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "reconnected forwarder failed readiness")
 		// handlePortForwardError closed closeChan; allocate a fresh one
@@ -821,7 +914,12 @@ func handlePortForwardReadiness(
 			return handlePortForwardError(cache, pfDetails, logParams, "portforward failed: nil error received")
 		}
 
-		return handlePortForwardError(cache, pfDetails, logParams, err.Error())
+		failure := handlePortForwardError(cache, pfDetails, logParams, err.Error())
+		if statusCodeFromError(err) == http.StatusNotFound {
+			return &statusError{code: http.StatusNotFound, err: failure}
+		}
+
+		return failure
 	case <-time.After(PortForwardReadinessTimeout):
 		return handlePortForwardError(cache, pfDetails, logParams, "timeout waiting for portforward to be ready")
 	case <-pfDetails.closeChan:
@@ -861,6 +959,7 @@ func handlePortForwardReadiness(
 func forwardPortsAsync(
 	forwarder *portforward.PortForwarder,
 	forwardErrChan chan error,
+	upgradeError <-chan error,
 	logParams map[string]string,
 ) {
 	go func() {
@@ -868,6 +967,12 @@ func forwardPortsAsync(
 
 		if err := forwarder.ForwardPorts(); err != nil {
 			logger.Log(logger.LevelError, logParams, err, "ForwardPorts() failed")
+
+			select {
+			case upgradeErr := <-upgradeError:
+				err = upgradeErr
+			default:
+			}
 
 			// Report the error to the readiness handler if it's still
 			// listening. Do NOT set status or close closeChan here —
@@ -894,13 +999,14 @@ func runAndMonitorPortForward(
 	forwarder *portforward.PortForwarder,
 	readyChan chan struct{},
 	errOut *bytes.Buffer,
+	upgradeError <-chan error,
 ) error {
 	logParams := map[string]string{
 		"id": pfDetails.ID, "pod": pfDetails.Pod, "port": pfDetails.Port, "targetPort": pfDetails.TargetPort,
 	}
 	forwardErrChan := make(chan error, 1)
 
-	forwardPortsAsync(forwarder, forwardErrChan, logParams)
+	forwardPortsAsync(forwarder, forwardErrChan, upgradeError, logParams)
 
 	err := handlePortForwardReadiness(cache, pfDetails, readyChan, errOut, logParams, forwardErrChan)
 	if err != nil {
@@ -928,16 +1034,22 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		return fmt.Errorf("permission check failed: %w", err)
 	}
 
+	err = checkPodExists(clientset, p.Namespace, p.Pod)
+	if err != nil {
+		return err
+	}
+
 	portMapping := p.Port + ":" + p.TargetPort
 
 	var (
 		forwarder           *portforward.PortForwarder
 		stopChan, readyChan chan struct{}
 		errOut              *bytes.Buffer
+		upgradeError        <-chan error
 		errInit             error
 	)
 
-	forwarder, stopChan, readyChan, errOut, errInit = initPortForwarder(
+	forwarder, stopChan, readyChan, errOut, upgradeError, errInit = initPortForwarder(
 		rConf, p.Namespace, p.Pod, portMapping, p.TargetPort,
 	)
 	if errInit != nil {
@@ -961,7 +1073,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		rConf:            rConf,
 	}
 
-	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
+	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut, upgradeError)
 }
 
 func checkIfPodIsRunning(clientset *kubernetes.Clientset, namespace string, pod string) error {
