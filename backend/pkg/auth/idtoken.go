@@ -95,9 +95,10 @@ func (v *IDTokenVerifier) keyVerifier() (*oidc.IDTokenVerifier, error) {
 
 	skipTLSVerify := v.skipTLSVerify
 
-	// ConfigureTLSContext installs a client with no timeout of its own (callers are expected to
-	// set one explicitly), so apply oidcHTTPClientTimeout afterward -- otherwise a stalled issuer
-	// could hang this signing-key fetch forever.
+	// WithClientTimeout runs after ConfigureTLSContext, not before: ConfigureTLSContext installs
+	// its own client (with no timeout of its own) when skip-TLS or a custom CA is configured,
+	// which would otherwise replace a timeout set beforehand and leave a stalled issuer able to
+	// hang a signing-key fetch forever for that configuration.
 	ctx := ConfigureTLSContext(context.Background(), &skipTLSVerify, caCert)
 	ctx = WithClientTimeout(ctx, oidcHTTPClientTimeout)
 

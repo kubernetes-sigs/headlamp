@@ -296,6 +296,14 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 		compiledProxyURLs: compiledProxyURLs,
 	}
 
+	wireMultiplexerImpersonation(headlampConfig, multiplexer)
+
+	return headlampConfig
+}
+
+// wireMultiplexerImpersonation lets the multiplexer resolve a WebSocket message's identity
+// through the same verified-impersonation path cluster API requests use.
+func wireMultiplexerImpersonation(headlampConfig *HeadlampConfig, multiplexer *Multiplexer) {
 	// The multiplexer calls this once per client message with no per-message response of its
 	// own (see impersonationForRequest's doc comment), so w is always nil here.
 	multiplexer.resolveImpersonation = func(
@@ -303,8 +311,6 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	) (*kubeconfig.Impersonation, error) {
 		return headlampConfig.impersonationForRequest(nil, r, clusterName, kContext)
 	}
-
-	return headlampConfig
 }
 
 // loadAdminSettings reads and validates the admin settings JSON file.
@@ -430,14 +436,21 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 
 	resolved := resolvedClusterContext{key: contextKey, context: kContext}
 	r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
-	c.normalizeClusterCredentials(r, mux.Vars(r)["clusterName"], kContext)
 
 	// Cache entries are keyed by cluster and URL, not by identity. A request that acts as a
-	// verified user must neither read another identity's response nor store its own.
+	// verified user must neither read another identity's response nor store its own. Check
+	// this before normalizing credentials: normalizeClusterCredentials destructively promotes
+	// a cookie-sourced token into the Authorization header and deletes the Cookie header,
+	// which would erase the cookie-vs-header distinction the impersonation-aware handler
+	// further down the chain depends on to decide whether to migrate the session's cookie to
+	// the wider, deployment-scoped path (same ordering bug fixed in
+	// clusterinventory_auth.go's requireUserAuthentication).
 	if c.shouldUseImpersonationForContext(kContext) {
 		next.ServeHTTP(w, r)
 		return
 	}
+
+	c.normalizeClusterCredentials(r, mux.Vars(r)["clusterName"], kContext)
 
 	connection, err := k8cache.ContextCacheKey(contextKey, kContext)
 	if err != nil {
@@ -449,24 +462,41 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 		return // The mutation was forwarded exactly once.
 	}
 
+	key, ok := cacheRequestKey(c, next, w, r, cacheReq, contextKey, kContext, connection)
+	if !ok {
+		return
+	}
+
+	serveCachedResource(c, next, w, r, span, key, kContext)
+}
+
+// cacheRequestKey resolves the cache key a cacheable, authorized request should read or write
+// under. r is used for forwarding and reading the caller's credentials; cacheReq (see
+// normalizeCacheRequest) is the baseURL-stripped request the cache key itself is derived from.
+// ok is false whenever the request was already forwarded to next and the caller must not do
+// anything further with it -- for a request this cache does not apply to, or one this caller is
+// not authorized to make, in which case a response has already been written too.
+func cacheRequestKey(c *HeadlampConfig, next http.Handler, w http.ResponseWriter, r, cacheReq *http.Request,
+	contextKey string, kContext *kubeconfig.Context, connection string,
+) (key string, ok bool) {
 	missingUserToken := kContext.UsesInClusterServiceAccountToken() &&
 		!c.shouldUseUnsafeServiceAccountTokenForContext(kContext) &&
 		requestBearerToken(r) == ""
 	if missingUserToken || !k8cache.CacheableRequest(cacheReq) {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	key, err := k8cache.GenerateRequestKey(cacheReq, connection)
 	if err != nil {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	allowed, err := k8cache.IsAllowed(contextKey, kContext, r)
 	if err != nil {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	if !allowed {
@@ -474,10 +504,10 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 			logger.Log(logger.LevelError, nil, err, "failed to return authorization response")
 		}
 
-		return
+		return "", false
 	}
 
-	serveCachedResource(c, next, w, r, span, key, kContext)
+	return key, true
 }
 
 // serveCachedResource forwards the request while the shared watch of its resource is not

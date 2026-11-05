@@ -1487,7 +1487,7 @@ func TestHandleServerStartErrorAndClusterDiscovery(t *testing.T) {
 
 	// Exercise drainNode against a fake clientset with a cordonable node and no pods.
 	cs := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}})
-	hc.drainNode(context.Background(), cs, "node-1", "c1")
+	hc.drainNode(context.Background(), cs, "node-1", "c1", time.Time{})
 
 	cacheKey := drainCacheKey("node-1", "c1")
 
