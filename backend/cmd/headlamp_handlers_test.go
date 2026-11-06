@@ -669,12 +669,26 @@ func TestHandleMultiplexerAuthRequestsReconnectForStatelessOwnerCookie(t *testin
 	require.NotEmpty(t, bootstrapResponse.Header().Values("Set-Cookie"))
 }
 
+func newSetTokenJSONRequest(t *testing.T, cluster, token string) *http.Request {
+	t.Helper()
+
+	target := "/clusters/" + cluster + "/set-token"
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target,
+		strings.NewReader(`{"token":"`+token+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+
+	if cluster != "" {
+		req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+	}
+
+	return req
+}
+
 func TestHandleSetTokenEdgeCases(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 
 	t.Run("missing clusterName returns 400", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters//set-token",
-			strings.NewReader(`{"token":"abc"}`))
+		req := newSetTokenJSONRequest(t, "", "abc")
 		rr := httptest.NewRecorder()
 
 		cfg.handleSetToken(rr, req)
@@ -682,9 +696,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 	})
 
 	t.Run("empty token clears cookie and returns 200", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/dev/set-token",
-			strings.NewReader(`{"token":""}`))
-		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
+		req := newSetTokenJSONRequest(t, "dev", "")
 		rr := httptest.NewRecorder()
 
 		cfg.handleSetToken(rr, req)
@@ -700,11 +712,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 			t.Context(), http.MethodPost, "/clusters/dev/set-token", nil)
 		require.NoError(t, auth.SetTokenCookie(initial, seed, "dev", token, "", 60))
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/clusters/dev/set-token",
-			strings.NewReader(`{"token":"same-token"}`))
-
-		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
-
+		req := newSetTokenJSONRequest(t, "dev", token)
 		for _, cookie := range initial.Result().Cookies() {
 			req.AddCookie(cookie)
 		}
@@ -718,10 +726,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 	})
 
 	t.Run("oversized token returns 413", func(t *testing.T) {
-		huge := strings.Repeat("a", 130000)
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/dev/set-token",
-			strings.NewReader(`{"token":"`+huge+`"}`))
-		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
+		req := newSetTokenJSONRequest(t, "dev", strings.Repeat("a", 130000))
 		rr := httptest.NewRecorder()
 
 		cfg.handleSetToken(rr, req)
