@@ -992,7 +992,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "ターゲット",
-  "more…": "もっと…",
+  "{{count}} more…_other": "{{count}} もっと…",
   "(default host)": "",
   "Host": "ホスト",
   "Completions": "",

@@ -992,7 +992,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "Target",
-  "more…": "lainnya…",
+  "{{count}} more…_other": "{{count}} lainnya…",
   "(default host)": "",
   "Host": "Host",
   "Completions": "",

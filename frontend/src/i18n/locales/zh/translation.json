@@ -992,7 +992,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "目标",
-  "more…": "更多…",
+  "{{count}} more…_other": "{{count}} 更多…",
   "(default host)": "",
   "Host": "主机",
   "Completions": "",
