@@ -211,14 +211,14 @@ func TestStopAndGetPortForwardsHandlers(t *testing.T) {
 	t.Run("GetPortForwards missing cluster returns 400", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/portforward/list", nil)
 		rec := httptest.NewRecorder()
-		GetPortForwards(c, "ctx1", rec, req)
+		GetPortForwards(c, "ctx1", nil, rec, req)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 
 	t.Run("GetPortForwardByID error paths", func(t *testing.T) {
 		reqNoCluster := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/portforward", nil)
 		recNoCluster := httptest.NewRecorder()
-		GetPortForwardByID(c, "ctx1", recNoCluster, reqNoCluster)
+		GetPortForwardByID(c, "ctx1", nil, recNoCluster, reqNoCluster)
 		assert.Equal(t, http.StatusBadRequest, recNoCluster.Code)
 
 		reqNoID := mux.SetURLVars(
@@ -226,7 +226,7 @@ func TestStopAndGetPortForwardsHandlers(t *testing.T) {
 			map[string]string{"clusterName": "c1"},
 		)
 		recNoID := httptest.NewRecorder()
-		GetPortForwardByID(c, "ctx1", recNoID, reqNoID)
+		GetPortForwardByID(c, "ctx1", nil, recNoID, reqNoID)
 		assert.Equal(t, http.StatusBadRequest, recNoID.Code)
 
 		reqNotFound := mux.SetURLVars(
@@ -234,7 +234,7 @@ func TestStopAndGetPortForwardsHandlers(t *testing.T) {
 			map[string]string{"clusterName": "c1"},
 		)
 		recNotFound := httptest.NewRecorder()
-		GetPortForwardByID(c, "ctx1", recNotFound, reqNotFound)
+		GetPortForwardByID(c, "ctx1", nil, recNotFound, reqNotFound)
 		assert.Equal(t, http.StatusNotFound, recNotFound.Code)
 	})
 }
@@ -255,7 +255,7 @@ func TestStoredPortForwardCRUD(t *testing.T) {
 			map[string]string{"clusterName": "c1"},
 		)
 		recList := httptest.NewRecorder()
-		GetPortForwards(c, "ctx1", recList, reqList)
+		GetPortForwards(c, "ctx1", nil, recList, reqList)
 		assert.Equal(t, http.StatusOK, recList.Code)
 
 		reqGet := mux.SetURLVars(
@@ -263,7 +263,7 @@ func TestStoredPortForwardCRUD(t *testing.T) {
 			map[string]string{"clusterName": "c1"},
 		)
 		recGet := httptest.NewRecorder()
-		GetPortForwardByID(c, "ctx1", recGet, reqGet)
+		GetPortForwardByID(c, "ctx1", nil, recGet, reqGet)
 		assert.Equal(t, http.StatusOK, recGet.Code)
 
 		reqStop := httptest.NewRequestWithContext(
@@ -384,7 +384,7 @@ func TestStartPortForwardAndRequestHandlerErrors(t *testing.T) {
 			Pod:        "pod1",
 			Port:       "8080",
 			TargetPort: "80",
-		}, "", "c1", "c1", time.Time{})
+		}, "", "c1", "c1", time.Time{}, "")
 		require.Error(t, err)
 	})
 

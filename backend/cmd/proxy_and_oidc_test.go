@@ -641,7 +641,7 @@ func TestEvictPodAndDrainNodePodsEdgeCases(t *testing.T) {
 		assert.True(t, gone2)
 	})
 
-	t.Run("drainNodePods reports empty status on cancelled context", func(t *testing.T) {
+	t.Run("drainNodePods reports a cancellation status on cancelled context", func(t *testing.T) {
 		hc := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{HeadlampCFG: &headlampconfig.HeadlampCFG{}}}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -655,7 +655,10 @@ func TestEvictPodAndDrainNodePodsEdgeCases(t *testing.T) {
 		}, func(status string) {
 			gotStatus = status
 		})
-		assert.Equal(t, "", gotStatus)
+		// drainErrorStatus records a real status for cancellation/expiry instead of leaving it
+		// empty, so handleNodeDrainStatus does not keep reporting 404 forever for a drain that
+		// stopped partway through (see drainErrorStatus's doc comment).
+		assert.Equal(t, "error: node drain was canceled; node may be partially drained", gotStatus)
 	})
 }
 

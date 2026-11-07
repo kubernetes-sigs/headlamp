@@ -300,9 +300,9 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 		StopOrDeletePortForward(sessions, cacheKey, w, r)
 	case http.MethodGet:
 		if strings.HasSuffix(r.URL.Path, "/portforward/list") {
-			GetPortForwards(sessions, cacheKey, w, r)
+			GetPortForwards(sessions, cacheKey, impersonation, w, r)
 		} else {
-			GetPortForwardByID(sessions, cacheKey, w, r)
+			GetPortForwardByID(sessions, cacheKey, impersonation, w, r)
 		}
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")
