@@ -254,6 +254,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	setupKubeConfigStoreWatcher(kubeConfigStore, authCache)
 
 	multiplexer := NewMultiplexer(kubeConfigStore, conf.InCluster && conf.UnsafeUseServiceAccountToken)
+	multiplexer.oidcUseImpersonationEnabled = conf.OidcUseImpersonation
 
 	cfg := &headlampconfig.HeadlampConfig{
 		HeadlampCFG:               buildHeadlampCFG(conf, kubeConfigStore),

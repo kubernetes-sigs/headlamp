@@ -35,6 +35,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/schema"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"github.com/rs/zerolog"
@@ -156,6 +157,40 @@ func (r *chartDownloadSlotRegistry) releaseOwner(ownerID string, owner *chartDow
 	if owner.refs == 0 && r.owners[ownerID] == owner {
 		delete(r.owners, ownerID)
 	}
+}
+
+// impersonationExpired reports whether impersonationExpiry is set and has already passed,
+// recording the release's status as failed with a clear reason before returning true. Like
+// drainNode's own impersonationExpiry guard (cmd/headlamp.go), an install/upgrade/uninstall/
+// rollback action runs in a goroutine on a client backed by Headlamp's own service account and
+// impersonating the user: Kubernetes has no token here to re-verify or expire that identity on
+// its own, so this package is the only thing that can stop such an action from completing under
+// a session that has already ended. Without recording a status, GetReleaseStatus would also
+// keep reporting "processing" forever instead of ever explaining why the action stopped.
+func (h *Handler) impersonationExpired(impersonationExpiry time.Time, actionName, releaseName string) bool {
+	if impersonationExpiry.IsZero() || time.Now().Before(impersonationExpiry) {
+		return false
+	}
+
+	err := errors.New("authorization expired before the action finished")
+	logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: releaseName}, err, actionName)
+	h.setReleaseStatusSilent(actionName, releaseName, failed, err)
+
+	return true
+}
+
+// impersonationExpiryFromRequest reads the expiry the caller's identity was verified for, from
+// the request's context (see kubeconfig.ContextWithImpersonation), synchronously and before a
+// goroutine that will outlive this request is started: req.Context() is cancelled once the HTTP
+// handler returns, so it cannot be read from inside that goroutine itself, only copied out of
+// here first. It returns the zero Time when impersonation does not apply to this request.
+func impersonationExpiryFromRequest(r *http.Request) time.Time {
+	imp, ok := kubeconfig.ImpersonationFromContext(r.Context())
+	if !ok {
+		return time.Time{}
+	}
+
+	return imp.Expiry
 }
 
 // Structured-log field names that recur across many log sites in the helm package.
@@ -553,8 +588,10 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
 	h.startReleaseOperation(func(ctx context.Context) {
-		h.uninstallRelease(ctx, req, actionConfig)
+		h.uninstallRelease(ctx, req, actionConfig, impersonationExpiry)
 	})
 
 	response := map[string]string{
@@ -580,7 +617,13 @@ func (h *Handler) uninstallRelease(
 	ctx context.Context,
 	req UninstallReleaseRequest,
 	actionConfig *action.Configuration,
+	impersonationExpiry time.Time,
 ) {
+	if h.impersonationExpired(impersonationExpiry, "uninstall", req.Name) {
+		return
+	}
+
+	// Get uninstall client
 	uninstallClient := action.NewUninstall(actionConfig)
 	uninstallClient.Timeout = releaseOperationTimeoutFor(ctx)
 
@@ -660,8 +703,10 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
 	h.startReleaseOperation(func(ctx context.Context) {
-		h.rollbackRelease(ctx, req, actionConfig)
+		h.rollbackRelease(ctx, req, actionConfig, impersonationExpiry)
 	})
 
 	response := map[string]string{
@@ -686,7 +731,12 @@ func (h *Handler) rollbackRelease(
 	ctx context.Context,
 	req RollbackReleaseRequest,
 	actionConfig *action.Configuration,
+	impersonationExpiry time.Time,
 ) {
+	if h.impersonationExpired(impersonationExpiry, "rollback", req.Name) {
+		return
+	}
+
 	rollbackClient := action.NewRollback(actionConfig)
 	rollbackClient.Version = req.Revision
 	rollbackClient.Timeout = releaseOperationTimeoutFor(ctx)
@@ -792,8 +842,10 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
 	h.startReleaseOperation(func(ctx context.Context) {
-		h.installRelease(ctx, req, actionConfig)
+		h.installRelease(ctx, req, actionConfig, impersonationExpiry)
 	})
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "install request accepted")
@@ -1288,6 +1340,7 @@ func (h *Handler) installRelease(
 	ctx context.Context,
 	req InstallRequest,
 	actionConfig *action.Configuration,
+	impersonationExpiry time.Time,
 ) {
 	installClient := action.NewInstall(actionConfig)
 	installClient.ReleaseName = req.Name
@@ -1356,6 +1409,10 @@ func (h *Handler) installRelease(
 
 	installClient.Timeout = releaseOperationTimeoutFor(ctx)
 
+	if h.impersonationExpired(impersonationExpiry, "install", req.Name) {
+		return
+	}
+
 	if _, err = installClient.Run(chart, values); err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
 			err, "installing chart")
@@ -1421,8 +1478,10 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
 	h.startReleaseOperation(func(ctx context.Context) {
-		h.upgradeRelease(ctx, req, actionConfig)
+		h.upgradeRelease(ctx, req, actionConfig, impersonationExpiry)
 	})
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "upgrade request accepted")
@@ -1475,6 +1534,7 @@ func (h *Handler) upgradeRelease(
 	ctx context.Context,
 	req UpgradeReleaseRequest,
 	actionConfig *action.Configuration,
+	impersonationExpiry time.Time,
 ) {
 	upgradeClient := action.NewUpgrade(actionConfig)
 	upgradeClient.Namespace = req.Namespace
@@ -1541,6 +1601,11 @@ func (h *Handler) upgradeRelease(
 
 	upgradeClient.Timeout = releaseOperationTimeoutFor(ctx)
 
+	if h.impersonationExpired(impersonationExpiry, "upgrade", req.Name) {
+		return
+	}
+
+	// Upgrade chart
 	_, err = upgradeClient.Run(req.Name, chart, values)
 	if err != nil {
 		h.logActionState(zlog.Error(), err, "upgrade", req.Namespace, req.Chart, req.Name, failed, "chart upgrade failed")

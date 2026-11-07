@@ -122,6 +122,53 @@ func TestMultiplexerWebSocketOriginPolicy(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
+func TestCheckOrigin_AllowsAnyOriginWhenImpersonationDisabled(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "http://headlamp.example.com/wsMultiplexer", nil)
+	req.Header.Set("Origin", "https://evil.example.com")
+
+	assert.True(t, m.upgrader.CheckOrigin(req),
+		"origin must stay unrestricted for deployments that never enable impersonation")
+}
+
+func TestCheckOrigin_RejectsCrossOriginWhenImpersonationEnabled(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	m.oidcUseImpersonationEnabled = true
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "http://headlamp.example.com/wsMultiplexer", nil)
+	req.Header.Set("Origin", "https://evil.headlamp.example.com")
+
+	assert.False(t, m.upgrader.CheckOrigin(req),
+		"a same-site sibling subdomain must not be able to open the impersonation-authenticated socket")
+}
+
+func TestCheckOrigin_AllowsSameOriginWhenImpersonationEnabled(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	m.oidcUseImpersonationEnabled = true
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "http://headlamp.example.com/wsMultiplexer", nil)
+	req.Header.Set("Origin", "http://headlamp.example.com")
+
+	assert.True(t, m.upgrader.CheckOrigin(req))
+}
+
+func TestCheckOrigin_AllowsMissingOriginWhenImpersonationEnabled(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	m.oidcUseImpersonationEnabled = true
+
+	// A request with no Origin header was not sent by a browser page making a cross-origin
+	// request in the first place (e.g. kubectl-style or server-side WebSocket clients never
+	// send one), so it is not the CSRF-style scenario this check defends against.
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "http://headlamp.example.com/wsMultiplexer", nil)
+
+	assert.True(t, m.upgrader.CheckOrigin(req))
+}
+
 func TestHandleClientWebSocket(t *testing.T) {
 	contextStore := kubeconfig.NewContextStore()
 	m := NewMultiplexer(contextStore, false)
@@ -735,7 +782,7 @@ func TestRemoveConnection_DoesNotRemoveReplacementInstalledUnderSameKey(t *testi
 	defer clientServer.Close()
 
 	oldConn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
-	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user")
+	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn)
 	m.connections[connKey] = oldConn
 
 	// A replacement is established and installed under the same key before the old reader's
@@ -744,7 +791,7 @@ func TestRemoveConnection_DoesNotRemoveReplacementInstalledUnderSameKey(t *testi
 	newConn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
 	m.connections[connKey] = newConn
 
-	m.removeConnection(oldConn)
+	m.removeConnection(connKey)
 
 	got, exists := m.connections[connKey]
 	assert.True(t, exists, "the replacement connection must remain tracked after the old reader's cleanup")

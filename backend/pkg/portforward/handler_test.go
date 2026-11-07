@@ -373,7 +373,7 @@ func TestGetPortForwardsClusterNameNotExposingUserID(t *testing.T) {
 	listReq.Header.Set("X-HEADLAMP-USER-ID", userID)
 	listReq = mux.SetURLVars(listReq, map[string]string{"clusterName": clusterName})
 
-	portforward.GetPortForwards(ch, contextKey, listResp, listReq)
+	portforward.GetPortForwards(ch, contextKey, nil, listResp, listReq)
 
 	listRes := listResp.Result()
 	defer func() { _ = listRes.Body.Close() }()
