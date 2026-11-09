@@ -3192,7 +3192,7 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, false)
+	return kubeconfig.LoadContextsFromAPIConfig(conf, kubeconfig.DynamicCluster, false)
 }
 
 // handleLoadErrors handles the load errors.
@@ -3412,16 +3412,32 @@ func (c *HeadlampConfig) updateCustomContextToCache(
 		return []error{fmt.Errorf("context %q not found in kubeconfig", contextName)}
 	}
 
+	contextSource := c.dynamicClusterSource()
+	if source == kubeConfigSource {
+		contextSource = kubeconfig.KubeConfig
+	}
+
+	contexts, errs := kubeconfig.LoadContextsFromAPIConfig(config, contextSource, false)
+	// Reject before touching the store so a failed reload cannot leave the
+	// cache partially updated.
+	if len(errs) > 0 {
+		logger.Log(logger.LevelError, nil, errors.Join(errs...), "loading contexts from kubeconfig")
+
+		return errs
+	}
+
+	if len(contexts) == 0 {
+		logger.Log(logger.LevelError, nil, errs, "no contexts found in kubeconfig")
+		errs = append(errs, errors.New("no contexts found in kubeconfig"))
+
+		return errs
+	}
+
 	original, err := c.KubeConfigStore.GetContext(clusterName)
 	exists := err == nil
 
 	if errors.Is(err, cache.ErrNotFound) {
 		// A valid context can be renamed before it has been added to the cache.
-		contextSource := kubeconfig.DynamicCluster
-		if source == kubeConfigSource {
-			contextSource = kubeconfig.KubeConfig
-		}
-
 		original = &kubeconfig.Context{
 			Cluster:               config.Clusters[context.Cluster],
 			AuthInfo:              config.AuthInfos[context.AuthInfo],
