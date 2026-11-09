@@ -608,7 +608,16 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 		return nil, errors.New("clientConfig is nil")
 	}
 
-	return clientConfig.ClientConfig()
+	restConf, err := clientConfig.ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	if c.Source == DynamicCluster && restConf.ExecProvider != nil {
+		return nil, fmt.Errorf("exec credential plugins are not permitted in dynamic clusters")
+	}
+
+	return restConf, nil
 }
 
 // useOwnTransport gives the proxy of a KubeConfig context a transport of its
@@ -1720,6 +1729,13 @@ func convertToContext(contextName string, clientConfig *api.Config, source int, 
 	}
 
 	authInfo := clientConfig.AuthInfos[context.AuthInfo]
+
+	if source == DynamicCluster && authInfo != nil && authInfo.Exec != nil {
+		return Context{}, ContextError{
+			ContextName: contextName,
+			Reason:      "exec credential plugins are not permitted in dynamic clusters",
+		}
+	}
 
 	newContext := Context{
 		Name:                  MakeDNSFriendly(contextName),
