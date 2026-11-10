@@ -12,6 +12,27 @@ come from the in-cluster deployment rather than from a dev server.
 The setup below mirrors what CI does in `.github/workflows/build-container.yml`,
 which is the reference if anything here drifts.
 
+## Authorization cache process E2E
+
+`tests/authorizationCache.spec.ts` is a cluster-independent process E2E suite.
+It builds the production Headlamp backend, starts that binary against a
+deterministic mTLS Kubernetes API fixture, and drives requests through Headlamp's
+external HTTP cluster API. It does not call cache-package internals.
+
+The suite covers client-certificate rotation, same-name context and bearer-user
+isolation across config replacement, concurrent capacity pressure across
+separate Headlamp processes, and removal barriers that reject late clientset
+completion before observing a real cache hit for the replacement connection.
+
+Run it from `e2e-tests/` with:
+
+```bash
+npx playwright test tests/authorizationCache.spec.ts --project=chromium
+```
+
+It requires Go and Node.js but not Kind, kubectl, Chromium navigation, or a
+pre-running Headlamp instance.
+
 ## Setup
 
 Run these commands from the repository root on Linux with Docker running and
