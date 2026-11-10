@@ -607,7 +607,7 @@ func TestVerifyUserTimesOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(done) })
 
-	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	start := time.Now()
@@ -1080,7 +1080,7 @@ func TestReleaseWorkerFailures(t *testing.T) {
 
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	h.uninstallRelease(UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg, time.Time{})
@@ -1099,7 +1099,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.True(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1108,7 +1108,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "system:anonymous")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.False(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1172,7 +1172,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -1380,7 +1380,7 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default")
+	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default", time.Time{})
 	require.NoError(t, err)
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "anon-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
@@ -1399,7 +1399,7 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, rel, "alice")
 	defer srv.Close()
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
