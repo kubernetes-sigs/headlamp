@@ -334,7 +334,7 @@ func runInstallAndUpgrade(t *testing.T, h *Handler, delay time.Duration) *hookTi
 	slowServer := newSlowIdentityServer(t, apiServer.URL, delay)
 	recorder := &hookTimeoutRecorder{PrintingKubeClient: kubefake.PrintingKubeClient{Out: io.Discard}}
 
-	cfg, err := NewActionConfig(clientConfigFor(slowServer.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(slowServer.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	cfg.KubeClient = recorder

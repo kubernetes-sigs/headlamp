@@ -95,14 +95,12 @@ func (u *unauthorizedRESTGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig 
 func TestImpersonationExpired_PastDeadlineRecordsFailedStatus(t *testing.T) {
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	expired := h.impersonationExpired(time.Now().Add(-time.Minute), "install", "test-release")
+	expired := h.impersonationExpired(time.Now().Add(-time.Minute), "install", "default", "test-release")
 
 	assert.True(t, expired)
 
-	statusVal, err := h.Cache.Get(context.Background(), "helm_install_test-release")
+	got, err := h.getReleaseStatusForNamespace("install", "default", "test-release")
 	require.NoError(t, err)
-
-	got := statusVal.(stat)
 	assert.Equal(t, "failed", got.Status)
 	require.NotNil(t, got.Err)
 	assert.Contains(t, *got.Err, "authorization expired")
@@ -111,18 +109,18 @@ func TestImpersonationExpired_PastDeadlineRecordsFailedStatus(t *testing.T) {
 func TestImpersonationExpired_FutureDeadlineIsNoop(t *testing.T) {
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	expired := h.impersonationExpired(time.Now().Add(time.Hour), "install", "test-release")
+	expired := h.impersonationExpired(time.Now().Add(time.Hour), "install", "default", "test-release")
 
 	assert.False(t, expired)
 
-	_, err := h.Cache.Get(context.Background(), "helm_install_test-release")
+	_, err := h.getReleaseStatusForNamespace("install", "default", "test-release")
 	assert.Error(t, err, "no status should be recorded while the deadline has not passed yet")
 }
 
 func TestImpersonationExpired_ZeroTimeIsNoop(t *testing.T) {
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	expired := h.impersonationExpired(time.Time{}, "install", "test-release")
+	expired := h.impersonationExpired(time.Time{}, "install", "default", "test-release")
 
 	assert.False(t, expired, "a zero Time means impersonation does not apply, never a deadline already in the past")
 }
@@ -155,10 +153,9 @@ func TestUninstallRelease_RefusesExpiredImpersonation(t *testing.T) {
 		time.Now().Add(-time.Minute),
 	)
 
-	statusVal, err := h.Cache.Get(context.Background(), "helm_uninstall_test-release")
+	got, err := h.getReleaseStatusForNamespace("uninstall", "default", "test-release")
 	require.NoError(t, err)
 
-	got := statusVal.(stat)
 	assert.Equal(t, "failed", got.Status)
 	require.NotNil(t, got.Err)
 	assert.Contains(t, *got.Err, "authorization expired")
@@ -900,7 +897,7 @@ func TestVerifyUserTimesOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(done) })
 
-	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	start := time.Now()
@@ -1373,7 +1370,7 @@ func TestReleaseWorkerFailures(t *testing.T) {
 
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg, time.Time{})
@@ -1393,7 +1390,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.True(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1402,7 +1399,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "system:anonymous")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.False(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1431,7 +1428,7 @@ func TestVerifyUser(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 
-		cfg, err := NewActionConfig(clientConfigFor(server.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(server.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.True(t, VerifyUser(cfg, InstallRequest{}))
 		assert.False(t, VerifyUser(cfg, InstallRequest{}))
@@ -1496,7 +1493,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -1721,7 +1718,7 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, rel, "alice")
 	defer srv.Close()
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
@@ -1762,7 +1759,7 @@ func TestInstallRelease_UnauthorizedUser_RecordsFailure(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default")
+	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	req := InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{

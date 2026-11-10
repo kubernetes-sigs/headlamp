@@ -167,14 +167,19 @@ func (r *chartDownloadSlotRegistry) releaseOwner(ownerID string, owner *chartDow
 // its own, so this package is the only thing that can stop such an action from completing under
 // a session that has already ended. Without recording a status, GetReleaseStatus would also
 // keep reporting "processing" forever instead of ever explaining why the action stopped.
-func (h *Handler) impersonationExpired(impersonationExpiry time.Time, actionName, releaseName string) bool {
+func (h *Handler) impersonationExpired(impersonationExpiry time.Time, actionName, namespace, releaseName string) bool {
 	if !(kubeconfig.Impersonation{Expiry: impersonationExpiry}).Expired() {
 		return false
 	}
 
 	err := errors.New("authorization expired before the action finished")
 	logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: releaseName}, err, actionName)
-	h.setReleaseStatusSilent(actionName, releaseName, failed, err)
+	// Namespace-scoped, matching the processing status this same action already wrote before
+	// starting (see setReleaseStatusForNamespace above each call site): the unscoped key
+	// setReleaseStatusSilent would otherwise write to is never the one getReleaseStatusForNamespace
+	// reads back, leaving a namespace-scoped poller seeing "processing" forever instead of this
+	// failure.
+	h.setReleaseStatusSilentForNamespace(actionName, namespace, releaseName, failed, err)
 
 	return true
 }
@@ -307,7 +312,7 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 		namespace = *req.Namespace
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, namespace)
+	actionConfig, err := NewActionConfig(clientConfig, namespace, time.Time{})
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "list_releases"},
 			err, "creating action config")
@@ -397,7 +402,7 @@ func (h *Handler) GetRelease(clientConfig clientcmd.ClientConfig, w http.Respons
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, time.Time{})
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetRelease},
 			err, "creating action config")
@@ -477,7 +482,7 @@ func (h *Handler) GetReleaseHistory(clientConfig clientcmd.ClientConfig, w http.
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, time.Time{})
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetReleaseHistory},
 			err, "creating action config")
@@ -559,7 +564,9 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, impersonationExpiry)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease},
 			err, "creating action config")
@@ -587,8 +594,6 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 
 		return
 	}
-
-	impersonationExpiry := impersonationExpiryFromRequest(r)
 
 	h.startReleaseOperation(func(ctx context.Context) {
 		h.uninstallRelease(ctx, req, actionConfig, impersonationExpiry)
@@ -619,7 +624,7 @@ func (h *Handler) uninstallRelease(
 	actionConfig *action.Configuration,
 	impersonationExpiry time.Time,
 ) {
-	if h.impersonationExpired(impersonationExpiry, "uninstall", req.Name) {
+	if h.impersonationExpired(impersonationExpiry, "uninstall", req.Namespace, req.Name) {
 		return
 	}
 
@@ -675,7 +680,9 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, impersonationExpiry)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "rollback_release"},
 			err, "creating action config")
@@ -702,8 +709,6 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 
 		return
 	}
-
-	impersonationExpiry := impersonationExpiryFromRequest(r)
 
 	h.startReleaseOperation(func(ctx context.Context) {
 		h.rollbackRelease(ctx, req, actionConfig, impersonationExpiry)
@@ -733,7 +738,7 @@ func (h *Handler) rollbackRelease(
 	actionConfig *action.Configuration,
 	impersonationExpiry time.Time,
 ) {
-	if h.impersonationExpired(impersonationExpiry, "rollback", req.Name) {
+	if h.impersonationExpired(impersonationExpiry, "rollback", req.Namespace, req.Name) {
 		return
 	}
 
@@ -825,7 +830,9 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, impersonationExpiry)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "install_release"},
 			err, "creating action config")
@@ -841,8 +848,6 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 
 		return
 	}
-
-	impersonationExpiry := impersonationExpiryFromRequest(r)
 
 	h.startReleaseOperation(func(ctx context.Context) {
 		h.installRelease(ctx, req, actionConfig, impersonationExpiry)
@@ -1409,7 +1414,7 @@ func (h *Handler) installRelease(
 
 	installClient.Timeout = releaseOperationTimeoutFor(ctx)
 
-	if h.impersonationExpired(impersonationExpiry, "install", req.Name) {
+	if h.impersonationExpired(impersonationExpiry, "install", req.Namespace, req.Name) {
 		return
 	}
 
@@ -1454,7 +1459,9 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	actionConfig, err := NewActionConfig(clientConfig, req.Namespace)
+	impersonationExpiry := impersonationExpiryFromRequest(r)
+
+	actionConfig, err := NewActionConfig(clientConfig, req.Namespace, impersonationExpiry)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "upgrade_release"},
 			err, "creating action config")
@@ -1477,8 +1484,6 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		handleError(w, req.Name, err, "setting status", http.StatusInternalServerError)
 		return
 	}
-
-	impersonationExpiry := impersonationExpiryFromRequest(r)
 
 	h.startReleaseOperation(func(ctx context.Context) {
 		h.upgradeRelease(ctx, req, actionConfig, impersonationExpiry)
@@ -1601,7 +1606,7 @@ func (h *Handler) upgradeRelease(
 
 	upgradeClient.Timeout = releaseOperationTimeoutFor(ctx)
 
-	if h.impersonationExpired(impersonationExpiry, "upgrade", req.Name) {
+	if h.impersonationExpired(impersonationExpiry, "upgrade", req.Namespace, req.Name) {
 		return
 	}
 
