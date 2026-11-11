@@ -80,6 +80,18 @@ function resetAccessibleNamespacesLocally(cluster?: string) {
   });
 }
 
+let credentialChangeSequence = 0;
+
+function dispatchCredentialsChanged(cluster?: string) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('headlamp-credentials-changed', {
+        detail: { cluster, changeId: ++credentialChangeSequence },
+      })
+    );
+  }
+}
+
 // The authentication cookie is shared by all tabs, so an identity change in one
 // tab also changes the identity of the others. The message only names the
 // cluster, never a credential. Receivers reset locally without re-broadcasting.
@@ -90,8 +102,22 @@ const identityResetChannel =
 if (identityResetChannel) {
   identityResetChannel.onmessage = (event: MessageEvent) => {
     const cluster = event.data?.cluster;
-    resetAccessibleNamespacesLocally(typeof cluster === 'string' && cluster ? cluster : undefined);
+    const validCluster = typeof cluster === 'string' && cluster ? cluster : undefined;
+    if (event.data?.type === 'token-refreshed') {
+      dispatchCredentialsChanged(validCluster);
+      return;
+    }
+    resetAccessibleNamespacesLocally(validCluster);
   };
+}
+
+/**
+ * Reconnects cookie-authenticated transports after the backend refreshes an
+ * OIDC token without clearing cached data for the same identity.
+ */
+export function notifyTokenRefreshed(cluster?: string) {
+  dispatchCredentialsChanged(cluster);
+  identityResetChannel?.postMessage({ type: 'token-refreshed', cluster });
 }
 
 /**
