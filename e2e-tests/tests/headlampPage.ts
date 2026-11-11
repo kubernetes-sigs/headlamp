@@ -105,10 +105,24 @@ export class HeadlampPage {
       // Opaque fixture tokens have no JWT expiry; the route will require reauthentication.
     }
     const oldCookies = await this.page.context().cookies();
+    const clusterCookiePath = `${basePath}/clusters/${cluster}`;
+    const multiplexerCookiePath = `${basePath}/wsMultiplexer`;
+
     for (const cookie of oldCookies) {
       if (
-        cookie.name.startsWith(`headlamp-auth-${cookieCluster}.`) ||
-        cookie.name === `headlamp-auth-expiry-${cookieCluster}` ||
+        cookie.domain === testURL.hostname &&
+        cookie.path === clusterCookiePath &&
+        (cookie.name.startsWith(`headlamp-auth-${cookieCluster}.`) ||
+          cookie.name === `headlamp-auth-expiry-${cookieCluster}`)
+      ) {
+        await this.page.context().clearCookies({
+          name: cookie.name,
+          domain: cookie.domain,
+          path: cookie.path,
+        });
+      } else if (
+        cookie.domain === testURL.hostname &&
+        cookie.path === multiplexerCookiePath &&
         cookie.name.startsWith(`headlamp-multiplexer-auth-${multiplexerCluster}.`)
       ) {
         await this.page.context().clearCookies({

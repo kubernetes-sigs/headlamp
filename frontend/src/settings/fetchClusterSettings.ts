@@ -14,17 +14,29 @@
  * limitations under the License.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { decodeBase64 } from '../helpers/base64';
+import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
+import {
+  getClusterIdentityGeneration,
+  IDENTITY_RESET_EVENT,
+  registerIdentityQueryClient,
+  registerIdentitySettingsStore,
+} from '../lib/queryClient';
 import { useTypedSelector } from '../redux/hooks';
 import type { SettingsSource } from './adminSettingsSlice';
-import { setClusterSettings } from './adminSettingsSlice';
+import { clearClusterSettings, setClusterSettings } from './adminSettingsSlice';
 
 const SETTINGS_DATA_KEY = 'settings.json';
 const REFETCH_INTERVAL = 60_000; // 1 minute
+type SettingsFetchResult = { data: Record<string, any> | null; failed: boolean };
+export type ClusterSettingsSnapshot = {
+  settings: Record<string, any>;
+  completeClusters: string[];
+};
 
 /**
  * Deep merges source into target. Arrays and non-plain-objects are overwritten,
@@ -65,10 +77,10 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>): Re
  * `disabled` is a UI affordance, not a confidentiality boundary — anything
  * sensitive must be protected via RBAC on the underlying ConfigMap/Secret.
  */
-export async function fetchSource(
+async function fetchSourceResult(
   clusterName: string,
   source: SettingsSource
-): Promise<Record<string, any> | null> {
+): Promise<SettingsFetchResult> {
   const ns = source.namespace ?? 'headlamp-tools';
   const isSecret = source.type?.toLowerCase() === 'secret';
   const resourceType = isSecret ? 'secrets' : 'configmaps';
@@ -89,13 +101,23 @@ export async function fetchSource(
     }
 
     if (typeof raw !== 'string') {
-      return null;
+      return { data: null, failed: false };
     }
 
-    return JSON.parse(raw);
-  } catch {
-    return null;
+    return { data: JSON.parse(raw), failed: false };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return { data: null, failed: false };
+    }
+    return { data: null, failed: true };
   }
+}
+
+export async function fetchSource(
+  clusterName: string,
+  source: SettingsSource
+): Promise<Record<string, any> | null> {
+  return (await fetchSourceResult(clusterName, source)).data;
 }
 
 /**
@@ -105,17 +127,20 @@ export async function fetchSource(
 async function fetchClusterSources(
   clusterName: string,
   sources: SettingsSource[]
-): Promise<Record<string, any> | null> {
+): Promise<SettingsFetchResult> {
   let merged: Record<string, any> | null = null;
 
   for (const source of sources) {
-    const data = await fetchSource(clusterName, source);
+    const { data, failed } = await fetchSourceResult(clusterName, source);
+    if (failed) {
+      return { data: null, failed: true };
+    }
     if (data !== null) {
       merged = merged ? deepMerge(merged, data) : structuredClone(data);
     }
   }
 
-  return merged;
+  return { data: merged, failed: false };
 }
 
 /**
@@ -150,27 +175,31 @@ function resolveClusterNames(
 export async function fetchAllClusterSettings(
   sources: Record<string, SettingsSource[]>,
   knownClusters: string[]
-): Promise<Record<string, any>> {
+): Promise<ClusterSettingsSnapshot> {
   const targets = resolveClusterNames(sources, knownClusters);
   if (targets.length === 0) {
-    return {};
+    return { settings: {}, completeClusters: [] };
   }
 
   const entries = await Promise.all(
     targets.map(async ({ clusterName, clusterSources }) => {
-      const data = await fetchClusterSources(clusterName, clusterSources);
-      return data !== null ? ([clusterName, data] as const) : null;
+      const identityGeneration = getClusterIdentityGeneration(clusterName);
+      const result = await fetchClusterSources(clusterName, clusterSources);
+      return [clusterName, result, identityGeneration] as const;
     })
   );
 
   const result: Record<string, any> = {};
-  for (const entry of entries) {
-    if (entry !== null) {
-      result[entry[0]] = entry[1];
+  const completeClusters = new Set<string>();
+  for (const [clusterName, outcome, identityGeneration] of entries) {
+    if (getClusterIdentityGeneration(clusterName) === identityGeneration && !outcome.failed) {
+      completeClusters.add(clusterName);
+      if (outcome.data !== null) {
+        result[clusterName] = outcome.data;
+      }
     }
   }
-
-  return result;
+  return { settings: result, completeClusters: [...completeClusters] };
 }
 
 /**
@@ -179,23 +208,72 @@ export async function fetchAllClusterSettings(
  */
 export function useClusterDefinedSettings() {
   const dispatch = useDispatch();
+  const queryClient = useQueryClient();
+  const settingsStore = useStore();
   const sources = useTypedSelector(state => state.adminSettings.sources);
   const clusters = useTypedSelector(state => state.config.clusters);
+  const currentClusterSettings = useTypedSelector(state => state.adminSettings.clusterSettings);
 
   const knownClusterNames = useMemo(() => (clusters ? Object.keys(clusters) : []), [clusters]);
 
   const hasSources = Object.keys(sources).length > 0;
+  useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
+  useEffect(() => registerIdentitySettingsStore(settingsStore), [settingsStore]);
 
-  const { data } = useQuery({
+  const { data: snapshot } = useQuery({
     queryKey: ['cluster-defined-settings', sources, knownClusterNames],
     queryFn: () => fetchAllClusterSettings(sources, knownClusterNames),
     enabled: hasSources && knownClusterNames.length > 0,
     refetchInterval: REFETCH_INTERVAL,
+    structuralSharing: false,
   });
+  const data = snapshot?.settings;
 
   useEffect(() => {
-    if (data) {
-      dispatch(setClusterSettings(data));
+    const reset = (event: Event) => {
+      const cluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
+      dispatch(clearClusterSettings(cluster));
+    };
+    window.addEventListener(IDENTITY_RESET_EVENT, reset);
+    return () => window.removeEventListener(IDENTITY_RESET_EVENT, reset);
+  }, [dispatch]);
+
+  useEffect(() => {
+    const configuredClusters = new Set(
+      resolveClusterNames(sources, knownClusterNames).map(target => target.clusterName)
+    );
+    if (!data) {
+      const pruned = Object.fromEntries(
+        Object.entries(currentClusterSettings).filter(([cluster]) =>
+          configuredClusters.has(cluster)
+        )
+      );
+      if (Object.keys(pruned).length !== Object.keys(currentClusterSettings).length) {
+        dispatch(setClusterSettings(pruned));
+      }
+      return;
     }
-  }, [data, dispatch]);
+
+    if (data) {
+      const completeClusters = new Set(snapshot?.completeClusters ?? []);
+      const nextSettings = { ...currentClusterSettings, ...data };
+      for (const cluster of Object.keys(currentClusterSettings)) {
+        if (
+          !configuredClusters.has(cluster) ||
+          (!(cluster in data) && completeClusters.has(cluster))
+        ) {
+          delete nextSettings[cluster];
+        }
+      }
+      if (
+        Object.entries(nextSettings).every(
+          ([cluster, settings]) => currentClusterSettings[cluster] === settings
+        ) &&
+        Object.keys(nextSettings).length === Object.keys(currentClusterSettings).length
+      ) {
+        return;
+      }
+      dispatch(setClusterSettings(nextSettings));
+    }
+  }, [currentClusterSettings, data, dispatch, knownClusterNames, snapshot, sources]);
 }
