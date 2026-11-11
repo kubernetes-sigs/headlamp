@@ -158,6 +158,15 @@ export function getClusterIdentityGeneration(cluster: string) {
 }
 
 const identityGenerationsByObject = new WeakMap<object, Map<string, string>>();
+const listSnapshotCompleteness = new WeakMap<object, boolean>();
+
+export function rememberListSnapshotCompleteness(items: object, complete: boolean) {
+  listSnapshotCompleteness.set(items, complete);
+}
+
+export function getListSnapshotCompleteness(items: object | null | undefined) {
+  return items ? listSnapshotCompleteness.get(items) : undefined;
+}
 
 export function captureObjectIdentityGeneration(data: object, cluster: string): string {
   let generations = identityGenerationsByObject.get(data);
