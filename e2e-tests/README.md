@@ -296,6 +296,13 @@ Both Dex users use the fixture password `headlamp-e2e-password`. The generated
 `tests/watchRecovery.spec.ts` adds four browser scenarios without starting pods
 or creating clusters:
 
+Current security model: v2 watches use a dedicated, chunked `/wsMultiplexer`
+HttpOnly cookie; authentication-change notifications replace active transports;
+cluster identity resets fence cached rows and retained settings; and refresh
+tokens remain owned by their OIDC client and issuer. Any earlier descriptions
+that say the authentication scope and APIs are unchanged are historical notes,
+not the current contract.
+
 - List expiry while recovery is pending/forbidden: cached rows stay usable,
   mutations during the gap are reconciled by a fresh snapshot, and watching
   resumes at its cursor when connectivity returns.
@@ -352,6 +359,33 @@ recovery. Restart the backend after changing the frontend build: it loads the
 HTML entry point at startup. Real-backend v2 client isolation and cursor
 replacement are separately covered by `backend/e2e/multiplexer_test.go`.
 No CI workflow changes or additional dependencies are required.
+
+### Related watch and identity E2E scenarios
+
+The following opt-in specs share `HEADLAMP_WATCH_E2E=true`,
+`HEADLAMP_WATCH_E2E_CLUSTER`, and `HEADLAMP_WATCH_E2E_CONTEXT`, but have
+different frontend and fixture requirements:
+
+- `snapshotRecovery.spec.ts` requires the default multiplexer-enabled frontend
+  build. It creates and deletes Pods and therefore needs `HEADLAMP_SA_TOKEN`
+  with get/list/watch permissions for Pods plus kubectl permissions to create
+  namespaces and run or delete Pods. The runner must be able to pull
+  `registry.k8s.io/pause:3.9`.
+- `recoveryUi.spec.ts` requires the multiplexer-enabled build for its injected
+  recovery scenario; the optional workload API scenario can also run against
+  the legacy build. Set `HEADLAMP_WATCH_E2E_TRANSPORT=legacy` to skip the
+  v2-only scenario.
+- `identityReset.spec.ts` exercises both browser token identities with a real
+  Secret. It requires permission to create a namespace, Secret,
+  ServiceAccounts, Role, RoleBinding, and service-account tokens. The browser
+  token for `editor` receives get/list/watch/patch/update on Secrets; the
+  replacement `denied` identity intentionally has none.
+
+Use `HEADLAMP_WATCH_E2E_TRANSPORT=legacy` when running `watchRecovery.spec.ts`
+against a frontend built with
+`REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER=false`. The no-Pods fixture statement
+above remains specific to `watchRecovery.spec.ts`; the other specs create the
+resources documented here.
 
 ## Run all tests
 

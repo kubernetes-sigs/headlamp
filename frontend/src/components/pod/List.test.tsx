@@ -76,6 +76,18 @@ vi.mock('../common/Resource/ResourceTable', () => ({
 }));
 
 describe('PodListRenderer', () => {
+  it('preserves incomplete snapshot state for derived empty pod rows', () => {
+    const error = new Error('initial pod LIST failed') as any;
+
+    render(
+      <PodListRenderer pods={[]} metrics={null} errors={[error]} hasCompleteSnapshot={false} />
+    );
+
+    expect(listViewProps.current.data).toEqual([]);
+    expect(listViewProps.current.errors).toEqual([error]);
+    expect(listViewProps.current.hasCompleteSnapshot).toBe(false);
+  });
+
   it('shows loaded counts and disables load more while a page is loading', async () => {
     let finishLoading!: () => void;
     const onLoadMore = vi.fn(() => new Promise<void>(resolve => (finishLoading = resolve)));
