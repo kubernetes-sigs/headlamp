@@ -127,6 +127,85 @@ func TestGetClusterConfigWithFallback(t *testing.T) {
 	assert.Nil(t, config)
 }
 
+// TestGetClusterContextWithFallbackPrefersUploadedCluster checks that a cluster a
+// user uploaded, which is stored under its stateless context key, is found, and is
+// used over a shared cluster of the same name, as the cluster proxy does, since the
+// frontend sends the user's other requests for that cluster there.
+func TestGetClusterContextWithFallbackPrefersUploadedCluster(t *testing.T) {
+	const (
+		shared   = "https://shared.example.com"
+		uploaded = "https://uploaded.example.com"
+	)
+
+	userKey := statelessContextKey("prod", "user")
+	both := map[string]string{"prod": shared, userKey: uploaded}
+
+	tests := []struct {
+		name    string
+		servers map[string]string
+		userID  string
+		want    string
+	}{
+		{"uploaded only", map[string]string{userKey: uploaded}, "user", uploaded},
+		{"shared only", map[string]string{"prod": shared}, "user", shared},
+		{"both", both, "user", uploaded},
+		{"both, another user", both, "other", shared},
+		{"no user", map[string]string{"prod": shared}, "", shared},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := kubeconfig.NewContextStore()
+			for key, server := range tt.servers {
+				require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+					Cluster: &api.Cluster{Server: server},
+				}, key, time.Minute))
+			}
+
+			found, err := NewMultiplexer(store, false).getClusterContextWithFallback("prod", tt.userID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, found.Cluster.Server)
+		})
+	}
+}
+
+// TestGetOrCreateConnectionUsesUploadedClusterCredentials checks that a cluster the
+// user uploaded with its own credentials is used without an auth cookie, although a
+// shared cluster of the same name requires users to log in.
+func TestGetOrCreateConnectionUsesUploadedClusterCredentials(t *testing.T) {
+	mockServer := createMockKubeAPIServer()
+	defer mockServer.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     "prod",
+		Cluster:  &api.Cluster{Server: "https://shared.example.com"},
+		OidcConf: &kubeconfig.OidcConfig{ClientID: "headlamp", IdpIssuerURL: "https://idp.example.com"},
+	}))
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:     "prod",
+		Cluster:  &api.Cluster{Server: mockServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{Token: "uploaded-token"},
+	}, statelessContextKey("prod", "user"), time.Minute))
+
+	m := NewMultiplexer(store, false)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := Message{ClusterID: "prod", Path: "/api/v1/pods", Query: "watch=true", UserID: "user"}
+
+	conn, err := m.getOrCreateConnection(msg, clientConn, nil)
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+	t.Cleanup(func() { m.removeConnection(conn) })
+
+	// Another user only has the shared cluster, which needs a login.
+	msg.UserID = "other"
+	_, err = m.getOrCreateConnection(msg, clientConn, nil)
+	assert.ErrorIs(t, err, errUserAuthRequired)
+}
+
 func TestCreateConnection(t *testing.T) {
 	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
 	clientConn, _ := createTestWebSocketConnection()
