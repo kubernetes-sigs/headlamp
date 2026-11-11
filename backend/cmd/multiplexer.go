@@ -1478,7 +1478,9 @@ func (m *Multiplexer) getOrCreateConnection(msg Message, clientConn *WSConnLock,
 
 func (m *Multiplexer) validateConnectionRequest(msg Message, token *string) error {
 	if token == nil || strings.TrimSpace(*token) == "" {
-		clusterContext, err := m.kubeConfigStore.GetContext(msg.ClusterID)
+		// The context the connection would be dialed with, which may be one the user
+		// uploaded with its own credentials.
+		clusterContext, err := m.getClusterContextWithFallback(msg.ClusterID, msg.UserID)
 		if err == nil && clusterContext.RequiresUserAuthentication() {
 			return errUserAuthRequired
 		}

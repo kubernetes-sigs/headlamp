@@ -282,6 +282,43 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 	require.Equal(t, "https://only-user.example.com", context.Cluster.Server)
 }
 
+// TestGetOrCreateConnectionUsesUploadedClusterCredentials checks that a cluster the
+// user uploaded with its own credentials is used without an auth cookie, although a
+// shared cluster of the same name requires users to log in.
+func TestGetOrCreateConnectionUsesUploadedClusterCredentials(t *testing.T) {
+	mockServer := createMockKubeAPIServer()
+	defer mockServer.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     "prod",
+		Cluster:  &api.Cluster{Server: "https://shared.example.com"},
+		OidcConf: &kubeconfig.OidcConfig{ClientID: "headlamp", IdpIssuerURL: "https://idp.example.com"},
+	}))
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:     "prod",
+		Cluster:  &api.Cluster{Server: mockServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{Token: "uploaded-token"},
+	}, statelessContextKey("prod", "user"), time.Minute))
+
+	m := NewMultiplexer(store, false)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := Message{ClusterID: "prod", Path: "/api/v1/pods", Query: "watch=true", UserID: "user"}
+
+	conn, err := m.getOrCreateConnection(msg, clientConn, nil)
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+	t.Cleanup(m.cleanupConnections)
+
+	// Another user only has the shared cluster, which needs a login.
+	msg.UserID = "other"
+	_, err = m.getOrCreateConnection(msg, clientConn, nil)
+	assert.ErrorIs(t, err, errUserAuthRequired)
+}
+
 func TestCreateConnection(t *testing.T) {
 	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
 	clientConn, _ := createTestWebSocketConnection()
