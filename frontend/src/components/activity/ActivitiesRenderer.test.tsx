@@ -48,7 +48,7 @@ vi.mock('./ActivityPanel', () => ({ default: () => null }));
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   // launchActivity forces location:'full' on narrow windows; use a wide viewport
   // so split-right activities keep their location in the test store.
   Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
@@ -57,7 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   store.dispatch(activitySlice.actions.reset());
-  vi.runOnlyPendingTimers();
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 

@@ -976,7 +976,6 @@
   "No rules data to be shown.": "Nincsenek megjeleníthető szabályadatok.",
   "Section Name": "Szakasz neve",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "A kereséshez nyomja le a<1>{formatShortcutKey(searchShortcutKey)}</1>billentyűkombinációt",
   "Search resources, pages, clusters by name": "Erőforrások, lapok és fürtök keresése név szerint",
   "Current Namespace": "Aktuális névtér",
   "Set namespace: {{namespace}}": "Névtér beállítása: {{namespace}}",
@@ -1386,5 +1385,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "A kereséshez nyomja le a<1>{{shortcut}}</1>billentyűkombinációt",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }
