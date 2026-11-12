@@ -51,10 +51,12 @@ const (
 	StateClosed ConnectionState = "closed"
 )
 
+// HeartbeatInterval is the interval at which the multiplexer sends heartbeat messages to the
+// client, and how often monitorConnection re-checks an impersonated connection's expiry. It is a
+// var, not a const, so tests can shorten it rather than waiting out a real-sized interval.
+var HeartbeatInterval = 30 * time.Second
+
 const (
-	// HeartbeatInterval is the interval at which the multiplexer pings cluster connections.
-	// It is also the first delay before retrying a failed reconnect.
-	HeartbeatInterval = 30 * time.Second
 	// MaxReconnectBackoff caps the delay between failed reconnect attempts.
 	MaxReconnectBackoff = 10 * time.Minute
 	// HandshakeTimeout is the timeout for the handshake with the client.
@@ -408,15 +410,19 @@ func NewMultiplexer(kubeConfigStore kubeconfig.ContextStore, unsafeUseServiceAcc
 	return m
 }
 
-// checkOrigin allows any origin unless OIDC impersonation is enabled. Once impersonation is
-// enabled, this socket is authenticated by the deployment-scoped auth cookie
-// reissueDeploymentScopedCookie installs (Path=/, so it reaches /wsMultiplexer): that cookie is
-// SameSite=Strict, which blocks a genuinely cross-site page, but not a same-site sibling
-// subdomain -- a page on such a subdomain could still open this socket and have the browser
-// attach the cookie, reading watch data as the impersonated user. Requiring the handshake's
-// Origin, when a browser sends one, to match the request's own Host closes that gap. A request
-// with no Origin header was not sent by a browser page making a cross-origin request in the
-// first place, so it is let through unconditionally, exactly as before this check existed.
+// checkOrigin adds no further restriction unless OIDC impersonation is enabled: the upgrader's
+// CheckOrigin ANDs this with checkWebSocketOrigin, above, which already enforces the baseline
+// same-scheme/same-host policy (with its own native-client bypass) regardless of impersonation.
+// Once impersonation is enabled, this socket is additionally authenticated by the
+// deployment-scoped auth cookie reissueDeploymentScopedCookie installs (Path=/, so it reaches
+// /wsMultiplexer): that cookie is SameSite=Strict, which blocks a genuinely cross-site page, but
+// not a same-site sibling subdomain -- a page on such a subdomain could still open this socket
+// and have the browser attach the cookie, reading watch data as the impersonated user.
+// Requiring the handshake's Origin, when a browser sends one, to match the request's own Host
+// closes that gap. A request with no Origin header was not sent by a browser page making a
+// cross-origin request in the first place, so it is let through unconditionally here, exactly
+// as before this check existed (checkWebSocketOrigin's own, separate check of the same request
+// still applies).
 func (m *Multiplexer) checkOrigin(r *http.Request) bool {
 	if !m.oidcUseImpersonationEnabled {
 		return true
@@ -1177,6 +1183,19 @@ func (m *Multiplexer) handleHeartbeatTick(
 		return nil, false
 	}
 
+	// A healthy upstream watch (pings succeeding, no client message to re-verify against) has
+	// nothing else that ever stops it once its impersonated identity's verified token expires:
+	// handleClusterMessages only forwards upstream events and never checks expiry. Treating this
+	// the same as an expired watch -- telling the client to relist via endExpiredWatch, instead
+	// of just closing the connection -- is what lets its next subscription re-verify credentials
+	// and establish a fresh connection, rather than leaving the stale one registered with nothing
+	// to prompt the frontend to replace it.
+	if conn.impersonationExpired() {
+		m.endExpiredWatch(conn)
+
+		return nil, true
+	}
+
 	if isConnected {
 		err := conn.WSConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(m.heartbeatInterval))
 		if err == nil {
@@ -1236,6 +1255,19 @@ func (m *Multiplexer) backoffReconnect(conn *Connection, failures *int, ticker *
 		"failures":        fmt.Sprintf("%d", *failures),
 		"nextRetryIn":     delay.String(),
 	}, err, "reconnecting to cluster")
+}
+
+// impersonationExpired reports whether c's impersonated identity has expired. It is read under
+// c.mu since the message-processing goroutine concurrently writes it (checkConnectionIdentity,
+// refreshConnectionToken), the same reasoning reconnect's own doc comment gives for its
+// Token/impersonation snapshot above. A connection that does not impersonate (nil) never expires
+// here: its caller-presented token, not this field, governs its own lifetime.
+func (c *Connection) impersonationExpired() bool {
+	c.mu.RLock()
+	imp := c.impersonation
+	c.mu.RUnlock()
+
+	return imp != nil && imp.Expired()
 }
 
 // reconnect replaces the upstream transport for a subscription. A heartbeat can
@@ -1688,7 +1720,7 @@ func (work *clientWork) cancelKey(key connectionKey) {
 
 func (work *clientWork) closeSubscription(key connectionKey) {
 	work.cancelKey(key)
-	conn := work.m.removeConnection(key)
+	conn := work.m.removeConnection(key, nil)
 
 	// Invalidate and close immediately; only the notification waits for work.
 	if conn != nil && conn.closeTransport() {
@@ -2163,17 +2195,11 @@ func (m *Multiplexer) reuseOrReconnectLocked(
 			// The dial this call waited on may have been established for a different
 			// identity, since connKey does not encode it. Reusing it here would be the same
 			// cross-identity leak the exists-from-the-start branch below guards against, so
-			// apply the identical teardown. The map entry is only removed if it is still this
-			// same connection: a concurrent caller may have already superseded it with a
+			// apply the identical teardown. removeConnection only removes the entry if it is
+			// still exactly waited: a concurrent caller may have already superseded it with a
 			// connection of its own by the time this runs, which must not be torn down for a
 			// leak that was this call's own waited, not it.
-			m.mutex.Lock()
-			stillCurrent := m.connections[connKey] == waited
-			m.mutex.Unlock()
-
-			if stillCurrent {
-				m.removeConnection(connKey)
-			}
+			m.removeConnection(connKey, waited)
 
 			waited.safeClose()
 
@@ -2198,15 +2224,9 @@ func (m *Multiplexer) reuseOrReconnectLocked(
 		// else concurrently removes the same entry) breaks its blocked ReadMessage(), which
 		// ends that loop, and removes the stale mapping so the next message establishes a
 		// fresh connection under the new identity instead of finding this one still there.
-		// The map entry is only removed if it is still this same connection, for the same
+		// removeConnection only removes the entry if it is still exactly conn, for the same
 		// reason as the waited case above.
-		m.mutex.Lock()
-		stillCurrent := m.connections[connKey] == conn
-		m.mutex.Unlock()
-
-		if stillCurrent {
-			m.removeConnection(connKey)
-		}
+		m.removeConnection(connKey, conn)
 
 		conn.safeClose()
 
@@ -2973,17 +2993,23 @@ func (m *Multiplexer) getClusterContext(clusterID string) (*kubeconfig.Context, 
 
 // closeConnection closes the upstream connection for a single subscription.
 func (m *Multiplexer) closeConnection(connKey connectionKey) {
-	if conn := m.removeConnection(connKey); conn != nil {
+	if conn := m.removeConnection(connKey, nil); conn != nil {
 		conn.safeClose()
 	}
 }
 
-func (m *Multiplexer) removeConnection(connKey connectionKey) *Connection {
+// removeConnection removes the registry entry for connKey and cancels any in-flight dial for
+// it, returning the removed connection. If expected is non-nil, the entry is only removed (and
+// non-nil returned) when it still holds exactly expected: a replacement may have been installed
+// under the same key since the caller last observed conn, and checking identity under the same
+// lock as the delete -- rather than in a separate, earlier check -- closes the race where that
+// replacement would otherwise be removed instead.
+func (m *Multiplexer) removeConnection(connKey connectionKey, expected *Connection) *Connection {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
 	conn, exists := m.connections[connKey]
-	if !exists {
+	if !exists || (expected != nil && conn != expected) {
 		return nil
 	}
 

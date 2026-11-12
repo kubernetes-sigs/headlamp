@@ -122,6 +122,11 @@ func TestMultiplexerWebSocketOriginPolicy(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
+// TestCheckOrigin_AllowsAnyOriginWhenImpersonationDisabled exercises checkOrigin directly, not
+// the upgrader's combined CheckOrigin: checkWebSocketOrigin (ANDed in alongside this method, see
+// NewMultiplexer) enforces its own same-scheme/same-host baseline unconditionally, so a request
+// built the way this test's "evil" origin is would still be rejected overall. What this method
+// itself must add no further restriction to, unless impersonation is enabled, is checked here.
 func TestCheckOrigin_AllowsAnyOriginWhenImpersonationDisabled(t *testing.T) {
 	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
 
@@ -129,8 +134,8 @@ func TestCheckOrigin_AllowsAnyOriginWhenImpersonationDisabled(t *testing.T) {
 		context.Background(), http.MethodGet, "http://headlamp.example.com/wsMultiplexer", nil)
 	req.Header.Set("Origin", "https://evil.example.com")
 
-	assert.True(t, m.upgrader.CheckOrigin(req),
-		"origin must stay unrestricted for deployments that never enable impersonation")
+	assert.True(t, m.checkOrigin(req),
+		"this layer must stay unrestricted for deployments that never enable impersonation")
 }
 
 func TestCheckOrigin_RejectsCrossOriginWhenImpersonationEnabled(t *testing.T) {
@@ -704,6 +709,53 @@ func TestMonitorConnection(t *testing.T) {
 	assert.Equal(t, StateClosed, conn.Status.State)
 }
 
+// TestMonitorConnection_ClosesOnExpiredImpersonation locks in a fix for a gap where a healthy
+// upstream watch -- heartbeat pings succeeding, no client message to trigger
+// checkConnectionIdentity's per-message re-verification -- had nothing that ever closed it once
+// its impersonated identity's verified token expired: handleClusterMessages only forwards
+// upstream events and never checks expiry itself. monitorConnection's heartbeat tick now checks
+// it independently of whether the ping succeeds, so an expired, otherwise-healthy connection is
+// still closed on the same cadence instead of streaming protected data indefinitely.
+func TestMonitorConnection_ClosesOnExpiredImpersonation(t *testing.T) {
+	originalInterval := HeartbeatInterval
+	HeartbeatInterval = 20 * time.Millisecond
+
+	defer func() { HeartbeatInterval = originalInterval }()
+
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	clientConn, clientServer := createTestWebSocketConnection()
+
+	defer clientServer.Close()
+
+	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
+
+	wsConn, wsServer := createTestWebSocketConnection()
+	defer wsServer.Close()
+
+	conn.WSConn = wsConn.conn
+	conn.impersonation = &kubeconfig.Impersonation{
+		Username: "alice@example.com",
+		Expiry:   time.Now().Add(-time.Minute),
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		m.monitorConnection(conn)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("monitorConnection must close an expired, otherwise-healthy connection on its own, " +
+			"not only when the ping fails or a client message arrives")
+	}
+
+	assert.Equal(t, StateClosed, conn.Status.State)
+	assert.True(t, conn.IsClosed())
+}
+
 func TestUpdateStatus(t *testing.T) {
 	clientConn, clientServer := createTestWebSocketConnection()
 	defer clientServer.Close()
@@ -791,7 +843,7 @@ func TestRemoveConnection_DoesNotRemoveReplacementInstalledUnderSameKey(t *testi
 	newConn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
 	m.connections[connKey] = newConn
 
-	m.removeConnection(connKey)
+	m.removeConnection(connKey, oldConn)
 
 	got, exists := m.connections[connKey]
 	assert.True(t, exists, "the replacement connection must remain tracked after the old reader's cleanup")
