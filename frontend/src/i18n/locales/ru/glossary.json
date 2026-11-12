@@ -19,7 +19,6 @@
   "Namespaces": "Пространства имён",
   "Filter": "Фильтр",
   "Logs: {{ itemName }}": "Журналы: {{ itemName }}",
-  "a8r.io Metadata": "a8r.io Metadata",
   "toggle field visibility": "переключить видимость поля",
   "Container ID": "Идентификатор контейнера",
   "Image Pull Policy": "Политика извлечения образов",

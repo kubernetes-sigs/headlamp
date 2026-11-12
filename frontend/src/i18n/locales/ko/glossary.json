@@ -19,7 +19,6 @@
   "Namespaces": "네임스페이스",
   "Filter": "필터",
   "Logs: {{ itemName }}": "{{ itemName }} 로그",
-  "a8r.io Metadata": "a8r.io 메타데이터",
   "toggle field visibility": "필드 가시성 전환",
   "Container ID": "컨테이너 ID",
   "Image Pull Policy": "이미지 풀 정책",

@@ -983,7 +983,6 @@
   "No rules data to be shown.": "Nessun dato sulle regole da mostrare.",
   "Section Name": "Nome Sezione",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "",
   "Search resources, pages, clusters by name": "Cerca risorse, pagine, cluster per nome",
   "Current Namespace": "",
   "Set namespace: {{namespace}}": "",
@@ -1398,5 +1397,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }

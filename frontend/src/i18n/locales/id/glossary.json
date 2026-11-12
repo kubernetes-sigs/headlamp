@@ -19,7 +19,6 @@
   "Namespaces": "Namespace",
   "Filter": "Filter",
   "Logs: {{ itemName }}": "Log: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "hidupkan/matikan visibilitas bidang",
   "Container ID": "ID Kontainer",
   "Image Pull Policy": "Kebijakan Penarikan Citra",

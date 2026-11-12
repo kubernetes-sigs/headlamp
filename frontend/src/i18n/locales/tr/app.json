@@ -55,5 +55,9 @@
   "Invalid URL": "Geçersiz URL",
   "Application opened with an invalid URL: {{ url }}": "Uygulama geçersiz bir URL'yle açıldı: {{ url }}",
   "OAuth callback failed": "OAuth geri çağrısı başarısız oldu",
-  "The OAuth callback could not be completed. Please try again.": "OAuth geri çağrısı tamamlanamadı. Lütfen yeniden deneyin."
+  "The OAuth callback could not be completed. Please try again.": "OAuth geri çağrısı tamamlanamadı. Lütfen yeniden deneyin.",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

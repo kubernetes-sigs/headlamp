@@ -19,7 +19,6 @@
   "Namespaces": "命名空間",
   "Filter": "篩選",
   "Logs: {{ itemName }}": "日誌: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "切換欄位可見性",
   "Container ID": "容器 ID",
   "Image Pull Policy": "映像檔拉取策略",

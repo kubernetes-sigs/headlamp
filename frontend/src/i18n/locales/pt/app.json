@@ -55,5 +55,9 @@
   "Invalid URL": "",
   "Application opened with an invalid URL: {{ url }}": "",
   "OAuth callback failed": "",
-  "The OAuth callback could not be completed. Please try again.": ""
+  "The OAuth callback could not be completed. Please try again.": "",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

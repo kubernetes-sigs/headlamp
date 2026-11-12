@@ -55,5 +55,9 @@
   "Invalid URL": "Neplatná adresa URL",
   "Application opened with an invalid URL: {{ url }}": "Aplikace se otevřela s neplatnou adresou URL: {{ url }}.",
   "OAuth callback failed": "",
-  "The OAuth callback could not be completed. Please try again.": ""
+  "The OAuth callback could not be completed. Please try again.": "",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

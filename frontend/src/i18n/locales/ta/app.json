@@ -55,5 +55,9 @@
   "Invalid URL": "தவறான URL",
   "Application opened with an invalid URL: {{ url }}": "பயன்பாடு தவறான URL உடன் திறக்கப்பட்டது: {{ url }}",
   "OAuth callback failed": "",
-  "The OAuth callback could not be completed. Please try again.": ""
+  "The OAuth callback could not be completed. Please try again.": "",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

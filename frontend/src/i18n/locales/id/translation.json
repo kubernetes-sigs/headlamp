@@ -969,7 +969,6 @@
   "No rules data to be shown.": "Tidak ada data aturan yang akan ditampilkan.",
   "Section Name": "Nama Bagian",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "Tekan<1>{formatShortcutKey(searchShortcutKey)}</1>untuk mencari",
   "Search resources, pages, clusters by name": "Cari sumber daya, halaman, kluster berdasarkan nama",
   "Current Namespace": "Namespace Saat Ini",
   "Set namespace: {{namespace}}": "Tetapkan namespace: {{namespace}}",
@@ -1374,5 +1373,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "Tekan<1>{{shortcut}}</1>untuk mencari",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }

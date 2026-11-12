@@ -19,7 +19,6 @@
   "Namespaces": "مساحات الأسماء",
   "Filter": "تصفية",
   "Logs: {{ itemName }}": "السجلات: {{ itemName }}",
-  "a8r.io Metadata": "بيانات a8r.io الوصفية",
   "toggle field visibility": "تبديل رؤية الحقل",
   "Container ID": "معرّف الحاوية",
   "Image Pull Policy": "سياسة سحب الصورة",

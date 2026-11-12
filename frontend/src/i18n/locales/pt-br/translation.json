@@ -983,7 +983,6 @@
   "No rules data to be shown.": "Sem dados de regras a mostrar",
   "Section Name": "Nome da Secção",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "Pressione<1>{formatShortcutKey(searchShortcutKey)}</1>para pesquisar",
   "Search resources, pages, clusters by name": "Pesquisar recursos, páginas, clusters por nome",
   "Current Namespace": "Namespace Atual",
   "Set namespace: {{namespace}}": "Definir namespace: {{namespace}}",
@@ -1398,5 +1397,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "Pressione<1>{{shortcut}}</1>para pesquisar",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }

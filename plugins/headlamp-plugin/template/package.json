@@ -40,6 +40,9 @@
     "@vitest/coverage-istanbul": "^5.0.4",
     "webpack-dev-middleware": "^7.4.6",
     "i18next": "^26.3.4",
+    "i18next-cli": {
+      "i18next": "^27.0.1"
+    },
     "css-what": "^8.1.0",
     "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   },

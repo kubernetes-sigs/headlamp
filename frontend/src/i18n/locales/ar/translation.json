@@ -1004,7 +1004,6 @@
   "No rules data to be shown.": "لا توجد بيانات قواعد للعرض",
   "Section Name": "اسم القسم",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "اضغط <1>{formatShortcutKey(searchShortcutKey)}</1> للبحث",
   "Search resources, pages, clusters by name": "ابحث عن الموارد والصفحات والكتل حسب الاسم",
   "Current Namespace": "النطاق الحالي",
   "Set namespace: {{namespace}}": "تعيين النطاق: {{namespace}}",
@@ -1434,5 +1433,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "اضغط <1>{{shortcut}}</1> للبحث",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }

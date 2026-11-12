@@ -19,7 +19,6 @@
   "Namespaces": "Namnrymder",
   "Filter": "Filtrera",
   "Logs: {{ itemName }}": "Loggar: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "växla fältsynlighet",
   "Container ID": "Container-id",
   "Image Pull Policy": "Princip för hämtade avbildningar",

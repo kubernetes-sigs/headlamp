@@ -19,7 +19,6 @@
   "Namespaces": "Espacios de nombre",
   "Filter": "",
   "Logs: {{ itemName }}": "Registros: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "alternar visibilidad de campo",
   "Container ID": "ID del Contenedor",
   "Image Pull Policy": "Política de Descarga de Imagen",

@@ -19,7 +19,6 @@
   "Namespaces": "Naamruimten",
   "Filter": "Filteren",
   "Logs: {{ itemName }}": "Logboeken: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "zichtbaarheid van veld in-/uitschakelen",
   "Container ID": "Container-id",
   "Image Pull Policy": "Pull-beleid voor installatiekopieën",

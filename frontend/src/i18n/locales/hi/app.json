@@ -55,5 +55,9 @@
   "Invalid URL": "अमान्य URL",
   "Application opened with an invalid URL: {{ url }}": "अनुप्रयोग एक अमान्य URL के साथ खोला गया: {{ url }}",
   "OAuth callback failed": "OAuth कॉलबैक विफल रहा",
-  "The OAuth callback could not be completed. Please try again.": "OAuth कॉलबैक पूरा नहीं हो सका। कृपया पुनः प्रयास करें।"
+  "The OAuth callback could not be completed. Please try again.": "OAuth कॉलबैक पूरा नहीं हो सका। कृपया पुनः प्रयास करें।",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

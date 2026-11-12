@@ -19,7 +19,6 @@
   "Namespaces": "Névterek",
   "Filter": "Szűrő",
   "Logs: {{ itemName }}": "Naplók: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "mező láthatóságának be- vagy kikapcsolása",
   "Container ID": "Tárolóazonosító",
   "Image Pull Policy": "Rendszerkép-lekérési házirend",

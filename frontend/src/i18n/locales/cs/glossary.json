@@ -19,7 +19,6 @@
   "Namespaces": "Obory názvů",
   "Filter": "Filtr",
   "Logs: {{ itemName }}": "Protokoly: {{ itemName }}",
-  "a8r.io Metadata": "",
   "toggle field visibility": "přepnout viditelnost pole",
   "Container ID": "ID kontejneru",
   "Image Pull Policy": "Zásady přijímání změn imagí",

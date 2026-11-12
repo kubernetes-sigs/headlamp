@@ -55,5 +55,9 @@
   "Invalid URL": "잘못된 URL",
   "Application opened with an invalid URL: {{ url }}": "잘못된 URL로 애플리케이션이 열렸습니다: {{ url }}",
   "OAuth callback failed": "OAuth 콜백 실패",
-  "The OAuth callback could not be completed. Please try again.": "OAuth 콜백을 완료하지 못했습니다. 다시 시도하세요."
+  "The OAuth callback could not be completed. Please try again.": "OAuth 콜백을 완료하지 못했습니다. 다시 시도하세요.",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }

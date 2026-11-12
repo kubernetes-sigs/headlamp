@@ -55,5 +55,9 @@
   "Invalid URL": "URL Non Valido",
   "Application opened with an invalid URL: {{ url }}": "Applicazione avviata con un URL non valido: {{ url }}",
   "OAuth callback failed": "",
-  "The OAuth callback could not be completed. Please try again.": ""
+  "The OAuth callback could not be completed. Please try again.": "",
+  "Consent to command being run": "",
+  "Allow this local command to be executed? Your choice will be saved.": "",
+  "Allow": "",
+  "Deny": ""
 }
