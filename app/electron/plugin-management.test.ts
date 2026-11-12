@@ -35,6 +35,7 @@ import {
   getExtraFiles,
   isExistingDirectory,
   isPathWithinDirectory,
+  listDefaultPlugins,
   normalizeChecksum,
   PluginManager,
   preparePluginExecutable,
@@ -1341,5 +1342,64 @@ describe('isExistingDirectory', () => {
 
   it('rejects a path that does not exist', () => {
     expect(isExistingDirectory(path.join(baseDir, 'missing'))).toBe(false);
+  });
+});
+
+describe('listDefaultPlugins', () => {
+  const baseDir = getUniqueTestDir(TEST_DATA_BASE_DIR, 'list-default-plugins');
+
+  function writePlugin(dir: string, folderName: string, pluginName: string) {
+    const pluginDir = path.join(dir, folderName);
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'main.js'), 'export function initialize() {}');
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({
+        name: pluginName,
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+        artifacthub: { title: pluginName },
+      })
+    );
+  }
+
+  afterEach(() => {
+    if (fs.existsSync(baseDir)) {
+      fs.rmSync(baseDir, { recursive: true });
+    }
+  });
+
+  it('discovers shipped plugins from resourcesPath in packaged mode and buildDir in dev mode', () => {
+    const resourcesDir = path.join(baseDir, 'resources');
+    const buildDir = path.join(baseDir, 'dist-electron');
+    const userDir = path.join(baseDir, 'user-plugins');
+    const devDir = path.join(baseDir, 'plugins');
+
+    writePlugin(path.join(resourcesDir, '.plugins'), 'shipped-packaged', 'shipped-packaged');
+    writePlugin(path.join(buildDir, '.plugins'), 'shipped-dev', 'shipped-dev');
+    writePlugin(userDir, 'user-plugin', 'user-plugin');
+    writePlugin(devDir, 'dev-plugin', 'dev-plugin');
+
+    const packagedPlugins = listDefaultPlugins({
+      isDev: false,
+      resourcesPath: resourcesDir,
+      buildDir,
+      userDir,
+      devDir,
+    });
+    expect(packagedPlugins.map(p => p.pluginName)).toEqual([
+      'shipped-packaged',
+      'user-plugin',
+      'dev-plugin',
+    ]);
+
+    const devPlugins = listDefaultPlugins({
+      isDev: true,
+      resourcesPath: resourcesDir,
+      buildDir,
+      userDir,
+      devDir,
+    });
+    expect(devPlugins.map(p => p.pluginName)).toEqual(['shipped-dev', 'user-plugin', 'dev-plugin']);
   });
 });

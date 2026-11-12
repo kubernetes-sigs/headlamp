@@ -1753,6 +1753,56 @@ export function defaultUserPluginsDir(): string {
   return path.join(defaultAppDataDir(), 'user-plugins');
 }
 
+export interface ListDefaultPluginsOptions {
+  /** Whether the app is running in development mode. */
+  isDev: boolean;
+  /** Resources directory used for shipped plugins in packaged builds. */
+  resourcesPath?: string;
+  /** Build directory used for shipped plugins in development mode. */
+  buildDir?: string;
+  /** Directory containing user-installed plugins. */
+  userDir?: string;
+  /** Directory containing development plugins. */
+  devDir?: string;
+}
+
+/**
+ * Lists plugins from the shipped, user-installed, and development plugin
+ * directories when no explicit destinationFolder is supplied.
+ */
+export function listDefaultPlugins(options: ListDefaultPluginsOptions): PluginData[] {
+  const {
+    isDev,
+    resourcesPath = process.resourcesPath,
+    buildDir = __dirname,
+    userDir = defaultUserPluginsDir(),
+    devDir = defaultPluginsDir(),
+  } = options;
+
+  const dirs: Array<{ label: string; dir: string }> = [
+    { label: 'shipped', dir: path.join(isDev ? buildDir : resourcesPath, '.plugins') },
+    { label: 'user', dir: userDir },
+    { label: 'development', dir: devDir },
+  ];
+
+  const allPlugins: PluginData[] = [];
+  for (const { label, dir } of dirs) {
+    try {
+      const plugins = PluginManager.list(dir);
+      if (plugins) {
+        allPlugins.push(...plugins);
+      }
+    } catch (error: any) {
+      // Only ignore if directory doesn't exist, log other errors
+      if (error?.code !== 'ENOENT') {
+        console.error(`Error listing ${label} plugins:`, error);
+      }
+    }
+  }
+
+  return allPlugins;
+}
+
 /**
  * Returns the default directory for app-managed kubeconfig files.
  * This matches the backend's platform defaults so existing managed clusters
