@@ -1036,6 +1036,7 @@
   "Scheduling Enabled": "调度已启用",
   "Scheduling gates: {{ gates }}": "",
   "Search": "搜索",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "搜索资源",
   "Search resources by query": "通过查询搜索资源",
   "Search resources, pages, clusters by name": "按名称搜索资源、页面、集群",

@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "Scheduling Enable করা হয়েছে",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Search",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Resource অনুসন্ধান করুন",
   "Search resources by query": "কোয়েরি দিয়ে Resource অনুসন্ধান করুন",
   "Search resources, pages, clusters by name": "নাম অনুসারে Resources, Page, Cluster Search করুন",

@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "Zamanlama Etkinleştirildi",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Ara",
+  "Search \"{{query}}\" with Advanced Search": "Gelişmiş Arama ile \"{{query}}\" ara",
   "Search Resources": "Kaynak Ara",
   "Search resources by query": "Sorguya göre kaynak ara",
   "Search resources, pages, clusters by name": "Kaynakları, sayfaları ve kümeleri ada göre ara",

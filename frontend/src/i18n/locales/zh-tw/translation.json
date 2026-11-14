@@ -1036,6 +1036,7 @@
   "Scheduling Enabled": "排程已啟用",
   "Scheduling gates: {{ gates }}": "",
   "Search": "搜尋",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "搜尋資源",
   "Search resources by query": "透過查詢搜尋資源",
   "Search resources, pages, clusters by name": "按名稱搜尋資源、頁面、叢集",

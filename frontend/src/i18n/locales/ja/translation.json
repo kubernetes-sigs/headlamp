@@ -1036,6 +1036,7 @@
   "Scheduling Enabled": "スケジューリング有効",
   "Scheduling gates: {{ gates }}": "",
   "Search": "検索",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "",
   "Search resources by query": "",
   "Search resources, pages, clusters by name": "名前でリソース、ページ、クラスターを検索",

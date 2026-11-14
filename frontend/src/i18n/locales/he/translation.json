@@ -1042,6 +1042,7 @@
   "Scheduling Enabled": "Scheduling Enabled",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Search",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Search Resources",
   "Search resources by query": "Search resources by query",
   "Search resources, pages, clusters by name": "Search resources, pages, clusters by name",
