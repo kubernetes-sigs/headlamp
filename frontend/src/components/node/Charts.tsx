@@ -47,10 +47,11 @@ export function UsageBarChart(props: UsageBarChartProps) {
   ];
 
   function tooltipFunc() {
+    const percentStr = getPercentStr(used, capacity);
     return (
       <Typography>
-        {getResourceStr(used, resourceType)} of {getResourceStr(capacity, resourceType)} (
-        {getPercentStr(used, capacity)})
+        {getResourceStr(used, resourceType)} of {getResourceStr(capacity, resourceType)}
+        {percentStr ? ` (${percentStr})` : ''}
       </Typography>
     );
   }
