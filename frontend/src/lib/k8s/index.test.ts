@@ -667,6 +667,8 @@ const notNamespacedClasses = [
   'ClusterRole',
   'ClusterTrustBundle',
   'ClusterRoleBinding',
+  'CSIDriver',
+  'CSINode',
   'CustomResourceDefinition',
   'DeviceClass',
   'GatewayClass',
@@ -680,6 +682,7 @@ const notNamespacedClasses = [
   'ResourceSlice',
   'RuntimeClass',
   'StorageClass',
+  'VolumeAttachment',
   'VolumeAttributesClass',
 ];
 
@@ -688,6 +691,7 @@ const namespacedClasses = [
   'ConfigMap',
   'ControllerRevision',
   'CronJob',
+  'CSIStorageCapacity',
   'DaemonSet',
   'Deployment',
   'Endpoint',
