@@ -1207,6 +1207,42 @@ func TestGetPortForwardList_UserIDKeyIsolation(t *testing.T) {
 	assert.Empty(t, resultWithUser, "user-specific key must not return entries stored under base cluster key")
 }
 
+// TestGetPortForwardList_DoesNotMatchClusterNamePrefix locks in a fix for a cross-cluster leak
+// in the persistent cache's own key scheme (portforwardKeyGenerator/getPortForwardList), the
+// same ambiguity already fixed for the live-forward registry (livePortForwardKey) elsewhere in
+// this file: without a delimiter, cluster "prod" is a textual prefix of "prod-eu"'s keys, so a
+// request naming only "prod" would also return "prod-eu"'s port-forwards (pod/namespace/service
+// names leaked across a cluster boundary).
+func TestGetPortForwardList_DoesNotMatchClusterNamePrefix(t *testing.T) {
+	c := cache.New[interface{}]()
+
+	portforwardstore(c, portForward{ID: "pf-prod", Cluster: "prod", Pod: "web", Status: RUNNING})
+	portforwardstore(c, portForward{ID: "pf-prod-eu", Cluster: "prod-eu", Pod: "web-eu", Status: RUNNING})
+
+	result := getPortForwardList(c, "prod")
+
+	require.Len(t, result, 1, "a same-prefixed, unrelated cluster's port-forwards must not be included")
+	assert.Equal(t, "pf-prod", result[0].ID)
+}
+
+// TestGetPortForwardByID_DoesNotMatchClusterIDConcatenation is the by-ID counterpart: distinct
+// (cluster, id) pairs that concatenate to the same string without a delimiter (cluster "prod" +
+// id "1x" vs. cluster "prod1" + id "x") must not collide onto the same cache entry.
+func TestGetPortForwardByID_DoesNotMatchClusterIDConcatenation(t *testing.T) {
+	c := cache.New[interface{}]()
+
+	portforwardstore(c, portForward{ID: "1x", Cluster: "prod", Pod: "pod-a", Status: RUNNING})
+	portforwardstore(c, portForward{ID: "x", Cluster: "prod1", Pod: "pod-b", Status: RUNNING})
+
+	got, err := getPortForwardByID(c, "prod", "1x")
+	require.NoError(t, err)
+	assert.Equal(t, "pod-a", got.Pod, "must return cluster \"prod\"'s own record, not cluster \"prod1\"'s")
+
+	got, err = getPortForwardByID(c, "prod1", "x")
+	require.NoError(t, err)
+	assert.Equal(t, "pod-b", got.Pod)
+}
+
 // TestGetPortForwardByID_UserIDKeyIsolation verifies that getPortForwardByID
 // uses the correct key when a user ID is part of the cluster name.
 func TestGetPortForwardByID_UserIDKeyIsolation(t *testing.T) {
@@ -1701,7 +1737,7 @@ func TestCheckIfPodIsRunning(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(tc.pod)
 			})
 
-			err := checkIfPodIsRunning(cs, "default", "web-0")
+			err := checkIfPodIsRunning(context.Background(), cs, "default", "web-0")
 			if tc.wantErr == "" {
 				assert.NoError(t, err)
 			} else {

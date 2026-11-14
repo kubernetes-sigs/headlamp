@@ -364,7 +364,7 @@ func TestStoredPortForwardReconnect(t *testing.T) {
 				`[{"endpoints":[{"conditions":{"ready":true},"targetRef":{"kind":"Pod","name":"pod-1","namespace":"ns-1"}}]}]}`
 			_, _ = w.Write([]byte(body))
 		})
-		podName, podNS, err := resolveServicePod(csReady, "default", "svc1")
+		podName, podNS, err := resolveServicePod(context.Background(), csReady, "default", "svc1")
 		require.NoError(t, err)
 		assert.Equal(t, "pod-1", podName)
 		assert.Equal(t, "ns-1", podNS)

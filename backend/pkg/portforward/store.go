@@ -45,6 +45,17 @@ func storeKeyClusterPrefix(clusterKey string) string {
 	return storeKeyPrefix + url.QueryEscape(clusterKey) + storeKeySeparator
 }
 
+// keyPartDelimiter separates the cluster portion of a persistent-cache key
+// (portforwardKeyGenerator) from the ID/service/pod portion that follows it, using the same NUL
+// byte livePortForwardKey already uses for the same reason: without a delimiter, concatenation
+// alone is ambiguous both between cluster names (cluster "prod" is a textual prefix of
+// "prod-eu"'s keys, so getPortForwardList's prefix match would return prod-eu's entries for a
+// request naming only "prod") and between whole (cluster, id) pairs (cluster "prod"+id "1x" and
+// cluster "prod1"+id "x" concatenate to the identical key, so getPortForwardByID could return a
+// different cluster's record entirely). A NUL byte cannot appear in a cluster name, ID, service,
+// or pod name, so it is unambiguous.
+const keyPartDelimiter = "\x00"
+
 // livePortForwards indexes the actual, running *portForward object by livePortForwardKey, so a
 // later request for the same cluster/ID can reach the goroutine's own object -- not a cache
 // snapshot, which GetPortForwards/GetPortForwardByID return by value -- to extend

@@ -237,6 +237,14 @@ func TestStartPortForward(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(stopRespBody), "stopped")
 
+	cacheKey := "PORT_FORWARD_" + minikubeName + "\x00" + id
+	chState, err := ch.Get(context.Background(), cacheKey)
+	require.NoError(t, err, "failed to get port-forward state from cache with key %s", cacheKey)
+
+	chData, err := json.Marshal(chState)
+	require.NoError(t, err)
+	assert.Contains(t, string(chData), "Stopped")
+
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/clusters/minikube/portforward/list", nil)
 	listResp := httptest.NewRecorder()
