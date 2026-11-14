@@ -76,6 +76,7 @@
   "Device Classes": "디바이스 클래스",
   "Drivers": "드라이버",
   "Resource Claims": "리소스 클레임",
+  "Pod": "",
   "Resource Claim Templates": "리소스 클레임 템플릿",
   "Capacity": "용량",
   "Resource Slices": "리소스 슬라이스",
