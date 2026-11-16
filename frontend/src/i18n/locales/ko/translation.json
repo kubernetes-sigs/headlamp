@@ -1313,6 +1313,7 @@
   "Warnings": "경고",
   "Weight": "",
   "Welcome to Headlamp": "Headlamp에 오신 것을 환영합니다",
+  "Well-Known CA Certificates": "",
   "When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.": "",
   "Whoops! This page doesn't exist": "이런! 이 페이지는 존재하지 않습니다.",
   "Window": "",
