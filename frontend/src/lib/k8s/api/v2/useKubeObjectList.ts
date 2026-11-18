@@ -1524,7 +1524,7 @@ export function useKubeObjectList<K extends KubeObject>({
     },
   });
 
-  // Don't watch when results are paginated — the watch stream would deliver events
+  // Don't watch when results are paginated â€” the watch stream would deliver events
   // for resources outside our fetched page, causing the list to grow unboundedly.
   const shouldWatch = watch && !asTable && !refetchInterval && !query.isLoading && !query.hasMore;
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
@@ -1610,14 +1610,23 @@ export function useKubeObjectList<K extends KubeObject>({
 
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
   const loadMoreInputKey = JSON.stringify([listRequests, paginationQueryKey]);
-  const currentLoadMoreInputKeyRef = useRef(loadMoreInputKey);
+  const loadMoreGenerationRef = useRef({
+    key: loadMoreInputKey,
+    generation: 0,
+  });
 
   useEffect(() => {
-    currentLoadMoreInputKeyRef.current = loadMoreInputKey;
+    if (loadMoreGenerationRef.current.key !== loadMoreInputKey) {
+      loadMoreGenerationRef.current = {
+        key: loadMoreInputKey,
+        generation: loadMoreGenerationRef.current.generation + 1,
+      };
+    }
   }, [loadMoreInputKey]);
 
   const loadMorePromiseRef = useRef<{
     key: string;
+    generation: number;
     promise: Promise<void>;
   } | null>(null);
   const paginationAbortRef = useRef<AbortController | null>(null);
@@ -1636,7 +1645,16 @@ export function useKubeObjectList<K extends KubeObject>({
   const loadMore = useCallback(async () => {
     if (clusters.every(cluster => !endpointFor(cluster))) return;
 
-    if (loadMorePromiseRef.current?.key === loadMoreInputKey) {
+    const loadMoreGeneration = loadMoreGenerationRef.current.generation;
+
+    const isCurrentLoadMore = () =>
+      loadMoreGenerationRef.current.key === loadMoreInputKey &&
+      loadMoreGenerationRef.current.generation === loadMoreGeneration;
+
+    if (
+      loadMorePromiseRef.current?.key === loadMoreInputKey &&
+      loadMorePromiseRef.current.generation === loadMoreGeneration
+    ) {
       return loadMorePromiseRef.current.promise;
     }
 
@@ -1692,7 +1710,7 @@ export function useKubeObjectList<K extends KubeObject>({
           return;
         }
 
-        if (currentLoadMoreInputKeyRef.current !== loadMoreInputKey) {
+        if (!isCurrentLoadMore()) {
           return;
         }
 
@@ -1794,7 +1812,7 @@ export function useKubeObjectList<K extends KubeObject>({
         })
       );
 
-      if (currentLoadMoreInputKeyRef.current !== loadMoreInputKey) {
+      if (!isCurrentLoadMore()) {
         return;
       }
 
@@ -1810,6 +1828,7 @@ export function useKubeObjectList<K extends KubeObject>({
 
     loadMorePromiseRef.current = {
       key: loadMoreInputKey,
+      generation: loadMoreGeneration,
       promise,
     };
 
