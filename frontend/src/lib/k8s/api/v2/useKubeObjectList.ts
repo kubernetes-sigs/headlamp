@@ -1609,7 +1609,17 @@ export function useKubeObjectList<K extends KubeObject>({
   }
 
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
-  const loadMorePromiseRef = useRef<Promise<void> | null>(null);
+  const loadMoreInputKey = JSON.stringify([listRequests, paginationQueryKey]);
+  const currentLoadMoreInputKeyRef = useRef(loadMoreInputKey);
+
+  useEffect(() => {
+    currentLoadMoreInputKeyRef.current = loadMoreInputKey;
+  }, [loadMoreInputKey]);
+
+  const loadMorePromiseRef = useRef<{
+    key: string;
+    promise: Promise<void>;
+  } | null>(null);
   const paginationAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -1626,13 +1636,13 @@ export function useKubeObjectList<K extends KubeObject>({
   const loadMore = useCallback(async () => {
     if (clusters.every(cluster => !endpointFor(cluster))) return;
 
-    if (loadMorePromiseRef.current) {
-      return loadMorePromiseRef.current;
+    if (loadMorePromiseRef.current?.key === loadMoreInputKey) {
+      return loadMorePromiseRef.current.promise;
     }
 
     const paginationAbort = new AbortController();
     paginationAbortRef.current = paginationAbort;
-    loadMorePromiseRef.current = (async () => {
+    const promise = (async () => {
       setPaginationError(null);
 
       if (hasPendingListRequests) {
@@ -1679,6 +1689,10 @@ export function useKubeObjectList<K extends KubeObject>({
               getClusterIdentityGeneration(cluster) !== identityGenerations[index]
           )
         ) {
+          return;
+        }
+
+        if (currentLoadMoreInputKeyRef.current !== loadMoreInputKey) {
           return;
         }
 
@@ -1780,6 +1794,10 @@ export function useKubeObjectList<K extends KubeObject>({
         })
       );
 
+      if (currentLoadMoreInputKeyRef.current !== loadMoreInputKey) {
+        return;
+      }
+
       const rejectedResultIndex = results.findIndex(result => result.status === 'rejected');
       const rejectedResult = results[rejectedResultIndex];
       if (rejectedResult?.status === 'rejected') {
@@ -1790,10 +1808,17 @@ export function useKubeObjectList<K extends KubeObject>({
       }
     })();
 
+    loadMorePromiseRef.current = {
+      key: loadMoreInputKey,
+      promise,
+    };
+
     try {
-      return await loadMorePromiseRef.current;
+      return await promise;
     } finally {
-      loadMorePromiseRef.current = null;
+      if (loadMorePromiseRef.current?.promise === promise) {
+        loadMorePromiseRef.current = null;
+      }
       if (paginationAbortRef.current === paginationAbort) paginationAbortRef.current = null;
     }
   }, [
@@ -1811,6 +1836,7 @@ export function useKubeObjectList<K extends KubeObject>({
     perRequestQueryParams,
     refetchInterval,
     asTable,
+    loadMoreInputKey,
   ]);
 
   const resultItems = allEndpointsFailed ? [] : query.items;
