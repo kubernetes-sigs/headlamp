@@ -381,6 +381,7 @@
   "Enter a valid IPv4 or IPv6 address.": "",
   "Enter a valid IPv6 address.": "",
   "Enter a value between {{ minRows }} and {{ maxRows }}.": "মধ্যে একটি মান লিখুন {{ minRows }} এবং {{ maxRows }}।",
+  "Entries with the same name but different settings were renamed, so each context keeps its own cluster and user": "",
   "Ephemeral Storage Usage": "অস্থায়ী স্টোরেজ ব্যবহার",
   "Ephemeral container": "অস্থায়ী কনটেইনার",
   "Ephemeral debug containers cannot be removed via Kubernetes API. They will remain in the pod specification even after the terminal closes. To remove them, the pod must be recreated.": "অস্থায়ী ডিবাগ কনটেইনার Kubernetes API এর মাধ্যমে সরানো যায় না। Terminal বন্ধ হওয়ার পরেও এগুলো Pod-এর স্পেসিফিকেশনে থাকবে। সরাতে হলে Pod পুনরায় তৈরি করতে হবে।",
