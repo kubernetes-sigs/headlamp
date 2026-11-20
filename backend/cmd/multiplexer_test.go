@@ -221,6 +221,94 @@ func TestMultiplexerKeepsClientSubscriptionsSeparate(t *testing.T) {
 	checkData(second, "after the first tab disconnected", false)
 }
 
+func startWatchCursorFixture(t *testing.T) (chan string, *Multiplexer, *websocket.Conn) {
+	t.Helper()
+
+	dialQueries := make(chan string, 8)
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	eventPayload := []byte(
+		`{"type":"MODIFIED","object":{"metadata":{"name":"pod-a","resourceVersion":"2"}}}`,
+	)
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dialQueries <- r.URL.RawQuery
+
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = conn.Close() }()
+
+		// Send one watch event at resourceVersion=2 on the initial dial.
+		_ = conn.WriteMessage(websocket.TextMessage, eventPayload)
+
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		Cluster: &api.Cluster{
+			Server:                upstream.URL,
+			InsecureSkipTLSVerify: true,
+		},
+	}))
+
+	m := NewMultiplexer(store, false)
+	server := httptest.NewServer(http.HandlerFunc(m.HandleClientWebSocket))
+	t.Cleanup(server.Close)
+
+	return dialQueries, m, dialMultiplexerTestClient(t, server.URL)
+}
+
+func TestMultiplexerCloseAndRequestResetsWatchCursor(t *testing.T) {
+	dialQueries, m, client := startWatchCursorFixture(t)
+	baseMsg := Message{
+		ClusterID: "test-cluster",
+		Path:      "/api/v1/pods",
+		Query:     "watch=1&resourceVersion=1",
+		UserID:    "test-user",
+	}
+
+	req := baseMsg
+	req.Type = "REQUEST"
+	require.NoError(t, client.WriteJSON(req))
+	readMultiplexerTestMessage(t, client, "STATUS")
+	readMultiplexerTestMessage(t, client, "COMPLETE")
+	readMultiplexerTestMessage(t, client, "DATA")
+	require.Equal(t, "watch=1&resourceVersion=1", <-dialQueries)
+
+	// Reopen preserves the last-forwarded cursor (resourceVersion=2).
+	reopenReq := baseMsg
+	reopenReq.Type = "REQUEST"
+	reopenReq.Reopen = true
+	require.NoError(t, client.WriteJSON(reopenReq))
+	require.Equal(t, "resourceVersion=2&watch=1", <-dialQueries)
+
+	// CLOSE + REQUEST resets the watch to the replacement LIST cursor (resourceVersion=1).
+	closeReq := baseMsg
+	closeReq.Type = "CLOSE"
+	require.NoError(t, client.WriteJSON(closeReq))
+
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		return len(m.connections) == 0
+	}, 3*time.Second, 10*time.Millisecond)
+
+	resetReq := baseMsg
+	resetReq.Type = "REQUEST"
+	require.NoError(t, client.WriteJSON(resetReq))
+	require.Equal(t, "watch=1&resourceVersion=1", <-dialQueries)
+}
+
 func TestGetClusterConfigWithFallback(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 	m := NewMultiplexer(store, false)

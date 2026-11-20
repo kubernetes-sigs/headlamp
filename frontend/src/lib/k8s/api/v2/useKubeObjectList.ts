@@ -80,6 +80,36 @@ export interface ListResponse<K extends KubeObject> {
   skipWatch?: boolean;
   /** Opening cursor from the last list response, unchanged by watch updates. */
   watchResourceVersion?: string;
+  /** Unique generation token of the LIST snapshot this response was built from. */
+  listGeneration?: number;
+}
+
+let listGenerationCounter = 0;
+
+export interface WatchedList {
+  cluster: string;
+  namespace?: string;
+  resourceVersion: string;
+  listGeneration?: number;
+}
+
+export function isSameWatchedLists(current: WatchedList[], next: WatchedList[]): boolean {
+  return (
+    next.length === current.length &&
+    next.every((nextList, index) => {
+      const currentList = current[index];
+      if (
+        currentList.cluster !== nextList.cluster ||
+        currentList.namespace !== nextList.namespace
+      ) {
+        return false;
+      }
+      if (currentList.listGeneration !== undefined && nextList.listGeneration !== undefined) {
+        return currentList.listGeneration === nextList.listGeneration;
+      }
+      return currentList.resourceVersion === nextList.resourceVersion;
+    })
+  );
 }
 
 /**
@@ -430,6 +460,7 @@ export function kubeObjectListQuery<K extends KubeObject>(
           cluster,
           namespace,
           watchResourceVersion: list.metadata.resourceVersion,
+          listGeneration: ++listGenerationCounter,
         };
 
         return response;
@@ -465,7 +496,12 @@ export function useWatchKubeObjectLists<K extends KubeObject>({
   /** Kube resource API endpoint information, per cluster */
   endpointByCluster?: Record<string, KubeObjectEndpoint | undefined>;
   /** Which clusters and namespaces to watch */
-  lists: Array<{ cluster: string; namespace?: string; resourceVersion: string }>;
+  lists: Array<{
+    cluster: string;
+    namespace?: string;
+    resourceVersion: string;
+    listGeneration?: number;
+  }>;
 }) {
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
 
@@ -510,7 +546,12 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
 }: {
   kubeObjectClass: (new (...args: any) => K) & typeof KubeObject<any>;
   endpointByCluster?: Record<string, KubeObjectEndpoint | undefined>;
-  lists: Array<{ cluster: string; namespace?: string; resourceVersion: string }>;
+  lists: Array<{
+    cluster: string;
+    namespace?: string;
+    resourceVersion: string;
+    listGeneration?: number;
+  }>;
   queryParams?: QueryParameters;
   watchQueryParams?: QueryParameters;
   enabled?: boolean;
@@ -518,6 +559,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   const client = useQueryClient();
   useEffect(() => registerIdentityQueryClient(client), [client]);
   const [watchErrors, setWatchErrors] = useState<Record<string, ApiError>>({});
+  const previousGenerationsRef = useRef<Record<string, number | undefined>>({});
   const endpointFor = useCallback(
     (cluster: string) => endpointByCluster[cluster],
     [endpointByCluster]
@@ -567,6 +609,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
           cluster: list.cluster,
           namespace: list.namespace,
           resourceVersion: list.resourceVersion,
+          listGeneration: list.listGeneration,
         },
       ];
     });
@@ -575,7 +618,13 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   // Create stable update handler to process WebSocket messages
   // Re-create only when dependencies change
   const handleUpdate = useCallback(
-    (update: any, cluster: string, namespace: string | undefined, watchResourceVersion: string) => {
+    (
+      update: any,
+      cluster: string,
+      namespace: string | undefined,
+      watchResourceVersion: string,
+      listGeneration?: number
+    ) => {
       const clusterEndpoint = endpointFor(cluster);
       if (!update || typeof update !== 'object' || !clusterEndpoint) {
         return;
@@ -593,8 +642,10 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
 
       const response = client.getQueryData<ListResponse<K>>(queryKey);
       if (
-        response?.watchResourceVersion &&
-        response.watchResourceVersion !== watchResourceVersion
+        (listGeneration !== undefined &&
+          response?.listGeneration !== undefined &&
+          response.listGeneration !== listGeneration) ||
+        (response?.watchResourceVersion && response.watchResourceVersion !== watchResourceVersion)
       ) {
         return;
       }
@@ -649,9 +700,15 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         ? previous
         : Object.fromEntries(current);
     });
-    connections.forEach(({ url, cluster, namespace, resourceVersion }) => {
+    connections.forEach(({ url, cluster, namespace, resourceVersion, listGeneration }) => {
       const parsedUrl = new URL(url, BASE_WS_URL);
       const key = JSON.stringify([cluster, url]);
+      const prevGeneration = previousGenerationsRef.current[key];
+      const restart =
+        listGeneration !== undefined &&
+        prevGeneration !== undefined &&
+        prevGeneration !== listGeneration;
+      previousGenerationsRef.current[key] = listGeneration;
       const onError = (error: Error) => {
         if (!disposed)
           setWatchErrors(previous => ({
@@ -674,9 +731,9 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         cluster,
         parsedUrl.pathname,
         parsedUrl.search.slice(1),
-        update => handleUpdate(update, cluster, namespace, resourceVersion),
+        update => handleUpdate(update, cluster, namespace, resourceVersion, listGeneration),
         onError,
-        { retryWatch: true, onReady }
+        { retryWatch: true, onReady, restart }
       ).then(cleanup => {
         if (disposed) cleanup();
         else cleanups.push(cleanup);
@@ -1438,9 +1495,7 @@ export function useKubeObjectList<K extends KubeObject>({
 
   const watchScope = hashKey([resourceKeysByCluster, perRequestQueryParams]);
   const [listsScope, setListsScope] = useState(watchScope);
-  const [listsToWatch, setListsToWatch] = useState<
-    { cluster: string; namespace?: string; resourceVersion: string }[]
-  >([]);
+  const [listsToWatch, setListsToWatch] = useState<WatchedList[]>([]);
 
   useEffect(() => {
     setListsScope(watchScope);
@@ -1464,19 +1519,10 @@ export function useKubeObjectList<K extends KubeObject>({
           resourceVersion: multiplexerEnabled
             ? data!.watchResourceVersion ?? data!.list.metadata.resourceVersion
             : data!.list.metadata.resourceVersion,
+          listGeneration: data!.listGeneration,
         }));
 
-      if (
-        nextListsToWatch.length === currentListsToWatch.length &&
-        nextListsToWatch.every((nextList, index) => {
-          const currentList = currentListsToWatch[index];
-          return (
-            currentList.cluster === nextList.cluster &&
-            currentList.namespace === nextList.namespace &&
-            currentList.resourceVersion === nextList.resourceVersion
-          );
-        })
-      ) {
+      if (isSameWatchedLists(currentListsToWatch, nextListsToWatch)) {
         return currentListsToWatch;
       }
 
@@ -1673,6 +1719,7 @@ export function useKubeObjectList<K extends KubeObject>({
             return {
               ...old,
               watchResourceVersion: raw.metadata.resourceVersion,
+              listGeneration: ++listGenerationCounter,
               list: {
                 ...old.list,
                 metadata: {

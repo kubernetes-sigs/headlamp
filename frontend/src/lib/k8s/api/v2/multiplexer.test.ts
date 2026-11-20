@@ -2308,5 +2308,113 @@ describe('WebSocket Multiplexer', () => {
 
       expect(onMessage).not.toHaveBeenCalled();
     });
+
+    it('restarts a connected watch and replays events when resubscribed with restart=true during debounce', async () => {
+      const path = '/api/v1/pods';
+      const query = 'watch=1&resourceVersion=1';
+      const firstListener = vi.fn();
+      const secondListener = vi.fn();
+
+      const cleanupFirst = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        query,
+        firstListener,
+        undefined,
+        { retryWatch: true }
+      );
+      await mockServer.connected;
+
+      const firstReq = await receiveAckedWatch(mockServer);
+      expect(firstReq.type).toBe('REQUEST');
+      expect(firstReq.reopen).toBeUndefined();
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'connected' }),
+        })
+      );
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query,
+          type: 'DATA',
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { kind: 'Pod', metadata: { name: 'pod-a', resourceVersion: '2' } },
+          }),
+        })
+      );
+      expect(firstListener).toHaveBeenCalledTimes(1);
+
+      // Simulate LIST refetch with the same resourceVersion: cleanup + immediate subscribe(restart: true)
+      cleanupFirst();
+      const cleanupSecond = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        query,
+        secondListener,
+        undefined,
+        { retryWatch: true, restart: true }
+      );
+
+      const closeMsg = JSON.parse((await mockServer.nextMessage) as string);
+      expect(closeMsg).toMatchObject({
+        clusterId: clusterName,
+        path,
+        query,
+        type: 'CLOSE',
+      });
+
+      const restartReq = await receiveAckedWatch(mockServer);
+      expect(restartReq).toMatchObject({
+        clusterId: clusterName,
+        path,
+        query,
+        type: 'REQUEST',
+      });
+      expect(restartReq.reopen).toBeUndefined();
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'connected' }),
+        })
+      );
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query,
+          type: 'DATA',
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { kind: 'Pod', metadata: { name: 'pod-a', resourceVersion: '2' } },
+          }),
+        })
+      );
+
+      expect(secondListener).toHaveBeenCalledTimes(1);
+      expect(secondListener).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'MODIFIED',
+          object: expect.objectContaining({
+            metadata: expect.objectContaining({ name: 'pod-a', resourceVersion: '2' }),
+          }),
+        })
+      );
+
+      cleanupSecond();
+    });
   });
 });

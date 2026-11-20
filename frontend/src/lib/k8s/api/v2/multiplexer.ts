@@ -335,7 +335,7 @@ const createWebSocketManager = (
     query: string,
     onMessage: (data: any) => void,
     onError?: (err: Error) => void,
-    options: { retryWatch?: boolean; onReady?: () => void } = {}
+    options: { retryWatch?: boolean; onReady?: () => void; restart?: boolean } = {}
   ): Promise<() => void> {
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
     const handshakeHasCookie =
@@ -354,6 +354,7 @@ const createWebSocketManager = (
       this.reconnectForCredentials(clusterId);
     }
     const key = this.createKey(clusterId, path, query);
+    const hadSubscription = this.activeSubscriptions.has(key);
     const subscription = this.activeSubscriptions.get(key) ?? {
       clusterId,
       path,
@@ -363,6 +364,17 @@ const createWebSocketManager = (
       missedUpdate: false,
       readyListeners: new Set<() => void>(),
     };
+    const isRestart = Boolean(options.restart && hadSubscription);
+    if (isRestart) {
+      this.connectedRoutes.delete(key);
+      this.completedPaths.delete(key);
+      this.pendingWatchRetries.delete(key);
+      this.pendingWatchRequests.delete(key);
+      subscription.resourceVersion = undefined;
+      subscription.missedUpdate = false;
+      subscription.needsSnapshot = false;
+      subscription.generation = ++this.subscriptionSequence;
+    }
     const pendingUnsubscribe = this.pendingUnsubscribes.get(key);
     if (pendingUnsubscribe) {
       clearTimeout(pendingUnsubscribe);
@@ -412,6 +424,16 @@ const createWebSocketManager = (
     if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
       onReady?.();
       return cleanup;
+    }
+    if (isRestart && socket.readyState === WebSocket.OPEN) {
+      const closeMsg: WebSocketMessage = {
+        clusterId,
+        path,
+        query,
+        userId: subscription.userId,
+        type: 'CLOSE',
+      };
+      socket.send(JSON.stringify(closeMsg));
     }
     const requestMsg: WebSocketMessage = {
       clusterId,
