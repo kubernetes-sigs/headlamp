@@ -1842,7 +1842,7 @@ export function useKubeObjectList<K extends KubeObject>({
     clusters,
     endpointFor,
     endpointByCluster,
-    activeListRequestCount,
+    effectiveActiveListRequestCount,
     hasPendingListRequests,
     limit,
     listRequests,
