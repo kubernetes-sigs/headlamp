@@ -1378,16 +1378,28 @@ export function useKubeObjectList<K extends KubeObject>({
       setActiveListRequestCount(nextEnd);
     }
   }, [activeListRequestCount, endpointByCluster, limit, listRequests]);
+  const listRequestInputKey = JSON.stringify(listRequests);
+
+  const previousListRequestInputKeyRef = useRef(listRequestInputKey);
+
+  const effectiveActiveListRequestCount =
+    previousListRequestInputKeyRef.current === listRequestInputKey
+      ? activeListRequestCount
+      : initialListRequestCount;
+
+  useEffect(() => {
+    previousListRequestInputKeyRef.current = listRequestInputKey;
+  }, [listRequestInputKey]);
 
   const activeListRequests = useMemo(
     () =>
       listRequests
-        .slice(0, activeListRequestCount)
+        .slice(0, effectiveActiveListRequestCount)
         .filter(({ cluster }) => !errorByCluster[cluster]),
-    [activeListRequestCount, errorByCluster, listRequests]
+    [effectiveActiveListRequestCount, errorByCluster, listRequests]
   );
   const hasPendingListRequests = listRequests
-    .slice(activeListRequestCount)
+    .slice(effectiveActiveListRequestCount)
     .some(({ cluster }) => !errorByCluster[cluster]);
   const perRequestQueryParams = useMemo(
     () => getPerRequestQueryParams(cleanedUpQueryParams, requests),
@@ -1396,9 +1408,9 @@ export function useKubeObjectList<K extends KubeObject>({
 
   const queries = useMemo(
     () =>
-      activeListRequests.map(({ cluster, namespace }) => {
+      activeListRequests.map(({ cluster, namespace }, index) => {
         const clusterEndpoint = endpointFor(cluster);
-        const query = kubeObjectListQuery<K>(
+        const baseQuery = kubeObjectListQuery<K>(
           kubeObjectClass,
           clusterEndpoint,
           namespace,
@@ -1407,10 +1419,7 @@ export function useKubeObjectList<K extends KubeObject>({
           refetchInterval,
           asTable
         );
-        // A cluster still probing keeps its result slot aligned with the requests and
-        // asks for nothing until its own version is known. The query key is versioned
-        // once multiple endpoints are possible, so a changed resolution cannot reuse
-        // data or accept watch updates cached under the previous endpoint.
+        const query = index >= initialListRequestCount ? { ...baseQuery, refetchOnMount: false } : baseQuery;
         return clusterEndpoint ? query : { ...query, enabled: false };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1422,6 +1431,7 @@ export function useKubeObjectList<K extends KubeObject>({
       perRequestQueryParams,
       refetchInterval,
       asTable,
+      initialListRequestCount,
     ]
   );
 
@@ -1524,7 +1534,7 @@ export function useKubeObjectList<K extends KubeObject>({
     },
   });
 
-  // Don't watch when results are paginated â€” the watch stream would deliver events
+  // Don't watch when results are paginated - the watch stream would deliver events
   // for resources outside our fetched page, causing the list to grow unboundedly.
   const shouldWatch = watch && !asTable && !refetchInterval && !query.isLoading && !query.hasMore;
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
@@ -1609,23 +1619,13 @@ export function useKubeObjectList<K extends KubeObject>({
   }
 
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
-  const loadMoreInputKey = JSON.stringify([listRequests, paginationQueryKey]);
-  const loadMoreGenerationRef = useRef({
-    key: loadMoreInputKey,
-    generation: 0,
-  });
 
-  useEffect(() => {
-    if (loadMoreGenerationRef.current.key !== loadMoreInputKey) {
-      loadMoreGenerationRef.current = {
-        key: loadMoreInputKey,
-        generation: loadMoreGenerationRef.current.generation + 1,
-      };
-    }
-  }, [loadMoreInputKey]);
+  if (previousLoadMoreInputKeyRef.current !== loadMoreInputKey) {
+    previousLoadMoreInputKeyRef.current = loadMoreInputKey;
+    loadMoreGenerationRef.current += 1;
+  }
 
   const loadMorePromiseRef = useRef<{
-    key: string;
     generation: number;
     promise: Promise<void>;
   } | null>(null);
@@ -1645,16 +1645,11 @@ export function useKubeObjectList<K extends KubeObject>({
   const loadMore = useCallback(async () => {
     if (clusters.every(cluster => !endpointFor(cluster))) return;
 
-    const loadMoreGeneration = loadMoreGenerationRef.current.generation;
+    const loadMoreGeneration = loadMoreGenerationRef.current;
 
-    const isCurrentLoadMore = () =>
-      loadMoreGenerationRef.current.key === loadMoreInputKey &&
-      loadMoreGenerationRef.current.generation === loadMoreGeneration;
+    const isCurrentLoadMore = () => loadMoreGenerationRef.current === loadMoreGeneration;
 
-    if (
-      loadMorePromiseRef.current?.key === loadMoreInputKey &&
-      loadMorePromiseRef.current.generation === loadMoreGeneration
-    ) {
+    if (loadMorePromiseRef.current?.generation === loadMoreGeneration) {
       return loadMorePromiseRef.current.promise;
     }
 
@@ -1666,7 +1661,7 @@ export function useKubeObjectList<K extends KubeObject>({
       if (hasPendingListRequests) {
         const targetAdditionalRequests = limit ?? listRequests.length;
         let additionalRequests = 0;
-        let nextListRequestCount = activeListRequestCount;
+        let nextListRequestCount = effectiveActiveListRequestCount;
         while (
           nextListRequestCount < listRequests.length &&
           additionalRequests < targetAdditionalRequests
@@ -1678,7 +1673,7 @@ export function useKubeObjectList<K extends KubeObject>({
           }
         }
         const nextListRequests = listRequests
-          .slice(activeListRequestCount, nextListRequestCount)
+          .slice(effectiveActiveListRequestCount, nextListRequestCount)
           .filter(({ cluster }) => !errorByCluster[cluster]);
         const nextQueries = nextListRequests.map(({ cluster, namespace }) => {
           const clusterEndpoint = endpointFor(cluster);
@@ -1699,7 +1694,7 @@ export function useKubeObjectList<K extends KubeObject>({
         );
 
         const results = await Promise.allSettled(
-          nextQueries.map(q => (q ? queryClient.fetchQuery(q as any) : Promise.resolve(null)))
+          nextQueries.map(q => (q ? queryClient.ensureQueryData(q as any) : Promise.resolve(null)))
         );
         if (
           nextListRequests.some(
@@ -1786,6 +1781,7 @@ export function useKubeObjectList<K extends KubeObject>({
 
             throw error;
           }
+
           if (!isCurrentLoadMore()) {
             return;
           }
@@ -1797,8 +1793,9 @@ export function useKubeObjectList<K extends KubeObject>({
           }
 
           queryClient.setQueryData<ListResponse<K>>(q.queryKey!, old => {
-            if (!isCurrentLoadMore()) return old;
-            if (!old) return old;
+            if (!old || old.list.metadata.continue !== continueToken) {
+              return old;
+            }
             return {
               ...old,
               watchResourceVersion: raw.metadata.resourceVersion,
@@ -1815,11 +1812,9 @@ export function useKubeObjectList<K extends KubeObject>({
           });
         })
       );
-
       if (!isCurrentLoadMore()) {
         return;
       }
-
       const rejectedResultIndex = results.findIndex(result => result.status === 'rejected');
       const rejectedResult = results[rejectedResultIndex];
       if (rejectedResult?.status === 'rejected') {
@@ -1831,7 +1826,6 @@ export function useKubeObjectList<K extends KubeObject>({
     })();
 
     loadMorePromiseRef.current = {
-      key: loadMoreInputKey,
       generation: loadMoreGeneration,
       promise,
     };
@@ -1859,7 +1853,6 @@ export function useKubeObjectList<K extends KubeObject>({
     perRequestQueryParams,
     refetchInterval,
     asTable,
-    loadMoreInputKey,
   ]);
 
   const resultItems = allEndpointsFailed ? [] : query.items;
