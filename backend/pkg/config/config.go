@@ -79,6 +79,8 @@ type Config struct {
 	CacheEnabled                  bool   `koanf:"cache-enabled"`
 	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
 	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
+	CacheMaxEntryMB               int64  `koanf:"cache-max-entry-mb"`
+	CacheMaxTotalMB               int64  `koanf:"cache-max-total-mb"`
 	EnableHelm                    bool   `koanf:"enable-helm"`
 	EnableServiceProxy            *bool  `koanf:"enable-service-proxy"`
 	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
@@ -877,6 +879,12 @@ func addCacheFlags(f *flag.FlagSet) {
 	f.Bool("cache-enabled", false, "K8s cache in backend")
 	f.Int("cache-max-clientsets", defaultCacheMaxClientsets,
 		"Maximum number of Kubernetes clientsets to keep in the authorization cache")
+	f.Int64("cache-max-entry-mb", 16,
+		"Largest entry, in MiB, that the backend Kubernetes cache stores, measured on the JSON-encoded response. "+
+			"Larger entries are not cached. 0 or less uses the default")
+	f.Int64("cache-max-total-mb", 256,
+		"Budget, in MiB, for all entries in the backend Kubernetes cache, measured on the JSON-encoded responses. "+
+			"Responses that do not fit are not cached. 0 or less uses the default")
 }
 
 // addGeneralFlags registers the general server flags on f, using appName as

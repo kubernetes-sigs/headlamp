@@ -88,6 +88,8 @@ type HeadlampCFG struct {
 	ListenAddr                    string
 	CacheEnabled                  bool
 	CacheMaxClientsets            int
+	CacheMaxEntryMB               int64
+	CacheMaxTotalMB               int64
 	DevMode                       bool
 	Insecure                      bool
 	EnableHelm                    bool
