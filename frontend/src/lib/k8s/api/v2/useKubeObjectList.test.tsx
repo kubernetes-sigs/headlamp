@@ -19,6 +19,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
+import store from '../../../../redux/stores/store';
+import {
+  initialAdminSettingsState,
+  setAdminSettings,
+} from '../../../../settings/adminSettingsSlice';
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { KubeObject } from '../../KubeObject';
 import Pod from '../../pod';
@@ -1304,6 +1309,189 @@ describe('useKubeObjectList', () => {
 
     await waitFor(() => expect(result.result.current.items).toHaveLength(1));
     expect(mockUseWebSockets.mock.calls.at(-1)?.[0].connections).toEqual([]);
+  });
+
+  describe('distributed namespace restriction settings in kubeObjectListQuery', () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+
+    afterEach(() => {
+      localStorage.clear();
+      store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
+    });
+
+    it('uses admin-only allowedNamespaces in queryKey and fetches only those namespaces', async () => {
+      store.dispatch(
+        setAdminSettings({
+          ...initialAdminSettingsState,
+          defaults: {
+            clusters: {
+              '*': {
+                allowedNamespaces: ['admin-ns-a', 'admin-ns-b'],
+              },
+            },
+          },
+        })
+      );
+
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'admin-ns-a' } }),
+        } as Response)
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'admin-ns-b' } }),
+        } as Response);
+
+      const query = kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        {}
+      );
+
+      expect(query.queryKey).toEqual([
+        'kubeObject',
+        'list',
+        'v1',
+        'namespaces',
+        'restricted',
+        '',
+        {
+          allowedNamespaces: ['admin-ns-a', 'admin-ns-b'],
+          selector: '',
+          discoveredNamespaces: [],
+        },
+      ]);
+
+      const response = await (query.queryFn as any)();
+
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+      expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces/admin-ns-a', {
+        cluster: 'restricted',
+      });
+      expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces/admin-ns-b', {
+        cluster: 'restricted',
+      });
+      expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
+        'admin-ns-a',
+        'admin-ns-b',
+      ]);
+    });
+
+    it.each(['disabled', 'hidden'] as const)(
+      'uses %s admin-managed allowedNamespacesSelector over conflicting local selector and bypasses restriction when resolving it',
+      async mode => {
+        store.dispatch(
+          setAdminSettings({
+            ...initialAdminSettingsState,
+            defaults: {
+              clusters: {
+                '*': {
+                  allowedNamespacesSelector: 'env=prod',
+                },
+              },
+            },
+            display: {
+              'clusters.*.allowedNamespacesSelector': mode,
+            },
+          })
+        );
+        localStorage.setItem(
+          'cluster_settings.restricted',
+          JSON.stringify({
+            allowedNamespaces: ['local-ns'],
+            allowedNamespacesSelector: 'team=local',
+          })
+        );
+
+        mockClusterFetch.mockImplementation(async url => {
+          if (url === 'api/v1/namespaces/local-ns') {
+            return {
+              json: () => Promise.resolve({ metadata: { name: 'local-ns' } }),
+            } as Response;
+          }
+          return {
+            json: () =>
+              Promise.resolve(
+                makeListResponse({
+                  kind: 'NamespaceList',
+                  items: [{ metadata: { name: 'prod-ns' } }],
+                })
+              ),
+          } as Response;
+        });
+
+        // 1) Non-resolution query intersects the admin selector (not local 'team=local').
+        const restrictedQuery = kubeObjectListQuery(
+          namespaceClass,
+          { version: 'v1', resource: 'namespaces' },
+          undefined,
+          'restricted',
+          { labelSelector: 'headlamp.dev/project-id' }
+        );
+
+        expect(restrictedQuery.queryKey).toEqual([
+          'kubeObject',
+          'list',
+          'v1',
+          'namespaces',
+          'restricted',
+          '',
+          {
+            allowedNamespaces: ['local-ns'],
+            selector: 'env=prod,headlamp.dev/project-id',
+            discoveredNamespaces: [],
+          },
+        ]);
+
+        await (restrictedQuery.queryFn as any)();
+
+        expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces/local-ns', {
+          cluster: 'restricted',
+        });
+        expect(mockClusterFetch).toHaveBeenCalledWith(
+          'api/v1/namespaces?labelSelector=env%3Dprod%2Cheadlamp.dev%2Fproject-id',
+          { cluster: 'restricted' }
+        );
+
+        mockClusterFetch.mockClear();
+
+        // 2) Resolution query matching the effective admin selector bypasses allowedNamespaceListQuery.
+        const resolutionQuery = kubeObjectListQuery(
+          namespaceClass,
+          { version: 'v1', resource: 'namespaces' },
+          undefined,
+          'restricted',
+          { labelSelector: 'env=prod' }
+        );
+
+        expect(resolutionQuery.queryKey).toEqual([
+          'kubeObject',
+          'list',
+          'v1',
+          'namespaces',
+          'restricted',
+          '',
+          { labelSelector: 'env=prod' },
+        ]);
+
+        await (resolutionQuery.queryFn as any)();
+
+        expect(mockClusterFetch).toHaveBeenCalledTimes(1);
+        expect(mockClusterFetch).toHaveBeenCalledWith(
+          'api/v1/namespaces?labelSelector=env%3Dprod',
+          {
+            cluster: 'restricted',
+          }
+        );
+      }
+    );
   });
 
   it('should not add a list limit unless the caller opts in', async () => {
