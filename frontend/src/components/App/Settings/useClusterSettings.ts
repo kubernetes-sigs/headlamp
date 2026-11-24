@@ -44,26 +44,36 @@ export function useClusterSettings(
   }, [cluster]);
 
   React.useEffect(() => {
-    const refreshPersistedOverrides = (includeSelector: boolean) => {
-      const { tags, allowedNamespacesSelector } = loadClusterSettings(cluster);
+    const storageSyncedKeys = [
+      'allowedNamespaces',
+      'allowedNamespacesSelector',
+      'nodeShellTerminal',
+      'podDebugTerminal',
+    ] as const;
+
+    const refreshPersistedOverrides = (includeStorageFields: boolean) => {
+      const persisted = loadClusterSettings(cluster);
       setSettingsState(previous => {
-        if (
-          isEqual(previous.tags, tags) &&
-          (!includeSelector || previous.allowedNamespacesSelector === allowedNamespacesSelector)
-        ) {
+        const tagsChanged = !isEqual(previous.tags, persisted.tags);
+        const fieldsChanged =
+          includeStorageFields &&
+          storageSyncedKeys.some(key => !isEqual(previous[key], persisted[key]));
+        if (!tagsChanged && !fieldsChanged) {
           return previous;
         }
         const next = { ...previous };
-        if (tags === undefined) {
+        if (persisted.tags === undefined) {
           delete next.tags;
         } else {
-          next.tags = tags;
+          next.tags = persisted.tags;
         }
-        if (includeSelector) {
-          if (allowedNamespacesSelector === undefined) {
-            delete next.allowedNamespacesSelector;
-          } else {
-            next.allowedNamespacesSelector = allowedNamespacesSelector;
+        if (includeStorageFields) {
+          for (const key of storageSyncedKeys) {
+            if (persisted[key] === undefined) {
+              delete next[key];
+            } else {
+              (next as Record<string, unknown>)[key] = persisted[key];
+            }
           }
         }
         return next;

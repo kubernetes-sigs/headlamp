@@ -83,3 +83,28 @@ it.each<Record<string, string> | undefined>([undefined, {}, { env: 'prod', team:
     expect(result.current[0]).toBe(original);
   }
 );
+
+it('refreshes allowedNamespaces, selector, nodeShellTerminal, and podDebugTerminal on storage events', () => {
+  storeClusterSettings('a', {
+    allowedNamespaces: ['local-ns'],
+    allowedNamespacesSelector: 'env=local',
+    nodeShellTerminal: { isEnabled: false, namespace: 'local-shell', linuxImage: 'local:1' },
+    podDebugTerminal: { isEnabled: false, debugImage: 'local-debug:1' },
+    defaultNamespace: 'draft',
+  });
+  const { result } = renderHook(() => useClusterSettings('a'));
+
+  act(() => {
+    storeClusterSettings('a', {
+      allowedNamespaces: ['other-tab-ns'],
+      nodeShellTerminal: { isEnabled: true, namespace: 'other-shell', linuxImage: 'other:2' },
+    });
+    window.dispatchEvent(new StorageEvent('storage', { key: 'cluster_settings.a' }));
+  });
+
+  expect(result.current[0]).toEqual({
+    allowedNamespaces: ['other-tab-ns'],
+    nodeShellTerminal: { isEnabled: true, namespace: 'other-shell', linuxImage: 'other:2' },
+    defaultNamespace: 'draft',
+  });
+});
