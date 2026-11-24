@@ -1625,6 +1625,12 @@ export function useKubeObjectList<K extends KubeObject>({
     loadMoreGenerationRef.current += 1;
   }
 
+  useEffect(() => {
+    return () => {
+      loadMoreGenerationRef.current += 1;
+    };
+  }, []);
+
   const loadMorePromiseRef = useRef<{
     generation: number;
     promise: Promise<void>;
@@ -1694,7 +1700,7 @@ export function useKubeObjectList<K extends KubeObject>({
         );
 
         const results = await Promise.allSettled(
-          nextQueries.map(q => (q ? queryClient.ensureQueryData(q as any) : Promise.resolve(null)))
+          nextQueries.map(q => (q ? queryClient.fetchQuery(q as any) : Promise.resolve(null)))
         );
         if (
           nextListRequests.some(
