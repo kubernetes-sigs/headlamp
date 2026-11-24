@@ -1156,6 +1156,7 @@
   "Summary (last {{count}} operations)_one": "Résumé ({{count}} dernière opération)",
   "Summary (last {{count}} operations)_other": "Résumé ({{count}} dernières opérations)",
   "Support": "",
+  "Supported Features": "",
   "Supports .yaml and .yml files": "Supporte les fichiers .yaml et .yml",
   "Surge Node": "Nœud de renfort",
   "Surge Nodes": "Nœuds de renfort",
