@@ -95,7 +95,11 @@ type HeadlampConfig struct {
 	oidcStateReader   io.Reader
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
-	activeDrains sync.Map
+	activeDrains  sync.Map
+	stsClientOnce sync.Once
+	stsClient     *http.Client
+	stsOptsOnce   sync.Once
+	stsOpts       auth.STSOptions
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
@@ -1875,6 +1879,26 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	})).ServeHTTP(w, request)
 }
 
+// withPortForwardTokenExchange returns r with the STS exchange for a port-forward
+// through kContext. Port-forward reads and authenticates the request's token
+// itself, so it exchanges that token, before its SelfSubjectReview, rather than
+// having stsTokenMiddleware exchange the one the cluster proxy would use.
+func (c *HeadlampConfig) withPortForwardTokenExchange(
+	r *http.Request,
+	kContext *kubeconfig.Context,
+	contextKey string,
+) *http.Request {
+	clusterName := mux.Vars(r)["clusterName"]
+	if !c.OidcStsEnabled || !stsExchangeAllowed(kContext, contextKey, clusterName) {
+		return r
+	}
+
+	return r.WithContext(portforward.WithTokenExchange(r.Context(),
+		func(ctx context.Context, token string) (string, error) {
+			return c.exchangeSTSToken(ctx, kContext, contextKey, clusterName, token)
+		}))
+}
+
 func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *http.Request) {
 	proxyHeader := strings.TrimSpace(c.ProxyAuthTokenHeader)
 	if c.ProxyAuthEnabled && proxyHeader != "" && !strings.EqualFold(proxyHeader, "Authorization") {
@@ -1900,6 +1924,7 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
+		r = c.withPortForwardTokenExchange(r, kContext, key)
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 			portforward.RequestHandlerWithContext(kContext, c.Cache,
 				c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, key, w, authenticated)
@@ -1916,8 +1941,19 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// Look the context up once, so the exchange is decided for the one connected to.
+	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "getting portforward context")
+		http.Error(w, "cluster not found", http.StatusNotFound)
+
+		return
+	}
+
+	r = c.withPortForwardTokenExchange(r, kContext, contextKey)
+
 	c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
-		portforward.RequestHandler(c.KubeConfigStore, c.Cache,
+		portforward.RequestHandlerForContext(kContext, c.Cache,
 			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, contextKey, w, authenticated)
 	}))
 }
@@ -1985,6 +2021,219 @@ func (c *HeadlampConfig) requestTokenForContext(
 	}
 
 	return token
+}
+
+// stsExchangeAllowed reports whether a token may be exchanged for clusterName's
+// audience and forwarded through kContext, stored under contextKey. The token
+// is only meant for the cluster stored under that name, so another context must
+// never get it, nor a context from a kubeconfig a user supplied, which names its
+// own API server and can have the name of a configured cluster. Without a
+// context there is nothing to check, so nothing is exchanged.
+func stsExchangeAllowed(kContext *kubeconfig.Context, contextKey, clusterName string) bool {
+	return kContext != nil && contextKey == clusterName && kContext.Source&kubeconfig.DynamicCluster == 0
+}
+
+// exchangeSTSToken exchanges token for a token scoped to clusterName when STS
+// is enabled and kContext, the context the token goes through, stored under
+// contextKey, allows it. Otherwise, or for an empty token, it returns token
+// unchanged.
+func (c *HeadlampConfig) exchangeSTSToken(
+	ctx context.Context,
+	kContext *kubeconfig.Context,
+	contextKey, clusterName, token string,
+) (string, error) {
+	if !c.OidcStsEnabled || token == "" || !stsExchangeAllowed(kContext, contextKey, clusterName) {
+		return token, nil
+	}
+
+	// A credential of another scheme, such as Basic from an auth proxy header,
+	// isn't the user's token, so it isn't sent to the STS. A token has no
+	// scheme, so it has no whitespace.
+	if strings.ContainsAny(strings.TrimSpace(token), " \t") {
+		// The status is in the message, as for other exchange failures. The
+		// multiplexer ends a watch on the error's 401, but its client only gets
+		// the message.
+		return "", &auth.STSError{
+			StatusCode: http.StatusUnauthorized,
+			Message:    "only a bearer token can be exchanged (HTTP 401 Unauthorized)",
+		}
+	}
+
+	exchangedToken, err := auth.ExchangeTokenForCluster(c.stsContext(ctx), c.stsOptions(), token, clusterName)
+	if err != nil {
+		// Callers can tell their own cancellation apart, and it isn't an STS
+		// failure. Anything else reaches clients as a generic message, as the
+		// details can hold the STS URL or a file path, so they are logged. The
+		// message keeps the status, as the multiplexer only sends clients the
+		// message, so that it still names the failure.
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+
+		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err, "STS token exchange failed")
+
+		status := auth.GetSTSErrorStatusCode(err)
+
+		return "", &auth.STSError{
+			StatusCode: status,
+			Message:    fmt.Sprintf("STS token exchange failed (HTTP %d %s)", status, http.StatusText(status)),
+		}
+	}
+
+	return exchangedToken, nil
+}
+
+// stsOptions returns the STS settings, built once, as the audience map is
+// parsed for every cluster and the settings don't change while running.
+func (c *HeadlampConfig) stsOptions() auth.STSOptions {
+	c.stsOptsOnce.Do(func() {
+		c.stsOpts = auth.STSOptions{
+			Enabled: true,
+			// Validation treats a blank override as unset, so fall back to the
+			// primary issuer for it too.
+			IssuerURL:        strings.TrimSpace(c.OidcStsIssuerURL),
+			ClientID:         c.OidcStsClientID,
+			ClientSecret:     c.OidcStsClientSecret,
+			SubjectTokenType: c.OidcStsSubjectTokenType,
+			AudienceMap:      auth.ParseAudienceMap(c.OidcStsAudienceMap),
+			// Empty selects the pod's default service account token.
+			ServiceAccountTokenPath: strings.TrimSpace(c.OidcStsServiceAccountTokenPath),
+		}
+		if c.stsOpts.IssuerURL == "" {
+			c.stsOpts.IssuerURL = c.OidcIdpIssuerURL
+		}
+	})
+
+	return c.stsOpts
+}
+
+// stsContext returns ctx with the HTTP client for STS requests. The client is
+// built once from the OIDC TLS settings, so exchanges share its connections
+// instead of each setting up a transport.
+func (c *HeadlampConfig) stsContext(ctx context.Context) context.Context {
+	c.stsClientOnce.Do(func() {
+		tlsCtx := auth.ConfigureTLSContext(context.Background(), &c.OidcSkipTLSVerify, &c.OidcCACert)
+		c.stsClient, _ = tlsCtx.Value(oauth2.HTTPClient).(*http.Client)
+	})
+
+	if c.stsClient == nil {
+		return ctx
+	}
+
+	return oidc.ClientContext(ctx, c.stsClient)
+}
+
+// stsTokenSource returns a function that exchanges subjectToken for a token
+// scoped to clusterName on every call, for work that outlives one exchanged
+// token. The STS cache keeps repeated calls cheap.
+func (c *HeadlampConfig) stsTokenSource(
+	kContext *kubeconfig.Context,
+	contextKey, clusterName, subjectToken string,
+) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		return c.exchangeSTSToken(ctx, kContext, contextKey, clusterName, subjectToken)
+	}
+}
+
+// resolvedRequestContext returns the context requireUserAuthentication resolved
+// for r, or nil if it resolved none.
+func resolvedRequestContext(r *http.Request) *kubeconfig.Context {
+	resolved, _ := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext)
+
+	return resolved.context
+}
+
+// stsExchangedContext returns the context stsTokenMiddleware exchanged r's token
+// for, or nil if it exchanged none. Handlers that would look their context up
+// again use this one, so the exchanged token reaches no other cluster.
+func stsExchangedContext(r *http.Request) *kubeconfig.Context {
+	if _, exchanged := r.Context().Value(stsSubjectTokenKey{}).(string); !exchanged {
+		return nil
+	}
+
+	return resolvedRequestContext(r)
+}
+
+// requestSTSTokenSource returns, for work started by r that can outlive the
+// token stsTokenMiddleware exchanged, a function that exchanges the caller's
+// token again on every call. It returns nil when the middleware exchanged none.
+func (c *HeadlampConfig) requestSTSTokenSource(r *http.Request) func(context.Context) (string, error) {
+	subjectToken, ok := r.Context().Value(stsSubjectTokenKey{}).(string)
+	if !ok {
+		return nil
+	}
+
+	resolved, _ := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext)
+
+	return c.stsTokenSource(resolved.context, resolved.key, mux.Vars(r)["clusterName"], subjectToken)
+}
+
+// stsTokenMiddleware replaces the caller's token with the STS-exchanged one
+// for handlers that forward it to the cluster, before the cache's
+// authorization check runs. It runs behind authenticatedHandler, which has put
+// the token clusterRequestToken selects in the Authorization header and
+// removed the cookies and the auth proxy's token header.
+func (c *HeadlampConfig) stsTokenMiddleware(next http.Handler) http.Handler {
+	if !c.OidcStsEnabled {
+		return next
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Decide on the context requireUserAuthentication resolved, which the
+		// handler forwards the token to. A request whose token isn't exchanged,
+		// including one whose context didn't resolve, is passed on unchanged.
+		clusterName := mux.Vars(r)["clusterName"]
+
+		resolved, _ := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext)
+		if !stsExchangeAllowed(resolved.context, resolved.key, clusterName) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// The cluster proxy takes a token from the WebSocket bearer subprotocol
+		// on any request when there's no other, so exchange that one too.
+		processWebSocketProtocolHeader(r)
+
+		subjectToken := requestBearerToken(r)
+		if subjectToken == "" {
+			// Other schemes, such as Basic from an authenticating proxy, don't
+			// carry the user's token, and would reach the cluster unexchanged.
+			r.Header.Del("Authorization")
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
+		token, err := c.exchangeSTSToken(r.Context(), resolved.context, resolved.key, clusterName, subjectToken)
+		if err != nil {
+			http.Error(w, "STS token exchange failed", auth.GetSTSErrorStatusCode(err))
+			return
+		}
+
+		r.Header.Set("Authorization", "Bearer "+token)
+		// Keep the subject token for handlers whose work can outlive the
+		// exchanged one, so they can exchange it again.
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stsSubjectTokenKey{}, subjectToken)))
+	})
+}
+
+// stsSubjectTokenKey is the request context key under which stsTokenMiddleware
+// keeps the caller's token it exchanged.
+type stsSubjectTokenKey struct{}
+
+// stsClientConfig is a client config whose REST config exchanges the caller's
+// token for every request.
+type stsClientConfig struct {
+	baseClientConfig
+	restConfig func() (*rest.Config, error)
+}
+
+// baseClientConfig names the embedded client config, which can't be called
+// ClientConfig like the method stsClientConfig overrides.
+type baseClientConfig = clientcmd.ClientConfig
+
+func (s stsClientConfig) ClientConfig() (*rest.Config, error) {
+	return s.restConfig()
 }
 
 func applyRequestTokenToContext(r *http.Request, clusterName string, context *kubeconfig.Context) {
@@ -2412,15 +2661,23 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 // to proxy requests to in-cluster services.
 func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 	router.Handle("/clusters/{clusterName}/serviceproxy/{namespace}/{name}",
-		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serviceproxy.RequestHandler(c.KubeConfigStore, c.shouldUseUnsafeServiceAccountToken(), w, r)
-		}))).Queries("request", "{request}").
+		c.authenticatedHandler(c.stsTokenMiddleware(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if kContext := stsExchangedContext(r); kContext != nil {
+					serviceproxy.RequestHandlerForContext(kContext, c.shouldUseUnsafeServiceAccountToken(), w, r)
+					return
+				}
+
+				serviceproxy.RequestHandler(c.KubeConfigStore, c.shouldUseUnsafeServiceAccountToken(), w, r)
+			})))).Queries("request", "{request}").
 		Methods("GET")
 }
 
 func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 	router.PathPrefix("/clusters/{clusterName}/helm/{.*}").Handler(
-		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.authenticatedHandler(c.stsTokenMiddleware(http.HandlerFunc(func(
+			w http.ResponseWriter, r *http.Request,
+		) {
 			ctx := r.Context()
 			path := r.URL.Path
 			clusterName := mux.Vars(r)["clusterName"]
@@ -2441,7 +2698,7 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 			}
 
 			c.dispatchHelmRoute(ctx, span, w, r, path, clusterName, helmHandler)
-		})))
+		}))))
 }
 
 func (c *HeadlampConfig) helmRouteReleaseHandler(
@@ -2459,10 +2716,16 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
-		return
+	// An exchanged token may only reach the context it was exchanged for.
+	context := stsExchangedContext(r)
+	if context == nil {
+		var err error
+
+		context, err = c.KubeConfigStore.GetContext(clusterName)
+		if err != nil {
+			c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+			return
+		}
 	}
 
 	// Create a copy of the context to avoid modifying the cached context
@@ -2476,7 +2739,20 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 		applyRequestTokenToContext(r, clusterName, context)
 	}
 
-	handler(context.ClientConfig(), w, r)
+	clientConfig := context.ClientConfig()
+
+	// Install, upgrade, rollback and uninstall keep running after the request,
+	// possibly for longer than the exchanged token lasts.
+	if tokenSource := c.requestSTSTokenSource(r); tokenSource != nil && !unsafeUseServiceAccountToken {
+		clientConfig = stsClientConfig{
+			baseClientConfig: clientConfig,
+			restConfig: func() (*rest.Config, error) {
+				return context.RESTConfigWithTokenSource(tokenSource)
+			},
+		}
+	}
+
+	handler(clientConfig, w, r)
 }
 
 func (c *HeadlampConfig) helmRouteRepositoryHandler(
@@ -2748,13 +3024,18 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleClearToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/set-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
+	// Namespace discovery reviews access with the user's token, so it needs the exchanged one.
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
-		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
+		c.authenticatedHandler(c.stsTokenMiddleware(http.HandlerFunc(c.handleAccessibleNamespaces)))).Methods("GET")
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
 		handler = CacheMiddleWare(c)(handler)
 	}
+
+	// STS must run before the cache middleware so its authorization check
+	// uses the exchanged token.
+	handler = c.stsTokenMiddleware(handler)
 
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
 }
@@ -3793,7 +4074,20 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	token := c.requestTokenForContext(r, drainPayload.Cluster, ctxtProxy)
+	subjectToken := c.requestTokenForContext(r, drainPayload.Cluster, ctxtProxy)
+
+	// The drain names its cluster in the body, so it doesn't run behind
+	// stsTokenMiddleware. Exchange the token the middleware would, which can
+	// also come from the auth proxy.
+	if c.OidcStsEnabled && stsExchangeAllowed(ctxtProxy, contextKey, drainPayload.Cluster) {
+		subjectToken = c.clusterRequestToken(r, drainPayload.Cluster, ctxtProxy)
+	}
+
+	token, err := c.exchangeSTSToken(ctx, ctxtProxy, contextKey, drainPayload.Cluster, subjectToken)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "STS token exchange failed", auth.GetSTSErrorStatusCode(err))
+		return
+	}
 
 	if token == "" && (ctxtProxy.RequiresUserAuthentication() ||
 		(c.UseInCluster && ctxtProxy.Source == kubeconfig.InCluster &&
@@ -3804,7 +4098,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	clientset, err := ctxtProxy.ClientSetWithToken(token)
+	clientset, err := c.drainClientset(ctxtProxy, contextKey, drainPayload.Cluster, subjectToken, token)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "getting client", http.StatusInternalServerError)
 
@@ -3845,6 +4139,27 @@ func drainCacheKey(nodeName, contextKey string) string {
 // drainStatusInProgress, which clients treat as "keep polling".
 func (c *HeadlampConfig) setDrainStatus(ctx context.Context, cacheKey, status string) {
 	_ = c.Cache.SetWithTTL(ctx, cacheKey, status, DrainNodeCacheTTL*time.Second)
+}
+
+// drainClientset returns the clientset to drain with. When token was exchanged
+// via STS, the clientset exchanges subjectToken again for every request
+// instead, since the drain keeps running after the request, possibly for
+// longer than token lasts.
+func (c *HeadlampConfig) drainClientset(
+	kContext *kubeconfig.Context,
+	contextKey, clusterName, subjectToken, token string,
+) (kubernetes.Interface, error) {
+	if !c.OidcStsEnabled || subjectToken == "" || !stsExchangeAllowed(kContext, contextKey, clusterName) ||
+		c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
+		return kContext.ClientSetWithToken(token)
+	}
+
+	restConf, err := kContext.RESTConfigWithTokenSource(c.stsTokenSource(kContext, contextKey, clusterName, subjectToken))
+	if err != nil {
+		return nil, err
+	}
+
+	return kubernetes.NewForConfig(restConf)
 }
 
 func (c *HeadlampConfig) drainNode(

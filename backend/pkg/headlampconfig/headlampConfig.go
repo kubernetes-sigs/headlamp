@@ -60,23 +60,32 @@ type HeadlampConfig struct {
 	OidcAPIProxySkipTLSVerify bool
 	OidcUsePKCE               bool
 	OidcSkipLogout            bool
-	OidcScopes                []string
-	Cache                     cache.Cache[interface{}]
-	Multiplexer               WebSocketMultiplexer
-	TelemetryConfig           config.Config
-	TelemetryHandler          *telemetry.RequestHandler
-	MeUsernamePaths           string
-	MeEmailPaths              string
-	MeGroupsPaths             string
-	MeUserInfoURL             string
-	ProxyAuthEnabled          bool
-	ProxyAuthUsernameHeader   string
-	ProxyAuthGroupHeader      string
-	ProxyAuthEmailHeader      string
-	ProxyAuthTokenHeader      string
-	ServerCtx                 context.Context
-	AdminSettings             json.RawMessage
-	ClientsetCache            *k8cache.ClientsetCache
+	OidcStsEnabled            bool
+	OidcStsIssuerURL          string
+	OidcStsClientID           string
+	OidcStsClientSecret       string
+	OidcStsSubjectTokenType   string
+	OidcStsAudienceMap        string
+	// OidcStsServiceAccountTokenPath is the token sent as the STS client
+	// assertion without a client secret, or "" for the pod's default token.
+	OidcStsServiceAccountTokenPath string
+	OidcScopes                     []string
+	Cache                          cache.Cache[interface{}]
+	Multiplexer                    WebSocketMultiplexer
+	TelemetryConfig                config.Config
+	TelemetryHandler               *telemetry.RequestHandler
+	MeUsernamePaths                string
+	MeEmailPaths                   string
+	MeGroupsPaths                  string
+	MeUserInfoURL                  string
+	ProxyAuthEnabled               bool
+	ProxyAuthUsernameHeader        string
+	ProxyAuthGroupHeader           string
+	ProxyAuthEmailHeader           string
+	ProxyAuthTokenHeader           string
+	ServerCtx                      context.Context
+	AdminSettings                  json.RawMessage
+	ClientsetCache                 *k8cache.ClientsetCache
 }
 
 type HeadlampCFG struct {
