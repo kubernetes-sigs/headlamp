@@ -1379,5 +1379,6 @@
   "{{count}} operations_other": "",
   "{{field}} not set": "",
   "{{kind}} {{name}}: {{message}}": "",
+  "{{source}}, document {{index}}, item {{item}}: {{reason}}": "",
   "{{source}}, document {{index}}: {{reason}}": ""
 }
