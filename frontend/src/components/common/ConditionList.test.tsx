@@ -244,36 +244,46 @@ describe('ConditionList', () => {
       });
     });
 
-    it('colors negative ReplicaFailure condition with status="True" as error and "False" as success', () => {
+    it('inverts polarity for ReplicaFailure: "True" is error, "False" is success, and "Unknown" is neutral', () => {
       const conditions: KubeCondition[] = [
         createMockCondition({
           type: 'ReplicaFailure',
           status: 'True',
-          reason: 'QuotaExceeded',
+          reason: 'FailedCreate',
         }),
         createMockCondition({
-          type: 'replicafailure',
+          type: 'ReplicaFailure',
           status: 'False',
-          reason: 'PodsCreated',
+          reason: 'NoFailure',
+        }),
+        createMockCondition({
+          type: 'ReplicaFailure',
+          status: 'Unknown',
+          reason: 'Checking',
         }),
       ];
 
       renderConditionList(conditions);
 
-      const replicaFailureLabels = screen.getAllByText(/ReplicaFailure/i);
-      expect(replicaFailureLabels).toHaveLength(2);
+      const labels = screen.getAllByText('ReplicaFailure');
+      expect(labels).toHaveLength(3);
 
       const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
       const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
 
-      // ReplicaFailure=True is an error
-      expect(replicaFailureLabels[0]).toHaveStyle({
+      // ReplicaFailure True -> error
+      expect(labels[0]).toHaveStyle({
         backgroundColor: errorBg,
       });
 
-      // replicafailure=False (case-insensitive) is success
-      expect(replicaFailureLabels[1]).toHaveStyle({
+      // ReplicaFailure False -> success
+      expect(labels[1]).toHaveStyle({
         backgroundColor: successBg,
+      });
+
+      // ReplicaFailure Unknown -> neutral muted
+      expect(labels[2]).toHaveStyle({
+        backgroundColor: theme.palette.background.muted,
       });
     });
   });
