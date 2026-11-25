@@ -30,6 +30,10 @@ vi.mock('../common/Resource/ResourceListView', () => ({
   },
 }));
 
+vi.mock('../common/Resource', () => ({
+  MetadataDictGrid: () => null,
+}));
+
 vi.mock('react-i18next', async importOriginal => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -59,14 +63,14 @@ describe('ReplicaSetList column definitions and renderers', () => {
       }
     }
 
-    const currentCol = props.columns.find((c: any) => c.id === 'currentReplicas');
-    expect(currentCol.getValue(bareReplicaSet)).toBe(0);
+    const currentReplicasCol = props.columns.find((c: any) => c.id === 'currentReplicas');
+    expect(currentReplicasCol.getValue(bareReplicaSet)).toBe(0);
 
-    const desiredCol = props.columns.find((c: any) => c.id === 'desiredReplicas');
-    expect(desiredCol.getValue(bareReplicaSet)).toBe(0);
+    const desiredReplicasCol = props.columns.find((c: any) => c.id === 'desiredReplicas');
+    expect(desiredReplicasCol.getValue(bareReplicaSet)).toBe(0);
 
-    const readyCol = props.columns.find((c: any) => c.id === 'readyReplicas');
-    expect(readyCol.getValue(bareReplicaSet)).toBe(0);
+    const readyReplicasCol = props.columns.find((c: any) => c.id === 'readyReplicas');
+    expect(readyReplicasCol.getValue(bareReplicaSet)).toBe(0);
 
     const containersCol = props.columns.find((c: any) => c.id === 'containers');
     expect(containersCol.getValue(bareReplicaSet)).toBe('');
@@ -108,14 +112,14 @@ describe('ReplicaSetList column definitions and renderers', () => {
     const generationCol = props.columns.find((c: any) => c.id === 'generation');
     expect(generationCol.getValue(replicaSet)).toBe(2);
 
-    const currentCol = props.columns.find((c: any) => c.id === 'currentReplicas');
-    expect(currentCol.getValue(replicaSet)).toBe(3);
+    const currentReplicasCol = props.columns.find((c: any) => c.id === 'currentReplicas');
+    expect(currentReplicasCol.getValue(replicaSet)).toBe(3);
 
-    const desiredCol = props.columns.find((c: any) => c.id === 'desiredReplicas');
-    expect(desiredCol.getValue(replicaSet)).toBe(3);
+    const desiredReplicasCol = props.columns.find((c: any) => c.id === 'desiredReplicas');
+    expect(desiredReplicasCol.getValue(replicaSet)).toBe(3);
 
-    const readyCol = props.columns.find((c: any) => c.id === 'readyReplicas');
-    expect(readyCol.getValue(replicaSet)).toBe(2);
+    const readyReplicasCol = props.columns.find((c: any) => c.id === 'readyReplicas');
+    expect(readyReplicasCol.getValue(replicaSet)).toBe(2);
 
     const containersCol = props.columns.find((c: any) => c.id === 'containers');
     expect(containersCol.getValue(replicaSet)).toBe('web');
