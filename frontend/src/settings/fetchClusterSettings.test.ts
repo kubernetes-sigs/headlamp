@@ -140,6 +140,81 @@ describe('fetchSource', () => {
 
     expect(result).toBeNull();
   });
+
+  it('warns and returns null when settings.json is malformed JSON', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(clusterFetch).mockResolvedValueOnce({
+      json: async () => ({
+        data: {
+          'settings.json': '{not valid json',
+        },
+      }),
+    } as any);
+
+    const result = await fetchSource(clusterName, {
+      name: 'broken-config',
+      type: 'ConfigMap',
+    });
+
+    expect(result).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to parse settings.json from configmaps/broken-config'),
+      expect.any(Error)
+    );
+    warnSpy.mockRestore();
+  });
+
+  it.each([
+    { type: 'ConfigMap' as const, label: 'null', raw: 'null' },
+    { type: 'ConfigMap' as const, label: 'array', raw: '[]' },
+    { type: 'ConfigMap' as const, label: 'string', raw: '"hello"' },
+    { type: 'ConfigMap' as const, label: 'number', raw: '42' },
+    { type: 'ConfigMap' as const, label: 'boolean', raw: 'true' },
+    { type: 'Secret' as const, label: 'null', raw: 'null' },
+    { type: 'Secret' as const, label: 'array', raw: '[1, 2]' },
+    { type: 'Secret' as const, label: 'string', raw: '"hello"' },
+    { type: 'Secret' as const, label: 'number', raw: '42' },
+    { type: 'Secret' as const, label: 'boolean', raw: 'false' },
+  ])('warns and returns null when $type settings.json is $label', async ({ type, raw }) => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const value = type === 'Secret' ? encodeBase64(raw) : raw;
+
+    vi.mocked(clusterFetch).mockResolvedValueOnce({
+      json: async () => ({
+        data: {
+          'settings.json': value,
+        },
+      }),
+    } as any);
+
+    const result = await fetchSource(clusterName, {
+      name: 'invalid-shape',
+      type,
+    });
+
+    expect(result).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expected a JSON object.'));
+    warnSpy.mockRestore();
+  });
+
+  it.each(['ConfigMap', 'Secret'] as const)('accepts an empty JSON object from %s', async type => {
+    const value = type === 'Secret' ? encodeBase64('{}') : '{}';
+
+    vi.mocked(clusterFetch).mockResolvedValueOnce({
+      json: async () => ({
+        data: {
+          'settings.json': value,
+        },
+      }),
+    } as any);
+
+    const result = await fetchSource(clusterName, {
+      name: 'empty-object',
+      type,
+    });
+
+    expect(result).toEqual({});
+  });
 });
 
 describe('fetchAllClusterSettings', () => {
@@ -495,4 +570,78 @@ describe('fetchAllClusterSettings', () => {
       completeClusters: ['charlie'],
     });
   });
+
+  it('marks cluster fetch as failed when JSON parsing fails after a valid fetch', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(clusterFetch)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          data: { 'settings.json': JSON.stringify({ theme: 'dark' }) },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          data: { 'settings.json': '{invalid-json' },
+        }),
+      } as Response);
+
+    const sources = { alpha: [{ name: 'headlamp-settings', type: 'ConfigMap' as const }] };
+
+    try {
+      const first = await fetchAllClusterSettings(sources, ['alpha']);
+      expect(first).toEqual({
+        settings: { alpha: { theme: 'dark' } },
+        completeClusters: ['alpha'],
+      });
+
+      const second = await fetchAllClusterSettings(sources, ['alpha']);
+      expect(second).toEqual({
+        settings: {},
+        completeClusters: [],
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to parse settings.json from configmaps/headlamp-settings'),
+        expect.any(SyntaxError)
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it.each(['null', '[]', '"primitive"'])(
+    'marks cluster fetch as failed when settings.json is non-object JSON (%s) after a valid fetch',
+    async rawValue => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(clusterFetch)
+        .mockResolvedValueOnce({
+          json: async () => ({
+            data: { 'settings.json': JSON.stringify({ theme: 'dark' }) },
+          }),
+        } as Response)
+        .mockResolvedValueOnce({
+          json: async () => ({
+            data: { 'settings.json': rawValue },
+          }),
+        } as Response);
+
+      const sources = { alpha: [{ name: 'headlamp-settings', type: 'ConfigMap' as const }] };
+
+      try {
+        const first = await fetchAllClusterSettings(sources, ['alpha']);
+        expect(first).toEqual({
+          settings: { alpha: { theme: 'dark' } },
+          completeClusters: ['alpha'],
+        });
+
+        const second = await fetchAllClusterSettings(sources, ['alpha']);
+        expect(second).toEqual({
+          settings: {},
+          completeClusters: [],
+        });
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expected a JSON object.'));
+      } finally {
+        warnSpy.mockRestore();
+      }
+    }
+  );
 });
