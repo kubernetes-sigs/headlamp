@@ -396,6 +396,50 @@ describe('connectStreamWithParams protocols', () => {
       expect(errCb).not.toHaveBeenCalled();
     });
 
+    it('relists without server-side limit on 410 Gone while preserving maxResources callback limit', async () => {
+      const { sockets } = stubWebSocketCollector();
+      const makePod = (name: string, uid: string, creationTimestamp: string) => ({
+        kind: 'Pod',
+        metadata: { name, uid, creationTimestamp, resourceVersion: '1' },
+      });
+      const podA = makePod('pod-a', 'uid-a', '2026-01-01T00:00:01Z');
+      const podB = makePod('pod-b', 'uid-b', '2026-01-01T00:00:02Z');
+      const podC = makePod('pod-c', 'uid-c', '2026-01-01T00:00:03Z');
+
+      vi.mocked(clusterRequest)
+        .mockResolvedValueOnce({
+          kind: 'PodList',
+          items: [podA, podB],
+          metadata: { resourceVersion: '10' },
+        } as any)
+        .mockResolvedValueOnce({
+          kind: 'PodList',
+          items: [podA, podB, podC],
+          metadata: { resourceVersion: '20' },
+        } as any);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const cb = vi.fn();
+      const errCb = vi.fn();
+
+      streamResultsForCluster('/api/v1/pods', { cb, errCb, cluster: 'test-cluster' }, { limit: 2 });
+
+      await vi.waitFor(() => expect(sockets.length).toBe(1));
+      expect(vi.mocked(clusterRequest).mock.calls[0][0]).toContain('limit=2');
+
+      sockets[0].emit(
+        'message',
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'ERROR', object: { code: 410, message: 'too old' } }),
+        })
+      );
+
+      await vi.waitFor(() => expect(sockets.length).toBe(2));
+      expect(vi.mocked(clusterRequest).mock.calls[1][0]).not.toContain('limit=');
+      const recovered = cb.mock.calls.at(-1)![0];
+      expect(recovered.map((p: any) => p.metadata.name)).toEqual(['pod-c', 'pod-b']);
+      expect(errCb).not.toHaveBeenCalled();
+    });
+
     it('retries transient recovery LIST failure after 410 Gone with backoff and restarts watch on success', async () => {
       vi.useFakeTimers();
       try {
@@ -841,6 +885,124 @@ describe('connectStreamWithParams protocols', () => {
       const normalized = toApiError(standardErr);
       expect(normalized).toBeInstanceOf(Error);
       expect(normalized.message).toBe('Standard error');
+    });
+  });
+
+  describe('stream retryOnFail backoff', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('uses exponential backoff (3s, 6s, 12s, ..., capped at 30s) on consecutive failures', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const sockets: { triggerClose: () => void }[] = [];
+      const WebSocketMock = vi.fn(function () {
+        const listeners: Record<string, (() => void)[]> = {};
+        const instance = {
+          binaryType: '',
+          close: vi.fn(),
+          addEventListener: (type: string, listener: () => void) => {
+            (listeners[type] = listeners[type] ?? []).push(listener);
+          },
+          removeEventListener: vi.fn(),
+          triggerClose: () => {
+            (listeners.close ?? []).forEach(l => l());
+          },
+        };
+        sockets.push(instance);
+        return instance;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+
+      const conn = stream('/api/v1/pods', vi.fn(), { cluster: '' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(WebSocketMock).toHaveBeenCalledTimes(1);
+
+      // 1st failure -> retry at 3s
+      sockets[0].triggerClose();
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+
+      // 2nd failure -> retry at 6s
+      sockets[1].triggerClose();
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(3);
+
+      // 3rd failure -> retry at 12s
+      sockets[2].triggerClose();
+      await vi.advanceTimersByTimeAsync(11999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(4);
+
+      conn.cancel();
+    });
+
+    it('preserves exponential backoff when watch sends ERROR frames before closing', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const sockets: {
+        triggerMessage: (data: unknown) => void;
+        triggerClose: () => void;
+      }[] = [];
+      const WebSocketMock = vi.fn(function () {
+        const listeners: Record<string, ((ev: any) => void)[]> = {};
+        const instance = {
+          binaryType: '',
+          close: vi.fn(),
+          addEventListener: (type: string, listener: (ev: any) => void) => {
+            (listeners[type] = listeners[type] ?? []).push(listener);
+          },
+          removeEventListener: vi.fn(),
+          triggerMessage: (data: unknown) => {
+            const event = new MessageEvent('message', { data: JSON.stringify(data) });
+            (listeners.message ?? []).forEach(l => l(event));
+          },
+          triggerClose: () => {
+            (listeners.close ?? []).forEach(l => l({}));
+          },
+        };
+        sockets.push(instance);
+        return instance;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+
+      const conn = stream('/api/v1/pods', vi.fn(), { cluster: '', isJson: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(WebSocketMock).toHaveBeenCalledTimes(1);
+
+      // 1st ERROR + close -> retry at 3s
+      sockets[0].triggerMessage({ type: 'ERROR', object: { code: 429, message: 'rate limited' } });
+      sockets[0].triggerClose();
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+
+      // 2nd ERROR + close -> retry at 6s (not reset to 3s)
+      sockets[1].triggerMessage({ type: 'ERROR', object: { code: 503, message: 'unavailable' } });
+      sockets[1].triggerClose();
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(3);
+
+      // Normal watch frame resets backoff back to 3s on next close
+      sockets[2].triggerMessage({ type: 'ADDED', object: { metadata: { name: 'pod-1' } } });
+      sockets[2].triggerClose();
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(WebSocketMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(WebSocketMock).toHaveBeenCalledTimes(4);
+
+      conn.cancel();
     });
   });
 });
