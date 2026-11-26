@@ -20,6 +20,7 @@ func TestPortForwardRoutesRejectForgedCredentials(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
 
 	var authenticationCalls atomic.Int32
 

@@ -4773,13 +4773,20 @@ func newRealK8sHeadlampConfig(t *testing.T) (*HeadlampConfig, string) {
 	// Use temp dir as config home so Headlamp's dynamic clusters file
 	// (which can have stale minikube entries) does not overwrite the main kubeconfig.
 	tempConfigHome := filepath.Join(tempDir, "config-home")
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		require.NoError(t, os.MkdirAll(
 			filepath.Join(tempConfigHome, "Library", "Application Support", "Headlamp", "kubeconfigs"),
 			0o750,
 		))
 		t.Cleanup(setEnvForTest(t, "HOME", tempConfigHome))
-	} else {
+	case "windows":
+		require.NoError(t, os.MkdirAll(
+			filepath.Join(tempConfigHome, "Headlamp", "Config", "kubeconfigs"),
+			0o750,
+		))
+		t.Cleanup(setEnvForTest(t, "APPDATA", tempConfigHome))
+	default:
 		require.NoError(t, os.MkdirAll(filepath.Join(tempConfigHome, "Headlamp", "kubeconfigs"), 0o750))
 		t.Cleanup(setEnvForTest(t, "XDG_CONFIG_HOME", tempConfigHome))
 	}
