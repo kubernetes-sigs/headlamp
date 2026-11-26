@@ -142,7 +142,9 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
           {
             name: t('translation|Duration'),
             value:
-              item.getDuration() > 0 ? formatDuration(item.getDuration(), { format: 'mini' }) : '-',
+              item.getDuration() >= 0
+                ? formatDuration(item.getDuration(), { format: 'mini' })
+                : '-',
           },
           {
             name: t('translation|Suspend'),
