@@ -21,6 +21,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
+import { buildSyntheticCRDsFromDiscovery } from '../../../lib/k8s/crdDiscovery';
 import { createMuiTheme } from '../../../lib/themes';
 import reducers from '../../../redux/reducers/reducers';
 import { TestContext } from '../../../test';
@@ -540,5 +541,51 @@ describe('ResourceTable noNamespaceFilter row filtering', () => {
     );
 
     expect([...store.getState().filter.namespaces]).toEqual(['namespace-a']);
+  });
+
+  it('renders "-" in the age column when synthetic CRD has an empty creationTimestamp', () => {
+    const [syntheticCrd] = buildSyntheticCRDsFromDiscovery(
+      [
+        {
+          apiVersion: 'stable.example.com/v1',
+          groupName: 'stable.example.com',
+          pluralName: 'crontabs',
+          singularName: 'crontab',
+          kind: 'CronTab',
+          version: 'v1',
+          isNamespaced: true,
+        },
+      ],
+      ['test-cluster'],
+      (data, cluster) =>
+        ({
+          ...data,
+          jsonData: data,
+          cluster,
+        } as any)
+    );
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceTable id="synthetic-crd-table" columns={['name', 'age']} data={[syntheticCrd]} />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const ageColumn = lastTablePropsHolder.current.columns.find((col: any) => col.id === 'age');
+    expect(ageColumn).toBeDefined();
+    expect(ageColumn.accessorFn(syntheticCrd)).toBe(0);
+
+    const { container } = render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          {ageColumn.Cell({ row: { original: syntheticCrd } })}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(container.textContent).toBe('-');
+    expect(container.textContent).not.toContain('<invalid>');
   });
 });
