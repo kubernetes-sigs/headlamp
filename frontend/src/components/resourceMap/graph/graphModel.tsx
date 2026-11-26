@@ -195,7 +195,17 @@ export type GraphSource = {
 
 export interface Relation {
   id: string;
+  /**
+   * ID of the source whose nodes the edges start from. Kinds use
+   * `<group>/<kind>` (e.g. `apps/Deployment`), or only the kind for the core
+   * API group (e.g. `Pod`). Sources that Headlamp generates for custom resources
+   * in the Custom Resources group use a `crd-` prefix (e.g. `crd-example.io/Widget`).
+   * Built-in kinds backed by CRDs, such as Gateway, and sources added by plugins
+   * keep their plain ID. A relation whose source ID matches no source is silently
+   * ignored.
+   */
   fromSource: string;
+  /** ID of the source the edges end at, in the same format as `fromSource`. */
   toSource?: string;
   predicate: (from: GraphNode, to: GraphNode) => boolean;
   /**

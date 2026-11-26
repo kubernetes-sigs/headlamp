@@ -1407,6 +1407,13 @@ export function registerProjectApiResource(apiResource: ApiResource) {
  *                   to prevent silent edge loss and collision-based deduplication issues.
  *                   It is highly recommended to namespace the ID with the plugin name
  *                   (e.g., `'my-plugin.deployment-secret'`).
+ *                   Note: `fromSource` and `toSource` are source IDs, `<group>/<kind>` or only
+ *                   `<kind>` for the core API group (e.g., `'apps/Deployment'`, `'Pod'`).
+ *                   Sources generated for custom resources in the Custom Resources group use
+ *                   a `crd-` prefix (e.g., `'crd-example.io/Widget'`); a relation with the
+ *                   plain `'example.io/Widget'` matches nothing and is silently ignored.
+ *                   Built-in kinds backed by CRDs, such as Gateway, and plugin-added sources
+ *                   keep their plain ID.
  *
  * @example
  * ```tsx

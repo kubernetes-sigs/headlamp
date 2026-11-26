@@ -407,6 +407,15 @@ registerResourceRelationProvider({
 });
 ```
 
+Source IDs are `<group>/<kind>`, as in `apps/Deployment`. Kinds in the core API
+group have no group, so the ID is only the kind, as in `Pod`. Sources that
+Headlamp generates for custom resources in the Custom Resources group start with
+`crd-`, as in `crd-example.io/Widget`, so a relation with
+`fromSource: 'example.io/Widget'` does not match them. Kinds that Headlamp
+already lists as built-ins, such as Gateway, are not in that group and keep the
+plain `<group>/<kind>` ID, and sources added by plugins keep the ID they were
+registered with.
+
 See the
 [customizing-map example](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/examples/customizing-map/src/index.tsx)
 for a complete relation provider registration.
