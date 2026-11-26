@@ -15,8 +15,9 @@
  */
 
 import { app, dialog } from 'electron';
+import { EventEmitter } from 'events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startHeadlessMode } from './headless';
+import { startHeadlessMode, waitForServerListening } from './headless';
 
 const electronMocks = vi.hoisted(() => ({
   showErrorBox: vi.fn(),
@@ -90,5 +91,98 @@ describe('startHeadlessMode', () => {
     const startServer = vi.fn().mockResolvedValue({ pid: 12345 });
     await startHeadlessMode({ startServer });
     expect(app.quit).not.toHaveBeenCalled();
+  });
+});
+
+describe('waitForServerListening', () => {
+  it('invokes onListening once when stdout emits HEADLAMP_BACKEND_READY', () => {
+    vi.useFakeTimers();
+    try {
+      const proc = new EventEmitter() as any;
+      proc.stdout = new EventEmitter();
+      const onListening = vi.fn();
+
+      waitForServerListening(proc, onListening, 5000);
+
+      proc.stdout.emit('data', Buffer.from('Listen address: 127.0.0.1:4466\n'));
+      expect(onListening).not.toHaveBeenCalled();
+
+      proc.stdout.emit('data', Buffer.from('HEADLAMP_BACKEND_READY\n'));
+      expect(onListening).toHaveBeenCalledOnce();
+
+      // Subsequent markers or fallback timer must not fire again
+      proc.stdout.emit('data', Buffer.from('HEADLAMP_BACKEND_READY\n'));
+      vi.advanceTimersByTime(5000);
+      expect(onListening).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('detects HEADLAMP_BACKEND_READY when split across stdout chunks', () => {
+    vi.useFakeTimers();
+    try {
+      const proc = new EventEmitter() as any;
+      proc.stdout = new EventEmitter();
+      const onListening = vi.fn();
+
+      waitForServerListening(proc, onListening, 5000);
+
+      proc.stdout.emit('data', Buffer.from('HEADLAMP_BACKEND_'));
+      expect(onListening).not.toHaveBeenCalled();
+
+      proc.stdout.emit('data', Buffer.from('READY\n'));
+      expect(onListening).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports startup failure instead of opening browser when fallback timer expires', () => {
+    vi.useFakeTimers();
+    try {
+      const proc = new EventEmitter() as any;
+      proc.stdout = new EventEmitter();
+      const onListening = vi.fn();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      waitForServerListening(proc, onListening, 5000);
+      vi.advanceTimersByTime(5000);
+
+      expect(onListening).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'Failed to start the backend server:',
+        expect.objectContaining({
+          message: 'Timed out after 5000ms waiting for backend readiness',
+        })
+      );
+      expect(dialog.showErrorBox).toHaveBeenCalledWith(
+        'Headlamp failed to start',
+        'The backend server could not be started:\n\nTimed out after 5000ms waiting for backend readiness'
+      );
+      expect(process.exitCode).toBe(1);
+      expect(app.quit).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not invoke onListening or report timeout if process exits before ready', () => {
+    vi.useFakeTimers();
+    try {
+      const proc = new EventEmitter() as any;
+      proc.stdout = new EventEmitter();
+      const onListening = vi.fn();
+      const onTimeout = vi.fn();
+
+      waitForServerListening(proc, onListening, 5000, onTimeout);
+      proc.emit('exit', 1);
+      vi.advanceTimersByTime(5000);
+
+      expect(onListening).not.toHaveBeenCalled();
+      expect(onTimeout).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
