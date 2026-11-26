@@ -18,6 +18,10 @@ import * as path from 'path';
 import sharedConfig from '../../frontend/src/i18n/i18nextSharedConfig.mjs';
 import { CURRENT_LOCALES, LOCALES_DIR } from './i18n-helper';
 
+// The region-less pt catalog is retained for older checkouts but is not a
+// supported locale: legacy pt preferences resolve to pt-PT.
+const extractorLocales = CURRENT_LOCALES.filter(locale => locale !== 'pt');
+
 export default {
   lexers: {
     default: ['JsxLexer'],
@@ -27,7 +31,7 @@ export default {
   defaultNamespace: 'app',
   contextSeparator: sharedConfig.contextSeparator,
   output: path.join(LOCALES_DIR, '$LOCALE/$NAMESPACE.json'),
-  locales: CURRENT_LOCALES.length > 0 ? CURRENT_LOCALES : ['en'],
+  locales: extractorLocales.length > 0 ? extractorLocales : ['en'],
   // The English catalog has "SomeKey": "SomeKey" so we stop warnings about
   // missing values.
   useKeysAsDefaultValue: (locale: string) => locale === 'en',
