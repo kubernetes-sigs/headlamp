@@ -1213,6 +1213,7 @@
   "This custom name is already in use, please choose a different name.": "এই কাস্টম নামটি ইতিমধ্যে ব্যবহারে আছে, অনুগ্রহ করে একটি ভিন্ন নাম চয়ন করুন।",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "এই Plugin Headlamp-এর এই Version-এর সাথে সামঞ্জস্যপূর্ণ নয়",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "এই Plugin বর্তমানে লোড হয়নি কারণ একটি \"{{type}}\" Version ব্যবহার করা হচ্ছে।",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "",

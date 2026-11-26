@@ -1206,6 +1206,7 @@
   "This custom name is already in use, please choose a different name.": "此自定義名稱已被使用，請選擇其他名稱。",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "此外掛與此版本的 Headlamp 不相容",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "此外掛目前尚未載入，因為正在使用 \"{{type}}\" 版本。",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "",

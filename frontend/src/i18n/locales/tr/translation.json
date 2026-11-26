@@ -1213,6 +1213,7 @@
   "This custom name is already in use, please choose a different name.": "Bu özel ad zaten kullanılıyor, lütfen farklı bir ad seçin.",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "Bu bir sistem ad alanı. Silinmesi kümenizi bozabilir.",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "Bu eklenti, Headlamp'in bu sürümüyle uyumlu değil",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "Bunun yerine \"{{type}}\" sürümü kullanıldığından bu eklenti şu anda yüklü değil.",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "Bu kaynak başka bir işlem tarafından değiştirildi. Düzenleyiciyi kapatın, en son sürümü inceleyin ve değişikliklerinizi yeniden uygulayın.",

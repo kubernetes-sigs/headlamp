@@ -1213,6 +1213,7 @@
   "This custom name is already in use, please choose a different name.": "Deze aangepaste naam wordt al gebruikt. Kies een andere naam.",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "Deze invoegtoepassing is niet compatibel met deze versie van Headlamp",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "Deze invoegtoepassing is momenteel niet geladen omdat in plaats daarvan een versie {{type}} wordt gebruikt.",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "",
