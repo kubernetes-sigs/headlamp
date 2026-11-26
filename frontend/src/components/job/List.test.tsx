@@ -15,16 +15,18 @@
  */
 
 import { render } from '@testing-library/react';
-import { JobsListRenderer } from './List';
+import Job from '../../lib/k8s/job';
+import { JobsListRenderer, makeJobStatusLabel, makeJobStatusValue } from './List';
 
 const { MockJobSuspendButton, mockResourceListView } = vi.hoisted(() => ({
   MockJobSuspendButton: vi.fn(() => null),
   mockResourceListView: vi.fn(),
 }));
 
-vi.mock('../../lib/k8s/job', () => ({
-  default: { kind: 'Job' },
-}));
+vi.mock('../../lib/k8s/job', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../lib/k8s/job')>();
+  return actual;
+});
 
 vi.mock('./JobSuspendButton', () => ({
   default: MockJobSuspendButton,
@@ -71,5 +73,114 @@ describe('JobsListRenderer', () => {
     expect(button.props.item).toBe(fakeJob);
     expect(button.props.buttonStyle).toBe('menu');
     expect(button.props.afterConfirm).toBe(closeMenu);
+  });
+});
+
+describe('makeJobStatusValue and makeJobStatusLabel', () => {
+  const makeJob = (overrides: Record<string, any> = {}) =>
+    ({
+      metadata: { name: 'job-1', namespace: 'default', ...(overrides.metadata ?? {}) },
+      status: { ...(overrides.status ?? {}) },
+    } as unknown as Job);
+
+  it('returns Running for active/started jobs without terminal conditions', () => {
+    const runningJob = makeJob({ status: { active: 1, startTime: '2026-01-01T00:00:00Z' } });
+    expect(makeJobStatusValue(runningJob)).toBe('Running');
+    expect(makeJobStatusLabel(runningJob)).not.toBeNull();
+  });
+
+  it('follows kubectl precedence: Complete > Failed > Terminating > Suspended > FailureTarget > SuccessCriteriaMet', () => {
+    expect(
+      makeJobStatusValue(
+        makeJob({
+          metadata: { deletionTimestamp: '2026-01-01T00:05:00Z' },
+          status: {
+            active: 1,
+            conditions: [
+              { type: 'Suspended', status: 'True' },
+              { type: 'Complete', status: 'True' },
+            ],
+          },
+        })
+      )
+    ).toBe('Complete');
+
+    expect(
+      makeJobStatusValue(
+        makeJob({
+          metadata: { deletionTimestamp: '2026-01-01T00:05:00Z' },
+          status: { conditions: [{ type: 'Suspended', status: 'True' }] },
+        })
+      )
+    ).toBe('Terminating');
+
+    expect(
+      makeJobStatusValue(
+        makeJob({
+          status: {
+            conditions: [
+              { type: 'SuccessCriteriaMet', status: 'True' },
+              { type: 'FailureTarget', status: 'True' },
+            ],
+          },
+        })
+      )
+    ).toBe('FailureTarget');
+
+    expect(
+      makeJobStatusValue(
+        makeJob({
+          status: { conditions: [{ type: 'SuccessCriteriaMet', status: 'True' }] },
+        })
+      )
+    ).toBe('SuccessCriteriaMet');
+  });
+
+  it('returns - / null when job has empty status and no deletionTimestamp', () => {
+    const emptyJob = makeJob();
+    expect(makeJobStatusValue(emptyJob)).toBe('-');
+    expect(makeJobStatusLabel(emptyJob)).toBeNull();
+  });
+});
+
+describe('Job.getDuration', () => {
+  it('returns completionTime - startTime for completed jobs', () => {
+    const completed = new Job({
+      apiVersion: 'batch/v1',
+      kind: 'Job',
+      metadata: { name: 'done', namespace: 'default' },
+      spec: { template: { spec: { containers: [] } } },
+      status: {
+        startTime: '2026-01-01T00:00:00Z',
+        completionTime: '2026-01-01T00:01:30Z',
+      },
+    } as any);
+    expect(completed.getDuration()).toBe(90_000);
+  });
+
+  it('returns elapsed duration for running/failed jobs without completionTime', () => {
+    const failedNoCompletion = new Job({
+      apiVersion: 'batch/v1',
+      kind: 'Job',
+      metadata: { name: 'failed', namespace: 'default' },
+      spec: { template: { spec: { containers: [] } } },
+      status: {
+        startTime: '2026-01-01T00:00:00Z',
+        failed: 1,
+        conditions: [{ type: 'Failed', status: 'True' }],
+      },
+    } as any);
+    expect(failedNoCompletion.getDuration()).toBeGreaterThan(0);
+  });
+
+  it('returns -1 when startTime is missing', () => {
+    const notStarted = new Job({
+      apiVersion: 'batch/v1',
+      kind: 'Job',
+      metadata: { name: 'pending', namespace: 'default' },
+      spec: { template: { spec: { containers: [] } } },
+      status: {},
+    } as any);
+    expect(notStarted.getDuration()).toBe(-1);
   });
 });
