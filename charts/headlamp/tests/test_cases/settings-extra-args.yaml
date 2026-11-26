@@ -1,0 +1,6 @@
+config:
+  settings:
+    existingConfigMap: my-headlamp-settings
+  extraArgs:
+    - --enable-namespace-discovery
+    - --settings=/custom/settings.json
