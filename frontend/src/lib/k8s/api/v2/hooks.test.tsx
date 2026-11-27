@@ -27,10 +27,15 @@ import {
   onTestFinished,
   vi,
 } from 'vitest';
+import {
+  connectCluster,
+  disconnectCluster,
+  getClusterConnectionSignal,
+} from '../../../../helpers/clusterAutoConnect';
 import { captureObjectIdentityGeneration, resetAccessibleNamespaces } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
-import { kubeObjectQueryKey, useEndpoints, useKubeObject } from './hooks';
+import { kubeObjectQueryKey, useClusterEndpoints, useEndpoints, useKubeObject } from './hooks';
 import type { KubeObjectEndpoint } from './KubeObjectEndpoint';
 
 type MultiplexerModule = typeof import('./multiplexer');
@@ -137,6 +142,54 @@ describe('useEndpoints', () => {
       'apis/networking.k8s.io/v1/namespaces/default/ingresses/demo',
     ]);
     expect(calledUrls).not.toContain('apis/extensions/v1beta1/namespaces/default/ingresses');
+  });
+
+  it('suppresses endpoint probing while disconnected and resumes after connect', async () => {
+    const endpoints: KubeObjectEndpoint[] = [
+      { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
+      { group: 'gateway.networking.k8s.io', version: 'v1beta1', resource: 'gateways' },
+    ];
+    disconnectCluster('endpoint-probe');
+    mockClusterFetch.mockResolvedValue(mockJsonResponse({}));
+    const hook = renderHook(
+      () => useEndpoints(endpoints, 'endpoint-probe', 'default', 'gateway-a'),
+      { wrapper: createWrapper() }
+    );
+
+    await act(async () => {});
+    expect(mockClusterFetch).not.toHaveBeenCalled();
+    expect(hook.result.current.endpoint).toBeUndefined();
+
+    await act(async () => connectCluster('endpoint-probe'));
+    await waitFor(() => expect(mockClusterFetch).toHaveBeenCalled());
+    expect(hook.result.current.endpoint).toEqual(endpoints[0]);
+  });
+
+  it('probes only connected clusters and combines query and connection cancellation', async () => {
+    const endpoints: KubeObjectEndpoint[] = [
+      { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
+      { group: 'gateway.networking.k8s.io', version: 'v1beta1', resource: 'gateways' },
+    ];
+    disconnectCluster('endpoint-disconnected');
+    mockClusterFetch.mockResolvedValue(mockJsonResponse({}));
+    const hook = renderHook(
+      () =>
+        useClusterEndpoints(endpoints, ['endpoint-disconnected', 'endpoint-connected'], {
+          'endpoint-disconnected': ['default'],
+          'endpoint-connected': ['default'],
+        }),
+      { wrapper: createWrapper() }
+    );
+
+    await waitFor(() =>
+      expect(hook.result.current.endpointByCluster['endpoint-connected']).toEqual(endpoints[0])
+    );
+    expect(hook.result.current.endpointByCluster['endpoint-disconnected']).toBeUndefined();
+    expect(
+      mockClusterFetch.mock.calls
+        .map(([, options]) => options?.cluster)
+        .filter(cluster => cluster === 'endpoint-disconnected')
+    ).toHaveLength(0);
   });
 
   it('handles cluster-scoped GET-by-name probing without namespace', async () => {
@@ -450,6 +503,47 @@ describe('useKubeObject watch wiring', () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
+
+  it.each([true, false])(
+    'disconnects and reconnects single-object watches (multiplexer=%s)',
+    async multiplexer => {
+      const disconnectFetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
+      await connectCluster('test');
+      const hook = renderWatchedPod();
+
+      await waitFor(() => {
+        const watch = multiplexer
+          ? mockUseWebSocket.mock.calls.at(-1)?.[0]
+          : mockUseWebSockets.mock.calls.at(-1)?.[0];
+        expect(watch?.enabled).toBe(true);
+      });
+
+      act(() => disconnectCluster('test'));
+      expect(getClusterConnectionSignal('test').aborted).toBe(true);
+      await waitFor(() => {
+        const watch = multiplexer
+          ? mockUseWebSocket.mock.calls.at(-1)?.[0]
+          : mockUseWebSockets.mock.calls.at(-1)?.[0];
+        expect(watch?.enabled).toBe(false);
+      });
+
+      await act(async () => connectCluster('test'));
+      await waitFor(() => {
+        const watch = multiplexer
+          ? mockUseWebSocket.mock.calls.at(-1)?.[0]
+          : mockUseWebSockets.mock.calls.at(-1)?.[0];
+        expect(watch?.enabled).toBe(true);
+        expect(watch?.signal?.aborted ?? false).toBe(false);
+      });
+
+      hook.unmount();
+      disconnectFetch.mockRestore();
+    }
+  );
 
   describe.each([true, false])('ordered watch reconciliation (multiplexer=%s)', multiplexer => {
     const watchFor = (hook: ReturnType<typeof renderWatchedPod>) => {

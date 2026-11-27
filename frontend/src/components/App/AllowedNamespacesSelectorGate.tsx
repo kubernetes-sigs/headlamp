@@ -140,6 +140,7 @@ export function AllowedNamespacesSelectorProvider({
   const [resolutions, setResolutions] = useState<Record<string, SelectorResolution>>({});
   const [discovered, setDiscovered] = useState<Record<string, DiscoveryResolution>>({});
   const [requestedClusters, setRequestedClusters] = useState<Record<string, number>>({});
+  useClusterConnectionRevision([...clusters, ...Object.keys(requestedClusters)]);
   const registerCluster = useCallback((cluster: string) => {
     setRequestedClusters(current => {
       const count = Object.prototype.hasOwnProperty.call(current, cluster) ? current[cluster] : 0;

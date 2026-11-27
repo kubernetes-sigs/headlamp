@@ -46,6 +46,8 @@ export type WebSocketConnectionRequest<T> = {
    * Used for routing WebSocket messages in multi-cluster environments.
    */
   cluster: string;
+  /** Aborts the watch and all retry/recovery work for the cluster connection. */
+  signal?: AbortSignal;
 
   /**
    * The WebSocket endpoint URL to connect to.
@@ -125,6 +127,7 @@ export async function openWebSocket<T>(
     onClose,
     onHandshakeFailure,
     listenerKey,
+    isCurrent,
   }: {
     /**
      * Any additional protocols to include in WebSocket connection
@@ -143,6 +146,7 @@ export async function openWebSocket<T>(
      */
     onMessage: (data: T) => void;
     listenerKey?: string;
+    isCurrent?: () => boolean;
     onOpen?: () => void;
     onClose?: (event: CloseEvent) => void;
     onHandshakeFailure?: (event: CloseEvent) => void;
@@ -168,6 +172,10 @@ export async function openWebSocket<T>(
     } catch (error) {
       console.error('Error while finding kubeconfig:', error);
     }
+  }
+
+  if (isCurrent && !isCurrent()) {
+    throw new DOMException('WebSocket request was cancelled', 'AbortError');
   }
 
   const socket = new WebSocket(makeUrl([getBaseWsUrl(), ...path], {}), protocols);
@@ -271,6 +279,10 @@ export function useWebSockets<T>({
     /** Open a connection to websocket */
     function connect(request: WebSocketConnectionRequest<T>) {
       const { cluster, url, onMessage } = request;
+      if (request.signal?.aborted) {
+        return { observer: { ...request }, disconnect: () => {} };
+      }
+
       const owner = request.recoveryOwner ?? request.onRecoveryNeeded;
       const budget = owner ? recoveryBudget(owner) : undefined;
       const connectionKey = keyFor(request);
@@ -288,6 +300,12 @@ export function useWebSockets<T>({
           sockets.get(connectionKey) === connection &&
           connection.socket === socket &&
           !!listeners.get(connectionKey)?.size
+        );
+      }
+
+      function liveObserver() {
+        return [...(listeners.get(connectionKey) ?? [])].find(
+          listener => !listener.signal?.aborted
         );
       }
 
@@ -320,6 +338,12 @@ export function useWebSockets<T>({
       }
 
       function retry(socket: WebSocket | symbol, error: Error) {
+        const retryObserver = liveObserver();
+        if (!retryObserver) {
+          disconnect();
+          return;
+        }
+
         if (!current(socket)) return;
         if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
           stop(
@@ -329,11 +353,11 @@ export function useWebSockets<T>({
           );
           return;
         }
-        if (!observer.reconnectUrl || (failures >= 3 && !observer.onRecoveryNeeded)) {
+        if (!retryObserver.reconnectUrl || (failures >= 3 && !retryObserver.onRecoveryNeeded)) {
           stop(error);
           return;
         }
-        if (failures >= 3 && observer.onRecoveryNeeded) {
+        if (failures >= 3 && retryObserver.onRecoveryNeeded) {
           const pendingRecovery = Symbol('recoveringWebSocket');
           connection.socket = pendingRecovery;
           if (budget) budget.recoveries++;
@@ -341,7 +365,7 @@ export function useWebSockets<T>({
           Promise.resolve()
             .then(() => {
               if (!current(pendingRecovery)) return;
-              return observer.onRecoveryNeeded?.();
+              return liveObserver()?.onRecoveryNeeded?.();
             })
             .then(nextUrl => {
               if (!current(pendingRecovery)) return;
@@ -359,7 +383,8 @@ export function useWebSockets<T>({
         failures++;
         connection.timer = setTimeout(() => {
           connection.timer = undefined;
-          if (current(socket) && observer.reconnectUrl) dial(observer.reconnectUrl());
+          const reconnectUrl = liveObserver()?.reconnectUrl;
+          if (current(socket) && reconnectUrl) dial(reconnectUrl());
         }, delay);
       }
 
@@ -374,6 +399,7 @@ export function useWebSockets<T>({
           cluster,
           onMessage,
           listenerKey: connectionKey,
+          isCurrent: () => current(pendingSocket),
           onOpen: () => {
             if (!current(connection.socket)) return;
             failures = 0;
@@ -396,14 +422,16 @@ export function useWebSockets<T>({
           onHandshakeFailure: event => {
             if (sockets.get(connectionKey) !== connection || !listeners.get(connectionKey)?.size)
               return;
+            const handshakeObserver = liveObserver();
+            if (!handshakeObserver) return;
             const failedSocket = Symbol('failedWebSocket');
             connection.socket = failedSocket;
-            if (observer.reconnectUrl) {
+            if (handshakeObserver.reconnectUrl) {
               retry(failedSocket, new Error('Kubernetes watch handshake failed'));
               return;
             }
             failures++;
-            if (failures >= 3 && observer.onRecoveryNeeded) {
+            if (failures >= 3 && handshakeObserver.onRecoveryNeeded) {
               if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
                 stop(
                   new Error(
@@ -420,7 +448,7 @@ export function useWebSockets<T>({
               Promise.resolve()
                 .then(() => {
                   if (!current(pendingRecovery)) return;
-                  return observer.onRecoveryNeeded?.();
+                  return liveObserver()?.onRecoveryNeeded?.();
                 })
                 .then(nextUrl => {
                   if (!current(pendingRecovery)) return;
@@ -441,7 +469,7 @@ export function useWebSockets<T>({
             if (connection.timer) clearTimeout(connection.timer);
             connection.timer = setTimeout(() => {
               connection.timer = undefined;
-              if (current(failedSocket)) dial(observer.reconnectUrl?.() ?? url);
+              if (current(failedSocket)) dial(liveObserver()?.reconnectUrl?.() ?? url);
             }, 5000);
             onlineRetry = () => {
               if (!current(failedSocket)) return;
@@ -449,7 +477,7 @@ export function useWebSockets<T>({
               connection.timer = undefined;
               window.removeEventListener('online', onlineRetry!);
               onlineRetry = undefined;
-              dial(observer.reconnectUrl?.() ?? url);
+              dial(liveObserver()?.reconnectUrl?.() ?? url);
             };
             window.addEventListener('online', onlineRetry, { once: true });
           },
@@ -468,7 +496,7 @@ export function useWebSockets<T>({
           })
           .catch(err => {
             retry(pendingSocket, err instanceof Error ? err : new Error(String(err)));
-            console.error(err);
+            if (err?.name !== 'AbortError') console.error(err);
           });
       }
 
@@ -492,6 +520,7 @@ export function useWebSockets<T>({
       }
 
       const disconnect = () => {
+        observer.signal?.removeEventListener('abort', abort);
         const remaining = listeners.get(connectionKey);
         remaining?.delete(observer);
         if (remaining?.size === 0) {
@@ -505,6 +534,9 @@ export function useWebSockets<T>({
           }
         }
       };
+      const abort = () => disconnect();
+      observer.signal?.addEventListener('abort', abort, { once: true });
+
       return { observer, disconnect };
     }
 
@@ -519,6 +551,12 @@ export function useWebSockets<T>({
       : [];
     const requested = new Set(requestedEntries.map(entry => entry.key));
     for (const [key, connection] of active) {
+      if (connection.observer.signal?.aborted) {
+        connection.disconnect();
+        active.delete(key);
+        continue;
+      }
+
       if (!requested.has(key)) {
         connection.disconnect();
         active.delete(key);
@@ -526,8 +564,15 @@ export function useWebSockets<T>({
     }
     for (const { key, request } of requestedEntries) {
       const existing = active.get(key);
-      if (existing) Object.assign(existing.observer, request);
-      else active.set(key, connect(request));
+      if (existing && existing.observer.signal !== request.signal) {
+        existing.disconnect();
+        active.delete(key);
+        active.set(key, connect(request));
+      } else if (existing) {
+        Object.assign(existing.observer, request);
+      } else {
+        active.set(key, connect(request));
+      }
     }
   }, [enabled, type, connections, protocols, credentialVersion]);
   useEffect(() => {

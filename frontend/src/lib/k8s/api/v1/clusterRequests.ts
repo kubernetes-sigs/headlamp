@@ -18,6 +18,7 @@
 
 import type { OpPatch } from 'json-patch';
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
+import { getClusterConnectionSignal } from '../../../../helpers/clusterAutoConnect';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
@@ -198,12 +199,23 @@ export async function clusterRequest(
   Object.entries(getHeadlampAPIHeaders()).forEach(([name, value]) => {
     headers[name.toLowerCase()] = value;
   });
-  const opts = { ...otherParams, headers };
   const cluster = paramsCluster || '';
-
+  const connectionSignal =
+    cluster && path !== '/connection' ? getClusterConnectionSignal(cluster) : undefined;
+  const requestSignal =
+    connectionSignal && otherParams.signal
+      ? AbortSignal.any([connectionSignal, otherParams.signal])
+      : connectionSignal ?? otherParams.signal;
+  const opts = {
+    ...otherParams,
+    ...(requestSignal ? { signal: requestSignal } : {}),
+    headers,
+  };
   let fullPath = path;
   if (cluster) {
+    requestSignal?.throwIfAborted();
     const kubeconfig = await findKubeconfigByClusterName(cluster);
+    requestSignal?.throwIfAborted();
     if (kubeconfig !== null) {
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;
@@ -221,16 +233,15 @@ export async function clusterRequest(
 
   // The caller's signal is chained onto the timeout's rather than replacing it, so both
   // can cancel the request and the two remain distinguishable afterwards.
-  const callerSignal = otherParams.signal;
-  const abortFromCaller = () => controller.abort(callerSignal?.reason);
-  if (callerSignal?.aborted) {
+  const abortFromCaller = () => controller.abort(requestSignal?.reason);
+  if (requestSignal?.aborted) {
     abortFromCaller();
   } else {
-    callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+    requestSignal?.addEventListener('abort', abortFromCaller, { once: true });
   }
 
   const disconnectCaller = () => {
-    callerSignal?.removeEventListener('abort', abortFromCaller);
+    requestSignal?.removeEventListener('abort', abortFromCaller);
   };
   const finishRequest = (keepCallerConnected = false) => {
     clearTimeout(id);
@@ -269,8 +280,8 @@ export async function clusterRequest(
 
     // A caller cancelling through its own signal asked for this, so it is reported as the
     // abort it is rather than as a failure of the request.
-    if (!timedOut && callerSignal?.aborted && controller.signal.reason === callerSignal.reason) {
-      return Promise.reject(caughtError ?? callerSignal.reason);
+    if (!timedOut && requestSignal?.aborted && controller.signal.reason === requestSignal.reason) {
+      return Promise.reject(caughtError ?? requestSignal.reason);
     }
 
     const aborted = timedOut || isAbortError(caughtError);
@@ -345,14 +356,14 @@ export async function clusterRequest(
   if (!isJSON) {
     finishRequest(true);
     return Promise.resolve(
-      callerSignal ? trackRawResponseBody(response, disconnectCaller) : response
+      requestSignal ? trackRawResponseBody(response, disconnectCaller) : response
     );
   }
 
   try {
     return await response.json();
   } catch (err) {
-    if (!timedOut && callerSignal?.aborted && controller.signal.reason === callerSignal.reason) {
+    if (!timedOut && requestSignal?.aborted && controller.signal.reason === requestSignal.reason) {
       throw err;
     }
     if (timedOut && isAbortError(err)) {

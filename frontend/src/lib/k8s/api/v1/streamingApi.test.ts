@@ -15,6 +15,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
+import { connectCluster, disconnectCluster } from '../../../../helpers/clusterAutoConnect';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
@@ -30,6 +31,7 @@ import {
 
 vi.mock('./clusterRequests', () => ({
   clusterRequest: vi.fn(),
+  request: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
@@ -258,6 +260,24 @@ describe('cancelling a stream from its first callback', () => {
     expect(WebSocketMock).toHaveBeenCalledTimes(1);
     cancel();
   });
+
+  it('does not open a watch when disconnected while the initial list is pending', async () => {
+    const WebSocketMock = stubWebSocket();
+    const respond = deferClusterRequest();
+    await connectCluster('legacy-pending-disconnect');
+    const cancel = await streamResultsForCluster('/api/v1/pods', {
+      cb: vi.fn(),
+      errCb: vi.fn(),
+      cluster: 'legacy-pending-disconnect',
+    });
+
+    disconnectCluster('legacy-pending-disconnect');
+    respond({ kind: 'PodList', items: [], metadata: { resourceVersion: '1' } });
+    await settle();
+
+    expect(WebSocketMock).not.toHaveBeenCalled();
+    cancel();
+  });
 });
 
 describe('streamResults, watch updates, limits, errors, and reconnection', () => {
@@ -457,5 +477,27 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     handle.cancel();
     expect(replacementSocket.close).toHaveBeenCalled();
     expect(initialSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('closes a legacy stream and cancels scheduled retries on disconnect', async () => {
+    vi.useFakeTimers();
+    const { listeners, sockets } = stubSocketWithListeners();
+    const caller = new AbortController();
+    await connectCluster('legacy-stream-disconnect');
+    const handle = stream('/api/v1/pods', vi.fn(), {
+      cluster: 'legacy-stream-disconnect',
+      signal: caller.signal,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+
+    listeners.close(new CloseEvent('close'));
+    expect(sockets[0].removeEventListener).toHaveBeenCalled();
+    disconnectCluster('legacy-stream-disconnect');
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(sockets).toHaveLength(1);
+    expect(handle.getSocket()).toBe(sockets[0]);
+    handle.cancel();
   });
 });

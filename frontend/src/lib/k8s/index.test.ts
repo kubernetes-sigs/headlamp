@@ -23,6 +23,7 @@ import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { useClusterTags } from '../../components/App/Home/useClusterTags';
+import { disconnectCluster } from '../../helpers/clusterAutoConnect';
 import { loadClusterTags, storeClusterTags } from '../../helpers/clusterTags';
 import configReducer, { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import { createRouteURL } from '../router/createRouteURL';
@@ -216,7 +217,7 @@ vi.mock('./api/v1/clusterRequests', async () => {
   const actual = await vi.importActual<typeof import('./api/v1/clusterRequests')>(
     './api/v1/clusterRequests'
   );
-  return { ...actual, clusterRequest: vi.fn() };
+  return { ...actual, clusterRequest: vi.fn(), request: vi.fn(() => Promise.resolve({})) };
 });
 
 // Remove NetworkPolicy and ControllerRevision since we don't have list/details pages for them.
@@ -482,6 +483,21 @@ describe('useClustersVersion', () => {
     visibilityState.mockReturnValue('visible');
     act(() => window.dispatchEvent(new Event('visibilitychange')));
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  });
+
+  test('cancels an in-flight version request when its cluster disconnects', async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    vi.mocked(clusterRequest).mockImplementation((_path, params) => {
+      requestSignal = params?.signal;
+      return new Promise(() => {});
+    });
+
+    renderHook(() => useClustersVersion([{ name: 'cluster' }] as Cluster[]), { wrapper });
+    await vi.waitFor(() => expect(clusterRequest).toHaveBeenCalledTimes(1));
+
+    act(() => disconnectCluster('cluster'));
+
+    expect(requestSignal?.aborted).toBe(true);
   });
 });
 

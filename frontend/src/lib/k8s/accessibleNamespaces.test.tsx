@@ -112,7 +112,10 @@ describe('useAccessibleNamespaces', () => {
     });
 
     await waitFor(() => expect(result.current.namespaces).toEqual(['team-a', 'team-b']));
-    expect(mockClusterFetch).toHaveBeenCalledWith('accessible-namespaces', { cluster: 'prod' });
+    expect(mockClusterFetch).toHaveBeenCalledWith('accessible-namespaces', {
+      cluster: 'prod',
+      signal: expect.any(AbortSignal),
+    });
     expect(getCombinedAllowedNamespaces('prod')).toEqual(['team-a', 'team-b']);
     expect(hasAllowedNamespacesRestriction('prod')).toBe(true);
   });

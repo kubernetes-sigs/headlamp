@@ -25,6 +25,13 @@ describe('shouldRetryKubeRequest', () => {
     expect(shouldRetryKubeRequest(2, new ApiError('Forbidden', { status: 403 }))).toBe(false);
   });
 
+  it.each(['AbortError', 'CanceledError'])('does not retry %s', name => {
+    const error = new Error('canceled');
+    error.name = name;
+
+    expect(shouldRetryKubeRequest(0, error)).toBe(false);
+  });
+
   it('keeps the default retry limit for other errors', () => {
     expect(shouldRetryKubeRequest(0, new ApiError('Unavailable', { status: 503 }))).toBe(true);
     expect(shouldRetryKubeRequest(2, new Error('Network error'))).toBe(true);
