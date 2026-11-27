@@ -167,7 +167,9 @@ users:
   await page.goto('/c/stored');
   const error = page.getByRole('heading', { name: 'Could not open cluster' });
   await expect(error).toBeVisible();
-  await expect(page.getByText('Internal Server Error', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Internal Server Error - stored parse unavailable', { exact: true })
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Back to clusters' })).toBeVisible();
 
