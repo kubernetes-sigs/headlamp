@@ -741,6 +741,16 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	return transport.New(cfg)
 }
 
+// maxOIDCCertificateAuthorityFileSize bounds the OIDC CA file named by a
+// kubeconfig's idp-certificate-authority setting.
+const maxOIDCCertificateAuthorityFileSize int64 = 1 << 20
+
+// readOIDCCertificateAuthorityFile bounds an OIDC CA to a regular file so
+// malformed or special files cannot block or consume unbounded memory.
+func readOIDCCertificateAuthorityFile(path string) ([]byte, error) {
+	return ReadBoundedRegularFile(path, maxOIDCCertificateAuthorityFileSize, "OIDC CA")
+}
+
 // OidcConfig returns the oidc config for the context.
 func (c *Context) OidcConfig() (*OidcConfig, error) {
 	if c.OidcConf != nil {
@@ -758,7 +768,7 @@ func (c *Context) OidcConfig() (*OidcConfig, error) {
 	// Refer: https://kubernetes.io/docs/reference/access-authn-authz/authentication/#using-kubectl.
 	caFilePath, ok := c.AuthInfo.AuthProvider.Config["idp-certificate-authority"]
 	if ok {
-		caFileContents, err := os.ReadFile(caFilePath) //nolint:gosec // CA certificate file path is loaded from kubeconfig
+		caFileContents, err := readOIDCCertificateAuthorityFile(caFilePath)
 		if err != nil {
 			return nil, fmt.Errorf("error reading ca file: %w", err)
 		}
