@@ -38,6 +38,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/repo"
@@ -1293,6 +1294,271 @@ func TestRepositoryDownloadCAFileReplacesSystemRoots(t *testing.T) {
 
 	_, err = trustedServer.Certificate().Verify(x509.VerifyOptions{Roots: tlsConfig.RootCAs})
 	require.NoError(t, err)
+}
+
+func TestDependencyRepositoryRefreshBoundsEveryStoreMode(t *testing.T) {
+	tests := []struct {
+		name       string
+		configure  func(*cli.EnvSettings)
+		limit      int64
+		registered bool
+	}{
+		{name: "general store", limit: maxRepositoryIndexBytes, registered: true},
+		{
+			name: "dynamic store",
+			configure: func(settings *cli.EnvSettings) {
+				root := filepath.Dir(settings.RepositoryConfig)
+				settings.RepositoryConfig = filepath.Join(root, "dynamic-users", "alice", "repositories.yaml")
+			},
+			limit:      maxDynamicRepositoryIndexBytes,
+			registered: true,
+		},
+		{
+			name:  "unregistered dependency",
+			limit: maxRepositoryIndexBytes,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			settings := newIsolatedEnvSettings(t)
+			if test.configure != nil {
+				test.configure(settings)
+			}
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", strconv.FormatInt(test.limit+1, 10))
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+
+			repositories := repo.NewFile()
+			if test.registered {
+				repositories.Update(&repo.Entry{Name: "dependency", URL: server.URL})
+			}
+
+			require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+			err := refreshDependencyRepositoryIndexes(
+				[]*chart.Dependency{{Repository: server.URL}},
+				settings,
+			)
+			require.ErrorIs(t, err, errRepositoryIndexTooLarge)
+		})
+	}
+}
+
+func TestDependencyRepositoryRefreshPreservesEntryIdentityForDuplicateURLs(t *testing.T) {
+	seen := make(map[string]int)
+
+	var seenMu sync.Mutex
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, _, ok := r.BasicAuth()
+		require.True(t, ok)
+
+		seenMu.Lock()
+		seen[username]++
+		seenMu.Unlock()
+
+		_, err := w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	settings := newIsolatedEnvSettings(t)
+
+	repositories := repo.NewFile()
+	for _, identity := range []string{"first", "second"} {
+		repositories.Update(&repo.Entry{
+			Name:     identity,
+			URL:      server.URL,
+			Username: identity,
+			Password: identity + "-password",
+		})
+	}
+
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+	require.NoError(t, refreshDependencyRepositoryIndexes(
+		[]*chart.Dependency{{Repository: server.URL}},
+		settings,
+	))
+
+	seenMu.Lock()
+	assert.Equal(t, 1, seen["first"])
+	assert.Equal(t, 1, seen["second"])
+	seenMu.Unlock()
+
+	for _, identity := range []string{"first", "second"} {
+		_, err := os.Stat(filepath.Join(
+			settings.RepositoryCache,
+			helmpath.CacheIndexFile(identity),
+		))
+		require.NoError(t, err)
+	}
+}
+
+func TestDependencyRepositoryRefreshIgnoresUnrelatedConfiguredRepository(t *testing.T) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(healthy.Close)
+
+	unrelatedRequests := 0
+	unrelated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unrelatedRequests++
+
+		http.Error(w, "offline", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unrelated.Close)
+
+	settings := newIsolatedEnvSettings(t)
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{Name: "healthy", URL: healthy.URL})
+	repositories.Update(&repo.Entry{Name: "unrelated", URL: unrelated.URL})
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+	require.NoError(t, refreshDependencyRepositoryIndexes(
+		[]*chart.Dependency{{Repository: "@healthy"}},
+		settings,
+	))
+	assert.Zero(t, unrelatedRequests)
+	assert.FileExists(t, filepath.Join(
+		settings.RepositoryCache,
+		helmpath.CacheIndexFile("healthy"),
+	))
+}
+
+func TestDependencyRepositoryRefreshPreparesUnregisteredRepository(t *testing.T) {
+	index := []byte("apiVersion: v1\nentries: {}\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write(index)
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, repo.NewFile().WriteFile(
+		settings.RepositoryConfig,
+		privateRepositoryFileMode,
+	))
+
+	require.NoError(t, refreshDependencyRepositoryIndexes(
+		[]*chart.Dependency{{
+			Name:       "child",
+			Repository: server.URL,
+		}},
+		settings,
+	))
+
+	matches, err := filepath.Glob(filepath.Join(
+		settings.RepositoryCache,
+		"helm-manager-*-index.yaml",
+	))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	assert.FileExists(t, matches[0])
+}
+
+func TestDependencyRepositoryRefreshTimesOutStalledIndex(t *testing.T) {
+	for _, dynamic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dynamic=%t", dynamic), func(t *testing.T) {
+			previousGeneralTimeout := generalRepositoryIndexDownloadTimeout
+			previousDynamicTimeout := repositoryIndexDownloadTimeout
+
+			// Only the selected store's timeout is short enough for the time bound.
+			generalRepositoryIndexDownloadTimeout = 2 * time.Second
+			repositoryIndexDownloadTimeout = 2 * time.Second
+
+			if dynamic {
+				repositoryIndexDownloadTimeout = 50 * time.Millisecond
+			} else {
+				generalRepositoryIndexDownloadTimeout = 50 * time.Millisecond
+			}
+
+			t.Cleanup(func() {
+				generalRepositoryIndexDownloadTimeout = previousGeneralTimeout
+				repositoryIndexDownloadTimeout = previousDynamicTimeout
+			})
+
+			released := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, err := w.Write([]byte("apiVersion: v1\n"))
+				require.NoError(t, err)
+				w.(http.Flusher).Flush()
+				<-released
+			}))
+
+			t.Cleanup(func() {
+				close(released)
+				server.Close()
+			})
+
+			settings := newIsolatedEnvSettings(t)
+			if dynamic {
+				root := filepath.Dir(settings.RepositoryConfig)
+				settings.RepositoryConfig = filepath.Join(root, "dynamic-users", "alice", "repositories.yaml")
+			}
+
+			require.NoError(t, repo.NewFile().WriteFile(
+				settings.RepositoryConfig,
+				privateRepositoryFileMode,
+			))
+
+			started := time.Now()
+			err := refreshDependencyRepositoryIndexes(
+				[]*chart.Dependency{{Repository: server.URL}},
+				settings,
+			)
+			require.Error(t, err)
+			assert.Less(t, time.Since(started), time.Second)
+		})
+	}
+}
+
+func TestDependencyRepositoryRefreshUsesOnePreparationDeadline(t *testing.T) {
+	previousIndexTimeout := generalRepositoryIndexDownloadTimeout
+	previousRefreshTimeout := dependencyRefreshTimeout
+	generalRepositoryIndexDownloadTimeout = time.Second
+	dependencyRefreshTimeout = 100 * time.Millisecond
+
+	t.Cleanup(func() {
+		generalRepositoryIndexDownloadTimeout = previousIndexTimeout
+		dependencyRefreshTimeout = previousRefreshTimeout
+	})
+
+	slowRepository := func() *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(80 * time.Millisecond)
+
+			_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		}))
+	}
+
+	first := slowRepository()
+	t.Cleanup(first.Close)
+
+	second := slowRepository()
+	t.Cleanup(second.Close)
+
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, repo.NewFile().WriteFile(
+		settings.RepositoryConfig,
+		privateRepositoryFileMode,
+	))
+
+	started := time.Now()
+	err := refreshDependencyRepositoryIndexes(
+		[]*chart.Dependency{
+			{Repository: first.URL},
+			{Repository: second.URL},
+		},
+		settings,
+	)
+	require.Error(t, err)
+	assert.Less(t, time.Since(started), 500*time.Millisecond)
 }
 
 // roundTripperFunc adapts a test function to http.RoundTripper.

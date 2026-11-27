@@ -426,6 +426,7 @@ func TestHandlerForUserScopesDownloadOwnerByAuthority(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(dynamic.ReleaseUser)
 
+	assert.NotEqual(t, trusted.chartDownloadOwnerID, dynamic.chartDownloadOwnerID)
 	assert.NotEqual(t, trusted.RepositoryConfig, dynamic.RepositoryConfig)
 }
 

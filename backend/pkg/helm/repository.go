@@ -19,8 +19,10 @@ package helm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,9 +41,11 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"sigs.k8s.io/yaml"
 
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/helmpath"
+	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -74,6 +78,7 @@ var (
 	repositorySnapshotSlots           = make(chan struct{}, maxConcurrentRepositorySnapshots)
 	repositorySnapshotSlotWait        = 30 * time.Second
 	repositoryIndexDownloadTimeout    = defaultRepositoryDownloadTimeout
+	dependencyRefreshTimeout          = defaultChartDownloadTimeout
 )
 
 // repositoryUpdateJournal records a complete staged config/index pair until both
@@ -1050,6 +1055,219 @@ func repositoryDownloadTLSConfig(entry *repo.Entry, existing *tls.Config) (*tls.
 	tlsConfig.InsecureSkipVerify = entry.InsecureSkipTLSverify
 
 	return tlsConfig, nil
+}
+
+// refreshDependencyRepositoryIndexes prepares all indexes required by one chart
+// under a fresh total deadline.
+func refreshDependencyRepositoryIndexes(
+	dependencies []*chart.Dependency,
+	settings *cli.EnvSettings,
+) error {
+	return refreshDependencyRepositoryIndexesWithDeadline(
+		dependencies,
+		settings,
+		time.Now().Add(dependencyRefreshTimeout),
+	)
+}
+
+// refreshDependencyRepositoryIndexesWithDeadline shares the caller's overall
+// chart preparation deadline across configured and generated repositories.
+func refreshDependencyRepositoryIndexesWithDeadline(
+	dependencies []*chart.Dependency,
+	settings *cli.EnvSettings,
+	deadline time.Time,
+) error {
+	repositories, err := repo.LoadFile(settings.RepositoryConfig)
+	if errors.Is(err, os.ErrNotExist) {
+		repositories = repo.NewFile()
+	} else if err != nil {
+		return err
+	}
+
+	configured, generated := dependencyRepositoryReferences(dependencies, repositories)
+	for _, entry := range configured {
+		timeout, err := remainingRepositoryIndexTimeout(settings, deadline)
+		if err != nil {
+			return err
+		}
+
+		chartRepository, err := newConfiguredChartRepositoryWithTimeout(entry, settings, timeout)
+		if err != nil {
+			return err
+		}
+
+		if _, err := chartRepository.DownloadIndexFile(); err != nil {
+			return err
+		}
+	}
+
+	return refreshGeneratedDependencyRepositoryIndexes(generated, settings, deadline)
+}
+
+// dependencyRepositoryReferences resolves aliases and URLs to configured
+// entries, returning only HTTP(S) repositories Helm must generate.
+func dependencyRepositoryReferences(
+	dependencies []*chart.Dependency,
+	repositories *repo.File,
+) ([]*repo.Entry, []string) {
+	configured := make(map[string]*repo.Entry)
+	generated := make(map[string]struct{})
+
+	byName := make(map[string]*repo.Entry, len(repositories.Repositories))
+	for _, entry := range repositories.Repositories {
+		if entry != nil {
+			byName[entry.Name] = entry
+		}
+	}
+
+	for _, dependency := range dependencies {
+		if dependency == nil {
+			continue
+		}
+
+		addDependencyRepositoryReference(
+			dependency.Repository,
+			repositories.Repositories,
+			byName,
+			configured,
+			generated,
+		)
+	}
+
+	entries := make([]*repo.Entry, 0, len(configured))
+	for _, entry := range configured {
+		entries = append(entries, entry)
+	}
+
+	urls := make([]string, 0, len(generated))
+	for repositoryURL := range generated {
+		urls = append(urls, repositoryURL)
+	}
+
+	return entries, urls
+}
+
+// addDependencyRepositoryReference records one dependency's configured entries
+// or its unconfigured URL, preserving duplicate-URL identity separation.
+func addDependencyRepositoryReference(
+	reference string,
+	repositories []*repo.Entry,
+	byName, configured map[string]*repo.Entry,
+	generated map[string]struct{},
+) {
+	if reference == "" || strings.HasPrefix(reference, "file://") || registry.IsOCI(reference) {
+		return
+	}
+
+	if name, alias := repositoryAliasName(reference); alias {
+		if entry := byName[name]; entry != nil {
+			configured[entry.Name] = entry
+		}
+
+		return
+	}
+
+	matched := false
+
+	for _, entry := range repositories {
+		if entry != nil && repositoryURLsEqual(entry.URL, reference) {
+			configured[entry.Name] = entry
+			matched = true
+		}
+	}
+
+	if matched {
+		return
+	}
+
+	parsed, err := url.ParseRequestURI(reference)
+	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+		generated[reference] = struct{}{}
+	}
+}
+
+// repositoryAliasName extracts the configured entry name from Helm's @name and
+// alias:name dependency syntaxes.
+func repositoryAliasName(reference string) (string, bool) {
+	if strings.HasPrefix(reference, "@") {
+		return strings.TrimPrefix(reference, "@"), true
+	}
+
+	if strings.HasPrefix(reference, "alias:") {
+		return strings.TrimPrefix(reference, "alias:"), true
+	}
+
+	return "", false
+}
+
+// repositoryURLsEqual applies URL-normalized equality for dependency references
+// without conflating credentials or path names.
+func repositoryURLsEqual(first, second string) bool {
+	firstURL, firstErr := url.Parse(first)
+
+	secondURL, secondErr := url.Parse(second)
+	if firstErr != nil || secondErr != nil {
+		return filepath.Clean(first) == filepath.Clean(second)
+	}
+
+	if firstURL.Path == "" {
+		firstURL.Path = "/"
+	}
+
+	if secondURL.Path == "" {
+		secondURL.Path = "/"
+	}
+
+	firstURL.Path = filepath.Clean(firstURL.Path)
+	secondURL.Path = filepath.Clean(secondURL.Path)
+
+	return firstURL.String() == secondURL.String()
+}
+
+// refreshGeneratedDependencyRepositoryIndexes gives unmanaged HTTP(S)
+// dependencies the same names and bounded downloader used by Helm Manager.
+func refreshGeneratedDependencyRepositoryIndexes(
+	repositoryURLs []string,
+	settings *cli.EnvSettings,
+	deadline time.Time,
+) error {
+	for _, repositoryURL := range repositoryURLs {
+		timeout, err := remainingRepositoryIndexTimeout(settings, deadline)
+		if err != nil {
+			return err
+		}
+
+		sum := sha256.Sum256([]byte(repositoryURL))
+		entry := &repo.Entry{
+			Name: "helm-manager-" + hex.EncodeToString(sum[:]),
+			URL:  repositoryURL,
+		}
+
+		chartRepository, err := newConfiguredChartRepositoryWithTimeout(entry, settings, timeout)
+		if err != nil {
+			return err
+		}
+
+		if _, err := chartRepository.DownloadIndexFile(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// remainingRepositoryIndexTimeout caps an index request by both the store's
+// per-index timeout and the remaining total chart preparation deadline.
+func remainingRepositoryIndexTimeout(
+	settings *cli.EnvSettings,
+	deadline time.Time,
+) (time.Duration, error) {
+	remaining, err := remainingChartPreparationTimeout(deadline)
+	if err != nil {
+		return 0, err
+	}
+
+	return min(remaining, repositoryIndexTimeout(settings)), nil
 }
 
 // repositoryDownloadRequest applies Basic authentication only to the same
