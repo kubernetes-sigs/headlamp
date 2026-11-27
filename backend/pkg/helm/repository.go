@@ -48,8 +48,6 @@ import (
 const (
 	defaultNewConfigFileMode         os.FileMode = os.FileMode(0o644)
 	defaultNewConfigFolderMode       os.FileMode = os.FileMode(0o770)
-	privateRepositoryFileMode        os.FileMode = os.FileMode(0o600)
-	privateRepositoryFolderMode      os.FileMode = os.FileMode(0o700)
 	maxDynamicRepositories                       = 16
 	maxRepositoryIndexBytes          int64       = 32 << 20
 	maxDynamicRepositoryIndexBytes   int64       = 8 << 20
