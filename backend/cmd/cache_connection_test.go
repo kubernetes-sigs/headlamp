@@ -268,6 +268,41 @@ func TestCacheConnectionReplacementDuringRequest(t *testing.T) {
 	}
 }
 
+func TestCacheDisconnectRejectsCanceledAuthorization(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	server, podRequests := newCacheConnectionServer(t, "private-pod", "shared-user", func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews") {
+			close(started)
+			<-release
+		}
+	})
+	kContext := cacheConnectionContext(t, server, kubeconfig.ClusterInventory)
+	cfg, router := cacheConnectionRouter(t, kContext)
+	connection, err := k8cache.ContextCacheKey(kContext.Name, kContext)
+	require.NoError(t, err)
+
+	finished := make(chan *httptest.ResponseRecorder, 1)
+	go func() { finished <- cacheConnectionRequest(t, router, http.MethodGet, "shared-user") }()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("authorization request did not start")
+	}
+
+	k8cache.DisconnectContextForToken(connection, "shared-user", cfg.ClientsetCache)
+	close(release)
+
+	select {
+	case response := <-finished:
+		assert.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Zero(t, podRequests.Load())
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled authorization request did not finish")
+	}
+}
+
 func TestCacheConnectionTLSChange(t *testing.T) {
 	server, requests := newCacheConnectionServer(t, "private-pod", "user", nil)
 	kContext := cacheConnectionContext(t, server, kubeconfig.ClusterInventory)

@@ -46,6 +46,8 @@ import (
 
 var k8sResponseCache = cache.New[string]()
 
+var errClusterConnectionChanged = errors.New("cluster connection changed")
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "list-plugins" {
 		runListPlugins()
@@ -318,6 +320,10 @@ func loadAdminSettings(path string) (json.RawMessage, error) {
 // resolvedClusterContextKey is the request context key of a resolvedClusterContext.
 type resolvedClusterContextKey struct{}
 
+type requestProxyGenerationKey struct{}
+
+type requestClientsetConnectionKey struct{}
+
 // resolvedClusterContext is the context store key and connection already resolved for a
 // request, so that later handlers use the same connection.
 type resolvedClusterContext struct {
@@ -405,6 +411,39 @@ func invalidateNonGETCache(
 	)
 }
 
+func captureCacheRequestConnection(
+	c *HeadlampConfig, r *http.Request, contextKey string, kContext *kubeconfig.Context,
+) (*http.Request, string, string, error) {
+	if err := r.Context().Err(); err != nil {
+		return r, "", "", err
+	}
+
+	connection, proxyGeneration, err := k8cache.ContextCacheKeyAndGeneration(contextKey, kContext)
+	if err != nil {
+		return r, "", "", err
+	}
+
+	authorizationConnection := c.ClientsetCache.CaptureClientsetConnection(
+		connection, requestBearerToken(r),
+	)
+	if err := r.Context().Err(); err != nil {
+		return r, "", "", err
+	}
+
+	if kContext.ProxyGeneration() != proxyGeneration ||
+		c.ClientsetCache.ClientsetConnectionRetired(authorizationConnection) {
+		return r, "", "", errClusterConnectionChanged
+	}
+
+	r = r.WithContext(context.WithValue(r.Context(), requestProxyGenerationKey{}, proxyGeneration))
+	r = r.WithContext(context.WithValue(
+		r.Context(), requestClientsetConnectionKey{}, authorizationConnection,
+	))
+
+	return r, connection, authorizationConnection, nil
+}
+
+//nolint:funlen // Coordinates cache identity, caller fencing, authorization, and fallback.
 func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.ResponseWriter, r *http.Request) {
 	if k8cache.SkipWebSocket(r, next, w) {
 		return
@@ -426,9 +465,18 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 	r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 	c.normalizeClusterCredentials(r, mux.Vars(r)["clusterName"], kContext)
 
-	connection, err := k8cache.ContextCacheKey(contextKey, kContext)
+	r, connection, authorizationConnection, err := captureCacheRequestConnection(
+		c, r, contextKey, kContext,
+	)
 	if err != nil {
+		if errors.Is(err, errClusterConnectionChanged) {
+			http.Error(w, "cluster connection changed", http.StatusConflict)
+
+			return
+		}
+
 		next.ServeHTTP(w, r)
+
 		return
 	}
 
@@ -450,9 +498,18 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 		return
 	}
 
-	allowed, err := k8cache.IsAllowed(c.ClientsetCache, contextKey, kContext, r)
+	allowed, err := c.ClientsetCache.IsAllowedForConnection(
+		contextKey, authorizationConnection, kContext, r,
+	)
 	if err != nil {
+		if c.ClientsetCache.ClientsetConnectionRetired(authorizationConnection) {
+			http.Error(w, "cluster connection changed", http.StatusConflict)
+
+			return
+		}
+
 		next.ServeHTTP(w, r)
+
 		return
 	}
 
@@ -464,7 +521,7 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 		return
 	}
 
-	serveCachedResource(c, next, w, r, span, key, kContext)
+	serveCachedResource(c, next, w, r, span, key, kContext, authorizationConnection)
 }
 
 // serveCachedResource forwards the request while the shared watch of its resource is not
@@ -472,6 +529,7 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 // stores the response.
 func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWriter,
 	r *http.Request, span trace.Span, key string, kContext *kubeconfig.Context,
+	authorizationConnection string,
 ) {
 	read := k8cache.BeginCacheRead(
 		k8sResponseCache,
@@ -479,6 +537,7 @@ func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWr
 		kContext,
 		auth.BearerTokenValue(r.Header.Get("Authorization")),
 		c.ClientsetCache,
+		authorizationConnection,
 	)
 
 	if !read.Ready() {
