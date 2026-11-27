@@ -51,11 +51,16 @@ import (
 	"k8s.io/client-go/pkg/apis/clientauthentication"
 	rest "k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
+	"k8s.io/client-go/transport/spdy"
+	"k8s.io/client-go/transport/websocket"
 )
 
 var (
 	Version = "unknown"
 	AppName = "Headlamp"
+	// ErrProxyReset reports that a request captured a connection generation
+	// invalidated by disconnect or kubeconfig reload.
+	ErrProxyReset = errors.New("cluster proxy connection was reset")
 )
 
 // userAgentRoundTripper wraps an http.RoundTripper and adds a Headlamp User-Agent header.
@@ -70,6 +75,45 @@ func (rt *userAgentRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	newReq.Header.Set("User-Agent", rt.userAgent)
 
 	return rt.base.RoundTrip(newReq)
+}
+
+// CloseIdleConnections unwraps transport wrappers and closes the underlying transport.
+func CloseIdleConnections(rt http.RoundTripper) {
+	for rt != nil {
+		wrapper, ok := rt.(interface {
+			WrappedRoundTripper() http.RoundTripper
+		})
+		if !ok {
+			if ci, ok := rt.(interface{ CloseIdleConnections() }); ok {
+				ci.CloseIdleConnections()
+			}
+
+			return
+		}
+
+		next := wrapper.WrappedRoundTripper()
+		if next == rt {
+			return
+		}
+
+		rt = next
+	}
+}
+
+func closeProxyConnections(proxy *httputil.ReverseProxy) {
+	if proxy != nil {
+		CloseIdleConnections(proxy.Transport)
+	}
+}
+
+// CloseIdleConnections forwards idle connection cleanup through the wrapped transport chain.
+func (rt *userAgentRoundTripper) CloseIdleConnections() {
+	CloseIdleConnections(rt.base)
+}
+
+// WrappedRoundTripper returns the transport wrapped by this round tripper.
+func (rt *userAgentRoundTripper) WrappedRoundTripper() http.RoundTripper {
+	return rt.base
 }
 
 // execCredentialRetryRoundTripper retries safe requests once after client-go
@@ -162,6 +206,9 @@ type Context struct {
 	Source            int                        `json:"source"`
 	OidcConf          *OidcConfig                `json:"oidcConfig"`
 	proxy             *httputil.ReverseProxy     `json:"-"`
+	proxyGeneration   uint64                     `json:"-"`
+	proxyContext      context.Context            `json:"-"`
+	proxyCancel       context.CancelFunc         `json:"-"`
 	Internal          bool                       `json:"internal"`
 	Error             string                     `json:"error"`
 	// KubeConfigPath is the file path for the kubeconfig file.
@@ -172,6 +219,18 @@ type Context struct {
 	ClusterID string `json:"clusterID"`
 	// ClusterInventory stores metadata copied from a Cluster Inventory ClusterProfile.
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
+}
+
+// ProxyGeneration changes whenever the cached reverse proxy is reset.
+func (c *Context) ProxyGeneration() uint64 {
+	if c == nil {
+		return 0
+	}
+
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+
+	return c.proxyGeneration
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -696,15 +755,14 @@ func retainLastClientCertificateForTransport(t *http.Transport, certFile, keyFil
 	}
 }
 
-// makeTransportFor creates an HTTP transport configuration with special handling for
-// Windows systems to prevent terminal window flashing during exec-based authentication.
+// makeTransportFor creates a transport with Headlamp's context-aware exec
+// authenticator so request cancellation also cancels a pending credential plugin.
 func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	if conf == nil {
 		return nil, fmt.Errorf("configuration cannot be nil")
 	}
 
-	// Use standard transport for non-Windows systems or when ExecProvider is not configured
-	if conf.ExecProvider == nil || runtime.GOOS != "windows" {
+	if conf.ExecProvider == nil {
 		return rest.TransportFor(conf)
 	}
 
@@ -739,6 +797,156 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	}
 
 	return transport.New(cfg)
+}
+
+// HTTPClientFor builds an HTTP client using Headlamp's cancellable exec
+// transport when the configuration contains an exec credential provider.
+func HTTPClientFor(conf *rest.Config) (*http.Client, error) {
+	roundTripper, err := makeTransportFor(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Client{
+		Transport: roundTripper,
+		Timeout:   conf.Timeout,
+	}, nil
+}
+
+// SPDYRoundTripperFor returns an SPDY upgrader transport with Headlamp's
+// cancellable exec authenticator installed.
+func SPDYRoundTripperFor(conf *rest.Config) (http.RoundTripper, spdy.Upgrader, error) {
+	if conf.ExecProvider == nil || hasStaticCredentials(conf) {
+		return spdy.RoundTripperFor(conf)
+	}
+
+	confNoExec := rest.CopyConfig(conf)
+	confNoExec.ExecProvider = nil
+	ensureTLSConfigForExec(confNoExec)
+
+	roundTripper, upgrader, err := spdy.RoundTripperFor(confNoExec)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	authenticator, err := execAuthenticatorFor(conf)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if holder, ok := upgrader.(interface{ TLSClientConfig() *tls.Config }); ok {
+		config := holder.TLSClientConfig()
+		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return authenticator.CachedClientCertificate()
+		}
+	}
+
+	roundTripper = authenticator.WrapRoundTripper(roundTripper)
+
+	return roundTripper, upgrader, nil
+}
+
+func ensureTLSConfigForExec(conf *rest.Config) {
+	if len(conf.NextProtos) != 0 ||
+		conf.Insecure ||
+		conf.ServerName != "" ||
+		len(conf.CAData) != 0 ||
+		conf.CAFile != "" {
+		return
+	}
+
+	// client-go returns a nil TLS config when only system roots are needed.
+	// Adding ALPN forces creation of a config that can carry the exec client
+	// certificate callback without weakening normal system trust.
+	conf.NextProtos = []string{"http/1.1"}
+}
+
+// WrapExecRoundTripper adds Headlamp's request-context-aware exec
+// authentication to a transport created without client-go's exec wrapper.
+func WrapExecRoundTripper(conf *rest.Config, rt http.RoundTripper) (http.RoundTripper, error) {
+	if conf.ExecProvider == nil || hasStaticCredentials(conf) {
+		return rt, nil
+	}
+
+	authenticator, err := execAuthenticatorFor(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	transport := rt
+	for {
+		if websocketTransport, ok := transport.(*websocket.RoundTripper); ok {
+			if websocketTransport.TLSConfig == nil {
+				websocketTransport.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			}
+
+			websocketTransport.TLSConfig.GetClientCertificate = func(
+				*tls.CertificateRequestInfo,
+			) (*tls.Certificate, error) {
+				return authenticator.CachedClientCertificate()
+			}
+
+			break
+		}
+
+		if httpTransport, ok := transport.(*http.Transport); ok {
+			config := &tls.Config{MinVersion: tls.VersionTLS12}
+			if httpTransport.TLSClientConfig != nil {
+				config = httpTransport.TLSClientConfig.Clone()
+			}
+
+			config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				return authenticator.CachedClientCertificate()
+			}
+			httpTransport.TLSClientConfig = config
+
+			break
+		}
+
+		holder, ok := transport.(interface{ TLSClientConfig() *tls.Config })
+		if ok {
+			config := holder.TLSClientConfig()
+			if config != nil {
+				config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+					return authenticator.CachedClientCertificate()
+				}
+
+				break
+			}
+		}
+
+		wrapper, ok := transport.(interface{ WrappedRoundTripper() http.RoundTripper })
+		if !ok {
+			break
+		}
+
+		transport = wrapper.WrappedRoundTripper()
+	}
+
+	return authenticator.WrapRoundTripper(rt), nil
+}
+
+func hasStaticCredentials(conf *rest.Config) bool {
+	return conf.BearerToken != "" ||
+		conf.BearerTokenFile != "" ||
+		conf.Username != "" ||
+		((len(conf.CertData) > 0 || conf.CertFile != "") &&
+			(len(conf.KeyData) > 0 || conf.KeyFile != ""))
+}
+
+func execAuthenticatorFor(conf *rest.Config) (*exec.Authenticator, error) {
+	var (
+		cluster *clientauthentication.Cluster
+		err     error
+	)
+	if conf.ExecProvider.ProvideClusterInfo {
+		cluster, err = rest.ConfigToExecCluster(conf)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return exec.GetAuthenticator(conf.ExecProvider, cluster)
 }
 
 // OidcConfig returns the oidc config for the context.
@@ -836,9 +1044,32 @@ func parseAPIProxyConfig(cfg map[string]string) (*APIProxySettings, error) {
 
 // ProxyRequest proxies the given request to the cluster.
 func (c *Context) ProxyRequest(writer http.ResponseWriter, request *http.Request) error {
+	return c.proxyRequestForGeneration(writer, request, nil)
+}
+
+// ProxyRequestForGeneration proxies a request only while its captured
+// connection generation is still current.
+func (c *Context) ProxyRequestForGeneration(
+	writer http.ResponseWriter, request *http.Request, generation uint64,
+) error {
+	return c.proxyRequestForGeneration(writer, request, &generation)
+}
+
+//nolint:funlen // Keeps proxy setup and generation fencing atomic.
+func (c *Context) proxyRequestForGeneration(
+	writer http.ResponseWriter, request *http.Request, expectedGeneration *uint64,
+) error {
 	proxyMu.RLock()
 
 	proxy := c.proxy
+	generation := c.proxyGeneration
+	proxyContext := c.proxyContext
+
+	if expectedGeneration != nil && generation != *expectedGeneration {
+		proxyMu.RUnlock()
+
+		return ErrProxyReset
+	}
 
 	proxyMu.RUnlock()
 
@@ -852,14 +1083,40 @@ func (c *Context) ProxyRequest(writer http.ResponseWriter, request *http.Request
 
 		proxyMu.Lock()
 
-		// Another request may have set the proxy up meanwhile. If so, drop the one built here.
-		if c.proxy == nil {
+		switch {
+		case c.proxyGeneration != generation:
+			closeProxyConnections(built)
+
+			proxy = nil
+		case c.proxy == nil:
 			c.proxy = built
+			c.proxyContext, c.proxyCancel = context.WithCancel(context.Background())
+			proxyContext = c.proxyContext
+
+			proxy = built
+		default:
+			// Another request installed a proxy for the same generation.
+			closeProxyConnections(built)
+
+			proxy = c.proxy
+			proxyContext = c.proxyContext
 		}
 
-		proxy = c.proxy
-
 		proxyMu.Unlock()
+	}
+
+	if proxy == nil {
+		return ErrProxyReset
+	}
+
+	if proxyContext != nil {
+		requestContext, cancelRequest := context.WithCancel(request.Context())
+		stopCancel := context.AfterFunc(proxyContext, cancelRequest)
+
+		defer cancelRequest()
+		defer stopCancel()
+
+		request = request.Clone(requestContext)
 	}
 
 	proxy.ServeHTTP(writer, request)
@@ -897,7 +1154,19 @@ func (c *Context) clientSetWithToken(token string, ownTransport bool) (*kubernet
 		retainLastClientCertificate(restConf)
 	}
 
-	return kubernetes.NewForConfig(restConf)
+	if restConf.ExecProvider == nil {
+		return kubernetes.NewForConfig(restConf)
+	}
+
+	roundTripper, err := makeTransportFor(restConf)
+	if err != nil {
+		return nil, err
+	}
+
+	return kubernetes.NewForConfigAndClient(restConf, &http.Client{
+		Transport: roundTripper,
+		Timeout:   restConf.Timeout,
+	})
 }
 
 // IsDiscovered reports whether a discovery source generated the connection.
@@ -984,6 +1253,16 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 	return nil
 }
 
+// CloseIdleConnections forwards idle connection cleanup through the wrapped transport chain.
+func (rt *execCredentialRetryRoundTripper) CloseIdleConnections() {
+	CloseIdleConnections(rt.base)
+}
+
+// WrappedRoundTripper returns the transport wrapped by this round tripper.
+func (rt *execCredentialRetryRoundTripper) WrappedRoundTripper() http.RoundTripper {
+	return rt.base
+}
+
 // SetupProxy sets up a reverse proxy for the context.
 //
 // When the context has an API proxy configured, the reverse proxy targets the
@@ -991,15 +1270,69 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 // user's bearer token is forwarded as-is in the Authorization header by the
 // request handler.
 func (c *Context) SetupProxy() error {
+	proxyMu.RLock()
+
+	generation := c.proxyGeneration
+
+	proxyMu.RUnlock()
+
 	proxy, err := c.buildProxy()
 
 	proxyMu.Lock()
-	defer proxyMu.Unlock()
+
+	if generation != c.proxyGeneration {
+		proxyMu.Unlock()
+		closeProxyConnections(proxy)
+
+		return ErrProxyReset
+	}
 
 	// A failed setup leaves no proxy behind, so a stale one is never used.
+	oldProxy := c.proxy
+	oldCancel := c.proxyCancel
+
 	c.proxy = proxy
+	if proxy != nil {
+		c.proxyContext, c.proxyCancel = context.WithCancel(context.Background())
+	} else {
+		c.proxyContext, c.proxyCancel = nil, nil
+	}
+	proxyMu.Unlock()
+
+	if oldCancel != nil {
+		oldCancel()
+	}
+
+	if oldProxy != proxy {
+		closeProxyConnections(oldProxy)
+	}
 
 	return err
+}
+
+// ResetProxy closes idle HTTP connections on the context's cached reverse
+// proxy and clears it so subsequent requests rebuild the transport. Refresh of
+// credentials cached inside an exec provider remains owned by that provider.
+func (c *Context) ResetProxy() {
+	if c == nil {
+		return
+	}
+
+	proxyMu.Lock()
+	proxy := c.proxy
+	proxyCancel := c.proxyCancel
+	c.proxy = nil
+	c.proxyGeneration++
+	c.proxyContext, c.proxyCancel = nil, nil
+	proxyMu.Unlock()
+
+	if proxyCancel != nil {
+		proxyCancel()
+	}
+
+	if proxy != nil {
+		closeProxyConnections(proxy)
+	}
 }
 
 // buildProxy builds the reverse proxy without storing it, so it can run without holding proxyMu.

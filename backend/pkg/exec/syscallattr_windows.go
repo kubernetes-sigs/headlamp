@@ -19,7 +19,13 @@ limitations under the License.
 package exec
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
 	"syscall"
+	"time"
 )
 
 func GetSysProcAttr() *syscall.SysProcAttr {
@@ -28,4 +34,33 @@ func GetSysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{
 		HideWindow: true,
 	}
+}
+
+func configureCommandCancellation(cmd *exec.Cmd, _ bool) {
+	cmd.Cancel = func() error {
+		killTreeCmd := exec.CommandContext(
+			context.Background(),
+			"taskkill.exe",
+			"/PID", strconv.Itoa(cmd.Process.Pid),
+			"/T",
+			"/F",
+		)
+		killTreeCmd.SysProcAttr = GetSysProcAttr()
+
+		killTree := killTreeCmd.Run()
+		if killTree == nil {
+			return nil
+		}
+
+		killProcess := cmd.Process.Kill()
+		if errors.Is(killProcess, os.ErrProcessDone) {
+			return os.ErrProcessDone
+		}
+
+		return errors.Join(killTree, killProcess)
+	}
+
+	// WaitDelay ensures pipe handles from a cancelled cmd.exe child do not keep
+	// the caller blocked after the command process has exited.
+	cmd.WaitDelay = time.Second
 }

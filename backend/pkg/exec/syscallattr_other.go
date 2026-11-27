@@ -19,11 +19,33 @@ limitations under the License.
 package exec
 
 import (
+	"errors"
+	"os"
+	"os/exec"
 	"syscall"
+	"time"
 )
 
 func GetSysProcAttr() *syscall.SysProcAttr {
 	// Nothing here since it's not needed. It's just for keeping the
 	// multi-platform code working.
 	return nil
+}
+
+func configureCommandCancellation(cmd *exec.Cmd, killProcessGroup bool) {
+	cmd.WaitDelay = time.Second
+
+	if !killProcessGroup {
+		return
+	}
+
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+
+		return err
+	}
 }
