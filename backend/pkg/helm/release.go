@@ -27,6 +27,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/schema"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"github.com/rs/zerolog"
@@ -39,9 +40,7 @@ import (
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
-	authv1 "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
@@ -730,8 +729,20 @@ func (h *Handler) getChart(
 // fails the install instead of blocking it.
 var verifyUserTimeout = 10 * time.Second
 
-// Verify the user has minimal privileges by performing a whoami check.
-// This prevents spurious downloads by ensuring basic authentication before proceeding.
+var errUnauthorizedUser = auth.ErrUnauthorizedUser
+
+// VerifyUserWithClient performs a SelfSubjectReview whoami check using cs and
+// returns the authenticated username, rejecting empty and system:anonymous users.
+func VerifyUserWithClient(ctx context.Context, cs kubernetes.Interface) (string, error) {
+	reviewCtx, cancel := context.WithTimeout(ctx, verifyUserTimeout)
+	defer cancel()
+
+	return auth.VerifyUserWithClient(reviewCtx, cs)
+}
+
+// VerifyUser performs a Kubernetes whoami check before a chart fetch. It returns
+// false for invalid, anonymous, denied, or unavailable identity results; callers
+// must not treat a false result as authorization for any release operation.
 func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 	restConfig, err := actionConfig.RESTClientGetter.ToRESTConfig()
 	if err != nil {
@@ -742,7 +753,7 @@ func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 		return false
 	}
 
-	cs, err := kubernetes.NewForConfig(restConfig)
+	cs, err := auth.NewHelmVerificationClient(restConfig)
 	if err != nil {
 		logger.Log(logger.LevelError,
 			map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
@@ -751,22 +762,18 @@ func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), verifyUserTimeout)
+	reviewCtx, cancel := context.WithTimeout(context.Background(), verifyUserTimeout)
 	defer cancel()
 
-	review, err := cs.AuthenticationV1().SelfSubjectReviews().Create(ctx,
-		&authv1.SelfSubjectReview{}, metav1.CreateOptions{})
-	if err != nil {
-		logger.Log(logger.LevelError,
-			map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
-			err, "checking user identity")
-
-		return false
-	}
-
-	if user := review.Status.UserInfo.Username; user == "" || user == "system:anonymous" {
-		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
-			errors.New("insufficient privileges"), "user is not authorized to perform this operation")
+	if _, err := auth.VerifyUserWithClient(reviewCtx, cs); err != nil {
+		if errors.Is(err, errUnauthorizedUser) {
+			logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
+				errors.New("insufficient privileges"), "user is not authorized to perform this operation")
+		} else {
+			logger.Log(logger.LevelError,
+				map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
+				err, "checking user identity")
+		}
 
 		return false
 	}

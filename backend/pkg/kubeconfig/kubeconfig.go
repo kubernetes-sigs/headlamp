@@ -435,6 +435,7 @@ func (c *Context) ClientConfig() clientcmd.ClientConfig {
 	}
 
 	conf := api.Config{
+		CurrentContext: c.Name,
 		Clusters: map[string]*api.Cluster{
 			c.KubeContext.Cluster: c.Cluster,
 		},
@@ -510,6 +511,30 @@ func (c *Context) applyAPIProxy(conf *rest.Config) (*rest.Config, error) {
 
 	conf.Host = apiProxy.URL
 	conf.TLSClientConfig = tlsConf
+
+	proxyURL, err := url.Parse(apiProxy.URL)
+	if err != nil {
+		return nil, err
+	}
+
+	// Client-go suppresses bearer tokens when the original cluster URL is
+	// plain HTTP. Once an HTTPS API proxy replaces that transport, it is safe
+	// and necessary to restore the request-scoped bearer credential.
+	if proxyURL.Scheme == "https" &&
+		c.AuthInfo != nil &&
+		c.AuthInfo.Token != "" &&
+		c.AuthInfo.TokenFile == "" &&
+		c.AuthInfo.ClientCertificate == "" &&
+		len(c.AuthInfo.ClientCertificateData) == 0 &&
+		c.AuthInfo.ClientKey == "" &&
+		len(c.AuthInfo.ClientKeyData) == 0 &&
+		c.AuthInfo.Username == "" &&
+		c.AuthInfo.Password == "" &&
+		c.AuthInfo.AuthProvider == nil &&
+		c.AuthInfo.Exec == nil {
+		conf.BearerToken = c.AuthInfo.Token
+		conf.BearerTokenFile = ""
+	}
 
 	return conf, nil
 }
