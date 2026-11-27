@@ -27,10 +27,12 @@ import {
 } from '../../../helpers/clusterPresentation';
 import { isElectron } from '../../../helpers/isElectron';
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
+import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { useEventWarningList } from '../../../lib/k8s/event';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { useTypedSelector } from '../../../redux/hooks';
+import { useSetting } from '../../../settings/useAdminSettings';
 import { PageGrid } from '../../common/Resource';
 import SectionBox from '../../common/SectionBox';
 import { useLocalStorageState } from '../../globalSearch/useLocalStorageState';
@@ -137,6 +139,7 @@ function HomeComponent(props: HomeComponentProps) {
   );
   const { clusters } = props;
   const sources = useTypedSelector(state => state.config.clusterSources);
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
   const [customNameClusters, setCustomNameClusters] = React.useState(
     getCustomClusterNames(clusters)
   );
@@ -148,8 +151,13 @@ function HomeComponent(props: HomeComponentProps) {
     () => Object.values(customNameClusters).map(c => c.name),
     [customNameClusters]
   );
-  const { connect: handleConnectCluster, connectedClusters } =
-    useAutoConnectClusters(allClusterNames);
+  const {
+    connect: handleConnectCluster,
+    disconnect: handleDisconnectCluster,
+    connectedClusters,
+    displayConnectedClusters,
+    disconnectErrors,
+  } = useAutoConnectClusters(allClusterNames, autoConnectPolicy.value ?? 'none');
 
   const autoConnectClusters = React.useMemo(
     () => Object.values(clusters || {}).filter(c => connectedClusters.has(c.name)),
@@ -157,6 +165,13 @@ function HomeComponent(props: HomeComponentProps) {
   );
 
   const [versions, errors] = useClustersVersion(autoConnectClusters);
+  const displayErrors = React.useMemo(() => {
+    const merged = { ...errors };
+    disconnectErrors.forEach((message, cluster) => {
+      merged[cluster] = new ApiError(message, { status: 503, cluster });
+    });
+    return merged;
+  }, [errors, disconnectErrors]);
 
   const clusterNames = React.useMemo(
     () => allClusterNames.filter(name => connectedClusters.has(name)),
@@ -200,11 +215,12 @@ function HomeComponent(props: HomeComponentProps) {
                   : customNameClusters
               }
               versions={versions}
-              errors={errors}
+              errors={displayErrors}
               warningLabels={warningLabels}
               clusters={clusters}
-              connectedClusterNames={connectedClusters}
+              connectedClusterNames={displayConnectedClusters}
               onConnectCluster={handleConnectCluster}
+              onDisconnectCluster={handleDisconnectCluster}
             />
           )}
         </ClusterSourceTabs>
@@ -213,11 +229,12 @@ function HomeComponent(props: HomeComponentProps) {
     [
       customNameClusters,
       sources,
-      errors,
       versions,
       warningLabels,
       clusters,
-      connectedClusters,
+      handleDisconnectCluster,
+      displayConnectedClusters,
+      displayErrors,
       handleConnectCluster,
     ]
   );

@@ -32,6 +32,7 @@ import { uniq } from 'lodash';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router';
+import { connectCluster } from '../../helpers/clusterAutoConnect';
 import { useClustersConf } from '../../lib/k8s';
 import { apply } from '../../lib/k8s/api/v1/apply';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
@@ -196,15 +197,17 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
 
   const [projectName, setProjectName] = useState('');
   const [selectedClusters, setSelectedClusters] = useState<string[]>([]);
+  const [namespaceClusters, setNamespaceClusters] = useState<string[]>([]);
   const [selectedNamespace, setSelectedNamespace] = useState<string>();
   const [typedNamespace, setTypedNamespace] = useState('');
+  const clusterSelectionRevision = useRef(0);
 
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<ApiError>();
 
   const clusters = Object.values(useClustersConf() ?? {});
   const { items: namespaces } = Namespace.useList({
-    clusters: selectedClusters,
+    clusters: namespaceClusters,
   });
 
   const projectId = toKubernetesName(projectName);
@@ -251,6 +254,7 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
 
   const isReadyToCreate =
     selectedClusters.length &&
+    selectedClusters.every(cluster => namespaceClusters.includes(cluster)) &&
     (selectedNamespace || typedNamespace) &&
     projectName &&
     projectId !== '' &&
@@ -410,8 +414,14 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
           multiple
           options={clusters.map(it => it.name)}
           value={selectedClusters}
-          onChange={(e, newValue) => {
+          onChange={async (e, newValue) => {
+            const revision = ++clusterSelectionRevision.current;
             setSelectedClusters(newValue);
+            setNamespaceClusters([]);
+            await Promise.all(newValue.map(clusterName => connectCluster(clusterName)));
+            if (revision === clusterSelectionRevision.current) {
+              setNamespaceClusters(newValue);
+            }
           }}
           renderInput={params => (
             <TextField

@@ -19,11 +19,13 @@ import { Box, Button, Typography } from '@mui/material';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
+import { useAutoConnectClusters } from '../../helpers/clusterAutoConnect';
 import { useClustersConf } from '../../lib/k8s';
 import Namespace from '../../lib/k8s/namespace';
 import { HeadlampEventType, useEventCallback } from '../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import type { ProjectDefinition } from '../../redux/projectsSlice';
+import { useSetting } from '../../settings/useAdminSettings';
 import AllowedNamespacesSelectorGate, {
   AllowedNamespacesSelectorProvider,
 } from '../App/AllowedNamespacesSelectorGate';
@@ -39,13 +41,33 @@ import { useProjectItems } from './useProjectResources';
 
 export { groupNamespacesIntoProjects } from './projectGrouping';
 
-const useProjects = () => {
+const useConnectedProjectClusters = () => {
   const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {});
+  const clusterNames = useMemo(
+    () => Object.values(clusterConf ?? {}).map(cluster => cluster.name),
+    [clusterConf]
+  );
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const { connect, connectedClusters } = useAutoConnectClusters(
+    clusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
+
+  return {
+    connect,
+    connectedClusterNames: clusterNames.filter(clusterName => connectedClusters.has(clusterName)),
+    disconnectedClusterNames: clusterNames.filter(
+      clusterName => !connectedClusters.has(clusterName)
+    ),
+  };
+};
+
+const useProjects = () => {
+  const { connectedClusterNames: clusters } = useConnectedProjectClusters();
   const projectGrouping = useTypedSelector(state => state.projects.projectGrouping);
 
   const namespaceList = Namespace.useList({
-    clusters: clusters.map(c => c.name),
+    clusters,
     labelSelector: PROJECT_ID_LABEL,
   });
   const { items: namespaces, errors, watchErrors } = namespaceList;
@@ -63,8 +85,7 @@ const useProjects = () => {
 };
 
 export const useProject = (name: string) => {
-  const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {});
+  const { connectedClusterNames: clusters } = useConnectedProjectClusters();
   const location = useLocation();
   const projectGrouping = useTypedSelector(state => state.projects.projectGrouping);
   const projectKey = useMemo(
@@ -78,7 +99,7 @@ export const useProject = (name: string) => {
     isFetching,
     isLoading,
   } = Namespace.useList({
-    clusters: clusters.map(c => c.name),
+    clusters,
     labelSelector: PROJECT_ID_LABEL + '=' + name,
   });
 
@@ -101,9 +122,8 @@ export const useProject = (name: string) => {
   }, [isError, isFetching, isLoading, name, namespaces, projectGrouping, projectKey]);
 };
 
-function ProjectListContent() {
+function ProjectListContent({ onCreate }: { onCreate: () => void }) {
   const { t } = useTranslation();
-  const [showCreate, setShowCreate] = useState(false);
   const pluginApiResources = useTypedSelector(state => state.projects.apiResources);
 
   const { projects, errors, watchErrors, hasSnapshot } = useProjects();
@@ -115,7 +135,7 @@ function ProjectListContent() {
   }, [projects]);
 
   const handleCreateProject = () => {
-    setShowCreate(true);
+    onCreate();
   };
 
   const columns = useMemo(() => {
@@ -201,7 +221,6 @@ function ProjectListContent() {
     if (!hasSnapshot && !!errors?.length) {
       return (
         <>
-          {showCreate && <NewProjectPopup open={showCreate} onClose={() => setShowCreate(false)} />}
           <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
           <Typography color="error">{t('translation|Failed to load resources')}</Typography>
           <Button
@@ -217,7 +236,6 @@ function ProjectListContent() {
 
     return (
       <>
-        {showCreate && <NewProjectPopup open={showCreate} onClose={() => setShowCreate(false)} />}
         <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
         <Box
           display="flex"
@@ -251,7 +269,6 @@ function ProjectListContent() {
 
   return (
     <>
-      {showCreate && <NewProjectPopup open={showCreate} onClose={() => setShowCreate(false)} />}
       <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
       <Box display="flex" justifyContent="flex-end" mb={2} mt={2}>
         <Button
@@ -274,14 +291,38 @@ function ProjectListContent() {
  * @returns The gated project list.
  */
 export default function ProjectList() {
-  const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {}).map(cluster => cluster.name);
+  const { t } = useTranslation();
+  const [showCreate, setShowCreate] = useState(false);
+  const { connect, connectedClusterNames, disconnectedClusterNames } =
+    useConnectedProjectClusters();
 
   return (
-    <AllowedNamespacesSelectorProvider clusters={clusters}>
-      <AllowedNamespacesSelectorGate>
-        <ProjectListContent />
-      </AllowedNamespacesSelectorGate>
-    </AllowedNamespacesSelectorProvider>
+    <>
+      {showCreate && <NewProjectPopup open={showCreate} onClose={() => setShowCreate(false)} />}
+      {disconnectedClusterNames.length > 0 && (
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+          <Typography>
+            {connectedClusterNames.length === 0 ? t('Not connected') : t('Clusters')}
+          </Typography>
+          {disconnectedClusterNames.map(clusterName => (
+            <Button
+              key={clusterName}
+              size="small"
+              variant="outlined"
+              onClick={() => connect(clusterName)}
+            >
+              {t('Connect')} {clusterName}
+            </Button>
+          ))}
+        </Box>
+      )}
+      {connectedClusterNames.length > 0 && (
+        <AllowedNamespacesSelectorProvider clusters={connectedClusterNames}>
+          <AllowedNamespacesSelectorGate>
+            <ProjectListContent onCreate={() => setShowCreate(true)} />
+          </AllowedNamespacesSelectorGate>
+        </AllowedNamespacesSelectorProvider>
+      )}
+    </>
   );
 }

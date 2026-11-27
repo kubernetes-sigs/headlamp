@@ -17,13 +17,19 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { vi } from 'vitest';
+import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import { TestContext } from '../../test';
-import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
+import {
+  CreateNew,
+  resetProjectYamlDraft,
+  splitKubernetesResources,
+} from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
-const { apply, push, namespaces, capturedTableColumns } = vi.hoisted(() => ({
+const { apply, queryFetch, push, namespaces, capturedTableColumns } = vi.hoisted(() => ({
   apply: vi.fn(),
+  queryFetch: vi.fn(),
   push: vi.fn(),
   namespaces: vi.fn(),
   capturedTableColumns: [] as Array<{
@@ -33,6 +39,19 @@ const { apply, push, namespaces, capturedTableColumns } = vi.hoisted(() => ({
   }>,
 }));
 
+vi.mock('../../lib/k8s/api/v2/useKubeObjectList', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>()),
+  kubeObjectListQuery: () => ({
+    queryKey: ['test-project-namespaces'],
+    queryFn: async () => ({ items: [] }),
+  }),
+}));
+vi.mock('@tanstack/react-query', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({
+    fetchQuery: queryFetch,
+  }),
+}));
 vi.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'cluster-a': { name: 'cluster-a' } }),
 }));
@@ -127,6 +146,8 @@ async function loadUrl(content = yaml) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queryFetch.mockResolvedValue({ list: { items: [] }, cluster: 'cluster-a' });
+  resetProjectYamlDraft();
   namespaces.mockReturnValue({ items: [] });
   apply.mockResolvedValue({});
 });
@@ -354,6 +375,18 @@ it('creates the namespace first, reports progress, then applies resources in tha
     }),
     'cluster-a'
   );
+  expect(push).toHaveBeenCalledWith('/projects/new-project');
+});
+
+it('continues creating when namespace preflight is forbidden', async () => {
+  queryFetch.mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+  await waitFor(() => expect(apply).toHaveBeenCalledTimes(3));
   expect(push).toHaveBeenCalledWith('/projects/new-project');
 });
 
