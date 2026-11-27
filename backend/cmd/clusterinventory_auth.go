@@ -25,17 +25,45 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 )
 
+// errUserAuthRequired is the sanitized response for OIDC contexts that do not
+// contain a request credential after normalization.
 var errUserAuthRequired = errors.New("user authentication is required for this OIDC connection")
 
+// requestCredentialSourceKey identifies whether the normalized request token
+// originated from a browser cookie or a caller-supplied header.
 type requestCredentialSourceKey struct{}
 
+// isBrowserCookieCredential reports the credential source recorded during
+// normalization. Requests not normalized by this middleware default to cookie
+// semantics for backwards-compatible session-expiry handling.
 func isBrowserCookieCredential(r *http.Request) bool {
 	source, ok := r.Context().Value(requestCredentialSourceKey{}).(string)
 
 	return !ok || source == "cookie"
+}
+
+// invalidHelmAuthorizationKey marks an original malformed Helm Authorization
+// value before proxy or OIDC middleware can replace it.
+type invalidHelmAuthorizationKey struct{}
+
+// captureInvalidHelmAuthorization records malformed Helm Authorization values
+// before OIDC refresh or proxy middleware can normalize them. The marker is
+// consumed by requireUserAuthentication so invalid credentials fail closed.
+func captureInvalidHelmAuthorization(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization := strings.TrimSpace(r.Header.Get("Authorization"))
+		if strings.Contains(r.URL.Path, "/helm/") &&
+			authorization != "" &&
+			!validBearerAuthorization(r) {
+			r = r.WithContext(context.WithValue(r.Context(), invalidHelmAuthorizationKey{}, true))
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 // authenticatedHandler validates the desktop credential before resolving a
@@ -92,8 +120,76 @@ func (c *HeadlampConfig) resolveRequestContext(
 	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), kContext
 }
 
+// resolveAuthenticationContext selects the normal cached connection for
+// non-Helm routes and the request-local Helm resolver for Helm routes. It writes
+// a 400 or 404 response when resolution fails; callers must stop when ok false.
+func (c *HeadlampConfig) resolveAuthenticationContext(
+	w http.ResponseWriter,
+	r *http.Request,
+	clusterName string,
+	isHelmRequest bool,
+) (*http.Request, *kubeconfig.Context, bool) {
+	if !isHelmRequest {
+		resolvedRequest, kContext := c.resolveRequestContext(r, clusterName)
+
+		return resolvedRequest, kContext, true
+	}
+
+	resolvedRequest, kContext, err := c.resolveHelmRequestContext(r, clusterName)
+	if err == nil {
+		return resolvedRequest, kContext, true
+	}
+
+	status := http.StatusBadRequest
+	if errors.Is(err, cache.ErrNotFound) {
+		status = http.StatusNotFound
+	}
+
+	http.Error(w, http.StatusText(status), status)
+
+	return r, nil, false
+}
+
+// resolveHelmRequestContext resolves supplied kubeconfig data directly for Helm.
+// It avoids the shared stateless cache because an empty user ID can collide with
+// a registered context and silently select different credentials and trust.
+func (c *HeadlampConfig) resolveHelmRequestContext(
+	r *http.Request,
+	clusterName string,
+) (*http.Request, *kubeconfig.Context, error) {
+	supplied := r.Header.Get("KUBECONFIG")
+	if supplied == "" || !c.EnableDynamicClusters {
+		resolved, kContext := c.resolveRequestContext(r, clusterName)
+
+		if kContext == nil {
+			return resolved, nil, cache.ErrNotFound
+		}
+
+		return resolved, kContext, nil
+	}
+
+	key, kContext, err := resolveStatelessRequestContext(r, supplied)
+	if err != nil {
+		return r, nil, err
+	}
+
+	kContext.Internal = true
+	if kContext.AuthInfo != nil &&
+		kContext.AuthInfo.AuthProvider != nil &&
+		kContext.AuthInfo.AuthProvider.Config["idp-certificate-authority"] != "" {
+		return r, nil, auth.ErrRequestSuppliedCAFile
+	}
+
+	resolved := resolvedClusterContext{key: key, context: kContext}
+
+	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), kContext, nil
+}
+
 // requireUserAuthentication runs before cluster handlers and the response
 // cache. Kubernetes validates the user's token and applies that user's RBAC.
+// Authorization is reserved for one Kubernetes Bearer credential; ingress
+// Basic-auth deployments must strip their upstream Basic header after
+// authenticating the UI while retaining Headlamp's session cookie.
 func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathTemplate, _ := mux.CurrentRoute(r).GetPathTemplate()
@@ -109,9 +205,33 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 			return
 		}
 
-		r, kContext := c.resolveRequestContext(r, clusterName)
+		isHelmRequest := strings.Contains(pathTemplate, "/helm/")
+
+		r, kContext, ok := c.resolveAuthenticationContext(w, r, clusterName, isHelmRequest)
+		if !ok {
+			return
+		}
+
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			processWebSocketProtocolHeader(r)
+		}
+
+		authorization := strings.TrimSpace(r.Header.Get("Authorization"))
+
+		originalHeaderInvalid, _ := r.Context().Value(invalidHelmAuthorizationKey{}).(bool)
+
+		currentHeaderInvalid := authorization != "" && !validBearerAuthorization(r)
+
+		proxyOwnedAuthorization := c.ProxyAuthEnabled &&
+			strings.EqualFold(strings.TrimSpace(c.ProxyAuthTokenHeader), "Authorization") &&
+			c.proxyAuthToken(r) != ""
+		if kContext != nil &&
+			isHelmRequest &&
+			(originalHeaderInvalid || currentHeaderInvalid) &&
+			!proxyOwnedAuthorization &&
+			!c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
+			http.Error(w, "invalid authorization header", http.StatusUnauthorized)
+			return
 		}
 
 		c.normalizeClusterCredentials(r, clusterName, kContext)
@@ -125,6 +245,8 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 	})
 }
 
+// requestBearerToken returns a non-empty token only for a syntactically valid
+// Bearer header. Strict malformed-header rejection is performed separately.
 func requestBearerToken(r *http.Request) string {
 	authorization := r.Header.Get("Authorization")
 
@@ -134,6 +256,14 @@ func requestBearerToken(r *http.Request) string {
 	}
 
 	return auth.BearerTokenValue(authorization)
+}
+
+// validBearerAuthorization reports whether Authorization contains exactly one
+// Bearer scheme field and token field.
+func validBearerAuthorization(r *http.Request) bool {
+	parts := strings.Fields(r.Header.Get("Authorization"))
+
+	return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
 }
 
 // normalizeClusterCredentials makes cache authorization and cluster handlers use
@@ -153,6 +283,9 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 	r.Header.Del("Cookie")
 }
 
+// setNormalizedRequestToken selects proxy, header, or browser-cookie
+// credentials, records their source, preserves OIDC refresh expiry, and writes
+// one normalized Authorization value. It does not store credentials itself.
 func (c *HeadlampConfig) setNormalizedRequestToken(
 	r *http.Request,
 	cluster string,

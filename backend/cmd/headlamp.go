@@ -93,6 +93,7 @@ type HeadlampConfig struct {
 	statelessCacheMu  sync.Mutex
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
+	helmHandler       *helm.Handler
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -1984,24 +1985,6 @@ func (c *HeadlampConfig) requestTokenForContext(
 	return token
 }
 
-func applyRequestTokenToContext(r *http.Request, clusterName string, context *kubeconfig.Context) {
-	// Only promote a cookie token when the request does not already provide Authorization.
-	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	bearerToken := auth.BearerTokenValue(r.Header.Get("Authorization"))
-	if bearerToken == "" {
-		return
-	}
-
-	if context.AuthInfo == nil {
-		context.AuthInfo = &api.AuthInfo{}
-	}
-
-	context.AuthInfo.Token = bearerToken
-}
-
 // OIDCTokenRefreshMiddleware is a thin wrapper around auth.NewOIDCTokenRefreshMiddleware.
 // The middleware logic was relocated to the auth package to keep authentication
 // concerns together.
@@ -2030,6 +2013,11 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 
 			if mux.Vars(r)["clusterName"] == "" {
 				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+			}
+
+			if strings.Contains(r.URL.Path, "/helm/") {
+				_, kContext, err := c.resolveHelmRequestContext(request, cluster)
+				return kContext, err
 			}
 
 			contextKey, err := c.getContextKeyForRequest(request)
@@ -2165,6 +2153,7 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	}
 
 	handler = config.OIDCTokenRefreshMiddleware(handler)
+	handler = captureInvalidHelmAuthorization(handler)
 
 	// Only validate the Host header when listening on a loopback address.
 	// When bound to a non-loopback address (e.g. behind a reverse proxy),
@@ -2372,7 +2361,8 @@ func setupGracefulShutdown(server *http.Server, cancel context.CancelFunc, serve
 // internalBackendReadyMessage tells the Electron parent that this child owns its listening port.
 const internalBackendReadyMessage = "HEADLAMP_BACKEND_READY"
 
-// Returns the helm.Handler given the config and request. Writes http.NotFound if clusterName is not there.
+// getHelmHandler returns the configured base Helm handler. It never scopes
+// repository state itself; authenticated route helpers must call Handler.ForUser.
 func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (*helm.Handler, error) {
 	ctx := r.Context()
 	start := time.Now()
@@ -2387,16 +2377,21 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 	clusterName := mux.Vars(r)["clusterName"]
 	telemetry.AddSpanAttributes(ctx, attribute.String("clusterName", clusterName))
 
-	helmHandler, err := helm.NewHandler(c.Cache)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"clusterName": clusterName},
-			err, "failed to create helm handler")
-		c.TelemetryHandler.RecordError(span, err, "failed to create helm handler")
-		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "helm handler creation failure"))
-		c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "failure"))
-		http.Error(w, "failed to create helm handler", http.StatusInternalServerError)
+	helmHandler := c.helmHandler
+	if helmHandler == nil {
+		var err error
 
-		return nil, err
+		helmHandler, err = helm.NewHandler(c.Cache)
+		if err != nil {
+			logger.Log(logger.LevelError, map[string]string{"clusterName": clusterName},
+				err, "failed to create helm handler")
+			c.TelemetryHandler.RecordError(span, err, "failed to create helm handler")
+			c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "helm handler creation failure"))
+			c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "failure"))
+			http.Error(w, "failed to create helm handler", http.StatusInternalServerError)
+
+			return nil, err
+		}
 	}
 
 	c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "success"))
@@ -2415,6 +2410,8 @@ func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 		Methods("GET")
 }
 
+// handleClusterHelm installs the authenticated repository and release API.
+// Dispatch resolves the exact request connection before any Helm operation.
 func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 	router.PathPrefix("/clusters/{clusterName}/helm/{.*}").Handler(
 		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2441,6 +2438,404 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 		})))
 }
 
+// helmContextForRequest returns an attached context when middleware already
+// resolved the connection. If a dynamic KUBECONFIG is supplied, its errors and
+// missing requested context are propagated rather than falling back to a
+// same-name registered connection that may have different trust or credentials.
+func (c *HeadlampConfig) helmContextForRequest(
+	r *http.Request,
+	clusterName string,
+) (*kubeconfig.Context, error) {
+	if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok {
+		if resolved.context == nil {
+			return nil, errors.New("resolved cluster context is nil")
+		}
+
+		return resolved.context, nil
+	}
+
+	if supplied := r.Header.Get("KUBECONFIG"); supplied != "" && c.EnableDynamicClusters {
+		_, kContext, err := resolveStatelessRequestContext(r, supplied)
+		if err != nil {
+			return nil, fmt.Errorf("resolve supplied kubeconfig: %w", err)
+		}
+
+		return kContext, nil
+	}
+
+	return c.KubeConfigStore.GetContext(clusterName)
+}
+
+// applyHelmRequestToken promotes the effective request credential and writes a
+// sanitized response for unsupported request-selected CA files or setup errors.
+func (c *HeadlampConfig) applyHelmRequestToken(
+	ctx context.Context,
+	span trace.Span,
+	w http.ResponseWriter,
+	r *http.Request,
+	clusterName string,
+	kContext *kubeconfig.Context,
+) bool {
+	err := auth.ApplyHelmRequestTokenToContext(r, clusterName, kContext)
+	if err == nil {
+		return true
+	}
+
+	status := http.StatusBadRequest
+	c.handleError(
+		w,
+		ctx,
+		span,
+		safeHelmVerificationError(err, status),
+		"failed to preserve connection settings",
+		status,
+	)
+
+	return false
+}
+
+// acceptUploadedHelmContext rejects file-backed CA settings on dynamic
+// connections handled by an in-cluster server before client-go can read them.
+// Persisted desktop contexts and explicit unsafe mode retain their prior paths.
+func (c *HeadlampConfig) acceptUploadedHelmContext(
+	ctx context.Context,
+	span trace.Span,
+	w http.ResponseWriter,
+	kContext *kubeconfig.Context,
+) bool {
+	if !c.UseInCluster || kContext.Source != kubeconfig.DynamicCluster {
+		return true
+	}
+
+	uploadedCAFile := kContext.Cluster != nil && kContext.Cluster.CertificateAuthority != ""
+
+	uploadedOIDCCAFile := kContext.AuthInfo != nil &&
+		kContext.AuthInfo.AuthProvider != nil &&
+		kContext.AuthInfo.AuthProvider.Config["idp-certificate-authority"] != ""
+
+	if !uploadedCAFile && !uploadedOIDCCAFile {
+		return true
+	}
+
+	c.handleError(
+		w,
+		ctx,
+		span,
+		safeHelmVerificationError(auth.ErrRequestSuppliedCAFile, http.StatusBadRequest),
+		"uploaded dynamic cluster uses a file-backed CA",
+		http.StatusBadRequest,
+	)
+
+	return false
+}
+
+// acceptHelmBearerToken rejects caller-verification routes that lack a current
+// Bearer after cookie/proxy normalization. Unsafe service-account mode and
+// routes without verification return true without requiring a user token.
+func (c *HeadlampConfig) acceptHelmBearerToken(
+	ctx context.Context,
+	span trace.Span,
+	w http.ResponseWriter,
+	r *http.Request,
+	verifyUser, requireBearerToken bool,
+) bool {
+	if !verifyUser || !requireBearerToken || requestBearerToken(r) != "" {
+		return true
+	}
+
+	c.handleError(
+		w,
+		ctx,
+		span,
+		errors.New("no authentication token provided"),
+		"failed to get token",
+		http.StatusUnauthorized,
+	)
+
+	return false
+}
+
+// resolveHelmContextAndUser resolves and copies the selected connection,
+// applies request credentials, and returns its authoritative username. On
+// failure it writes a sanitized response: 404 for context errors, 401 for
+// malformed/invalid callers, 403 for denial, 503 for identity outages, or 400
+// for unsupported caller-selected credential files. It returns false after
+// writing, and callers must stop dispatch.
+func (c *HeadlampConfig) resolveHelmContextAndUser(
+	ctx context.Context,
+	span trace.Span,
+	w http.ResponseWriter,
+	r *http.Request,
+	clusterName string,
+	requireUserCheck bool,
+) (*kubeconfig.Context, string, bool) {
+	kContext, err := c.helmContextForRequest(r, clusterName)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+		return nil, "", false
+	}
+
+	kContext = kContext.Copy()
+
+	if c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
+		clearRequestAuthorization(r)
+		return kContext, "", true
+	}
+
+	if !c.acceptUploadedHelmContext(ctx, span, w, kContext) {
+		return nil, "", false
+	}
+
+	requireBearerToken, verifyUser := auth.HelmAuthenticationRequirements(
+		kContext,
+		c.UseInCluster,
+		requireUserCheck,
+	)
+
+	if !c.applyHelmRequestToken(ctx, span, w, r, clusterName, kContext) {
+		return nil, "", false
+	}
+
+	if !c.acceptHelmBearerToken(ctx, span, w, r, verifyUser, requireBearerToken) {
+		return nil, "", false
+	}
+
+	if verifyUser {
+		username, err := auth.VerifyHelmRequestUser(ctx, r, kContext, requireBearerToken)
+		if err != nil {
+			status := helmUserVerificationStatus(err)
+			err = safeHelmVerificationError(err, status)
+			c.handleError(w, ctx, span, err, "failed to verify user authentication token", status)
+
+			return nil, "", false
+		}
+
+		return kContext, username, true
+	}
+
+	return kContext, "", true
+}
+
+// safeHelmVerificationError replaces verification details with a response-safe
+// invariant so tokens, paths, and upstream messages cannot reach the client.
+func safeHelmVerificationError(err error, status int) error {
+	switch status {
+	case http.StatusBadRequest:
+		switch {
+		case errors.Is(err, auth.ErrCredentialedEndpoint):
+			return auth.ErrCredentialedEndpoint
+		case errors.Is(err, auth.ErrInsecureEndpoint):
+			return auth.ErrInsecureEndpoint
+		case errors.Is(err, auth.ErrRequestSuppliedCAFile):
+			return auth.ErrRequestSuppliedCAFile
+		case errors.Is(err, auth.ErrRequestSuppliedTokenFile):
+			return auth.ErrRequestSuppliedTokenFile
+		default:
+			return errors.New("connection configuration is not supported for Helm authentication")
+		}
+	case http.StatusForbidden:
+		return errors.New("user is not authorized to perform this operation")
+	case http.StatusServiceUnavailable:
+		return errors.New("kubernetes identity verification is unavailable")
+	default:
+		return errors.New("user authentication token is invalid")
+	}
+}
+
+// helmUserVerificationStatus maps identity and request-context errors to the
+// public Helm API status contract.
+func helmUserVerificationStatus(err error) int {
+	switch {
+	case errors.Is(err, auth.ErrRequestSuppliedCAFile),
+		errors.Is(err, auth.ErrRequestSuppliedTokenFile),
+		errors.Is(err, auth.ErrCredentialedEndpoint),
+		errors.Is(err, auth.ErrInsecureEndpoint):
+		return http.StatusBadRequest
+	case errors.Is(err, auth.ErrNoBearerToken),
+		errors.Is(err, auth.ErrInvalidAuthorization),
+		errors.Is(err, auth.ErrUnauthorizedUser),
+		apierrors.IsUnauthorized(err):
+		return http.StatusUnauthorized
+	case apierrors.IsForbidden(err):
+		return http.StatusForbidden
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
+// helmRepositoryAuthority is a canonical description of the selected
+// connection's source and TLS/OIDC authority. It deliberately excludes user
+// credentials; its JSON representation participates in per-user storage keys.
+type helmRepositoryAuthority struct {
+	ContextKey      string `json:"contextKey"`
+	Source          string `json:"source"`
+	ClusterID       string `json:"clusterID"`
+	Server          string `json:"server"`
+	TLSServerName   string `json:"tlsServerName"`
+	CAData          []byte `json:"caData"`
+	CAFile          string `json:"caFile"`
+	CAFileData      []byte `json:"caFileData"`
+	Insecure        bool   `json:"insecure"`
+	ProxyURL        string `json:"proxyURL"`
+	OIDCIssuer      string `json:"oidcIssuer"`
+	OIDCClientID    string `json:"oidcClientID"`
+	OIDCCACert      string `json:"oidcCACert"`
+	OIDCInsecure    *bool  `json:"oidcInsecure"`
+	OIDCProxyURL    string `json:"oidcProxyURL"`
+	OIDCProxyCACert string `json:"oidcProxyCACert"`
+	OIDCProxyUnsafe bool   `json:"oidcProxyUnsafe"`
+}
+
+const maxHelmScopeCAFileSize int64 = 1 << 20
+
+// readHelmScopeCAFile bounds trusted configured CA reads used in storage
+// authority hashing; caller-supplied dynamic paths are rejected earlier.
+func readHelmScopeCAFile(path string) ([]byte, error) {
+	return kubeconfig.ReadBoundedRegularFile(path, maxHelmScopeCAFileSize, "cluster CA")
+}
+
+// effectiveHelmOIDCConfig materializes legacy auth-provider OIDC settings when
+// needed and leaves non-OIDC contexts without an effective OIDC scope.
+func effectiveHelmOIDCConfig(kContext *kubeconfig.Context) (*kubeconfig.OidcConfig, error) {
+	if kContext.OidcConf != nil {
+		return kContext.OidcConf, nil
+	}
+
+	if kContext.AuthInfo == nil ||
+		kContext.AuthInfo.AuthProvider == nil ||
+		kContext.AuthInfo.AuthProvider.Name != "oidc" {
+		return nil, nil
+	}
+
+	return kContext.OidcConfig()
+}
+
+// addCluster adds only connection trust/proxy inputs that affect Kubernetes
+// authority to scope. OIDC API proxies replace cluster TLS transport and
+// therefore suppress the original cluster trust fields.
+func (scope *helmRepositoryAuthority) addCluster(
+	kContext *kubeconfig.Context,
+	oidcConf *kubeconfig.OidcConfig,
+) error {
+	if kContext.Cluster == nil {
+		return nil
+	}
+
+	scope.Server = kContext.Cluster.Server
+	scope.ProxyURL = kContext.Cluster.ProxyURL
+
+	// An OIDC API proxy replaces the cluster TLS transport entirely.
+	if oidcConf != nil && oidcConf.APIProxy != nil {
+		return nil
+	}
+
+	scope.TLSServerName = kContext.Cluster.TLSServerName
+	scope.CAData = kContext.Cluster.CertificateAuthorityData
+	scope.CAFile = kContext.Cluster.CertificateAuthority
+	scope.Insecure = kContext.Cluster.InsecureSkipTLSVerify
+
+	if scope.CAFile == "" {
+		return nil
+	}
+
+	caData, err := readHelmScopeCAFile(scope.CAFile)
+	if err != nil {
+		return fmt.Errorf("reading cluster CA for Helm repository scope: %w", err)
+	}
+
+	scope.CAFileData = caData
+
+	return nil
+}
+
+// addOIDC adds issuer, client, and API-proxy trust inputs to a repository
+// authority scope without including caller credentials or tokens.
+func (scope *helmRepositoryAuthority) addOIDC(oidcConf *kubeconfig.OidcConfig) {
+	if oidcConf == nil {
+		return
+	}
+
+	scope.OIDCIssuer = oidcConf.IdpIssuerURL
+
+	scope.OIDCClientID = oidcConf.ClientID
+	scope.OIDCInsecure = oidcConf.SkipTLSVerify
+
+	if oidcConf.CACert != nil {
+		scope.OIDCCACert = *oidcConf.CACert
+	}
+
+	if oidcConf.APIProxy != nil {
+		scope.OIDCProxyURL = oidcConf.APIProxy.URL
+		scope.OIDCProxyCACert = oidcConf.APIProxy.CACert
+		scope.OIDCProxyUnsafe = oidcConf.APIProxy.SkipTLSVerify
+	}
+}
+
+// helmRepositoryClusterID derives the same stable path-and-name identity used
+// by file reloads while an imported kubeconfig is still in its request context.
+func helmRepositoryClusterID(kContext *kubeconfig.Context) string {
+	if kContext.ClusterID != "" {
+		return kContext.ClusterID
+	}
+
+	if kContext.KubeConfigPath == "" {
+		return ""
+	}
+
+	contextName := kContext.Name
+	if contextName == "" {
+		contextName = kContext.KubeConfigContextName
+	}
+
+	return fmt.Sprintf("%s+%s", kContext.KubeConfigPath, contextName)
+}
+
+// helmRepositoryAuthorityScope hashes neither the token nor user input into a
+// response; it serializes the connection authority so Handler.ForUser can
+// isolate identical usernames across clusters, sources, and trust changes.
+func helmRepositoryAuthorityScope(
+	_ *http.Request,
+	clusterName string,
+	kContext *kubeconfig.Context,
+) (string, error) {
+	scope := helmRepositoryAuthority{
+		ContextKey: clusterName,
+		Source:     kContext.SourceStr(),
+		ClusterID:  helmRepositoryClusterID(kContext),
+	}
+
+	oidcConf, err := effectiveHelmOIDCConfig(kContext)
+	if err != nil {
+		return "", err
+	}
+
+	if err := scope.addCluster(kContext, oidcConf); err != nil {
+		return "", err
+	}
+
+	scope.addOIDC(oidcConf)
+
+	encoded, err := json.Marshal(scope)
+	if err != nil {
+		return "", fmt.Errorf("encoding Helm repository authority scope: %w", err)
+	}
+
+	return string(encoded), nil
+}
+
+// helmRepositoryTemplatesTrusted permits administrator defaults only for
+// connections selected by the operator. A request-cached dynamic context is
+// caller-controlled and may not expose trusted indexes or credentials.
+func (c *HeadlampConfig) helmRepositoryTemplatesTrusted(kContext *kubeconfig.Context) bool {
+	if kContext.Source != kubeconfig.DynamicCluster {
+		return true
+	}
+
+	return !c.UseInCluster && !kContext.Internal && kContext.KubeConfigPath != ""
+}
+
+// helmRouteReleaseHandler wires repository-less release reads through the same
+// identity and connection checks used by mutating Helm operations.
 func (c *HeadlampConfig) helmRouteReleaseHandler(
 	ctx context.Context,
 	span trace.Span,
@@ -2449,6 +2844,66 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 	clusterName, route, operation string,
 	handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
 ) {
+	c.helmRouteReleaseHandlerWithHelm(ctx, span, r, w, clusterName, route, operation, nil, true,
+		func(_ *helm.Handler, clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
+			handler(clientConfig, w, r)
+		})
+}
+
+// scopeHelmReleaseHandler derives an owner/authority-scoped handler for a
+// verified user, or an authority-only status handler for username-less legacy
+// modes. The returned release callback removes any temporary user-store lease.
+func (c *HeadlampConfig) scopeHelmReleaseHandler(
+	r *http.Request,
+	clusterName string,
+	kContext *kubeconfig.Context,
+	helmHandler *helm.Handler,
+	username string,
+	requiresRepositoryStore bool,
+) (*helm.Handler, func(), error) {
+	if helmHandler == nil {
+		return nil, func() {}, nil
+	}
+
+	authorityScope, err := helmRepositoryAuthorityScope(r, clusterName, kContext)
+	if err != nil {
+		return nil, func() {}, err
+	}
+
+	if username == "" || !requiresRepositoryStore {
+		statusScope := []string{username, authorityScope}
+
+		return helmHandler.ForAuthority(statusScope...), func() {}, nil
+	}
+
+	scoped, err := helmHandler.ForUser(
+		username,
+		c.helmRepositoryTemplatesTrusted(kContext),
+		authorityScope,
+	)
+	if err != nil {
+		return nil, func() {}, err
+	}
+
+	return scoped, scoped.ReleaseUser, nil
+}
+
+// helmRouteReleaseHandlerWithHelm verifies the caller and, for authenticated
+// users, derives a handler scoped by username plus connection authority before
+// invoking a release operation. Repository-less read routes may pass nil;
+// install and upgrade require the original handler.
+func (c *HeadlampConfig) helmRouteReleaseHandlerWithHelm(
+	ctx context.Context,
+	span trace.Span,
+	r *http.Request,
+	w http.ResponseWriter,
+	clusterName, route, operation string,
+	helmHandler *helm.Handler,
+	requireUserCheck bool,
+	handler func(*helm.Handler, clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
+) {
+	requiresRepositoryStore := operation == "InstallRelease" || operation == "UpgradeRelease"
+
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
@@ -2456,26 +2911,25 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+	kContext, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, requireUserCheck)
+	if !ok {
 		return
 	}
 
-	// Create a copy of the context to avoid modifying the cached context
-	context = context.Copy()
-
-	unsafeUseServiceAccountToken := c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		applyRequestTokenToContext(r, clusterName, context)
+	helmHandler, release, err := c.scopeHelmReleaseHandler(
+		r, clusterName, kContext, helmHandler, username, requiresRepositoryStore,
+	)
+	if err != nil {
+		c.handleHelmScopeError(w, ctx, span, err, "failed to scope Helm repositories")
+		return
 	}
+	defer release()
 
-	handler(context.ClientConfig(), w, r)
+	handler(helmHandler, kContext.ClientConfig(), w, r)
 }
 
+// helmRouteRepositoryHandler applies connection and user verification before a
+// repository/charts-only callback that does not need a client configuration.
 func (c *HeadlampConfig) helmRouteRepositoryHandler(
 	ctx context.Context,
 	span trace.Span,
@@ -2484,30 +2938,31 @@ func (c *HeadlampConfig) helmRouteRepositoryHandler(
 	clusterName, route, operation string,
 	handler func(http.ResponseWriter, *http.Request),
 ) {
+	c.helmRouteRepositoryHandlerWithHelm(ctx, span, r, w, clusterName, route, operation, nil,
+		func(_ *helm.Handler, w http.ResponseWriter, r *http.Request) {
+			handler(w, r)
+		})
+}
+
+// helmRouteRepositoryHandlerWithHelm verifies the caller and scopes repository
+// reads/mutations to the verified username and selected authority. Legacy
+// desktop and explicit unsafe modes retain their base handler and empty username.
+func (c *HeadlampConfig) helmRouteRepositoryHandlerWithHelm(
+	ctx context.Context,
+	span trace.Span,
+	r *http.Request,
+	w http.ResponseWriter,
+	clusterName, route, operation string,
+	helmHandler *helm.Handler,
+	handler func(*helm.Handler, http.ResponseWriter, *http.Request),
+) {
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
 	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	unsafeUseServiceAccountToken := err == nil && c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		// fetch token from cookie
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	// if no token present in in-cluster mode, return error
-	if c.UseInCluster && !unsafeUseServiceAccountToken && r.Header.Get("Authorization") == "" {
-		c.handleError(
-			w, ctx, span,
-			errors.New("no authentication token provided"),
-			"failed to get token",
-			http.StatusUnauthorized,
-		)
-
+	kContext, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, true)
+	if !ok {
 		return
 	}
 
@@ -2518,9 +2973,31 @@ func (c *HeadlampConfig) helmRouteRepositoryHandler(
 		"Dispatching helm repository operation: "+operation,
 	)
 
-	handler(w, r)
+	if username != "" {
+		authorityScope, err := helmRepositoryAuthorityScope(r, clusterName, kContext)
+		if err != nil {
+			c.handleHelmScopeError(w, ctx, span, err, "failed to scope Helm repositories")
+			return
+		}
+
+		helmHandler, err = helmHandler.ForUser(
+			username,
+			c.helmRepositoryTemplatesTrusted(kContext),
+			authorityScope,
+		)
+		if err != nil {
+			c.handleHelmScopeError(w, ctx, span, err, "failed to provision Helm repositories")
+			return
+		}
+
+		defer helmHandler.ReleaseUser()
+	}
+
+	handler(helmHandler, w, r)
 }
 
+// dispatchHelmRoute preserves the public Helm path/method contract while
+// choosing the verification and repository-scoping policy for each operation.
 func (c *HeadlampConfig) dispatchHelmRoute(
 	ctx context.Context,
 	span trace.Span,
@@ -2529,47 +3006,46 @@ func (c *HeadlampConfig) dispatchHelmRoute(
 	path, clusterName string,
 	helmHandler *helm.Handler,
 ) {
-	routeReleaseHandler := func(
-		route, operation string,
-		handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
-	) {
-		c.helmRouteReleaseHandler(ctx, span, r, w, clusterName, route, operation, handler)
+	routeRelease := func(route, op string, fn func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request)) {
+		c.helmRouteReleaseHandler(ctx, span, r, w, clusterName, route, op, fn)
 	}
-
-	routeRepositoryHandler := func(
-		route, operation string,
-		handler func(http.ResponseWriter, *http.Request),
+	routeUserRelease := func(
+		route, op string,
+		fn func(*helm.Handler, clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
 	) {
-		c.helmRouteRepositoryHandler(ctx, span, r, w, clusterName, route, operation, handler)
+		c.helmRouteReleaseHandlerWithHelm(ctx, span, r, w, clusterName, route, op, helmHandler, true, fn)
+	}
+	routeRepo := func(route, op string, fn func(*helm.Handler, http.ResponseWriter, *http.Request)) {
+		c.helmRouteRepositoryHandlerWithHelm(ctx, span, r, w, clusterName, route, op, helmHandler, fn)
 	}
 
 	switch {
 	case strings.HasSuffix(path, "/releases/list") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases/list", "ListRelease", helmHandler.ListRelease)
+		routeRelease("/releases/list", "ListRelease", helmHandler.ListRelease)
 	case strings.HasSuffix(path, "/release/install") && r.Method == http.MethodPost:
-		routeReleaseHandler("/release/install", "InstallRelease", helmHandler.InstallRelease)
+		routeUserRelease("/release/install", "InstallRelease", (*helm.Handler).InstallRelease)
 	case strings.HasSuffix(path, "/release/history") && r.Method == http.MethodGet:
-		routeReleaseHandler("/release/history", "GetReleaseHistory", helmHandler.GetReleaseHistory)
+		routeRelease("/release/history", "GetReleaseHistory", helmHandler.GetReleaseHistory)
 	case strings.HasSuffix(path, "/releases/uninstall") && r.Method == http.MethodDelete:
-		routeReleaseHandler("/releases/uninstall", "UninstallRelease", helmHandler.UninstallRelease)
+		routeUserRelease("/releases/uninstall", "UninstallRelease", (*helm.Handler).UninstallRelease)
 	case strings.HasSuffix(path, "/releases/rollback") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/rollback", "RollbackRelease", helmHandler.RollbackRelease)
+		routeUserRelease("/releases/rollback", "RollbackRelease", (*helm.Handler).RollbackRelease)
 	case strings.HasSuffix(path, "/releases/upgrade") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/upgrade", "UpgradeRelease", helmHandler.UpgradeRelease)
+		routeUserRelease("/releases/upgrade", "UpgradeRelease", (*helm.Handler).UpgradeRelease)
 	case strings.HasSuffix(path, "/releases") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases", "GetRelease", helmHandler.GetRelease)
+		routeRelease("/releases", "GetRelease", helmHandler.GetRelease)
 	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/repositories", "ListRepo", helmHandler.ListRepo)
+		routeRepo("/repositories", "ListRepo", (*helm.Handler).ListRepo)
 	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodPost:
-		routeRepositoryHandler("/repositories", "AddRepo", helmHandler.AddRepo)
+		routeRepo("/repositories", "AddRepo", (*helm.Handler).AddRepo)
 	case strings.HasSuffix(path, "/repositories/remove") && r.Method == http.MethodDelete:
-		routeRepositoryHandler("/repositories/remove", "RemoveRepo", helmHandler.RemoveRepo)
+		routeRepo("/repositories/remove", "RemoveRepo", (*helm.Handler).RemoveRepo)
 	case strings.HasSuffix(path, "/repositories/update") && r.Method == http.MethodPut:
-		routeRepositoryHandler("/repositories/update", "UpdateRepository", helmHandler.UpdateRepository)
+		routeRepo("/repositories/update", "UpdateRepository", (*helm.Handler).UpdateRepository)
 	case strings.HasSuffix(path, "/charts") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/charts", "ListCharts", helmHandler.ListCharts)
+		routeRepo("/charts", "ListCharts", (*helm.Handler).ListCharts)
 	case strings.HasSuffix(path, "/action/status") && r.Method == http.MethodGet:
-		routeReleaseHandler("/action/status", "GetActionStatus", helmHandler.GetActionStatus)
+		routeUserRelease("/action/status", "GetActionStatus", (*helm.Handler).GetActionStatus)
 	default:
 		logger.Log(logger.LevelError, map[string]string{"path": path}, nil, "Unknown helm API route")
 
@@ -2595,6 +3071,25 @@ func (c *HeadlampConfig) handleError(w http.ResponseWriter, ctx context.Context,
 	c.TelemetryHandler.RecordError(span, err, msg)
 	c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", msg))
 	http.Error(w, err.Error(), status)
+}
+
+// handleHelmScopeError records repository/provisioning diagnostics server-side
+// while returning a fixed response that cannot disclose Helm filesystem paths.
+func (c *HeadlampConfig) handleHelmScopeError(
+	w http.ResponseWriter,
+	ctx context.Context,
+	span trace.Span,
+	err error,
+	msg string,
+) {
+	logger.Log(logger.LevelError, nil, err, msg)
+
+	if c.HeadlampConfig != nil && c.TelemetryHandler != nil {
+		c.TelemetryHandler.RecordError(span, err, msg)
+		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", msg))
+	}
+
+	http.Error(w, msg, http.StatusInternalServerError)
 }
 
 func decodeRequestBody(w http.ResponseWriter, r *http.Request, dst any) error {

@@ -5507,12 +5507,16 @@ func TestHelmRouteReleaseHandlerTokenExtraction(t *testing.T) {
 	// #nosec G101 -- test credential, not a real secret
 	testToken := "non-oidc-test-token"
 
+	selfSubjectReview, certificateAuthority := newTLSMockSelfSubjectReviewServer(t, map[string]string{
+		"Bearer " + testToken: "release-user",
+	})
 	kubeConfigStore := kubeconfig.NewContextStore()
 
 	err := kubeConfigStore.AddContext(&kubeconfig.Context{
 		Name: clusterName,
 		Cluster: &api.Cluster{
-			Server: "https://test-cluster.example.com",
+			Server:                   selfSubjectReview.URL,
+			CertificateAuthorityData: certificateAuthority,
 		},
 		AuthInfo: &api.AuthInfo{},
 	})
@@ -5671,7 +5675,7 @@ func TestHelmRouteRepositoryHandlerUsesServiceAccountToken(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/helm/repositories", nil)
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer proxy-token")
+	req.Header.Set("Authorization", "Basic proxy-token")
 
 	w := httptest.NewRecorder()
 
