@@ -15,5 +15,8 @@
 # limitations under the License.
 
 >&2 echo "$KUBERNETES_EXEC_INFO"
+if [ -n "$TEST_SLEEP" ]; then
+  sleep "$TEST_SLEEP"
+fi
 echo "$TEST_OUTPUT"
 exit "${TEST_EXIT_CODE:-0}"

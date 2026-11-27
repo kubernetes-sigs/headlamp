@@ -18,7 +18,9 @@ package kubeconfig
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +31,39 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/transport/websocket"
 )
+
+func TestExecUpgradeTransportsCreateTLSConfigForSystemRoots(t *testing.T) {
+	conf := &rest.Config{
+		Host: "https://kubernetes.example.com",
+		ExecProvider: &api.ExecConfig{
+			APIVersion:      "client.authentication.k8s.io/v1",
+			Command:         "headlamp-test-plugin",
+			InteractiveMode: api.NeverExecInteractiveMode,
+		},
+	}
+
+	_, upgrader, err := SPDYRoundTripperFor(conf)
+	require.NoError(t, err)
+
+	holder, ok := upgrader.(interface{ TLSClientConfig() *tls.Config })
+	require.True(t, ok)
+	require.NotNil(t, holder.TLSClientConfig())
+	require.NotNil(t, holder.TLSClientConfig().GetClientCertificate)
+
+	base := &http.Transport{}
+	_, err = WrapExecRoundTripper(conf, base)
+	require.NoError(t, err)
+	require.NotNil(t, base.TLSClientConfig)
+	require.NotNil(t, base.TLSClientConfig.GetClientCertificate)
+
+	websocketTransport := &websocket.RoundTripper{}
+	_, err = WrapExecRoundTripper(conf, websocketTransport)
+	require.NoError(t, err)
+	require.NotNil(t, websocketTransport.TLSConfig)
+	require.NotNil(t, websocketTransport.TLSConfig.GetClientCertificate)
+}
 
 func TestAPIProxyClientConfigAndDiscoveryMetadata(t *testing.T) {
 	baseCfg := clientcmd.NewDefaultClientConfig(api.Config{
