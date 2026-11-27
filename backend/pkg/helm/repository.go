@@ -47,8 +47,6 @@ import (
 const (
 	defaultNewConfigFileMode         os.FileMode = os.FileMode(0o644)
 	defaultNewConfigFolderMode       os.FileMode = os.FileMode(0o770)
-	privateRepositoryFileMode        os.FileMode = os.FileMode(0o600)
-	privateRepositoryFolderMode      os.FileMode = os.FileMode(0o700)
 	maxDynamicRepositories                       = 16
 	maxDynamicRepositoryIndexBytes   int64       = 8 << 20
 	maxDynamicRepositoryTotalBytes   int64       = 32 << 20
@@ -1434,3 +1432,4 @@ func (h *Handler) UpdateRepository(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 }
+

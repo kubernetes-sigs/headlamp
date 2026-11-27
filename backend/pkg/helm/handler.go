@@ -17,16 +17,31 @@ limitations under the License.
 package helm
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/helmpath"
+	"helm.sh/helm/v3/pkg/repo"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/discovery"
@@ -34,19 +49,42 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/yaml"
 )
 
 var (
-	_                  genericclioptions.RESTClientGetter = &restConfigGetter{}
-	settings                                              = cli.New()
-	statusCacheTimeout                                    = 20 * time.Minute
+	_                          genericclioptions.RESTClientGetter = &restConfigGetter{}
+	settings                                                      = cli.New()
+	statusCacheTimeout                                            = 20 * time.Minute
+	maxUserRepositoryStores                                       = 256
+	userRepositoryStoreMu      sync.Mutex
+	activeUserRepositoryStores = map[string]int{}
+	actionStatusAliasMu        sync.Mutex
 )
 
+const (
+	repositoryTemplateConfigEnv = "HEADLAMP_HELM_REPOSITORY_TEMPLATE_CONFIG"
+	repositoryTemplateCacheEnv  = "HEADLAMP_HELM_REPOSITORY_TEMPLATE_CACHE"
+	maxRepositoryTemplateSize   = 32 << 20
+	privateRepositoryFileMode   = os.FileMode(0o600)
+	privateRepositoryFolderMode = os.FileMode(0o700)
+)
+
+// Handler owns Helm operation dependencies. Its EnvSettings determines where
+// repository configuration and indexes are read and written; authenticated
+// routes must call ForUser before exposing repository or chart operations.
 type Handler struct {
 	*cli.EnvSettings
 	Cache cache.Cache[interface{}]
+
+	userRepositoryStoreLease *userRepositoryStoreLease
+	actionStatusScope        string
+	userRepositoryStoreID    string
 }
 
+// NewActionConfig builds Helm's Kubernetes action configuration for namespace.
+// Credentials and transport remain owned by clientConfig; the returned error
+// reports Helm initialization failures.
 func NewActionConfig(clientConfig clientcmd.ClientConfig, namespace string) (*action.Configuration, error) {
 	actionConfig := new(action.Configuration)
 	restConfGetter := &restConfigGetter{
@@ -66,16 +104,769 @@ func NewActionConfig(clientConfig clientcmd.ClientConfig, namespace string) (*ac
 	return actionConfig, nil
 }
 
+// NewHandler creates a Helm handler using the process-default EnvSettings.
+// It returns an error signature for compatibility; construction currently
+// does not fail.
 func NewHandler(cache cache.Cache[interface{}],
 ) (*Handler, error) {
 	return NewHandlerWithSettings(cache, settings)
 }
 
+// NewHandlerWithSettings creates a Helm handler using settings as its shared
+// repository configuration. Call ForUser before authenticated user operations.
+// The handler borrows settings; callers must not mutate repository paths while
+// operations are in flight.
 func NewHandlerWithSettings(cache cache.Cache[interface{}], settings *cli.EnvSettings) (*Handler, error) {
 	return &Handler{
 		EnvSettings: settings,
 		Cache:       cache,
 	}, nil
+}
+
+// scopedRepositorySettings chooses the trusted or dynamic storage namespace and
+// derives an opaque key from the verified user and connection authority. It
+// owns neither the returned directories nor their later lifecycle.
+func (h *Handler) scopedRepositorySettings(
+	username string,
+	authorityScope []string,
+	trustedConnection bool,
+) (*cli.EnvSettings, string, string, string) {
+	baseSettings := h.EnvSettings
+	if baseSettings == nil {
+		baseSettings = settings
+	}
+
+	sumInput := username
+	for _, scope := range authorityScope {
+		sumInput += "\x00" + scope
+	}
+
+	sum := sha256.Sum256([]byte(sumInput))
+	userKey := hex.EncodeToString(sum[:])
+
+	userSettings := cli.New()
+
+	baseConfig := baseSettings.RepositoryConfig
+	if baseConfig == "" {
+		baseConfig = userSettings.RepositoryConfig
+	}
+
+	baseCache := baseSettings.RepositoryCache
+	if baseCache == "" {
+		baseCache = userSettings.RepositoryCache
+	}
+
+	storeNamespace := "dynamic-users"
+	if trustedConnection {
+		storeNamespace = "users"
+	}
+
+	userSettings.RepositoryConfig = filepath.Join(
+		filepath.Dir(baseConfig),
+		storeNamespace,
+		userKey,
+		"repositories.yaml",
+	)
+	userSettings.RepositoryCache = filepath.Join(baseCache, storeNamespace, userKey)
+
+	return userSettings,
+		userKey,
+		filepath.Join(filepath.Dir(baseConfig), storeNamespace),
+		filepath.Join(baseCache, storeNamespace)
+}
+
+// ForUser returns a new Handler whose repository config and cache are isolated
+// by a one-way key derived from the verified username and authorityScope. Scope
+// must identify the selected connection's source, identity, and trust roots so
+// the same username cannot share state across clusters. The input handler is
+// unchanged. An empty username preserves legacy shared desktop/unsafe mode.
+// provisionTemplates must be true only for independently trusted connections;
+// request-supplied dynamic authorities receive an empty store.
+func (h *Handler) ForUser(
+	username string,
+	provisionTemplates bool,
+	authorityScope ...string,
+) (*Handler, error) {
+	if h == nil || username == "" {
+		return h, nil
+	}
+
+	userSettings, userKey, configRoot, cacheRoot := h.scopedRepositorySettings(
+		username,
+		authorityScope,
+		provisionTemplates,
+	)
+	userHandler := &Handler{
+		EnvSettings:           userSettings,
+		Cache:                 h.Cache,
+		actionStatusScope:     userKey,
+		userRepositoryStoreID: filepath.Join(configRoot, userKey),
+	}
+
+	storeLease, err := reserveUserRepositoryStore(userKey, configRoot, cacheRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	userHandler.userRepositoryStoreLease = storeLease
+	if err := secureUserRepositoryPaths(userHandler.EnvSettings); err != nil {
+		userHandler.ReleaseUser()
+		return nil, err
+	}
+
+	if err := os.MkdirAll(userHandler.RepositoryCache, privateRepositoryFolderMode); err != nil {
+		userHandler.ReleaseUser()
+		return nil, err
+	}
+
+	if err := os.Chmod(userHandler.RepositoryCache, privateRepositoryFolderMode); err != nil {
+		userHandler.ReleaseUser()
+		return nil, err
+	}
+
+	if provisionTemplates {
+		if err := provisionUserRepositories(userHandler.EnvSettings); err != nil {
+			userHandler.ReleaseUser()
+			return nil, err
+		}
+	}
+
+	return userHandler, nil
+}
+
+// secureUserRepositoryPaths repairs permissions on an existing scoped store so
+// stores created by older versions do not keep operator secrets group-readable.
+func secureUserRepositoryPaths(userSettings *cli.EnvSettings) error {
+	paths := []struct {
+		path string
+		mode os.FileMode
+	}{
+		{path: filepath.Dir(userSettings.RepositoryConfig), mode: privateRepositoryFolderMode},
+		{path: userSettings.RepositoryConfig, mode: privateRepositoryFileMode},
+		{path: userSettings.RepositoryCache, mode: privateRepositoryFolderMode},
+	}
+
+	for _, item := range paths {
+		if err := os.Chmod(item.path, item.mode); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ReleaseUser releases the process-local active lease for a ForUser handler.
+// Route callers defer it so store eviction never removes an active operation's
+// files.
+func (h *Handler) ReleaseUser() {
+	if h == nil || h.userRepositoryStoreLease == nil {
+		return
+	}
+
+	h.userRepositoryStoreLease.release()
+	h.userRepositoryStoreLease = nil
+}
+
+// ForAuthority returns a shallow handler copy scoped only for action status.
+// Repository settings remain shared for desktop and unsafe compatibility modes.
+func (h *Handler) ForAuthority(authorityScope ...string) *Handler {
+	if h == nil {
+		return nil
+	}
+
+	sumInput := strings.Join(authorityScope, "\x00")
+	sum := sha256.Sum256([]byte(sumInput))
+	scoped := *h
+	scoped.actionStatusScope = hex.EncodeToString(sum[:])
+
+	return &scoped
+}
+
+// RetainUser returns a release function for an asynchronous operation that
+// continues using this handler after the request route returns.
+func (h *Handler) RetainUser() func() {
+	if h == nil || h.userRepositoryStoreID == "" {
+		return func() {}
+	}
+
+	lease := h.userRepositoryStoreLease
+	if lease == nil {
+		return func() {}
+	}
+
+	lease.retain()
+
+	var once sync.Once
+
+	return func() {
+		once.Do(func() {
+			lease.release()
+		})
+	}
+}
+
+// userRepositoryStoreLease keeps a striped shared file lock for the lifetime of
+// a route and any asynchronous Helm worker, coordinating eviction across
+// Headlamp processes. Its reference count owns exactly one lock and active-map
+// increment per retained request.
+type userRepositoryStoreLease struct {
+	mu       sync.Mutex
+	refs     int
+	storeID  string
+	fileLock *flock.Flock
+}
+
+func (l *userRepositoryStoreLease) retain() {
+	l.mu.Lock()
+	l.refs++
+	l.mu.Unlock()
+
+	userRepositoryStoreMu.Lock()
+	activeUserRepositoryStores[l.storeID]++
+	userRepositoryStoreMu.Unlock()
+}
+
+func (l *userRepositoryStoreLease) release() {
+	l.mu.Lock()
+	if l.refs == 0 {
+		l.mu.Unlock()
+		return
+	}
+
+	l.refs--
+	last := l.refs == 0
+	l.mu.Unlock()
+
+	userRepositoryStoreMu.Lock()
+
+	activeUserRepositoryStores[l.storeID]--
+	if activeUserRepositoryStores[l.storeID] == 0 {
+		delete(activeUserRepositoryStores, l.storeID)
+	}
+	userRepositoryStoreMu.Unlock()
+
+	if last {
+		_ = l.fileLock.Unlock()
+	}
+}
+
+// userRepositoryStoreEntry is an eviction candidate for one store root. It
+// intentionally carries no repository contents or user identifiers.
+type userRepositoryStoreEntry struct {
+	name    string
+	modTime time.Time
+}
+
+// listUserRepositoryStores reports eviction candidates without creating or
+// modifying paths. Callers first check the requested directory directly.
+func listUserRepositoryStores(root string) ([]userRepositoryStoreEntry, error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	stores := make([]userRepositoryStoreEntry, 0, len(entries))
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return nil, err
+		}
+
+		stores = append(stores, userRepositoryStoreEntry{name: entry.Name(), modTime: info.ModTime()})
+	}
+
+	return stores, nil
+}
+
+// acquireUserRepositoryStoreLease coordinates route lifetimes and eviction
+// through bounded stripes, avoiding one lock file per untrusted identity.
+func acquireUserRepositoryStoreLease(
+	configUsersRoot, userKey string,
+	exclusive bool,
+) (*flock.Flock, error) {
+	leaseRoot := configUsersRoot + ".leases"
+	if err := os.MkdirAll(leaseRoot, privateRepositoryFolderMode); err != nil {
+		return nil, err
+	}
+
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(userKey))
+	lock := flock.New(filepath.Join(leaseRoot, fmt.Sprintf("%02x.lock", sum.Sum32()%64)))
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+	defer cancel()
+
+	var (
+		locked bool
+		err    error
+	)
+	if exclusive {
+		locked, err = lock.TryLock()
+	} else {
+		locked, err = lock.TryRLockContext(ctx, time.Second)
+	}
+
+	if err := ensureRepositoryFileLocked(locked, err); err != nil {
+		return nil, err
+	}
+
+	return lock, nil
+}
+
+// acquireUserRepositoryAdmissionLock serializes store admission and eviction
+// across Headlamp processes sharing one Helm configuration volume.
+func acquireUserRepositoryAdmissionLock(configUsersRoot string) (*flock.Flock, error) {
+	lockPath := configUsersRoot + ".admission.lock"
+	if err := os.MkdirAll(filepath.Dir(lockPath), privateRepositoryFolderMode); err != nil {
+		return nil, err
+	}
+
+	lock := flock.New(lockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+	defer cancel()
+
+	locked, err := lock.TryLockContext(ctx, time.Second)
+	if err := ensureRepositoryFileLocked(locked, err); err != nil {
+		return nil, err
+	}
+
+	return lock, nil
+}
+
+// trustedRepositoryStoreIsNonEvictable preserves operator-provisioned stores,
+// including an empty config that records deliberate repository removal.
+func trustedRepositoryStoreIsNonEvictable(configUsersRoot, storeName string) bool {
+	if filepath.Base(configUsersRoot) != "users" {
+		return false
+	}
+
+	_, err := os.Stat(filepath.Join(configUsersRoot, storeName, "repositories.yaml"))
+
+	return err == nil || !errors.Is(err, os.ErrNotExist)
+}
+
+// evictInactiveUserRepositoryStore reports whether it removed the oldest
+// inactive store in one root. Trusted stores with saved data are retained.
+// Dynamic stores are reclaimable because they originate from untrusted
+// connection identities and may otherwise fill the hard admission limit.
+func evictInactiveUserRepositoryStore(
+	stores []userRepositoryStoreEntry,
+	configUsersRoot, cacheUsersRoot string,
+) (bool, error) {
+	sort.Slice(stores, func(i, j int) bool { return stores[i].modTime.Before(stores[j].modTime) })
+
+	for _, store := range stores {
+		storeID := filepath.Join(configUsersRoot, store.name)
+
+		userRepositoryStoreMu.Lock()
+		active := activeUserRepositoryStores[storeID] != 0
+		userRepositoryStoreMu.Unlock()
+
+		if active {
+			continue
+		}
+
+		lease, err := acquireUserRepositoryStoreLease(configUsersRoot, store.name, true)
+		if errors.Is(err, errRepositoryLockNotAcquired) {
+			continue
+		}
+
+		if err != nil {
+			return false, err
+		}
+
+		repositoryConfig := filepath.Join(configUsersRoot, store.name, "repositories.yaml")
+
+		if trustedRepositoryStoreIsNonEvictable(configUsersRoot, store.name) {
+			_ = lease.Unlock()
+			continue
+		}
+
+		repoFile, err := repo.LoadFile(repositoryConfig)
+		if err == nil &&
+			len(repoFile.Repositories) != 0 &&
+			filepath.Base(configUsersRoot) != "dynamic-users" {
+			_ = lease.Unlock()
+			continue
+		}
+
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = lease.Unlock()
+			continue
+		}
+
+		if err := os.RemoveAll(filepath.Join(configUsersRoot, store.name)); err != nil {
+			_ = lease.Unlock()
+			return false, err
+		}
+
+		removeErr := os.RemoveAll(filepath.Join(cacheUsersRoot, store.name))
+		_ = lease.Unlock()
+
+		return true, removeErr
+	}
+
+	return false, nil
+}
+
+// admitNewUserRepositoryStore applies eviction and the dynamic-root hard cap
+// while the caller holds the cross-process root admission lock.
+func admitNewUserRepositoryStore(configUsersRoot, cacheUsersRoot string) error {
+	stores, err := listUserRepositoryStores(configUsersRoot)
+	if err != nil {
+		return err
+	}
+
+	if len(stores) < maxUserRepositoryStores {
+		return nil
+	}
+
+	evicted, err := evictInactiveUserRepositoryStore(stores, configUsersRoot, cacheUsersRoot)
+	if err != nil {
+		return err
+	}
+
+	if !evicted && filepath.Base(configUsersRoot) == "dynamic-users" {
+		return errors.New("maximum dynamic Helm user repository stores reached")
+	}
+
+	return nil
+}
+
+// reserveUserRepositoryStore evicts cache-only stores before admitting a new key.
+// Trusted saved stores are retained even above the soft target; caller-supplied
+// dynamic stores use a hard bound to prevent arbitrary identities from consuming
+// persistent storage forever.
+func reserveUserRepositoryStore(
+	userKey, configUsersRoot, cacheUsersRoot string,
+) (*userRepositoryStoreLease, error) {
+	storeID := filepath.Join(configUsersRoot, userKey)
+	storePath := filepath.Join(configUsersRoot, userKey)
+
+	storeLease, err := acquireUserRepositoryStoreLease(configUsersRoot, userKey, false)
+	if err != nil {
+		return nil, err
+	}
+
+	_, statErr := os.Stat(storePath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		_ = storeLease.Unlock()
+
+		return nil, statErr
+	}
+
+	if statErr == nil {
+		return recordUserRepositoryStoreLease(storeID, storeLease), nil
+	}
+
+	_ = storeLease.Unlock()
+
+	admissionLock, err := acquireUserRepositoryAdmissionLock(configUsersRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = admissionLock.Unlock() }()
+
+	_, statErr = os.Stat(storePath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
+
+	if statErr == nil {
+		storeLease, err := acquireUserRepositoryStoreLease(configUsersRoot, userKey, false)
+		if err != nil {
+			return nil, err
+		}
+
+		return recordUserRepositoryStoreLease(storeID, storeLease), nil
+	}
+
+	if err := admitNewUserRepositoryStore(configUsersRoot, cacheUsersRoot); err != nil {
+		return nil, err
+	}
+
+	if err := os.MkdirAll(storePath, privateRepositoryFolderMode); err != nil {
+		return nil, err
+	}
+
+	storeLease, err = acquireUserRepositoryStoreLease(configUsersRoot, userKey, false)
+	if err != nil {
+		_ = os.RemoveAll(storePath)
+
+		return nil, err
+	}
+
+	return recordUserRepositoryStoreLease(storeID, storeLease), nil
+}
+
+// recordUserRepositoryStoreLease publishes the in-process reference while the
+// caller retains the corresponding shared inter-process lease.
+func recordUserRepositoryStoreLease(
+	storeID string,
+	storeLease *flock.Flock,
+) *userRepositoryStoreLease {
+	userRepositoryStoreMu.Lock()
+	activeUserRepositoryStores[storeID]++
+	userRepositoryStoreMu.Unlock()
+
+	return &userRepositoryStoreLease{
+		refs:     1,
+		storeID:  storeID,
+		fileLock: storeLease,
+	}
+}
+
+// readRepositoryTemplateSnapshot reads one stable, bounded config/index set and
+// rechecks every source before publishing the completion marker.
+//
+//nolint:funlen // Keeps the snapshot and stability checks as one transaction.
+func readRepositoryTemplateSnapshot(
+	templateConfig, templateCache string,
+) ([]byte, map[string][]byte, error) {
+	templateContents, err := kubeconfig.ReadBoundedRegularFile(
+		templateConfig,
+		maxRepositoryTemplateSize,
+		"Helm repository template config",
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading Helm repository template config: %w", err)
+	}
+
+	templateRepositories := repo.NewFile()
+	if err := yaml.Unmarshal(templateContents, templateRepositories); err != nil {
+		return nil, nil, fmt.Errorf("decoding Helm repository template config: %w", err)
+	}
+
+	indexTemplates := make(map[string][]byte, len(templateRepositories.Repositories))
+	for _, repository := range templateRepositories.Repositories {
+		parsedURL, err := url.Parse(repository.URL)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parsing Helm repository template URL for %q: %w", repository.Name, err)
+		}
+
+		if parsedURL.User != nil {
+			return nil, nil, fmt.Errorf(
+				"helm repository template %q URL must not contain userinfo",
+				repository.Name,
+			)
+		}
+
+		if parsedURL.RawQuery != "" {
+			return nil, nil, fmt.Errorf(
+				"helm repository template %q URL must not contain a query",
+				repository.Name,
+			)
+		}
+
+		cacheName := helmpath.CacheIndexFile(repository.Name)
+
+		contents, err := kubeconfig.ReadBoundedRegularFile(
+			filepath.Join(templateCache, cacheName),
+			maxRepositoryTemplateSize,
+			"Helm repository template index",
+		)
+		if err != nil {
+			return nil, nil, fmt.Errorf(
+				"reading Helm repository template cache entry %q: %w",
+				cacheName,
+				err,
+			)
+		}
+
+		indexTemplates[cacheName] = contents
+	}
+
+	currentConfig, err := kubeconfig.ReadBoundedRegularFile(
+		templateConfig,
+		maxRepositoryTemplateSize,
+		"Helm repository template config",
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rechecking Helm repository template config: %w", err)
+	}
+
+	if !bytes.Equal(templateContents, currentConfig) {
+		return nil, nil, errors.New("helm repository template config changed while provisioning")
+	}
+
+	for cacheName, contents := range indexTemplates {
+		currentIndex, err := kubeconfig.ReadBoundedRegularFile(
+			filepath.Join(templateCache, cacheName),
+			maxRepositoryTemplateSize,
+			"Helm repository template index",
+		)
+		if err != nil {
+			return nil, nil, fmt.Errorf(
+				"rechecking Helm repository template cache entry %q: %w",
+				cacheName,
+				err,
+			)
+		}
+
+		if !bytes.Equal(contents, currentIndex) {
+			return nil, nil, fmt.Errorf(
+				"helm repository template cache entry %q changed while provisioning",
+				cacheName,
+			)
+		}
+	}
+
+	return templateContents, indexTemplates, nil
+}
+
+// provisionUserRepositories atomically publishes administrator-controlled
+// repository defaults into one user-owned storage namespace. The config file is
+// the completion marker and is written last; partial or unsafe template inputs
+// return an error rather than exposing a partially provisioned store.
+//
+//nolint:funlen // Keeps locking, completion-marker ordering, and source validation in one transaction.
+func provisionUserRepositories(userSettings *cli.EnvSettings) error {
+	templateConfig := os.Getenv(repositoryTemplateConfigEnv)
+	templateCache := os.Getenv(repositoryTemplateCacheEnv)
+
+	if templateConfig == "" && templateCache == "" {
+		return nil
+	}
+
+	if templateConfig == "" || templateCache == "" {
+		return errors.New(
+			"both " + repositoryTemplateConfigEnv + " and " + repositoryTemplateCacheEnv + " are required",
+		)
+	}
+
+	if _, err := os.Stat(userSettings.RepositoryConfig); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(userSettings.RepositoryConfig), privateRepositoryFolderMode); err != nil {
+		return err
+	}
+
+	if err := os.Chmod(filepath.Dir(userSettings.RepositoryConfig), privateRepositoryFolderMode); err != nil {
+		return err
+	}
+
+	lockContext, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+	defer cancel()
+
+	locked, fileLock, err := lockRepositoryFile(lockContext, userSettings.RepositoryConfig)
+	if err := ensureRepositoryFileLocked(locked, err); err != nil {
+		return fmt.Errorf("locking Helm repository provisioning: %w", err)
+	}
+
+	defer func() {
+		_ = fileLock.Unlock()
+	}()
+
+	_, provisionErr := os.Stat(userSettings.RepositoryConfig)
+	if provisionErr == nil {
+		return nil
+	}
+
+	if !errors.Is(provisionErr, os.ErrNotExist) {
+		return provisionErr
+	}
+
+	templateContents, indexTemplates, err := readRepositoryTemplateSnapshot(
+		templateConfig,
+		templateCache,
+	)
+	if err != nil {
+		return err
+	}
+
+	for cacheName, contents := range indexTemplates {
+		if err := copyRepositoryTemplate(
+			contents,
+			filepath.Join(userSettings.RepositoryCache, cacheName),
+		); err != nil {
+			return fmt.Errorf("provisioning Helm repository cache entry %q: %w", cacheName, err)
+		}
+	}
+
+	// The config is the completion marker. Cache copies must finish first so a
+	// request cannot observe a provisioned config before its chart indexes.
+	if err := copyRepositoryTemplate(templateContents, userSettings.RepositoryConfig); err != nil {
+		return fmt.Errorf("provisioning Helm repository config: %w", err)
+	}
+
+	return nil
+}
+
+// copyRepositoryTemplate publishes contents through a same-directory temporary
+// file, fsync, and rename so readers observe a complete template or no file.
+func copyRepositoryTemplate(contents []byte, destination string) error {
+	private := isScopedRepositoryPath(destination)
+	folderMode := defaultNewConfigFolderMode
+	fileMode := defaultNewConfigFileMode
+
+	if private {
+		folderMode = privateRepositoryFolderMode
+		fileMode = privateRepositoryFileMode
+	}
+
+	if err := os.MkdirAll(filepath.Dir(destination), folderMode); err != nil {
+		return err
+	}
+
+	if private {
+		if err := os.Chmod(filepath.Dir(destination), folderMode); err != nil {
+			return err
+		}
+	}
+
+	tempFile, err := os.CreateTemp(
+		filepath.Dir(destination),
+		"."+filepath.Base(destination)+".tmp-*",
+	)
+	if err != nil {
+		return err
+	}
+
+	tempPath := tempFile.Name()
+	defer func() {
+		_ = tempFile.Close()
+		_ = os.Remove(tempPath)
+	}()
+
+	written, err := tempFile.Write(contents)
+	if err != nil {
+		return err
+	}
+
+	if written != len(contents) {
+		return errors.New("incomplete Helm repository template copy")
+	}
+
+	if int64(written) > maxRepositoryTemplateSize {
+		return fmt.Errorf("template exceeds %d bytes", maxRepositoryTemplateSize)
+	}
+
+	if err := tempFile.Chmod(fileMode); err != nil {
+		return err
+	}
+
+	if err := tempFile.Sync(); err != nil {
+		return err
+	}
+
+	if err := tempFile.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tempPath, destination)
 }
 
 // https://github.com/helm/helm/issues/6910#issuecomment-601277026
