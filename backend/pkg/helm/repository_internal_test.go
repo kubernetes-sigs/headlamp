@@ -19,16 +19,22 @@ package helm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -114,6 +120,51 @@ func TestApplyRequestFields_OptionalBooleans(t *testing.T) {
 	assert.True(t, entry.PassCredentialsAll)
 }
 
+func TestDropWeakenedInheritedCredentials(t *testing.T) {
+	insecure := true
+	forward := true
+
+	tests := []struct {
+		name    string
+		request AddUpdateRepoRequest
+		check   func(*testing.T, *repo.Entry)
+	}{
+		{
+			name:    "insecure TLS drops password and client key",
+			request: AddUpdateRepoRequest{InsecureSkipTLSverify: &insecure},
+			check: func(t *testing.T, entry *repo.Entry) {
+				assert.Empty(t, entry.Password)
+				assert.Empty(t, entry.CertFile)
+				assert.Empty(t, entry.KeyFile)
+				assert.Equal(t, "trusted-ca.pem", entry.CAFile)
+			},
+		},
+		{
+			name:    "credential forwarding drops inherited basic auth",
+			request: AddUpdateRepoRequest{PassCredentialsAll: &forward},
+			check: func(t *testing.T, entry *repo.Entry) {
+				assert.Empty(t, entry.Username)
+				assert.Empty(t, entry.Password)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := &repo.Entry{
+				Username: "admin",
+				Password: "secret",
+				CertFile: "client.pem",
+				KeyFile:  "client-key.pem",
+				CAFile:   "trusted-ca.pem",
+			}
+			existing := *entry
+			dropWeakenedInheritedCredentials(entry, &existing, tc.request)
+			tc.check(t, entry)
+		})
+	}
+}
+
 func TestCreateFileIfNotThere_ParentIsFile(t *testing.T) {
 	parentFile := filepath.Join(t.TempDir(), "not-a-dir")
 	require.NoError(t, os.WriteFile(parentFile, []byte("x"), 0o600))
@@ -122,6 +173,62 @@ func TestCreateFileIfNotThere_ParentIsFile(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestConcurrentFirstRepositoryInitializationPreservesAdd(t *testing.T) {
+	const workers = 32
+
+	settings := newIsolatedEnvSettings(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+	}))
+	t.Cleanup(srv.Close)
+
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+
+	addResult := make(chan error, 1)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+
+		go func(index int) {
+			defer wg.Done()
+
+			<-start
+
+			if index == 0 {
+				addResult <- addRepository(AddUpdateRepoRequest{Name: "concurrent", URL: srv.URL}, settings)
+				return
+			}
+
+			_, _ = listRepositories(settings)
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+	require.NoError(t, <-addResult)
+
+	repoFile, err := repo.LoadFile(settings.RepositoryConfig)
+	require.NoError(t, err)
+	require.NotNil(t, repoFile.Get("concurrent"))
+}
+
+func TestCreateFullPathDoesNotTruncateExistingFile(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "repositories.yaml")
+	original := []byte("repositories: []\n")
+	require.NoError(t, os.WriteFile(configPath, original, defaultNewConfigFileMode))
+
+	file, err := createFullPath(configPath)
+	require.ErrorIs(t, err, os.ErrExist)
+	assert.Nil(t, file)
+
+	content, err := os.ReadFile(configPath) //nolint:gosec // The path is created in this test's temp directory.
+	require.NoError(t, err)
+	assert.Equal(t, original, content)
+}
+
+//nolint:funlen // Focused table of repository update cases.
 func TestAddRepository_ErrorsAndExistingEntry(t *testing.T) {
 	t.Run("create_file_error", func(t *testing.T) {
 		parentFile := filepath.Join(t.TempDir(), "not-a-dir")
@@ -153,7 +260,7 @@ func TestAddRepository_ErrorsAndExistingEntry(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("updates_existing_entry_and_preserves_credentials", func(t *testing.T) {
+	t.Run("changing URL drops inherited credentials", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"apiVersion":"v1","entries":{},"generated":"2025-01-01T00:00:00Z"}`))
@@ -179,6 +286,32 @@ func TestAddRepository_ErrorsAndExistingEntry(t *testing.T) {
 		entry := updated.Get("existing")
 		require.NotNil(t, entry)
 		assert.Equal(t, srv.URL, entry.URL)
+		assert.Empty(t, entry.Username)
+		assert.Empty(t, entry.Password)
+	})
+
+	t.Run("same URL preserves credentials", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","entries":{},"generated":"2025-01-01T00:00:00Z"}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		settings := newIsolatedEnvSettings(t)
+		repoFile := repo.NewFile()
+		repoFile.Update(&repo.Entry{
+			Name:     "existing",
+			URL:      srv.URL,
+			Username: "saved-user",
+			Password: "saved-password",
+		})
+		require.NoError(t, repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode))
+
+		require.NoError(t, addRepository(AddUpdateRepoRequest{Name: "existing", URL: srv.URL}, settings))
+		updated, err := repo.LoadFile(settings.RepositoryConfig)
+		require.NoError(t, err)
+
+		entry := updated.Get("existing")
+		require.NotNil(t, entry)
 		assert.Equal(t, "saved-user", entry.Username)
 		assert.Equal(t, "saved-password", entry.Password)
 	})
@@ -202,6 +335,23 @@ func TestListRepositories_Errors(t *testing.T) {
 
 		_, err := listRepositories(settings)
 		require.Error(t, err)
+	})
+
+	t.Run("redacts URL userinfo", func(t *testing.T) {
+		settings := newIsolatedEnvSettings(t)
+		repositories := repo.NewFile()
+		//nolint:gosec // Verifies that HTTP responses never expose template URL credentials.
+		repositories.Update(&repo.Entry{
+			Name: "private",
+			URL:  "https://admin:secret@charts.example.test/path",
+		})
+		require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+		list, err := listRepositories(settings)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		assert.Equal(t, "https://charts.example.test/path", list[0].URL)
+		assert.NotContains(t, list[0].URL, "secret")
 	})
 }
 
@@ -242,18 +392,23 @@ func TestRemoveRepository_Errors(t *testing.T) {
 
 func TestUpdateRepository_DirectAndErrors(t *testing.T) {
 	t.Run("direct_update_success_and_not_found", func(t *testing.T) {
+		indexServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		}))
+		t.Cleanup(indexServer.Close)
+
 		settings := newIsolatedEnvSettings(t)
 		repoFile := repo.NewFile()
-		repoFile.Update(&repo.Entry{Name: "myrepo", URL: "https://old.example.test"})
+		repoFile.Update(&repo.Entry{Name: "myrepo", URL: indexServer.URL})
 		require.NoError(t, repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode))
 
-		require.NoError(t, UpdateRepository("myrepo", "https://new.example.test", settings))
+		require.NoError(t, UpdateRepository("myrepo", indexServer.URL+"/new", settings))
 
 		loaded, err := repo.LoadFile(settings.RepositoryConfig)
 		require.NoError(t, err)
-		assert.Equal(t, "https://new.example.test", loaded.Get("myrepo").URL)
+		assert.Equal(t, indexServer.URL+"/new", loaded.Get("myrepo").URL)
 
-		err = UpdateRepository("missing", "https://new.example.test", settings)
+		err = UpdateRepository("missing", indexServer.URL+"/new", settings)
 		require.ErrorIs(t, err, errRepositoryNotFound)
 	})
 
@@ -289,4 +444,494 @@ func TestUpdateRepository_DirectAndErrors(t *testing.T) {
 		err := UpdateRepository("myrepo", "https://new.example.test", settings)
 		require.Error(t, err)
 	})
+}
+
+func newUpdateIndexServer(t *testing.T, chartName string, fail bool) *httptest.Server {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fail {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
+		index := "apiVersion: v1\nentries:\n  %s:\n" +
+			"    - name: %s\n      version: 1.0.0\n      urls: [%s-1.0.0.tgz]\n"
+		_, _ = fmt.Fprintf(w, index, chartName, chartName, chartName)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func requireRepositorySnapshot(
+	t *testing.T,
+	settings *cli.EnvSettings,
+	chartName, repositoryURL string,
+) {
+	t.Helper()
+
+	chart, url, err := readRepositorySnapshot(settings)
+	require.NoError(t, err)
+	assert.Equal(t, "mutable/"+chartName, chart)
+	assert.Equal(t, repositoryURL, url)
+}
+
+func readRepositorySnapshot(settings *cli.EnvSettings) (string, string, error) {
+	charts, err := listCharts("", settings)
+	if err != nil {
+		return "", "", err
+	}
+
+	if len(charts) != 1 {
+		return "", "", fmt.Errorf("expected one chart, got %d", len(charts))
+	}
+
+	repositories, err := listRepositories(settings)
+	if err != nil {
+		return "", "", err
+	}
+
+	if len(repositories) != 1 {
+		return "", "", fmt.Errorf("expected one repository, got %d", len(repositories))
+	}
+
+	return charts[0].Name, repositories[0].URL, nil
+}
+
+func seedMutableRepository(t *testing.T) (*cli.EnvSettings, *httptest.Server) {
+	t.Helper()
+
+	server := newUpdateIndexServer(t, "chart-a", false)
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, addRepository(
+		AddUpdateRepoRequest{Name: "mutable", URL: server.URL},
+		settings,
+	))
+	requireRepositorySnapshot(t, settings, "chart-a", server.URL)
+
+	return settings, server
+}
+
+func TestUpdateRepositoryFailedDownloadKeepsOldState(t *testing.T) {
+	settings, serverA := seedMutableRepository(t)
+	failingServer := newUpdateIndexServer(t, "", true)
+	oldIndex, err := os.ReadFile(filepath.Join(
+		settings.RepositoryCache,
+		helmpath.CacheIndexFile("mutable"),
+	))
+	require.NoError(t, err)
+
+	err = UpdateRepository("mutable", failingServer.URL, settings)
+	require.Error(t, err)
+	loaded, err := repo.LoadFile(settings.RepositoryConfig)
+	require.NoError(t, err)
+	assert.Equal(t, serverA.URL, loaded.Get("mutable").URL)
+
+	currentIndex, err := os.ReadFile(filepath.Join(
+		settings.RepositoryCache,
+		helmpath.CacheIndexFile("mutable"),
+	))
+	require.NoError(t, err)
+	assert.Equal(t, oldIndex, currentIndex)
+	requireRepositorySnapshot(t, settings, "chart-a", serverA.URL)
+}
+
+func TestRemoveRepositoryRemovesCachedState(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{Name: "obsolete", URL: "https://charts.example.test"})
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile("obsolete")),
+		[]byte("index"),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(settings.RepositoryCache, helmpath.CacheChartsFile("obsolete")),
+		[]byte("charts"),
+		0o600,
+	))
+
+	require.NoError(t, RemoveRepository("obsolete", settings))
+	assert.NoFileExists(t, filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile("obsolete")))
+	assert.NoFileExists(t, filepath.Join(settings.RepositoryCache, helmpath.CacheChartsFile("obsolete")))
+}
+
+func TestReplaceFileRollbackRestoresOriginalAbsence(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "staged")
+	destination := filepath.Join(dir, "destination")
+
+	require.NoError(t, os.WriteFile(staged, []byte("new"), 0o600))
+
+	_, rollback, err := replaceFileAtomically(staged, destination)
+	require.NoError(t, err)
+	rollback()
+
+	assert.NoFileExists(t, destination)
+}
+
+func TestUpdateRepositoryPublishesConsistentSnapshot(t *testing.T) {
+	settings, serverA := seedMutableRepository(t)
+	serverB := newUpdateIndexServer(t, "chart-b", false)
+	indexPublished := make(chan struct{})
+	resumePublish := make(chan struct{})
+
+	afterRepositoryIndexPublish = func() {
+		close(indexPublished)
+		<-resumePublish
+	}
+
+	t.Cleanup(func() { afterRepositoryIndexPublish = nil })
+
+	updateResult := make(chan error, 1)
+	go func() { updateResult <- UpdateRepository("mutable", serverB.URL, settings) }()
+
+	<-indexPublished
+
+	type snapshotResult struct {
+		chart string
+		url   string
+		err   error
+	}
+
+	readerResult := make(chan snapshotResult, 1)
+
+	go func() {
+		chart, url, err := readRepositorySnapshot(settings)
+		readerResult <- snapshotResult{chart: chart, url: url, err: err}
+	}()
+
+	select {
+	case <-readerResult:
+		t.Fatal("reader observed the repository state during split publication")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(resumePublish)
+	require.NoError(t, <-updateResult)
+
+	result := <-readerResult
+	require.NoError(t, result.err)
+	assert.Equal(t, "mutable/chart-b", result.chart)
+	assert.Equal(t, serverB.URL, result.url)
+	requireRepositorySnapshot(t, settings, "chart-b", serverB.URL)
+
+	newIndex, err := os.ReadFile(filepath.Join(
+		settings.RepositoryCache,
+		helmpath.CacheIndexFile("mutable"),
+	))
+	require.NoError(t, err)
+	assert.Contains(t, string(newIndex), "chart-b")
+	assert.NotEqual(t, serverA.URL, serverB.URL)
+}
+
+func TestRepositoryReadRecoversInterruptedUpdate(t *testing.T) {
+	settings, serverA := seedMutableRepository(t)
+	serverB := newUpdateIndexServer(t, "chart-b", false)
+	transactionDir, err := os.MkdirTemp(
+		filepath.Dir(settings.RepositoryConfig),
+		".helm-repository-update-",
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(transactionDir) })
+
+	stagedRepositories := repo.NewFile()
+	stagedRepositories.Update(&repo.Entry{Name: "mutable", URL: serverB.URL})
+
+	stagedConfig := filepath.Join(transactionDir, "repositories.yaml")
+	require.NoError(t, stagedRepositories.WriteFile(stagedConfig, 0o600))
+
+	indexSettings := *settings
+	indexSettings.RepositoryCache = transactionDir
+	chartRepo, err := newConfiguredChartRepository(
+		&repo.Entry{Name: "mutable", URL: serverB.URL},
+		&indexSettings,
+	)
+	require.NoError(t, err)
+	_, err = chartRepo.DownloadIndexFile()
+	require.NoError(t, err)
+	require.NoError(t, writeRepositoryUpdateJournal(settings, repositoryUpdateJournal{
+		TransactionDir: transactionDir,
+		RepositoryName: "mutable",
+	}))
+
+	requireRepositorySnapshot(t, settings, "chart-b", serverB.URL)
+	assert.NotEqual(t, serverA.URL, serverB.URL)
+	assert.NoFileExists(t, repositoryUpdateJournalPath(settings))
+	assert.NoDirExists(t, transactionDir)
+}
+
+func TestRepositorySnapshotCopiesOnlyReferencedIndexes(t *testing.T) {
+	settings, _ := seedMutableRepository(t)
+	orphan := filepath.Join(settings.RepositoryCache, "removed-index.yaml")
+	require.NoError(t, os.WriteFile(orphan, []byte("orphan"), 0o600))
+
+	snapshot, cleanup, err := snapshotRepositorySettings(settings)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+
+	assert.FileExists(t, filepath.Join(snapshot.RepositoryCache, "mutable-index.yaml"))
+	assert.NoFileExists(t, filepath.Join(snapshot.RepositoryCache, "removed-index.yaml"))
+}
+
+func TestRepositorySnapshotToleratesMissingReferencedIndex(t *testing.T) {
+	settings, _ := seedMutableRepository(t)
+	require.NoError(t, os.Remove(filepath.Join(
+		settings.RepositoryCache,
+		helmpath.CacheIndexFile("mutable"),
+	)))
+
+	snapshot, cleanup, err := snapshotRepositorySettings(settings)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	assert.NoFileExists(t, filepath.Join(
+		snapshot.RepositoryCache,
+		helmpath.CacheIndexFile("mutable"),
+	))
+}
+
+func TestRepositorySnapshotsBoundConcurrentCopies(t *testing.T) {
+	previousSlots := repositorySnapshotSlots
+	repositorySnapshotSlots = make(chan struct{}, 1)
+
+	t.Cleanup(func() { repositorySnapshotSlots = previousSlots })
+
+	settings, _ := seedMutableRepository(t)
+	_, cleanupFirst, err := snapshotRepositorySettings(settings)
+	require.NoError(t, err)
+
+	secondResult := make(chan func(), 1)
+
+	go func() {
+		_, cleanupSecond, snapshotErr := snapshotRepositorySettings(settings)
+		if snapshotErr != nil {
+			t.Errorf("second snapshot: %v", snapshotErr)
+		}
+
+		secondResult <- cleanupSecond
+	}()
+
+	select {
+	case cleanupSecond := <-secondResult:
+		cleanupSecond()
+		t.Fatal("second snapshot was created while the only slot was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	cleanupFirst()
+
+	select {
+	case cleanupSecond := <-secondResult:
+		require.NotNil(t, cleanupSecond)
+		cleanupSecond()
+	case <-time.After(time.Second):
+		t.Fatal("second snapshot did not start after the slot was released")
+	}
+}
+
+func TestDynamicRepositoryQuotaBoundsStoreEntriesAndIndexes(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = filepath.Join(
+		filepath.Dir(settings.RepositoryConfig),
+		"dynamic-users",
+		"user",
+		"repositories.yaml",
+	)
+	settings.RepositoryCache = filepath.Join(filepath.Dir(settings.RepositoryCache), "dynamic-users", "user")
+
+	stagedIndex := filepath.Join(t.TempDir(), "staged-index.yaml")
+	require.NoError(t, os.WriteFile(stagedIndex, []byte("index"), 0o600))
+
+	repositories := repo.NewFile()
+	for index := 0; index < maxDynamicRepositories; index++ {
+		repositories.Update(&repo.Entry{
+			Name: fmt.Sprintf("repo-%d", index),
+			URL:  "https://charts.example.test",
+		})
+	}
+
+	err := validateDynamicRepositoryQuota(repositories, "new-repository", stagedIndex, settings)
+	require.ErrorContains(t, err, "maximum 16 dynamic Helm repositories")
+
+	oversized := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.FormatInt(maxDynamicRepositoryIndexBytes+1, 10))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(oversized.Close)
+
+	getter := &boundedDynamicRepositoryGetter{
+		entry: &repo.Entry{URL: oversized.URL},
+	}
+	_, err = getter.Get(oversized.URL)
+	require.ErrorIs(t, err, errRepositoryIndexTooLarge)
+
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+
+	for index := 0; index < 5; index++ {
+		orphan := filepath.Join(settings.RepositoryCache, fmt.Sprintf("orphan-%d-index.yaml", index))
+		file, createErr := os.Create(orphan) //nolint:gosec // Test path is controlled by t.TempDir.
+		require.NoError(t, createErr)
+		require.NoError(t, file.Truncate(maxDynamicRepositoryIndexBytes))
+		require.NoError(t, file.Close())
+	}
+
+	err = validateDynamicRepositoryQuota(repo.NewFile(), "new-repository", stagedIndex, settings)
+	require.ErrorContains(t, err, "dynamic Helm repository cache exceeds")
+	assert.True(t, isDynamicRepositoryPath("dynamic-users/user/repositories.yaml"))
+	assert.True(t, isScopedRepositoryPath("users/user/repositories.yaml"))
+}
+
+func TestDynamicRepositoryQuotaCountsReplacementIndexInCache(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = filepath.Join(
+		filepath.Dir(settings.RepositoryConfig),
+		"dynamic-users",
+		"user",
+		"repositories.yaml",
+	)
+	settings.RepositoryCache = filepath.Join(filepath.Dir(settings.RepositoryCache), "dynamic-users", "user")
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+
+	for index := 0; index < 4; index++ {
+		orphan := filepath.Join(settings.RepositoryCache, fmt.Sprintf("orphan-%d-index.yaml", index))
+		file, err := os.Create(orphan) //nolint:gosec // Test path is controlled by t.TempDir.
+		require.NoError(t, err)
+		require.NoError(t, file.Truncate(maxDynamicRepositoryIndexBytes))
+		require.NoError(t, file.Close())
+	}
+
+	replacementName := "replacement"
+	stagedIndex := filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile(replacementName))
+	require.NoError(t, os.WriteFile(stagedIndex, []byte("index"), privateRepositoryFileMode))
+
+	err := validateDynamicRepositoryQuota(repo.NewFile(), replacementName, stagedIndex, settings)
+	require.ErrorContains(t, err, "dynamic Helm repository cache exceeds")
+}
+
+func TestDynamicRepositoryQuotaBoundsSerializedConfig(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = filepath.Join(
+		filepath.Dir(settings.RepositoryConfig),
+		"dynamic-users",
+		"user",
+		"repositories.yaml",
+	)
+	settings.RepositoryCache = filepath.Join(filepath.Dir(settings.RepositoryCache), "dynamic-users", "user")
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+
+	stagedIndex := filepath.Join(settings.RepositoryCache, "metadata-index.yaml")
+	require.NoError(t, os.WriteFile(stagedIndex, []byte("index"), privateRepositoryFileMode))
+
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{
+		Name:     "metadata",
+		URL:      "https://charts.example.test",
+		Password: strings.Repeat("x", int(maxDynamicRepositoryConfigBytes)),
+	})
+
+	err := validateDynamicRepositoryQuota(repositories, "metadata", stagedIndex, settings)
+	require.ErrorContains(t, err, "dynamic Helm repository config exceeds")
+}
+
+func TestBoundedDynamicRepositoryGetterSupportsCustomDefaultTransport(t *testing.T) {
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("unexpected request to %s", request.URL)
+	})
+
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	getter := &boundedDynamicRepositoryGetter{entry: &repo.Entry{URL: server.URL}}
+	contents, err := getter.Get(server.URL)
+	require.NoError(t, err)
+	assert.Contains(t, contents.String(), "entries")
+}
+
+// roundTripperFunc adapts a test function to http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip invokes the adapted transport function.
+func (fn roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+func TestPrepareRepositoryEntryPreservesCredentialsForUnchangedPolicies(t *testing.T) {
+	enabled := true
+	request := AddUpdateRepoRequest{
+		Name:                  "existing",
+		URL:                   "https://charts.example.test",
+		InsecureSkipTLSverify: &enabled,
+		PassCredentialsAll:    &enabled,
+	}
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{
+		Name:                  request.Name,
+		URL:                   request.URL,
+		Username:              "admin",
+		Password:              "secret",
+		InsecureSkipTLSverify: true,
+		PassCredentialsAll:    true,
+	})
+
+	updated, replacing := prepareRepositoryEntry(repositories, request)
+	require.True(t, replacing)
+	assert.Equal(t, "admin", updated.Username)
+	assert.Equal(t, "secret", updated.Password)
+}
+
+func TestAddRepositoryReplacementPublishesConsistentSnapshot(t *testing.T) {
+	settings, serverA := seedMutableRepository(t)
+	serverB := newUpdateIndexServer(t, "chart-b", false)
+	indexPublished := make(chan struct{})
+	resumePublish := make(chan struct{})
+
+	afterRepositoryIndexPublish = func() {
+		close(indexPublished)
+		<-resumePublish
+	}
+
+	t.Cleanup(func() { afterRepositoryIndexPublish = nil })
+
+	replaceResult := make(chan error, 1)
+	go func() {
+		replaceResult <- addRepository(
+			AddUpdateRepoRequest{Name: "mutable", URL: serverB.URL},
+			settings,
+		)
+	}()
+
+	<-indexPublished
+
+	readerDone := make(chan struct{}, 1)
+
+	go func() {
+		chart, repositoryURL, err := readRepositorySnapshot(settings)
+		assert.NoError(t, err)
+		assert.Equal(t, "mutable/chart-b", chart)
+		assert.Equal(t, serverB.URL, repositoryURL)
+
+		readerDone <- struct{}{}
+	}()
+
+	select {
+	case <-readerDone:
+		t.Fatal("reader observed the repository state during POST replacement")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(resumePublish)
+	require.NoError(t, <-replaceResult)
+
+	<-readerDone
+	requireRepositorySnapshot(t, settings, "chart-b", serverB.URL)
+	assert.NotEqual(t, serverA.URL, serverB.URL)
 }

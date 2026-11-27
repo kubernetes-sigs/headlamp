@@ -20,7 +20,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -70,12 +72,14 @@ func TestListChart(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), "non-existing-chart")
 }
 
-func TestListChartReturnsErrorWithoutSuccessPayload(t *testing.T) {
+func TestListChartReturnsEmptyListForMissingConfig(t *testing.T) {
 	cache := cache.New[interface{}]()
 	require.NotNil(t, cache)
 
 	customSettings := cli.New()
-	customSettings.RepositoryConfig = filepath.Join(t.TempDir(), "missing", "repositories.yaml")
+	storeRoot := t.TempDir()
+	customSettings.RepositoryConfig = filepath.Join(storeRoot, "config", "repositories.yaml")
+	customSettings.RepositoryCache = filepath.Join(storeRoot, "cache")
 
 	helmHandler, err := helm.NewHandlerWithSettings(cache, customSettings)
 	require.NoError(t, err)
@@ -87,8 +91,15 @@ func TestListChartReturnsErrorWithoutSuccessPayload(t *testing.T) {
 	rr := httptest.NewRecorder()
 	helmHandler.ListCharts(rr, listChartsRequest)
 
-	assert.Equal(t, http.StatusInternalServerError, rr.Code)
-	assert.NotContains(t, rr.Body.String(), "\"charts\"")
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"charts":[]}`, rr.Body.String())
+
+	entries, err := os.ReadDir(storeRoot)
+	require.NoError(t, err)
+
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), ".helm-read-snapshot-"))
+	}
 }
 
 func TestListChartContentType(t *testing.T) {

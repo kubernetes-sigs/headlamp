@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -165,6 +166,19 @@ func TestAddRepository(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
 	})
 
+	t.Run("oversized_add_repo_request", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(),
+			"POST", "/clusters/minikube/helm/repositories",
+			strings.NewReader(`{"name":"large","url":"https://charts.example.test","password":"`+
+				strings.Repeat("x", 64<<10)+`"}`))
+		require.NoError(t, err)
+
+		rr := httptest.NewRecorder()
+		helmHandler.AddRepo(rr, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+	})
+
 	t.Run("missing_name", func(t *testing.T) {
 		req, err := http.NewRequestWithContext(context.Background(), "POST",
 			"/clusters/minikube/helm/repositories/charts",
@@ -288,6 +302,19 @@ func TestUpdateRepo(t *testing.T) {
 
 		helmHandler.UpdateRepository(rr, updateRepoRequest)
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
+	})
+
+	t.Run("oversized_update_repo_request", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(),
+			"PUT", "/clusters/minikube/helm/repositories",
+			strings.NewReader(`{"name":"large","url":"https://charts.example.test","password":"`+
+				strings.Repeat("x", 64<<10)+`"}`))
+		require.NoError(t, err)
+
+		rr := httptest.NewRecorder()
+		helmHandler.UpdateRepository(rr, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
 	})
 
 	t.Run("missing_name", func(t *testing.T) {
@@ -455,7 +482,7 @@ func testUpdateRepo(t *testing.T, helmHandler *helm.Handler) {
 
 	updateRepo := helm.AddUpdateRepoRequest{
 		Name: "headlamp_test_repo",
-		URL:  "https://kubernetes-sigs-update-url.github.io/headlamp/",
+		URL:  "https://kubernetes-sigs.github.io/headlamp/",
 	}
 
 	updateRepoRequest, err := http.NewRequestWithContext(context.Background(),
@@ -481,7 +508,7 @@ func testUpdateRepo(t *testing.T, helmHandler *helm.Handler) {
 
 	for _, repo := range listRepoResponse.Repositories {
 		if repo.Name == "headlamp_test_repo" {
-			assert.Equal(t, "https://kubernetes-sigs-update-url.github.io/headlamp/", repo.URL)
+			assert.Equal(t, "https://kubernetes-sigs.github.io/headlamp/", repo.URL)
 		}
 	}
 }
