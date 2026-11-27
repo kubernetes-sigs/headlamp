@@ -17,17 +17,20 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 vi.mock('./useProjectResources', () => ({
   useProjectItems: () => ({ items: [], isLoading: false }),
 }));
 
 import App from '../../App';
+import { connectCluster } from '../../helpers/clusterAutoConnect';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import Namespace from '../../lib/k8s/namespace';
 import { createMuiTheme } from '../../lib/themes';
+import { setConfig } from '../../redux/configSlice';
 import { HeadlampEventType } from '../../redux/headlampEventSlice';
+import store from '../../redux/stores/store';
 import { recordHeadlampEvents, TestContext } from '../../test';
 import {
   findProject,
@@ -238,6 +241,17 @@ describe('useProject', () => {
 });
 
 describe('ProjectList events', () => {
+  beforeEach(async () => {
+    await connectCluster('cluster-a');
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'cluster-a': { name: 'cluster-a', auth_type: '' },
+        },
+      })
+    );
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

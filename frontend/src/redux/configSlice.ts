@@ -225,7 +225,9 @@ function withoutBuiltInValues(
 ): Partial<ConfigState['settings']> {
   return Object.fromEntries(
     Object.entries(settings).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(builtInSettings[key])
+      ([key, value]) =>
+        key === 'autoConnectPolicy' ||
+        JSON.stringify(value) !== JSON.stringify(builtInSettings[key])
     )
   );
 }

@@ -23,6 +23,7 @@ import {
   getBackstageToken,
   setRuntimeBackstageOrigins,
 } from '../../helpers/backstageMessageReceiver';
+import { connectCluster, disconnectCluster } from '../../helpers/clusterAutoConnect';
 import { pluginsLoaded } from '../../plugin/pluginsSlice';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
@@ -303,6 +304,54 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(getByTestId('route-switcher')).toBeTruthy();
   });
 
+  it('waits for pending disconnect before mounting a viewed cluster route', async () => {
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({
+      'cluster-a': {
+        name: 'cluster-a',
+        server: 'https://cluster.example.com',
+        auth_type: 'token',
+      },
+    } as ReturnType<typeof useClustersConf>);
+    let finishDisconnect!: () => void;
+    vi.mocked(request).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishDisconnect = () => resolve({});
+        })
+    );
+    disconnectCluster('cluster-a');
+
+    const rendered = renderLayout();
+    expect(rendered.queryByTestId('route-switcher')).not.toBeInTheDocument();
+
+    await act(async () => {
+      finishDisconnect();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(rendered.getByTestId('route-switcher')).toBeInTheDocument());
+  });
+
+  it('sends original cluster names to the desktop tray', async () => {
+    const send = vi.fn();
+    (window as any).desktopApi = { send };
+    vi.mocked(useClustersConf).mockReturnValue({
+      renamed: {
+        name: 'renamed',
+        server: 'https://cluster.example.com',
+        auth_type: 'token',
+        meta_data: { originalName: 'original' },
+      },
+    } as ReturnType<typeof useClustersConf>);
+    await connectCluster('renamed');
+
+    renderLayout();
+
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith('connected-clusters-changed', ['original'])
+    );
+  });
+
   it('dispatches applyBackendThemeConfig on fetchConfig error when theme config is not ready', async () => {
     const customStore = configureStore({
       reducer: reducers,
@@ -458,7 +507,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(vi.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
     const provider = result.getByTestId('allowed-namespaces-provider');
     expect(provider.getAttribute('data-clusters')).toContain('my-cluster');
-    expect(provider.getAttribute('data-clusters')).toContain('other-cluster');
+    expect(provider.getAttribute('data-clusters')).not.toContain('other-cluster');
     expect(result.getByTestId('route-switcher').getAttribute('data-requires-token')).toBe('false');
   });
 

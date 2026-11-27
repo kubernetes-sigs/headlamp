@@ -30,17 +30,36 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import { useQueryClient } from '@tanstack/react-query';
 import { loadAll } from 'js-yaml';
-import { Dispatch, FormEvent, SetStateAction, useMemo, useState } from 'react';
+import {
+  Dispatch,
+  FormEvent,
+  SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Trans, useTranslation } from 'react-i18next';
 import { Redirect, useHistory } from 'react-router';
+import { useAutoConnectClusters } from '../../helpers/clusterAutoConnect';
+import {
+  hasCompletedNamespaceDiscovery,
+  subscribeDiscoveredNamespaces,
+} from '../../helpers/clusterSettings';
 import { useClustersConf } from '../../lib/k8s';
+import { shouldDiscoverNamespaces } from '../../lib/k8s/accessibleNamespaces';
 import { apply } from '../../lib/k8s/api/v1/apply';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
+import { kubeObjectListQuery } from '../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
+import { useTypedSelector } from '../../redux/hooks';
+import { useSetting } from '../../settings/useAdminSettings';
 import { ViewYaml } from '../advancedSearch/ResourceSearch';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Table from '../common/Table';
@@ -167,6 +186,7 @@ interface FailedResource {
 
 type CreationState =
   | { stage: 'form' }
+  | { stage: 'validating' }
   | {
       stage: 'creating';
       createdResources: KubeObjectInterface[];
@@ -181,20 +201,131 @@ type CreationState =
     }
   | { stage: 'error'; error: ApiError };
 
+type ProjectYamlDraft = {
+  items: KubeObjectInterface[];
+  name: string;
+  selectedClusters: string | null;
+  creationState: CreationState;
+  errors: Record<string, string>;
+};
+
+let projectYamlDraft: ProjectYamlDraft = {
+  items: [],
+  name: '',
+  selectedClusters: null,
+  creationState: { stage: 'form' },
+  errors: {},
+};
+const projectYamlDraftListeners = new Set<() => void>();
+
+function subscribeProjectYamlDraft(listener: () => void) {
+  projectYamlDraftListeners.add(listener);
+  return () => projectYamlDraftListeners.delete(listener);
+}
+
+function getProjectYamlDraft() {
+  return projectYamlDraft;
+}
+
+function updateProjectYamlDraft(next: ProjectYamlDraft) {
+  projectYamlDraft = next;
+  projectYamlDraftListeners.forEach(listener => listener());
+}
+
+export function resetProjectYamlDraft() {
+  updateProjectYamlDraft({
+    items: [],
+    name: '',
+    selectedClusters: null,
+    creationState: { stage: 'form' },
+    errors: {},
+  });
+}
+
+function waitForNamespaceDiscovery(cluster: string, discoveryEnabled: boolean): Promise<void> {
+  if (
+    !shouldDiscoverNamespaces(cluster, discoveryEnabled) ||
+    hasCompletedNamespaceDiscovery(cluster)
+  ) {
+    return Promise.resolve();
+  }
+
+  return new Promise(resolve => {
+    const unsubscribe = subscribeDiscoveredNamespaces(() => {
+      if (hasCompletedNamespaceDiscovery(cluster)) {
+        unsubscribe();
+        resolve();
+      }
+    });
+    if (hasCompletedNamespaceDiscovery(cluster)) {
+      unsubscribe();
+      resolve();
+    }
+  });
+}
+
 export function CreateNew() {
   const { t } = useTranslation();
-  const [items, setItems] = useState<KubeObjectInterface[]>([]);
-  const [name, setName] = useState('');
+  const queryClient = useQueryClient();
+  const [initialDraft] = useState(() => {
+    if (
+      projectYamlDraft.creationState.stage === 'partialFailure' ||
+      projectYamlDraft.creationState.stage === 'error' ||
+      projectYamlDraft.creationState.stage === 'success'
+    ) {
+      projectYamlDraft = { ...projectYamlDraft, creationState: { stage: 'form' } };
+    }
+    return projectYamlDraft;
+  });
+  const draft = useSyncExternalStore(
+    subscribeProjectYamlDraft,
+    getProjectYamlDraft,
+    getProjectYamlDraft
+  );
+  const [items, setItems] = useState<KubeObjectInterface[]>(() => initialDraft.items);
+  const [name, setName] = useState(() => initialDraft.name);
   const allClusters = useClustersConf();
-  const [selectedClusters, setSelectedClusters] = useState<string | null>(null);
+  const allClusterNames = useMemo(() => Object.keys(allClusters ?? {}), [allClusters]);
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const { connectAndWait, connectedClusters } = useAutoConnectClusters(
+    allClusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
+  const connectedClusterNames = useMemo(
+    () => allClusterNames.filter(clusterName => connectedClusters.has(clusterName)),
+    [allClusterNames, connectedClusters]
+  );
+  const namespaceDiscoveryEnabled = useTypedSelector(
+    state => state.config.namespaceDiscoveryEnabled
+  );
+  const [selectedClusters, setSelectedClusters] = useState<string | null>(
+    () => initialDraft.selectedClusters
+  );
   const k8sName = toKubernetesName(name);
   const history = useHistory();
 
-  const [creationState, setCreationState] = useState<CreationState>({
-    stage: 'form',
-  });
+  const creationState = draft.creationState;
+  const errors = draft.errors;
+  const setCreationState = useCallback<Dispatch<SetStateAction<CreationState>>>(nextState => {
+    const resolved =
+      typeof nextState === 'function' ? nextState(projectYamlDraft.creationState) : nextState;
+    updateProjectYamlDraft({ ...projectYamlDraft, creationState: resolved });
+  }, []);
+  const setErrors = useCallback<Dispatch<SetStateAction<Record<string, string>>>>(nextErrors => {
+    const resolved =
+      typeof nextErrors === 'function' ? nextErrors(projectYamlDraft.errors) : nextErrors;
+    updateProjectYamlDraft({ ...projectYamlDraft, errors: resolved });
+  }, []);
 
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  useEffect(() => {
+    updateProjectYamlDraft({
+      items,
+      name,
+      selectedClusters,
+      creationState,
+      errors,
+    });
+  }, [creationState, errors, items, name, selectedClusters]);
 
   // YAML documents that were loaded but cannot be created, one message per document.
   const [rejectedDocuments, setRejectedDocuments] = useState<string[]>([]);
@@ -209,7 +340,7 @@ export function CreateNew() {
     });
 
   const { items: allProjectNamespaces } = Namespace.useList({
-    clusters: allClusters ? Object.keys(allClusters) : [],
+    clusters: connectedClusterNames,
     labelSelector: PROJECT_ID_LABEL,
   });
 
@@ -328,6 +459,9 @@ export function CreateNew() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (projectYamlDraft.creationState.stage !== 'form') {
+      return;
+    }
 
     const errors: any = {};
     if (!name.trim()) {
@@ -350,7 +484,41 @@ export function CreateNew() {
       setErrors({});
     }
 
+    setCreationState({ stage: 'validating' });
     try {
+      await connectAndWait(selectedClusters!);
+      await waitForNamespaceDiscovery(selectedClusters!, namespaceDiscoveryEnabled);
+      let namespaceItems: Array<{ metadata?: { labels?: Record<string, string> } }> = [];
+      try {
+        const namespaceList = await queryClient.fetchQuery(
+          kubeObjectListQuery(
+            Namespace,
+            { version: 'v1', resource: 'namespaces' },
+            '',
+            selectedClusters!,
+            { labelSelector: PROJECT_ID_LABEL }
+          )
+        );
+        namespaceItems = namespaceList?.list.items ?? [];
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 403) {
+          throw error;
+        }
+      }
+      const targetProjectNames = new Set<string>();
+      for (const namespace of namespaceItems) {
+        const labelValue = namespace.metadata?.labels?.[PROJECT_ID_LABEL];
+        if (labelValue) {
+          targetProjectNames.add(labelValue);
+          targetProjectNames.add(toKubernetesName(labelValue));
+        }
+      }
+      if (targetProjectNames.has(k8sName) || targetProjectNames.has(name.trim())) {
+        setErrors({ name: t('A project with this name already exists') });
+        setCreationState({ stage: 'form' });
+        return;
+      }
+
       const allCreated = await createProjectFromYaml({
         items,
         k8sName,
@@ -358,6 +526,13 @@ export function CreateNew() {
         setCreationState,
       });
       if (allCreated) {
+        projectYamlDraft = {
+          items: [],
+          name: '',
+          selectedClusters: null,
+          creationState: { stage: 'form' },
+          errors: {},
+        };
         history.push(createRouteURL('projectDetails', { name: k8sName }));
       }
     } catch (e) {
@@ -371,6 +546,12 @@ export function CreateNew() {
   return (
     <>
       <DialogContent>
+        {creationState.stage === 'validating' && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 3 }}>
+            <CircularProgress size={18} />
+            <Typography>{t('Loading')}</Typography>
+          </Box>
+        )}
         {creationState.stage === 'form' && (
           <>
             <form onSubmit={handleCreate}>
@@ -414,7 +595,7 @@ export function CreateNew() {
                 </Grid>
                 <Grid item xs={9}>
                   <Autocomplete
-                    options={allClusters ? Object.keys(allClusters) : []}
+                    options={allClusterNames}
                     value={selectedClusters}
                     onChange={(e, newValue) => {
                       setSelectedClusters(newValue);
@@ -430,7 +611,7 @@ export function CreateNew() {
                       />
                     )}
                     noOptionsText={t('No available clusters')}
-                    disabled={!allClusters || Object.keys(allClusters).length === 0}
+                    disabled={allClusterNames.length === 0}
                   />
                 </Grid>
 

@@ -43,16 +43,22 @@ test.describe('multi-cluster setup', () => {
 
       const clusterRow = clusterAnchor.locator('../../..');
 
-      const clusterStatus = clusterRow.locator('td').nth(2).locator('p');
-      await expect(clusterStatus).toBeVisible();
-      await expect(clusterStatus).toHaveText(/Active|Plugin/);
+      const clusterStatus = clusterRow.locator('td').nth(2);
+      await expect(
+        clusterStatus
+          .getByRole('button', { name: 'Connect' })
+          .or(clusterStatus.getByText(/Active|Plugin/))
+      ).toBeVisible();
     }
   });
 
   test('cluster version polling pauses in the background and resumes immediately', async ({
     page,
   }) => {
-    await page.evaluate(() => localStorage.setItem('recent_clusters', JSON.stringify(['test'])));
+    await page.evaluate(() => {
+      localStorage.setItem('settings', JSON.stringify({ autoConnectPolicy: 'recent' }));
+      localStorage.setItem('recent_clusters', JSON.stringify(['test']));
+    });
 
     // Each response carries a new gitVersion. Waiting for it to render proves the fetch finished
     // before the clock moves; a poll that fires while a fetch is still in flight reuses that

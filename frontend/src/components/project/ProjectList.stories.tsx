@@ -18,6 +18,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import React from 'react';
+import { connectCluster } from '../../helpers/clusterAutoConnect';
 import reducers from '../../redux/reducers/reducers';
 import { API_BASE, TestContext } from '../../test';
 import ProjectList from './ProjectList';
@@ -29,15 +30,39 @@ export default {
   argTypes: {},
 } as Meta;
 
+function connectStoryClusters() {
+  localStorage.setItem('settings', JSON.stringify({ autoConnectPolicy: 'all' }));
+  void connectCluster('production');
+  void connectCluster('staging');
+}
+
 const Template: StoryFn = () => {
+  connectStoryClusters();
+
   return (
-    <TestContext>
+    <TestContext store={customGroupingStore}>
       <ProjectList />
     </TestContext>
   );
 };
 
 export const Empty = Template.bind({});
+Empty.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/clusters/:cluster/api/v1/namespaces`, () =>
+          HttpResponse.json({
+            apiVersion: 'v1',
+            kind: 'NamespaceList',
+            metadata: {},
+            items: [],
+          })
+        ),
+      ],
+    },
+  },
+};
 
 const customGroupingStore = configureStore({
   reducer: reducers,
@@ -85,11 +110,15 @@ const customGroupingStore = configureStore({
   },
 });
 
-const CustomGroupingTemplate: StoryFn = () => (
-  <TestContext store={customGroupingStore}>
-    <ProjectList />
-  </TestContext>
-);
+const CustomGroupingTemplate: StoryFn = () => {
+  connectStoryClusters();
+
+  return (
+    <TestContext store={customGroupingStore}>
+      <ProjectList />
+    </TestContext>
+  );
+};
 
 export const CustomGrouping = CustomGroupingTemplate.bind({});
 CustomGrouping.parameters = {

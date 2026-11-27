@@ -44,7 +44,11 @@ async function mockHeadlamp(
   await page.route('**/config', route =>
     route.fulfill({
       json: {
-        clusters: clusters.map(name => ({ name, auth_type: '', useToken: false })),
+        clusters: clusters.map(name => ({
+          name,
+          auth_type: '',
+          useToken: false,
+        })),
       },
     })
   );
@@ -156,7 +160,11 @@ function panelPod(namespace: string, name = 'listed-pod') {
 
 async function mockLegacyPanel(page: Page) {
   const podRequests: string[] = [];
-  const watches: Array<{ socket: WebSocketRoute; path: string; closed: boolean }> = [];
+  const watches: Array<{
+    socket: WebSocketRoute;
+    path: string;
+    closed: boolean;
+  }> = [];
   const isPanelPods = (path: string) =>
     new RegExp(`^/clusters/${panelCluster}/api/v1/(?:namespaces/[^/]+/)?pods$`).test(path);
 
@@ -263,7 +271,9 @@ test.describe('legacy namespace API', () => {
       return requestedSelector === emptySelector ? [] : ['allowed-a'];
     });
     const { podRequests, watches } = await mockLegacyPanel(page);
-    const panel = page.getByRole('complementary', { name: 'Legacy namespace panel' });
+    const panel = page.getByRole('complementary', {
+      name: 'Legacy namespace panel',
+    });
     const pods = panel.getByTestId('legacy-pods');
 
     try {
@@ -275,12 +285,14 @@ test.describe('legacy namespace API', () => {
 
       await panel.getByRole('link', { name: 'Create YAML project' }).click();
       await expect(page).toHaveURL(/\/project\/create-yaml$/);
-      await expect.poll(() => selectorRequests).toContain('test');
-      const projectName = page.getByRole('textbox', { name: 'Project Name', exact: true });
-      await expect(projectName).toHaveCount(0);
+      const projectName = page.getByRole('textbox', {
+        name: 'Project Name',
+        exact: true,
+      });
+      await expect(projectName).toBeVisible();
+      expect(selectorRequests).not.toContain('test');
 
       releaseSelector();
-      await expect(projectName).toBeVisible();
       await expect(pods).toHaveText('allowed-a/listed-pod');
       await expect.poll(() => watches.filter(watch => !watch.closed).length).toBe(1);
       const initialWatch = watches.find(watch => !watch.closed);
@@ -348,7 +360,9 @@ test.describe('legacy namespace API', () => {
       return requestedSelector === selector ? ['allowed-a'] : ['allowed-b'];
     });
     const { podRequests } = await mockLegacyPanel(page);
-    const panel = page.getByRole('complementary', { name: 'Legacy namespace panel' });
+    const panel = page.getByRole('complementary', {
+      name: 'Legacy namespace panel',
+    });
     const pods = panel.getByTestId('legacy-pods');
     const input = page.getByRole('textbox', {
       name: 'Allowed namespaces label selector',
@@ -403,7 +417,10 @@ test.describe('legacy namespace API', () => {
     expect(podRequests.every(path => /\/namespaces\/allowed-[ab]\/pods$/.test(path))).toBe(true);
 
     await panel.getByRole('link', { name: 'Create YAML project' }).click();
-    const projectName = page.getByRole('textbox', { name: 'Project Name', exact: true });
+    const projectName = page.getByRole('textbox', {
+      name: 'Project Name',
+      exact: true,
+    });
     await projectName.fill('keep project name');
     await page.getByLabel('Choose Files', { exact: true }).setInputFiles({
       name: 'project.yaml',
@@ -412,7 +429,10 @@ test.describe('legacy namespace API', () => {
         'apiVersion: v1\nkind: Pod\nmetadata:\n  name: keep-yaml\nspec:\n  containers:\n  - name: main\n    image: busybox\n'
       ),
     });
-    const loadedResource = page.getByRole('cell', { name: 'keep-yaml', exact: true });
+    const loadedResource = page.getByRole('cell', {
+      name: 'keep-yaml',
+      exact: true,
+    });
     await expect(loadedResource).toBeVisible();
 
     try {
@@ -630,7 +650,7 @@ test('all selected cluster selectors start resolving before routes render', asyn
   await expect(page).toHaveTitle(/Pods/);
 });
 
-test('a global project route resolves configured cluster selectors', async ({ page }) => {
+test('a global project route does not resolve disconnected cluster selectors', async ({ page }) => {
   const selectorRequests = new Set<string>();
 
   await page.addInitScript(selector => {
@@ -648,13 +668,13 @@ test('a global project route resolves configured cluster selectors', async ({ pa
 
   await page.goto('/project/example');
 
-  await expect
-    .poll(() => [...selectorRequests].sort(), { timeout: 10_000 })
-    .toEqual(['test', 'test2']);
+  await expect(page.getByRole('button', { name: 'Connect test', exact: true })).toBeVisible();
+  await expect.poll(() => [...selectorRequests].sort()).toEqual([]);
   await expect(page).toHaveTitle(/Project Details/);
+  expect([...selectorRequests]).toEqual([]);
 });
 
-test('the home Projects view resolves configured cluster selectors', async ({ page }) => {
+test('the home Projects view does not resolve disconnected cluster selectors', async ({ page }) => {
   const selectorRequests = new Set<string>();
 
   await page.addInitScript(selector => {
@@ -673,9 +693,9 @@ test('the home Projects view resolves configured cluster selectors', async ({ pa
   await page.goto('/');
   await page.getByRole('tab', { name: 'Projects' }).click();
 
-  await expect
-    .poll(() => [...selectorRequests].sort(), { timeout: 10_000 })
-    .toEqual(['test', 'test2']);
+  await expect(page.getByText('Not connected')).toBeVisible();
+  await expect.poll(() => [...selectorRequests].sort()).toEqual([]);
+  expect([...selectorRequests]).toEqual([]);
 });
 
 test('a cluster route does not resolve unselected cluster selectors', async ({ page }) => {

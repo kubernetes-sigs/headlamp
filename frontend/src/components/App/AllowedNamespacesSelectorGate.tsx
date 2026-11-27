@@ -25,6 +25,10 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../helpers/clusterAutoConnect';
+import {
   getDiscoveryGeneration,
   loadClusterSettings,
   loadResolvedAllowedNamespaces,
@@ -176,10 +180,20 @@ export function AllowedNamespacesSelectorProvider({
     );
   }, []);
 
-  const allClusters = [...new Set([...clusters, ...Object.keys(requestedClusters)])].sort();
+  const activeProviderClusters = clusters.filter(
+    cluster => !getClusterConnectionSignal(cluster).aborted
+  );
+  const activeClusters = [
+    ...new Set([
+      ...activeProviderClusters,
+      ...Object.keys(requestedClusters).filter(
+        cluster => !getClusterConnectionSignal(cluster).aborted
+      ),
+    ]),
+  ].sort();
   const getSettingsSnapshot = () =>
     JSON.stringify(
-      allClusters.map(cluster => {
+      activeClusters.map(cluster => {
         const settings = loadClusterSettings(cluster);
         const selector = settings.allowedNamespacesSelector?.trim() || '';
         const cache = selector ? loadResolvedAllowedNamespaces(cluster) : null;
@@ -197,7 +211,7 @@ export function AllowedNamespacesSelectorProvider({
     getSettingsSnapshot
   );
   const resolutionKeys = Object.fromEntries(
-    allClusters.map((cluster): [string, string | null] => {
+    activeClusters.map((cluster): [string, string | null] => {
       const selector = (loadClusterSettings(cluster).allowedNamespacesSelector || '').trim();
       const cache = selector ? loadResolvedAllowedNamespaces(cluster) : null;
       const cachedResultKey =
@@ -215,7 +229,7 @@ export function AllowedNamespacesSelectorProvider({
     })
   );
   const discoveryKeys = Object.fromEntries(
-    allClusters.map((cluster): [string, string | null] => [
+    activeClusters.map((cluster): [string, string | null] => [
       cluster,
       shouldDiscoverNamespaces(cluster, discoveryEnabled)
         ? discovered[cluster]?.generation === discoveryGeneration
@@ -225,9 +239,9 @@ export function AllowedNamespacesSelectorProvider({
     ])
   );
   // On-demand clusters must not unmount the route that registered them.
-  const selectorWaiting = clusters.some(cluster => resolutionKeys[cluster] === null);
+  const selectorWaiting = activeProviderClusters.some(cluster => resolutionKeys[cluster] === null);
   // Unlike selector refreshes, a new identity must never see content built for the previous one.
-  const discoveryWaiting = clusters.some(cluster => discoveryKeys[cluster] === null);
+  const discoveryWaiting = activeProviderClusters.some(cluster => discoveryKeys[cluster] === null);
   const waiting = selectorWaiting || discoveryWaiting;
   const resolutionKey = JSON.stringify([settingsKey, resolutionKeys, discoveryKeys]);
   const selectorContext = useMemo(
@@ -237,14 +251,14 @@ export function AllowedNamespacesSelectorProvider({
 
   return (
     <AllowedNamespacesSelectorContext.Provider value={selectorContext}>
-      {allClusters.map(cluster => (
+      {activeClusters.map(cluster => (
         <AllowedNamespacesSelectorResolver
           key={cluster}
           cluster={cluster}
           onResolved={onResolved}
         />
       ))}
-      {allClusters.map(cluster => (
+      {activeClusters.map(cluster => (
         <AccessibleNamespacesResolver
           key={cluster}
           cluster={cluster}
