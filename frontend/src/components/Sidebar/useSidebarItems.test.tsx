@@ -26,6 +26,7 @@ import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
 import DeviceClass from '../../lib/k8s/deviceClass';
 import { useGatewayL4RouteAvailability } from '../../lib/k8s/gatewayL4RouteAvailability';
+import PriorityLevelConfiguration from '../../lib/k8s/priorityLevelConfiguration';
 import ResourcePoolStatusRequest from '../../lib/k8s/resourcePoolStatusRequest';
 import reducers from '../../redux/reducers/reducers';
 import { TestContext } from '../../test';
@@ -113,6 +114,7 @@ describe('useSidebarItems', () => {
     vi.spyOn(DeviceClass, 'isEnabled').mockResolvedValue(false);
     vi.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
     vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(false);
+    vi.spyOn(PriorityLevelConfiguration, 'isEnabled').mockResolvedValue(false);
     const emptyCRDs: [CRD[], null] = [[], null];
     vi.spyOn(CRD, 'useList').mockReturnValue(
       Object.assign(emptyCRDs, {
@@ -300,6 +302,20 @@ describe('useSidebarItems', () => {
       await waitFor(() => expect(deviceItems(result.current)).toBeDefined());
       expect(deviceItems(result.current)).not.toContain('poolAvailability');
     });
+  });
+
+  it('shows Priority Levels under Cluster on clusters that serve the API', async () => {
+    vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+    vi.spyOn(PriorityLevelConfiguration, 'isEnabled').mockResolvedValue(true);
+    const { result } = renderHook(() => useSidebarItems(), {
+      wrapper: wrapper(mockStore({}, [])),
+    });
+
+    await waitFor(() =>
+      expect(result.current.find(item => item.name === 'cluster')?.subList).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'priorityLevelConfigurations' })])
+      )
+    );
   });
 
   describe('the Scheduling (alpha) section', () => {
