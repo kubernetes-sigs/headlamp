@@ -80,6 +80,26 @@ describe('clusterRequest transports', () => {
     expect(headers.get('X-HEADLAMP-USER-ID')).toBe('desktop-user');
   });
 
+  it('does not fetch when the caller disconnects during kubeconfig lookup', async () => {
+    let resolveLookup!: (value: string) => void;
+    vi.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveLookup = resolve;
+      })
+    );
+    const controller = new AbortController();
+    const pending = clusterRequest('/api/v1/pods', {
+      cluster: 'desktop-cluster',
+      signal: controller.signal,
+    });
+
+    controller.abort();
+    resolveLookup('encoded-kubeconfig');
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('adds the backend token to requests without a cluster', async () => {
     (fetch as Mock).mockResolvedValue(
       new Response(JSON.stringify({ clusters: [] }), { status: 200 })

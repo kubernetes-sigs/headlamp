@@ -408,6 +408,47 @@ describe('fetchAllClusterSettings', () => {
       );
     });
 
+    it('preserves last-good settings while a configured cluster is disconnected', async () => {
+      vi.mocked(clusterFetch).mockClear();
+      const customStore = configureStore({
+        reducer: { adminSettings: adminSettingsReducer, config: configReducer },
+      });
+      const sources = {
+        prod: [{ name: 'settings', type: 'ConfigMap' }],
+        dev: [{ name: 'settings', type: 'ConfigMap' }],
+      };
+      customStore.dispatch(
+        setAdminSettings({
+          defaults: {},
+          display: {},
+          clusterDefinedSettings: {},
+          clusterDefined: {},
+          sources,
+        })
+      );
+      customStore.dispatch(setConfig({ clusters: { prod: {} as any, dev: {} as any } }));
+      customStore.dispatch(
+        setClusterSettings({ prod: { retained: true }, dev: { previous: true } })
+      );
+      vi.mocked(clusterFetch).mockResolvedValueOnce(Response.json({ data: {} }));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(Provider, {
+          store: customStore,
+          children: createElement(QueryClientProvider, { client, children }),
+        });
+
+      renderHook(() => useClusterDefinedSettings(new Set(['dev'])), { wrapper });
+
+      await waitFor(() => expect(vi.mocked(clusterFetch)).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(clusterFetch).mock.calls[0][1]).toMatchObject({ cluster: 'dev' });
+      await waitFor(() =>
+        expect(customStore.getState().adminSettings.clusterSettings).toEqual({
+          prod: { retained: true },
+        })
+      );
+    });
+
     it('prunes settings for clusters outside the configured source set', async () => {
       const customStore = configureStore({
         reducer: { adminSettings: adminSettingsReducer, config: configReducer },

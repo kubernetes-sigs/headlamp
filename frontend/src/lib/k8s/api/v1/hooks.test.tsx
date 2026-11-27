@@ -18,6 +18,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  connectCluster,
+  disconnectCluster,
+  getClusterConnectionSignal,
+} from '../../../../helpers/clusterAutoConnect';
 import { type CancellablePromise, useConnectApi } from './hooks';
 
 vi.mock('../../../cluster', () => ({
@@ -103,5 +108,30 @@ describe('useConnectApi', () => {
     await flushMicrotasks();
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconciles calls by the explicit target cluster rather than the URL cluster', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 200 })));
+    const started: string[] = [];
+    const cancel = vi.fn();
+    const fn: TestCall = vi.fn(() => {
+      const signal = getClusterConnectionSignal('drawer-cluster');
+      if (signal.aborted) {
+        return Promise.resolve(() => {});
+      }
+      started.push('connection-call');
+      signal.addEventListener('abort', cancel, { once: true });
+      return Promise.resolve(cancel);
+    });
+    const hook = renderHook(() => useConnectApi(fn), { wrapper });
+
+    act(() => disconnectCluster('drawer-cluster'));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    expect(started).toEqual(['connection-call']);
+
+    await act(async () => connectCluster('drawer-cluster'));
+    await waitFor(() => expect(started).toEqual(['connection-call', 'connection-call']));
+    hook.unmount();
+    vi.unstubAllGlobals();
   });
 });

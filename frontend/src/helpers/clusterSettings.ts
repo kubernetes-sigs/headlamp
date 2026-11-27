@@ -252,6 +252,7 @@ export function isResolvedAllowedNamespacesStale(
  * A missing entry means no discovered restriction applies.
  */
 const discoveredNamespaces = new Map<string, string[]>();
+const completedNamespaceDiscoveries = new Set<string>();
 
 /**
  * Bumped whenever the identity may have changed (login, logout, token change).
@@ -312,8 +313,13 @@ export function setDiscoveredNamespaces(clusterName: string, namespaces: string[
   if (!clusterName) {
     return;
   }
+  const wasDiscoveryComplete = completedNamespaceDiscoveries.has(clusterName);
+  completedNamespaceDiscoveries.add(clusterName);
   const next = namespaces === null ? undefined : [...new Set(namespaces)].sort();
   if (sameNamespaceList(discoveredNamespaces.get(clusterName), next)) {
+    if (!wasDiscoveryComplete) {
+      notifyDiscoveredNamespacesChanged();
+    }
     return;
   }
   if (next === undefined) {
@@ -334,8 +340,10 @@ export function setDiscoveredNamespaces(clusterName: string, namespaces: string[
 export function resetDiscoveredNamespaces(clusterName?: string) {
   if (clusterName) {
     discoveredNamespaces.delete(clusterName);
+    completedNamespaceDiscoveries.delete(clusterName);
   } else {
     discoveredNamespaces.clear();
+    completedNamespaceDiscoveries.clear();
   }
   discoveryGeneration++;
   notifyDiscoveredNamespacesChanged();
@@ -349,6 +357,10 @@ export function resetDiscoveredNamespaces(clusterName?: string) {
  */
 export function getDiscoveredNamespaces(clusterName: string): string[] | undefined {
   return discoveredNamespaces.get(clusterName);
+}
+
+export function hasCompletedNamespaceDiscovery(clusterName: string): boolean {
+  return completedNamespaceDiscoveries.has(clusterName);
 }
 
 /**

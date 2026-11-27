@@ -18,6 +18,10 @@ import type { QueryObserverOptions } from '@tanstack/react-query';
 import { hashKey, skipToken, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../../../helpers/clusterAutoConnect';
+import {
   getDiscoveredNamespaces,
   hasAllowedNamespacesRestriction,
   loadClusterSettings,
@@ -54,6 +58,14 @@ export function getWebsocketMultiplexerEnabled(): boolean {
 /** Default page size for list consumers that opt in to pagination. */
 export const DEFAULT_LIST_LIMIT = 1000;
 const DISCOVERED_NAMESPACE_REFRESH_MS = 60 * 1000;
+
+function listRequestSignal(cluster: string, querySignal?: AbortSignal) {
+  const signals = querySignal
+    ? [querySignal, getClusterConnectionSignal(cluster)]
+    : [getClusterConnectionSignal(cluster)];
+
+  return AbortSignal.any(signals);
+}
 
 function toPaginationApiError(error: unknown, cluster: string, namespace?: string): ApiError {
   const apiError =
@@ -166,13 +178,15 @@ async function discoveredNamespaceObject<K extends KubeObject>(
   kubeObjectClass: KubeObjectClass,
   cluster: string,
   name: string,
-  requestedSelector?: string
+  requestedSelector?: string,
+  signal?: AbortSignal
 ): Promise<K | null> {
   let item: any;
   try {
-    item = await clusterFetch(makeUrl(['api', 'v1', 'namespaces', name]), { cluster }).then(
-      response => response.json()
-    );
+    item = await clusterFetch(makeUrl(['api', 'v1', 'namespaces', name]), {
+      cluster,
+      signal,
+    }).then(response => response.json());
     if (item.metadata?.managedFields) {
       delete item.metadata.managedFields;
     }
@@ -229,13 +243,15 @@ function allowedNamespaceListQuery<K extends KubeObject>(
       '',
       { allowedNamespaces, selector, discoveredNamespaces },
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal } = {} as any) => {
+      const requestSignal = listRequestSignal(cluster, signal);
       const [manualItems, selectorList, discoveredItems] = await Promise.all([
         Promise.all(
           allowedNamespaces.map(async name => {
             try {
               const item = await clusterFetch(makeUrl(['api', 'v1', 'namespaces', name]), {
                 cluster,
+                signal: requestSignal,
               }).then(response => response.json());
               if (item.metadata?.managedFields) {
                 delete item.metadata.managedFields;
@@ -255,6 +271,7 @@ function allowedNamespaceListQuery<K extends KubeObject>(
         configuredSelector
           ? clusterFetch(makeUrl(['api', 'v1', 'namespaces'], { labelSelector: selector }), {
               cluster,
+              signal: requestSignal,
             })
               .then(response => response.json())
               .catch(error => {
@@ -266,7 +283,13 @@ function allowedNamespaceListQuery<K extends KubeObject>(
           : Promise.resolve(null),
         Promise.all(
           discoveredNamespaces.map(name =>
-            discoveredNamespaceObject<K>(kubeObjectClass, cluster, name, requestedSelector)
+            discoveredNamespaceObject<K>(
+              kubeObjectClass,
+              cluster,
+              name,
+              requestedSelector,
+              requestSignal
+            )
           )
         ).then(items => items.filter((item): item is Awaited<K> => item !== null)),
       ]);
@@ -363,7 +386,7 @@ export function kubeObjectListQuery<K extends KubeObject>(
           makeUrl([KubeObjectEndpoint.toUrl(endpoint!, namespace)], queryParams),
           {
             cluster,
-            signal,
+            signal: listRequestSignal(cluster, signal),
             ...(requestTable && {
               headers: {
                 Accept: 'application/json;as=Table;g=meta.k8s.io;v=v1,application/json;q=0.9',
@@ -516,6 +539,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   enabled?: boolean;
 }): ApiError[] {
   const client = useQueryClient();
+  const connectionRevision = useClusterConnectionRevision();
   useEffect(() => registerIdentityQueryClient(client), [client]);
   const [watchErrors, setWatchErrors] = useState<Record<string, ApiError>>({});
   const endpointFor = useCallback(
@@ -542,11 +566,17 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   // Create stable connection URLs for each list
   // Updates only when endpoint, lists, or stableQueryParams change
   const connections = useMemo(() => {
+    void connectionRevision;
+
     if (!enabled) {
       return [];
     }
 
     return lists.flatMap(list => {
+      if (getClusterConnectionSignal(list.cluster).aborted) {
+        return [];
+      }
+
       const listEndpoint = endpointFor(list.cluster);
       if (!listEndpoint) {
         return [];
@@ -570,7 +600,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         },
       ];
     });
-  }, [enabled, endpointFor, lists, stableWatchQueryParams]);
+  }, [connectionRevision, enabled, endpointFor, lists, stableWatchQueryParams]);
 
   // Create stable update handler to process WebSocket messages
   // Re-create only when dependencies change
@@ -676,7 +706,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         parsedUrl.search.slice(1),
         update => handleUpdate(update, cluster, namespace, resourceVersion),
         onError,
-        { retryWatch: true, onReady }
+        { retryWatch: true, onReady, signal: getClusterConnectionSignal(cluster) }
       ).then(cleanup => {
         if (disposed) cleanup();
         else cleanups.push(cleanup);
@@ -758,6 +788,7 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   enabled?: boolean;
 }): ApiError[] {
   const client = useQueryClient();
+  const connectionRevision = useClusterConnectionRevision();
   useEffect(() => registerIdentityQueryClient(client), [client]);
   const endpointFor = useCallback(
     (cluster: string) => endpointByCluster[cluster],
@@ -780,8 +811,14 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   /* eslint-enable react-hooks/exhaustive-deps */
 
   const entries = useMemo(() => {
+    void connectionRevision;
+
     if (!enabled) return [];
     return stableLists.flatMap(({ cluster, namespace, resourceVersion }) => {
+      if (getClusterConnectionSignal(cluster).aborted) {
+        return [];
+      }
+
       const clusterEndpoint = endpointFor(cluster);
       if (!clusterEndpoint) return [];
       const queryOptions = kubeObjectListQuery<K>(
@@ -805,7 +842,15 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
         },
       ];
     });
-  }, [client, enabled, endpointFor, stableLists, kubeObjectClass, stableQueryParams]);
+  }, [
+    client,
+    connectionRevision,
+    enabled,
+    endpointFor,
+    stableLists,
+    kubeObjectClass,
+    stableQueryParams,
+  ]);
 
   interface WatchState {
     expired: boolean;
@@ -878,6 +923,8 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   /* eslint-enable react-hooks/exhaustive-deps */
 
   const connections = useMemo(() => {
+    void connectionRevision;
+
     return entries.flatMap((entry, index) => {
       const clusterEndpoint = endpointFor(entry.cluster);
       const state = connectionStates[index];
@@ -928,6 +975,7 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
       return [
         {
           cluster,
+          signal: getClusterConnectionSignal(cluster),
           url: makeWatchUrl(state.resourceVersion),
           recoveryOwner: entry.recoveryOwner,
           generation: state.generation,
@@ -978,7 +1026,15 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
         },
       ];
     });
-  }, [client, connectionStates, endpointFor, entries, kubeObjectClass, stableWatchQueryParams]);
+  }, [
+    client,
+    connectionRevision,
+    connectionStates,
+    endpointFor,
+    entries,
+    kubeObjectClass,
+    stableWatchQueryParams,
+  ]);
 
   useWebSockets<KubeListUpdateEvent<K>>({
     enabled: enabled && hasAnyEndpoint,

@@ -16,6 +16,7 @@
 
 import React, { useContext } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
+import { useClusterConnectionRevision } from '../../../../helpers/clusterAutoConnect';
 import { getCluster, getSelectedClusters } from '../../../cluster';
 import { SelectedClustersContext } from '../../SelectedClustersContext';
 
@@ -119,6 +120,7 @@ export function useConnectApi(
   // Use the location to make sure the API calls are changed, as they may depend on the cluster
   // (defined in the URL ATM).
   const cluster = useCluster();
+  const connectionRevision = useClusterConnectionRevision();
 
   React.useEffect(
     () => {
@@ -131,6 +133,6 @@ export function useConnectApi(
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cluster, ...deps]
+    [cluster, connectionRevision, ...deps]
   );
 }
