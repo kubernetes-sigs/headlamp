@@ -44,6 +44,17 @@ interface HeadlampTrayOptions {
 let tray: Tray | null = null;
 let trayUpdateInterval: NodeJS.Timeout | null = null;
 let trayUpdateTimeout: NodeJS.Timeout | null = null;
+let connectedClusterNames: Set<string> | null = null;
+const clusterStatusAbortControllers = new Set<AbortController>();
+
+/**
+ * Updates the set of clusters the tray is allowed to health-check.
+ * When set, clusters outside this set are not contacted during tray polling.
+ */
+export function setTrayConnectedClusters(clusterNames: string[] | null): void {
+  connectedClusterNames = clusterNames === null ? null : new Set(clusterNames);
+  clusterStatusAbortControllers.forEach(controller => controller.abort());
+}
 
 export function shouldRunTray(): boolean {
   return ['darwin', 'linux', 'win32'].includes(process.platform);
@@ -191,6 +202,10 @@ export function createHeadlampTray(options: HeadlampTrayOptions): boolean {
   tray.setToolTip(app.name);
   tray.setContextMenu(buildTrayMenu(options, [{ label: 'Loading...', enabled: false }]));
 
+  if (connectedClusterNames === null) {
+    connectedClusterNames = new Set();
+  }
+
   trayUpdateTimeout = setTimeout(() => {
     updateTrayMenu(options);
     trayUpdateInterval = setInterval(() => updateTrayMenu(options), 30000);
@@ -204,10 +219,14 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
     return [];
   }
 
+  const abortController = new AbortController();
+  clusterStatusAbortControllers.add(abortController);
+
   try {
     // Keep the app token separate from Authorization, which cluster routes reserve for Kubernetes credentials.
     const configResponse = await fetch(`http://127.0.0.1:${options.getBackendPort()}/config`, {
       headers: { 'X-HEADLAMP_BACKEND-TOKEN': options.backendToken },
+      signal: abortController.signal,
     });
 
     if (!configResponse.ok) {
@@ -228,6 +247,10 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
         return { name: cluster.name, status: 'error' as const, error: cluster.error };
       }
 
+      if (connectedClusterNames !== null && !connectedClusterNames.has(cluster.name)) {
+        return { name: cluster.name, status: 'unknown' as const };
+      }
+
       try {
         if (!options.isBackendAvailable()) {
           return { name: cluster.name, status: 'unknown' as const };
@@ -236,6 +259,7 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
           `http://127.0.0.1:${options.getBackendPort()}/clusters/${cluster.name}/healthz`,
           {
             headers: { 'X-HEADLAMP_BACKEND-TOKEN': options.backendToken },
+            signal: abortController.signal,
           }
         );
 
@@ -245,15 +269,25 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
 
         return { name: cluster.name, status: 'error' as const, error: 'Unreachable' };
       } catch (error) {
+        if (abortController.signal.aborted) {
+          return { name: cluster.name, status: 'unknown' as const };
+        }
+
         console.error(`Error while checking health for cluster "${cluster.name}":`, error);
         return { name: cluster.name, status: 'unknown' as const };
       }
     });
 
-    return Promise.all(healthChecks);
+    return await Promise.all(healthChecks);
   } catch (error) {
+    if (abortController.signal.aborted) {
+      return [];
+    }
+
     console.error('Error while fetching cluster configurations or statuses:', error);
     return [];
+  } finally {
+    clusterStatusAbortControllers.delete(abortController);
   }
 }
 

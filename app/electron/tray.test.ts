@@ -24,6 +24,7 @@ import {
   getClusterStatuses,
   isTrayIconEnabled,
   resolveTrayIconPath,
+  setTrayConnectedClusters,
   setTrayIconEnabled,
 } from './tray';
 
@@ -241,7 +242,13 @@ describe('tray icon creation', () => {
 });
 
 describe('tray cluster status requests', () => {
+  beforeEach(() => {
+    cleanupHeadlampTray();
+    setTrayConnectedClusters(null);
+  });
+
   afterEach(() => {
+    cleanupHeadlampTray();
     vi.unstubAllGlobals();
   });
 
@@ -268,11 +275,12 @@ describe('tray cluster status requests', () => {
     const expectedHeaders = { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' };
     expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:4466/config', {
       headers: expectedHeaders,
+      signal: expect.any(AbortSignal),
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       'http://127.0.0.1:4466/clusters/test-cluster/healthz',
-      { headers: expectedHeaders }
+      { headers: expectedHeaders, signal: expect.any(AbortSignal) }
     );
   });
 
@@ -316,5 +324,80 @@ describe('tray cluster status requests', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(statuses).toEqual([{ name: 'test-cluster', status: 'unknown' }]);
+  });
+
+  it('only health-checks clusters in the connected set when configured', async () => {
+    setTrayConnectedClusters(['connected-c1']);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ clusters: [{ name: 'connected-c1' }, { name: 'idle-c2' }] }),
+      })
+      .mockResolvedValueOnce({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const statuses = await getClusterStatuses({
+      backendToken: 'desktop-token',
+      createWindow: vi.fn(),
+      getBackendPort: () => 4466,
+      getMainWindow: () => null,
+      isBackendAvailable: () => true,
+      isDev: true,
+      quit: vi.fn(),
+    });
+
+    setTrayConnectedClusters(null);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:4466/clusters/connected-c1/healthz',
+      {
+        headers: { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' },
+        signal: expect.any(AbortSignal),
+      }
+    );
+    expect(statuses).toEqual([
+      { name: 'connected-c1', status: 'ok' },
+      { name: 'idle-c2', status: 'unknown' },
+    ]);
+  });
+
+  it('aborts an in-flight health request when a cluster disconnects', async () => {
+    setTrayConnectedClusters(['test-cluster']);
+    let healthSignal: AbortSignal | null | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ clusters: [{ name: 'test-cluster' }] }),
+      })
+      .mockImplementationOnce((_url, init: RequestInit) => {
+        healthSignal = init.signal;
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
+          });
+        });
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const statusPromise = getClusterStatuses({
+      backendToken: 'desktop-token',
+      createWindow: vi.fn(),
+      getBackendPort: () => 4466,
+      getMainWindow: () => null,
+      isBackendAvailable: () => true,
+      isDev: true,
+      quit: vi.fn(),
+    });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    setTrayConnectedClusters([]);
+    expect(healthSignal?.aborted).toBe(true);
+
+    await expect(statusPromise).resolves.toEqual([{ name: 'test-cluster', status: 'unknown' }]);
   });
 });
