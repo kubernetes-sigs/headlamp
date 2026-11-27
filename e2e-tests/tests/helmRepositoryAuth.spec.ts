@@ -127,7 +127,9 @@ test.describe('Helm repository authentication and isolation', () => {
     await rm(artifactRoot, { recursive: true, force: true });
   });
 
-  test('accepts a valid token and completes the repository API flow', async ({ page }) => {
+  test('accepts a valid token and completes repository, chart, and UI-facing API flows', async ({
+    page,
+  }) => {
     await openBackendOrigin(page);
     const repositoryName = 'accepted-e2e';
     const signedIn = await browserFetch(page, '/clusters/oidc/set-token', {
@@ -154,6 +156,116 @@ test.describe('Helm repository authentication and isolation', () => {
         expect.objectContaining({ name: repositoryName, url: aliceChartURL }),
       ])
     );
+
+    const charts = await browserFetch(page, '/clusters/oidc/helm/charts', {});
+    expect(charts.status, charts.body).toBe(200);
+    expect(JSON.parse(charts.body).charts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: `${repositoryName}/alice-chart`,
+          repository: repositoryName,
+        }),
+      ])
+    );
+  });
+
+  test('rejects missing, malformed, and invalid credentials without leaking secrets', async ({
+    page,
+  }) => {
+    await openBackendOrigin(page);
+    const secretTokens = ['raw-token-must-not-leak', 'invalid-token-must-not-leak'];
+    const rejected = [
+      'Basic raw-token-must-not-leak',
+      'raw-token-must-not-leak',
+      'Bearer raw-token-must-not-leak extra',
+      'Bearer invalid-token-must-not-leak',
+    ];
+    const routes = [
+      { method: 'GET', path: '/clusters/oidc/helm/repositories' },
+      { method: 'POST', path: '/clusters/oidc/helm/repositories', body: '{}' },
+      {
+        method: 'PUT',
+        path: '/clusters/oidc/helm/repositories/update',
+        body: '{}',
+      },
+      {
+        method: 'DELETE',
+        path: '/clusters/oidc/helm/repositories/remove?name=missing',
+      },
+      { method: 'GET', path: '/clusters/oidc/helm/charts' },
+      { method: 'GET', path: '/clusters/oidc/helm/releases/list' },
+      {
+        method: 'GET',
+        path: '/clusters/oidc/helm/releases?name=missing&namespace=default',
+      },
+      {
+        method: 'GET',
+        path: '/clusters/oidc/helm/release/history?name=missing&namespace=default',
+      },
+      { method: 'POST', path: '/clusters/oidc/helm/release/install', body: '{}' },
+      { method: 'PUT', path: '/clusters/oidc/helm/releases/upgrade', body: '{}' },
+      {
+        method: 'DELETE',
+        path: '/clusters/oidc/helm/releases/uninstall?name=missing&namespace=default',
+      },
+      { method: 'PUT', path: '/clusters/oidc/helm/releases/rollback', body: '{}' },
+      {
+        method: 'GET',
+        path: '/clusters/oidc/helm/action/status?action=install&name=missing&namespace=default',
+      },
+    ];
+
+    for (const route of routes) {
+      const missing = await browserFetch(page, route.path, {
+        method: route.method,
+        body: route.body,
+      });
+      expect(
+        missing.status,
+        `${route.method} ${route.path} with missing authorization: ${missing.body}`
+      ).toBe(401);
+    }
+
+    // Without a session, as in #8150, a forged Bearer must not authenticate.
+    for (const route of routes) {
+      for (const authorization of rejected) {
+        const response = await browserFetch(page, route.path, {
+          method: route.method,
+          authorization,
+          body: route.body,
+        });
+        expect(
+          response.status,
+          `${route.method} ${route.path} with ${authorization} and no session: ${response.body}`
+        ).toBe(401);
+        for (const secret of secretTokens) {
+          expect(response.body).not.toContain(secret);
+        }
+      }
+    }
+
+    const signedIn = await browserFetch(page, '/clusters/oidc/set-token', {
+      method: 'POST',
+      body: JSON.stringify({ token: 'alice-token' }),
+    });
+    expect(signedIn.status).toBe(200);
+
+    for (const route of routes) {
+      for (const authorization of rejected) {
+        const response = await browserFetch(page, route.path, {
+          method: route.method,
+          authorization,
+          body: route.body,
+        });
+        expect(
+          response.status,
+          `${route.method} ${route.path} with ${authorization}: ${response.body}`
+        ).toBe(401);
+        for (const secret of secretTokens) {
+          expect(response.body).not.toContain(secret);
+        }
+      }
+    }
   });
 });
 
