@@ -79,7 +79,26 @@ Headlamp has two primary deployment models with different trust boundaries:
   can be registered, accepts `insecureSkipTLSverify`, and allows a registered
   repository's index to reference arbitrary chart URLs. Register only trusted
   HTTPS repositories, keep repository TLS verification enabled, and review
-  charts before installing or upgrading.
+  charts before installing or upgrading. Authenticated users get isolated
+  repository stores. Administrators that need pre-provisioned entries must
+  mount a trusted `repositories.yaml` and its downloaded `*-index.yaml` cache,
+  then set both `HEADLAMP_HELM_REPOSITORY_TEMPLATE_CONFIG` and
+  `HEADLAMP_HELM_REPOSITORY_TEMPLATE_CACHE`. Headlamp copies these administrator
+  controlled files only into stores for operator-trusted connections; stores
+  for request-supplied dynamic kubeconfigs start empty. Provisioned files and
+  directories are private. Inactive cache-only stores are reclaimed. The count
+  is a soft target for operator-trusted connections so saved repositories are
+  retained; caller-supplied dynamic stores have hard store, repository,
+  per-index, and aggregate cache limits and are never allowed to grow saved
+  state without bound.
+  A repository URL update downloads the replacement index before publishing the
+  new configuration and leaves the old URL/index pair intact on download
+  failure. Do not point template variables at shared user-writable Helm paths.
+  Helm's authenticated Kubernetes connection must use an effective HTTPS API
+  endpoint without URL-embedded credentials. This applies to the selected
+  cluster and any persisted OIDC API-proxy endpoint. Move credentials out of
+  URLs and configure TLS in the kubeconfig before enabling Helm for that
+  connection.
 - **Backstage / iframe embedding (`-backstage-origin`):** By default, Headlamp
   rejects Backstage `window.postMessage` events and does not broadcast
   `HEADLAMP_READY`. Set `-backstage-origin` / `HEADLAMP_CONFIG_BACKSTAGE_ORIGIN`

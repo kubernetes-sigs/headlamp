@@ -50,6 +50,23 @@ Headlamp never sees or manages these credentials.
 The following example shows how to protect an in-cluster Headlamp deployment
 using NGINX Ingress basic authentication.
 
+> **Security note:** `configuration-snippet` is a
+> [Critical-risk annotation](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations-risk/)
+> and is disabled by ingress-nginx's defaults. The snippet below requires an
+> administrator to enable both settings in the ingress-nginx controller
+> ConfigMap:
+>
+> ```yaml
+> allow-snippet-annotations: "true"
+> annotations-risk-level: "Critical"
+> ```
+>
+> This controller-wide admission policy permits Critical-risk annotations on
+> every Ingress handled by that controller; apply it only after reviewing tenant
+> isolation and RBAC for the cluster. Prefer an administrator-controlled reverse
+> proxy or ingress auth middleware that strips ingress basic-auth headers before
+> forwarding requests when snippets cannot be enabled.
+
 ### 1. Create a password file
 
 Use `htpasswd` to create a username and password:
@@ -83,6 +100,8 @@ metadata:
     nginx.ingress.kubernetes.io/auth-type: basic
     nginx.ingress.kubernetes.io/auth-secret: headlamp-basic-auth
     nginx.ingress.kubernetes.io/auth-realm: "Authentication Required"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Authorization "";
 spec:
   ingressClassName: nginx
   rules:
@@ -127,6 +146,7 @@ kubectl create secret generic headlamp-basic-auth \
 ## Important notes
 
 - **Basic authentication only controls access to the UI**. Headlamp will still require Kubernetes authentication (token or kubeconfig) after the UI loads.
+- Remove the ingress `Authorization: Basic ...` header after ingress authentication (as shown above). Headlamp strictly reserves this header for Kubernetes bearer tokens, while its login cookie is still forwarded normally. This example is for cookie-based Headlamp sessions; do not add the stripping snippet if API clients authenticate directly with a bearer header.
 - **Authorization within the UI is controlled entirely by Kubernetes RBAC**. The username/password does not determine what resources users can view or modify.
 - This approach is intended for simple access control and is **not a replacement for full identity management solutions**.
 - For environments requiring per-user identity, auditing, or single sign-on, [OIDC-based authentication](./oidc.md) is recommended instead.
