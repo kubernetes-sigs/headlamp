@@ -384,7 +384,7 @@ func TestStartPortForwardAndRequestHandlerErrors(t *testing.T) {
 			Pod:        "pod1",
 			Port:       "8080",
 			TargetPort: "80",
-		}, "", "c1", "c1")
+		}, "", "owner-c1", "c1", "c1", "", nil)
 		require.Error(t, err)
 	})
 
@@ -411,9 +411,11 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 			Cluster:     &api.Cluster{Server: k8sSrv.URL},
 			AuthInfo:    &api.AuthInfo{Token: "tok"},
 		}
+
 		body := `{"id":"dup-id","namespace":"default","pod":"pod1","targetPort":"80"}`
 
-		inFlightPortForwards.Store("c1\x00dup-id", struct{}{})
+		inFlightKey := inFlightPortForwardPrefix("c1") + "c1\x00dup-id"
+		inFlightPortForwards.Store(inFlightKey, struct{}{})
 
 		recDup := httptest.NewRecorder()
 		reqDup := httptest.NewRequestWithContext(
@@ -424,7 +426,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 		)
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recDup, reqDup)
 		assert.Equal(t, http.StatusConflict, recDup.Code)
-		inFlightPortForwards.Delete("c1\x00dup-id")
+		inFlightPortForwards.Delete(inFlightKey)
 
 		recRBAC := httptest.NewRecorder()
 		reqRBAC := httptest.NewRequestWithContext(
@@ -447,4 +449,113 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recUnauth, reqUnauth)
 		assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 	})
+}
+
+func TestStopPortForwardsForContextClosesActiveForward(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	closeChan := make(chan struct{})
+	disconnect := make(chan struct{})
+	pf := portForward{
+		ID: "pf-active", cacheKey: "owner-c1", contextKey: "c1", disconnect: disconnect,
+		Status: RUNNING, closeChan: closeChan,
+	}
+	portforwardstore(sessions, pf)
+
+	StopPortForwardsForContext(sessions, "c1")
+
+	select {
+	case <-closeChan:
+	default:
+		t.Fatal("active port forward was not stopped")
+	}
+
+	_, err := getPortForwardByID(sessions, "owner-c1", "pf-active")
+	require.Error(t, err)
+	portforwardstore(sessions, pf.setStatusAndSnapshot(RUNNING, ""))
+	_, err = getPortForwardByID(sessions, "owner-c1", "pf-active")
+	require.Error(t, err, "a late readiness write must not repopulate a disconnected forward")
+
+	pendingStop := make(chan struct{})
+	inFlightPortForwards.Store(
+		inFlightPortForwardPrefix("c1")+"owner-c1\x00pf-pending", pendingStop,
+	)
+
+	otherUserStop := make(chan struct{})
+	otherUserKey := inFlightPortForwardPrefix("c1\x00user-a") + "owner-other\x00pf-other"
+	inFlightPortForwards.Store(otherUserKey, otherUserStop)
+	StopPortForwardsForContext(sessions, "c1")
+
+	select {
+	case <-pendingStop:
+	default:
+		t.Fatal("pending port forward was not cancelled")
+	}
+
+	select {
+	case <-otherUserStop:
+		t.Fatal("another user's pending port forward was stopped")
+	default:
+	}
+
+	inFlightPortForwards.Delete(inFlightPortForwardPrefix("c1") + "owner-c1\x00pf-pending")
+	inFlightPortForwards.Delete(otherUserKey)
+}
+
+func TestDisconnectCancelsPortForwardReconnectBackoff(t *testing.T) {
+	disconnect := make(chan struct{})
+	close(disconnect)
+	pf := &portForward{
+		closeChan:  make(chan struct{}),
+		disconnect: disconnect,
+		mu:         &sync.Mutex{},
+	}
+
+	started := time.Now()
+
+	require.False(t, attemptReconnect(&kubernetes.Clientset{}, cache.New[interface{}](), pf))
+	assert.Less(t, time.Since(started), time.Second)
+}
+
+func TestStopPortForwardsForOwnerKeepsOtherOwnersActive(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	firstStop := make(chan struct{})
+	secondStop := make(chan struct{})
+
+	portforwardstore(sessions, portForward{
+		ID: "pf-first", cacheKey: "owner-first", contextKey: "shared",
+		Status: RUNNING, closeChan: firstStop,
+	})
+	portforwardstore(sessions, portForward{
+		ID: "pf-second", cacheKey: "owner-second", contextKey: "shared",
+		Status: RUNNING, closeChan: secondStop,
+	})
+
+	StopPortForwardsForOwner(sessions, "shared", "owner-first")
+
+	select {
+	case <-firstStop:
+	default:
+		t.Fatal("caller's forward was not stopped")
+	}
+
+	select {
+	case <-secondStop:
+		t.Fatal("another owner's forward was stopped")
+	default:
+	}
+}
+
+func TestPortForwardDetachesCreationRequestCancellation(t *testing.T) {
+	requestContext, cancelRequest := context.WithCancel(context.Background())
+	disconnect := make(chan struct{})
+	detach := bindRequestCancellation(requestContext, disconnect)
+
+	detach()
+	cancelRequest()
+
+	select {
+	case <-disconnect:
+		t.Fatal("creation request completion stopped the running forward")
+	case <-time.After(50 * time.Millisecond):
+	}
 }

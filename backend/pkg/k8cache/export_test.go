@@ -48,6 +48,38 @@ func GetClientSetForTesting(
 	return defaultClientsetCache.GetClientSet(headlampContextKey, k, token)
 }
 
+func EvictClientsetsForClusterForTesting(prefix string) {
+	defaultClientsetCache.EvictClientsetsForCluster(prefix)
+}
+
+func CaptureClientsetConnection(connectionKey, token string) string {
+	return defaultClientsetCache.CaptureClientsetConnection(connectionKey, token)
+}
+
+func EvictClientsetsForToken(connectionKey, token string) string {
+	return defaultClientsetCache.EvictClientsetsForToken(connectionKey, token)
+}
+
+func EvictSSARCacheForToken(connectionKey, token string) {
+	defaultClientsetCache.evictSSARCacheForToken(connectionKey, token)
+}
+
+func GetClientSetForConnection(
+	connectionKey string,
+	k *kubeconfig.Context,
+	token string,
+) (*kubernetes.Clientset, error) {
+	return defaultClientsetCache.GetClientSetForConnection(connectionKey, k, token)
+}
+
+func IsAllowedForConnection(
+	headlampContextKey, connectionKey string,
+	k *kubeconfig.Context,
+	r *http.Request,
+) (bool, error) {
+	return defaultClientsetCache.IsAllowedForConnection(headlampContextKey, connectionKey, k, r)
+}
+
 func IsAllowedForTesting(headlampContextKey string, k *kubeconfig.Context, r *http.Request) (bool, error) {
 	return defaultClientsetCache.IsAllowed(headlampContextKey, k, r)
 }

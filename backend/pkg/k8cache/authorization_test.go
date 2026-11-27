@@ -34,6 +34,21 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestEvictClientsetsForTokenKeepsOtherCallers(t *testing.T) {
+	k8cache.ResetForTesting()
+
+	aliceConnection := k8cache.CaptureClientsetConnection("connection", "alice")
+	bobConnection := k8cache.CaptureClientsetConnection("connection", "bob")
+
+	k8cache.SeedClientsetCache(aliceConnection+"\x00alice", time.Now())
+	k8cache.SeedClientsetCache(bobConnection+"\x00bob", time.Now())
+
+	k8cache.EvictClientsetsForToken("connection", "alice")
+
+	assert.False(t, k8cache.HasCachedClientset("connection", "alice"))
+	assert.True(t, k8cache.HasCachedClientset("connection", "bob"))
+}
+
 type MockKubeConfig struct {
 	*kubeconfig.Context
 }

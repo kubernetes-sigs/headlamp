@@ -22,6 +22,7 @@ package k8cache
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,9 +37,11 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/apimachinery/pkg/fields"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 // clientsetTTL is how long an idle clientset stays in the cache before
@@ -46,6 +49,8 @@ import (
 const clientsetTTL = 10 * time.Minute
 
 const unknownVerb = "unknown"
+
+var errClientsetConnectionReset = errors.New("clientset connection was reset")
 
 // janitorInterval is how often the background goroutine sweeps the
 // cache for expired entries.
@@ -88,6 +93,22 @@ type blockedPrefixEntry struct {
 	blockedAt time.Time
 }
 
+func closeClientsetIdleConnections(clientset *kubernetes.Clientset) {
+	restClient, ok := clientset.CoreV1().RESTClient().(*rest.RESTClient)
+	if !ok || restClient.Client == nil {
+		return
+	}
+
+	restClient.Client.CloseIdleConnections()
+	kubeconfig.CloseIdleConnections(restClient.Client.Transport)
+	utilnet.CloseIdleConnectionsFor(restClient.Client.Transport)
+}
+
+type clientsetTokenGenerationEntry struct {
+	generation uint64
+	lastUsed   time.Time
+}
+
 type ssarCacheEntry struct {
 	allowed      bool
 	expiresAt    time.Time
@@ -100,6 +121,8 @@ type ssarInFlightEntry struct {
 	err          error
 	completed    bool
 	workerActive bool
+	cacheResult  bool
+	cancel       context.CancelFunc
 }
 
 type clientsetCacheShard struct {
@@ -131,18 +154,23 @@ type ClientsetCache struct {
 	registrationHook func()
 	beforeFinishHook func(string)
 
-	blockedMu                sync.RWMutex
-	blockedClientsetPrefixes map[string]blockedPrefixEntry
-	registrationMu           sync.RWMutex
-	capacityMu               sync.Mutex
-	accessSequence           atomic.Uint64
-	cachedCount              atomic.Int64
-	maxClientsets            atomic.Int64
-	ssarMu                   sync.RWMutex
-	ssarCache                map[string]*ssarCacheEntry
-	ssarCacheOrder           *list.List
-	ssarInFlight             map[string]*ssarInFlightEntry
-	ssarWorkerCount          int
+	blockedMu                  sync.RWMutex
+	blockedClientsetPrefixes   map[string]blockedPrefixEntry
+	retiredClientsetPrefixes   map[string]blockedPrefixEntry
+	retiredConnectionRevisions map[string]blockedPrefixEntry
+	generationMu               sync.Mutex
+	tokenGenerations           map[string]clientsetTokenGenerationEntry
+	generation                 uint64
+	registrationMu             sync.RWMutex
+	capacityMu                 sync.Mutex
+	accessSequence             atomic.Uint64
+	cachedCount                atomic.Int64
+	maxClientsets              atomic.Int64
+	ssarMu                     sync.RWMutex
+	ssarCache                  map[string]*ssarCacheEntry
+	ssarCacheOrder             *list.List
+	ssarInFlight               map[string]*ssarInFlightEntry
+	ssarWorkerCount            int
 
 	janitorMu      sync.Mutex
 	janitorRunning bool
@@ -319,9 +347,12 @@ func logClientsetEvictions(reason string, keys []string) {
 // and clientset creation logic, optionally overridden by functional options.
 func NewClientsetCache(opts ...ClientsetCacheOption) *ClientsetCache {
 	c := &ClientsetCache{
-		ttl:                      clientsetTTL,
-		janitorInterval:          janitorInterval,
-		blockedClientsetPrefixes: make(map[string]blockedPrefixEntry),
+		ttl:                        clientsetTTL,
+		janitorInterval:            janitorInterval,
+		blockedClientsetPrefixes:   make(map[string]blockedPrefixEntry),
+		retiredClientsetPrefixes:   make(map[string]blockedPrefixEntry),
+		retiredConnectionRevisions: make(map[string]blockedPrefixEntry),
+		tokenGenerations:           make(map[string]clientsetTokenGenerationEntry),
 		creator: func(k *kubeconfig.Context, token string) (*kubernetes.Clientset, error) {
 			return k.ClientSetWithOwnTransport(token)
 		},
@@ -394,10 +425,18 @@ func (c *ClientsetCache) shardForPrefix(prefix string) *clientsetCacheShard {
 // clientset cache key (everything before the final NUL separator).
 func clientsetCachePrefixFromCacheKey(cacheKey string) string {
 	if i := strings.LastIndex(cacheKey, "\x00"); i >= 0 {
-		return cacheKey[:i]
+		return stripClientsetCredentialGeneration(cacheKey[:i])
 	}
 
 	return cacheKey
+}
+
+func stripClientsetCredentialGeneration(connection string) string {
+	if generation := strings.Index(connection, "\x00credential-generation-"); generation >= 0 {
+		return connection[:generation]
+	}
+
+	return connection
 }
 
 func (s *clientsetCacheShard) ensureInitializedLocked() {
@@ -519,6 +558,8 @@ func (c *ClientsetCache) pruneBlockedPrefixes(
 
 		if _, active := activePrefixes[prefix]; !active {
 			delete(c.blockedClientsetPrefixes, prefix)
+			delete(c.retiredClientsetPrefixes, prefix)
+			delete(c.retiredConnectionRevisions, prefix)
 		}
 	}
 }
@@ -572,6 +613,7 @@ func (c *ClientsetCache) EvictExpired(customNow ...time.Time) int {
 	}
 
 	c.pruneBlockedPrefixes(now, ttl, blockedPrefixes)
+	c.pruneClientsetGenerations(now)
 	logClientsetEvictions("expired/janitor", evictedKeys)
 	c.evictExpiredSSARResults(now)
 
@@ -697,6 +739,156 @@ func (c *ClientsetCache) Close() error {
 	return nil
 }
 
+func (c *ClientsetCache) credentialGeneration(connectionKey, token string) (string, bool) {
+	credential := sha256.Sum256([]byte(token))
+	key := fmt.Sprintf("%s\x00%x", connectionKey, credential)
+
+	c.generationMu.Lock()
+
+	entry, found := c.tokenGenerations[key]
+	if !found {
+		c.generation++
+		entry.generation = c.generation
+	}
+
+	entry.lastUsed = time.Now()
+	c.tokenGenerations[key] = entry
+	c.generationMu.Unlock()
+
+	return fmt.Sprintf("%s\x00credential-generation-%d", connectionKey, entry.generation), found
+}
+
+// CaptureClientsetConnection binds an authorization request to one caller's
+// current disconnect generation.
+func (c *ClientsetCache) CaptureClientsetConnection(connectionKey, token string) string {
+	c.blockedMu.RLock()
+	defer c.blockedMu.RUnlock()
+
+	if c.isRetiredPrefixLocked(connectionKey) {
+		return connectionKey + "\x00credential-generation-retired"
+	}
+
+	baseConnection := stripClientsetCredentialGeneration(connectionKey)
+	if _, retired := c.retiredConnectionRevisions[baseConnection]; retired {
+		return connectionKey + "\x00credential-generation-retired"
+	}
+
+	connection, _ := c.credentialGeneration(connectionKey, token)
+
+	return connection
+}
+
+// ClientsetConnectionRetired reports whether a captured caller generation was fenced.
+func (c *ClientsetCache) ClientsetConnectionRetired(connectionKey string) bool {
+	c.blockedMu.RLock()
+	defer c.blockedMu.RUnlock()
+
+	if c.isRetiredPrefixLocked(connectionKey) {
+		return true
+	}
+
+	baseConnection := stripClientsetCredentialGeneration(connectionKey)
+	if baseConnection == connectionKey {
+		return false
+	}
+
+	_, retired := c.retiredConnectionRevisions[baseConnection]
+
+	return retired
+}
+
+func (c *ClientsetCache) isRetiredPrefixLocked(prefix string) bool {
+	for retired := range c.retiredClientsetPrefixes {
+		if prefix == retired || strings.HasPrefix(prefix, retired+"\x00") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (c *ClientsetCache) evictClientsetCredentialGeneration(connectionKey, token string) {
+	credential := sha256.Sum256([]byte(token))
+	key := fmt.Sprintf("%s\x00%x", connectionKey, credential)
+
+	c.generationMu.Lock()
+	delete(c.tokenGenerations, key)
+	c.generationMu.Unlock()
+}
+
+func (c *ClientsetCache) pruneClientsetGenerations(now time.Time) {
+	c.generationMu.Lock()
+	defer c.generationMu.Unlock()
+
+	for key, entry := range c.tokenGenerations {
+		if now.Sub(entry.lastUsed) >= c.ttl {
+			delete(c.tokenGenerations, key)
+		}
+	}
+}
+
+// EvictClientsetsForToken fences one caller generation without affecting other
+// callers sharing the same Kubernetes context.
+func (c *ClientsetCache) EvictClientsetsForToken(connectionKey, token string) string {
+	captured := c.CaptureClientsetConnection(connectionKey, token)
+	c.blockedMu.Lock()
+	c.blockedClientsetPrefixes[captured] = blockedPrefixEntry{blockedAt: time.Now()}
+	c.retiredClientsetPrefixes[captured] = blockedPrefixEntry{blockedAt: time.Now()}
+	c.blockedMu.Unlock()
+	c.evictClientsetCredentialGeneration(connectionKey, token)
+
+	prefix := captured + "\x00"
+	evictedClientsets := make([]*kubernetes.Clientset, 0)
+
+	for i := range c.shards {
+		shard := &c.shards[i]
+		shard.mu.Lock()
+		for key, cached := range shard.clientsets {
+			if strings.HasPrefix(key, prefix) {
+				evictedClientsets = append(evictedClientsets, cached.clientset)
+
+				shard.deleteClientsetLocked(key)
+				c.cachedCount.Add(-1)
+			}
+		}
+		shard.mu.Unlock()
+	}
+
+	for _, clientset := range evictedClientsets {
+		closeClientsetIdleConnections(clientset)
+	}
+
+	c.evictSSARCacheForPrefix(captured)
+
+	return captured
+}
+
+func (c *ClientsetCache) retireClientsetGenerations(prefix string) {
+	connections := make([]string, 0)
+	prefixWithNul := prefix + "\x00"
+
+	c.generationMu.Lock()
+	for key, entry := range c.tokenGenerations {
+		if strings.HasPrefix(key, prefixWithNul) {
+			connections = append(connections, fmt.Sprintf(
+				"%s\x00credential-generation-%d", prefix, entry.generation,
+			))
+
+			delete(c.tokenGenerations, key)
+		}
+	}
+	c.generationMu.Unlock()
+
+	now := time.Now()
+
+	c.blockedMu.Lock()
+	for _, connection := range connections {
+		c.blockedClientsetPrefixes[connection] = blockedPrefixEntry{blockedAt: now}
+		c.retiredClientsetPrefixes[connection] = blockedPrefixEntry{blockedAt: now}
+	}
+	c.blockedMu.Unlock()
+}
+
 // EvictClientsetsForCluster removes cached authorization clientsets whose keys share
 // the given prefix immediately when a kube context is removed, instead of waiting for
 // TTL expiry. The prefix is the Headlamp context store key (the part before the token
@@ -709,11 +901,14 @@ func (c *ClientsetCache) EvictClientsetsForCluster(clientsetCachePrefix string) 
 
 	c.blockedMu.Lock()
 	c.blockedClientsetPrefixes[clientsetCachePrefix] = blockedPrefixEntry{blockedAt: time.Now()}
+	c.retiredConnectionRevisions[clientsetCachePrefix] = blockedPrefixEntry{blockedAt: time.Now()}
 	c.blockedMu.Unlock()
+	c.retireClientsetGenerations(clientsetCachePrefix)
 
 	prefixWithNul := clientsetCachePrefix + "\x00"
 	evicted := 0
 	evictedKeys := make([]string, 0)
+	evictedClientsets := make([]*kubernetes.Clientset, 0)
 
 	for i := range c.shards {
 		shard := &c.shards[i]
@@ -722,6 +917,7 @@ func (c *ClientsetCache) EvictClientsetsForCluster(clientsetCachePrefix string) 
 
 		for key := range shard.clientsets {
 			if strings.HasPrefix(key, prefixWithNul) {
+				evictedClientsets = append(evictedClientsets, shard.clientsets[key].clientset)
 				shard.deleteClientsetLocked(key)
 				c.cachedCount.Add(-1)
 
@@ -732,6 +928,10 @@ func (c *ClientsetCache) EvictClientsetsForCluster(clientsetCachePrefix string) 
 		}
 
 		shard.mu.Unlock()
+	}
+
+	for _, clientset := range evictedClientsets {
+		closeClientsetIdleConnections(clientset)
 	}
 
 	logClientsetEvictions("context cleanup", evictedKeys)
@@ -758,6 +958,8 @@ func (c *ClientsetCache) ClearBlockedClientsetPrefixesForActiveContexts(activeCo
 			prefix := clientsetCachePrefixFromContextKey(contextKey)
 			if prefix == blocked || strings.HasPrefix(prefix, blocked+"\x00") {
 				delete(c.blockedClientsetPrefixes, blocked)
+				delete(c.retiredClientsetPrefixes, blocked)
+				delete(c.retiredConnectionRevisions, blocked)
 
 				break
 			}
@@ -1074,6 +1276,11 @@ func (c *ClientsetCache) finishInFlight(
 
 	cachePrevented := entry.cachePrevented || c.isPrefixBlockedLocked(prefix)
 
+	connectionRetired := c.isRetiredPrefixLocked(prefix)
+	if connectionRetired && createErr == nil {
+		createErr = errClientsetConnectionReset
+	}
+
 	if s.inFlight[cacheKey] != entry {
 		completeInFlightLocked(s, cacheKey, entry, cs, createErr)
 		c.unlockShardAfterRegistration(s)
@@ -1125,6 +1332,12 @@ func (c *ClientsetCache) finishInFlight(
 		logger.Log(logger.LevelInfo, nil, nil,
 			fmt.Sprintf("telemetry: clientset cache miss (stored new clientset) for key %s",
 				redactClientsetCacheKey(cacheKey)))
+	}
+
+	if connectionRetired && cs != nil {
+		closeClientsetIdleConnections(cs)
+
+		result = nil
 	}
 
 	return result, createErr
@@ -1182,6 +1395,24 @@ func (c *ClientsetCache) GetClientSet(
 	contextCacheKey, err := ContextCacheKey(headlampContextKey, k)
 	if err != nil {
 		return nil, err
+	}
+
+	return c.GetClientSetForConnection(contextCacheKey, k, token)
+}
+
+// GetClientSetForConnection acquires authorization credentials under a caller
+// generation captured before teardown could begin.
+func (c *ClientsetCache) GetClientSetForConnection(
+	contextCacheKey string,
+	k *kubeconfig.Context,
+	token string,
+) (*kubernetes.Clientset, error) {
+	if c == nil {
+		return nil, fmt.Errorf("nil ClientsetCache in GetClientSetForConnection")
+	}
+
+	if c.ClientsetConnectionRetired(contextCacheKey) {
+		return nil, errClientsetConnectionReset
 	}
 
 	ttl := c.ttl
