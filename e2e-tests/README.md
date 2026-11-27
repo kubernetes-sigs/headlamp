@@ -413,8 +413,10 @@ resources documented here.
 `tests/helmRepositoryAuth.spec.ts` is self-contained: it builds and starts the
 Headlamp backend with an OIDC kubeconfig, runs local Kubernetes
 `SelfSubjectReview` and Helm chart-repository fixtures, and drives the HTTP
-boundary from Chromium. It verifies the valid-token repository API flow. No
-external chart repository or cluster is required.
+boundary from Chromium. It verifies valid-token repository/chart operations,
+missing/malformed/forged-token rejection without credential leakage, and
+per-session repository isolation including blocked cross-user update/remove
+attempts. No external chart repository or cluster is required.
 
 From `e2e-tests/`, run:
 

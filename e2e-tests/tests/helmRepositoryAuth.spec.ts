@@ -41,7 +41,9 @@ let backend: ChildProcess | undefined;
 let backendURL = '';
 let kubernetesServer: Server | undefined;
 let aliceChartServer: Server | undefined;
+let bobChartServer: Server | undefined;
 let aliceChartURL = '';
+let bobChartURL = '';
 let backendLogs = '';
 
 /**
@@ -80,7 +82,9 @@ test.describe('Helm repository authentication and isolation', () => {
     });
     const kubernetesURL = serverURL(kubernetesServer, 'https');
     aliceChartServer = await listen(httpChartRepository('alice-chart'));
+    bobChartServer = await listen(httpChartRepository('bob-chart'));
     aliceChartURL = serverURL(aliceChartServer);
+    bobChartURL = serverURL(bobChartServer);
 
     const kubeconfigPath = join(artifactRoot, 'kubeconfig');
     await writeFile(
@@ -123,7 +127,11 @@ test.describe('Helm repository authentication and isolation', () => {
 
   test.afterAll(async () => {
     await stopBackend();
-    await Promise.all([closeServer(kubernetesServer), closeServer(aliceChartServer)]);
+    await Promise.all([
+      closeServer(kubernetesServer),
+      closeServer(aliceChartServer),
+      closeServer(bobChartServer),
+    ]);
     await rm(artifactRoot, { recursive: true, force: true });
   });
 
@@ -265,6 +273,131 @@ test.describe('Helm repository authentication and isolation', () => {
           expect(response.body).not.toContain(secret);
         }
       }
+    }
+  });
+
+  test('isolates another browser session from seeing or mutating repository state', async ({
+    browser,
+  }) => {
+    const aliceContext = await browser.newContext();
+    const bobContext = await browser.newContext();
+    const alicePage = await aliceContext.newPage();
+    const bobPage = await bobContext.newPage();
+    await openBackendOrigin(alicePage);
+    await openBackendOrigin(bobPage);
+
+    const repositoryName = 'isolated-e2e';
+    const signIns = await Promise.all([
+      browserFetch(alicePage, '/clusters/oidc/set-token', {
+        method: 'POST',
+        body: JSON.stringify({ token: 'alice-token' }),
+      }),
+      browserFetch(bobPage, '/clusters/oidc/set-token', {
+        method: 'POST',
+        body: JSON.stringify({ token: 'bob-token' }),
+      }),
+    ]);
+    expect(signIns.map(response => response.status)).toEqual([200, 200]);
+
+    try {
+      const aliceAdd = await browserFetch(alicePage, '/clusters/oidc/helm/repositories', {
+        method: 'POST',
+        body: JSON.stringify({ name: repositoryName, url: aliceChartURL }),
+      });
+      expect(aliceAdd.status, aliceAdd.body).toBe(200);
+
+      const bobBefore = await browserFetch(bobPage, '/clusters/oidc/helm/repositories', {});
+      expect(bobBefore.status).toBe(200);
+      expect(JSON.parse(bobBefore.body).repositories).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: repositoryName })])
+      );
+
+      const bobRemove = await browserFetch(
+        bobPage,
+        `/clusters/oidc/helm/repositories/remove?name=${repositoryName}`,
+        { method: 'DELETE' }
+      );
+      expect(bobRemove.status).toBe(404);
+
+      const bobUpdate = await browserFetch(bobPage, '/clusters/oidc/helm/repositories/update', {
+        method: 'PUT',
+        body: JSON.stringify({ name: repositoryName, url: bobChartURL }),
+      });
+      expect(bobUpdate.status).toBe(404);
+
+      const bobInstall = await browserFetch(bobPage, '/clusters/oidc/helm/release/install', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'bob-cannot-use-alice-chart',
+          namespace: 'default',
+          description: 'isolation regression',
+          chart: `${repositoryName}/alice-chart`,
+          version: '1.0.0',
+          values: '',
+        }),
+      });
+      expect(bobInstall.status, bobInstall.body).toBe(400);
+
+      const bobUpgrade = await browserFetch(bobPage, '/clusters/oidc/helm/releases/upgrade', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: 'bob-cannot-use-alice-chart',
+          namespace: 'default',
+          description: 'isolation regression',
+          chart: `${repositoryName}/alice-chart`,
+          version: '1.0.0',
+          values: '',
+        }),
+      });
+      expect(bobUpgrade.status, bobUpgrade.body).toBe(400);
+
+      const aliceStillOwns = await browserFetch(alicePage, '/clusters/oidc/helm/repositories', {});
+      expect(JSON.parse(aliceStillOwns.body).repositories).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: repositoryName, url: aliceChartURL }),
+        ])
+      );
+
+      const bobAdd = await browserFetch(bobPage, '/clusters/oidc/helm/repositories', {
+        method: 'POST',
+        body: JSON.stringify({ name: repositoryName, url: bobChartURL }),
+      });
+      expect(bobAdd.status, bobAdd.body).toBe(200);
+
+      const aliceCharts = await browserFetch(alicePage, '/clusters/oidc/helm/charts', {});
+      const bobCharts = await browserFetch(bobPage, '/clusters/oidc/helm/charts', {});
+      expect(JSON.parse(aliceCharts.body).charts).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: `${repositoryName}/alice-chart` })])
+      );
+      expect(JSON.parse(bobCharts.body).charts).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: `${repositoryName}/bob-chart` })])
+      );
+      expect(JSON.parse(aliceCharts.body).charts).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: `${repositoryName}/bob-chart` })])
+      );
+
+      const aliceUpdate = await browserFetch(alicePage, '/clusters/oidc/helm/repositories/update', {
+        method: 'PUT',
+        body: JSON.stringify({ name: repositoryName, url: aliceChartURL }),
+      });
+      expect(aliceUpdate.status, aliceUpdate.body).toBe(200);
+
+      const aliceDelete = await browserFetch(
+        alicePage,
+        `/clusters/oidc/helm/repositories/remove?name=${repositoryName}`,
+        { method: 'DELETE' }
+      );
+      expect(aliceDelete.status, aliceDelete.body).toBe(200);
+
+      const bobStillOwns = await browserFetch(bobPage, '/clusters/oidc/helm/repositories', {});
+      expect(JSON.parse(bobStillOwns.body).repositories).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: repositoryName, url: bobChartURL }),
+        ])
+      );
+    } finally {
+      await aliceContext.close();
+      await bobContext.close();
     }
   });
 });

@@ -2,6 +2,7 @@ node_modules/
 /.env
 /test-results/
 /playwright-report/
+/.headlamp-e2e-backend
 /playwright/.cache/
 /pomerium/generated/
 /test-results/
