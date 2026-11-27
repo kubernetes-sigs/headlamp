@@ -53,13 +53,15 @@ import (
 )
 
 var (
-	_                          genericclioptions.RESTClientGetter = &restConfigGetter{}
-	settings                                                      = cli.New()
-	statusCacheTimeout                                            = 20 * time.Minute
-	maxUserRepositoryStores                                       = 256
-	userRepositoryStoreMu      sync.Mutex
-	activeUserRepositoryStores = map[string]int{}
-	actionStatusAliasMu        sync.Mutex
+	_                              genericclioptions.RESTClientGetter = &restConfigGetter{}
+	settings                                                          = cli.New()
+	statusCacheTimeout                                                = 20 * time.Minute
+	maxUserRepositoryStores                                           = 256
+	maxActionStatusNamespaces                                         = 64
+	maxActionStatusNamespaceLength                                    = 63
+	userRepositoryStoreMu          sync.Mutex
+	activeUserRepositoryStores     = map[string]int{}
+	actionStatusAliasMu            sync.Mutex
 )
 
 const (
@@ -916,14 +918,49 @@ func (r *restConfigGetter) ToRESTMapper() (meta.RESTMapper, error) {
 	return expander, nil
 }
 
+// stat is the public-safe action cache value; Err is a terminal error string,
+// never an upstream credential-bearing object.
 type stat struct {
 	Status string
 	Err    *string
 }
 
-// getReleaseStatus returns the status of the release.
+// actionStatusAlias tracks live namespace candidates for legacy status polling
+// that omits namespace. Expired candidates are ignored when resolving aliases.
+type actionStatusAlias struct {
+	Namespaces    map[string]time.Time
+	Overflow      bool
+	OverflowUntil time.Time
+}
+
+// releaseStatusKey hashes owner scope, namespace, action, and release into an
+// unguessable cache key, preventing cross-user and cross-cluster collisions.
+func (h *Handler) releaseStatusKey(actionName, namespace, releaseName string) string {
+	sum := sha256.Sum256([]byte(
+		h.actionStatusScope + "\x00" + namespace + "\x00" + actionName + "\x00" + releaseName,
+	))
+
+	return "helm_status_" + hex.EncodeToString(sum[:])
+}
+
+// actionStatusAliasKey identifies a compatibility alias within one owner scope.
+func (h *Handler) actionStatusAliasKey(actionName, releaseName string) string {
+	sum := sha256.Sum256([]byte(
+		h.actionStatusScope + "\x00" + actionName + "\x00" + releaseName,
+	))
+
+	return "helm_status_alias_" + hex.EncodeToString(sum[:])
+}
+
+// getReleaseStatus returns the status from the handler's scope and namespace.
 func (h *Handler) getReleaseStatus(actionName, releaseName string) (*stat, error) {
-	key := "helm_" + actionName + "_" + releaseName
+	return h.getReleaseStatusForNamespace(actionName, "", releaseName)
+}
+
+// getReleaseStatusForNamespace returns status only from the handler's owner
+// scope and exact namespace; a miss is never retried across other namespaces.
+func (h *Handler) getReleaseStatusForNamespace(actionName, namespace, releaseName string) (*stat, error) {
+	key := h.releaseStatusKey(actionName, namespace, releaseName)
 
 	value, err := h.Cache.Get(context.Background(), key)
 	if err != nil {
@@ -959,7 +996,16 @@ func (h *Handler) getReleaseStatus(actionName, releaseName string) (*stat, error
 // action_name is the name of the action, e.g. install, upgrade, delete
 // status is one of the following: processing, success, failed.
 func (h *Handler) setReleaseStatus(actionName, releaseName, status string, err error) error {
-	key := "helm_" + actionName + "_" + releaseName
+	return h.setReleaseStatusForNamespace(actionName, "", releaseName, status, err)
+}
+
+// setReleaseStatusForNamespace stores processing/success/failure status in the
+// caller's owner and namespace scope, then updates the compatibility alias.
+func (h *Handler) setReleaseStatusForNamespace(
+	actionName, namespace, releaseName, status string,
+	err error,
+) error {
+	key := h.releaseStatusKey(actionName, namespace, releaseName)
 
 	stat := stat{
 		Status: status,
@@ -978,11 +1024,123 @@ func (h *Handler) setReleaseStatus(actionName, releaseName, status string, err e
 		return cacheErr
 	}
 
-	return nil
+	return h.recordActionStatusNamespace(actionName, namespace, releaseName)
+}
+
+// recordActionStatusNamespace records a live namespace candidate for legacy
+// namespace-less polling while retaining expiration timestamps for each entry.
+func (h *Handler) recordActionStatusNamespace(actionName, namespace, releaseName string) error {
+	if len(namespace) > maxActionStatusNamespaceLength {
+		return fmt.Errorf("namespace is longer than %d characters", maxActionStatusNamespaceLength)
+	}
+
+	actionStatusAliasMu.Lock()
+	defer actionStatusAliasMu.Unlock()
+
+	key := h.actionStatusAliasKey(actionName, releaseName)
+	alias := actionStatusAlias{Namespaces: map[string]time.Time{}}
+
+	value, err := h.Cache.Get(context.Background(), key)
+	if err == nil {
+		data, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			return marshalErr
+		}
+
+		if unmarshalErr := json.Unmarshal(data, &alias); unmarshalErr != nil {
+			return unmarshalErr
+		}
+	}
+
+	if alias.Namespaces == nil {
+		alias.Namespaces = map[string]time.Time{}
+	}
+
+	now := time.Now()
+	for candidate, expires := range alias.Namespaces {
+		if !expires.After(now) {
+			delete(alias.Namespaces, candidate)
+		}
+	}
+
+	if alias.Overflow && !alias.OverflowUntil.After(now) {
+		alias.Overflow = false
+		alias.OverflowUntil = time.Time{}
+	}
+
+	_, exists := alias.Namespaces[namespace]
+	if !exists && len(alias.Namespaces) >= maxActionStatusNamespaces {
+		alias.Overflow = true
+		alias.OverflowUntil = now.Add(statusCacheTimeout)
+	} else {
+		alias.Namespaces[namespace] = now.Add(statusCacheTimeout)
+	}
+
+	return h.Cache.SetWithTTL(context.Background(), key, alias, statusCacheTimeout)
+}
+
+// readActionStatusAlias loads the namespace candidates retained for one
+// verified owner/action/release compatibility lookup.
+func (h *Handler) readActionStatusAlias(actionName, releaseName string) (actionStatusAlias, error) {
+	value, err := h.Cache.Get(context.Background(), h.actionStatusAliasKey(actionName, releaseName))
+	if err != nil {
+		return actionStatusAlias{}, err
+	}
+
+	data, err := json.Marshal(value)
+	if err != nil {
+		return actionStatusAlias{}, err
+	}
+
+	var alias actionStatusAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return actionStatusAlias{}, err
+	}
+
+	return alias, nil
+}
+
+// actionStatusNamespace resolves legacy namespace-less polling only when exactly
+// one live namespace candidate exists. Ambiguous or expired aliases are errors.
+func (h *Handler) actionStatusNamespace(actionName, releaseName string) (string, error) {
+	alias, err := h.readActionStatusAlias(actionName, releaseName)
+	if err != nil {
+		return "", err
+	}
+
+	if alias.Overflow && alias.OverflowUntil.After(time.Now()) {
+		return "", errors.New("namespace is required for ambiguous release status")
+	}
+
+	now := time.Now()
+	liveNamespace := ""
+	liveCount := 0
+
+	for namespace, expires := range alias.Namespaces {
+		if expires.After(now) {
+			liveNamespace = namespace
+			liveCount++
+		}
+	}
+
+	if liveCount != 1 {
+		return "", errors.New("namespace is required for ambiguous release status")
+	}
+
+	return liveNamespace, nil
 }
 
 func (h *Handler) setReleaseStatusSilent(actionName, releaseName, status string, err error) {
-	cacheErr := h.setReleaseStatus(actionName, releaseName, status, err)
+	h.setReleaseStatusSilentForNamespace(actionName, "", releaseName, status, err)
+}
+
+// setReleaseStatusSilentForNamespace records a namespace-scoped terminal status
+// and logs cache failures because worker goroutines cannot write to the client.
+func (h *Handler) setReleaseStatusSilentForNamespace(
+	actionName, namespace, releaseName, status string,
+	err error,
+) {
+	cacheErr := h.setReleaseStatusForNamespace(actionName, namespace, releaseName, status, err)
 	if cacheErr != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: releaseName, "status": status},
 			cacheErr, "unable to set status")
