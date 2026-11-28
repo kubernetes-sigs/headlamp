@@ -80,6 +80,7 @@
   "Desired": "",
   "Device Classes": "",
   "Devices (alpha)": "",
+  "Disaggregated Sets": "",
   "Drain": "ड्रेन",
   "Drain Node": "नोड ड्रेन करें",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",

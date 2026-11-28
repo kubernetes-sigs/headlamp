@@ -80,6 +80,7 @@
   "Desired": "Önskad",
   "Device Classes": "",
   "Devices (alpha)": "",
+  "Disaggregated Sets": "",
   "Drain": "Rensa",
   "Drain Node": "Rensa nod",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",

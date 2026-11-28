@@ -80,6 +80,7 @@
   "Desired": "",
   "Device Classes": "",
   "Devices (alpha)": "",
+  "Disaggregated Sets": "",
   "Drain": "驱逐",
   "Drain Node": "驱逐节点",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
