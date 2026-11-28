@@ -44,7 +44,7 @@ interface MetricValueStatus {
 }
 
 function metricValueStatus(status: MetricValueStatus, t: Function): string {
-  if (status.averageUtilization) {
+  if (status.averageUtilization !== undefined && status.averageUtilization !== null) {
     return `${status.averageUtilization}%`;
   }
   if (status.averageValue) {
@@ -302,20 +302,14 @@ class HPA extends KubeObject<KubeHPA> {
               }
               if (spec.resource.target.type === 'Utilization') {
                 definition = `${definition} ${defineMetricTarget(spec.resource.target)}`;
-                if (status) {
+                if (status?.resource) {
                   value = `${
-                    status.resource
-                      ? status.resource.current.averageUtilization
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageUtilization ?? t('translation|<unknown>')
                   }% (${
-                    status.resource
-                      ? status.resource.current.averageValue
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageValue ?? t('translation|<unknown>')
                   })/${metricTargetValue(spec.resource.target)}`;
                   shortValue = `${
-                    status.resource
-                      ? status.resource.current.averageUtilization
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageUtilization ?? t('translation|<unknown>')
                   }% /${metricTargetValue(spec.resource.target)}`;
                 } else {
                   value = `${t('translation|<unknown>')}/${metricTargetValue(

@@ -283,8 +283,42 @@ describe('HPA class', () => {
       },
     } as any);
     const partialMetrics = hpaPartialStatus.metrics(mockT);
-    expect(partialMetrics[0].value).toBe('<unknown>% (<unknown>)/0%');
-    expect(partialMetrics[0].shortValue).toBe('<unknown>% /0%');
+    expect(partialMetrics[0].value).toBe('<unknown>/0%');
+    expect(partialMetrics[0].shortValue).toBe('<unknown>/0%');
+
+    // ContainerResource Utilization with averageUtilization of 0 should show 0%, not <unknown>
+    const hpaContainerZero = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'app',
+              name: 'cpu',
+              target: { type: 'Utilization', averageUtilization: 50 },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'app',
+              name: 'cpu',
+              current: { averageUtilization: 0 },
+            },
+          },
+        ],
+      },
+    } as any);
+    const containerZeroMetrics = hpaContainerZero.metrics(mockT);
+    expect(containerZeroMetrics[0].value).toBe('0%/50%');
+    expect(containerZeroMetrics[0].shortValue).toBe('0%/50%');
   });
 
   it('resolves referenceObject when target kind is known and returns null otherwise', () => {
