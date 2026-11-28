@@ -382,7 +382,7 @@ func normalizeCacheRequest(r *http.Request, baseURL string) (*http.Request, bool
 
 	u := *r.URL
 	u.Path = cachePath
-	clone := r.Clone(r.Context())
+	clone := r.WithContext(r.Context())
 	clone.URL = &u
 
 	return clone, true

@@ -402,17 +402,43 @@ func runCacheMiddlewareBaseURLTest(t *testing.T, name, baseURL string) {
 		subrouter = baseRoute.PathPrefix(baseURL).Subrouter()
 	}
 
-	handleClusterAPI(cfg, subrouter)
+	type forwardedReq struct {
+		method string
+		path   string
+	}
+	var forwardedMu sync.Mutex
+	var forwarded []forwardedReq
+
+	downstreamSpy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwardedMu.Lock()
+		forwarded = append(forwarded, forwardedReq{method: r.Method, path: r.URL.Path})
+		forwardedMu.Unlock()
+		clusterRequestHandler(cfg).ServeHTTP(w, r)
+	})
+	subrouter.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(
+		cfg.authenticatedHandler(CacheMiddleWare(cfg)(downstreamSpy)),
+	)
+
+	getForwarded := func() []forwardedReq {
+		forwardedMu.Lock()
+		defer forwardedMu.Unlock()
+		out := make([]forwardedReq, len(forwarded))
+		copy(out, forwarded)
+		return out
+	}
 
 	reqPath := baseURL + "/clusters/cache-switch/api/v1/pods"
-	doReq := func(method string) *httptest.ResponseRecorder {
+	doReqWithToken := func(method, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), method, reqPath, nil)
-		req.Header.Set("Authorization", "Bearer user")
+		req.Header.Set("Authorization", "Bearer "+token)
 
 		rec := httptest.NewRecorder()
 		baseRoute.ServeHTTP(rec, req)
 
 		return rec
+	}
+	doReq := func(method string) *httptest.ResponseRecorder {
+		return doReqWithToken(method, "user")
 	}
 
 	// Poll until the shared watch is ready and a GET is served from cache.
@@ -433,17 +459,40 @@ func runCacheMiddlewareBaseURLTest(t *testing.T, name, baseURL string) {
 
 	// A subsequent GET must hit the cache without calling the upstream pod handler.
 	requestsAfterSeed := podRequests.Load()
+	forwardedAfterSeed := getForwarded()
+	require.NotEmpty(t, forwardedAfterSeed)
+	for _, f := range forwardedAfterSeed {
+		assert.Equal(t, http.MethodGet, f.method)
+		assert.Equal(t, reqPath, f.path)
+	}
+
 	hit := doReq(http.MethodGet)
 	require.Equal(t, http.StatusOK, hit.Code)
 	assert.Equal(t, "true", hit.Header().Get("X-HEADLAMP-CACHE"))
 	assert.Equal(t, requestsAfterSeed, podRequests.Load())
+	assert.Equal(t, forwardedAfterSeed, getForwarded())
 
-	// A mutation request must invalidate the cached GET.
+	// A denied user requesting the warmed shared-cache entry must receive 403 without exposing payload or hitting upstream.
+	denied := doReqWithToken(http.MethodGet, "denied-user")
+	require.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
+	assert.NotContains(t, denied.Body.String(), "base-url-pod")
+	assert.Equal(t, requestsAfterSeed, podRequests.Load())
+	assert.Equal(t, forwardedAfterSeed, getForwarded())
+
+	// A mutation request must invalidate the cached GET and be forwarded exactly once with the original path.
 	mut := doReq(http.MethodPost)
 	require.Equal(t, http.StatusOK, mut.Code)
+
+	forwardedAfterMut := getForwarded()
+	require.Len(t, forwardedAfterMut, len(forwardedAfterSeed)+1)
+	assert.Equal(t, forwardedReq{method: http.MethodPost, path: reqPath}, forwardedAfterMut[len(forwardedAfterMut)-1])
 
 	afterMut := doReq(http.MethodGet)
 	require.Equal(t, http.StatusOK, afterMut.Code)
 	assert.Empty(t, afterMut.Header().Get("X-HEADLAMP-CACHE"))
 	assert.Greater(t, podRequests.Load(), requestsAfterSeed)
+
+	forwardedAfterRefresh := getForwarded()
+	require.Len(t, forwardedAfterRefresh, len(forwardedAfterMut)+1)
+	assert.Equal(t, forwardedReq{method: http.MethodGet, path: reqPath}, forwardedAfterRefresh[len(forwardedAfterRefresh)-1])
 }
