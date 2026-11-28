@@ -28,6 +28,7 @@ import ReplicaSet from '../../lib/k8s/replicaSet';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import type { Workload, WorkloadClass } from '../../lib/k8s/Workload';
 import { getReadyReplicas, getTotalReplicas } from '../../lib/util';
+import { useNamespaces } from '../../redux/filterSlice';
 import Link from '../common/Link';
 import { PageGrid } from '../common/Resource';
 import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
@@ -40,23 +41,24 @@ interface WorkloadDict {
 }
 
 export default function Overview() {
-  const podsList = Pod.useList();
+  const listOptions = { namespace: useNamespaces() };
+  const podsList = Pod.useList(listOptions);
   const [pods] = podsList;
-  const deploymentsList = Deployment.useList();
+  const deploymentsList = Deployment.useList(listOptions);
   const [deployments] = deploymentsList;
-  const statefulSetsList = StatefulSet.useList();
+  const statefulSetsList = StatefulSet.useList(listOptions);
   const [statefulSets] = statefulSetsList;
-  const daemonSetsList = DaemonSet.useList();
+  const daemonSetsList = DaemonSet.useList(listOptions);
   const [daemonSets] = daemonSetsList;
-  const replicaSetsList = ReplicaSet.useList();
+  const replicaSetsList = ReplicaSet.useList(listOptions);
   const [replicaSets] = replicaSetsList;
-  const jobsList = Job.useList();
+  const jobsList = Job.useList(listOptions);
   const [jobs] = jobsList;
-  const cronJobsList = CronJob.useList();
+  const cronJobsList = CronJob.useList(listOptions);
   const [cronJobs] = cronJobsList;
-  const jobSetsList = JobSet.useList();
+  const jobSetsList = JobSet.useList(listOptions);
   const [jobSets] = jobSetsList;
-  const leaderWorkerSetsList = LeaderWorkerSet.useList();
+  const leaderWorkerSetsList = LeaderWorkerSet.useList(listOptions);
   const [leaderWorkerSets] = leaderWorkerSetsList;
   const lists = [
     podsList,
