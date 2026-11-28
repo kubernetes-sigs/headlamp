@@ -131,9 +131,11 @@ describe('KubeObjectGlance', () => {
   it('loads events once, converts them, and displays only the first five', async () => {
     const resource = { matches: [] } as any;
     mocks.objectEvents.mockResolvedValue(
+      // All events share one timestamp so this test exercises the
+      // five-item cut-off, not the recency ordering (covered below).
       Array.from({ length: 7 }, (_, index) => ({
         message: `event-${index + 1}`,
-        lastOccurrence: `time-${index + 1}`,
+        lastOccurrence: '2026-11-28T13:03:42Z',
       }))
     );
 
@@ -141,13 +143,42 @@ describe('KubeObjectGlance', () => {
 
     expect(await screen.findByText('Events')).toBeInTheDocument();
     expect(screen.getByLabelText('event-1')).toBeInTheDocument();
-    expect(screen.getByText('time-5:mini')).toBeInTheDocument();
+    expect(screen.getByLabelText('event-5')).toBeInTheDocument();
+    expect(screen.getAllByText('2026-11-28T13:03:42Z:mini')).toHaveLength(5);
     expect(screen.queryByText('event-6')).not.toBeInTheDocument();
-    expect(screen.queryByText('time-6:mini')).not.toBeInTheDocument();
+    expect(screen.queryByText('event-7')).not.toBeInTheDocument();
     expect(mocks.objectEvents).toHaveBeenCalledWith(resource);
 
     rerender(<KubeObjectGlance resource={{ matches: ['Pod'] } as any} />);
     expect(mocks.objectEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the five most recent events instead of the five oldest', async () => {
+    const resource = { matches: [] } as any;
+    mocks.objectEvents.mockResolvedValue([
+      { message: 'Scheduled', lastOccurrence: '2026-11-28T13:03:42Z' },
+      { message: 'Pulled', lastOccurrence: '2026-11-28T13:03:42Z' },
+      { message: 'Created', lastOccurrence: '2026-11-28T13:03:42Z' },
+      { message: 'Started', lastOccurrence: '2026-11-28T13:03:42Z' },
+      { message: 'Pulled again', lastOccurrence: '2026-11-28T13:04:31Z' },
+      { message: 'Created again', lastOccurrence: '2026-11-28T13:04:31Z' },
+      { message: 'Started again', lastOccurrence: '2026-11-28T13:04:31Z' },
+      { message: 'BackOff', lastOccurrence: '2026-11-28T13:05:12Z' },
+    ]);
+
+    render(<KubeObjectGlance resource={resource} />);
+
+    expect(await screen.findByText('Events')).toBeInTheDocument();
+    // The newest event must be visible even though it arrived last.
+    expect(screen.getByLabelText('BackOff')).toBeInTheDocument();
+    expect(screen.getByText('2026-11-28T13:05:12Z:mini')).toBeInTheDocument();
+    // The three 13:04 events are shown; of the four tied at 13:03, the
+    // first one in API order fills the last slot (stable sort).
+    expect(screen.getByText('Scheduled')).toBeInTheDocument();
+    // The remaining oldest events are cut off instead of the newest ones.
+    expect(screen.queryByText('Pulled')).not.toBeInTheDocument();
+    expect(screen.queryByText('Created')).not.toBeInTheDocument();
+    expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
   it('renders no sections when the resource is unsupported and has no events', async () => {

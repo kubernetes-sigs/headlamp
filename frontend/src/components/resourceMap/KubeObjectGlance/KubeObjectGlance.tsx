@@ -37,6 +37,17 @@ import { ReplicaSetGlance } from './ReplicaSetGlance';
 import { ServiceGlance } from './ServiceGlance';
 
 /**
+ * Milliseconds since the epoch of an event's last occurrence, or 0 when it
+ * has no parseable timestamp. The fallback matters: without it the
+ * comparator below returns NaN and Array.sort reorders the events
+ * arbitrarily instead of keeping their original order.
+ */
+function lastOccurrenceTime(event: Event): number {
+  const time = new Date(event.lastOccurrence).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/**
  * Little Popup preview of a Kube object
  */
 export const KubeObjectGlance = memo(({ resource }: { resource: KubeObject }) => {
@@ -82,7 +93,10 @@ export const KubeObjectGlance = memo(({ resource }: { resource: KubeObject }) =>
           <Icon icon="mdi:message-notification" />
           {t('glossary|Events')}
         </Box>
-        {events.slice(0, 5).map(it => (
+        {[...events]
+          .sort((a, b) => lastOccurrenceTime(b) - lastOccurrenceTime(a))
+          .slice(0, 5)
+          .map(it => (
           <Box
             display="flex"
             gap={1}
