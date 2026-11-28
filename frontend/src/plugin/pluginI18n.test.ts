@@ -382,6 +382,405 @@ describe('pluginI18n', () => {
       expect(await textWhenResolved).toBe('Bonjour');
     });
 
+    it('lets concurrent getters share a held language switch', async () => {
+      let releaseDe: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          await deHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+      });
+
+      await initializePluginI18n(
+        'concurrent-switch-plugin',
+        { name: 'concurrent-switch-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/concurrent-switch-plugin'
+      );
+      setAppLanguage('de');
+
+      const translations = Promise.all([
+        getPluginTranslation('concurrent-switch-plugin'),
+        getPluginTranslation('concurrent-switch-plugin'),
+      ]);
+      setTimeout(releaseDe, 0);
+
+      const [first, second] = await translations;
+      expect(first('Hello')).toBe('Hallo');
+      expect(second('Hello')).toBe('Hallo');
+    });
+
+    it('lets a newer language finish while an obsolete fetch remains pending', async () => {
+      let releaseDe: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          await deHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        if (String(url).includes('/locales/fr/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Bonjour' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+
+      await initializePluginI18n(
+        'obsolete-fetch-plugin',
+        { name: 'obsolete-fetch-plugin', headlamp: { i18n: ['en', 'de', 'fr'] } },
+        '/plugins/obsolete-fetch-plugin'
+      );
+
+      setAppLanguage('de');
+      const textWhenResolved = getPluginTranslation('obsolete-fetch-plugin').then(t => t('Hello'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      setAppLanguage('fr');
+      await changePluginLanguage('fr');
+
+      let result = 'still pending';
+      textWhenResolved.then(text => {
+        result = text;
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      try {
+        expect(result).toBe('Bonjour');
+      } finally {
+        releaseDe();
+      }
+    });
+
+    it('keeps late getters and hooks pending while the current bundle loads', async () => {
+      let releaseEn: () => void = () => {};
+      let markEnStarted: () => void = () => {};
+      const enHeld = new Promise<void>(resolve => (releaseEn = resolve));
+      const enStarted = new Promise<void>(resolve => (markEnStarted = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/en/')) {
+          markEnStarted();
+          await enHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hello!' }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      });
+
+      const startup = initializePluginI18n(
+        'cold-current-locale-plugin',
+        { name: 'cold-current-locale-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/cold-current-locale-plugin'
+      );
+      await enStarted;
+      const translation = getPluginTranslation('cold-current-locale-plugin').then(t => t('Hello'));
+      const { result } = renderHook(() => useTranslation('cold-current-locale-plugin'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(result.current.ready).toBe(false);
+      expect(result.current.t('Hello')).toBe('');
+      let resolved = 'still pending';
+      translation.then(text => {
+        resolved = text;
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(resolved).toBe('still pending');
+
+      releaseEn();
+      await startup;
+      await expect(translation).resolves.toBe('Hello!');
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('Hello')).toBe('Hello!');
+    });
+
+    it('does not wait on an obsolete first-load locale', async () => {
+      let releaseDe: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      setAppLanguage('de');
+
+      let markDeStarted: () => void = () => {};
+      const deStarted = new Promise<void>(resolve => (markDeStarted = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          markDeStarted();
+          await deHeld;
+        }
+        if (String(url).includes('/locales/fr/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Bonjour' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+      });
+
+      const startup = initializePluginI18n(
+        'obsolete-first-load-plugin',
+        { name: 'obsolete-first-load-plugin', headlamp: { i18n: ['de', 'fr'] } },
+        '/plugins/obsolete-first-load-plugin'
+      );
+      const earlyTranslation = getPluginTranslation('obsolete-first-load-plugin');
+      await deStarted;
+      setAppLanguage('fr');
+      await changePluginLanguage('fr');
+      const textWhenResolved = earlyTranslation.then(t => t('Hello'));
+
+      const result = await Promise.race([
+        textWhenResolved,
+        new Promise<string>(resolve => setTimeout(() => resolve('still pending'), 25)),
+      ]);
+      releaseDe();
+      await startup;
+
+      expect(result).toBe('Bonjour');
+    });
+
+    it('keeps hooks waiting while a cached instance catches up', async () => {
+      let releaseEn: () => void = () => {};
+      let releaseDe: () => void = () => {};
+      let markDeStarted: () => void = () => {};
+      const enHeld = new Promise<void>(resolve => (releaseEn = resolve));
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      const deStarted = new Promise<void>(resolve => (markDeStarted = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/en/')) {
+          await enHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+        }
+        if (String(url).includes('/locales/de/')) {
+          markDeStarted();
+          await deHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      });
+
+      const startup = initializePluginI18n(
+        'hook-during-catch-up-plugin',
+        { name: 'hook-during-catch-up-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/hook-during-catch-up-plugin'
+      );
+      setAppLanguage('de');
+      releaseEn();
+      await deStarted;
+
+      const { result } = renderHook(() => useTranslation('hook-during-catch-up-plugin'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(result.current.ready).toBe(false);
+
+      releaseDe();
+      await startup;
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('Hello')).toBe('Hallo');
+    });
+
+    it('reports a newly mounted cached hook as not ready during a switch', async () => {
+      let releaseDe: () => void = () => {};
+      let markDeStarted: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      const deStarted = new Promise<void>(resolve => (markDeStarted = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          markDeStarted();
+          await deHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+      });
+
+      await initializePluginI18n(
+        'cached-hook-switch-plugin',
+        { name: 'cached-hook-switch-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/cached-hook-switch-plugin'
+      );
+      setAppLanguage('de');
+      const switchToDe = changePluginLanguage('de');
+      await deStarted;
+
+      const { result } = renderHook(() => useTranslation('cached-hook-switch-plugin'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(result.current.ready).toBe(false);
+      expect(result.current.t('Hello')).toBe('');
+
+      releaseDe();
+      await switchToDe;
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('Hello')).toBe('Hallo');
+    });
+
+    it('does not let a hook restore a superseded language', async () => {
+      const release: Record<string, () => void> = {};
+      const held: Record<string, Promise<void>> = {};
+      for (const locale of ['de', 'fr']) {
+        held[locale] = new Promise<void>(resolve => (release[locale] = resolve));
+      }
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          await held.de;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        if (String(url).includes('/locales/fr/')) {
+          await held.fr;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Bonjour' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+      });
+
+      await initializePluginI18n(
+        'mounted-hook-supersession-plugin',
+        { name: 'mounted-hook-supersession-plugin', headlamp: { i18n: ['en', 'de', 'fr'] } },
+        '/plugins/mounted-hook-supersession-plugin'
+      );
+      const { result, rerender } = renderHook(() =>
+        useTranslation('mounted-hook-supersession-plugin')
+      );
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      setAppLanguage('de');
+      rerender();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      setAppLanguage('fr');
+      rerender();
+      release.de();
+      release.fr();
+
+      await waitFor(() => expect(result.current.t('Hello')).toBe('Bonjour'));
+      expect(result.current.i18n?.language).toBe('fr');
+    });
+
+    it('waits for the current declared fallback before returning a getter', async () => {
+      let releaseEn: () => void = () => {};
+      const enHeld = new Promise<void>(resolve => (releaseEn = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/en/')) {
+          await enHeld;
+          return { ok: true, status: 200, json: async () => ({ EnglishOnly: 'English' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+      });
+      setAppLanguage('de');
+
+      const startup = initializePluginI18n(
+        'getter-fallback-plugin',
+        { name: 'getter-fallback-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/getter-fallback-plugin'
+      );
+      const translation = getPluginTranslation('getter-fallback-plugin').then(t =>
+        t('EnglishOnly')
+      );
+      await new Promise(resolve => setTimeout(resolve, 0));
+      let settled = false;
+      translation.then(() => {
+        settled = true;
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+
+      releaseEn();
+      await startup;
+      await expect(translation).resolves.toBe('English');
+    });
+
+    it('does not wait on an obsolete fallback fetch', async () => {
+      let releaseZh: () => void = () => {};
+      const zhHeld = new Promise<void>(resolve => (releaseZh = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/zh/translation.json')) {
+          await zhHeld;
+          return { ok: true, status: 200, json: async () => ({ Region: '繁體中文' }) };
+        }
+        if (String(url).includes('/locales/zh-TW/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: '你好' }) };
+        }
+        if (String(url).includes('/locales/fr/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Bonjour' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+
+      setAppLanguage('zh-TW');
+      i18next.languages = ['zh-TW', 'zh', 'en'];
+      const startup = initializePluginI18n(
+        'obsolete-fallback-plugin',
+        { name: 'obsolete-fallback-plugin', headlamp: { i18n: ['zh-TW', 'zh', 'fr', 'en'] } },
+        '/plugins/obsolete-fallback-plugin'
+      );
+      const earlyTranslation = getPluginTranslation('obsolete-fallback-plugin');
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      setAppLanguage('fr');
+      i18next.languages = ['fr', 'en'];
+      await changePluginLanguage('fr');
+      const freshTranslation = await getPluginTranslation('obsolete-fallback-plugin');
+      expect(freshTranslation('Hello')).toBe('Bonjour');
+
+      let settled = 'still pending';
+      Promise.all([startup, earlyTranslation]).then(() => {
+        settled = 'done';
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      try {
+        expect(settled).toBe('done');
+      } finally {
+        releaseZh();
+      }
+    });
+
+    it('waits for a declared English fallback', async () => {
+      let releaseEn: () => void = () => {};
+      const enHeld = new Promise<void>(resolve => (releaseEn = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/en/')) {
+          await enHeld;
+          return { ok: true, status: 200, json: async () => ({ EnglishOnly: 'English' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+      });
+
+      setAppLanguage('de');
+      const startup = initializePluginI18n(
+        'english-fallback-plugin',
+        { name: 'english-fallback-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/english-fallback-plugin'
+      );
+      const { result } = renderHook(() => useTranslation('english-fallback-plugin'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(result.current.ready).toBe(false);
+
+      releaseEn();
+      await startup;
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('EnglishOnly')).toBe('English');
+    });
+
+    it('reports an existing hook as not ready after the app language changes', async () => {
+      let releaseDe: () => void = () => {};
+      let markDeStarted: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      const deStarted = new Promise<void>(resolve => (markDeStarted = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/de/')) {
+          markDeStarted();
+          await deHeld;
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+      });
+
+      await initializePluginI18n(
+        'existing-hook-switch-plugin',
+        { name: 'existing-hook-switch-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/existing-hook-switch-plugin'
+      );
+      const { result, rerender } = renderHook(() => useTranslation('existing-hook-switch-plugin'));
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      setAppLanguage('de');
+      rerender();
+      await deStarted;
+      expect(result.current.ready).toBe(false);
+      expect(result.current.t('Hello')).toBe('');
+
+      releaseDe();
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('Hello')).toBe('Hallo');
+    });
+
     it("does not cancel another plugin's language change", async () => {
       let releaseA: () => void = () => {};
       const aHeld = new Promise<void>(resolve => (releaseA = resolve));
@@ -412,6 +811,82 @@ describe('pluginI18n', () => {
       releaseA();
       await switchAll;
       expect(tA('Hello')).toBe('Olá');
+    });
+
+    it('supersedes the same resolved language when its fallback chain changes', async () => {
+      let releasePt: () => void = () => {};
+      const ptHeld = new Promise<void>(resolve => (releasePt = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/pt-PT/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Olá' }) };
+        }
+        if (String(url).includes('/locales/pt/')) {
+          await ptHeld;
+          return { ok: true, status: 200, json: async () => ({ Region: 'Portugal' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+
+      await initializePluginI18n(
+        'resolved-chain-plugin',
+        { name: 'resolved-chain-plugin', headlamp: { i18n: ['en', 'pt', 'pt-PT'] } },
+        '/plugins/resolved-chain-plugin'
+      );
+      i18next.language = 'pt';
+      i18next.resolvedLanguage = 'pt-PT';
+      i18next.languages = ['pt-PT', 'pt', 'en'];
+      const pending = getPluginTranslation('resolved-chain-plugin').then(t => t('Hello'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      i18next.language = 'pt-PT';
+      i18next.resolvedLanguage = 'pt-PT';
+      i18next.languages = ['pt-PT', 'en'];
+      const switchToExplicit = changePluginLanguage('pt-PT');
+      const result = await Promise.race([
+        pending,
+        new Promise<string>(resolve => setTimeout(() => resolve('still pending'), 25)),
+      ]);
+
+      try {
+        expect(result).toBe('Olá');
+        await switchToExplicit;
+        releasePt();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const retained = await getPluginTranslation('resolved-chain-plugin');
+        expect(retained('Region', 'English region')).toBe('English region');
+      } finally {
+        releasePt();
+      }
+    });
+
+    it('uses the resolved legacy language and retains its declared fallback', async () => {
+      serveTranslations({
+        en: { Hello: 'Hello' },
+        pt: { Region: 'Portugal' },
+        'pt-PT': { Hello: 'Olá' },
+      });
+      await initializePluginI18n(
+        'legacy-portuguese-plugin',
+        {
+          name: 'legacy-portuguese-plugin',
+          headlamp: { i18n: ['en', 'pt', 'pt-PT'] },
+        },
+        '/plugins/legacy-portuguese-plugin'
+      );
+      const t = await getPluginTranslation('legacy-portuguese-plugin');
+
+      i18next.language = 'pt';
+      i18next.resolvedLanguage = 'pt-PT';
+      await changePluginLanguage('pt');
+
+      expect(t('Hello')).toBe('Olá');
+      expect(t('Region')).toBe('Portugal');
+      expect(localeUrls(fetchSpy)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('/locales/pt-PT/translation.json'),
+          expect.stringContaining('/locales/pt/translation.json'),
+        ])
+      );
     });
 
     it('starts a translator kept from before startup in the current language', async () => {
@@ -490,6 +965,14 @@ describe('pluginI18n', () => {
       expect(t('missing.key', 'Hello {{name}}', { name: 'prod' })).toBe('Hello prod');
     });
 
+    it('returns an interpolated key for the package name constructor', async () => {
+      await initializePluginI18n('constructor', { name: 'constructor' }, '/plugins/constructor');
+
+      const t = await getPluginTranslation('constructor');
+
+      expect(t('Cannot reach {{name}}', { name: 'prod' })).toBe('Cannot reach prod');
+    });
+
     it('returns the key, interpolated, for a plugin without declared locales', async () => {
       await initializePluginI18n(
         'nonhook-no-i18n-plugin',
@@ -520,6 +1003,36 @@ describe('pluginI18n', () => {
       expect(t('Cannot reach {{name}}: check your VPN.', { name: 'prod' })).toBe(
         'Cannot reach prod: check your VPN.'
       );
+    });
+
+    it('completes a language switch when locale JSON is malformed', async () => {
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/fr/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: 'Bonjour' }) };
+        }
+        if (String(url).includes('/locales/de/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => {
+              throw new SyntaxError('malformed locale JSON');
+            },
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+      await initializePluginI18n(
+        'malformed-locale-plugin',
+        { name: 'malformed-locale-plugin', headlamp: { i18n: ['en', 'fr', 'de'] } },
+        '/plugins/malformed-locale-plugin'
+      );
+      setAppLanguage('fr');
+      await changePluginLanguage('fr');
+
+      setAppLanguage('de');
+      const t = await getPluginTranslation('malformed-locale-plugin');
+
+      expect(t('Hello')).toBe('Hello');
     });
   });
 });

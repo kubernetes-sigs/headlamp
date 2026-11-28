@@ -2,6 +2,12 @@
   "name": "@headlamp-k8s/headlamp-events",
   "version": "0.0.1",
   "description": "An example of reacting to Headlamp events.",
+  "headlamp": {
+    "i18n": [
+      "en",
+      "de"
+    ]
+  },
   "scripts": {
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
