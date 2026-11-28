@@ -22,9 +22,11 @@ import CompositePodGroup from '../../../../lib/k8s/compositePodGroup';
 import ConfigMap from '../../../../lib/k8s/configMap';
 import CRD from '../../../../lib/k8s/crd';
 import DeviceClass from '../../../../lib/k8s/deviceClass';
+import DisaggregatedSet from '../../../../lib/k8s/disaggregatedSet';
 import Gateway from '../../../../lib/k8s/gateway';
 import HTTPRoute from '../../../../lib/k8s/httpRoute';
 import { KubeObject, KubeObjectClass } from '../../../../lib/k8s/KubeObject';
+import LeaderWorkerSet from '../../../../lib/k8s/leaderWorkerSet';
 import NetworkPolicy from '../../../../lib/k8s/networkpolicy';
 import PersistentVolumeClaim from '../../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../../lib/k8s/pod';
@@ -42,7 +44,7 @@ import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { TestContext } from '../../../../test';
-import { GraphNode, Relation } from '../../graph/graphModel';
+import { deduplicateGraphEdges, GraphNode, Relation } from '../../graph/graphModel';
 import { makeKubeSourceId } from './graphDefinitionUtils';
 import {
   BUILT_IN_RELATION_IDS,
@@ -681,6 +683,88 @@ describe('useGetAllRelations', () => {
     expect(
       relation.predicate(node(serviceAccount('default')), node(statefulSet('namespace-a')))
     ).toBe(true);
+  });
+
+  it('links a DisaggregatedSet to the LeaderWorkerSets it owns, once even with CRDs listed', () => {
+    let crds: CRD[] | null = null;
+    vi.spyOn(CRD, 'useList').mockImplementation(
+      () => ({ items: crds } as ReturnType<typeof CRD.useList>)
+    );
+    const disaggregatedSet = (uid: string) =>
+      new DisaggregatedSet(
+        {
+          metadata: { uid, name: 'inference', namespace: 'namespace-a' },
+          spec: { roles: [] },
+        } as any,
+        'cluster-a'
+      );
+    // Child names carry the slice, a revision hash and the role.
+    const leaderWorkerSet = new LeaderWorkerSet(
+      {
+        apiVersion: 'leaderworkerset.x-k8s.io/v1',
+        kind: 'LeaderWorkerSet',
+        metadata: {
+          uid: 'lws',
+          name: 'inference-0-abcd1234-prefill',
+          namespace: 'namespace-a',
+          ownerReferences: [{ kind: 'DisaggregatedSet', name: 'inference', uid: 'ds' }],
+        },
+        spec: {},
+        status: {},
+      } as any,
+      'cluster-a'
+    );
+    // Another kind the set owns is left to the owner relation of custom resources.
+    const ownedService = service(
+      {
+        uid: 'svc',
+        name: 'inference',
+        namespace: 'namespace-a',
+        ownerReferences: [{ kind: 'DisaggregatedSet', name: 'inference', uid: 'ds' }],
+      },
+      {}
+    );
+    const nodesByUid = new Map(
+      [disaggregatedSet('ds'), disaggregatedSet('new'), leaderWorkerSet, ownedService].map(
+        object => [object.metadata.uid, node(object)]
+      )
+    );
+    const edgesFrom = (relations: Relation[]) =>
+      deduplicateGraphEdges(
+        relations
+          .filter(relation => relation.fromSource === makeKubeSourceId(DisaggregatedSet))
+          .flatMap(relation =>
+            relation.buildEdgesWithIndex!(
+              [nodesByUid.get('ds')!, nodesByUid.get('new')!],
+              nodesByUid
+            )
+          )
+      );
+    const expected = [{ id: 'ds-lws', source: 'ds', target: 'lws' }];
+
+    const { result, rerender } = renderUseGetAllRelations();
+    expect(BUILT_IN_RELATION_IDS).toContain('disaggregatedset-leaderworkerset');
+    expect(relationById(result.current, 'disaggregatedset-leaderworkerset').toSource).toBe(
+      makeKubeSourceId(LeaderWorkerSet)
+    );
+    // A set recreated with the same name doesn't own the old one's children.
+    expect(edgesFrom(result.current)).toEqual(expected);
+
+    // With the CRD listed, the owner relation of custom resources links the same pair.
+    crds = [
+      {
+        makeCRClass: () => DisaggregatedSet,
+        makeCRClassOrNull: () => DisaggregatedSet,
+      } as unknown as CRD,
+    ];
+    rerender();
+    expect(
+      result.current.filter(relation => relation.fromSource === makeKubeSourceId(DisaggregatedSet))
+    ).toHaveLength(2);
+    expect(edgesFrom(result.current)).toEqual([
+      ...expected,
+      { id: 'ds-svc', source: 'ds', target: 'svc' },
+    ]);
   });
 
   it('matches and rejects Kubernetes owner references', () => {
