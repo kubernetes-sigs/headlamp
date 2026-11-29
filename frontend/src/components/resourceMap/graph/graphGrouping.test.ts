@@ -242,6 +242,15 @@ describe('groupGraph', () => {
           metadata: { namespace: 'undefined', name: 'y' } as KubeMetadata,
         } as KubeObject,
       },
+      // A resource with no namespace at all: the accessor returns an actual undefined,
+      // which must stay distinct from the real "undefined" namespace value above.
+      {
+        id: 'z',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: { name: 'z' } as KubeMetadata,
+        } as KubeObject,
+      },
     ];
 
     const groupedGraph = groupGraph(nsNodes, [], {
@@ -252,7 +261,11 @@ describe('groupGraph', () => {
 
     const group = groupedGraph.nodes?.find(node => node.id === 'Namespace-undefined');
     expect(group).toBeDefined();
+    // Only x and y (namespace "undefined") are grouped; z is not merged in.
     expect(group?.nodes).toHaveLength(2);
+    // z has no namespace (actual undefined), so it stays ungrouped at the root.
+    expect(groupedGraph.nodes?.some(node => node.id === 'z')).toBe(true);
+    expect(group?.nodes?.some(node => node.id === 'z')).toBe(false);
   });
 
   it('associates namespace kubeObjects with namespace groups', () => {
