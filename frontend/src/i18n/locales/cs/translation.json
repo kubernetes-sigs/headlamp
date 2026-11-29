@@ -998,6 +998,7 @@
   "Renew Time": "Čas prodloužení",
   "Holder": "Držitel",
   "Container Limits": "Omezení kontejnerů",
+  "{{ type }} Limits": "",
   "Default Request": "Výchozí žádost",
   "Max": "Maximum",
   "Min": "Minimum",

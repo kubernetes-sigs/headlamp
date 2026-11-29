@@ -991,6 +991,7 @@
   "Renew Time": "Renovar Tempo",
   "Holder": "Titular",
   "Container Limits": "Limites do Container",
+  "{{ type }} Limits": "",
   "Default Request": "Pedido por defeito",
   "Max": "Máx.",
   "Min": "Mín.",

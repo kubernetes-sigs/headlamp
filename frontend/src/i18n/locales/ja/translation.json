@@ -977,6 +977,7 @@
   "Renew Time": "更新時刻",
   "Holder": "保持者",
   "Container Limits": "コンテナー制限",
+  "{{ type }} Limits": "",
   "Default Request": "デフォルトリクエスト",
   "Max": "最大",
   "Min": "最小",

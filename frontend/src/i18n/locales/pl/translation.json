@@ -998,6 +998,7 @@
   "Renew Time": "Czas odnowienia",
   "Holder": "Właściciel",
   "Container Limits": "Limity kontenerów",
+  "{{ type }} Limits": "",
   "Default Request": "Żądanie domyślne",
   "Max": "Maksimum",
   "Min": "Minimum",
