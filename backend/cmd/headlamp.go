@@ -1933,14 +1933,19 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	cookies := append([]string(nil), r.Header.Values("Cookie")...)
 	request := r.Clone(r.Context())
 
+	var initialToken string
 	if len(authorization) == 1 {
 		if token := auth.BearerTokenValue(authorization[0]); token != "" {
+			initialToken = token
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 	}
 
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
+		refreshedToken := requestBearerToken(authenticated)
+		refreshed := initialToken != "" && refreshedToken != "" &&
+			refreshedToken != initialToken && !strings.HasPrefix(refreshedToken, "Bearer ")
 
 		stripCredentials := false
 		if resolved, ok := authenticated.Context().Value(
@@ -1952,15 +1957,14 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 				!resolved.context.ForwardRequestCredentials
 		}
 
-		authenticated.Header.Del("Authorization")
-		authenticated.Header.Del("Cookie")
-
 		if stripCredentials {
+			authenticated.Header.Del("Authorization")
+			authenticated.Header.Del("Cookie")
 			next.ServeHTTP(w, authenticated)
 			return
 		}
 
-		if supplied {
+		if supplied && !refreshed {
 			authenticated.Header.Del("Authorization")
 			authenticated.Header["Authorization"] = authorization
 		}
