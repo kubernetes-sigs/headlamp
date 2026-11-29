@@ -65,14 +65,11 @@ function AuthChooser({ children }: AuthChooserProps) {
   const clusters = useClustersConf();
   const dispatch = useDispatch();
   const [testingAuth, setTestingAuth] = React.useState(true);
-  const [error, setError] = React.useState<Error | null>(null);
   const { from = { pathname: createRouteURL('cluster') } } = (location.state ||
     {}) as ReactRouterLocationStateIface;
   const clusterName = getCluster() as string;
   const oidcAutoLogin = useTypedSelector(state => state.config.oidcAutoLogin);
   const { t } = useTranslation();
-  const clustersRef = React.useRef<typeof clusters>(null);
-  const cancelledRef = React.useRef(false);
 
   let clusterAuthType = '';
   if (clusters && clusters[clusterName]) {
@@ -92,24 +89,44 @@ function AuthChooser({ children }: AuthChooserProps) {
 
   const numClusters = Object.keys(clusters || {}).length;
 
+  // Keep equivalent config snapshots stable without ignoring a changed login
+  // destination, cluster, or logout state while an auth request is pending.
+  const nextContext = {
+    clusters,
+    clusterName,
+    oidcAutoLogin,
+    search: location.search,
+    from,
+    oidcTokenRejected,
+  };
+  const [context, setContext] = React.useState(nextContext);
+  if (!_.isEqual(context, nextContext)) {
+    setContext(nextContext);
+  }
+  const [failure, setFailure] = React.useState<{ context: typeof context; error: Error } | null>(
+    null
+  );
+  const error = failure?.context === context ? failure.error : null;
+  const [retryAttempt, setRetryAttempt] = React.useState(0);
+
   function runTestAuthAgain() {
-    setError(null);
-    clustersRef.current = null;
+    setFailure(null);
+    setRetryAttempt(attempt => attempt + 1);
   }
 
   React.useEffect(
     () => {
-      const sameClusters = _.isEqual(clustersRef.current, clusters);
-      if (!sameClusters) {
-        clustersRef.current = clusters;
-      }
-      const clusterName = getCluster();
+      const { clusters, clusterName, oidcAutoLogin, search, from, oidcTokenRejected } = context;
+      // Cancellation belongs to this run, including StrictMode effect replay.
+      let cancelled = false;
+      const cleanup = () => {
+        cancelled = true;
+      };
+      const setError = (error: Error | null) => setFailure(error ? { context, error } : null);
 
-      // Reset the testing auth state just to prevent the early return from this function
-      // without actually testing auth, which would cause the auth chooser to never show up.
       setTestingAuth(false);
 
-      if (!clusterName || !clusters || sameClusters || error || numClusters === 0) {
+      if (!clusterName || !clusters || error || Object.keys(clusters).length === 0) {
         return;
       }
 
@@ -118,8 +135,9 @@ function AuthChooser({ children }: AuthChooserProps) {
         return;
       }
 
+      const clusterAuthType = cluster.auth_type;
       if (clusterAuthType === 'oidc' && oidcAutoLogin && !cluster.uses_service_account_token) {
-        const urlParams = new URLSearchParams(location.search);
+        const urlParams = new URLSearchParams(search);
         const isLoggingOut = urlParams.get('logout') === 'true';
 
         if (!isLoggingOut && !oidcTokenRejected) {
@@ -127,12 +145,12 @@ function AuthChooser({ children }: AuthChooserProps) {
 
           testAuthWithRetry(clusterName)
             .then(() => {
-              if (!cancelledRef.current) {
+              if (!cancelled) {
                 history.replace(from);
               }
             })
             .catch(err => {
-              if (!cancelledRef.current) {
+              if (!cancelled) {
                 // Only redirect for explicit authentication/authorization failures (401 or 403).
                 // For other errors (e.g. 502 Bad Gateway, 504 Gateway Timeout, network errors),
                 // preserve the error state so the user sees the connection/server error UI.
@@ -162,12 +180,12 @@ function AuthChooser({ children }: AuthChooserProps) {
               }
             })
             .finally(() => {
-              if (!cancelledRef.current) {
+              if (!cancelled) {
                 setTestingAuth(false);
               }
             });
 
-          return;
+          return cleanup;
         }
       }
 
@@ -196,7 +214,7 @@ function AuthChooser({ children }: AuthChooserProps) {
             useToken = false;
           })
           .catch(err => {
-            if (!cancelledRef.current) {
+            if (!cancelled) {
               // Ideally we'd only not assign the error if it was 401 or 403 (so we let the logic
               // proceed to request a token), but let's first check whether this is all we get
               // from clusters that require a token.
@@ -220,7 +238,7 @@ function AuthChooser({ children }: AuthChooserProps) {
             }
           })
           .finally(() => {
-            if (!cancelledRef.current) {
+            if (!cancelled) {
               setTestingAuth(false);
 
               if (!!errorObj) {
@@ -233,8 +251,9 @@ function AuthChooser({ children }: AuthChooserProps) {
                 setError(null);
               }
 
-              cluster.useToken = useToken;
-              dispatch(setConfig({ clusters: { ...clusters } }));
+              dispatch(
+                setConfig({ clusters: { ...clusters, [clusterName]: { ...cluster, useToken } } })
+              );
               // If we don't require a token, then we just move to the attempted URL or root.
               if (!useToken) {
                 history.replace(from);
@@ -242,7 +261,7 @@ function AuthChooser({ children }: AuthChooserProps) {
 
               // If we reach this point, then we know whether or not we need a token. If we don't,
               // just redirect.
-              if (cluster.useToken === false) {
+              if (useToken === false) {
                 history.replace(from);
               } else if (!clusterAuthType) {
                 // we know that it requires token and also doesn't have oidc configured
@@ -262,18 +281,11 @@ function AuthChooser({ children }: AuthChooserProps) {
           }),
         });
       }
+      return cleanup;
     },
-    // eslint-disable-next-line
-    [clusters, error, oidcAutoLogin, location.search]
+    // Equivalent config snapshots must not cancel a pending check.
+    [context, error, retryAttempt, dispatch, history]
   );
-
-  // Ensure we have a way to know in the testAuth result whether this component is no longer
-  // mounted.
-  React.useEffect(() => {
-    return function cleanup() {
-      cancelledRef.current = true;
-    };
-  }, []);
 
   return (
     <PureAuthChooser
