@@ -97,3 +97,6 @@ test("concurrent capacity pressure evicts without process-wide contamination", a
   await runScenario("capacity-pressure");
 });
 
+test("removed-context fence rejects a late client and serves a new cache hit", async () => {
+  await runScenario("removal-fence");
+});
