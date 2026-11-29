@@ -80,11 +80,33 @@ describe('ContainerTextField', () => {
     fireEvent.change(screen.getByLabelText('Container image'), { target: { value: 'busybox' } });
     expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ image: 'busybox' })]);
 
-    // Edit command on focus/change/blur
+    // Edit command on focus/change/blur; external updates while focused preserve draft
     const cmdInput = screen.getByLabelText('Container command') as HTMLInputElement;
     expect(cmdInput.value).toBe('["sh","-c"]');
+    onChange.mockClear();
     fireEvent.focus(cmdInput);
     fireEvent.change(cmdInput, { target: { value: 'echo "hello world"' } });
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(
+      <ContainerTextField
+        label="Containers"
+        helperText="Container list"
+        required
+        showCommand
+        value={[
+          {
+            name: 'app',
+            image: 'nginx:latest',
+            ports: [{ containerPort: 80 }],
+            imagePullPolicy: 'Always',
+            command: ['sleep', '5'],
+          },
+        ]}
+        onChange={onChange}
+      />
+    );
+    expect(cmdInput.value).toBe('echo "hello world"');
+    expect(onChange).not.toHaveBeenCalled();
     fireEvent.blur(cmdInput);
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({ command: ['echo', 'hello world'] }),

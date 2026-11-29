@@ -1175,6 +1175,70 @@ describe('CreateResourceForm – field types, metadataSection, and utilities', (
       />
     );
     expect(onValidChange).toHaveBeenLastCalledWith(false);
+
+    const validResource = {
+      spec: {
+        ports: [{ port: 80, targetPort: 8080 }],
+        singleSel: 'a',
+        multiSel: ['x'],
+      },
+    };
+
+    // Return to valid resource before testing required single-select
+    rerender(
+      <CreateResourceForm
+        sections={sections}
+        resource={validResource}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(true);
+
+    // Empty required single-select fails validation
+    rerender(
+      <CreateResourceForm
+        sections={sections}
+        resource={{
+          spec: {
+            ports: [{ port: 80, targetPort: 8080 }],
+            singleSel: '',
+            multiSel: ['x'],
+          },
+        }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(false);
+
+    // Return to valid resource before testing required multi-select
+    rerender(
+      <CreateResourceForm
+        sections={sections}
+        resource={validResource}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(true);
+
+    // Empty required multi-select fails validation
+    rerender(
+      <CreateResourceForm
+        sections={sections}
+        resource={{
+          spec: {
+            ports: [{ port: 80, targetPort: 8080 }],
+            singleSel: 'a',
+            multiSel: [],
+          },
+        }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(false);
   });
 
   it('ServicePortsTextField removes ports, clears fields, and ignores negative numbers', () => {
@@ -1244,10 +1308,18 @@ describe('CreateResourceForm – field types, metadataSection, and utilities', (
     rerender(
       <LabelTextField disabled terminology="tag" value={{ env: 'prod' }} onChange={onChange} />
     );
-    expect((screen.getByLabelText('Tag key') as HTMLInputElement).value).toBe('env');
-    expect((screen.getByLabelText('Tag value') as HTMLInputElement).value).toBe('prod');
+    const tagKeyInput = screen.getByLabelText('Tag key') as HTMLInputElement;
+    const tagValueInput = screen.getByLabelText('Tag value') as HTMLInputElement;
+    const removeTagBtn = screen.getByRole('button', { name: 'Remove tag env=prod' });
+    const addTagBtn = screen.getByRole('button', { name: 'Add tag' });
+    expect(tagKeyInput.value).toBe('env');
+    expect(tagValueInput.value).toBe('prod');
+    expect(tagKeyInput).toBeDisabled();
+    expect(tagValueInput).toBeDisabled();
+    expect(removeTagBtn).toBeDisabled();
+    expect(addTagBtn).toBeDisabled();
     onChange.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    fireEvent.click(addTagBtn);
     expect(onChange).not.toHaveBeenCalled();
   });
 
