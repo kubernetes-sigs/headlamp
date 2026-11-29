@@ -35,6 +35,21 @@ export interface KubeListUpdateEvent<T extends KubeObjectInterface> {
   object: T;
 }
 
+function isStaleOrEqualResourceVersion(
+  currentResourceVersion: string | undefined,
+  updateResourceVersion: string | undefined
+): boolean {
+  if (!currentResourceVersion || !updateResourceVersion) {
+    return false;
+  }
+
+  if (/^\d+$/.test(currentResourceVersion) && /^\d+$/.test(updateResourceVersion)) {
+    return BigInt(updateResourceVersion) <= BigInt(currentResourceVersion);
+  }
+
+  return currentResourceVersion === updateResourceVersion;
+}
+
 export const KubeList = {
   /**
    * Apply an update event to the existing list
@@ -53,17 +68,34 @@ export const KubeList = {
     itemClass: ObjectClass,
     cluster: string
   ): KubeList<KubeObject<ObjectInterface>> {
-    // Ignore a replay with the same opaque resource-version token.
-    if (
-      list.metadata.resourceVersion &&
-      update.object.metadata.resourceVersion &&
-      update.object.metadata.resourceVersion === list.metadata.resourceVersion
-    ) {
+    const updateResourceVersion = update.object?.metadata?.resourceVersion;
+
+    // Skip if the update's resource version is older than or equal to what we have
+    if (isStaleOrEqualResourceVersion(list.metadata.resourceVersion, updateResourceVersion)) {
       return list;
     }
 
+    if (update.type === 'ERROR') {
+      console.error('Error in update', update);
+      return list;
+    }
+
+    if (update.type === 'BOOKMARK') {
+      if (!updateResourceVersion) {
+        return list;
+      }
+
+      return {
+        ...list,
+        metadata: {
+          ...list.metadata,
+          resourceVersion: updateResourceVersion,
+        },
+      };
+    }
+
     const newItems = [...list.items];
-    const index = newItems.findIndex(item => item.metadata.uid === update.object.metadata.uid);
+    const index = newItems.findIndex(item => item.metadata?.uid === update.object?.metadata?.uid);
 
     switch (update.type) {
       case 'ADDED':
@@ -79,20 +111,16 @@ export const KubeList = {
           newItems.splice(index, 1);
         }
         break;
-      case 'BOOKMARK':
-        break;
-      case 'ERROR':
-        console.error('Error in update', update);
-        break;
       default:
         console.error('Unknown update type', update);
+        return list;
     }
 
     return {
       ...list,
       metadata: {
         ...list.metadata,
-        resourceVersion: update.object.metadata.resourceVersion!,
+        resourceVersion: updateResourceVersion ?? list.metadata.resourceVersion,
       },
       items: newItems,
     };
