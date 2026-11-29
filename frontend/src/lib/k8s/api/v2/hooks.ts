@@ -185,6 +185,12 @@ export function useKubeObject<K extends KubeObject>({
 
   const handleMessage = useCallback(
     (update: KubeListUpdateEvent<K>) => {
+      if (update.type === 'ERROR') {
+        // Watch errors contain a Status, not the resource being watched. Keep
+        // the last valid object while fetching its current state over HTTP.
+        void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
+        return;
+      }
       if (update.type !== 'ADDED' && update.object) {
         // Rebuild with the cluster this hook was asked for, the same as the
         // initial fetch above. Without it the object falls back to getCluster(),

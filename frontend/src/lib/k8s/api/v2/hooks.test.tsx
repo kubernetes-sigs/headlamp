@@ -15,7 +15,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, type MockedFunction, vi } from 'vitest';
 import { ApiError } from './ApiError';
@@ -576,6 +576,93 @@ describe('useKubeObject watch wiring', () => {
       expect(result.current.data?.jsonData?.metadata?.resourceVersion).toBe('2');
     });
     expect(result.current.data?.cluster).toBe('owner-cluster');
+  });
+
+  it.each([
+    { transport: 'multiplexer', enabled: 'true' },
+    { transport: 'legacy WebSocket', enabled: 'false' },
+  ])('preserves the resource and refetches after a $transport watch ERROR', async ({ enabled }) => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', enabled);
+    const pod = {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion: '1' },
+      spec: { containers: [{ name: 'app', image: 'busybox' }] },
+    };
+    let resolveRefetch!: (response: Response) => void;
+    const refetchResponse = new Promise<Response>(resolve => {
+      resolveRefetch = resolve;
+    });
+    mockClusterFetch
+      .mockResolvedValueOnce(mockJsonResponse(pod))
+      .mockReturnValueOnce(refetchResponse);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryKey = kubeObjectQueryKey({
+      cluster: 'owner-cluster',
+      endpoint: { version: 'v1', resource: 'pods' },
+      namespace: 'my-ns',
+      name: 'my-pod',
+    });
+    const { result, unmount } = renderHook(
+      () =>
+        useKubeObject({
+          kubeObjectClass: MockPod,
+          name: 'my-pod',
+          namespace: 'my-ns',
+          cluster: 'owner-cluster',
+        }),
+      { wrapper: createWrapper(queryClient) }
+    );
+
+    try {
+      await waitFor(() => expect(result.current.data?.jsonData).toEqual(pod));
+      const original = result.current.data;
+      const onMessage =
+        enabled === 'true'
+          ? mockUseWebSocket.mock.lastCall![0].onMessage
+          : mockUseWebSockets.mock.lastCall![0].connections[0].onMessage;
+
+      act(() => {
+        onMessage({
+          type: 'ERROR',
+          object: {
+            kind: 'Status',
+            apiVersion: 'v1',
+            metadata: {},
+            status: 'Failure',
+            reason: 'Timeout',
+            message: 'Timeout: Too large resource version',
+            code: 504,
+            details: { retryAfterSeconds: 1 },
+          },
+        });
+      });
+
+      // A watch Status must never become the Pod consumed by the details view.
+      expect(queryClient.getQueryData(queryKey)).toBe(original);
+      await waitFor(() => expect(mockClusterFetch).toHaveBeenCalledTimes(2));
+      expect(result.current.data?.jsonData.spec.containers).toEqual(pod.spec.containers);
+      expect(mockClusterFetch.mock.lastCall).toEqual([
+        'api/v1/namespaces/my-ns/pods/my-pod',
+        { cluster: 'owner-cluster' },
+      ]);
+
+      // Another subscriber can receive the same error while recovery is pending.
+      // It must not cancel that recovery and start a second HTTP request.
+      await act(async () => onMessage({ type: 'ERROR', object: { kind: 'Status', code: 504 } }));
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+
+      const refreshedPod = { ...pod, metadata: { ...pod.metadata, resourceVersion: '2' } };
+      await act(async () => resolveRefetch(mockJsonResponse(refreshedPod)));
+      await waitFor(() => expect(result.current.data?.jsonData).toEqual(refreshedPod));
+      expect(result.current.data?.cluster).toBe('owner-cluster');
+      expect(result.current.error).toBeNull();
+    } finally {
+      resolveRefetch(mockJsonResponse(pod));
+      unmount();
+      await queryClient.cancelQueries();
+      queryClient.clear();
+    }
   });
 
   it('re-subscribes to the new resource when navigating between resources of the same kind', async () => {
