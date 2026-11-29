@@ -93,3 +93,7 @@ test("logical context and bearer identities remain isolated across config replac
   await runScenario("context-and-user-isolation");
 });
 
+test("concurrent capacity pressure evicts without process-wide contamination", async () => {
+  await runScenario("capacity-pressure");
+});
+

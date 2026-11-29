@@ -288,6 +288,15 @@ func runCapacityPressure(ctx context.Context, backend, root string) error {
 			return err
 		}
 	}
+	for index, name := range []string{"capacity-0", "capacity-1", "capacity-2"} {
+		status, body, _, err := request(ctx, small, name, fmt.Sprintf("eviction-token-%d", index))
+		if err != nil || status != http.StatusOK {
+			small.stop()
+
+			return fmt.Errorf("eviction request %s: status=%d body=%s err=%v",
+				name, status, body, err)
+		}
+	}
 	if err := eventually(ctx, "capacity process did not evict an LRU entry", func() bool {
 		return strings.Contains(small.output.String(), "clientset cache eviction (LRU capacity)")
 	}); err != nil {
