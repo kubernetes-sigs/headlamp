@@ -42,12 +42,12 @@ function formatSelector(selector: ParamRef['selector']) {
 }
 
 function ruleRows(
-  includeRules: KubeRuleWithOperations[] = [],
-  excludeRules: KubeRuleWithOperations[] = []
+  includeRules?: KubeRuleWithOperations[] | null,
+  excludeRules?: KubeRuleWithOperations[] | null
 ) {
   return [
-    ...includeRules.map(rule => ({ ...rule, ruleType: 'include' })),
-    ...excludeRules.map(rule => ({ ...rule, ruleType: 'exclude' })),
+    ...(includeRules ?? []).map(rule => ({ ...rule, ruleType: 'include' })),
+    ...(excludeRules ?? []).map(rule => ({ ...rule, ruleType: 'exclude' })),
   ];
 }
 

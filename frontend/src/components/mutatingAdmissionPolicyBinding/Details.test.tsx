@@ -47,4 +47,27 @@ describe('MutatingAdmissionPolicyBindingDetails', () => {
     expect(sections).toHaveLength(1);
     expect(sections[0].section.props.children.props.data).toEqual([]);
   });
+
+  it('handles null resourceRules and excludeResourceRules safely without throwing', () => {
+    render(
+      <TestContext routerMap={{ name: 'my-binding' }}>
+        <MutatingAdmissionPolicyBindingDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const bindingWithNullRules: any = {
+      metadata: { name: 'my-binding' },
+      spec: {
+        matchResources: {
+          resourceRules: null,
+          excludeResourceRules: null,
+        },
+      },
+    };
+
+    expect(() => props.extraSections(bindingWithNullRules)).not.toThrow();
+    const sections = props.extraSections(bindingWithNullRules);
+    expect(sections[0].section.props.children.props.data).toEqual([]);
+  });
 });
