@@ -44,6 +44,7 @@ func newDynamicOIDCTestIdP(t *testing.T, refreshedToken string) (*httptest.Serve
 	var refreshCalls atomic.Int32
 
 	var srv *httptest.Server
+
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -57,6 +58,7 @@ func newDynamicOIDCTestIdP(t *testing.T, refreshedToken string) (*httptest.Serve
 			})
 		case "/token":
 			refreshCalls.Add(1)
+
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token":  "access-" + refreshedToken,
 				"token_type":    "Bearer",
@@ -82,7 +84,71 @@ func makeExpiringJWT(t *testing.T, exp time.Time) string {
 	return "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
 }
 
-func TestDynamicClusterOIDCRefreshSecurity(t *testing.T) {
+type dynamicOIDCRefreshFixture struct {
+	handler         http.Handler
+	store           kubeconfig.ContextStore
+	refreshCalls    *atomic.Int32
+	upstreamAuth    *atomic.Value
+	dynKubeconfig   string
+	expiringIDToken string
+}
+
+func writeDynamicOIDCKubeconfig(t *testing.T, serverURL, idpURL string) string {
+	t.Helper()
+
+	raw, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"dyn-cluster": {Server: serverURL, InsecureSkipTLSVerify: true},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			"dyn-user": {
+				AuthProvider: &api.AuthProviderConfig{
+					Name: "oidc",
+					Config: map[string]string{
+						"idp-issuer-url": idpURL,
+						"client-id":      "cid",
+						"client-secret":  "csecret",
+					},
+				},
+			},
+		},
+		Contexts: map[string]*api.Context{
+			"dyn-cluster": {Cluster: "dyn-cluster", AuthInfo: "dyn-user"},
+		},
+		CurrentContext: "dyn-cluster",
+	})
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+func addStaticOIDCContext(t *testing.T, store kubeconfig.ContextStore, serverURL, idpURL string) {
+	t.Helper()
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "static-oidc",
+		Cluster: &api.Cluster{Server: serverURL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{
+			AuthProvider: &api.AuthProviderConfig{
+				Name: "oidc",
+				Config: map[string]string{
+					"idp-issuer-url": idpURL,
+					"client-id":      "cid",
+					"client-secret":  "csecret",
+				},
+			},
+		},
+		KubeContext: &api.Context{Cluster: "static-oidc", AuthInfo: "static-oidc"},
+		OidcConf: &kubeconfig.OidcConfig{
+			ClientID:     "cid",
+			ClientSecret: "csecret",
+			IdpIssuerURL: idpURL,
+		},
+	}))
+}
+
+func setupDynamicOIDCRefreshFixture(t *testing.T) dynamicOIDCRefreshFixture {
+	t.Helper()
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-secret")
 
 	var upstreamAuth atomic.Value
@@ -98,58 +164,14 @@ func TestDynamicClusterOIDCRefreshSecurity(t *testing.T) {
 	require.True(t, auth.IsTokenAboutToExpire(oldToken))
 
 	sessions := cache.New[interface{}]()
+
 	t.Cleanup(func() { _ = sessions.Close() })
 
 	cached := (&oauth2.Token{RefreshToken: "refresh-old"}).WithExtra(map[string]any{"id_token": oldToken})
 	require.NoError(t, auth.CacheRefreshedToken(cached, "id_token", oldToken, "refresh-old", sessions))
 
 	store := kubeconfig.NewContextStore()
-	// Static cluster still refreshes normally.
-	require.NoError(t, store.AddContext(&kubeconfig.Context{
-		Name:    "static-oidc",
-		Cluster: &api.Cluster{Server: k8sAPI.URL, InsecureSkipTLSVerify: true},
-		AuthInfo: &api.AuthInfo{
-			AuthProvider: &api.AuthProviderConfig{
-				Name: "oidc",
-				Config: map[string]string{
-					"idp-issuer-url": idp.URL,
-					"client-id":      "cid",
-					"client-secret":  "csecret",
-				},
-			},
-		},
-		KubeContext: &api.Context{Cluster: "static-oidc", AuthInfo: "static-oidc"},
-		OidcConf: &kubeconfig.OidcConfig{
-			ClientID:     "cid",
-			ClientSecret: "csecret",
-			IdpIssuerURL: idp.URL,
-		},
-	}))
-
-	// Dynamic per-user cluster stored under cluster + "\x00" + userID.
-	dynRaw, err := clientcmd.Write(api.Config{
-		Clusters: map[string]*api.Cluster{
-			"dyn-cluster": {Server: k8sAPI.URL, InsecureSkipTLSVerify: true},
-		},
-		AuthInfos: map[string]*api.AuthInfo{
-			"dyn-user": {
-				AuthProvider: &api.AuthProviderConfig{
-					Name: "oidc",
-					Config: map[string]string{
-						"idp-issuer-url": idp.URL,
-						"client-id":      "cid",
-						"client-secret":  "csecret",
-					},
-				},
-			},
-		},
-		Contexts: map[string]*api.Context{
-			"dyn-cluster": {Cluster: "dyn-cluster", AuthInfo: "dyn-user"},
-		},
-		CurrentContext: "dyn-cluster",
-	})
-	require.NoError(t, err)
-	dynKubeconfigB64 := base64.StdEncoding.EncodeToString(dynRaw)
+	addStaticOIDCContext(t, store, k8sAPI.URL, idp.URL)
 
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{
@@ -167,62 +189,82 @@ func TestDynamicClusterOIDCRefreshSecurity(t *testing.T) {
 	handler, err := serverHandler(t.Context(), cfg)
 	require.NoError(t, err)
 
-	// 1. Unauthenticated desktop request (missing X-HEADLAMP_BACKEND-TOKEN) must be rejected
-	// before stateless context resolution or OIDC refresh.
-	unauthReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/clusters/dyn-cluster/api/v1/pods", nil)
-	unauthReq.Header.Set("KUBECONFIG", dynKubeconfigB64)
-	unauthReq.Header.Set("X-HEADLAMP-USER-ID", "alice")
-	unauthReq.Header.Set("Authorization", "Bearer "+oldToken)
-	unauthRes := httptest.NewRecorder()
-	handler.ServeHTTP(unauthRes, unauthReq)
-	require.Equal(t, http.StatusForbidden, unauthRes.Code)
-	assert.Zero(t, refreshCalls.Load())
+	return dynamicOIDCRefreshFixture{
+		handler:         handler,
+		store:           store,
+		refreshCalls:    refreshCalls,
+		upstreamAuth:    &upstreamAuth,
+		dynKubeconfig:   writeDynamicOIDCKubeconfig(t, k8sAPI.URL, idp.URL),
+		expiringIDToken: oldToken,
+	}
+}
 
-	// 2. Dynamic cluster under dyn-cluster + "\x00" + alice refreshes its expiring OIDC token.
-	dynReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/clusters/dyn-cluster/api/v1/pods", nil)
-	dynReq.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-secret")
-	dynReq.Header.Set("KUBECONFIG", dynKubeconfigB64)
-	dynReq.Header.Set("X-HEADLAMP-USER-ID", "alice")
-	dynReq.Header.Set("Authorization", "Bearer "+oldToken)
-	dynRes := httptest.NewRecorder()
-	handler.ServeHTTP(dynRes, dynReq)
-	require.Equal(t, http.StatusOK, dynRes.Code)
-	assert.EqualValues(t, 1, refreshCalls.Load())
-	assert.Equal(t, "Bearer refreshed-jwt", upstreamAuth.Load())
+func newDynamicOIDCRequest(t *testing.T, cluster, backendToken, userID, kubeconfigB64, token string) *http.Request {
+	t.Helper()
 
-	_, storedErr := store.GetContext("dyn-cluster\x00alice")
-	require.NoError(t, storedErr, "expected dynamic context to be stored under user-scoped key")
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/clusters/"+cluster+"/api/v1/pods", nil)
+	if backendToken != "" {
+		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+	}
 
-	// 3. Forged X-HEADLAMP-USER-ID without KUBECONFIG must NOT select alice's context.
-	forgedReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/clusters/dyn-cluster/api/v1/pods", nil)
-	forgedReq.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-secret")
-	forgedReq.Header.Set("X-HEADLAMP-USER-ID", "alice")
-	forgedReq.Header.Set("Authorization", "Bearer "+oldToken)
-	forgedRes := httptest.NewRecorder()
-	handler.ServeHTTP(forgedRes, forgedReq)
-	require.Equal(t, http.StatusNotFound, forgedRes.Code)
-	assert.EqualValues(t, 1, refreshCalls.Load(), "forged user ID must not trigger refresh on alice's context")
+	if userID != "" {
+		req.Header.Set("X-HEADLAMP-USER-ID", userID)
+	}
 
-	// 4. Static cluster refresh continues to work.
-	staticReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/clusters/static-oidc/api/v1/pods", nil)
-	staticReq.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-secret")
-	staticReq.Header.Set("Authorization", "Bearer "+oldToken)
-	staticRes := httptest.NewRecorder()
-	handler.ServeHTTP(staticRes, staticReq)
-	require.Equal(t, http.StatusOK, staticRes.Code)
-	assert.EqualValues(t, 2, refreshCalls.Load())
+	if kubeconfigB64 != "" {
+		req.Header.Set("KUBECONFIG", kubeconfigB64)
+	}
 
-	// 5. Missing context returns 404 without refreshing.
-	missingReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/clusters/does-not-exist/api/v1/pods", nil)
-	missingReq.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-secret")
-	missingReq.Header.Set("Authorization", "Bearer "+oldToken)
-	missingRes := httptest.NewRecorder()
-	handler.ServeHTTP(missingRes, missingReq)
-	require.Equal(t, http.StatusNotFound, missingRes.Code)
-	assert.EqualValues(t, 2, refreshCalls.Load())
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	return req
+}
+
+func TestDynamicClusterOIDCRefreshSecurity(t *testing.T) {
+	fx := setupDynamicOIDCRefreshFixture(t)
+
+	t.Run("rejects unauthenticated desktop request before refresh", func(t *testing.T) {
+		req := newDynamicOIDCRequest(t, "dyn-cluster", "", "alice", fx.dynKubeconfig, fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusForbidden, res.Code)
+		assert.Zero(t, fx.refreshCalls.Load())
+	})
+
+	t.Run("refreshes expiring OIDC token for user-scoped dynamic cluster", func(t *testing.T) {
+		req := newDynamicOIDCRequest(t, "dyn-cluster", "desktop-secret", "alice", fx.dynKubeconfig, fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code)
+		assert.EqualValues(t, 1, fx.refreshCalls.Load())
+		assert.Equal(t, "Bearer refreshed-jwt", fx.upstreamAuth.Load())
+
+		_, storedErr := fx.store.GetContext("dyn-cluster\x00alice")
+		require.NoError(t, storedErr, "expected dynamic context to be stored under user-scoped key")
+	})
+
+	t.Run("forged X-HEADLAMP-USER-ID without KUBECONFIG cannot select user context", func(t *testing.T) {
+		req := newDynamicOIDCRequest(t, "dyn-cluster", "desktop-secret", "alice", "", fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusNotFound, res.Code)
+		assert.EqualValues(t, 1, fx.refreshCalls.Load(), "forged user ID must not trigger refresh on alice's context")
+	})
+
+	t.Run("refreshes expiring OIDC token for static cluster", func(t *testing.T) {
+		req := newDynamicOIDCRequest(t, "static-oidc", "desktop-secret", "", "", fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code)
+		assert.EqualValues(t, 2, fx.refreshCalls.Load())
+	})
+
+	t.Run("returns 404 for missing cluster without refresh", func(t *testing.T) {
+		req := newDynamicOIDCRequest(t, "does-not-exist", "desktop-secret", "", "", fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusNotFound, res.Code)
+		assert.EqualValues(t, 2, fx.refreshCalls.Load())
+	})
 }

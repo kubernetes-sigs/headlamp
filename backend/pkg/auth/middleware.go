@@ -100,13 +100,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			if headers, supplied := r.Header["Authorization"]; supplied &&
-				(len(headers) != 1 || BearerTokenValue(headers[0]) == "") {
-				status = "invalid_credentials"
-
-				logger.Log(logger.LevelWarn, nil, nil, "rejecting invalid supplied authorization before OIDC refresh")
-				http.Error(w, "invalid supplied authorization", http.StatusUnauthorized)
-
+			if rejectInvalidAuthorization(w, r, &status) {
 				return
 			}
 
@@ -125,19 +119,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			var (
-				kContext *kubeconfig.Context
-				err      error
-			)
-			if config.ResolveContext != nil {
-				kContext, err = config.ResolveContext(r, cluster)
-			} else {
-				kContext, err = config.KubeConfigStore.GetContext(cluster)
-			}
-
-			if err == nil && kContext == nil {
-				err = errors.New("kubeconfig context is nil")
-			}
+			kContext, err := config.resolveContext(r, cluster)
 			if config.handleGetContextError(err, cluster, w, r, span, ctx, &status, next) {
 				return
 			}
@@ -183,6 +165,39 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func rejectInvalidAuthorization(w http.ResponseWriter, r *http.Request, status *string) bool {
+	headers, supplied := r.Header["Authorization"]
+	if !supplied || (len(headers) == 1 && BearerTokenValue(headers[0]) != "") {
+		return false
+	}
+
+	*status = "invalid_credentials"
+
+	logger.Log(logger.LevelWarn, nil, nil, "rejecting invalid supplied authorization before OIDC refresh")
+	http.Error(w, "invalid supplied authorization", http.StatusUnauthorized)
+
+	return true
+}
+
+func (c *OIDCTokenRefreshConfig) resolveContext(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+	var (
+		kContext *kubeconfig.Context
+		err      error
+	)
+
+	if c.ResolveContext != nil {
+		kContext, err = c.ResolveContext(r, cluster)
+	} else {
+		kContext, err = c.KubeConfigStore.GetContext(cluster)
+	}
+
+	if err == nil && kContext == nil {
+		return nil, errors.New("kubeconfig context is nil")
+	}
+
+	return kContext, err
 }
 
 // shouldUseUnsafeServiceAccountToken reports whether the config is running

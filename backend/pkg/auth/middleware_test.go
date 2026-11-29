@@ -225,8 +225,10 @@ func TestNewOIDCTokenRefreshMiddleware_ContextResolver(t *testing.T) {
 	}
 
 	var gotAuth string
+
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
+
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -251,8 +253,10 @@ func TestNewOIDCTokenRefreshMiddleware_NilContextWithoutError(t *testing.T) {
 	oldToken := makeTestToken(t, map[string]interface{}{"exp": float64(time.Now().Unix())})
 
 	var refreshCalls int
+
 	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
 		refreshCalls++
+
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	_ = srv
@@ -269,6 +273,7 @@ func TestNewOIDCTokenRefreshMiddleware_NilContextWithoutError(t *testing.T) {
 	nextCalled := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		nextCalled = true
+
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -277,9 +282,11 @@ func TestNewOIDCTokenRefreshMiddleware_NilContextWithoutError(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+oldToken)
 
 	rec := httptest.NewRecorder()
+
 	require.NotPanics(t, func() {
 		auth.NewOIDCTokenRefreshMiddleware(config)(handler).ServeHTTP(rec, req)
 	})
+
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, nextCalled)
 	assert.Zero(t, refreshCalls)
