@@ -368,3 +368,202 @@ func TestCacheConnectionIdentityFailureBypassesCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
+
+func TestCacheMiddlewareWithBaseURL(t *testing.T) {
+	for _, baseURL := range []string{"/headlamp", ""} {
+		name := "default-base-url"
+		if baseURL != "" {
+			name = "prefixed-base-url"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			runCacheMiddlewareBaseURLTest(t, name, baseURL)
+		})
+	}
+}
+
+type baseURLForwardedReq struct {
+	method string
+	path   string
+}
+
+type baseURLCacheHarness struct {
+	t           *testing.T
+	router      *mux.Router
+	podRequests *atomic.Int32
+	reqPath     string
+
+	mu        sync.Mutex
+	forwarded []baseURLForwardedReq
+}
+
+func newBaseURLCacheHarness(t *testing.T, baseURL string) *baseURLCacheHarness {
+	t.Helper()
+
+	server, podRequests := newCacheConnectionServer(t, "base-url-pod", "user", nil)
+	kContext := cacheConnectionContext(t, server, kubeconfig.ClusterInventory)
+
+	resetCacheMiddlewareTestState()
+	t.Cleanup(resetCacheMiddlewareTestState)
+
+	cfg := newDrainAuthConfig(t, kContext)
+	cfg.BaseURL = baseURL
+	cfg.CacheEnabled = true
+
+	baseRoute := mux.NewRouter()
+	subrouter := baseRoute
+
+	if baseURL != "" {
+		subrouter = baseRoute.PathPrefix(baseURL).Subrouter()
+	}
+
+	h := &baseURLCacheHarness{
+		t:           t,
+		router:      baseRoute,
+		podRequests: podRequests,
+		reqPath:     baseURL + "/clusters/cache-switch/api/v1/pods",
+	}
+
+	downstreamSpy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.forwarded = append(h.forwarded, baseURLForwardedReq{method: r.Method, path: r.URL.Path})
+		h.mu.Unlock()
+
+		clusterRequestHandler(cfg).ServeHTTP(w, r)
+	})
+	subrouter.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(
+		cfg.authenticatedHandler(CacheMiddleWare(cfg)(downstreamSpy)),
+	)
+
+	return h
+}
+
+func (h *baseURLCacheHarness) getForwarded() []baseURLForwardedReq {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	out := make([]baseURLForwardedReq, len(h.forwarded))
+	copy(out, h.forwarded)
+
+	return out
+}
+
+func (h *baseURLCacheHarness) doReqWithToken(method, token string) *httptest.ResponseRecorder {
+	h.t.Helper()
+
+	req := httptest.NewRequestWithContext(h.t.Context(), method, h.reqPath, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func (h *baseURLCacheHarness) doReq(method string) *httptest.ResponseRecorder {
+	h.t.Helper()
+
+	return h.doReqWithToken(method, "user")
+}
+
+func (h *baseURLCacheHarness) seedCache(name string) {
+	h.t.Helper()
+
+	// Poll until the shared watch is ready and a GET is served from cache.
+	var (
+		cachedResp *httptest.ResponseRecorder
+		attempts   int32
+	)
+
+	if !assert.Eventually(h.t, func() bool {
+		attempts++
+		cachedResp = h.doReq(http.MethodGet)
+
+		return cachedResp.Code == http.StatusOK && cachedResp.Header().Get("X-HEADLAMP-CACHE") == "true"
+	}, 2*time.Second, 20*time.Millisecond) {
+		h.t.Fatalf(
+			"expected %s GET to be cached (attempts=%d, podRequests=%d, lastStatus=%d, lastCacheHeader=%q)",
+			name, attempts, h.podRequests.Load(), cachedResp.Code, cachedResp.Header().Get("X-HEADLAMP-CACHE"),
+		)
+	}
+}
+
+func (h *baseURLCacheHarness) assertCacheHit(
+	requestsAfterSeed int32, forwardedAfterSeed []baseURLForwardedReq,
+) {
+	h.t.Helper()
+
+	hit := h.doReq(http.MethodGet)
+	require.Equal(h.t, http.StatusOK, hit.Code)
+	assert.Equal(h.t, "true", hit.Header().Get("X-HEADLAMP-CACHE"))
+	assert.Equal(h.t, requestsAfterSeed, h.podRequests.Load())
+	assert.Equal(h.t, forwardedAfterSeed, h.getForwarded())
+}
+
+func (h *baseURLCacheHarness) assertDeniedUserForbidden(
+	requestsAfterSeed int32, forwardedAfterSeed []baseURLForwardedReq,
+) {
+	h.t.Helper()
+
+	// A denied user requesting the warmed shared-cache entry must receive 403
+	// without exposing payload or hitting upstream.
+	denied := h.doReqWithToken(http.MethodGet, "denied-user")
+	require.Equal(h.t, http.StatusForbidden, denied.Code, denied.Body.String())
+	assert.NotContains(h.t, denied.Body.String(), "base-url-pod")
+	assert.Equal(h.t, requestsAfterSeed, h.podRequests.Load())
+	assert.Equal(h.t, forwardedAfterSeed, h.getForwarded())
+}
+
+func (h *baseURLCacheHarness) assertMutationInvalidatesAndRefreshes(
+	requestsAfterSeed int32, forwardedAfterSeed []baseURLForwardedReq,
+) {
+	h.t.Helper()
+
+	// A mutation request must invalidate the cached GET and be forwarded
+	// exactly once with the original path.
+	mut := h.doReq(http.MethodPost)
+	require.Equal(h.t, http.StatusOK, mut.Code)
+
+	forwardedAfterMut := h.getForwarded()
+	require.Len(h.t, forwardedAfterMut, len(forwardedAfterSeed)+1)
+	assert.Equal(
+		h.t,
+		baseURLForwardedReq{method: http.MethodPost, path: h.reqPath},
+		forwardedAfterMut[len(forwardedAfterMut)-1],
+	)
+
+	afterMut := h.doReq(http.MethodGet)
+	require.Equal(h.t, http.StatusOK, afterMut.Code)
+	assert.Empty(h.t, afterMut.Header().Get("X-HEADLAMP-CACHE"))
+	assert.Greater(h.t, h.podRequests.Load(), requestsAfterSeed)
+
+	forwardedAfterRefresh := h.getForwarded()
+	require.Len(h.t, forwardedAfterRefresh, len(forwardedAfterMut)+1)
+	assert.Equal(
+		h.t,
+		baseURLForwardedReq{method: http.MethodGet, path: h.reqPath},
+		forwardedAfterRefresh[len(forwardedAfterRefresh)-1],
+	)
+}
+
+func runCacheMiddlewareBaseURLTest(t *testing.T, name, baseURL string) {
+	t.Helper()
+
+	h := newBaseURLCacheHarness(t, baseURL)
+	h.seedCache(name)
+
+	// A subsequent GET must hit the cache without calling the upstream pod handler.
+	requestsAfterSeed := h.podRequests.Load()
+	forwardedAfterSeed := h.getForwarded()
+
+	require.NotEmpty(t, forwardedAfterSeed)
+
+	for _, f := range forwardedAfterSeed {
+		assert.Equal(t, http.MethodGet, f.method)
+		assert.Equal(t, h.reqPath, f.path)
+	}
+
+	h.assertCacheHit(requestsAfterSeed, forwardedAfterSeed)
+	h.assertDeniedUserForbidden(requestsAfterSeed, forwardedAfterSeed)
+	h.assertMutationInvalidatesAndRefreshes(requestsAfterSeed, forwardedAfterSeed)
+}
