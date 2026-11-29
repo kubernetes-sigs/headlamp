@@ -31,7 +31,7 @@ export interface TimezoneSelectorProps {
 
 export default function TimezoneSelect(props: TimezoneSelectorProps) {
   const { onChange, initialTimezone, nameLabelID, disabled } = props;
-  const { i18n, t } = useTranslation();
+  const { t } = useTranslation();
   const timezoneOptions = React.useMemo(() => {
     const timezoneNames = spacetime.timezones();
     return Object.keys(timezoneNames).map(name => {
@@ -41,8 +41,7 @@ export default function TimezoneSelect(props: TimezoneSelectorProps) {
         offset: timezone.current.offset,
       };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i18n.language]);
+  }, []);
 
   return (
     <Autocomplete
