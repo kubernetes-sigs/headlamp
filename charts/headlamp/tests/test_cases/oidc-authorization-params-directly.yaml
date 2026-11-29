@@ -1,0 +1,11 @@
+config:
+  oidc:
+    secret:
+      create: false
+    clientID: "testClientId"
+    clientSecret: "testClientSecret"
+    issuerURL: "testIssuerURL"
+    authorizationParams:
+      prompt: select_account
+      dollar: "$$"
+      envRef: "$(OIDC_CLIENT_ID)"

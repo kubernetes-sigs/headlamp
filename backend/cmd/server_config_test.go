@@ -246,3 +246,18 @@ func TestCreateHeadlampHandler_DefaultsNilClientsetCache(t *testing.T) {
 
 	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampHandler must initialize nil ClientsetCache")
 }
+
+func TestCreateHeadlampConfig_OIDCAuthorizationParams(t *testing.T) {
+	conf := &config.Config{
+		AppName:                 "Headlamp Test",
+		SessionTTL:              86400,
+		OidcAuthorizationParams: `{"prompt":"select_account","login_hint":"user@example.com"}`,
+	}
+
+	headlampConfig := createHeadlampConfig(conf)
+	require.NotNil(t, headlampConfig)
+	assert.Equal(t, map[string]string{
+		"prompt":     "select_account",
+		"login_hint": "user@example.com",
+	}, headlampConfig.OidcAuthorizationParams)
+}
