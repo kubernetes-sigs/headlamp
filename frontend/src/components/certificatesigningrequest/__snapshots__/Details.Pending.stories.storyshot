@@ -238,20 +238,22 @@
                       class="MuiBox-root css-0"
                     >
                       <div
-                        class="MuiBox-root css-yi3mkw"
+                        class="MuiBox-root css-9x4jlj"
                       >
-                        <p
-                          aria-label="authentication.kubernetes.io/credential-id: X509SHA256=2f8a5c3e9b71d4a6"
-                          class="MuiTypography-root MuiTypography-body1 css-1on669h-MuiTypography-root"
-                          data-mui-internal-clone-element="true"
+                        <span
+                          class="MuiTypography-root MuiTypography-body1 css-e06lsu-MuiTypography-root"
                         >
-                          authentication.kubernetes.io/credential-id: X509SH…
-                        </p>
-                        <p
-                          class="MuiTypography-root MuiTypography-body1 css-1on669h-MuiTypography-root"
+                          authentication.kubernetes.io/credential-id: JTI=54e2b1c0-8a7d-4f3e-9b21-6c0d8e5f7a93
+                        </span>
+                      </div>
+                      <div
+                        class="MuiBox-root css-9x4jlj"
+                      >
+                        <span
+                          class="MuiTypography-root MuiTypography-body1 css-e06lsu-MuiTypography-root"
                         >
                           authentication.kubernetes.io/node-name: node-1
-                        </p>
+                        </span>
                       </div>
                     </div>
                   </dd>
