@@ -144,6 +144,7 @@
   "Disabled": "Devre dışı",
   "Loaded": "Yüklendi",
   "Enable": "Etkinleştir",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Eklentiyi Sil",
   "Advanced": "",
   "Development plugins enabled": "",

@@ -144,6 +144,7 @@
   "Disabled": "已停用",
   "Loaded": "已加载",
   "Enable": "启用",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "删除插件",
   "Advanced": "",
   "Development plugins enabled": "",

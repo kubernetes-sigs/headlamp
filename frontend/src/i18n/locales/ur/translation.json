@@ -144,6 +144,7 @@
   "Disabled": "غیر فعال",
   "Loaded": "لوڈ ہو گیا",
   "Enable": "فعال کریں",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "پلگ ان حذف کریں",
   "Advanced": "",
   "Development plugins enabled": "",

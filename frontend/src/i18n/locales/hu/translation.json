@@ -144,6 +144,7 @@
   "Disabled": "Letiltva",
   "Loaded": "Betöltve",
   "Enable": "Engedélyezés",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Beépülő modul törlése",
   "Advanced": "",
   "Development plugins enabled": "",

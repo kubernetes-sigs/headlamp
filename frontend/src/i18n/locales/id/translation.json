@@ -144,6 +144,7 @@
   "Disabled": "Dinonaktifkan",
   "Loaded": "Dimuat",
   "Enable": "Aktifkan",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Hapus Plugin",
   "Advanced": "",
   "Development plugins enabled": "",
