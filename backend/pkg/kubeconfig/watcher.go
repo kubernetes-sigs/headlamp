@@ -308,9 +308,9 @@ func failedContextDefinitions(
 	return failed
 }
 
-// A partial rewrite can omit a referenced cluster or user while leaving its
-// context stanza unchanged. Keep only that stored context, not another context
-// with the same effective name from a different kubeconfig.
+// A partial rewrite can omit a referenced cluster or user, or interrupt a
+// write of inline certificate data. Keep the same stored context only while
+// its readable configuration still matches.
 func failedContextMatchesStored(stored *Context, failed map[string][]*Context) bool {
 	if failedFileHasNamelessContext(stored.KubeConfigPath, failed) {
 		return true
@@ -320,13 +320,54 @@ func failedContextMatchesStored(stored *Context, failed map[string][]*Context) b
 		if stored.KubeConfigPath == definition.KubeConfigPath &&
 			stored.KubeConfigContextName == definition.KubeConfigContextName &&
 			reflect.DeepEqual(stored.KubeContext, definition.KubeContext) &&
-			(definition.Cluster == nil || reflect.DeepEqual(stored.Cluster, definition.Cluster)) &&
-			(definition.AuthInfo == nil || reflect.DeepEqual(stored.AuthInfo, definition.AuthInfo)) {
+			failedClusterMatches(stored, definition) &&
+			failedAuthInfoMatches(stored, definition) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func failedClusterMatches(stored, definition *Context) bool {
+	if definition.invalidInlineData&invalidCAData == 0 {
+		return definition.Cluster == nil || reflect.DeepEqual(stored.Cluster, definition.Cluster)
+	}
+
+	if stored.Cluster == nil || len(stored.Cluster.CertificateAuthorityData) == 0 {
+		return false
+	}
+
+	cluster := *stored.Cluster
+	cluster.CertificateAuthorityData = nil
+
+	return reflect.DeepEqual(&cluster, definition.Cluster)
+}
+
+func failedAuthInfoMatches(stored, definition *Context) bool {
+	ignoreCertificate := definition.invalidInlineData&invalidClientCertificateData != 0
+	ignoreKey := definition.invalidInlineData&invalidClientKeyData != 0
+
+	if !ignoreCertificate && !ignoreKey {
+		return definition.AuthInfo == nil || reflect.DeepEqual(stored.AuthInfo, definition.AuthInfo)
+	}
+
+	if stored.AuthInfo == nil ||
+		(ignoreCertificate && len(stored.AuthInfo.ClientCertificateData) == 0) ||
+		(ignoreKey && len(stored.AuthInfo.ClientKeyData) == 0) {
+		return false
+	}
+
+	authInfo := *stored.AuthInfo
+	if ignoreCertificate {
+		authInfo.ClientCertificateData = nil
+	}
+
+	if ignoreKey {
+		authInfo.ClientKeyData = nil
+	}
+
+	return reflect.DeepEqual(&authInfo, definition.AuthInfo)
 }
 
 // A rewrite can be caught after a context stanza is written but before its
@@ -511,7 +552,7 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 // any other change, such as a new server or credential file, is replaced, or
 // removed if it can't load, so the change applies and its files get watched.
 func keepStoredContext(stored, definition *Context) bool {
-	return stored.Source == KubeConfig && definition != nil &&
+	return stored.Source == KubeConfig && definition != nil && definition.invalidInlineData == 0 &&
 		sameConfig(stored, definition) && credentialFileUnavailable(definition)
 }
 

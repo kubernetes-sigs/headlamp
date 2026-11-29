@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -150,6 +151,14 @@ type DiscoveryOrigin struct {
 // field because Context is copied by value in many places, which would copy a lock (go vet copylocks).
 var proxyMu sync.RWMutex
 
+type invalidInlineData uint8
+
+const (
+	invalidCAData invalidInlineData = 1 << iota
+	invalidClientCertificateData
+	invalidClientKeyData
+)
+
 // Context contains all information related to a kubernetes context.
 type Context struct {
 	Discovery         *DiscoveryOrigin           `json:"-"`
@@ -172,6 +181,8 @@ type Context struct {
 	ClusterID string `json:"clusterID"`
 	// ClusterInventory stores metadata copied from a Cluster Inventory ClusterProfile.
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
+	// invalidInlineData records unreadable fields on a failed load definition.
+	invalidInlineData invalidInlineData
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -223,6 +234,7 @@ func (c *Context) Copy() *Context {
 		KubeConfigContextName: c.KubeConfigContextName,
 		ClusterID:             c.ClusterID,
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
+		invalidInlineData:     c.invalidInlineData,
 	}
 }
 
@@ -1228,8 +1240,7 @@ func processContext(
 		errs = append(errs, err)
 	}
 
-	// Preserve naming metadata before validation, because client-go rejects
-	// invalid encoded credentials before it can produce an api.Context.
+	// Preserve naming metadata even if client-go cannot decode the context.
 	context = rawContextDefinition(contextName, contextMap, source, kubeConfigPath)
 
 	// Extract cluster and user names
@@ -1248,6 +1259,12 @@ func processContext(
 	singleConfig, err := createAndValidateConfig(contextName, contextMap, cluster, user, kubeconfig)
 	if err != nil {
 		errs = append(errs, err)
+
+		var base64Err Base64Error
+		if errors.As(err, &base64Err) {
+			context = recoverInlineDataDefinition(context, contextMap, cluster, user, kubeconfig)
+		}
+
 		context.Error = err.Error()
 
 		return context, errors.Join(errs...)
@@ -1279,6 +1296,69 @@ func processContext(
 	}
 
 	return converted, nil
+}
+
+// recoverInlineDataDefinition decodes the other fields for reload comparisons.
+// The caller still returns the original decoding error and never loads this definition.
+func recoverInlineDataDefinition(
+	definition Context,
+	contextMap, cluster, user map[interface{}]interface{},
+	kubeconfig map[string]interface{},
+) Context {
+	cluster, invalidCluster := omitInvalidInlineData(cluster, "cluster", map[string]invalidInlineData{
+		"certificate-authority-data": invalidCAData,
+	})
+	user, invalidUser := omitInvalidInlineData(user, "user", map[string]invalidInlineData{
+		"client-certificate-data": invalidClientCertificateData,
+		"client-key-data":         invalidClientKeyData,
+	})
+
+	config, err := createAndValidateConfig(definition.KubeConfigContextName, contextMap, cluster, user, kubeconfig)
+	if err != nil || config == nil {
+		return definition
+	}
+
+	if err := resolveKubeconfigPaths(config, definition.KubeConfigPath); err != nil {
+		return definition
+	}
+
+	recovered := failedContextDefinition(
+		definition.KubeConfigContextName, config, definition.Source, definition.KubeConfigPath,
+	)
+	recovered.invalidInlineData = invalidCluster | invalidUser
+
+	return recovered
+}
+
+func omitInvalidInlineData(
+	stanza map[interface{}]interface{}, section string, fields map[string]invalidInlineData,
+) (map[interface{}]interface{}, invalidInlineData) {
+	data, _ := stanza[section].(map[interface{}]interface{})
+	readable := maps.Clone(data)
+
+	var invalid invalidInlineData
+
+	for field, flag := range fields {
+		value, ok := data[field].(string)
+		if !ok {
+			continue
+		}
+
+		if _, err := base64.StdEncoding.DecodeString(value); err != nil {
+			invalid |= flag
+
+			delete(readable, field)
+		}
+	}
+
+	if invalid == 0 {
+		return stanza, 0
+	}
+
+	sanitized := maps.Clone(stanza)
+	sanitized[section] = readable
+
+	return sanitized, invalid
 }
 
 func rawContextDefinition(contextName string, raw map[interface{}]interface{}, source int, path string) Context {

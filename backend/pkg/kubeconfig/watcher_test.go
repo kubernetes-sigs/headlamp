@@ -25,6 +25,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -1438,6 +1439,112 @@ func TestSyncContextsKeepsRenamedContextWhileCredentialFileIsMissing(t *testing.
 	kept, err := store.GetContext("renamed-context")
 	require.NoError(t, err)
 	require.Same(t, stored, kept, "the renamed context should be kept while its token file is missing")
+}
+
+func TestSyncContextsWithInvalidInlineCertificateData(t *testing.T) {
+	cert, key := readInlineTestCredentials(t)
+
+	for _, tc := range []struct {
+		name       string
+		field      string
+		value      []byte
+		customName string
+		change     func(*clientcmdapi.Config)
+	}{
+		{name: "ordinary context", field: "certificate-authority-data", value: cert},
+		{name: "renamed context", field: "client-certificate-data", value: cert, customName: "renamed"},
+		{name: "client key", field: "client-key-data", value: key},
+		{
+			name: "changed server", field: "certificate-authority-data", value: cert,
+			change: func(config *clientcmdapi.Config) { config.Clusters["cluster"].Server = "https://other.example.com" },
+		},
+		{
+			name: "changed namespace", field: "client-certificate-data", value: cert,
+			change: func(config *clientcmdapi.Config) { config.Contexts["context"].Namespace = "other" },
+		},
+		{
+			name: "changed token", field: "client-key-data", value: key,
+			change: func(config *clientcmdapi.Config) { config.AuthInfos["user"].Token = "rotated" },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "kubeconfig")
+			config, name := inlineCertificateConfig(cert, key, tc.customName)
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			store := kubeconfig.NewContextStore()
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, path, kubeconfig.KubeConfig, nil))
+
+			stored, err := store.GetContext(name)
+			require.NoError(t, err)
+
+			if tc.change != nil {
+				tc.change(config)
+			}
+
+			writeInvalidInlineData(t, path, config, tc.field, tc.value)
+			require.ErrorContains(t, kubeconfig.SyncContexts(store, path, kubeconfig.KubeConfig, nil), "Base64 decoding")
+
+			kept, err := store.GetContext(name)
+			if tc.change != nil {
+				require.Error(t, err, "a changed definition must not keep the old context")
+				return
+			}
+
+			require.NoError(t, err)
+			require.Same(t, stored, kept)
+		})
+	}
+}
+
+func readInlineTestCredentials(t *testing.T) ([]byte, []byte) {
+	t.Helper()
+
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, "client.crt"), filepath.Join(dir, "client.key")
+	writeClientCertificate(t, certPath, keyPath, "test-client")
+
+	cert, err := os.ReadFile(filepath.Clean(certPath))
+	require.NoError(t, err)
+
+	key, err := os.ReadFile(filepath.Clean(keyPath))
+	require.NoError(t, err)
+
+	return cert, key
+}
+
+func inlineCertificateConfig(cert, key []byte, customName string) (*clientcmdapi.Config, string) {
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{
+		Server: "https://127.0.0.1:6443", CertificateAuthorityData: cert,
+	}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{ClientCertificateData: cert, ClientKeyData: key}
+
+	ctx := &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user", Namespace: "team"}
+	config.Contexts["context"] = ctx
+
+	if customName == "" {
+		return config, "context"
+	}
+
+	ctx.Extensions = map[string]k8sruntime.Object{
+		"headlamp_info": &k8sruntime.Unknown{Raw: []byte(`{"customName":"` + customName + `"}`)},
+	}
+
+	return config, customName
+}
+
+func writeInvalidInlineData(t *testing.T, path string, config *clientcmdapi.Config, field string, value []byte) {
+	t.Helper()
+
+	data, err := clientcmd.Write(*config)
+	require.NoError(t, err)
+
+	encoded := []byte(field + ": " + base64.StdEncoding.EncodeToString(value))
+	require.Contains(t, string(data), string(encoded))
+
+	data = bytes.Replace(data, encoded, []byte(field+`: "!!!!"`), 1)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
 // TestSyncContextsKeepsContextOfLastKubeConfigWhileCredentialFileIsMissing
