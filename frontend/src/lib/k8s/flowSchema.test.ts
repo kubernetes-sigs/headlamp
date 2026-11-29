@@ -60,7 +60,12 @@ const makeSchema = (
 
 describe('FlowSchema', () => {
   it('is a cluster scoped flowcontrol.apiserver.k8s.io resource', () => {
-    expect(FlowSchema.apiVersion).toBe('flowcontrol.apiserver.k8s.io/v1');
+    expect(FlowSchema.apiVersion).toEqual([
+      'flowcontrol.apiserver.k8s.io/v1',
+      'flowcontrol.apiserver.k8s.io/v1beta3',
+      'flowcontrol.apiserver.k8s.io/v1beta2',
+      'flowcontrol.apiserver.k8s.io/v1beta1',
+    ]);
     expect(FlowSchema.apiName).toBe('flowschemas');
     expect(FlowSchema.isNamespaced).toBe(false);
     expect(FlowSchema.apiGroupName).toBe('flowcontrol.apiserver.k8s.io');

@@ -18,6 +18,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { expect, within } from 'storybook/test';
 import { TestContext } from '../../test';
+import { flowControlBetaNotFoundHandlers } from './flowControlStoryHelper';
 import FlowSchemaDetails from './FlowSchemaDetails';
 import { FLOW_SCHEMA_DUMMY_DATA, flowSchemaList, flowSchemaUrl } from './flowSchemaStoryHelper';
 import { allowsActions } from './priorityLevelStoryHelper';
@@ -28,6 +29,7 @@ const meta = {
   title: 'FlowControl/FlowSchemaDetails',
   component: FlowSchemaDetails,
   args: { cluster: 'main', name: leaderElection.metadata.name },
+  parameters: { msw: { handlers: { betaVersions: flowControlBetaNotFoundHandlers } } },
   decorators: [
     (Story, { args }) => (
       <TestContext routerMap={{ cluster: 'main', name: args.name! }} urlPrefix="/c">

@@ -18,6 +18,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { expect, within } from 'storybook/test';
 import { TestContext } from '../../test';
+import { flowControlBetaNotFoundHandlers } from './flowControlStoryHelper';
 import { FLOW_SCHEMA_DUMMY_DATA, flowSchemaList, flowSchemaUrl } from './flowSchemaStoryHelper';
 import PriorityLevelDetails from './PriorityLevelDetails';
 import {
@@ -33,6 +34,7 @@ const meta = {
   title: 'FlowControl/PriorityLevelDetails',
   component: PriorityLevelDetails,
   args: { cluster: 'main', name: queued.metadata.name },
+  parameters: { msw: { handlers: { betaVersions: flowControlBetaNotFoundHandlers } } },
   decorators: [
     (Story, { args }) => (
       <TestContext routerMap={{ cluster: 'main', name: args.name! }} urlPrefix="/c">

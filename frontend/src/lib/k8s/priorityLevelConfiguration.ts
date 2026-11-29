@@ -34,6 +34,8 @@ export interface LimitResponse {
 export interface LimitedPriorityLevelConfiguration {
   /** The level's share of the apiserver's total concurrency, relative to other levels. */
   nominalConcurrencyShares?: number;
+  /** The field name used by v1beta1 and v1beta2. */
+  assuredConcurrencyShares?: number;
   /** How much of its share it may lend out while idle. */
   lendablePercent?: number;
   /** How much it may borrow from others, over its nominal share. */
@@ -61,7 +63,12 @@ export interface KubePriorityLevelConfiguration extends KubeObjectInterface {
 class PriorityLevelConfiguration extends KubeObject<KubePriorityLevelConfiguration> {
   static kind = 'PriorityLevelConfiguration';
   static apiName = 'prioritylevelconfigurations';
-  static apiVersion = 'flowcontrol.apiserver.k8s.io/v1';
+  static apiVersion = [
+    'flowcontrol.apiserver.k8s.io/v1',
+    'flowcontrol.apiserver.k8s.io/v1beta3',
+    'flowcontrol.apiserver.k8s.io/v1beta2',
+    'flowcontrol.apiserver.k8s.io/v1beta1',
+  ];
   static isNamespaced = false;
 
   static isEnabled(cluster: string): Promise<boolean> {
@@ -102,7 +109,7 @@ class PriorityLevelConfiguration extends KubeObject<KubePriorityLevelConfigurati
   }
 
   get nominalConcurrencyShares(): number | undefined {
-    return this.settings?.nominalConcurrencyShares;
+    return this.settings?.nominalConcurrencyShares ?? this.limited?.assuredConcurrencyShares;
   }
 
   get lendablePercent(): number | undefined {

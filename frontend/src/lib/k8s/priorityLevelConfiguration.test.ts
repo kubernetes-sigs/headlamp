@@ -50,7 +50,12 @@ const exempt = () =>
 
 describe('PriorityLevelConfiguration', () => {
   it('is a cluster scoped flowcontrol.apiserver.k8s.io resource', () => {
-    expect(PriorityLevelConfiguration.apiVersion).toBe('flowcontrol.apiserver.k8s.io/v1');
+    expect(PriorityLevelConfiguration.apiVersion).toEqual([
+      'flowcontrol.apiserver.k8s.io/v1',
+      'flowcontrol.apiserver.k8s.io/v1beta3',
+      'flowcontrol.apiserver.k8s.io/v1beta2',
+      'flowcontrol.apiserver.k8s.io/v1beta1',
+    ]);
     expect(PriorityLevelConfiguration.apiName).toBe('prioritylevelconfigurations');
     expect(PriorityLevelConfiguration.isNamespaced).toBe(false);
   });
@@ -65,6 +70,24 @@ describe('PriorityLevelConfiguration', () => {
       expect(level.lendablePercent).toBe(90);
       expect(level.limitResponseType).toBe('Queue');
       expect(level.queuing).toEqual({ queues: 128, handSize: 6, queueLengthLimit: 50 });
+    });
+
+    it.each(['v1beta1', 'v1beta2'])('reads assured concurrency shares from %s', version => {
+      const level = new PriorityLevelConfiguration({
+        kind: 'PriorityLevelConfiguration',
+        apiVersion: `flowcontrol.apiserver.k8s.io/${version}`,
+        metadata: {
+          name: 'workload-low',
+          uid: 'plc-workload-low',
+          creationTimestamp: '2026-10-21T20:50:16Z',
+        },
+        spec: {
+          type: 'Limited',
+          limited: { assuredConcurrencyShares: 25, limitResponse: { type: 'Reject' } },
+        },
+      });
+
+      expect(level.nominalConcurrencyShares).toBe(25);
     });
 
     it('has no queue parameters when it rejects instead of queuing', () => {
