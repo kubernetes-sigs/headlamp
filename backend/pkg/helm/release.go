@@ -783,6 +783,16 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 	installClient.Version = req.Version
 
 	if !VerifyUser(actionConfig, req) {
+		h.logActionState(
+			zlog.Error(),
+			errors.New("insufficient privileges"),
+			"install",
+			req.Chart,
+			req.Name,
+			failed,
+			"user authorization failed",
+		)
+
 		return
 	}
 
