@@ -29,6 +29,15 @@ function getQueryResourceVersion(query: string): string {
   return new URLSearchParams(query).get('resourceVersion') || '';
 }
 
+function normalizeQuery(query: string): string {
+  if (!query) {
+    return '';
+  }
+  const params = new URLSearchParams(query);
+  params.sort();
+  return params.toString();
+}
+
 function isQueryResourceVersionOlder(a: string, b: string): boolean {
   if (!DECIMAL_INTEGER_PATTERN.test(a) || !DECIMAL_INTEGER_PATTERN.test(b)) {
     return false;
@@ -143,8 +152,7 @@ export const WebSocketManager = {
    * including resourceVersion) for tracking per-stream CLOSE acknowledgements.
    */
   createWireKey(clusterId: string, path: string, query: string): string {
-    const normalizedQuery = query ? new URLSearchParams(query).toString() : '';
-    return `${clusterId}:${path}:${normalizedQuery}`;
+    return `${clusterId}:${path}:${normalizeQuery(query)}`;
   },
 
   /**
@@ -154,7 +162,7 @@ export const WebSocketManager = {
   resolveIncomingKeys(clusterId: string, path: string, query: string): string[] {
     const incomingKey = this.createKey(clusterId, path, query);
     const resolved = new Set<string>();
-    const incomingQuery = query ? new URLSearchParams(query).toString() : '';
+    const incomingQuery = normalizeQuery(query);
 
     const aliasedTargets = this.keyAliases.get(incomingKey);
     if (aliasedTargets) {
@@ -166,7 +174,7 @@ export const WebSocketManager = {
         const sub = this.activeSubscriptions.get(candidateKey);
         if (
           sub &&
-          (new URLSearchParams(sub.requestQuery).toString() === incomingQuery ||
+          (normalizeQuery(sub.requestQuery) === incomingQuery ||
             this.supersededQueries.get(candidateKey)?.has(incomingQuery))
         ) {
           resolved.add(candidateKey);
@@ -180,7 +188,7 @@ export const WebSocketManager = {
           continue;
         }
         if (
-          new URLSearchParams(sub.requestQuery).toString() === incomingQuery ||
+          normalizeQuery(sub.requestQuery) === incomingQuery ||
           this.supersededQueries.get(candidateKey)?.has(incomingQuery)
         ) {
           resolved.add(candidateKey);
@@ -435,7 +443,7 @@ export const WebSocketManager = {
         }> = [];
         if (needsCatchUp && currentSub) {
           const closedQuery = currentSub.requestQuery;
-          const normalizedClosedQuery = new URLSearchParams(closedQuery).toString();
+          const normalizedClosedQuery = normalizeQuery(closedQuery);
           const superseded = this.supersededQueries.get(canonicalKey) || new Set();
           superseded.add(normalizedClosedQuery);
           this.supersededQueries.set(canonicalKey, superseded);
@@ -457,7 +465,7 @@ export const WebSocketManager = {
           currentSub.query = query;
           currentSub.requestQuery = query;
 
-          const normalizedJoiningQuery = new URLSearchParams(query).toString();
+          const normalizedJoiningQuery = normalizeQuery(query);
           const recoveredQueries = new Set<string>([normalizedJoiningQuery]);
           for (const [ownerKey, ownerSub] of this.activeSubscriptions.entries()) {
             if (ownerKey === canonicalKey || this.failedStreams.has(ownerKey)) {
@@ -466,11 +474,11 @@ export const WebSocketManager = {
             if (
               ownerSub.clusterId === clusterId &&
               ownerSub.path === path &&
-              new URLSearchParams(ownerSub.requestQuery).toString() === normalizedClosedQuery
+              normalizeQuery(ownerSub.requestQuery) === normalizedClosedQuery
             ) {
               const recoveryQuery = ownerSub.query;
               ownerSub.requestQuery = recoveryQuery;
-              const normalizedRecoveryQuery = new URLSearchParams(recoveryQuery).toString();
+              const normalizedRecoveryQuery = normalizeQuery(recoveryQuery);
               if (!recoveredQueries.has(normalizedRecoveryQuery)) {
                 recoveredQueries.add(normalizedRecoveryQuery);
                 coOwnersToRecover.push({
@@ -595,6 +603,17 @@ export const WebSocketManager = {
             this.completedPaths.delete(canonicalKey);
             this.supersededQueries.delete(canonicalKey);
 
+            const stalePendingAcks = this.pendingCloseAcks.get(canonicalKey);
+            if (stalePendingAcks && stalePendingAcks.length > 0) {
+              this.pendingCloseAcks.delete(canonicalKey);
+              for (const entry of stalePendingAcks) {
+                const migratedKey = this.createWireKey(clusterId, path, entry.query);
+                const existing = this.pendingCloseAcks.get(migratedKey) || [];
+                existing.push({ ...entry, replay: false });
+                this.pendingCloseAcks.set(migratedKey, existing);
+              }
+            }
+
             // Clean up any alias mappings pointing to this subscription key
             for (const [alias, targets] of this.keyAliases.entries()) {
               if (alias === canonicalKey) {
@@ -613,8 +632,7 @@ export const WebSocketManager = {
                 otherSub =>
                   otherSub.clusterId === clusterId &&
                   otherSub.path === path &&
-                  new URLSearchParams(otherSub.requestQuery).toString() ===
-                    new URLSearchParams(closeQuery).toString()
+                  normalizeQuery(otherSub.requestQuery) === normalizeQuery(closeQuery)
               );
 
             if (
@@ -634,7 +652,7 @@ export const WebSocketManager = {
               const pendingAcks = this.pendingCloseAcks.get(ackKey) || [];
               pendingAcks.push({
                 replay: false,
-                query: closeQuery ? new URLSearchParams(closeQuery).toString() : '',
+                query: normalizeQuery(closeQuery),
               });
               this.pendingCloseAcks.set(ackKey, pendingAcks);
               this.socketMultiplexer.send(JSON.stringify(closeMsg));
@@ -678,10 +696,10 @@ export const WebSocketManager = {
   handleStreamClosed(clusterId: string, path: string, query?: string): void {
     const keysToClose = new Set<string>();
     if (query !== undefined) {
-      const incomingQuery = query ? new URLSearchParams(query).toString() : '';
+      const incomingQuery = normalizeQuery(query);
       for (const canonicalKey of this.resolveIncomingKeys(clusterId, path, query)) {
         const sub = this.activeSubscriptions.get(canonicalKey);
-        if (sub && new URLSearchParams(sub.requestQuery).toString() !== incomingQuery) {
+        if (sub && normalizeQuery(sub.requestQuery) !== incomingQuery) {
           continue;
         }
         keysToClose.add(canonicalKey);
@@ -774,7 +792,7 @@ export const WebSocketManager = {
 
       const incomingKey = this.createKey(data.clusterId, data.path, data.query || '');
       const keys = this.resolveIncomingKeys(data.clusterId, data.path, data.query || '');
-      const incomingQuery = new URLSearchParams(data.query || '').toString();
+      const incomingQuery = normalizeQuery(data.query || '');
       const activeKeys =
         data.type === 'STATUS'
           ? keys
@@ -785,7 +803,7 @@ export const WebSocketManager = {
               }
               if (
                 activeSubscription &&
-                incomingQuery === new URLSearchParams(activeSubscription.requestQuery).toString()
+                incomingQuery === normalizeQuery(activeSubscription.requestQuery)
               ) {
                 this.supersededQueries.delete(key);
               }
@@ -817,8 +835,15 @@ export const WebSocketManager = {
           if (data.query !== undefined) {
             const ackKeys = new Set(activeKeys);
             const wireAckKey = this.createWireKey(data.clusterId, data.path, data.query);
+            const ackPrefix = `${data.clusterId}:${data.path}:`;
             let acknowledgedIntentionalClose = false;
-            const candidatePendingKeys = [wireAckKey, ...Array.from(ackKeys)];
+            const candidatePendingKeys = [
+              wireAckKey,
+              ...Array.from(ackKeys),
+              ...Array.from(this.pendingCloseAcks.keys()).filter(pendingKey =>
+                pendingKey.startsWith(ackPrefix)
+              ),
+            ];
             const seenPendingKeys = new Set<string>();
             for (const pendingKey of candidatePendingKeys) {
               if (seenPendingKeys.has(pendingKey)) {
@@ -840,7 +865,7 @@ export const WebSocketManager = {
                 const activeQuery = this.activeSubscriptions.get(pendingKey)?.requestQuery;
                 if (activeQuery) {
                   const superseded = this.supersededQueries.get(pendingKey);
-                  superseded?.delete(new URLSearchParams(activeQuery).toString());
+                  superseded?.delete(normalizeQuery(activeQuery));
                   if (superseded?.size === 0) {
                     this.supersededQueries.delete(pendingKey);
                   }
@@ -863,8 +888,7 @@ export const WebSocketManager = {
             return (
               data.query === undefined ||
               !activeSubscription ||
-              new URLSearchParams(data.query).toString() ===
-                new URLSearchParams(activeSubscription.requestQuery).toString()
+              normalizeQuery(data.query) === normalizeQuery(activeSubscription.requestQuery)
             );
           });
           if (!hasMatchingActiveSub) {

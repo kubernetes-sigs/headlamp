@@ -3153,5 +3153,473 @@ describe('WebSocket Multiplexer', () => {
       cleanupEmpty();
       await new Promise(resolve => setTimeout(resolve, 150));
     });
+
+    it('routes events, preserves shared streams on unsubscribe, and recovers co-owners when equivalent queries have different parameter orders', async () => {
+      const path = '/api/v1/pods';
+      const emptyQuery = 'watch=1&labelSelector=app%3Dweb&resourceVersion=';
+      const reorderedNumericQuery = 'labelSelector=app%3Dweb&resourceVersion=100&watch=1';
+      const convergedQuery = 'watch=1&labelSelector=app%3Dweb&resourceVersion=105';
+      const reorderedConvergedQuery = 'labelSelector=app%3Dweb&resourceVersion=105&watch=1';
+      const joiningQuery = 'labelSelector=app%3Dweb&resourceVersion=90&watch=1';
+
+      const onEmpty = vi.fn();
+      const onNumeric = vi.fn();
+      const onJoining = vi.fn();
+
+      const cleanupEmpty = await WebSocketManager.subscribe(clusterName, path, emptyQuery, onEmpty);
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      const cleanupNumeric = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        reorderedNumericQuery,
+        onNumeric
+      );
+      await mockServer.nextMessage;
+
+      // Advance both subscriptions to RV 105 (different parameter order) and reconnect.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: emptyQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-empty', resourceVersion: '105' } },
+          }),
+        })
+      );
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: reorderedNumericQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-numeric', resourceVersion: '105' } },
+          }),
+        })
+      );
+
+      WebSocketManager.resubscribeAll(WebSocketManager.socketMultiplexer!);
+      await mockServer.nextMessage;
+      await mockServer.nextMessage;
+      onEmpty.mockClear();
+      onNumeric.mockClear();
+
+      // Incoming event with convergedQuery must match BOTH owners despite differing parameter order.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          data: JSON.stringify({
+            type: 'ADDED',
+            object: { metadata: { name: 'pod-shared', resourceVersion: '105' } },
+          }),
+        })
+      );
+      expect(onEmpty).toHaveBeenCalledTimes(1);
+      expect(onNumeric).toHaveBeenCalledTimes(1);
+      onEmpty.mockClear();
+      onNumeric.mockClear();
+
+      // Catch-up at RV 90 closes reorderedConvergedQuery and must still recover emptyKey (whose requestQuery is convergedQuery).
+      const messageCountBeforeCatchUp = mockServer.messages.length;
+      const cleanupJoining = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        joiningQuery,
+        onJoining
+      );
+      await mockServer.nextMessage; // CLOSE reorderedConvergedQuery
+      await mockServer.nextMessage; // REQUEST joiningQuery
+      await mockServer.nextMessage; // REQUEST convergedQuery
+      expect(
+        mockServer.messages.slice(messageCountBeforeCatchUp).map(raw => JSON.parse(raw as string))
+      ).toEqual([
+        expect.objectContaining({ type: 'CLOSE', query: reorderedConvergedQuery }),
+        expect.objectContaining({ type: 'REQUEST', query: joiningQuery }),
+        expect.objectContaining({ type: 'REQUEST', query: convergedQuery }),
+      ]);
+
+      // STATUS: closed using the other parameter order still consumes the replay ack.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'closed', error: '' }),
+        })
+      );
+
+      // Add another owner (starting with an opaque cursor) that converges to 105 in a different parameter order,
+      // then unsubscribe emptyKey: CLOSE must NOT be sent while the second owner remains active, and it keeps receiving events.
+      const opaqueQuery = 'labelSelector=app%3Dweb&resourceVersion=opaque-second&watch=1';
+      const onSecond105 = vi.fn();
+      const cleanupSecond105 = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        opaqueQuery,
+        onSecond105
+      );
+      await mockServer.nextMessage;
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: opaqueQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-opaque', resourceVersion: '105' } },
+          }),
+        })
+      );
+      WebSocketManager.resubscribeAll(WebSocketManager.socketMultiplexer!);
+      await mockServer.nextMessage; // emptyKey REQUEST
+      await mockServer.nextMessage; // numericKey REQUEST
+      await mockServer.nextMessage; // opaqueKey REQUEST (reorderedConvergedQuery)
+      onSecond105.mockClear();
+
+      const countBeforeUnsub = mockServer.messages.length;
+      cleanupEmpty();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(mockServer.messages.slice(countBeforeUnsub)).toHaveLength(0);
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-106', resourceVersion: '106' } },
+          }),
+        })
+      );
+      expect(onSecond105).toHaveBeenCalledTimes(1);
+
+      cleanupSecond105();
+      cleanupJoining();
+      cleanupNumeric();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+    it('preserves duplicate parameter value order while sorting parameter names in normalized query matching', async () => {
+      const path = '/api/v1/pods';
+      const query1 = 'a=2&a=1&watch=1&resourceVersion=opaque-a';
+      const query2 = 'watch=1&a=2&a=1&resourceVersion=opaque-b';
+      const query3 = 'watch=1&a=1&a=2&resourceVersion=opaque-c';
+
+      const onMsg1 = vi.fn();
+      const onMsg2 = vi.fn();
+      const onMsg3 = vi.fn();
+
+      const cleanup1 = await WebSocketManager.subscribe(clusterName, path, query1, onMsg1);
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      const cleanup2 = await WebSocketManager.subscribe(clusterName, path, query2, onMsg2);
+      await mockServer.nextMessage;
+
+      const cleanup3 = await WebSocketManager.subscribe(clusterName, path, query3, onMsg3);
+      await mockServer.nextMessage;
+
+      // Advance all three to RV 105 and reconnect so each owns its own numeric requestQuery.
+      for (const q of [query1, query2, query3]) {
+        await mockServer.send(
+          JSON.stringify({
+            clusterId: clusterName,
+            path,
+            query: q,
+            data: JSON.stringify({
+              type: 'MODIFIED',
+              object: { metadata: { name: 'pod-init', resourceVersion: '105' } },
+            }),
+          })
+        );
+      }
+      WebSocketManager.resubscribeAll(WebSocketManager.socketMultiplexer!);
+      await mockServer.nextMessage;
+      await mockServer.nextMessage;
+      await mockServer.nextMessage;
+      onMsg1.mockClear();
+      onMsg2.mockClear();
+      onMsg3.mockClear();
+
+      // Event for a=2&a=1&watch=1&resourceVersion=105 must match query1 and query2, but NOT query3 (a=1&a=2).
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: 'a=2&a=1&watch=1&resourceVersion=105',
+          data: JSON.stringify({
+            type: 'ADDED',
+            object: { metadata: { name: 'pod-dup', resourceVersion: '106' } },
+          }),
+        })
+      );
+
+      expect(onMsg1).toHaveBeenCalledTimes(1);
+      expect(onMsg2).toHaveBeenCalledTimes(1);
+      expect(onMsg3).not.toHaveBeenCalled();
+
+      cleanup1();
+      cleanup2();
+      cleanup3();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+    it('consumes a delayed replay CLOSE acknowledgement after unsubscribe and remount without gating the remounted listener', async () => {
+      const path = '/api/v1/pods';
+      const emptyQuery = 'watch=1&resourceVersion=';
+      const convergedQuery = 'watch=1&resourceVersion=105';
+      const joiningQuery = 'watch=1&resourceVersion=90';
+
+      const cleanupEmpty = await WebSocketManager.subscribe(clusterName, path, emptyQuery, vi.fn());
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      // Advance empty-cursor subscription to RV 105 and reconnect.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: emptyQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-empty', resourceVersion: '105' } },
+          }),
+        })
+      );
+      WebSocketManager.resubscribeAll(WebSocketManager.socketMultiplexer!);
+      await mockServer.nextMessage;
+
+      // Joining subscriber at RV 90 triggers replay catch-up: CLOSE(105) and REQUEST(90).
+      const cleanupJoining = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        joiningQuery,
+        vi.fn()
+      );
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'CLOSE',
+        query: convergedQuery,
+      });
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'REQUEST',
+        query: joiningQuery,
+      });
+
+      // Unsubscribe both listeners and wait past the 100ms debounce.
+      cleanupEmpty();
+      cleanupJoining();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'CLOSE',
+        query: joiningQuery,
+      });
+
+      // Remount empty-cursor subscription before the delayed STATUS: closed for 105 arrives.
+      const onRemounted = vi.fn();
+      const onRemountedClose = vi.fn();
+      const cleanupRemounted = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        emptyQuery,
+        onRemounted,
+        undefined,
+        onRemountedClose
+      );
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'REQUEST',
+        query: emptyQuery,
+      });
+
+      // Remounted listener must NOT be gated and must receive DATA immediately.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: emptyQuery,
+          data: JSON.stringify({
+            type: 'ADDED',
+            object: { metadata: { name: 'pod-remounted', resourceVersion: '106' } },
+          }),
+        })
+      );
+      expect(onRemounted).toHaveBeenCalledTimes(1);
+
+      // Delayed STATUS: closed for 105 arrives: must be consumed without terminating the remounted subscription.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'closed', error: '' }),
+        })
+      );
+      expect(onRemountedClose).not.toHaveBeenCalled();
+      expect(
+        WebSocketManager.pendingCloseAcks.has(
+          WebSocketManager.createWireKey(clusterName, path, convergedQuery)
+        )
+      ).toBe(false);
+
+      cleanupRemounted();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+    it('consumes delayed replay CLOSE acknowledgement and ungates joining listener even after replacement DATA clears supersededQueries', async () => {
+      const path = '/api/v1/pods';
+      const emptyQuery = 'watch=1&resourceVersion=';
+      const numericQuery = 'watch=1&resourceVersion=100';
+      const convergedQuery = 'watch=1&resourceVersion=105';
+      const joiningQuery = 'watch=1&resourceVersion=90';
+
+      const onEmpty = vi.fn();
+      const onNumeric = vi.fn();
+      const onJoining = vi.fn();
+      const onEmptyClose = vi.fn();
+      const onNumericClose = vi.fn();
+
+      const cleanupEmpty = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        emptyQuery,
+        onEmpty,
+        undefined,
+        onEmptyClose
+      );
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      const cleanupNumeric = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        numericQuery,
+        onNumeric,
+        undefined,
+        onNumericClose
+      );
+      await mockServer.nextMessage;
+
+      // Converge both at RV 105 and reconnect.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: emptyQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-empty', resourceVersion: '105' } },
+          }),
+        })
+      );
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: numericQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-numeric', resourceVersion: '105' } },
+          }),
+        })
+      );
+      WebSocketManager.resubscribeAll(WebSocketManager.socketMultiplexer!);
+      await mockServer.nextMessage;
+      await mockServer.nextMessage;
+      onEmpty.mockClear();
+      onNumeric.mockClear();
+
+      // Joining subscriber at 90 triggers CLOSE(105), REQUEST(90), and recovery REQUEST(105).
+      const cleanupJoining = await WebSocketManager.subscribe(
+        clusterName,
+        path,
+        joiningQuery,
+        onJoining
+      );
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'CLOSE',
+        query: convergedQuery,
+      });
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'REQUEST',
+        query: joiningQuery,
+      });
+      expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+        type: 'REQUEST',
+        query: convergedQuery,
+      });
+
+      // Deliver DATA on replacement query 90 BEFORE STATUS: closed for 105 (clears supersededQueries).
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: joiningQuery,
+          data: JSON.stringify({
+            type: 'ADDED',
+            object: { metadata: { name: 'pod-91', resourceVersion: '91' } },
+          }),
+        })
+      );
+      expect(onNumeric).toHaveBeenCalledTimes(1);
+      expect(onJoining).not.toHaveBeenCalled();
+
+      // Delayed STATUS: closed for 105 arrives: must consume replay ack, ungate onJoining, and NOT close emptyKey (recovered co-owner).
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'closed', error: '' }),
+        })
+      );
+      expect(onEmptyClose).not.toHaveBeenCalled();
+      expect(onNumericClose).not.toHaveBeenCalled();
+      expect(
+        WebSocketManager.pendingCloseAcks.has(
+          WebSocketManager.createKey(clusterName, path, emptyQuery)
+        )
+      ).toBe(false);
+
+      // Joining listener is now ungated and receives subsequent 90 DATA; empty-cursor co-owner still receives 105 DATA.
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: joiningQuery,
+          data: JSON.stringify({
+            type: 'ADDED',
+            object: { metadata: { name: 'pod-92', resourceVersion: '92' } },
+          }),
+        })
+      );
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-106', resourceVersion: '106' } },
+          }),
+        })
+      );
+      expect(onJoining).toHaveBeenCalledTimes(1);
+      expect(onNumeric).toHaveBeenCalledTimes(2);
+      expect(onEmpty).toHaveBeenCalledTimes(1);
+
+      cleanupJoining();
+      cleanupNumeric();
+      cleanupEmpty();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
   });
 });
