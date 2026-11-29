@@ -1,0 +1,129 @@
+# Security Insights for the Headlamp project and main repository.
+# Schema: https://github.com/ossf/security-insights/blob/v2.2.0/docs/schema.md
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-11-29'
+  last-reviewed: '2026-11-29'
+  url: https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/.github/security-insights.yml
+  comment: |
+    Parent Security Insights file for the Headlamp project. Satellite
+    repositories inherit project-level metadata via header.project-si-source.
+
+project:
+  name: Headlamp
+  homepage: https://headlamp.dev
+  administrators:
+    # Group entry from OWNERS / OWNERS_ALIASES marked primary to avoid
+    # arbitrarily selecting an individual; maintainers may designate a person.
+    - name: headlamp-maintainers
+      social: https://github.com/kubernetes-sigs/headlamp/blob/main/OWNERS_ALIASES
+      primary: true
+    - name: joaquimrocha
+      social: https://github.com/joaquimrocha
+      primary: false
+    - name: illume
+      social: https://github.com/illume
+      primary: false
+    - name: sniok
+      social: https://github.com/sniok
+      primary: false
+    - name: yolossn
+      social: https://github.com/yolossn
+      primary: false
+    - name: ashu8912
+      social: https://github.com/ashu8912
+      primary: false
+    - name: skoeva
+      social: https://github.com/skoeva
+      primary: false
+    - name: vyncent-t
+      social: https://github.com/vyncent-t
+      primary: false
+    - name: kahirokunn
+      social: https://github.com/kahirokunn
+      primary: false
+  documentation:
+    detailed-guide: https://headlamp.dev/docs/latest/
+    code-of-conduct: https://github.com/kubernetes-sigs/headlamp/blob/main/code-of-conduct.md
+  repositories:
+    - name: headlamp
+      url: https://github.com/kubernetes-sigs/headlamp
+      comment: |
+        Main repository for Headlamp (web UI, backend server, desktop
+        application, and Helm chart).
+    - name: plugins
+      url: https://github.com/headlamp-k8s/plugins
+      comment: |
+        Official plugins repository for the Headlamp project.
+    - name: headlamp-website
+      url: https://github.com/headlamp-k8s/headlamp-website
+      comment: |
+        Website and documentation repository for Headlamp (headlamp.dev).
+    - name: backstage-plugin
+      url: https://github.com/headlamp-k8s/backstage-plugin
+      comment: |
+        Backstage plugin repository integrating Headlamp as a Kubernetes UI.
+    - name: vscode-extension-headlamp
+      url: https://github.com/headlamp-k8s/vscode-extension-headlamp
+      comment: |
+        VS Code extension repository for Headlamp.
+    - name: .project
+      url: https://github.com/headlamp-k8s/.project
+      comment: |
+        CNCF .project metadata repository for Headlamp.
+  vulnerability-reporting:
+    reports-accepted: true
+    # Conservative proposed value pending maintainer confirmation of whether
+    # kubernetes-sigs/headlamp is covered by the Kubernetes bug bounty program.
+    bug-bounty-available: false
+    policy: https://kubernetes.io/docs/reference/issues-security/security/#report-a-vulnerability
+    comment: |
+      Headlamp follows the Kubernetes Security and Disclosure Information
+      process. Do not report vulnerabilities directly to individuals in
+      SECURITY_CONTACTS.
+
+repository:
+  url: https://github.com/kubernetes-sigs/headlamp
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    # Approvers group from OWNERS / OWNERS_ALIASES marked primary; maintainers
+    # may designate an individual or confirm inclusion of headlamp-reviewers.
+    - name: headlamp-maintainers
+      social: https://github.com/kubernetes-sigs/headlamp/blob/main/OWNERS_ALIASES
+      primary: true
+    - name: joaquimrocha
+      social: https://github.com/joaquimrocha
+      primary: false
+    - name: illume
+      social: https://github.com/illume
+      primary: false
+    - name: sniok
+      social: https://github.com/sniok
+      primary: false
+    - name: yolossn
+      social: https://github.com/yolossn
+      primary: false
+    - name: ashu8912
+      social: https://github.com/ashu8912
+      primary: false
+    - name: skoeva
+      social: https://github.com/skoeva
+      primary: false
+    - name: vyncent-t
+      social: https://github.com/vyncent-t
+      primary: false
+    - name: kahirokunn
+      social: https://github.com/kahirokunn
+      primary: false
+  documentation:
+    contributing-guide: https://github.com/kubernetes-sigs/headlamp/blob/main/CONTRIBUTING.md
+    security-policy: https://github.com/kubernetes-sigs/headlamp/blob/main/SECURITY.md
+  license:
+    url: https://github.com/kubernetes-sigs/headlamp/blob/main/LICENSE
+    expression: Apache-2.0
+  security:
+    assessments:
+      self:
+        comment: No published security self-assessment is currently available for this repository.
