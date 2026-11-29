@@ -18,6 +18,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -47,7 +48,9 @@ type OIDCTokenRefreshConfig struct {
 	SessionTTL                   int
 	UseInCluster                 bool
 	UnsafeUseServiceAccountToken bool
-	ResolveContext               func(*http.Request, string) (*kubeconfig.Context, error)
+	// ResolveContext optionally resolves the kubeconfig context for an already
+	// authenticated request. When nil, KubeConfigStore.GetContext(cluster) is used.
+	ResolveContext func(r *http.Request, cluster string) (*kubeconfig.Context, error)
 }
 
 // oidcMiddlewareRoute is the api.route attribute value used by the OIDC token
@@ -132,6 +135,9 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				kContext, err = config.KubeConfigStore.GetContext(cluster)
 			}
 
+			if err == nil && kContext == nil {
+				err = errors.New("kubeconfig context is nil")
+			}
 			if config.handleGetContextError(err, cluster, w, r, span, ctx, &status, next) {
 				return
 			}

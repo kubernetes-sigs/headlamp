@@ -1857,12 +1857,12 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
-		authenticated.Header.Del("Authorization")
-		authenticated.Header.Del("Cookie")
-
 		if supplied {
+			authenticated.Header.Del("Authorization")
 			authenticated.Header["Authorization"] = authorization
 		}
+
+		authenticated.Header.Del("Cookie")
 
 		if len(cookies) != 0 {
 			authenticated.Header["Cookie"] = cookies
@@ -2020,6 +2020,11 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 		UseInCluster:                 c.UseInCluster,
 		UnsafeUseServiceAccountToken: c.UnsafeUseServiceAccountToken,
 		ResolveContext: func(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+			if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok &&
+				resolved.context != nil {
+				return resolved.context, nil
+			}
+
 			if err := auth.VerifyBackendToken(c.UseInCluster, r); err != nil {
 				return nil, err
 			}
@@ -2163,8 +2168,6 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	if err := startClusterDiscovery(ctx, config); err != nil {
 		return nil, err
 	}
-
-	handler = config.OIDCTokenRefreshMiddleware(handler)
 
 	// Only validate the Host header when listening on a loopback address.
 	// When bound to a non-loopback address (e.g. behind a reverse proxy),

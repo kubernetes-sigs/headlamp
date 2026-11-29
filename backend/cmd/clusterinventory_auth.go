@@ -110,18 +110,20 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 		}
 
 		r, kContext := c.resolveRequestContext(r, clusterName)
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			processWebSocketProtocolHeader(r)
-		}
+		c.OIDCTokenRefreshMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				processWebSocketProtocolHeader(r)
+			}
 
-		c.normalizeClusterCredentials(r, clusterName, kContext)
+			c.normalizeClusterCredentials(r, clusterName, kContext)
 
-		if kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
-			http.Error(w, errUserAuthRequired.Error(), http.StatusUnauthorized)
-			return
-		}
+			if kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
+				http.Error(w, errUserAuthRequired.Error(), http.StatusUnauthorized)
+				return
+			}
 
-		next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r)
+		})).ServeHTTP(w, r)
 	})
 }
 
