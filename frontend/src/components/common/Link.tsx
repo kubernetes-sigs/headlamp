@@ -223,12 +223,16 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
               : { kind, metadata: { name, namespace }, cluster };
 
           Activity.launch({
-            id:
-              'details' +
-              selectedResource.kind +
-              ' ' +
-              selectedResource.metadata.name +
+            // Resources with the same name can live in other namespaces, and all custom
+            // resources share one kind, so both are part of the drawer id.
+            id: [
+              'details',
+              selectedResource.kind,
+              selectedResource.customResourceDefinition,
               selectedResource.cluster,
+              selectedResource.metadata.namespace,
+              selectedResource.metadata.name,
+            ].join('/'),
             kind: 'details',
             title: selectedResource.kind + ' ' + selectedResource.metadata.name,
             hideTitleInHeader: true,
