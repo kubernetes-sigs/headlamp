@@ -147,6 +147,54 @@ describe('plugin initialization', () => {
     expect(onIncompatible).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      mode: 'browser development',
+      pluginPath: 'plugins/browser-development',
+      source: 'development',
+      type: 'development',
+      name: 'browser-development',
+    },
+    {
+      mode: 'desktop headless',
+      pluginPath: 'static-plugins/desktop-headless',
+      source: 'shipped',
+      type: 'shipped',
+      name: 'desktop-headless',
+    },
+  ] as const)(
+    'loads $mode plugins without a backend token header',
+    async ({ pluginPath, source, type, name }) => {
+      const requestHeaders: Headers[] = [];
+      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+        requestHeaders.push(new Headers(init?.headers));
+        const url = String(input);
+        if (url.endsWith('/plugins')) {
+          return new Response(JSON.stringify([{ path: pluginPath, name, source, type }]));
+        }
+        if (url.endsWith('/main.js')) return new Response('');
+        if (url.endsWith('/package.json')) {
+          return Response.json({
+            name: `example-${name}`,
+            version: '1.0.0',
+            devDependencies: { '@kinvolk/headlamp-plugin': '0.30.0' },
+          });
+        }
+        throw new Error(`Unexpected plugin request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetch);
+      vi.stubGlobal('desktopApi', undefined);
+      window.plugins = {};
+
+      await expect(fetchAndExecutePlugins([], vi.fn(), vi.fn())).resolves.toBeUndefined();
+
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(
+        requestHeaders.every(headers => headers.get('X-HEADLAMP_BACKEND-TOKEN') === null)
+      ).toBe(true);
+    }
+  );
+
   it('gives each plugin a registry and continues after one plugin fails', async () => {
     const error = new Error('initialization failed');
     const broken = vi.fn(() => {
