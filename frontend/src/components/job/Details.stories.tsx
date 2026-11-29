@@ -23,6 +23,7 @@ import {
   JOB_INDEXED_WITH_FAILED_INDEXES,
   JOB_RUNNING,
   JOB_SUSPENDED,
+  JOB_WITH_POD_FAILURE_POLICY,
 } from './storyHelper';
 
 const emptyList = (kind: string, apiVersion: string) => ({
@@ -124,6 +125,21 @@ IndexedWithFailedIndexes.parameters = {
       story: [
         http.get(`${API_BASE}/apis/batch/v1/namespaces/default/jobs/hello`, () =>
           HttpResponse.json(JOB_INDEXED_WITH_FAILED_INDEXES)
+        ),
+        ...commonHandlers,
+      ],
+    },
+  },
+};
+
+/** A Job that failed on an exit code matched by its pod failure policy. */
+export const WithPodFailurePolicy = Template.bind({});
+WithPodFailurePolicy.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/batch/v1/namespaces/default/jobs/hello`, () =>
+          HttpResponse.json(JOB_WITH_POD_FAILURE_POLICY)
         ),
         ...commonHandlers,
       ],

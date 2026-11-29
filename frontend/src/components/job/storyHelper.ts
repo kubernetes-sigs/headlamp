@@ -171,3 +171,69 @@ export const JOB_SUSPENDED: KubeObjectInterface = {
     startTime: '2023-07-28T08:00:00Z',
   },
 };
+
+/**
+ * A Job with a pod failure policy that failed because its container exited with 42.
+ * The rules cover an exit code of one container, the exit codes of every container,
+ * and a pod condition.
+ */
+export const JOB_WITH_POD_FAILURE_POLICY: KubeObjectInterface = {
+  ...JOB_COMPLETE,
+  metadata: {
+    ...JOB_COMPLETE.metadata,
+    uid: 'job-pod-failure-policy-uid',
+  },
+  spec: {
+    ...JOB_COMPLETE.spec,
+    template: {
+      ...JOB_COMPLETE.spec.template,
+      spec: {
+        ...JOB_COMPLETE.spec.template.spec,
+        // A pod failure policy requires restartPolicy Never.
+        restartPolicy: 'Never',
+      },
+    },
+    podFailurePolicy: {
+      rules: [
+        {
+          action: 'FailJob',
+          onExitCodes: {
+            containerName: 'hello',
+            operator: 'In',
+            values: [42],
+          },
+        },
+        {
+          action: 'Ignore',
+          onPodConditions: [
+            {
+              type: 'DisruptionTarget',
+            },
+          ],
+        },
+        {
+          action: 'Count',
+          onExitCodes: {
+            operator: 'NotIn',
+            values: [0, 1],
+          },
+        },
+      ],
+    },
+  },
+  status: {
+    conditions: [
+      {
+        lastProbeTime: '2023-07-28T08:01:00Z',
+        lastTransitionTime: '2023-07-28T08:01:00Z',
+        message:
+          'Container hello for pod default/hello-x7k2p failed with exit code 42 matching FailJob rule at index 0',
+        reason: 'PodFailurePolicy',
+        status: 'True',
+        type: 'Failed',
+      },
+    ],
+    failed: 1,
+    startTime: '2023-07-28T08:00:00Z',
+  },
+};

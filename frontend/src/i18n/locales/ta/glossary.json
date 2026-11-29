@@ -135,6 +135,7 @@
   "Backoff Limit Per Index": "",
   "Max Failed Indexes": "",
   "Jobs": "ஜாப்ஸ்",
+  "Pod Failure Policy": "",
   "Job Sets": "",
   "Checking if JobSet is enabled…": "",
   "JobSet is not enabled. <1>Learn More</1>": "",
