@@ -53,11 +53,6 @@ export default function CustomResourceDefinitionDetails(props: {
             value: item.spec?.scope,
           },
           {
-            name: t('Subresources'),
-            value: item.spec?.subresources && Object.keys(item.spec.subresources).join(' & '),
-            hide: !item.spec?.subresources,
-          },
-          {
             name: t('Resource'),
             value: (
               <Link
@@ -127,6 +122,10 @@ export default function CustomResourceDefinitionDetails(props: {
                     {
                       label: t('Storage'),
                       getter: version => version.storage.toString(),
+                    },
+                    {
+                      label: t('Subresources'),
+                      getter: version => Object.keys(version.subresources ?? {}).join(' & ') || '-',
                     },
                   ]}
                   reflectInURL="versions"
