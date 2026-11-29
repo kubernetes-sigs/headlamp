@@ -131,4 +131,20 @@ func TestPortForwardValidatesAuthorizationBeforeRefresh(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("renewed credential did not reach Kubernetes")
 	}
+
+	// Explicit expired Bearer token on a port-forward request must also preserve the refreshed token.
+	expiringReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/clusters/shared/portforward/list", nil)
+	expiringReq.Header.Set("Authorization", "Bearer "+oldToken)
+
+	expiringRes := httptest.NewRecorder()
+	handler.ServeHTTP(expiringRes, expiringReq)
+	require.Equal(t, http.StatusOK, expiringRes.Code)
+
+	select {
+	case got := <-seen:
+		require.Equal(t, "Bearer alice", got)
+	case <-time.After(time.Second):
+		t.Fatal("refreshed Bearer credential did not reach Kubernetes")
+	}
 }
