@@ -69,7 +69,26 @@ export type WebSocketConnectionRequest<T> = {
    * Optional callback function called when the WebSocket closes unexpectedly.
    */
   onClose?: (event?: CloseEvent) => void;
+
+  /**
+   * Whether to automatically reconnect with backoff if the socket closes unexpectedly.
+   */
+  reconnectOnClose?: boolean;
+
+  /**
+   * Optional lazy URL resolver used when reconnecting after an unexpected close.
+   */
+  getReconnectUrl?: () => string;
+
+  /**
+   * Optional guard evaluated before scheduling or executing an automatic reconnect.
+   */
+  shouldReconnect?: () => boolean;
 };
+
+const INITIAL_RECONNECT_DELAY_MS = 1000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+const RECONNECT_STABILITY_WINDOW_MS = 5000;
 
 /**
  * Keeps track of open WebSocket connections and active listeners
@@ -91,6 +110,16 @@ function getConnectionKey(
 ): string {
   const normalizedProtocols = Array.isArray(protocols) ? protocols.join(',') : protocols ?? '';
   return `${cluster}${url}\0${type}\0${normalizedProtocols}`;
+}
+
+function removeMapCallback<C>(map: Map<string, Array<C>>, key: string, callback: C): number {
+  const remaining = (map.get(key) ?? []).filter(it => it !== callback);
+  if (remaining.length === 0) {
+    map.delete(key);
+  } else {
+    map.set(key, remaining);
+  }
+  return remaining.length;
 }
 
 /**
@@ -259,219 +288,299 @@ export function useWebSockets<T>({
     if (!enabled) return;
 
     /** Open a connection to websocket */
-    function startConnection(endpoint: WebSocketConnectionRequest<T>) {
-      const { cluster, url, onMessage, onError, onClose } = endpoint;
-      const connectionKey = getConnectionKey(cluster, url, type, protocols);
+    function connect({
+      cluster,
+      url,
+      onMessage,
+      onError,
+      onClose,
+      reconnectOnClose = false,
+      getReconnectUrl,
+      shouldReconnect,
+    }: WebSocketConnectionRequest<T>) {
+      let currentKey = getConnectionKey(cluster, url, type, protocols);
+      let disposed = false;
+      let reconnectAttempts = 0;
+      let openedAt: number | null = null;
+      let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-      if (sockets.has(connectionKey)) {
-        return;
-      }
-
-      const existingTimer = retryTimers.get(connectionKey);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-        retryTimers.delete(connectionKey);
-      }
-
-      const pendingSocket = Symbol('pendingWebSocket');
-      sockets.set(connectionKey, pendingSocket);
-
-      const scheduleRetry = () => {
-        if (sockets.get(connectionKey) === pendingSocket) {
-          sockets.delete(connectionKey);
-        }
-        if ((listeners.get(connectionKey)?.length ?? 0) === 0) {
-          return;
-        }
-        if (retryTimers.has(connectionKey)) {
-          return;
-        }
-        const count = (handshakeFailureCounts.get(connectionKey) ?? 0) + 1;
-        handshakeFailureCounts.set(connectionKey, count);
-
-        // If handshake fails repeatedly, notify close listeners so higher-level hooks
-        // can detect the failure and recover (e.g. relist or refresh credentials).
-        // If no close listeners exist, continue retrying with delayed attempts.
-        if (count >= 3) {
-          const callbacks = closeListeners.get(connectionKey) ?? (onClose ? [onClose] : []);
-          if (callbacks.length > 0) {
-            handshakeFailureCounts.delete(connectionKey);
-            callbacks.forEach(callback => {
-              try {
-                callback(
-                  new CloseEvent('close', { code: 1002, reason: 'Handshake failed repeatedly' })
-                );
-              } catch (err) {
-                console.error('WebSocket close listener error:', err);
-              }
-            });
-            return;
-          }
-        }
-
-        const timer = setTimeout(() => {
-          retryTimers.delete(connectionKey);
-          if ((listeners.get(connectionKey)?.length ?? 0) > 0 && !sockets.has(connectionKey)) {
-            startConnection(endpoint);
-          }
-        }, Math.min(5000 * Math.pow(2, Math.max(0, count - 3)), 30000));
-        retryTimers.set(connectionKey, timer);
+      const wrappedOnMessage = (data: T) => {
+        reconnectAttempts = 0;
+        onMessage(data);
       };
 
-      openWebSocket(url, {
-        protocols,
-        type,
-        cluster,
-        onMessage,
-        onError,
-        onClose,
-        onOpen: () => {
-          handshakeFailureCounts.delete(connectionKey);
-        },
-        onHandshakeFailure: () => {
-          if (sockets.get(connectionKey) === pendingSocket) {
-            sockets.delete(connectionKey);
-          }
-          scheduleRetry();
-        },
-      })
-        .then(socket => {
-          // A newer connection replaced this pending one while it was opening.
-          if (sockets.get(connectionKey) !== pendingSocket) {
-            intentionalCloses.add(socket);
-            socket.close();
+      const scheduleReconnect = () => {
+        if (disposed || !reconnectOnClose || (shouldReconnect && !shouldReconnect())) {
+          return;
+        }
+
+        if (openedAt !== null && Date.now() - openedAt >= RECONNECT_STABILITY_WINDOW_MS) {
+          reconnectAttempts = 0;
+        }
+        openedAt = null;
+
+        if (reconnectTimer !== null) {
+          return;
+        }
+
+        const delay = Math.min(
+          INITIAL_RECONNECT_DELAY_MS * 2 ** reconnectAttempts,
+          MAX_RECONNECT_DELAY_MS
+        );
+        reconnectAttempts += 1;
+
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (disposed || (shouldReconnect && !shouldReconnect())) {
             return;
           }
 
-          // The socket closed or is closing before registration completed.
-          if (socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
-            if (sockets.get(connectionKey) === pendingSocket) {
-              sockets.delete(connectionKey);
+          const nextUrl = getReconnectUrl ? getReconnectUrl() : url;
+          openConnection(nextUrl);
+        }, delay);
+      };
+
+      function startConnection(targetUrl: string, keyForSocket: string) {
+        if (sockets.has(keyForSocket)) {
+          return;
+        }
+
+        const existingTimer = retryTimers.get(keyForSocket);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          retryTimers.delete(keyForSocket);
+        }
+
+        const pendingSocket = Symbol('pendingWebSocket');
+        sockets.set(keyForSocket, pendingSocket);
+
+        const scheduleHandshakeRetry = () => {
+          if (sockets.get(keyForSocket) === pendingSocket) {
+            sockets.delete(keyForSocket);
+          }
+          if (disposed || (listeners.get(keyForSocket)?.length ?? 0) === 0) {
+            return;
+          }
+          if (retryTimers.has(keyForSocket)) {
+            return;
+          }
+          const count = (handshakeFailureCounts.get(keyForSocket) ?? 0) + 1;
+          handshakeFailureCounts.set(keyForSocket, count);
+
+          // If handshake fails repeatedly, notify close listeners so higher-level hooks
+          // can detect the failure and recover (e.g. relist or refresh credentials).
+          // If no close listeners exist, continue retrying with delayed attempts.
+          if (count >= 3) {
+            const callbacks = closeListeners.get(keyForSocket) ?? (onClose ? [onClose] : []);
+            if (callbacks.length > 0) {
+              handshakeFailureCounts.delete(keyForSocket);
+              callbacks.forEach(callback => {
+                try {
+                  callback(
+                    new CloseEvent('close', { code: 1002, reason: 'Handshake failed repeatedly' })
+                  );
+                } catch (err) {
+                  console.error('WebSocket close listener error:', err);
+                }
+              });
+              return;
             }
-            if (!retryTimers.has(connectionKey)) {
-              scheduleRetry();
+          }
+
+          const timer = setTimeout(() => {
+            retryTimers.delete(keyForSocket);
+            if (
+              !disposed &&
+              (listeners.get(keyForSocket)?.length ?? 0) > 0 &&
+              !sockets.has(keyForSocket)
+            ) {
+              startConnection(targetUrl, keyForSocket);
             }
-            return;
-          }
+          }, Math.min(5000 * Math.pow(2, Math.max(0, count - 3)), 30000));
+          retryTimers.set(keyForSocket, timer);
+        };
 
-          // All listeners unsubscribed while the socket was opening.
-          if ((listeners.get(connectionKey)?.length ?? 0) === 0) {
-            intentionalCloses.add(socket);
-            socket.close();
-            sockets.delete(connectionKey);
-            return;
-          }
-
-          sockets.set(connectionKey, socket);
+        openWebSocket(targetUrl, {
+          protocols,
+          type,
+          cluster,
+          onMessage: wrappedOnMessage,
+          onError,
+          onClose,
+          onOpen: () => {
+            handshakeFailureCounts.delete(keyForSocket);
+            if (sockets.get(keyForSocket) === pendingSocket || sockets.has(keyForSocket)) {
+              openedAt = Date.now();
+            }
+          },
+          onHandshakeFailure: () => {
+            if (sockets.get(keyForSocket) === pendingSocket) {
+              sockets.delete(keyForSocket);
+            }
+            if (reconnectOnClose) {
+              scheduleReconnect();
+            } else {
+              scheduleHandshakeRetry();
+            }
+          },
         })
-        .catch(err => {
-          if (sockets.get(connectionKey) === pendingSocket) {
-            sockets.delete(connectionKey);
+          .then(socket => {
+            // A newer connection replaced this pending one while it was opening.
+            if (sockets.get(keyForSocket) !== pendingSocket) {
+              intentionalCloses.add(socket);
+              socket.close();
+              return;
+            }
+
+            // The socket closed or is closing before registration completed.
+            if (socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+              if (sockets.get(keyForSocket) === pendingSocket) {
+                sockets.delete(keyForSocket);
+              }
+              if (!retryTimers.has(keyForSocket)) {
+                scheduleHandshakeRetry();
+              }
+              return;
+            }
+
+            // All listeners unsubscribed while the socket was opening.
+            if ((listeners.get(keyForSocket)?.length ?? 0) === 0) {
+              intentionalCloses.add(socket);
+              socket.close();
+              sockets.delete(keyForSocket);
+              return;
+            }
+
+            sockets.set(keyForSocket, socket);
+          })
+          .catch(err => {
+            if (sockets.get(keyForSocket) === pendingSocket) {
+              sockets.delete(keyForSocket);
+            }
+            console.error(err);
+            scheduleHandshakeRetry();
+          });
+      }
+
+      function openConnection(targetUrl: string, registerListeners = true) {
+        const nextKey = getConnectionKey(cluster, targetUrl, type, protocols);
+
+        if (registerListeners) {
+          removeMapCallback(listeners, currentKey, wrappedOnMessage);
+          removeMapCallback(closeListeners, currentKey, scheduleReconnect);
+          if (onError) {
+            removeMapCallback(errorListeners, currentKey, onError);
           }
-          console.error(err);
-          scheduleRetry();
-        });
-    }
+          if (onClose) {
+            removeMapCallback(closeListeners, currentKey, onClose);
+          }
+          currentKey = nextKey;
 
-    function connect(endpoint: WebSocketConnectionRequest<T>) {
-      const { cluster, url, onMessage, onError, onClose } = endpoint;
-      const connectionKey = getConnectionKey(cluster, url, type, protocols);
+          listeners.set(currentKey, [...(listeners.get(currentKey) ?? []), wrappedOnMessage]);
+          if (onError) {
+            errorListeners.set(currentKey, [...(errorListeners.get(currentKey) ?? []), onError]);
+          }
+          if (onClose) {
+            closeListeners.set(currentKey, [...(closeListeners.get(currentKey) ?? []), onClose]);
+          }
+          if (reconnectOnClose) {
+            closeListeners.set(currentKey, [
+              ...(closeListeners.get(currentKey) ?? []),
+              scheduleReconnect,
+            ]);
+          }
+        }
 
-      const existingCloseTimer = pendingCloseTimers.get(connectionKey);
-      if (existingCloseTimer) {
-        clearTimeout(existingCloseTimer);
-        pendingCloseTimers.delete(connectionKey);
+        const existingCloseTimer = pendingCloseTimers.get(currentKey);
+        if (existingCloseTimer) {
+          clearTimeout(existingCloseTimer);
+          pendingCloseTimers.delete(currentKey);
+        }
+
+        if (!sockets.has(currentKey) && !retryTimers.has(currentKey)) {
+          startConnection(targetUrl, currentKey);
+        }
       }
 
-      // Always register the current listener, even when reusing an existing socket.
-      listeners.set(connectionKey, [...(listeners.get(connectionKey) ?? []), onMessage]);
-      if (onError) {
-        errorListeners.set(connectionKey, [...(errorListeners.get(connectionKey) ?? []), onError]);
-      }
-      if (onClose) {
-        closeListeners.set(connectionKey, [...(closeListeners.get(connectionKey) ?? []), onClose]);
-      }
+      openConnection(url);
 
-      if (!sockets.has(connectionKey) && !retryTimers.has(connectionKey)) {
-        startConnection(endpoint);
+      const handleOnline = () => {
+        if (disposed || (shouldReconnect && !shouldReconnect())) {
+          return;
+        }
+        if ((listeners.get(currentKey)?.length ?? 0) > 0 && !sockets.has(currentKey)) {
+          const timer = retryTimers.get(currentKey);
+          if (timer) {
+            clearTimeout(timer);
+            retryTimers.delete(currentKey);
+          }
+          const nextUrl = getReconnectUrl ? getReconnectUrl() : url;
+          openConnection(nextUrl);
+        }
+      };
+
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', handleOnline);
       }
 
       return () => {
-        const connectionKey = getConnectionKey(cluster, url, type, protocols);
+        disposed = true;
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
+        if (reconnectTimer !== null) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
 
-        // Clean up the listener
-        const newListeners = listeners.get(connectionKey)?.filter(it => it !== onMessage) ?? [];
-        listeners.set(connectionKey, newListeners);
+        // Clean up the listeners
+        const remainingCount = removeMapCallback(listeners, currentKey, wrappedOnMessage);
+        removeMapCallback(closeListeners, currentKey, scheduleReconnect);
 
         if (onError) {
-          const newErrorListeners =
-            errorListeners.get(connectionKey)?.filter(it => it !== onError) ?? [];
-          errorListeners.set(connectionKey, newErrorListeners);
+          removeMapCallback(errorListeners, currentKey, onError);
         }
 
         if (onClose) {
-          const newCloseListeners =
-            closeListeners.get(connectionKey)?.filter(it => it !== onClose) ?? [];
-          closeListeners.set(connectionKey, newCloseListeners);
+          removeMapCallback(closeListeners, currentKey, onClose);
         }
 
         // No one is listening to the connection
         // so we can close it
-        if (newListeners.length === 0) {
-          const existingCloseTimer = pendingCloseTimers.get(connectionKey);
+        if (remainingCount === 0) {
+          const existingCloseTimer = pendingCloseTimers.get(currentKey);
           if (existingCloseTimer) {
             clearTimeout(existingCloseTimer);
           }
           const timer = setTimeout(() => {
-            pendingCloseTimers.delete(connectionKey);
-            if ((listeners.get(connectionKey)?.length ?? 0) === 0) {
-              const retryTimer = retryTimers.get(connectionKey);
+            pendingCloseTimers.delete(currentKey);
+            if ((listeners.get(currentKey)?.length ?? 0) === 0) {
+              const retryTimer = retryTimers.get(currentKey);
               if (retryTimer) {
                 clearTimeout(retryTimer);
-                retryTimers.delete(connectionKey);
+                retryTimers.delete(currentKey);
               }
-              const maybeExisting = sockets.get(connectionKey);
+              const maybeExisting = sockets.get(currentKey);
               if (maybeExisting) {
                 if (typeof maybeExisting !== 'symbol') {
                   intentionalCloses.add(maybeExisting);
                   maybeExisting.close();
                 }
-                sockets.delete(connectionKey);
+                sockets.delete(currentKey);
               }
-              errorListeners.delete(connectionKey);
-              closeListeners.delete(connectionKey);
-              handshakeFailureCounts.delete(connectionKey);
+              errorListeners.delete(currentKey);
+              closeListeners.delete(currentKey);
+              handshakeFailureCounts.delete(currentKey);
             }
           }, 0);
-          pendingCloseTimers.set(connectionKey, timer);
+          pendingCloseTimers.set(currentKey, timer);
         }
       };
-    }
-
-    const handleOnline = () => {
-      connections.forEach(endpoint => {
-        const connectionKey = getConnectionKey(endpoint.cluster, endpoint.url, type, protocols);
-        if ((listeners.get(connectionKey)?.length ?? 0) > 0 && !sockets.has(connectionKey)) {
-          const timer = retryTimers.get(connectionKey);
-          if (timer) {
-            clearTimeout(timer);
-            retryTimers.delete(connectionKey);
-          }
-          startConnection(endpoint);
-        }
-      });
-    };
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', handleOnline);
     }
 
     const disconnectCallbacks = connections.map(endpoint => connect(endpoint));
 
     return () => {
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('online', handleOnline);
-      }
       disconnectCallbacks.forEach(fn => fn());
     };
   }, [enabled, type, connections, protocols]);
