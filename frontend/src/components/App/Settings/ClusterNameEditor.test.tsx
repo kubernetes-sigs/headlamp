@@ -22,6 +22,8 @@ import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { notifyClusterTagsChanged } from '../../../helpers/clusterTags';
 import { parseKubeConfig, renameCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../../lib/themes';
+import { setStatelessConfig } from '../../../redux/configSlice';
+import store from '../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../stateless/findKubeconfigByClusterName';
 import { updateStatelessClusterKubeconfig } from '../../../stateless/updateStatelessClusterKubeconfig';
 import { TestContext } from '../../../test';
@@ -169,6 +171,7 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
     vi.mocked(renameCluster).mockResolvedValue({ clusters: {} } as any);
     vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
 
+    const setClusterSettings = vi.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -182,7 +185,7 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
               },
             }}
             clusterSettings={{ currentName: 'my-cluster' }}
-            setClusterSettings={vi.fn()}
+            setClusterSettings={setClusterSettings}
           />
         </ThemeProvider>
       </TestContext>
@@ -201,18 +204,51 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
         'kubeconfig',
         'cid-1'
       );
-      expect(reloadSpy).toHaveBeenCalled();
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
     // Stateless cluster rename path
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('kubeconfig-yaml' as any);
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: {
+          'other-stateless': {
+            name: 'other-stateless',
+            auth_type: '',
+            meta_data: { source: 'kubeconfig' },
+          },
+        },
+      })
+    );
+    vi.mocked(findKubeconfigByClusterName)
+      .mockResolvedValueOnce('pre-update-kubeconfig' as any)
+      .mockResolvedValueOnce('post-update-kubeconfig' as any);
     vi.mocked(updateStatelessClusterKubeconfig).mockResolvedValue(undefined as any);
-    vi.mocked(parseKubeConfig).mockResolvedValue({ clusters: [] } as any);
+    vi.mocked(parseKubeConfig).mockResolvedValue({
+      clusters: [
+        {
+          name: 'new-cluster',
+          auth_type: '',
+          meta_data: { source: 'kubeconfig', clusterID: 'cid-1' },
+        },
+      ],
+    } as any);
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => {
-      expect(updateStatelessClusterKubeconfig).toHaveBeenCalled();
-      expect(parseKubeConfig).toHaveBeenCalled();
+      expect(updateStatelessClusterKubeconfig).toHaveBeenCalledWith(
+        'pre-update-kubeconfig',
+        'new-cluster',
+        'my-cluster'
+      );
+      expect(parseKubeConfig).toHaveBeenCalledWith({ kubeconfig: 'post-update-kubeconfig' });
+      expect(setClusterSettings).toHaveBeenCalled();
+      const updater = setClusterSettings.mock.calls[0][0];
+      expect(updater({ currentName: 'my-cluster' })).toEqual({ currentName: 'new-cluster' });
+      expect(store.getState().config.statelessClusters).toMatchObject({
+        'other-stateless': { name: 'other-stateless' },
+        'new-cluster': { name: 'new-cluster' },
+      });
+      expect(reloadSpy).toHaveBeenCalledTimes(2);
     });
 
     // Error dialog path
@@ -225,6 +261,7 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
       expect(screen.queryByText('rename failed')).not.toBeInTheDocument();
     });
   } finally {
+    store.dispatch(setStatelessConfig({ statelessClusters: null }));
     Object.defineProperty(window, 'location', {
       configurable: true,
       value: originalLocation,
