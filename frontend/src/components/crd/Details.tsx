@@ -53,11 +53,6 @@ export default function CustomResourceDefinitionDetails(props: {
             value: item.spec?.scope,
           },
           {
-            name: t('Subresources'),
-            value: item.spec?.subresources && Object.keys(item.spec.subresources).join(' & '),
-            hide: !item.spec?.subresources,
-          },
-          {
             name: t('Resource'),
             value: (
               <Link
