@@ -43,6 +43,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
@@ -4023,6 +4024,92 @@ func TestRenameClusterValidationFailureLeavesDiskAndCacheUnchanged(t *testing.T)
 
 	_, err = c.KubeConfigStore.GetContext("renamed-target")
 	assert.Error(t, err, "a rejected rename must not create a cache entry")
+}
+
+func TestRenameClusterRejectsCrossFileNameCollision(t *testing.T) {
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+	config := api.NewConfig()
+	config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+	config.Contexts["target-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "target-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+	beforeDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+
+	c, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
+	original := &kubeconfig.Context{Name: "target-context", KubeConfigPath: persistenceFile,
+		KubeConfigContextName: "target-context", Source: kubeconfig.DynamicCluster,
+		AuthInfo: &api.AuthInfo{Token: "target-token"}}
+	require.NoError(t, c.KubeConfigStore.AddContext(original))
+	other := &kubeconfig.Context{Name: "shared-name", KubeConfigPath: filepath.Join(t.TempDir(), "config"),
+		KubeConfigContextName: "other-context", Source: kubeconfig.KubeConfig,
+		AuthInfo: &api.AuthInfo{Token: "other-token"}}
+	require.NoError(t, c.KubeConfigStore.AddContext(other))
+
+	response := serveDynamicClusterRequest(t, handler, http.MethodPut, "/cluster/target-context",
+		RenameClusterRequest{NewClusterName: "shared-name", Source: "dynamic_cluster"}, "")
+	require.Equal(t, http.StatusConflict, response.Code)
+
+	afterDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	assert.Equal(t, beforeDisk, afterDisk)
+	storedOther, err := c.KubeConfigStore.GetContext("shared-name")
+	require.NoError(t, err)
+	assert.Same(t, other, storedOther)
+	storedOriginal, err := c.KubeConfigStore.GetContext("target-context")
+	require.NoError(t, err)
+	assert.Same(t, original, storedOriginal)
+}
+
+func TestRenameClusterWaitsForOriginFileLock(t *testing.T) {
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+	config := api.NewConfig()
+	config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+	config.Contexts["target-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "target-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+	_, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
+	fileLock := flock.New(persistenceFile + ".lock")
+	require.NoError(t, fileLock.Lock())
+
+	req, err := makeJSONReq(http.MethodPut, "/cluster/target-context",
+		RenameClusterRequest{NewClusterName: "renamed-target", Source: "dynamic_cluster"})
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+
+	go func() {
+		handler.ServeHTTP(response, req)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("rename completed while the origin file lock was held")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	config.AuthInfos["sibling-user"] = &api.AuthInfo{Token: "sibling-token"}
+	config.Contexts["sibling-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "sibling-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+	require.NoError(t, fileLock.Unlock())
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("rename did not finish after the origin file lock was released")
+	}
+	require.Equal(t, http.StatusCreated, response.Code)
+	updated, err := clientcmd.LoadFromFile(persistenceFile)
+	require.NoError(t, err)
+	assert.Contains(t, updated.Contexts, "sibling-context")
+	info, err := MarshalCustomObject(updated.Contexts["target-context"].Extensions["headlamp_info"], "target-context")
+	require.NoError(t, err)
+	assert.Equal(t, "renamed-target", info.CustomName)
 }
 
 //nolint:funlen // Table verifies transaction rollback for distinct store failures.
