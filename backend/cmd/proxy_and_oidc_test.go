@@ -649,7 +649,9 @@ func TestEvictPodAndDrainNodePodsEdgeCases(t *testing.T) {
 		var gotStatus string
 
 		hc.drainNodePods(ctx, fake.NewClientset(), []corev1.Pod{
-			{ObjectMeta: metav1.ObjectMeta{Name: "p1", Namespace: "default"}},
+			{ObjectMeta: metav1.ObjectMeta{
+				Name: "p1", Namespace: "default", OwnerReferences: managedOwnerRefs(),
+			}},
 		}, func(status string) {
 			gotStatus = status
 		})

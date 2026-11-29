@@ -3912,7 +3912,7 @@ func (c *HeadlampConfig) drainNodePods(
 
 	if len(safetyErrors) > 0 {
 		logger.Log(logger.LevelError, nil, nil,
-			fmt.Sprintf("node drain: refused to evict %d pod(s) with emptyDir volumes: %s",
+			fmt.Sprintf("node drain: refused to evict %d pod(s): %s",
 				len(safetyErrors), strings.Join(safetyErrors, "; ")))
 
 		finish(fmt.Sprintf("error: failed to evict %d pod(s): %s",
@@ -3964,9 +3964,31 @@ func filterDrainPods(pods []corev1.Pod) ([]*corev1.Pod, []string) {
 			continue
 		}
 
-		if hasEmptyDirVolume(pod) && !isTerminalPod(pod) {
+		// A terminal pod has already finished, so removing it is safe regardless of the
+		// checks below (it has no live workload to disrupt or data to lose). kubectl drain
+		// also allows terminal pods through its local-storage and unmanaged-pod filters.
+		if isTerminalPod(pod) {
+			pending = append(pending, pod)
+			continue
+		}
+
+		// Match kubectl's filter order: a pod with local storage is rejected for that reason
+		// before the unmanaged-pod check is considered.
+		if hasEmptyDirVolume(pod) {
 			safetyErrors = append(safetyErrors,
-				fmt.Sprintf("%s/%s: uses emptyDir volume", pod.Namespace, pod.Name))
+				fmt.Sprintf("cannot delete Pods with local storage: %s/%s",
+					pod.Namespace, pod.Name))
+
+			continue
+		}
+
+		// An unmanaged pod has no controller to recreate it, so evicting it destroys the only
+		// copy of that workload. kubectl drain refuses such pods unless --force is given;
+		// Headlamp intentionally exposes no force option, so the drain fails and names the pod.
+		if isUnmanagedPod(pod) {
+			safetyErrors = append(safetyErrors,
+				fmt.Sprintf("cannot delete Pods that declare no controller: %s/%s",
+					pod.Namespace, pod.Name))
 
 			continue
 		}
@@ -4141,6 +4163,13 @@ func isMirrorPod(pod *corev1.Pod) bool {
 	_, ok := pod.Annotations["kubernetes.io/config.mirror"]
 
 	return ok
+}
+
+// isUnmanagedPod reports whether the pod has no controller owner reference. Such a "bare" pod
+// is not backed by a ReplicaSet, StatefulSet, Job or similar, so nothing recreates it once it
+// is gone. Callers handle mirror and terminal pods before this check.
+func isUnmanagedPod(pod *corev1.Pod) bool {
+	return v1.GetControllerOf(pod) == nil
 }
 
 // hasEmptyDirVolume reports whether any pod volume uses emptyDir storage.
