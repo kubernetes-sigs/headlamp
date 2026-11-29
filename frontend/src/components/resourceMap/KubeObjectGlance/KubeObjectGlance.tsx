@@ -97,28 +97,28 @@ export const KubeObjectGlance = memo(({ resource }: { resource: KubeObject }) =>
           .sort((a, b) => lastOccurrenceTime(b) - lastOccurrenceTime(a))
           .slice(0, 5)
           .map(it => (
-          <Box
-            display="flex"
-            gap={1}
-            alignItems="center"
-            mb={0.5}
-            width="100%"
-            key={it.message + it.lastOccurrence}
-          >
-            <LightTooltip title={it.message}>
-              <Box
-                whiteSpace="nowrap"
-                overflow="hidden"
-                textOverflow="ellipsis"
-                mr="auto"
-                maxWidth="300px"
-              >
-                {it.message}
-              </Box>
-            </LightTooltip>
-            <DateLabel date={it.lastOccurrence} format="mini" />
-          </Box>
-        ))}
+            <Box
+              display="flex"
+              gap={1}
+              alignItems="center"
+              mb={0.5}
+              width="100%"
+              key={it.message + it.lastOccurrence}
+            >
+              <LightTooltip title={it.message}>
+                <Box
+                  whiteSpace="nowrap"
+                  overflow="hidden"
+                  textOverflow="ellipsis"
+                  mr="auto"
+                  maxWidth="300px"
+                >
+                  {it.message}
+                </Box>
+              </LightTooltip>
+              <DateLabel date={it.lastOccurrence} format="mini" />
+            </Box>
+          ))}
       </Box>
     );
   }
