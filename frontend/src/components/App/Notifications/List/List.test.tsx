@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// Registers the app's routes, so cluster links resolve their URLs.
+import '../../../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -124,8 +126,14 @@ describe('NotificationList', () => {
       'cluster-a': { name: 'cluster-a' },
       'cluster-b': { name: 'cluster-b' },
     });
-    expect(screen.getByRole('link', { name: 'cluster-a' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'cluster-b' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'cluster-a' })).toHaveAttribute(
+      'href',
+      '/c/cluster-a/'
+    );
+    expect(screen.getByRole('link', { name: 'cluster-b' })).toHaveAttribute(
+      'href',
+      '/c/cluster-b/'
+    );
   });
 
   it('navigates and marks notification as seen when clicked, and marks single notification as read via button', async () => {
@@ -176,10 +184,12 @@ describe('NotificationList', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Menu' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Mark all as read' }));
+    expect(store.getState().notifications.notifications).toHaveLength(2);
     expect(store.getState().notifications.notifications.every((n: any) => n.seen)).toBe(true);
 
     await userEvent.click(screen.getByRole('button', { name: 'Menu' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Clear all' }));
+    expect(store.getState().notifications.notifications).toHaveLength(2);
     expect(store.getState().notifications.notifications.every((n: any) => n.deleted)).toBe(true);
     expect(screen.getByText("You don't have any notifications right now")).toBeInTheDocument();
 
