@@ -1961,8 +1961,11 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 		}
 
 		if supplied {
+			authenticated.Header.Del("Authorization")
 			authenticated.Header["Authorization"] = authorization
 		}
+
+		authenticated.Header.Del("Cookie")
 
 		if len(cookies) != 0 {
 			authenticated.Header["Cookie"] = cookies
@@ -2162,6 +2165,11 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 		UseInCluster:                 c.UseInCluster,
 		UnsafeUseServiceAccountToken: c.UnsafeUseServiceAccountToken,
 		ResolveContext: func(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+			if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok &&
+				resolved.context != nil {
+				return resolved.context, nil
+			}
+
 			if err := auth.VerifyBackendToken(c.UseInCluster, r); err != nil {
 				return nil, err
 			}
