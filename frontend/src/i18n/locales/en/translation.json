@@ -144,6 +144,7 @@
   "Disabled": "Disabled",
   "Loaded": "Loaded",
   "Enable": "Enable",
+  "Toggle {{ name }}": "Toggle {{ name }}",
   "Delete Plugin": "Delete Plugin",
   "Advanced": "Advanced",
   "Development plugins enabled": "Development plugins enabled",

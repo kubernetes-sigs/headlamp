@@ -508,7 +508,9 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
 
                 return (
                   <EnableSwitch
-                    aria-label={`Toggle ${plugin.name}`}
+                    inputProps={{
+                      'aria-label': t('translation|Toggle {{ name }}', { name: plugin.name }),
+                    }}
                     checked={isChecked}
                     onChange={() => switchChangeHandler(plugin)}
                     color="primary"

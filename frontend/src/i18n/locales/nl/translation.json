@@ -144,6 +144,7 @@
   "Disabled": "Uitgeschakeld",
   "Loaded": "Geladen",
   "Enable": "Inschakelen",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Invoegtoepassing verwijderen",
   "Advanced": "",
   "Development plugins enabled": "",

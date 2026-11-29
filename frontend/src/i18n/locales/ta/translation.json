@@ -144,6 +144,7 @@
   "Disabled": "முடக்கப்பட்டது",
   "Loaded": "",
   "Enable": "இயக்கு",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "பிளக்-இன் நீக்கு",
   "Advanced": "",
   "Development plugins enabled": "",

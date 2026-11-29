@@ -144,6 +144,7 @@
   "Disabled": "অক্ষম",
   "Loaded": "লোড হয়েছে",
   "Enable": "সক্ষম করুন",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Plugin Delete করুন",
   "Advanced": "",
   "Development plugins enabled": "",
