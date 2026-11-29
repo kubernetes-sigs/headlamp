@@ -668,9 +668,8 @@ const probeEndpoints = (
 ) => {
   const promises = endpoints.map(endpoint => {
     const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
-    // If a name is provided, we probe for that specific resource.
-    // Otherwise we probe for the list of resources.
-    const url = name ? makeUrl([resourceUrl, name]) : resourceUrl;
+    // Check that the endpoint responds without fetching the entire collection.
+    const url = name ? makeUrl([resourceUrl, name]) : makeUrl([resourceUrl], { limit: 1 });
 
     return clusterFetch(url, {
       method: 'GET',
