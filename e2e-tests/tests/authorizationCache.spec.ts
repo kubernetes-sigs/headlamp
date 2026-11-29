@@ -89,3 +89,7 @@ test("rotated Kubernetes client certificates replace the cached transport", asyn
   await runScenario("credential-rotation");
 });
 
+test("logical context and bearer identities remain isolated across config replacement", async () => {
+  await runScenario("context-and-user-isolation");
+});
+
