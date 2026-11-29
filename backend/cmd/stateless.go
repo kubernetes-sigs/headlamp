@@ -98,7 +98,7 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
-	key, context, err := resolveStatelessRequestContext(r, kubeConfig)
+	key, context, err := c.resolveStatelessRequestContext(r, kubeConfig)
 	if err != nil {
 		return "", err
 	}
@@ -110,12 +110,24 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 	return key, nil
 }
 
-//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
 func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string, *kubeconfig.Context, error) {
+	return resolveStatelessRequestContextWithSource(r, kubeConfig, kubeconfig.DynamicCluster)
+}
+
+func (c *HeadlampConfig) resolveStatelessRequestContext(
+	r *http.Request, kubeConfig string,
+) (string, *kubeconfig.Context, error) {
+	return resolveStatelessRequestContextWithSource(r, kubeConfig, c.dynamicClusterSource())
+}
+
+//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
+func resolveStatelessRequestContextWithSource(
+	r *http.Request, kubeConfig string, source int,
+) (string, *kubeconfig.Context, error) {
 	userID := r.Header.Get("X-HEADLAMP-USER-ID")
 	targetClusterName := mux.Vars(r)["clusterName"]
 
-	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, c.dynamicClusterSource())
+	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, source)
 	if len(contextLoadErrors) > 0 {
 		// Log all errors
 		for _, contextError := range contextLoadErrors {

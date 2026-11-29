@@ -130,7 +130,11 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 
 				stored, err := config.KubeConfigStore.GetContext("shared")
 				require.NoError(t, err)
-				require.Equal(t, kubeconfig.DynamicCluster, stored.Source)
+				wantSource := kubeconfig.DynamicCluster
+				if !test.inCluster {
+					wantSource = kubeconfig.TokenProtectedDynamicCluster
+				}
+				require.Equal(t, wantSource, stored.Source)
 				require.False(t, stored.Internal, "the trust decision must not rely on the internal routing flag")
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 					"/clusters/shared/portforward/list", nil)
