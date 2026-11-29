@@ -5916,11 +5916,14 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
 
       expect(mockSubscribe).toHaveBeenCalledTimes(1);
       unmount();
+      const timersAfterUnmount = vi.getTimerCount();
 
       await act(async () => {
         rejectSubscribe(new Error('connection failed after unmount'));
         await Promise.resolve();
       });
+
+      expect(vi.getTimerCount()).toBe(timersAfterUnmount);
 
       act(() => {
         vi.advanceTimersByTime(5000);
