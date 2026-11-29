@@ -54,23 +54,26 @@ project:
     - name: plugins
       url: https://github.com/headlamp-k8s/plugins
       comment: |
-        Official plugins repository for the Headlamp project.
+        Official plugins repository for the Headlamp project. Status: active.
     - name: headlamp-website
       url: https://github.com/headlamp-k8s/headlamp-website
       comment: |
         Website and documentation repository for Headlamp (headlamp.dev).
+        Status: active.
     - name: backstage-plugin
       url: https://github.com/headlamp-k8s/backstage-plugin
       comment: |
         Backstage plugin repository integrating Headlamp as a Kubernetes UI.
+        Status: active (not archived; last commit Oct 2025).
     - name: vscode-extension-headlamp
       url: https://github.com/headlamp-k8s/vscode-extension-headlamp
       comment: |
-        VS Code extension repository for Headlamp.
+        VS Code extension repository for Headlamp. Status: active (not archived;
+        preview release, last commit May 2024).
     - name: .project
       url: https://github.com/headlamp-k8s/.project
       comment: |
-        CNCF .project metadata repository for Headlamp.
+        CNCF .project metadata repository for Headlamp. Status: active.
   vulnerability-reporting:
     reports-accepted: true
     # Conservative proposed value pending maintainer confirmation of whether
