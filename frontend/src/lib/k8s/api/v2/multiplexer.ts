@@ -98,6 +98,12 @@ export const WebSocketManager = {
   /** Map to track aliases when subscription query updates its resourceVersion */
   keyAliases: new Map<string, Set<string>>(),
 
+  /** Reverse index mapping normalized wire keys (clusterId:path:normalizedQuery) to canonical keys */
+  wireRoutes: new Map<string, Set<string>>(),
+
+  /** Forward index mapping each canonical key to its registered wire keys for O(1) cleanup */
+  canonicalWireKeys: new Map<string, Set<string>>(),
+
   /** Map to track pending unsubscribe operations for debouncing */
   pendingUnsubscribes: new Map<string, NodeJS.Timeout>(),
 
@@ -156,8 +162,70 @@ export const WebSocketManager = {
   },
 
   /**
+   * Registers a wire-key -> canonical-key route in both reverse and forward indices.
+   */
+  addWireRoute(canonicalKey: string, wireKey: string): void {
+    const targets = this.wireRoutes.get(wireKey) || new Set<string>();
+    targets.add(canonicalKey);
+    this.wireRoutes.set(wireKey, targets);
+
+    const registered = this.canonicalWireKeys.get(canonicalKey) || new Set<string>();
+    registered.add(wireKey);
+    this.canonicalWireKeys.set(canonicalKey, registered);
+  },
+
+  /**
+   * Removes all indexed wire routes for a canonical subscription key and cleans up empty sets.
+   */
+  clearWireRoutesForKey(canonicalKey: string): void {
+    const registered = this.canonicalWireKeys.get(canonicalKey);
+    if (!registered) {
+      return;
+    }
+    for (const wireKey of registered) {
+      const targets = this.wireRoutes.get(wireKey);
+      if (targets) {
+        targets.delete(canonicalKey);
+        if (targets.size === 0) {
+          this.wireRoutes.delete(wireKey);
+        }
+      }
+    }
+    this.canonicalWireKeys.delete(canonicalKey);
+  },
+
+  /**
+   * Rebuilds the indexed wire routes for a canonical subscription key from its
+   * active requestQuery and any in-flight supersededQueries.
+   */
+  syncSubscriptionWireRoutes(canonicalKey: string): void {
+    this.clearWireRoutesForKey(canonicalKey);
+    const sub = this.activeSubscriptions.get(canonicalKey);
+    if (!sub) {
+      return;
+    }
+    if (sub.requestQuery) {
+      this.addWireRoute(
+        canonicalKey,
+        this.createWireKey(sub.clusterId, sub.path, sub.requestQuery)
+      );
+    }
+    const superseded = this.supersededQueries.get(canonicalKey);
+    if (superseded) {
+      for (const supersededQuery of superseded) {
+        if (supersededQuery) {
+          this.addWireRoute(
+            canonicalKey,
+            this.createWireKey(sub.clusterId, sub.path, supersededQuery)
+          );
+        }
+      }
+    }
+  },
+
+  /**
    * Resolves an incoming message or stream-close target to all matching canonical
-   * subscription keys, checking alias mappings and exact requestQuery matches.
+   * subscription keys, checking alias mappings and indexed wire-query routes.
    */
   resolveIncomingKeys(clusterId: string, path: string, query: string): string[] {
     const incomingKey = this.createKey(clusterId, path, query);
@@ -183,15 +251,20 @@ export const WebSocketManager = {
     }
 
     if (query) {
-      for (const [candidateKey, sub] of this.activeSubscriptions.entries()) {
-        if (sub.clusterId !== clusterId || sub.path !== path) {
-          continue;
-        }
-        if (
-          normalizeQuery(sub.requestQuery) === incomingQuery ||
-          this.supersededQueries.get(candidateKey)?.has(incomingQuery)
-        ) {
-          resolved.add(candidateKey);
+      const wireKey = this.createWireKey(clusterId, path, query);
+      const indexedTargets = this.wireRoutes.get(wireKey);
+      if (indexedTargets) {
+        for (const candidateKey of indexedTargets) {
+          const sub = this.activeSubscriptions.get(candidateKey);
+          if (!sub || sub.clusterId !== clusterId || sub.path !== path) {
+            continue;
+          }
+          if (
+            normalizeQuery(sub.requestQuery) === incomingQuery ||
+            this.supersededQueries.get(candidateKey)?.has(incomingQuery)
+          ) {
+            resolved.add(candidateKey);
+          }
         }
       }
     }
@@ -327,6 +400,7 @@ export const WebSocketManager = {
       };
       socket.send(JSON.stringify(requestMsg));
       subscription.requestQuery = query;
+      this.syncSubscriptionWireRoutes(canonicalKey);
     });
   },
 
@@ -395,6 +469,7 @@ export const WebSocketManager = {
       this.failedStreams.delete(key);
       this.failedStreams.delete(canonicalKey);
       this.activeSubscriptions.set(key, { clusterId, path, query, requestQuery: query });
+      this.syncSubscriptionWireRoutes(key);
     }
 
     // Add message listener
@@ -464,6 +539,7 @@ export const WebSocketManager = {
           );
           currentSub.query = query;
           currentSub.requestQuery = query;
+          this.syncSubscriptionWireRoutes(canonicalKey);
 
           const normalizedJoiningQuery = normalizeQuery(query);
           const recoveredQueries = new Set<string>([normalizedJoiningQuery]);
@@ -478,6 +554,7 @@ export const WebSocketManager = {
             ) {
               const recoveryQuery = ownerSub.query;
               ownerSub.requestQuery = recoveryQuery;
+              this.syncSubscriptionWireRoutes(ownerKey);
               const normalizedRecoveryQuery = normalizeQuery(recoveryQuery);
               if (!recoveredQueries.has(normalizedRecoveryQuery)) {
                 recoveredQueries.add(normalizedRecoveryQuery);
@@ -520,6 +597,7 @@ export const WebSocketManager = {
         this.activeSubscriptions.delete(key);
         this.failedStreams.delete(key);
         this.supersededQueries.delete(key);
+        this.clearWireRoutesForKey(key);
         this.replayGatedListeners.delete(key);
       }
       this.errorListeners.get(key)?.delete(onError!);
@@ -602,6 +680,7 @@ export const WebSocketManager = {
             this.failedStreams.delete(canonicalKey);
             this.completedPaths.delete(canonicalKey);
             this.supersededQueries.delete(canonicalKey);
+            this.clearWireRoutesForKey(canonicalKey);
 
             const stalePendingAcks = this.pendingCloseAcks.get(canonicalKey);
             if (stalePendingAcks && stalePendingAcks.length > 0) {
@@ -730,6 +809,8 @@ export const WebSocketManager = {
       const hasCloseListeners = Boolean(clsListeners && clsListeners.size > 0);
       if (hasCloseListeners || !this.listeners.has(key)) {
         this.activeSubscriptions.delete(key);
+        this.supersededQueries.delete(key);
+        this.clearWireRoutesForKey(key);
       }
 
       if (clsListeners && clsListeners.size > 0) {
@@ -756,6 +837,9 @@ export const WebSocketManager = {
     this.pendingCloseAcks.clear();
     this.replayGatedListeners.clear();
     this.supersededQueries.clear();
+    for (const key of this.activeSubscriptions.keys()) {
+      this.syncSubscriptionWireRoutes(key);
+    }
 
     // Only log reconnecting if we have active subscriptions
     this.isReconnecting = this.activeSubscriptions.size > 0;
@@ -806,6 +890,7 @@ export const WebSocketManager = {
                 incomingQuery === normalizeQuery(activeSubscription.requestQuery)
               ) {
                 this.supersededQueries.delete(key);
+                this.syncSubscriptionWireRoutes(key);
               }
               return true;
             });
@@ -869,6 +954,7 @@ export const WebSocketManager = {
                   if (superseded?.size === 0) {
                     this.supersededQueries.delete(pendingKey);
                   }
+                  this.syncSubscriptionWireRoutes(pendingKey);
                 }
               }
               if (pendingAcks.length === 0) {

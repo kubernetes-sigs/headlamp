@@ -99,6 +99,9 @@ describe('WebSocket Multiplexer', () => {
     WebSocketManager.pendingCloseAcks.clear();
     WebSocketManager.replayGatedListeners.clear();
     WebSocketManager.supersededQueries.clear();
+    WebSocketManager.keyAliases.clear();
+    WebSocketManager.wireRoutes.clear();
+    WebSocketManager.canonicalWireKeys.clear();
     if (WebSocketManager.reconnectTimer) {
       clearTimeout(WebSocketManager.reconnectTimer);
     }
@@ -3619,6 +3622,135 @@ describe('WebSocket Multiplexer', () => {
       cleanupJoining();
       cleanupNumeric();
       cleanupEmpty();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+    it('routes messages via wireRoutes without scanning activeSubscriptions and cleans up empty index entries', async () => {
+      const path = '/api/v1/pods';
+      const query = 'watch=1&resourceVersion=10';
+      const otherQuery = 'watch=1&resourceVersion=20';
+
+      const onA = vi.fn();
+      const onOtherCluster = vi.fn();
+      const onOtherPath = vi.fn();
+
+      const cleanupA = await WebSocketManager.subscribe(clusterName, path, query, onA);
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      const cleanupOtherCluster = await WebSocketManager.subscribe(
+        'other-cluster',
+        path,
+        query,
+        onOtherCluster
+      );
+      await mockServer.nextMessage;
+
+      const cleanupOtherPath = await WebSocketManager.subscribe(
+        clusterName,
+        '/api/v1/services',
+        otherQuery,
+        onOtherPath
+      );
+      await mockServer.nextMessage;
+
+      const wireKey = WebSocketManager.createWireKey(clusterName, path, query);
+      expect(WebSocketManager.wireRoutes.get(wireKey)?.size).toBe(1);
+
+      const entriesSpy = vi.spyOn(WebSocketManager.activeSubscriptions, 'entries');
+      const valuesSpy = vi.spyOn(WebSocketManager.activeSubscriptions, 'values');
+      const keysSpy = vi.spyOn(WebSocketManager.activeSubscriptions, 'keys');
+      const forEachSpy = vi.spyOn(WebSocketManager.activeSubscriptions, 'forEach');
+      const iteratorSpy = vi.spyOn(WebSocketManager.activeSubscriptions, Symbol.iterator);
+
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query,
+          data: JSON.stringify({ type: 'ADDED', object: { metadata: { name: 'pod-1' } } }),
+        })
+      );
+
+      // Unmatched route must also avoid scanning activeSubscriptions
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: 'unknown-cluster',
+          path,
+          query,
+          data: JSON.stringify({ type: 'ADDED', object: { metadata: { name: 'pod-x' } } }),
+        })
+      );
+
+      expect(entriesSpy).not.toHaveBeenCalled();
+      expect(valuesSpy).not.toHaveBeenCalled();
+      expect(keysSpy).not.toHaveBeenCalled();
+      expect(forEachSpy).not.toHaveBeenCalled();
+      expect(iteratorSpy).not.toHaveBeenCalled();
+      entriesSpy.mockRestore();
+      valuesSpy.mockRestore();
+      keysSpy.mockRestore();
+      forEachSpy.mockRestore();
+      iteratorSpy.mockRestore();
+      expect(onA).toHaveBeenCalledTimes(1);
+      expect(onOtherCluster).not.toHaveBeenCalled();
+      expect(onOtherPath).not.toHaveBeenCalled();
+
+      // Remove subscription A and verify index entries and empty sets are removed
+      cleanupA();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(WebSocketManager.wireRoutes.has(wireKey)).toBe(false);
+      expect(
+        WebSocketManager.canonicalWireKeys.has(WebSocketManager.createKey(clusterName, path, query))
+      ).toBe(false);
+
+      cleanupOtherCluster();
+      cleanupOtherPath();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(WebSocketManager.wireRoutes.size).toBe(0);
+      expect(WebSocketManager.canonicalWireKeys.size).toBe(0);
+    });
+
+    it('updates wireRoutes without stale entries on reconnect resubscribeAll', async () => {
+      const path = '/api/v1/pods';
+      const initialQuery = 'watch=1&resourceVersion=100';
+      const onMsg = vi.fn();
+
+      const cleanup = await WebSocketManager.subscribe(clusterName, path, initialQuery, onMsg);
+      await mockServer.connected;
+      await mockServer.nextMessage;
+
+      // Advance resourceVersion via DATA so sub.query becomes 150 while requestQuery was 100
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: initialQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-1', resourceVersion: '150' } },
+          }),
+        })
+      );
+
+      // Simulate reconnect: resubscribeAll updates requestQuery to 150
+      const sentMessages: string[] = [];
+      const fakeSocket = {
+        send: (msg: string) => sentMessages.push(msg),
+      } as unknown as WebSocket;
+      WebSocketManager.resubscribeAll(fakeSocket);
+
+      const oldWireKey = WebSocketManager.createWireKey(clusterName, path, initialQuery);
+      const newWireKey = WebSocketManager.createWireKey(
+        clusterName,
+        path,
+        'watch=1&resourceVersion=150'
+      );
+      expect(WebSocketManager.wireRoutes.has(oldWireKey)).toBe(false);
+      expect(WebSocketManager.wireRoutes.get(newWireKey)?.size).toBe(1);
+      expect(sentMessages).toHaveLength(1);
+
+      cleanup();
       await new Promise(resolve => setTimeout(resolve, 150));
     });
   });
