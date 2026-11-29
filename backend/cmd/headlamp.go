@@ -1934,6 +1934,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	request := r.Clone(r.Context())
 
 	var initialToken string
+
 	if len(authorization) == 1 {
 		if token := auth.BearerTokenValue(authorization[0]); token != "" {
 			initialToken = token
@@ -1944,6 +1945,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
 		refreshedToken := requestBearerToken(authenticated)
+
 		refreshed := initialToken != "" && refreshedToken != "" &&
 			refreshedToken != initialToken && !strings.HasPrefix(refreshedToken, "Bearer ")
 
