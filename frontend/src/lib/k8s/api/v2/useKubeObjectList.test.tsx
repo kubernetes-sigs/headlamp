@@ -6037,6 +6037,129 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('does not trigger a new subscription when watching is disabled while invalidateQueries is pending', async () => {
+    const queryClient = new QueryClient();
+    let resolveInvalidation!: () => void;
+    const pendingInvalidation = new Promise<void>(resolve => {
+      resolveInvalidation = resolve;
+    });
+    const invalidateSpy = vi
+      .spyOn(queryClient, 'invalidateQueries')
+      .mockImplementation(() => pendingInvalidation);
+    vi.spyOn(queryClient, 'getQueryState').mockReturnValue({ status: 'success' } as any);
+
+    const endpoint = { version: 'v1', resource: 'pods' };
+    const lists = [{ cluster: 'cluster-a', namespace: 'ns-a', resourceVersion: '1' }];
+
+    const { rerender } = renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpoint,
+          lists,
+        }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+
+    expect(mockSubscribe).toHaveBeenCalledTimes(1);
+    const onMessage = mockSubscribe.mock.calls[0][3];
+
+    act(() => {
+      onMessage({
+        type: 'ERROR',
+        object: { kind: 'Status', metadata: {}, reason: 'Expired', code: 410 },
+      });
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    rerender();
+
+    await act(async () => {
+      resolveInvalidation();
+      await Promise.resolve();
+    });
+
+    expect(mockSubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not trigger a new subscription for a removed namespace while invalidateQueries is pending, while preserving remaining namespaces', async () => {
+    const queryClient = new QueryClient();
+    const resolvers: Array<() => void> = [];
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries').mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+    vi.spyOn(queryClient, 'getQueryState').mockReturnValue({ status: 'success' } as any);
+
+    const endpoint = { version: 'v1', resource: 'pods' };
+
+    const { rerender } = renderHook(
+      ({ lists }) =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpoint,
+          lists,
+        }),
+      {
+        initialProps: {
+          lists: [
+            { cluster: 'cluster-a', namespace: 'ns-a', resourceVersion: '1' },
+            { cluster: 'cluster-a', namespace: 'ns-b', resourceVersion: '1' },
+          ],
+        },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+
+    expect(mockSubscribe).toHaveBeenCalledTimes(2);
+    const onMessageA = mockSubscribe.mock.calls[0][3];
+    const onMessageB = mockSubscribe.mock.calls[1][3];
+
+    act(() => {
+      onMessageA({
+        type: 'ERROR',
+        object: { kind: 'Status', metadata: {}, reason: 'Expired', code: 410 },
+      });
+      onMessageB({
+        type: 'ERROR',
+        object: { kind: 'Status', metadata: {}, reason: 'Expired', code: 410 },
+      });
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
+
+    rerender({
+      lists: [{ cluster: 'cluster-a', namespace: 'ns-b', resourceVersion: '1' }],
+    });
+
+    mockSubscribe.mockClear();
+
+    await act(async () => {
+      resolvers.forEach(resolve => resolve());
+      await Promise.resolve();
+    });
+
+    expect(mockSubscribe).toHaveBeenCalledTimes(1);
+    expect(mockSubscribe).toHaveBeenCalledWith(
+      'cluster-a',
+      expect.stringContaining('/namespaces/ns-b/'),
+      expect.any(String),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function)
+    );
+  });
 });
 
 describe('matchesLabelSelectorString', () => {

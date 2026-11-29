@@ -1027,8 +1027,15 @@ export const WebSocketManager = {
 
             const listeners = this.listeners.get(key);
             if (listeners) {
+              const sub = this.activeSubscriptions.get(key);
+              const isActiveReplacementMessage = Boolean(
+                incomingQuery && sub && incomingQuery === normalizeQuery(sub.requestQuery)
+              );
               for (const listener of listeners) {
-                if (this.replayGatedListeners.get(key)?.has(listener)) {
+                if (
+                  !isActiveReplacementMessage &&
+                  this.replayGatedListeners.get(key)?.has(listener)
+                ) {
                   continue;
                 }
                 try {
@@ -1071,8 +1078,15 @@ export const WebSocketManager = {
         if (update && typeof update === 'object') {
           const listeners = this.listeners.get(key);
           if (listeners) {
+            const sub = this.activeSubscriptions.get(key);
+            const isActiveReplacementMessage = Boolean(
+              incomingQuery && sub && incomingQuery === normalizeQuery(sub.requestQuery)
+            );
             for (const listener of listeners) {
-              if (this.replayGatedListeners.get(key)?.has(listener)) {
+              if (
+                !isActiveReplacementMessage &&
+                this.replayGatedListeners.get(key)?.has(listener)
+              ) {
                 continue;
               }
               try {

@@ -3559,7 +3559,25 @@ describe('WebSocket Multiplexer', () => {
         query: convergedQuery,
       });
 
+      // Trailing DATA from the superseded 105 stream is ignored by the replacement 90 subscription
+      // (while recovered co-owner emptyKey still receives 105).
+      await mockServer.send(
+        JSON.stringify({
+          clusterId: clusterName,
+          path,
+          query: convergedQuery,
+          data: JSON.stringify({
+            type: 'MODIFIED',
+            object: { metadata: { name: 'pod-105-trailing', resourceVersion: '105' } },
+          }),
+        })
+      );
+      expect(onJoining).not.toHaveBeenCalled();
+      expect(onNumeric).not.toHaveBeenCalled();
+      expect(onEmpty).toHaveBeenCalledTimes(1);
+
       // Deliver DATA on replacement query 90 BEFORE STATUS: closed for 105 (clears supersededQueries).
+      // The joining listener must receive valid replacement-stream events immediately.
       await mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -3572,9 +3590,17 @@ describe('WebSocket Multiplexer', () => {
         })
       );
       expect(onNumeric).toHaveBeenCalledTimes(1);
-      expect(onJoining).not.toHaveBeenCalled();
+      expect(onJoining).toHaveBeenCalledTimes(1);
+      expect(onJoining).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'ADDED',
+          object: expect.objectContaining({
+            metadata: expect.objectContaining({ name: 'pod-91', resourceVersion: '91' }),
+          }),
+        })
+      );
 
-      // Delayed STATUS: closed for 105 arrives: must consume replay ack, ungate onJoining, and NOT close emptyKey (recovered co-owner).
+      // Delayed STATUS: closed for 105 arrives: must consume replay ack, ungate any remaining state, and NOT close emptyKey (recovered co-owner).
       await mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -3592,7 +3618,7 @@ describe('WebSocket Multiplexer', () => {
         )
       ).toBe(false);
 
-      // Joining listener is now ungated and receives subsequent 90 DATA; empty-cursor co-owner still receives 105 DATA.
+      // Joining listener continues receiving subsequent 90 DATA; empty-cursor co-owner still receives 105 DATA.
       await mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -3615,9 +3641,9 @@ describe('WebSocket Multiplexer', () => {
           }),
         })
       );
-      expect(onJoining).toHaveBeenCalledTimes(1);
+      expect(onJoining).toHaveBeenCalledTimes(2);
       expect(onNumeric).toHaveBeenCalledTimes(2);
-      expect(onEmpty).toHaveBeenCalledTimes(1);
+      expect(onEmpty).toHaveBeenCalledTimes(2);
 
       cleanupJoining();
       cleanupNumeric();
