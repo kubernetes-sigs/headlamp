@@ -67,7 +67,12 @@ export interface KubeFlowSchema extends KubeObjectInterface {
 class FlowSchema extends KubeObject<KubeFlowSchema> {
   static kind = 'FlowSchema';
   static apiName = 'flowschemas';
-  static apiVersion = 'flowcontrol.apiserver.k8s.io/v1';
+  static apiVersion = [
+    'flowcontrol.apiserver.k8s.io/v1',
+    'flowcontrol.apiserver.k8s.io/v1beta3',
+    'flowcontrol.apiserver.k8s.io/v1beta2',
+    'flowcontrol.apiserver.k8s.io/v1beta1',
+  ];
   static isNamespaced = false;
 
   static isEnabled(cluster: string): Promise<boolean> {

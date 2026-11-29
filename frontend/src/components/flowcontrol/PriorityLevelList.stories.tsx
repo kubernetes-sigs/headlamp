@@ -18,6 +18,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { expect, within } from 'storybook/test';
 import { TestContext } from '../../test';
+import { flowControlBetaNotFoundHandlers } from './flowControlStoryHelper';
 import PriorityLevelList from './PriorityLevelList';
 import {
   allowsActions,
@@ -40,6 +41,7 @@ const meta = {
   parameters: {
     msw: {
       handlers: {
+        betaVersions: flowControlBetaNotFoundHandlers,
         story: [
           allowsActions,
           servesPriorityLevels,
