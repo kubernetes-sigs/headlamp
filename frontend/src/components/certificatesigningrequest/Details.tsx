@@ -22,7 +22,7 @@ import CertificateSigningRequest from '../../lib/k8s/certificateSigningRequest';
 import type { KubeCondition } from '../../lib/k8s/cluster';
 import { formatDuration } from '../../lib/util';
 import { ConditionList } from '../common/ConditionList';
-import { DetailsGrid } from '../common/Resource';
+import { DetailsGrid, MetadataDictGrid } from '../common/Resource';
 import CopyButton from '../common/Resource/CopyButton';
 import SectionBox from '../common/SectionBox';
 import CertificateSigningRequestStatus from './CertificateSigningRequestStatus';
@@ -81,9 +81,25 @@ export default function CertificateSigningRequestDetails(props: {
             hide: !item.requestor,
           },
           {
+            name: t('translation|Requestor UID'),
+            value: item.requestorUid,
+            hide: !item.requestorUid,
+          },
+          {
             name: t('glossary|Groups'),
             value: item.groups.join(', '),
             hide: item.groups.length === 0,
+          },
+          {
+            name: t('translation|Requestor Extra'),
+            value: (
+              <MetadataDictGrid
+                dict={Object.fromEntries(
+                  Object.entries(item.extra).map(([key, values]) => [key, values.join(', ')])
+                )}
+              />
+            ),
+            hide: Object.keys(item.extra).length === 0,
           },
           {
             name: t('translation|Usages'),

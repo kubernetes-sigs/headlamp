@@ -78,6 +78,25 @@ describe('CertificateSigningRequest', () => {
     expect(csr.usages).toEqual(['digital signature', 'server auth']);
   });
 
+  it('reads the requestor UID and extra attributes off the spec', () => {
+    const csr = makeCSR(undefined, undefined, {
+      uid: 'f6b5c1c4-7d2e-4c8e-9a43-2f1d8e0b5a17',
+      extra: { 'authentication.kubernetes.io/credential-id': ['X509SHA256=2f8a'] },
+    });
+
+    expect(csr.requestorUid).toBe('f6b5c1c4-7d2e-4c8e-9a43-2f1d8e0b5a17');
+    expect(csr.extra).toEqual({
+      'authentication.kubernetes.io/credential-id': ['X509SHA256=2f8a'],
+    });
+  });
+
+  it('has an empty requestor UID and no extra attributes when the spec has none', () => {
+    const csr = makeCSR();
+
+    expect(csr.requestorUid).toBe('');
+    expect(csr.extra).toEqual({});
+  });
+
   describe('state', () => {
     it('is Pending while neither approved nor denied', () => {
       expect(makeCSR().state).toBe('Pending');

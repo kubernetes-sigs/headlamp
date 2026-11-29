@@ -283,6 +283,8 @@
   "Issued": "Issued",
   "Signer": "Signer",
   "Requestor": "Requestor",
+  "Requestor UID": "Requestor UID",
+  "Requestor Extra": "Requestor Extra",
   "Usages": "Usages",
   "Requested Duration": "Requested Duration",
   "Issued Certificate": "Issued Certificate",

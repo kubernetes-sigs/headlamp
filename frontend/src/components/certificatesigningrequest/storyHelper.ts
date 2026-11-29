@@ -48,7 +48,12 @@ export const CSR_DUMMY_DATA: KubeCertificateSigningRequest[] = [
       request: Base64.encode(REQUEST_PEM),
       signerName: 'kubernetes.io/kubelet-serving',
       username: 'system:node:node-1',
+      uid: 'f6b5c1c4-7d2e-4c8e-9a43-2f1d8e0b5a17',
       groups: ['system:nodes', 'system:authenticated'],
+      extra: {
+        'authentication.kubernetes.io/credential-id': ['X509SHA256=2f8a5c3e9b71d4a6'],
+        'authentication.kubernetes.io/node-name': ['node-1'],
+      },
       usages: ['digital signature', 'key encipherment', 'server auth'],
       expirationSeconds: 172799,
     },
