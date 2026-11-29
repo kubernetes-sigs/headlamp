@@ -147,7 +147,7 @@ export default function ServiceDetails(props: {
           },
           {
             name: t('Selector'),
-            value: <MetadataDictGrid dict={item.spec?.selector} />,
+            value: item.spec?.selector ? <MetadataDictGrid dict={item.spec.selector} /> : null,
           },
         ]
       }
