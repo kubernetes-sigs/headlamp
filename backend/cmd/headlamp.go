@@ -2040,7 +2040,7 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 	}
 
 	if supplied := r.Header.Get("KUBECONFIG"); supplied != "" && c.EnableDynamicClusters {
-		key, kContext, err := resolveStatelessRequestContext(r, supplied)
+		key, kContext, err := c.resolveStatelessRequestContext(r, supplied)
 		if err != nil {
 			logger.Log(logger.LevelWarn, nil, err, "resolving portforward request kubeconfig")
 			http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
@@ -3552,49 +3552,22 @@ func (c *HeadlampConfig) handleStatelessClusterRename(w http.ResponseWriter, r *
 }
 
 func setCustomNameExtension(config *api.Config, contextName, newClusterName string) error {
-	// Get the context with the given cluster name
 	contextConfig, ok := config.Contexts[contextName]
 	if !ok {
-		err := fmt.Errorf("context %q not found in kubeconfig", contextName)
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: contextName},
-			err, "getting context from kubeconfig")
-
-		return err
+		return fmt.Errorf("context %q not found in kubeconfig", contextName)
 	}
 
-	// Create a CustomObject with CustomName field
-	customObj := &kubeconfig.CustomObject{
-		TypeMeta:   v1.TypeMeta{},
-		ObjectMeta: v1.ObjectMeta{},
-		CustomName: newClusterName,
-	}
-
-	// Assign the CustomObject to the Extensions map.
-	// Extensions is nil for contexts that have never had extensions set; initialize
-	// it before writing to avoid a nil-map panic.
-	if contextConfig.Extensions == nil {
-		contextConfig.Extensions = make(map[string]k8sruntime.Object)
-	}
-
-	contextConfig.Extensions["headlamp_info"] = customObj
-
-	return nil
+	return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
 }
 
 // customNameToExtensions writes the custom name to the Extensions map in the kubeconfig.
 func customNameToExtensions(config *api.Config, contextName, newClusterName, path string) error {
-	if err := setCustomNameExtension(config, contextName, newClusterName); err != nil {
-		return err
-	}
-
-	if err := clientcmd.WriteToFile(*config, path); err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: contextName},
-			err, "writing kubeconfig file")
-
-		return err
-	}
-
-	return nil
+	return kubeconfig.ModifyConfigFile(path, func(current *api.Config) error {
+		return setCustomNameExtension(current, contextName, newClusterName)
+	}, func(current *api.Config) error {
+		*config = *current
+		return nil
+	})
 }
 
 func loadCustomContexts(config *api.Config, source int) ([]kubeconfig.Context, []error) {
@@ -3674,6 +3647,12 @@ func (c *HeadlampConfig) updateCustomContextToCache(
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			return []error{err}
 		}
+		if original != nil {
+			if candidate.KubeConfigPath == "" {
+				candidate.KubeConfigPath = original.KubeConfigPath
+			}
+			candidate.ClusterID = original.ClusterID
+		}
 
 		if err := c.KubeConfigStore.RemoveContext(clusterName); err != nil {
 			return []error{err}
@@ -3692,6 +3671,28 @@ func (c *HeadlampConfig) updateCustomContextToCache(
 	}
 
 	return []error{fmt.Errorf("context %q not found in loaded kubeconfig", contextName)}
+}
+
+// getPathAndLoadKubeconfig resolves the configured path or the cached context's origin.
+func (c *HeadlampConfig) getPathAndLoadKubeconfig(source, clusterName string) (string, *api.Config, error) {
+	path, err := c.getKubeConfigPath(source)
+
+	cachedContext, contextErr := c.KubeConfigStore.GetContext(clusterName)
+	if contextErr == nil && cachedContext.KubeConfigPath != "" {
+		path = cachedContext.KubeConfigPath
+		err = nil
+	}
+
+	if err != nil {
+		return "", nil, err
+	}
+
+	config, err := clientcmd.LoadFromFile(path)
+	if err != nil {
+		return "", nil, err
+	}
+
+	return path, config, nil
 }
 
 func (c *HeadlampConfig) validateClusterRenameOrigin(clusterName, source string) (int, error) {

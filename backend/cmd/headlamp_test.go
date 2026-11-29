@@ -79,6 +79,22 @@ const (
 	testServiceAccountToken = "service-account-token"
 )
 
+func (c *HeadlampConfig) updateCustomContextToCacheFromConfig(
+	config *api.Config, clusterName, contextName, source string,
+) []error {
+	contextSource := c.dynamicClusterSource()
+	if source == kubeConfigSource {
+		contextSource = kubeconfig.KubeConfig
+	}
+
+	contexts, errs := loadCustomContexts(config, contextSource)
+	if len(errs) > 0 {
+		return errs
+	}
+
+	return c.updateCustomContextToCache(contexts, clusterName, contextName)
+}
+
 type failOnceAddContextStore struct {
 	kubeconfig.ContextStore
 	mu        sync.Mutex
