@@ -215,12 +215,60 @@ const REDUNDANT_CONDITION_REASONS = [
  */
 const NEGATIVE_FAILURE_CONDITIONS = ['ReplicaFailure'];
 
-function isConditionFailing(condition: KubeCondition): boolean {
+/**
+ * The rules below follow the conditions workload controllers set. They only apply to
+ * workloads: a pod's readiness gates can have any name, and one that isn't True keeps
+ * the pod unready whatever it is called.
+ */
+const WORKLOAD_NEGATIVE_FAILURE_CONDITIONS = ['Failed', 'Degraded'];
+
+/**
+ * Condition types that say whether something is underway or switched on, such as a
+ * rollout or a suspension. Neither status is a failure: controllers set them to False
+ * once it has ended, e.g. LeaderWorkerSet's UpdateInProgress after a rolling update.
+ */
+const STATE_CONDITIONS = [
+  'UpdateInProgress',
+  'Suspended',
+  'RestartingJobSet',
+  'StartupPolicyInProgress',
+  'StartupPolicyCompleted',
+];
+
+/**
+ * Reasons with which a controller sets Progressing to False without anything failing.
+ * LeaderWorkerSet sets it to False once it is Available, keeping the reason
+ * GroupsProgressing, and leaves it at ReplicaRestartBudgetExceeded after a group that
+ * ran out of restarts is scaled away. A LeaderWorkerSet that is really out of restarts
+ * also has Degraded=True and Available=False, which are still reported. A
+ * DisaggregatedSet sets Progressing to False only when Available turns True, giving it
+ * Available's reason AllRolesReady.
+ */
+const BENIGN_PROGRESSING_FALSE_REASONS = [
+  'GroupsProgressing',
+  'ReplicaRestartBudgetExceeded',
+  'AllRolesReady',
+];
+
+function isConditionFailing(condition: KubeCondition, isWorkload: boolean): boolean {
+  if (isWorkload && STATE_CONDITIONS.includes(condition.type)) {
+    return false;
+  }
   if (condition.status === 'Unknown') {
     return true;
   }
-  if (NEGATIVE_FAILURE_CONDITIONS.includes(condition.type)) {
+  if (
+    NEGATIVE_FAILURE_CONDITIONS.includes(condition.type) ||
+    (isWorkload && WORKLOAD_NEGATIVE_FAILURE_CONDITIONS.includes(condition.type))
+  ) {
     return condition.status === 'True';
+  }
+  if (
+    isWorkload &&
+    condition.type === 'Progressing' &&
+    BENIGN_PROGRESSING_FALSE_REASONS.includes(condition.reason || '')
+  ) {
+    return false;
   }
   return condition.status === 'False';
 }
@@ -230,14 +278,15 @@ function isConditionFailing(condition: KubeCondition): boolean {
  * ones whose reason only restates the pod/container failure. Conditions are skipped
  * entirely when the pod phase is 'Succeeded'.
  */
-function getFailedConditions(conditions: KubeCondition[] = [], phase?: string) {
+function getFailedConditions(conditions: KubeCondition[] = [], phase?: string, isWorkload = false) {
   if (phase === 'Succeeded') {
     return [];
   }
 
   return conditions.filter(
     condition =>
-      isConditionFailing(condition) && !REDUNDANT_CONDITION_REASONS.includes(condition.reason || '')
+      isConditionFailing(condition, isWorkload) &&
+      !REDUNDANT_CONDITION_REASONS.includes(condition.reason || '')
   );
 }
 
@@ -663,7 +712,7 @@ export function getWorkloadDiagnostics(
 
   diagnostics.push(...workloadReplicaDiagnostics(workload, t));
 
-  for (const condition of getFailedConditions(workload.status?.conditions || [])) {
+  for (const condition of getFailedConditions(workload.status?.conditions || [], undefined, true)) {
     diagnostics.push({
       id: `workload-condition-${condition.type}`,
       severity: condition.status === 'Unknown' ? 'warning' : 'error',
