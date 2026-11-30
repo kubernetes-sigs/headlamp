@@ -1253,6 +1253,7 @@
   "No pod group templates in this workload.": "אין תבניות קבוצת Pod בעומס עבודה זה.",
   "Composite Pod Group Templates": "תבניות קבוצת Pod מורכבת",
   "No data in this secret": "No data in this secret",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Hide Helm Secrets": "Hide Helm Secrets",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",
