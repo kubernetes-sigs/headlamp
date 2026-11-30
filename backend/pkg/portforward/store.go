@@ -75,8 +75,10 @@ func portforwardstore(cache cache.Cache[interface{}], p portForward) {
 // updatePortForwardStatus updates a port-forward's status in the cache only if
 // the cached entry currently exists and belongs to the same lifecycle instance.
 // This prevents background routines on shutdown/error from resurrecting a deleted
-// port-forward or overwriting a replacement lifecycle that reused the ID.
-func updatePortForwardStatus(cache cache.Cache[interface{}], p portForward) {
+// port-forward or overwriting a replacement lifecycle that reused the ID. It
+// reports whether the entry was written, which is false once this lifecycle has
+// been deleted or replaced.
+func updatePortForwardStatus(cache cache.Cache[interface{}], p portForward) bool {
 	portForwardMu.Lock()
 	defer portForwardMu.Unlock()
 
@@ -88,7 +90,7 @@ func updatePortForwardStatus(cache cache.Cache[interface{}], p portForward) {
 	current, err := getPortForwardByID(cache, clusterKey, p.ID)
 	if err != nil {
 		// Entry was deleted from cache, do not resurrect it.
-		return
+		return false
 	}
 
 	// Verify that the cached entry belongs to this exact lifecycle instance.
@@ -96,10 +98,12 @@ func updatePortForwardStatus(cache cache.Cache[interface{}], p portForward) {
 	// reconnects, while closeChan is swapped on every reconnect.
 	if current.mu != p.mu {
 		// Entry was replaced by a new lifecycle instance, do not overwrite it.
-		return
+		return false
 	}
 
 	portforwardstoreLocked(cache, p)
+
+	return true
 }
 
 // stopOrDeletePortForward stops or deletes a port forward by its cluster and id.

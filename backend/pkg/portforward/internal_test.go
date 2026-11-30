@@ -585,7 +585,7 @@ func TestHandlePortForwardSuccess(t *testing.T) {
 
 	logParams := map[string]string{"id": "success-test"}
 
-	handlePortForwardSuccess(c, pfDetails, logParams, false)
+	require.NoError(t, handlePortForwardSuccess(c, pfDetails, logParams, false))
 
 	assert.Equal(t, RUNNING, pfDetails.Status)
 	assert.Empty(t, pfDetails.Error)
@@ -1155,7 +1155,7 @@ func TestUpdatePortForwardStatus_DoesNotResurrectDeleted(t *testing.T) {
 	// Simulate background shutdown routine attempting to update status to STOPPED
 	pfStopped := pf
 	pfStopped.Status = STOPPED
-	updatePortForwardStatus(c, pfStopped)
+	assert.False(t, updatePortForwardStatus(c, pfStopped), "deleted entry must not be written")
 
 	// Must NOT be resurrected
 	_, err = getPortForwardByID(c, cluster, id)
@@ -1197,7 +1197,7 @@ func TestUpdatePortForwardStatus_DoesNotOverwriteNewLifecycle(t *testing.T) {
 	// Old lifecycle A attempts to save STOPPED
 	pfAStopped := pfA
 	pfAStopped.Status = STOPPED
-	updatePortForwardStatus(c, pfAStopped)
+	assert.False(t, updatePortForwardStatus(c, pfAStopped), "replaced entry must not be written")
 
 	// Must retain lifecycle B with RUNNING status
 	current, err := getPortForwardByID(c, cluster, id)
@@ -1229,7 +1229,7 @@ func TestUpdatePortForwardStatus_UpdatesExistingLifecycle(t *testing.T) {
 	pfStopped := pf
 	pfStopped.Status = STOPPED
 	pfStopped.Error = "Stopped by test"
-	updatePortForwardStatus(c, pfStopped)
+	assert.True(t, updatePortForwardStatus(c, pfStopped))
 
 	current, err := getPortForwardByID(c, cluster, id)
 	require.NoError(t, err)
@@ -1258,7 +1258,7 @@ func TestUpdatePortForwardStatus_UpdatesAfterReconnect(t *testing.T) {
 	reconnected := pf
 	reconnected.closeChan = make(chan struct{})
 	reconnected.Status = RECONNECTING
-	updatePortForwardStatus(c, reconnected)
+	assert.True(t, updatePortForwardStatus(c, reconnected))
 
 	current, err := getPortForwardByID(c, cluster, id)
 	require.NoError(t, err)
@@ -1324,7 +1324,6 @@ func TestHandlePortForwardReadiness_ReconnectKeepsDeletedEntryAbsent(t *testing.
 	outcomes := []struct {
 		name    string
 		trigger func(readyChan chan struct{}, forwardErrChan chan error)
-		wantErr bool
 	}{
 		{
 			name:    "ready",
@@ -1333,7 +1332,6 @@ func TestHandlePortForwardReadiness_ReconnectKeepsDeletedEntryAbsent(t *testing.
 		{
 			name:    "forward_error",
 			trigger: func(_ chan struct{}, forwardErrChan chan error) { forwardErrChan <- errors.New("lost pod") },
-			wantErr: true,
 		},
 	}
 
@@ -1366,16 +1364,46 @@ func TestHandlePortForwardReadiness_ReconnectKeepsDeletedEntryAbsent(t *testing.
 
 			err := handlePortForwardReadiness(
 				c, pfDetails, readyChan, &bytes.Buffer{}, map[string]string{"id": id}, forwardErrChan, true)
-			if tt.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
+			assert.ErrorIs(t, err, errPortForwardGone, "reconnect must stop, not retry or start monitoring")
+
+			// The delete closed the old stop channel, which the cache still held.
+			// The reconnect's own channel must be closed too, or the new
+			// forwarder keeps running with no entry to stop it through.
+			select {
+			case <-pfDetails.closeChan:
+			default:
+				t.Error("reconnect stop channel was not closed after the port-forward was deleted")
 			}
 
 			_, err = getPortForwardByID(c, cluster, id)
 			assert.ErrorIs(t, err, cache.ErrNotFound, "deleted port-forward must stay absent after reconnect")
 		})
 	}
+}
+
+// TestStoreReconnecting_StopsAfterDelete checks that a reconnect retry learns
+// that the port-forward was deleted, so attemptReconnect stops retrying.
+func TestStoreReconnecting_StopsAfterDelete(t *testing.T) {
+	c := cache.New[interface{}]()
+	defer func() { _ = c.Close() }()
+
+	pfDetails := &portForward{
+		mu:        &sync.Mutex{},
+		ID:        "test-id-retry",
+		Cluster:   "retry-cluster",
+		cacheKey:  "retry-cluster",
+		closeChan: make(chan struct{}),
+		Status:    RUNNING,
+	}
+
+	portforwardstore(c, *pfDetails)
+	assert.True(t, storeReconnecting(c, pfDetails))
+
+	require.NoError(t, stopOrDeletePortForward(c, "retry-cluster", "test-id-retry", false))
+	assert.False(t, storeReconnecting(c, pfDetails))
+
+	_, err := getPortForwardByID(c, "retry-cluster", "test-id-retry")
+	assert.ErrorIs(t, err, cache.ErrNotFound)
 }
 
 // TestHandlePortForwardReadiness_InitialStartStoresEntry checks that the first

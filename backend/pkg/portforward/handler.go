@@ -691,9 +691,14 @@ func attemptReconnect(
 	return false
 }
 
-// storeReconnecting persists the RECONNECTING status to the cache.
-func storeReconnecting(cache cache.Cache[interface{}], pfDetails *portForward) {
-	updatePortForwardStatus(cache, pfDetails.setStatusAndSnapshot(RECONNECTING, ""))
+// errPortForwardGone reports that a port-forward was deleted or replaced while a
+// reconnect was in progress, so the reconnect must stop instead of retrying.
+var errPortForwardGone = errors.New("port-forward was deleted or replaced during reconnect")
+
+// storeReconnecting persists the RECONNECTING status to the cache. It returns
+// false when the port-forward was deleted or replaced in the meantime.
+func storeReconnecting(cache cache.Cache[interface{}], pfDetails *portForward) bool {
+	return updatePortForwardStatus(cache, pfDetails.setStatusAndSnapshot(RECONNECTING, ""))
 }
 
 // tryReconnectOnce resolves a new pod for the service, initialises a fresh
@@ -712,9 +717,8 @@ func tryReconnectOnce(
 		clientset, pfDetails.ServiceNamespace, pfDetails.Service)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "resolving service endpoint for reconnect")
-		storeReconnecting(cache, pfDetails)
 
-		return false, false
+		return false, !storeReconnecting(cache, pfDetails)
 	}
 
 	if pfDetails.rConf == nil {
@@ -729,9 +733,8 @@ func tryReconnectOnce(
 	)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "re-initializing port forwarder")
-		storeReconnecting(cache, pfDetails)
 
-		return false, false
+		return false, !storeReconnecting(cache, pfDetails)
 	}
 
 	// Swap closeChan to the new forwarder's stopChan and update pod info.
@@ -745,6 +748,14 @@ func tryReconnectOnce(
 	safeCloseChan(oldCloseChan)
 
 	err = runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut, true)
+	if errors.Is(err, errPortForwardGone) {
+		// The reconnect's stop channel is already closed, so the new forwarder
+		// exits and no monitor is started. Retrying would bring it back.
+		logger.Log(logger.LevelInfo, logParams, nil, "port-forward deleted during reconnect, stopping")
+
+		return false, true
+	}
+
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "reconnected forwarder failed readiness")
 		// handlePortForwardError closed closeChan; allocate a fresh one
@@ -752,9 +763,8 @@ func tryReconnectOnce(
 		pfDetails.mu.Lock()
 		pfDetails.closeChan = make(chan struct{})
 		pfDetails.mu.Unlock()
-		storeReconnecting(cache, pfDetails)
 
-		return false, false
+		return false, !storeReconnecting(cache, pfDetails)
 	}
 
 	logger.Log(logger.LevelInfo, logParams, nil,
@@ -766,15 +776,15 @@ func tryReconnectOnce(
 // storeReadinessOutcome persists the result of a readiness wait. The first
 // start of a port-forward inserts the entry. A reconnect only updates an entry
 // that still exists and belongs to the same lifecycle, so a port-forward
-// deleted while it was reconnecting stays deleted.
-func storeReadinessOutcome(cache cache.Cache[interface{}], p portForward, isReconnect bool) {
+// deleted while it was reconnecting stays deleted. It returns false in that case.
+func storeReadinessOutcome(cache cache.Cache[interface{}], p portForward, isReconnect bool) bool {
 	if isReconnect {
-		updatePortForwardStatus(cache, p)
-
-		return
+		return updatePortForwardStatus(cache, p)
 	}
 
 	portforwardstore(cache, p)
+
+	return true
 }
 
 func handlePortForwardError(
@@ -788,8 +798,13 @@ func handlePortForwardError(
 
 	pfSnapshot := pfDetails.setStatusAndSnapshot(STOPPED, errMsg)
 
-	storeReadinessOutcome(cache, pfSnapshot, isReconnect)
+	stored := storeReadinessOutcome(cache, pfSnapshot, isReconnect)
+
 	safeCloseChan(pfDetails.closeChan)
+
+	if !stored {
+		return errPortForwardGone
+	}
 
 	return errors.New(errMsg)
 }
@@ -800,10 +815,19 @@ func handlePortForwardSuccess(
 	pfDetails *portForward,
 	logParams map[string]string,
 	isReconnect bool,
-) {
+) error {
 	pfSnapshot := pfDetails.setStatusAndSnapshot(RUNNING, "")
-	storeReadinessOutcome(cache, pfSnapshot, isReconnect)
+	if !storeReadinessOutcome(cache, pfSnapshot, isReconnect) {
+		// Deleted while reconnecting: the cache no longer holds this stop
+		// channel, so close it here or the new forwarder would keep running.
+		safeCloseChan(pfDetails.closeChan)
+
+		return errPortForwardGone
+	}
+
 	logger.Log(logger.LevelInfo, logParams, nil, "Port forward ready and running.")
+
+	return nil
 }
 
 // handlePortForwardReadiness waits for the port forward to be ready, handling potential
@@ -825,7 +849,7 @@ func handlePortForwardReadiness(
 				fmt.Sprintf("portforward failed, stderr: %s", errOut.String()), isReconnect)
 		}
 
-		handlePortForwardSuccess(cache, pfDetails, logParams, isReconnect)
+		return handlePortForwardSuccess(cache, pfDetails, logParams, isReconnect)
 	case err, ok := <-forwardErrChan:
 		if !ok {
 			return handlePortForwardError(cache, pfDetails, logParams,
@@ -867,8 +891,6 @@ func handlePortForwardReadiness(
 
 		return errors.New(msg)
 	}
-
-	return nil
 }
 
 // forwardPortsAsync runs ForwardPorts in a goroutine, reporting errors via
