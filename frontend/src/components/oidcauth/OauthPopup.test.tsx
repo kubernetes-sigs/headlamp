@@ -199,4 +199,107 @@ describe('OauthPopup', () => {
     expect(removeEventListenerSpy).toHaveBeenCalledWith('storage', storageListener);
     expect(popupWindow.close).toHaveBeenCalled();
   });
+
+  it('completes auth via polling when storage event is suppressed (Safari ITP)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const popupWindow = {
+      closed: false,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const onCode = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={onCode}
+        onClose={onClose}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    // Simulate Safari ITP suppressing cross-window StorageEvent
+    localStorage.setItem(AUTH_STATUS_KEY, 'success');
+    vi.advanceTimersByTime(500);
+
+    expect(onCode).toHaveBeenCalledWith('success');
+    expect(localStorage.getItem(AUTH_STATUS_KEY)).toBeNull();
+    expect(popupWindow.close).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('completes auth via polling when provider isolation reports popup as closed (Safari ITP)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const popupWindow = {
+      closed: true,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const onCode = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={onCode}
+        onClose={onClose}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    localStorage.setItem(AUTH_STATUS_KEY, 'success');
+    vi.advanceTimersByTime(500);
+
+    expect(onCode).toHaveBeenCalledWith('success');
+    expect(localStorage.getItem(AUTH_STATUS_KEY)).toBeNull();
+    expect(popupWindow.close).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('logs once and stops polling if localStorage access throws', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const popupWindow = {
+      closed: false,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+
+    render(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={vi.fn()}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+    vi.advanceTimersByTime(1500);
+
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+    // Only the 5-minute popup timeout timer remains; the polling interval was cleared
+    expect(vi.getTimerCount()).toBe(1);
+  });
 });
