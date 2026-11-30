@@ -1,0 +1,50 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-1hdbc19"
+    >
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Description
+            :
+          </strong>
+           
+          Backend cluster-local cache broker
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Owner
+            :
+          </strong>
+           
+          Platform Infrastructure Team
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Dependencies
+            :
+          </strong>
+           
+          etcd, redis-cluster
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
