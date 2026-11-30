@@ -63,6 +63,7 @@ import { colorizePrettifiedLog } from './jsonHandling';
 import { makePodStatusLabel } from './List';
 import { PodDebugAction } from './PodDebugAction';
 import PodResourceClaimsSection from './PodResourceClaimsSection';
+import TopologySpreadConstraintsSection from './TopologySpreadConstraintsSection';
 
 const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
   margin: 0,
@@ -957,6 +958,20 @@ export default function PodDetails(props: PodDetailsProps) {
             id: 'headlamp.pod-tolerations',
             section: <TolerationsSection tolerations={item?.spec?.tolerations || []} />,
           },
+          // Only pods with constraints get the section, so other pods do not get an empty
+          // grid cell.
+          ...(item.spec?.topologySpreadConstraints?.length
+            ? [
+                {
+                  id: 'headlamp.pod-topology-spread-constraints',
+                  section: (
+                    <TopologySpreadConstraintsSection
+                      constraints={item.spec.topologySpreadConstraints}
+                    />
+                  ),
+                },
+              ]
+            : []),
           {
             id: 'headlamp.pod-conditions',
             section: <ConditionsSection resource={item?.jsonData} />,
