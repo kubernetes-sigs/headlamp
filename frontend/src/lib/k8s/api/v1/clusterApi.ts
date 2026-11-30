@@ -21,10 +21,15 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import type { ConfigState, setConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
-import { storeStatelessClusterKubeconfig } from '../../../../stateless';
+import {
+  getStatelessClusterKubeConfigs,
+  storeStatelessClusterKubeconfig,
+} from '../../../../stateless';
 import { deleteClusterKubeconfig } from '../../../../stateless/deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { nameConflict, previewReplacement } from '../../../../stateless/kubeconfigContexts';
+import { setToken } from '../../../auth';
 import { getCluster, getSelectedClusters } from '../../../cluster';
 import type { Cluster } from '../../cluster';
 import type { ClusterRequest } from './clusterRequests';
@@ -142,15 +147,29 @@ export async function setCluster(clusterReq: ClusterRequest) {
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
-    await storeStatelessClusterKubeconfig(kubeconfig);
+    const preview = previewReplacement(kubeconfig, await getStatelessClusterKubeConfigs());
+    const conflict = nameConflict(preview);
+    if (conflict) {
+      throw new Error(conflict);
+    }
+    const { changingUpstream } = preview;
+    // A login token is saved by cluster name, and must not follow that name to another server.
+    for (const name of changingUpstream) {
+      await setToken(name, null);
+    }
+    // What was stored can differ from what was given, as in a custom name that was kept. The
+    // store also clears the login of a server another tab replaced after the preview.
+    const stored = await storeStatelessClusterKubeconfig(kubeconfig, changingUpstream);
     return request(
       '/parseKubeConfig',
       {
         method: 'POST',
-        body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
+        body: JSON.stringify({ kubeconfigs: [stored] }),
         headers: {
           ...headers,
           ...getHeadlampAPIHeaders(),
+          // Lets the backend update the connections it holds for this browser.
+          'X-HEADLAMP-USER-ID': getUserIdFromLocalStorage(),
         },
       },
       false,
@@ -211,7 +230,13 @@ export async function deleteCluster(
   if (cluster) {
     const kubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
     if (kubeconfig !== null) {
-      await deleteClusterKubeconfig(cluster, clusterID);
+      const names = new Set([cluster]);
+      await deleteClusterKubeconfig(cluster, clusterID, name => names.add(name));
+      // A login is saved by the name a cluster is listed under, and must not be sent to
+      // whichever server is added under that name next.
+      for (const name of names) {
+        await setToken(name, null);
+      }
       window.location.reload();
       return { clusters: {} };
     }

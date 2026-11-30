@@ -17,6 +17,7 @@
 import _ from 'lodash';
 import { addBackstageAuthHeaders } from '../helpers/addBackstageAuthHeaders';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
+import { setToken } from '../lib/auth';
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
@@ -24,10 +25,17 @@ import { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { ConfigState, setStatelessConfig } from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
-import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
+import { deleteClusterKubeconfig, deleteContextFromRows } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
+import {
+  listedNames,
+  nameConflict,
+  previewReplacement,
+  replaceOlderContexts,
+} from './kubeconfigContexts';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
+import { editKubeconfigRows, type KubeconfigRow } from './visitKubeconfigRows';
 
 /**
  * ParsedConfig is the object that is fetched from the backend.
@@ -162,59 +170,79 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
 }
 
 /**
- * Store the kubeconfig for a stateless cluster in IndexedDB.
+ * Stores a kubeconfig in the rows of one edit, replacing older copies of its contexts so that they
+ * are no longer used. See replaceOlderContexts.
+ */
+function storeInRows(
+  kubeconfig: string,
+  rows: KubeconfigRow[],
+  store: IDBObjectStore,
+  replacing?: { clusterName: string; create: boolean }
+) {
+  // What the stored clusters are when the edit starts, so a login to a server that is replaced
+  // is found even if another tab changed it after the caller looked.
+  const before = rows.map(row => row.value.kubeconfig);
+  const { changingUpstream } = previewReplacement(kubeconfig, before);
+  if (replacing) {
+    // The named cluster is replaced in the same transaction, so a failure leaves it as it was.
+    const found = deleteContextFromRows(rows, replacing.clusterName);
+    if (found === null && !replacing.create) {
+      throw new Error(
+        `No existing kubeconfig found for cluster ${replacing.clusterName} and create is false`
+      );
+    }
+  }
+  const remaining = rows.filter(row => !row.deleted);
+  // Checked here as well as before, as another tab may have stored a cluster in between.
+  const conflict = nameConflict(
+    previewReplacement(
+      kubeconfig,
+      remaining.map(row => row.value.kubeconfig)
+    )
+  );
+  if (conflict) {
+    throw new Error(conflict);
+  }
+  const stored = replaceOlderContexts(kubeconfig, remaining);
+  // Added in the same transaction as the removals.
+  const addRequest = store.add({ kubeconfig: stored });
+  addRequest.onsuccess = () => console.debug('Kubeconfig added to IndexedDB');
+  // A name that no cluster is listed under any more must not keep its login for the next one.
+  const after = listedNames([
+    ...rows.filter(row => !row.deleted).map(row => row.value.kubeconfig),
+    stored,
+  ]);
+  const retired = [...listedNames(before)].filter(name => !after.has(name));
+  return { stored, loginsToClear: [...new Set([...changingUpstream, ...retired])] };
+}
+
+/** A login token is saved by cluster name, and must not follow that name to another server. */
+async function clearLogins(names: string[], alreadyCleared: string[]) {
+  for (const name of names.filter(name => !alreadyCleared.includes(name))) {
+    await setToken(name, null);
+  }
+}
+
+/**
+ * Store the kubeconfig for a stateless cluster in IndexedDB, replacing older copies of its
+ * contexts so that they are no longer used. See replaceOlderContexts.
  * @param kubeconfig - The kubeconfig to store.
- * @returns promise that resolves when the kubeconfig is successfully added.
+ * @param clearedLogins - The names whose saved login the caller has already cleared. A login
+ * for any other name that now reaches another server, or that no cluster is listed under any
+ * more, is cleared once the kubeconfig is stored.
+ * @returns The kubeconfig as stored, which keeps the settings of the copies it replaced.
  * @throws Error if IndexedDB is not supported.
  * @throws Error if the kubeconfig is invalid.
  */
-export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open('kubeconfigs', 1) as any;
-
-    // The onupgradeneeded event is fired when the database is created for the first time.
-    request.onupgradeneeded = handleDatabaseUpgrade;
-
-    /** The onsuccess event is fired when the database is opened.
-     * This event is where you specify the actions to take when the database is opened.
-     * Once the database is opened, it creates a transaction and an object store.
-     * The transaction is used to add the kubeconfig to the object store.
-     * The object store is used to store the kubeconfig.
-     * */
-    request.onsuccess = function handleDatabaseSuccess(event: DatabaseEvent) {
-      const db = event.target ? event.target.result : null;
-
-      if (db) {
-        const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
-        const store = transaction.objectStore('kubeconfigStore');
-
-        const newItem = { kubeconfig: kubeconfig };
-        const addRequest = store.add(newItem);
-
-        // The onsuccess event is fired when the request has succeeded.
-        // This is where you handle the results of the request.
-        addRequest.onsuccess = function requestSuccess() {
-          console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
-        };
-
-        // The onerror event is fired when the request has failed.
-        // This is where you handle the error.
-        addRequest.onerror = function requestError(event: Event) {
-          const errorEvent = event as DatabaseErrorEvent;
-          console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
-          reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
-        };
-      } else {
-        console.error('Failed to open IndexedDB');
-        reject('Failed to open IndexedDB');
-      }
-    };
-
-    // The onerror event is fired when the database is opened.
-    // This is where you handle errors.
-    request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
-  });
+export async function storeStatelessClusterKubeconfig(
+  kubeconfig: string,
+  clearedLogins: string[] = []
+): Promise<string> {
+  const { stored, loginsToClear } = await editKubeconfigRows((rows, store) =>
+    storeInRows(kubeconfig, rows, store)
+  );
+  await clearLogins(loginsToClear, clearedLogins);
+  return stored;
 }
 
 /**
@@ -347,32 +375,20 @@ export async function findAndReplaceKubeconfig(
   create: boolean = false
 ): Promise<void> {
   try {
-    // First try to find the existing kubeconfig
-    const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
+    // A login token is saved by cluster name, and must not follow that name to another server.
+    // This is done before the old kubeconfig is replaced, as that is what it is compared with.
+    const { changingUpstream } = previewReplacement(
+      kubeconfig,
+      await getStatelessClusterKubeConfigs()
+    );
+    await clearLogins(changingUpstream, []);
 
-    if (existingKubeconfig) {
-      // If found, delete the old one
-      // Note: If deletion fails, we continue with storing the new kubeconfig
-      // to ensure the new configuration is applied
-      try {
-        await deleteClusterKubeconfig(clusterName);
-      } catch (deleteError) {
-        console.warn(
-          `Failed to delete existing kubeconfig for cluster ${clusterName}, but continuing with replacement:`,
-          deleteError
-        );
-      }
-      // Store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
-    } else if (create) {
-      // If not found and create is true, store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
-    } else {
-      // If not found and create is false, throw error
-      throw new Error(
-        `No existing kubeconfig found for cluster ${clusterName} and create is false`
-      );
-    }
+    // The old kubeconfig is deleted and the new one stored in one transaction, so a refused
+    // or failed write leaves the old one in place.
+    const { loginsToClear } = await editKubeconfigRows((rows, store) =>
+      storeInRows(kubeconfig, rows, store, { clusterName, create })
+    );
+    await clearLogins(loginsToClear, changingUpstream);
   } catch (error) {
     console.error('Error in findAndReplaceKubeconfig:', error);
     throw error;

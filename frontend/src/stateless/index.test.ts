@@ -39,6 +39,9 @@ vi.mock('../lib/k8s/api/v1/clusterRequests', async importOriginal => {
 });
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 
+vi.mock('../lib/auth', () => ({ setToken: vi.fn().mockResolvedValue(undefined) }));
+import { setToken } from '../lib/auth';
+
 async function failNextDatabaseOpen() {
   const name = 'tag-read-error';
   await new Promise<void>((resolve, reject) => {
@@ -144,6 +147,7 @@ describe('findAndReplaceKubeconfig', () => {
   beforeEach(() => {
     // Clear any existing data
     localStorage.clear();
+    vi.mocked(setToken).mockClear();
   });
 
   afterEach(async () => {
@@ -327,6 +331,10 @@ extensions:
     expect(configs).toHaveLength(2);
     expect(configs).toContain(replacementKubeconfig);
     expect(configs).toContain(kubeconfig2);
+
+    // The cluster moved to another server, so its saved login must not follow it.
+    expect(setToken).toHaveBeenCalledTimes(1);
+    expect(setToken).toHaveBeenCalledWith('test-cluster', null);
   });
 
   it('should create new kubeconfig when create=true', async () => {

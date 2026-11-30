@@ -14,15 +14,20 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { ConfigState, setConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
-import { storeStatelessClusterKubeconfig } from '../../../../stateless';
+import {
+  getStatelessClusterKubeConfigs,
+  storeStatelessClusterKubeconfig,
+} from '../../../../stateless';
+import { deleteClusterKubeconfig } from '../../../../stateless/deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
-import { renameCluster, setCluster, updateClusterTags } from './clusterApi';
+import { setToken } from '../../../auth';
+import { deleteCluster, renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
 vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
@@ -36,7 +41,8 @@ vi.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
 }));
 
 vi.mock('../../../../stateless', () => ({
-  storeStatelessClusterKubeconfig: vi.fn(),
+  getStatelessClusterKubeConfigs: vi.fn(async () => []),
+  storeStatelessClusterKubeconfig: vi.fn(async (kubeconfig: string) => kubeconfig),
 }));
 
 vi.mock('../../../../stateless/deleteClusterKubeconfig', () => ({
@@ -49,6 +55,10 @@ vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
 
 vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: vi.fn(() => 'browser-user'),
+}));
+
+vi.mock('../../../auth', () => ({
+  setToken: vi.fn(),
 }));
 
 vi.mock('../../../cluster', () => ({
@@ -202,7 +212,7 @@ describe('setCluster', () => {
 
     await setCluster({ kubeconfig });
 
-    expect(storeStatelessClusterKubeconfig).toHaveBeenCalledWith(kubeconfig);
+    expect(storeStatelessClusterKubeconfig).toHaveBeenCalledWith(kubeconfig, []);
     expect(addBackstageAuthHeaders).toHaveBeenCalled();
     expect(getHeadlampAPIHeaders).toHaveBeenCalled();
     expect(requestMock).toHaveBeenCalledWith(
@@ -212,11 +222,209 @@ describe('setCluster', () => {
         body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
         headers: expect.objectContaining({
           'X-HEADLAMP_BACKEND-TOKEN': 'backend-token',
+          // Without it the backend keeps this browser's previous connections.
+          'X-HEADLAMP-USER-ID': 'browser-user',
         }),
       }),
       false,
       false
     );
+  });
+});
+
+describe('setCluster with a kubeconfig', () => {
+  it('parses the kubeconfig as it was stored', async () => {
+    vi.mocked(request).mockResolvedValue({ clusters: [] });
+    vi.mocked(storeStatelessClusterKubeconfig).mockResolvedValueOnce('stored-kubeconfig');
+
+    await setCluster({ kubeconfig: 'given-kubeconfig' });
+
+    expect(request).toHaveBeenLastCalledWith(
+      '/parseKubeConfig',
+      expect.objectContaining({
+        body: JSON.stringify({ kubeconfigs: ['stored-kubeconfig'] }),
+      }),
+      false,
+      false
+    );
+  });
+});
+
+describe('setCluster with a kubeconfig for a stored cluster', () => {
+  function kubeconfigFor(
+    server: string,
+    user?: object,
+    { name = 'prod', customName }: { name?: string; customName?: string } = {}
+  ) {
+    const extensions = customName && [{ name: 'headlamp_info', extension: { customName } }];
+    return btoa(
+      JSON.stringify({
+        clusters: [{ name: 'c', cluster: { server } }],
+        users: user ? [{ name: 'u', user }] : [],
+        contexts: [
+          {
+            name,
+            context: {
+              cluster: 'c',
+              ...(user && { user: 'u' }),
+              ...(extensions && { extensions }),
+            },
+          },
+        ],
+      })
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(request).mockResolvedValue({ clusters: [] });
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue([
+      kubeconfigFor('https://old.example.com'),
+    ]);
+  });
+
+  it('forgets the saved login before the cluster moves to another server', async () => {
+    await setCluster({ kubeconfig: kubeconfigFor('https://new.example.com') });
+
+    expect(setToken).toHaveBeenCalledWith('prod', null);
+    expect(vi.mocked(setToken).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(storeStatelessClusterKubeconfig).mock.invocationCallOrder[0]
+    );
+  });
+
+  it('keeps the saved login for the same server', async () => {
+    await setCluster({ kubeconfig: kubeconfigFor('https://old.example.com') });
+
+    expect(setToken).not.toHaveBeenCalled();
+  });
+
+  it('forgets the saved login when only the API proxy changes', async () => {
+    const through = (proxy: string) =>
+      kubeconfigFor('https://old.example.com', {
+        'auth-provider': { config: { 'api-proxy': proxy } },
+      });
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue([
+      through('https://one.example.com'),
+    ]);
+
+    await setCluster({ kubeconfig: through('https://one.example.com') });
+    expect(setToken).not.toHaveBeenCalled();
+
+    await setCluster({ kubeconfig: through('https://two.example.com') });
+    expect(setToken).toHaveBeenCalledWith('prod', null);
+  });
+
+  it('is not stopped by a stored kubeconfig that cannot be read', async () => {
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue(['not base64!']);
+
+    await setCluster({ kubeconfig: kubeconfigFor('https://new.example.com') });
+
+    expect(setToken).not.toHaveBeenCalled();
+    expect(storeStatelessClusterKubeconfig).toHaveBeenCalled();
+  });
+
+  it('keeps the login of the cluster that has the context name, if another is replaced', async () => {
+    const renamed = (server: string) =>
+      kubeconfigFor(server, undefined, { name: 'prod', customName: 'Production' });
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue([
+      renamed('https://old.example.com'),
+      kubeconfigFor('https://other.example.com'),
+    ]);
+
+    // This one stays listed as Production, so the login for "prod" is not its concern.
+    await setCluster({ kubeconfig: kubeconfigFor('https://old.example.com') });
+
+    expect(setToken).not.toHaveBeenCalled();
+  });
+
+  it('forgets the saved login under the name the cluster is listed as', async () => {
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue([
+      kubeconfigFor('https://old.example.com', undefined, { name: 'team/prod' }),
+    ]);
+
+    await setCluster({
+      kubeconfig: kubeconfigFor('https://new.example.com', undefined, { name: 'team/prod' }),
+    });
+
+    expect(setToken).toHaveBeenCalledWith('team--prod', null);
+  });
+
+  it('refuses a kubeconfig that lists two clusters under one name', async () => {
+    const twice = btoa(
+      JSON.stringify({
+        clusters: [{ name: 'c', cluster: { server: 'https://new.example.com' } }],
+        users: [],
+        contexts: ['first', 'second'].map(name => ({
+          name,
+          context: {
+            cluster: 'c',
+            extensions: [{ name: 'headlamp_info', extension: { customName: 'dup' } }],
+          },
+        })),
+      })
+    );
+
+    await expect(setCluster({ kubeconfig: twice })).rejects.toThrow(
+      'lists more than one cluster as: dup'
+    );
+
+    expect(setToken).not.toHaveBeenCalled();
+    expect(storeStatelessClusterKubeconfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses a name that a cluster which is not replaced is listed under', async () => {
+    vi.mocked(getStatelessClusterKubeConfigs).mockResolvedValue([
+      kubeconfigFor('https://old.example.com', undefined, { name: 'legacy', customName: 'prod' }),
+    ]);
+
+    await expect(
+      setCluster({ kubeconfig: kubeconfigFor('https://new.example.com') })
+    ).rejects.toThrow('already listed as: prod');
+
+    expect(setToken).not.toHaveBeenCalled();
+    expect(storeStatelessClusterKubeconfig).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteCluster', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('location', { ...window.location, reload: vi.fn() });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the saved login of a cluster stored in the browser', async () => {
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('base64-kubeconfig');
+
+    await deleteCluster('prod');
+
+    expect(deleteClusterKubeconfig).toHaveBeenCalledWith('prod', undefined, expect.any(Function));
+    // Or it would be sent to whichever server is added under that name next.
+    expect(setToken).toHaveBeenCalledWith('prod', null);
+  });
+
+  it('clears the login of the name the deleted cluster was listed under', async () => {
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('base64-kubeconfig');
+    vi.mocked(deleteClusterKubeconfig).mockImplementationOnce(async (_name, _id, onDeleted) => {
+      onDeleted?.('renamed');
+      return 'base64-kubeconfig';
+    });
+
+    await deleteCluster('prod');
+
+    expect(setToken).toHaveBeenCalledWith('renamed', null);
+  });
+
+  it('leaves the login of a cluster that is not stored in the browser', async () => {
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+    vi.mocked(request).mockResolvedValue({ clusters: [] });
+
+    await deleteCluster('prod');
+
+    expect(setToken).not.toHaveBeenCalled();
   });
 });
 
