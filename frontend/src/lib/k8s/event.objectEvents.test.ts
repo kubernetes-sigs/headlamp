@@ -23,10 +23,14 @@ vi.mock('.', () => ({ ResourceClasses: {} }));
 vi.mock('./KubeObject', () => ({ KubeObject: class {} }));
 vi.mock('./api/v1/clusterRequests', () => ({ request: vi.fn() }));
 
-function object(uid?: string, namespace: string | undefined = 'default'): KubeObject {
+function object(
+  uid?: string,
+  namespace: string | undefined = 'default',
+  kind = namespace ? 'Pod' : 'Node'
+): KubeObject {
   return {
     metadata: { name: 'same-name', namespace, uid },
-    kind: namespace ? 'Pod' : 'Node',
+    kind,
     cluster: 'test-cluster',
   } as KubeObject;
 }
@@ -62,16 +66,98 @@ describe('Event.objectEvents resource identity', () => {
   });
 
   it('also scopes cluster-level resource events by UID', async () => {
-    await Event.objectEvents(object('node-uid', ''));
+    await Event.objectEvents(object('pv-uid', '', 'PersistentVolume'));
     expect(request).toHaveBeenCalledWith(
       '/api/v1/events',
       { cluster: 'test-cluster' },
       true,
       true,
       expect.objectContaining({
-        fieldSelector: expect.stringContaining('involvedObject.uid=node-uid'),
+        fieldSelector: expect.stringContaining('involvedObject.uid=pv-uid'),
       })
     );
+  });
+
+  it('does not select Node events by UID, because the kubelet does not always set the real one', async () => {
+    await Event.objectEvents(object('node-uid', ''));
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/events',
+      { cluster: 'test-cluster' },
+      true,
+      true,
+      {
+        fieldSelector: 'involvedObject.kind=Node,involvedObject.name=same-name',
+        limit: Event.maxLimit,
+      }
+    );
+  });
+
+  it('keeps kubelet Node events and leaves out those of an earlier Node', async () => {
+    // Up to Kubernetes 1.34 the kubelet sets the node name as the UID, from 1.35 no UID, and
+    // from 1.37 the Node's real UID once it knows it.
+    const kubeletEvent = { involvedObject: { uid: 'same-name' } };
+    const kubeletEventWithoutUid = { involvedObject: { uid: undefined } };
+    const controllerEvent = { involvedObject: { uid: 'node-uid' } };
+    const oldNodeEvent = { involvedObject: { uid: 'old-uid' } };
+    vi.mocked(request).mockImplementation(async (_path, _params, _logout, _cluster, query) => ({
+      items: [kubeletEvent, kubeletEventWithoutUid, controllerEvent, oldNodeEvent].filter(
+        event =>
+          !query?.fieldSelector?.includes('involvedObject.uid=') ||
+          query.fieldSelector.includes(`involvedObject.uid=${event.involvedObject.uid}`)
+      ),
+    }));
+
+    await expect(Event.objectEvents(object('node-uid', ''))).resolves.toEqual([
+      kubeletEvent,
+      kubeletEventWithoutUid,
+      controllerEvent,
+    ]);
+  });
+
+  it('keeps fresh events that still carry the old UID after the Node was recreated', async () => {
+    // The kubelet caches the Node's UID and doesn't refresh it (kubernetes/kubernetes#139921).
+    const node = object('new-uid', '');
+    node.metadata.creationTimestamp = '2026-11-02T10:00:00Z';
+    const fresh = { involvedObject: { uid: 'old-uid' }, lastTimestamp: '2026-11-02T10:05:00Z' };
+    const freshSeries = {
+      involvedObject: { uid: 'old-uid' },
+      series: { lastObservedTime: '2026-11-02T11:00:00.000000Z' },
+    };
+    const stale = { involvedObject: { uid: 'old-uid' }, lastTimestamp: '2026-11-02T09:00:00Z' };
+    vi.mocked(request).mockResolvedValue({ items: [fresh, freshSeries, stale] });
+
+    await expect(Event.objectEvents(node)).resolves.toEqual([fresh, freshSeries]);
+  });
+
+  it('keeps the UID selector for a custom resource that is also of kind Node', async () => {
+    const custom = object('custom-uid', '');
+    custom.jsonData = { apiVersion: 'example.com/v1' } as any;
+
+    await Event.objectEvents(custom);
+
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/events',
+      { cluster: 'test-cluster' },
+      true,
+      true,
+      expect.objectContaining({
+        fieldSelector: expect.stringContaining('involvedObject.uid=custom-uid'),
+      })
+    );
+  });
+
+  it('leaves out events of a custom resource of kind Node from a core Node lookup', async () => {
+    const node = object('node-uid', '');
+    node.metadata.creationTimestamp = '2026-11-02T10:00:00Z';
+    const kubelet = { involvedObject: { kind: 'Node', apiVersion: 'v1' } };
+    const kubeletNoVersion = { involvedObject: { kind: 'Node' } };
+    const custom = {
+      involvedObject: { kind: 'Node', apiVersion: 'example.com/v1', uid: 'custom-uid' },
+      lastTimestamp: '2026-11-02T10:05:00Z',
+    };
+    vi.mocked(request).mockResolvedValue({ items: [kubelet, kubeletNoVersion, custom] });
+
+    await expect(Event.objectEvents(node)).resolves.toEqual([kubelet, kubeletNoVersion]);
   });
 
   it('keeps name-based lookup for incomplete references without a UID', async () => {
