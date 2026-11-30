@@ -33,7 +33,6 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/oauth2"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -89,6 +88,7 @@ type dynamicOIDCRefreshFixture struct {
 	store           kubeconfig.ContextStore
 	refreshCalls    *atomic.Int32
 	upstreamAuth    *atomic.Value
+	k8sAPIURL       string
 	dynKubeconfig   string
 	expiringIDToken string
 }
@@ -167,8 +167,20 @@ func setupDynamicOIDCRefreshFixture(t *testing.T) dynamicOIDCRefreshFixture {
 
 	t.Cleanup(func() { _ = sessions.Close() })
 
-	cached := (&oauth2.Token{RefreshToken: "refresh-old"}).WithExtra(map[string]any{"id_token": oldToken})
-	require.NoError(t, auth.CacheRefreshedToken(cached, "id_token", oldToken, "refresh-old", sessions))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		t.Context(),
+		sessions,
+		oldToken,
+		"refresh-old",
+		auth.RefreshTokenBinding{IssuerURL: idp.URL, ClientID: "cid"},
+	))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		t.Context(),
+		sessions,
+		oldToken,
+		"cid",
+		idp.URL,
+	))
 
 	store := kubeconfig.NewContextStore()
 	addStaticOIDCContext(t, store, k8sAPI.URL, idp.URL)
@@ -194,6 +206,7 @@ func setupDynamicOIDCRefreshFixture(t *testing.T) dynamicOIDCRefreshFixture {
 		store:           store,
 		refreshCalls:    refreshCalls,
 		upstreamAuth:    &upstreamAuth,
+		k8sAPIURL:       k8sAPI.URL,
 		dynKubeconfig:   writeDynamicOIDCKubeconfig(t, k8sAPI.URL, idp.URL),
 		expiringIDToken: oldToken,
 	}
@@ -266,5 +279,56 @@ func TestDynamicClusterOIDCRefreshSecurity(t *testing.T) {
 		fx.handler.ServeHTTP(res, req)
 		require.Equal(t, http.StatusNotFound, res.Code)
 		assert.EqualValues(t, 2, fx.refreshCalls.Load())
+	})
+}
+
+func TestDynamicClusterOIDCBindingSecurity(t *testing.T) {
+	fx := setupDynamicOIDCRefreshFixture(t)
+
+	t.Run("rejects dynamic kubeconfig with attacker issuer before outbound request", func(t *testing.T) {
+		var attackerCalls atomic.Int32
+
+		attackerIdP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			attackerCalls.Add(1)
+			http.Error(w, "attacker contacted", http.StatusTeapot)
+		}))
+		t.Cleanup(attackerIdP.Close)
+
+		attackerKubeconfig := writeDynamicOIDCKubeconfig(t, fx.k8sAPIURL, attackerIdP.URL)
+		req := newDynamicOIDCRequest(t, "dyn-cluster", "desktop-secret", "bob", attackerKubeconfig, fx.expiringIDToken)
+		res := httptest.NewRecorder()
+		fx.handler.ServeHTTP(res, req)
+		require.Zero(t, attackerCalls.Load(), "attacker issuer must not receive discovery or token requests")
+		require.Equal(t, http.StatusOK, res.Code)
+		assert.Equal(t, "Bearer "+fx.expiringIDToken, fx.upstreamAuth.Load())
+	})
+
+	t.Run("rejects legacy unbound refresh token in dynamic cluster flow", func(t *testing.T) {
+		unboundToken := makeExpiringJWT(t, time.Now().Add(auth.JWTExpirationTTL/2))
+		legacyCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { _ = legacyCache.Close() })
+		require.NoError(t, legacyCache.Set(t.Context(), "oidc-token-"+unboundToken, "legacy-refresh"))
+
+		var idpHits atomic.Int32
+
+		idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			idpHits.Add(1)
+			http.Error(w, "should not contact IdP", http.StatusTeapot)
+		}))
+		t.Cleanup(idp.Close)
+
+		_, err := auth.RefreshAndCacheNewToken(
+			t.Context(),
+			&kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "csecret"},
+			legacyCache,
+			"id_token",
+			unboundToken,
+			idp.URL,
+			"",
+			time.Hour,
+		)
+		require.Error(t, err)
+		assert.Zero(t, idpHits.Load())
 	})
 }

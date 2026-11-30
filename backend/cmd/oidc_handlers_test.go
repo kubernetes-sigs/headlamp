@@ -1108,7 +1108,13 @@ func configureBaseURLRefreshTokens(
 		}))
 	})
 
-	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		context.Background(),
+		tokenCache,
+		expiredToken,
+		"refresh-user-token",
+		auth.RefreshTokenBinding{IssuerURL: srv.URL(), ClientID: "test-client-id"},
+	))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
 		context.Background(), tokenCache, expiredToken, "test-client-id", srv.URL(),
 	))
@@ -1144,6 +1150,13 @@ func TestOIDCCallback_CachesRefreshToken(t *testing.T) {
 	owner, err := c.Get(context.Background(), "oidc-token-owner-"+idToken)
 	require.NoError(t, err, "refresh token owner should be bound during callback")
 	assert.Equal(t, "test-client-id\x00"+srv.URL(), owner)
+
+	gotBinding, err := c.Get(context.Background(), "oidc-token-binding-"+idToken)
+	require.NoError(t, err, "refresh token binding should be cached alongside raw token")
+	assert.Equal(t, auth.RefreshTokenBinding{
+		IssuerURL: srv.URL(),
+		ClientID:  "test-client-id",
+	}, gotBinding)
 }
 
 // TestOIDCCallback_TokenMissingFromResponse characterizes a token endpoint
@@ -1431,7 +1444,7 @@ func TestOIDCCallback_CacheSetFailure(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Failed to cache refresh token: "+c.err.Error())
-	assert.Equal(t, "oidc-token-"+token, c.key)
+	assert.Equal(t, "oidc-token-binding-"+token, c.key)
 	assertNoOIDCAuthCookie(t, rr)
 }
 
@@ -1774,4 +1787,61 @@ func TestOIDCCallback_VerifiesAccessTokenWithValidatorOverrides(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code, "body=%q", rr.Body.String())
 	assert.Equal(t, accessToken, authCookieValue(t, rr, cluster),
 		"the validated access token should remain the cluster credential")
+}
+
+// TestOIDCCallback_GlobalIssuerOverrideDoesNotMisbindToken verifies that when
+// login discovery uses the context's issuer A while a global OidcIdpIssuerURL
+// override B is set, the stored binding records A (not B), and a refresh
+// attempt targeting B is rejected before any outbound HTTP request to B.
+func TestOIDCCallback_GlobalIssuerOverrideDoesNotMisbindToken(t *testing.T) {
+	srvA := newOIDCTestServer(t, nil)
+
+	var srvBHits int
+
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srvBHits++
+
+		http.Error(w, "issuer B should not be contacted", http.StatusTeapot)
+	}))
+	t.Cleanup(srvB.Close)
+
+	c := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	handler, cluster := newOIDCTestHandler(t, srvA, withCache(c), func(cfg *HeadlampConfig) {
+		cfg.OidcIdpIssuerURL = srvB.URL
+	})
+
+	expiringIDToken := srvA.signToken(t, map[string]any{
+		"exp": float64(time.Now().Add(auth.JWTExpirationTTL / 2).Unix()),
+	})
+
+	srvA.setTokenHandler(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		_, _ = io.WriteString(w, `{"access_token":"opaque-access","token_type":"Bearer",`+
+			`"refresh_token":"refresh-from-a","id_token":"`+expiringIDToken+`"}`)
+	})
+
+	state := extractState(t, driveOIDCStart(t, handler, cluster))
+	rr := driveOIDCCallback(t, handler, state)
+	require.Equal(t, http.StatusSeeOther, rr.Code, "body=%q", rr.Body.String())
+	assert.Zero(t, srvBHits, "login discovery must use issuer A, not override B")
+
+	gotBinding, err := c.Get(context.Background(), "oidc-token-binding-"+expiringIDToken)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RefreshTokenBinding{
+		IssuerURL: srvA.URL(),
+		ClientID:  "test-client-id",
+	}, gotBinding)
+
+	// Refresh attempt using global override B must be rejected before contacting B.
+	refreshReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/"+cluster+"/me", nil)
+	refreshReq.Header.Set("Authorization", "Bearer "+expiringIDToken)
+
+	refreshRR := httptest.NewRecorder()
+	handler.ServeHTTP(refreshRR, refreshReq)
+	assert.Zero(t, srvBHits, "mismatched global issuer override B must receive zero HTTP requests")
 }
