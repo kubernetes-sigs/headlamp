@@ -18,20 +18,20 @@
 import '../../../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryHistory } from 'history';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createMuiTheme } from '../../../../lib/themes';
-import notificationsReducer, { Notification } from '../notificationsSlice';
+import notificationsReducer, { Notification, setNotifications } from '../notificationsSlice';
 import NotificationList from './List';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
 function createTestStore(notifications: Notification[], clusters: Record<string, any> = {}) {
-  return configureStore({
+  const store = configureStore({
     reducer: {
       notifications: notificationsReducer,
       config: (state = { clusters, settings: {} }) => state,
@@ -45,12 +45,15 @@ function createTestStore(notifications: Notification[], clusters: Record<string,
         }
       ) => state,
     },
-    preloadedState: {
-      notifications: { notifications },
-    },
     middleware: getDefaultMiddleware =>
       getDefaultMiddleware({ immutableCheck: false, serializableCheck: false }),
   });
+
+  if (notifications.length > 0) {
+    store.dispatch(setNotifications(notifications));
+  }
+
+  return store;
 }
 
 function makeNotification(overrides: Partial<Notification> = {}): Notification {
@@ -192,6 +195,16 @@ describe('NotificationList', () => {
     expect(store.getState().notifications.notifications).toHaveLength(2);
     expect(store.getState().notifications.notifications.every((n: any) => n.deleted)).toBe(true);
     expect(screen.getByText("You don't have any notifications right now")).toBeInTheDocument();
+
+    // New notifications should render without surfacing previously cleared ones.
+    act(() => {
+      store.dispatch(
+        setNotifications([makeNotification({ id: 'n3', message: 'New notice', deleted: false })])
+      );
+    });
+    expect(await screen.findByText('New notice')).toBeInTheDocument();
+    expect(screen.queryByText('Unread 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unread 2')).not.toBeInTheDocument();
 
     // Close menu via Escape
     if (screen.queryByRole('menu')) {

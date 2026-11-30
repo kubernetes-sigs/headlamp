@@ -22,7 +22,7 @@ import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { notifyClusterTagsChanged } from '../../../helpers/clusterTags';
 import { parseKubeConfig, renameCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../../lib/themes';
-import { setStatelessConfig } from '../../../redux/configSlice';
+import { setConfig, setStatelessConfig } from '../../../redux/configSlice';
 import store from '../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../stateless/findKubeconfigByClusterName';
 import { updateStatelessClusterKubeconfig } from '../../../stateless/updateStatelessClusterKubeconfig';
@@ -136,8 +136,12 @@ it('validates invalid characters, strips spaces, and flags duplicate cluster nam
   const input = screen.getByRole('textbox', { name: /^Name/ });
   const applyBtn = screen.getByRole('button', { name: 'Apply' });
 
+  vi.mocked(renameCluster).mockClear();
+
   await userEvent.clear(input);
   expect(applyBtn).toBeDisabled();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(renameCluster).not.toHaveBeenCalled();
 
   await userEvent.type(input, 'Invalid_Name');
   expect(
@@ -157,6 +161,8 @@ it('validates invalid characters, strips spaces, and flags duplicate cluster nam
     screen.getByText('This custom name is already in use, please choose a different name.')
   ).toBeInTheDocument();
   expect(applyBtn).toBeDisabled();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(renameCluster).not.toHaveBeenCalled();
 });
 
 it('handles renameCluster success (non-stateless and stateless) and error dialog', async () => {
@@ -167,8 +173,13 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
     value: { ...originalLocation, reload: reloadSpy },
   });
 
+  const originalClusters = store.getState().config.clusters;
+  const originalStatelessClusters = store.getState().config.statelessClusters;
+
   try {
-    vi.mocked(renameCluster).mockResolvedValue({ clusters: {} } as any);
+    vi.mocked(renameCluster).mockResolvedValue({
+      clusters: { 'new-cluster': { name: 'new-cluster' } },
+    } as any);
     vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
 
     const setClusterSettings = vi.fn();
@@ -204,6 +215,9 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
         'kubeconfig',
         'cid-1'
       );
+      expect(store.getState().config.clusters).toEqual({
+        'new-cluster': { name: 'new-cluster' },
+      });
       expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -261,7 +275,8 @@ it('handles renameCluster success (non-stateless and stateless) and error dialog
       expect(screen.queryByText('rename failed')).not.toBeInTheDocument();
     });
   } finally {
-    store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setConfig({ clusters: originalClusters }));
+    store.dispatch(setStatelessConfig({ statelessClusters: originalStatelessClusters }));
     Object.defineProperty(window, 'location', {
       configurable: true,
       value: originalLocation,
