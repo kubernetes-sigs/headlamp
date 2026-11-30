@@ -13,14 +13,9 @@ project:
   name: Headlamp
   homepage: https://headlamp.dev
   administrators:
-    # Group entry from OWNERS / OWNERS_ALIASES marked primary to avoid
-    # arbitrarily selecting an individual; maintainers may designate a person.
-    - name: headlamp-maintainers
-      social: https://github.com/kubernetes-sigs/headlamp/blob/main/OWNERS_ALIASES
-      primary: true
     - name: joaquimrocha
       social: https://github.com/joaquimrocha
-      primary: false
+      primary: true
     - name: illume
       social: https://github.com/illume
       primary: false
@@ -76,9 +71,7 @@ project:
         CNCF .project metadata repository for Headlamp. Status: active.
   vulnerability-reporting:
     reports-accepted: true
-    # Conservative proposed value pending maintainer confirmation of whether
-    # kubernetes-sigs/headlamp is covered by the Kubernetes bug bounty program.
-    bug-bounty-available: false
+    bug-bounty-available: true
     policy: https://kubernetes.io/docs/reference/issues-security/security/#report-a-vulnerability
     comment: |
       Headlamp follows the Kubernetes Security and Disclosure Information
@@ -91,14 +84,9 @@ repository:
   accepts-change-request: true
   accepts-automated-change-request: true
   core-team:
-    # Approvers group from OWNERS / OWNERS_ALIASES marked primary; maintainers
-    # may designate an individual or confirm inclusion of headlamp-reviewers.
-    - name: headlamp-maintainers
-      social: https://github.com/kubernetes-sigs/headlamp/blob/main/OWNERS_ALIASES
-      primary: true
     - name: joaquimrocha
       social: https://github.com/joaquimrocha
-      primary: false
+      primary: true
     - name: illume
       social: https://github.com/illume
       primary: false
