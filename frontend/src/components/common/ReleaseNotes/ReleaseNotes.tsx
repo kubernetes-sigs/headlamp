@@ -30,7 +30,6 @@ function setAppVersion(value: string) {
 }
 
 export default function ReleaseNotes() {
-  const { desktopApi } = window;
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
   const [fetchingRelease, setFetchingRelease] = React.useState<boolean>(false);
@@ -48,6 +47,7 @@ export default function ReleaseNotes() {
   const controllerRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
+    const { desktopApi } = window;
     if (desktopApi) {
       desktopApi.receive(
         'appConfig',
@@ -185,12 +185,10 @@ export default function ReleaseNotes() {
         }
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchingRelease, skipFetch]);
 
   React.useEffect(() => {
-    desktopApi?.send('appConfig');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.desktopApi?.send('appConfig');
   }, []);
 
   return (
