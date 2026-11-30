@@ -509,6 +509,38 @@ describe('ApiResourcesView', () => {
       expect(screen.getByRole('textbox')).toHaveValue('Deployment');
       expect(screen.queryByText('core')).not.toBeInTheDocument();
     });
+
+    it('shows the new resources when the resources prop changes', async () => {
+      const { user, rerender } = renderPicker({ resources: [pod, deployment] });
+      await openPicker(user);
+      expect(screen.queryByText('networking.k8s.io')).not.toBeInTheDocument();
+
+      rerender(
+        <ApiResourcesView
+          resources={[pod, deployment, ingress]}
+          setSelectedResources={mockCallbacks.setSelectedResources}
+        />
+      );
+
+      expect(screen.getByText('networking.k8s.io')).toBeInTheDocument();
+    });
+
+    it('applies the active filter to resources that arrive later', async () => {
+      const { user, rerender } = renderPicker({ resources: [pod, deployment] });
+      await openPicker(user);
+      await user.type(screen.getByRole('textbox'), 'Ingress');
+      expect(screen.queryByText('networking.k8s.io')).not.toBeInTheDocument();
+
+      rerender(
+        <ApiResourcesView
+          resources={[pod, deployment, ingress]}
+          setSelectedResources={mockCallbacks.setSelectedResources}
+        />
+      );
+
+      expect(screen.getByText('networking.k8s.io')).toBeInTheDocument();
+      expect(screen.queryByText('core')).not.toBeInTheDocument();
+    });
   });
 
   describe('Edge cases', () => {
