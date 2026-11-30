@@ -203,6 +203,7 @@
   "Debug Node": "",
   "Debug node is not supported in this OS: {{ nodeOS }}": "",
   "Shell: {{ itemName }}": "",
+  "Runtime Handlers": "",
   "Seconds": "秒",
   "State": "狀態",
   "Host IP": "主機 IP",

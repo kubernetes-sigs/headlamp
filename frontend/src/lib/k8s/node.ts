@@ -25,6 +25,20 @@ import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
 
+/**
+ * A container runtime handler the node offers, as reported by the kubelet (Kubernetes 1.30+).
+ * The handler with an empty name is the runtime's default handler.
+ */
+export interface KubeNodeRuntimeHandler {
+  name: string;
+  features?: {
+    /** Whether the handler supports recursive read-only mounts. */
+    recursiveReadOnlyMounts?: boolean;
+    /** Whether the handler supports user namespaces, which pods with hostUsers: false need. */
+    userNamespaces?: boolean;
+  };
+}
+
 export interface KubeNode extends KubeObjectInterface {
   status: {
     addresses?: {
@@ -50,6 +64,7 @@ export interface KubeNode extends KubeObjectInterface {
       osImage: string;
       systemUUID: string;
     };
+    runtimeHandlers?: KubeNodeRuntimeHandler[];
   };
   spec: {
     podCIDR: string;

@@ -203,6 +203,7 @@
   "Debug Node": "डीबग नोड",
   "Debug node is not supported in this OS: {{ nodeOS }}": "इस OS में डीबग नोड समर्थित नहीं है: {{ nodeOS }}",
   "Shell: {{ itemName }}": "शेल: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "सेकंड",
   "State": "स्टेट",
   "Host IP": "होस्ट IP",

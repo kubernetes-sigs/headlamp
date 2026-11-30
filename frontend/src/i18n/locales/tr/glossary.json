@@ -203,6 +203,7 @@
   "Debug Node": "Hata Ayıklama Düğümü",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Hata ayıklama düğümü bu işletim sisteminde desteklenmiyor: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Kabuk: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Saniye",
   "State": "Durum",
   "Host IP": "Konak IP'si",

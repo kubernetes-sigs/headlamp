@@ -203,6 +203,7 @@
   "Debug Node": "Foutopsporingsknooppunt",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Foutopsporingsknooppunt wordt niet ondersteund in dit besturingssysteem: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Seconden",
   "State": "Status",
   "Host IP": "Host-IP",
