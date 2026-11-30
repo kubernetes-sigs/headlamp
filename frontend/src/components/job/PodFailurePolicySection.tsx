@@ -14,22 +14,43 @@
  * limitations under the License.
  */
 
+import type { TFunction } from 'i18next';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import Job, { KubeJobPodFailurePolicyRule } from '../../lib/k8s/job';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
-/** Renders one rule's match criteria as plain text, e.g. `container "main", exit codes In [42]`. */
-export function describePodFailurePolicyMatch(rule: KubeJobPodFailurePolicyRule): string {
+/**
+ * Renders one rule's match criteria as plain text, e.g. `container "main", exit codes In [42]`.
+ * Container names, operators and condition types stay API values; only the surrounding
+ * wording goes through i18n so the criteria translate with the rest of the UI.
+ */
+export function describePodFailurePolicyMatch(
+  rule: KubeJobPodFailurePolicyRule,
+  t: TFunction
+): string {
   const parts: string[] = [];
   const { onExitCodes, onPodConditions } = rule;
 
   if (onExitCodes) {
-    const container = onExitCodes.containerName ? `container "${onExitCodes.containerName}", ` : '';
-    parts.push(
-      `${container}exit codes ${onExitCodes.operator} [${(onExitCodes.values || []).join(', ')}]`
-    );
+    const values = (onExitCodes.values || []).join(', ');
+    if (onExitCodes.containerName) {
+      parts.push(
+        t('translation|container "{{container}}", exit codes {{operator}} [{{values}}]', {
+          container: onExitCodes.containerName,
+          operator: onExitCodes.operator,
+          values,
+        })
+      );
+    } else {
+      parts.push(
+        t('translation|exit codes {{operator}} [{{values}}]', {
+          operator: onExitCodes.operator,
+          values,
+        })
+      );
+    }
   }
 
   if (onPodConditions?.length) {
@@ -38,7 +59,7 @@ export function describePodFailurePolicyMatch(rule: KubeJobPodFailurePolicyRule)
         condition.status ? `${condition.type} = ${condition.status}` : condition.type
       )
       .join(', ');
-    parts.push(`pod conditions: ${conditions}`);
+    parts.push(t('translation|pod conditions: {{conditions}}', { conditions }));
   }
 
   return parts.join('; ');
@@ -56,7 +77,7 @@ export default function PodFailurePolicySection(props: { job: Job }) {
   const rows = rules.map((rule, index) => ({
     index: index + 1,
     action: rule.action,
-    matches: describePodFailurePolicyMatch(rule) || '-',
+    matches: describePodFailurePolicyMatch(rule, t) || '-',
   }));
 
   return (

@@ -16,9 +16,19 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
+import type { TFunction } from 'i18next';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import PodFailurePolicySection, { describePodFailurePolicyMatch } from './PodFailurePolicySection';
+
+/** Test-only `t`: strips the namespace prefix and interpolates `{{var}}` placeholders. */
+const t = ((key: string, options?: Record<string, unknown>) => {
+  const text = key.includes('|') ? key.split('|')[1] : key;
+  return Object.entries(options ?? {}).reduce(
+    (acc, [name, value]) => acc.replaceAll(`{{${name}}}`, String(value)),
+    text
+  );
+}) as unknown as TFunction;
 
 const fakeJobWithPolicy: any = {
   kind: 'Job',
@@ -42,33 +52,42 @@ const fakeJobWithPolicy: any = {
 describe('describePodFailurePolicyMatch', () => {
   it('includes the container name and exit codes', () => {
     expect(
-      describePodFailurePolicyMatch({
-        action: 'FailJob',
-        onExitCodes: { containerName: 'main', operator: 'In', values: [42] },
-      })
+      describePodFailurePolicyMatch(
+        {
+          action: 'FailJob',
+          onExitCodes: { containerName: 'main', operator: 'In', values: [42] },
+        },
+        t
+      )
     ).toBe('container "main", exit codes In [42]');
   });
 
   it('omits the container name when it is not set', () => {
     expect(
-      describePodFailurePolicyMatch({
-        action: 'Count',
-        onExitCodes: { operator: 'NotIn', values: [0, 1] },
-      })
+      describePodFailurePolicyMatch(
+        {
+          action: 'Count',
+          onExitCodes: { operator: 'NotIn', values: [0, 1] },
+        },
+        t
+      )
     ).toBe('exit codes NotIn [0, 1]');
   });
 
   it('lists pod conditions, with status when set', () => {
     expect(
-      describePodFailurePolicyMatch({
-        action: 'Ignore',
-        onPodConditions: [{ type: 'DisruptionTarget' }, { type: 'Ready', status: 'False' }],
-      })
+      describePodFailurePolicyMatch(
+        {
+          action: 'Ignore',
+          onPodConditions: [{ type: 'DisruptionTarget' }, { type: 'Ready', status: 'False' }],
+        },
+        t
+      )
     ).toBe('pod conditions: DisruptionTarget, Ready = False');
   });
 
   it('returns an empty string when a rule matches nothing', () => {
-    expect(describePodFailurePolicyMatch({ action: 'FailJob' })).toBe('');
+    expect(describePodFailurePolicyMatch({ action: 'FailJob' }, t)).toBe('');
   });
 });
 
