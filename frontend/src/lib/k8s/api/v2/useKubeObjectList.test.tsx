@@ -6131,6 +6131,12 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         type: 'ERROR',
         object: { kind: 'Status', metadata: {}, reason: 'Expired', code: 410 },
       });
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    const resolveA = resolvers[0];
+
+    act(() => {
       onMessageB({
         type: 'ERROR',
         object: { kind: 'Status', metadata: {}, reason: 'Expired', code: 410 },
@@ -6138,6 +6144,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     });
 
     expect(invalidateSpy).toHaveBeenCalledTimes(2);
+    const resolveB = resolvers[1];
 
     rerender({
       lists: [{ cluster: 'cluster-a', namespace: 'ns-b', resourceVersion: '1' }],
@@ -6146,7 +6153,14 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     mockSubscribe.mockClear();
 
     await act(async () => {
-      resolvers.forEach(resolve => resolve());
+      resolveA();
+      await Promise.resolve();
+    });
+
+    expect(mockSubscribe).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveB();
       await Promise.resolve();
     });
 
