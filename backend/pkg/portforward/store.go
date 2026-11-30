@@ -164,6 +164,38 @@ func ExtendImpersonationExpiryForCluster(cluster, username string, groups []stri
 	})
 }
 
+// ExtendImpersonationExpiryForRequestClusterName extends the impersonation expiry of every live
+// port-forward whose human-readable request cluster name (portForward.Cluster, the
+// {clusterName} route variable every route uses, not the owner-scoped cacheKey
+// ExtendImpersonationExpiryForCluster matches on) is requestClusterName and whose impersonated
+// identity is username/groups.
+//
+// Any authenticated request to this cluster -- not only the port-forward status/list routes --
+// calls this with the identity it just re-verified, so a user who keeps browsing other parts of
+// a cluster's UI (with no port-forward tab mounted at all) still keeps their active port-forwards
+// alive past the lifetime of any one verified ID token. Matching by requestClusterName instead
+// of the owner-scoped cacheKey is deliberate: computing that key requires a live
+// SelfSubjectReview against the API server (see portForwardOwnerKey), which this path must not
+// force on every ordinary proxied request just to maybe-extend an unrelated port-forward.
+func ExtendImpersonationExpiryForRequestClusterName(
+	requestClusterName, username string, groups []string, newExpiry time.Time,
+) {
+	if username == "" || newExpiry.IsZero() {
+		return
+	}
+
+	livePortForwards.Range(func(_, value interface{}) bool {
+		pf, ok := value.(*portForward)
+		if !ok || pf.Cluster != requestClusterName {
+			return true
+		}
+
+		extendPortForwardExpiry(pf, username, groups, newExpiry)
+
+		return true
+	})
+}
+
 // portforwardKeyGenerator generates a unique key
 // based on the cluster name, id,service name, and pod name.
 func portforwardKeyGenerator(p portForward) string {
