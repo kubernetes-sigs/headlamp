@@ -1080,6 +1080,8 @@
   "No cluster selected": "Není vybraný žádný cluster.",
   "Failed to create node shell pod": "",
   "Failed to open node shell: {{message}}": "",
+  "Recursive Read-Only Mounts": "",
+  "User Namespaces": "",
   "Node shells are disabled in settings": "",
   "Cordon": "",
   "Drain": "",

@@ -1066,6 +1066,8 @@
   "No cluster selected": "No cluster selected",
   "Failed to create node shell pod": "Failed to create node shell pod",
   "Failed to open node shell: {{message}}": "Failed to open node shell: {{message}}",
+  "Recursive Read-Only Mounts": "Recursive Read-Only Mounts",
+  "User Namespaces": "User Namespaces",
   "Node shells are disabled in settings": "Node shells are disabled in settings",
   "Cordon": "Cordon",
   "Drain": "Drain",

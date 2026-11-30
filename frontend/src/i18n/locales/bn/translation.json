@@ -1066,6 +1066,8 @@
   "No cluster selected": "কোনো Cluster নির্বাচিত নয়",
   "Failed to create node shell pod": "",
   "Failed to open node shell: {{message}}": "",
+  "Recursive Read-Only Mounts": "",
+  "User Namespaces": "",
   "Node shells are disabled in settings": "",
   "Cordon": "লক",
   "Drain": "খালি করো",
