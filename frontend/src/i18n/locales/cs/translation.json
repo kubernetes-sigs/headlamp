@@ -733,6 +733,7 @@
   "No data in this config map": "V této mapě konfigurace nejsou žádná data.",
   "Binary Data": "",
   "No binary data in this config map": "",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "Při získávání definice vlastního prostředku došlo k chybě {{ crdName }}: {{ errorMessage }}.",
   "Loading custom resource details": "Načítají se podrobnosti o vlastním prostředku.",
   "This CustomResourceDefinition has an incomplete spec.": "",

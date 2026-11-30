@@ -54,16 +54,20 @@ vi.mock('@monaco-editor/react', () => ({
     language,
     height,
     onChange,
+    options,
   }: {
     value?: string;
     language?: string;
     height?: string;
     onChange: (value: string | undefined) => void;
+    options?: { readOnly?: boolean; domReadOnly?: boolean };
   }) => (
     <>
       <textarea
         aria-label="Configuration editor"
         data-language={language}
+        data-dom-read-only={String(!!options?.domReadOnly)}
+        readOnly={!!options?.readOnly}
         style={{ height }}
         value={value}
         onChange={event => onChange(event.target.value)}
@@ -600,6 +604,8 @@ describe('DataField', () => {
     );
     const editor = screen.getByRole('textbox');
     expect(editor).toHaveAttribute('data-language', 'json');
+    expect(editor).not.toHaveAttribute('readonly');
+    expect(editor).toHaveAttribute('data-dom-read-only', 'false');
     expect(editor).toHaveStyle({ height: '3vh' });
     fireEvent.click(screen.getByRole('button', { name: 'Editor loading' }));
     expect(onChange).not.toHaveBeenCalled();
@@ -619,6 +625,18 @@ describe('DataField', () => {
     expect(screen.getByRole('textbox')).toHaveAttribute('data-language', 'yaml');
     expect(screen.getByRole('textbox')).toHaveStyle({ height: '40vh' });
     expect(screen.queryByText('settings.conf')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  });
+
+  it('makes the editor read-only and hides Save when readOnly is set, even with onSave', () => {
+    render(
+      <TestContext>
+        <DataField label="settings.json" value="{}" readOnly onSave={vi.fn()} />
+      </TestContext>
+    );
+    const editor = screen.getByRole('textbox');
+    expect(editor).toHaveAttribute('readonly');
+    expect(editor).toHaveAttribute('data-dom-read-only', 'true');
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 });
