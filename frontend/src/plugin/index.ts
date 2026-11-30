@@ -783,7 +783,12 @@ export async function fetchAndExecutePlugins(
 }
 
 /**
- * Initialize i18n for all plugins that have i18n configuration
+ * Initialize i18n for all plugins that have i18n configuration.
+ *
+ * @param packageInfos Metadata for the plugins being loaded.
+ * @param pluginPaths Resource directories corresponding to `packageInfos`.
+ * @param deadline Time by which plugin initialization must finish.
+ * @returns A promise that resolves after every plugin is initialized.
  */
 async function initializePluginsI18n(
   packageInfos: PluginInfo[],
