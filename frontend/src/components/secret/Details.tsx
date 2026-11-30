@@ -43,26 +43,61 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
     _.cloneDeep(item.data || {})
   );
   const [isDirty, setIsDirty] = React.useState(false);
+  const dataRef = React.useRef<Record<string, string>>(data);
   const lastDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
+  const lastItemDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
+  const pendingSavedDataRef = React.useRef<Record<string, string> | null>(null);
+  const supersededSavesRef = React.useRef<Array<Record<string, string>>>([]);
+  const saveSeqRef = React.useRef(0);
 
   React.useEffect(() => {
     const newData = _.cloneDeep(item.data || {});
-    if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
+    if (_.isEqual(newData, lastItemDataRef.current)) {
+      return;
+    }
+
+    if (pendingSavedDataRef.current !== null && _.isEqual(newData, pendingSavedDataRef.current)) {
+      pendingSavedDataRef.current = null;
+      lastItemDataRef.current = _.cloneDeep(newData);
+      if (!isDirty) {
+        dataRef.current = newData;
+        setData(newData);
+        lastDataRef.current = newData;
+      }
+      return;
+    }
+
+    if (supersededSavesRef.current.some(prev => _.isEqual(newData, prev))) {
+      lastItemDataRef.current = _.cloneDeep(newData);
+      return;
+    }
+
+    if (!isDirty) {
+      pendingSavedDataRef.current = null;
+      supersededSavesRef.current = [];
+      dataRef.current = newData;
       setData(newData);
       lastDataRef.current = newData;
+      lastItemDataRef.current = _.cloneDeep(newData);
     }
   }, [item.data, isDirty]);
 
   const handleFieldChange = (key: string, newValue: string) => {
-    setData(prev => {
-      const nextData = { ...prev, [key]: Base64.encode(newValue) };
-      setIsDirty(!_.isEqual(nextData, lastDataRef.current));
-      return nextData;
-    });
+    const nextData = { ...dataRef.current, [key]: Base64.encode(newValue) };
+    dataRef.current = nextData;
+    setData(nextData);
+    setIsDirty(!_.isEqual(nextData, lastDataRef.current));
   };
 
   const handleSave = () => {
-    const updatedSecret = { ...item.jsonData, data };
+    const seq = ++saveSeqRef.current;
+    const savedData = _.cloneDeep(dataRef.current);
+    const savedItemData = _.cloneDeep(item.data || {});
+    if (pendingSavedDataRef.current !== null) {
+      supersededSavesRef.current.push(pendingSavedDataRef.current);
+    }
+    pendingSavedDataRef.current = savedData;
+    const updatedSecret = { ...item.jsonData, data: savedData };
     dispatch(
       clusterAction(() => item.update(updatedSecret), {
         startMessage: t('translation|Applying changes to {{ itemName }}…', {
@@ -77,10 +112,28 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
         errorMessage: t('translation|Failed to apply changes to {{ itemName }}.', {
           itemName: item.metadata.name,
         }),
+        onSuccess: () => {
+          if (seq !== saveSeqRef.current) {
+            return;
+          }
+          lastDataRef.current = savedData;
+          lastItemDataRef.current = savedItemData;
+          setIsDirty(!_.isEqual(dataRef.current, savedData));
+        },
+        onError: () => {
+          if (seq === saveSeqRef.current) {
+            pendingSavedDataRef.current = null;
+            supersededSavesRef.current = [];
+          }
+        },
+        onCancelled: () => {
+          if (seq === saveSeqRef.current) {
+            pendingSavedDataRef.current = null;
+            supersededSavesRef.current = [];
+          }
+        },
       })
     );
-    lastDataRef.current = _.cloneDeep(data);
-    setIsDirty(false);
   };
 
   const mainRows: NameValueTableRow[] = Object.entries(data).map(([key, val]) => ({
