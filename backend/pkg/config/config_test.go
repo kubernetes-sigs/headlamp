@@ -2047,6 +2047,7 @@ func TestValidateAllowedFrameAncestors_Valid(t *testing.T) {
 		{name: "valid_none_alone", ancestors: "'none'"},
 		{name: "valid_schemes", ancestors: "https:, http:"},
 		{name: "valid_host_sources", ancestors: "example.com, *.example.com, localhost:3000, example.com:*"},
+		{name: "valid_scheme_wildcard_port", ancestors: "https://example.com:*, http://*.example.com:*"},
 	}
 
 	for _, tt := range tests {

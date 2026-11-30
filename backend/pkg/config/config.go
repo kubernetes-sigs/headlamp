@@ -295,7 +295,11 @@ func (c *Config) Validate() error {
 var cspHostSource = regexp.MustCompile(`^(\*|(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:([0-9]+|\*))?$`)
 
 func validateCSPURLOrigin(origin string) error {
-	u, err := url.Parse(origin)
+	// net/url rejects the CSP wildcard port ":*", so parse the origin without
+	// it and check the host-source with it.
+	wildcardPort := strings.HasSuffix(origin, ":*")
+
+	u, err := url.Parse(strings.TrimSuffix(origin, ":*"))
 	if err != nil {
 		return err
 	}
@@ -316,7 +320,12 @@ func validateCSPURLOrigin(origin string) error {
 		return errors.New("path, query, and fragment components are not allowed")
 	}
 
-	return validateCSPHostSource(u.Host)
+	host := u.Host
+	if wildcardPort {
+		host += ":*"
+	}
+
+	return validateCSPHostSource(host)
 }
 
 func validateCSPHostSource(source string) error {
