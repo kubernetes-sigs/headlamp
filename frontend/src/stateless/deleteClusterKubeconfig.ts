@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { findMatchingContexts, NameMatch } from '.';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -26,7 +26,23 @@ import { visitKubeconfigRows } from './visitKubeconfigRows';
  */
 export async function deleteClusterKubeconfig(
   clusterName: string,
-  clusterID?: string
+  clusterID?: string,
+  storedNamesOnly: boolean = false
+): Promise<string | null> {
+  if (storedNamesOnly) {
+    return deleteFirstMatch(clusterName, clusterID, 'stored');
+  }
+  // A stored name wins over a rewritten one, so try rewritten names only if nothing matched.
+  return (
+    (await deleteFirstMatch(clusterName, clusterID, 'current')) ??
+    deleteFirstMatch(clusterName, clusterID, 'rewritten')
+  );
+}
+
+function deleteFirstMatch(
+  clusterName: string,
+  clusterID: string | undefined,
+  nameMatch: NameMatch
 ): Promise<string | null> {
   return visitKubeconfigRows<string | null>('readwrite', cursor => {
     if (!cursor) {
@@ -38,7 +54,8 @@ export async function deleteClusterKubeconfig(
     const { matchingKubeconfig, matchingContext } = findMatchingContexts(
       clusterName,
       parsed,
-      clusterID
+      clusterID,
+      nameMatch
     );
     if (!matchingKubeconfig && !matchingContext) {
       return;

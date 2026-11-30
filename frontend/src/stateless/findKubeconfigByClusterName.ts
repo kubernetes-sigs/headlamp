@@ -24,6 +24,8 @@ import { visitKubeconfigRows } from './visitKubeconfigRows';
  * Finds a kubeconfig by cluster name.
  * @param clusterName The name of the cluster to find.
  * @param clusterID The ID for a cluster, composed of the kubeconfig path and cluster name
+ * @param storedNamesOnly Match the names as written in the kubeconfig, not the names clusters
+ * are listed under.
  * @returns A promise that resolves with the kubeconfig, or null if not found.
  * @throws Error if IndexedDB is not supported.
  * @throws Error if the kubeconfig is invalid.
@@ -33,21 +35,31 @@ export function findKubeconfigByClusterName(
   /** The name of the cluster to find */
   clusterName: string,
   /** The ID for a cluster, composed of the kubeconfig path and cluster name */
-  clusterID?: string
+  clusterID?: string,
+  storedNamesOnly: boolean = false
 ): Promise<string | null> {
+  // A stored name wins over a rewritten one, so keep looking after a rewritten name matches.
+  let rewrittenNameMatch: string | null = null;
   return visitKubeconfigRows<string | null>('readonly', cursor => {
     if (!cursor) {
-      return { value: null };
+      return { value: rewrittenNameMatch };
     }
     const kubeconfig = cursor.value.kubeconfig;
     const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
     const { matchingKubeconfig, matchingContext } = findMatchingContexts(
       clusterName,
       parsed,
-      clusterID
+      clusterID,
+      storedNamesOnly ? 'stored' : 'current'
     );
     if (matchingKubeconfig || matchingContext) {
       return { value: kubeconfig };
+    }
+    if (
+      !storedNamesOnly &&
+      findMatchingContexts(clusterName, parsed, clusterID, 'rewritten').matchingContext
+    ) {
+      rewrittenNameMatch ??= kubeconfig;
     }
   });
 }
