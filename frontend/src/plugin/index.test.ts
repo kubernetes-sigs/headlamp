@@ -299,9 +299,9 @@ describe('updateSettingsPackages', () => {
       type: 'shipped',
     };
     const settingsPkg: PluginInfo = { ...pkg, isEnabled: true };
-    const result = updateSettingsPackages([pkg], [settingsPkg]);
-    // Same length, same reference-equality-like semantics: returns settingsPlugins as-is
-    expect(result).toEqual([settingsPkg]);
+    const settingsPlugins = [settingsPkg];
+    const result = updateSettingsPackages([pkg], settingsPlugins);
+    expect(result).toBe(settingsPlugins);
   });
 
   it('enables development and user plugins by default', () => {
@@ -414,7 +414,13 @@ describe('fetchAndExecutePlugins — retry and 404 package.json', () => {
 
     await fetchAndExecutePlugins([], onSettingsChange, onIncompatible);
 
-    expect(onIncompatible).toHaveBeenCalled();
+    expect(onIncompatible).toHaveBeenCalledWith({
+      'oldplugin@shipped': expect.objectContaining({
+        name: 'oldplugin',
+        type: 'shipped',
+        version: '1.0.0',
+      }),
+    });
   });
 });
 
