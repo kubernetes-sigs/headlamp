@@ -623,6 +623,12 @@ describe('DataField', () => {
 });
 
 describe('DetailsGrid', () => {
+  beforeEach(() => {
+    vi.spyOn(Event, 'useList').mockReturnValue({ items: [], error: null } as unknown as ReturnType<
+      typeof Event.useList
+    >);
+  });
+
   function makeResource(version = '1') {
     return new ConfigMap(
       { kind: 'ConfigMap', metadata: { ...metadata, resourceVersion: version } },
@@ -693,7 +699,6 @@ describe('DetailsGrid', () => {
   it('keeps processing sections after a plugin throws and renders component, node and empty sections', async () => {
     const resource = makeResource();
     vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(resource));
-    vi.spyOn(Event, 'objectEvents').mockResolvedValue([]);
     const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const logInfo = vi.spyOn(console, 'info').mockImplementation(() => {});
     const extraSections = vi.fn(() => [{ id: 'extra', section: <div>Extra details</div> }]);

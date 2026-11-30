@@ -139,16 +139,18 @@ class Event extends KubeObject<KubeEvent> {
     return creationTimestamp;
   }
 
-  static async objectEvents(object: KubeObject) {
-    const namespace = object.metadata.namespace;
-    const name = object.metadata.name;
-    const objectKind = object.kind;
-    const cluster = object.cluster;
-
-    let path = '/api/v1/events';
+  /**
+   * Where to find the events of an object: the namespace to list them in (none for
+   * cluster-scoped objects) and the field selector that matches the object.
+   *
+   * @param object - The object whose events to find.
+   * @returns The namespace and field selector for the object's events.
+   */
+  static objectEventsQuery(object: KubeObject): { namespace?: string; fieldSelector: string } {
+    const namespace = object.metadata.namespace || undefined;
     const fieldSelector: { [key: string]: string } = {
-      'involvedObject.kind': objectKind,
-      'involvedObject.name': name,
+      'involvedObject.kind': object.kind,
+      'involvedObject.name': object.metadata.name,
     };
 
     if (object.metadata.uid) {
@@ -156,20 +158,26 @@ class Event extends KubeObject<KubeEvent> {
     }
 
     if (namespace) {
-      path = `/api/v1/namespaces/${namespace}/events`;
       fieldSelector['involvedObject.namespace'] = namespace;
     }
 
-    const queryParams = {
+    return {
+      namespace,
       fieldSelector: Object.keys(fieldSelector)
-        .map(function (k) {
-          return `${k}=${fieldSelector[k]}`;
-        })
+        .map(k => `${k}=${fieldSelector[k]}`)
         .join(','),
+    };
+  }
+
+  static async objectEvents(object: KubeObject) {
+    const { namespace, fieldSelector } = this.objectEventsQuery(object);
+    const path = namespace ? `/api/v1/namespaces/${namespace}/events` : '/api/v1/events';
+    const queryParams = {
+      fieldSelector,
       limit: this.maxLimit,
     };
 
-    const response = await request(path, { cluster }, true, true, queryParams);
+    const response = await request(path, { cluster: object.cluster }, true, true, queryParams);
 
     return response.items;
   }
