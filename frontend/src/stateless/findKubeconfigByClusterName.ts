@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { matchContext } from './kubeconfigContexts';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -35,19 +35,30 @@ export function findKubeconfigByClusterName(
   /** The ID for a cluster, composed of the kubeconfig path and cluster name */
   clusterID?: string
 ): Promise<string | null> {
+  // Used if no later row matches exactly.
+  let inexact: string | undefined;
+  let unreadable: { error: unknown } | undefined;
+
   return visitKubeconfigRows<string | null>('readonly', cursor => {
     if (!cursor) {
-      return { value: null };
+      if (inexact === undefined && unreadable) {
+        throw unreadable.error;
+      }
+      return { value: inexact ?? null };
     }
     const kubeconfig = cursor.value.kubeconfig;
-    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(
-      clusterName,
-      parsed,
-      clusterID
-    );
-    if (matchingKubeconfig || matchingContext) {
-      return { value: kubeconfig };
+    try {
+      const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+      const match = matchContext(parsed, clusterName, clusterID);
+      if (match?.exact) {
+        return { value: kubeconfig };
+      }
+      if (match) {
+        inexact ??= kubeconfig;
+      }
+    } catch (error) {
+      // A row that cannot be read must not hide a match in another one.
+      unreadable ??= { error };
     }
   });
 }

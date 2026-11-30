@@ -142,15 +142,18 @@ export async function setCluster(clusterReq: ClusterRequest) {
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
-    await storeStatelessClusterKubeconfig(kubeconfig);
+    // What was stored can differ from what was given, as in a custom name that was kept.
+    const stored = await storeStatelessClusterKubeconfig(kubeconfig);
     return request(
       '/parseKubeConfig',
       {
         method: 'POST',
-        body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
+        body: JSON.stringify({ kubeconfigs: [stored] }),
         headers: {
           ...headers,
           ...getHeadlampAPIHeaders(),
+          // Lets the backend update the connections it holds for this browser.
+          'X-HEADLAMP-USER-ID': getUserIdFromLocalStorage(),
         },
       },
       false,
