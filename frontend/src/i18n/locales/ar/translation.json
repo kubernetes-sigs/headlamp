@@ -1289,6 +1289,7 @@
   "No pod group templates in this workload.": "لا توجد قوالب مجموعة بودات في حِمل العمل هذا.",
   "Composite Pod Group Templates": "قوالب مجموعة البودات المركّبة",
   "No data in this secret": "لا توجد بيانات في هذا السر",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Hide Helm Secrets": "إخفاء أسرار Helm",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",
