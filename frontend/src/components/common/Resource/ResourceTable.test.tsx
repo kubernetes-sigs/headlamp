@@ -827,9 +827,12 @@ describe('ResourceTable columns, actions, sorting, and throttling', () => {
         name: false,
       }));
       lastTablePropsHolder.current.onSortingChange([{ id: 'name', desc: false }]);
-      lastTablePropsHolder.current.onSortingChange((prev: any) => [...prev]);
+      lastTablePropsHolder.current.onSortingChange((prev: any) =>
+        prev.map((sort: any) => ({ ...sort, desc: true }))
+      );
     });
-    expect(lastTablePropsHolder.current.state.sorting).toEqual([{ id: 'name', desc: false }]);
+    expect(lastTablePropsHolder.current.state.columnVisibility).toEqual({ name: false });
+    expect(lastTablePropsHolder.current.state.sorting).toEqual([{ id: 'name', desc: true }]);
 
     // noProcessing skips processors
     rerender(
