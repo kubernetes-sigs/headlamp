@@ -153,6 +153,29 @@ func TestHTTPGetStream(t *testing.T) {
 	}
 }
 
+func TestHTTPGetStreamKeepsFrameAncestors(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<p>hi</p>"))
+	}))
+	defer ts.Close()
+
+	// Headlamp's frame-ancestors middleware runs before the service proxy.
+	w := httptest.NewRecorder()
+	w.Header().Set("Content-Security-Policy", "frame-ancestors https://app.example.com")
+
+	if err := serviceproxy.HTTPGetStream(context.Background(), ts.URL, w); err != nil {
+		t.Fatalf("HTTPGetStream() error = %v", err)
+	}
+
+	got := w.Result().Header.Values("Content-Security-Policy")
+	want := []string{"frame-ancestors https://app.example.com", "sandbox"}
+
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("HTTPGetStream() Content-Security-Policy = %q, want %q", got, want)
+	}
+}
+
 func TestHTTPGetStreamContextCancellation(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
