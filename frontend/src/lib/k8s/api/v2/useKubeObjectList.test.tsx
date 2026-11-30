@@ -1654,6 +1654,120 @@ describe('useKubeObjectList', () => {
     );
   });
 
+  it('loads the next page of a new list while the previous list is still loading a page', async () => {
+    const queryClient = new QueryClient();
+    let finishOldPage!: () => void;
+    mockClusterFetch.mockImplementation((url: any) => {
+      const namespace = String(url).match(/namespaces\/([^/]+)/)?.[1] ?? '';
+      if (!String(url).includes('continue=')) {
+        return Promise.resolve({
+          json: () =>
+            Promise.resolve(
+              makeListResponse({
+                items: [makePod(`${namespace}-pod-1`, '1')],
+                resourceVersion: '1',
+                continueToken: `${namespace}-token`,
+              })
+            ),
+        } as Response);
+      }
+      const page = {
+        json: () =>
+          Promise.resolve(
+            makeListResponse({ items: [makePod(`${namespace}-pod-2`, '2')], resourceVersion: '2' })
+          ),
+      } as Response;
+      return namespace === 'old'
+        ? new Promise<Response>(resolve => (finishOldPage = () => resolve(page)))
+        : Promise.resolve(page);
+    });
+
+    const result = renderHook(
+      ({ namespace }) =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'default', namespaces: [namespace] }],
+          queryParams: { limit: DEFAULT_LIST_LIMIT },
+        }),
+      { wrapper: queryClientWrapper(queryClient), initialProps: { namespace: 'old' } }
+    );
+    await waitFor(() => expect(result.result.current.loadMore).toEqual(expect.any(Function)));
+    let oldLoad!: Promise<void> | undefined;
+    act(() => {
+      oldLoad = result.result.current.loadMore?.();
+    });
+
+    result.rerender({ namespace: 'new' });
+    await waitFor(() =>
+      expect(result.result.current.items?.map(item => item.jsonData.metadata.name)).toEqual([
+        'new-pod-1',
+      ])
+    );
+    let newLoad!: Promise<void> | undefined;
+    act(() => {
+      newLoad = result.result.current.loadMore?.();
+    });
+    await act(async () => {
+      finishOldPage();
+      await Promise.all([oldLoad, newLoad]);
+    });
+
+    await waitFor(() =>
+      expect(result.result.current.items?.map(item => item.jsonData.metadata.name)).toEqual([
+        'new-pod-1',
+        'new-pod-2',
+      ])
+    );
+    expect(result.result.current.loadMore).toBeUndefined();
+  });
+
+  it('appends a page once when two consumers of the same list load it at the same time', async () => {
+    const queryClient = new QueryClient();
+    mockClusterFetch.mockImplementation((url: any) =>
+      Promise.resolve({
+        json: () =>
+          Promise.resolve(
+            String(url).includes('continue=token-1')
+              ? makeListResponse({ items: [makePod('pod-2', '2')], resourceVersion: '2' })
+              : makeListResponse({
+                  items: [makePod('pod-1', '1')],
+                  resourceVersion: '1',
+                  continueToken: 'token-1',
+                })
+          ),
+      } as Response)
+    );
+    const useList = () =>
+      useKubeObjectList({
+        kubeObjectClass: mockClass,
+        requests: [{ cluster: 'default' }],
+        queryParams: { limit: DEFAULT_LIST_LIMIT },
+      });
+
+    const result = renderHook(() => ({ page: useList(), drawer: useList() }), {
+      wrapper: queryClientWrapper(queryClient),
+    });
+    await waitFor(() =>
+      expect(result.result.current.drawer.loadMore).toEqual(expect.any(Function))
+    );
+
+    await act(async () => {
+      await Promise.all([
+        result.result.current.page.loadMore?.(),
+        result.result.current.drawer.loadMore?.(),
+      ]);
+    });
+
+    const cachedLists = queryClient
+      .getQueryCache()
+      .getAll()
+      .map(query => (query.state.data as ListResponse<any> | undefined)?.list)
+      .filter(Boolean);
+    expect(cachedLists.map(list => list!.items.map(item => item.jsonData.metadata.name))).toEqual([
+      ['pod-1', 'pod-2'],
+    ]);
+  });
+
   it('should refresh list resourceVersions when watching resumes after a query change', async () => {
     const queryClient = new QueryClient();
     mockClusterFetch

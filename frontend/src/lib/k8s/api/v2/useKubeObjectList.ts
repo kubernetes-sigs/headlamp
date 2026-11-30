@@ -1494,7 +1494,11 @@ export function useKubeObjectList<K extends KubeObject>({
 
   const [paginationError, setPaginationError] = useState<ApiError | null>(null);
   const paginationQueryKey = JSON.stringify(queries.map(q => q.queryKey));
+  // The lists whose pages loadMore loads now. A page that finishes after the lists changed (for
+  // example after switching objects) must not report its error on the new lists.
+  const currentPaginationKeyRef = useRef(paginationQueryKey);
   useEffect(() => {
+    currentPaginationKeyRef.current = paginationQueryKey;
     setPaginationError(null);
   }, [paginationQueryKey]);
 
@@ -1516,7 +1520,9 @@ export function useKubeObjectList<K extends KubeObject>({
   }
 
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
-  const loadMorePromiseRef = useRef<Promise<void> | null>(null);
+  // Only reuse a page load in flight for the same lists, so loading a new list's next page does not
+  // wait on (and end with) the previous list's page.
+  const loadMoreInFlightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const paginationAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -1533,14 +1539,18 @@ export function useKubeObjectList<K extends KubeObject>({
   const loadMore = useCallback(async () => {
     if (clusters.every(cluster => !endpointFor(cluster))) return;
 
-    if (loadMorePromiseRef.current) {
-      return loadMorePromiseRef.current;
+    if (loadMoreInFlightRef.current?.key === paginationQueryKey) {
+      return loadMoreInFlightRef.current.promise;
     }
 
     const paginationAbort = new AbortController();
     paginationAbortRef.current = paginationAbort;
-    loadMorePromiseRef.current = (async () => {
-      setPaginationError(null);
+    const isCurrent = () => currentPaginationKeyRef.current === paginationQueryKey;
+    const reportPaginationError = (error: ApiError | null) => {
+      if (isCurrent()) setPaginationError(error);
+    };
+    const promise = (async () => {
+      reportPaginationError(null);
 
       if (hasPendingListRequests) {
         const targetAdditionalRequests = limit ?? listRequests.length;
@@ -1593,7 +1603,7 @@ export function useKubeObjectList<K extends KubeObject>({
         const rejectedResult = results[rejectedResultIndex];
         if (rejectedResult?.status === 'rejected') {
           const rejectedRequest = nextListRequests[rejectedResultIndex];
-          setPaginationError(
+          reportPaginationError(
             toPaginationApiError(
               rejectedResult.reason,
               rejectedRequest.cluster,
@@ -1603,7 +1613,7 @@ export function useKubeObjectList<K extends KubeObject>({
           return;
         }
 
-        setActiveListRequestCount(nextListRequestCount);
+        if (isCurrent()) setActiveListRequestCount(nextListRequestCount);
         return;
       }
 
@@ -1669,7 +1679,8 @@ export function useKubeObjectList<K extends KubeObject>({
           }
 
           queryClient.setQueryData<ListResponse<K>>(q.queryKey!, old => {
-            if (!old) return old;
+            // Another consumer of this list may have appended this page already.
+            if (!old || old.list.metadata.continue !== continueToken) return old;
             return {
               ...old,
               watchResourceVersion: raw.metadata.resourceVersion,
@@ -1691,16 +1702,18 @@ export function useKubeObjectList<K extends KubeObject>({
       const rejectedResult = results[rejectedResultIndex];
       if (rejectedResult?.status === 'rejected') {
         const cached = pageRequests[rejectedResultIndex].cached!;
-        setPaginationError(
+        reportPaginationError(
           toPaginationApiError(rejectedResult.reason, cached.cluster, cached.namespace)
         );
       }
     })();
+    const inFlight = { key: paginationQueryKey, promise };
+    loadMoreInFlightRef.current = inFlight;
 
     try {
-      return await loadMorePromiseRef.current;
+      return await inFlight.promise;
     } finally {
-      loadMorePromiseRef.current = null;
+      if (loadMoreInFlightRef.current === inFlight) loadMoreInFlightRef.current = null;
       if (paginationAbortRef.current === paginationAbort) paginationAbortRef.current = null;
     }
   }, [
@@ -1713,6 +1726,7 @@ export function useKubeObjectList<K extends KubeObject>({
     listRequests,
     errorByCluster,
     queries,
+    paginationQueryKey,
     queryClient,
     kubeObjectClass,
     perRequestQueryParams,

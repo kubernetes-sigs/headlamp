@@ -89,3 +89,21 @@ describe('Event.objectEvents resource identity', () => {
     );
   });
 });
+
+describe('Event.objectEventsQuery', () => {
+  it('builds the same selector that objectEvents requests', () => {
+    expect(Event.objectEventsQuery(object('current-uid'))).toEqual({
+      namespace: 'default',
+      fieldSelector:
+        'involvedObject.kind=Pod,involvedObject.name=same-name,involvedObject.uid=current-uid,involvedObject.namespace=default',
+    });
+  });
+
+  it('has no namespace for cluster-scoped resources', () => {
+    expect(Event.objectEventsQuery(object('node-uid', ''))).toEqual({
+      namespace: undefined,
+      fieldSelector:
+        'involvedObject.kind=Node,involvedObject.name=same-name,involvedObject.uid=node-uid',
+    });
+  });
+});
