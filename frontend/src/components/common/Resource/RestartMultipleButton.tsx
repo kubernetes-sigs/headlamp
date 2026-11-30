@@ -27,7 +27,8 @@ import {
 import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
-import { getRestartableResources, RestartableResource } from './RestartButton';
+import { getRestartableResources } from './restartableResources';
+import { RestartableResource } from './RestartButton';
 
 interface RestartMultipleButtonProps {
   items: RestartableResource[];

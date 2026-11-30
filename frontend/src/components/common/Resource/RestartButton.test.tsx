@@ -32,7 +32,8 @@ import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { TestContext } from '../../../test';
-import { getRestartableResources, isPausedDeployment, RestartButton } from './RestartButton';
+import { getRestartableResources, isPausedDeployment } from './restartableResources';
+import { RestartButton } from './RestartButton';
 import RestartMultipleButton from './RestartMultipleButton';
 
 function makeDeployment(name: string, paused = false) {

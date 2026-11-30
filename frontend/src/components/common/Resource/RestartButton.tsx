@@ -32,19 +32,12 @@ import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
 import AuthVisible from './AuthVisible';
+import { isPausedDeployment } from './restartableResources';
 
 export type RestartableResource = Deployment | StatefulSet | DaemonSet;
 
 export function isRestartableResource(item: KubeObject): item is RestartableResource {
   return item instanceof Deployment || item instanceof StatefulSet || item instanceof DaemonSet;
-}
-
-export function isPausedDeployment(item: RestartableResource): item is Deployment {
-  return item instanceof Deployment && item.spec?.paused === true;
-}
-
-export function getRestartableResources(items: RestartableResource[]) {
-  return items.filter(item => !isPausedDeployment(item));
 }
 
 interface RestartButtonProps {

@@ -19,7 +19,8 @@ import { MRT_TableInstance } from 'material-react-table';
 import { useCallback } from 'react';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import DeleteMultipleButton from './DeleteMultipleButton';
-import { getRestartableResources, isRestartableResource } from './RestartButton';
+import { getRestartableResources } from './restartableResources';
+import { isRestartableResource } from './RestartButton';
 import RestartMultipleButton from './RestartMultipleButton';
 import ScaleMultipleButton, { isScalableResource } from './ScaleMultipleButton';
 
