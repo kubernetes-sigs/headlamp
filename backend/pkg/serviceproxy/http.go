@@ -58,7 +58,9 @@ func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error
 
 func setResponseSecurityHeaders(w http.ResponseWriter) {
 	// Service-controlled documents must not inherit Headlamp's authenticated origin.
-	w.Header().Set("Content-Security-Policy", "sandbox")
+	// Add rather than Set keeps the frame-ancestors policy set by Headlamp's
+	// middleware: browsers enforce every Content-Security-Policy header.
+	w.Header().Add("Content-Security-Policy", "sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
