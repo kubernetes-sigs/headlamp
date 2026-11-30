@@ -18,7 +18,13 @@ import { Base64 } from 'js-base64';
 import { patch, post } from './api/v1/clusterRequests';
 import type { StreamArgs, StreamResultsCb } from './api/v1/streamingApi';
 import { stream } from './api/v1/streamingApi';
-import type { KubeContainer, KubeContainerStatus, PodCondition, Time } from './cluster';
+import type {
+  KubeContainer,
+  KubeContainerStatus,
+  LabelSelector,
+  PodCondition,
+  Time,
+} from './cluster';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import type { WorkloadHealthCategory } from './Workload';
@@ -72,6 +78,22 @@ export interface PodClaimReference {
   containers: string[];
 }
 
+/** How the scheduler spreads a set of pods across topology domains such as zones or nodes. */
+export interface KubeTopologySpreadConstraint {
+  /** The node label whose values define the domains, e.g. topology.kubernetes.io/zone. */
+  topologyKey: string;
+  /** How much the number of matching pods may differ between domains. */
+  maxSkew: number;
+  /** DoNotSchedule or ScheduleAnyway. */
+  whenUnsatisfiable: string;
+  /** The pods counted in each domain. */
+  labelSelector?: LabelSelector;
+  minDomains?: number;
+  matchLabelKeys?: string[];
+  nodeAffinityPolicy?: string;
+  nodeTaintsPolicy?: string;
+}
+
 export interface KubePodSpec {
   containers: KubeContainer[];
   nodeName: string;
@@ -93,6 +115,7 @@ export interface KubePodSpec {
   overhead?: Record<string, string>;
   terminationGracePeriodSeconds?: number;
   tolerations?: any[];
+  topologySpreadConstraints?: KubeTopologySpreadConstraint[];
   restartPolicy?: string;
   /**
    * The scheduling group this Pod belongs to. Set only when the GenericWorkload
