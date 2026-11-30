@@ -68,7 +68,7 @@
       class="MuiTypography-root MuiTypography-body1 css-13gio71-MuiTypography-root"
       id="full-width-tabpanel-1-StartingTabs-tabs-id"
       role="tabpanel"
-      tabindex="-1"
+      tabindex="0"
     >
       <p>
         We start on the second tab using defaultIndex=1

@@ -189,7 +189,7 @@ export function TabPanel(props: TabPanelProps) {
       hidden={currentActiveValue !== index}
       id={id}
       aria-labelledby={labeledBy}
-      tabIndex={tabIndex === index ? 0 : -1}
+      tabIndex={currentActiveValue === index ? 0 : -1}
       sx={[{ flexGrow: 1, overflow: 'hidden' }, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}
     >
       {children}
