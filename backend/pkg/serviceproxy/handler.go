@@ -182,8 +182,13 @@ func handleServiceProxy(ctx context.Context, conn ServiceConnection, requestURI 
 
 		if !trackedWriter.HasWritten() {
 			http.Error(trackedWriter, err.Error(), http.StatusInternalServerError)
+
+			return
 		}
 
-		return
+		// The status and part of the body are already sent. Abort the connection,
+		// as httputil.ReverseProxy does, so the client sees an incomplete response
+		// instead of a complete one with a truncated body.
+		panic(http.ErrAbortHandler)
 	}
 }

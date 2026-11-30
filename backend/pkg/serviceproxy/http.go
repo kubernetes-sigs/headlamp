@@ -26,6 +26,18 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 )
 
+// serviceTransport limits how long a service may take to send its response
+// headers. The body is streamed to the client and may take longer, so there is
+// no limit on reading it.
+var serviceTransport = newServiceTransport(10 * time.Second)
+
+func newServiceTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+
+	return transport
+}
+
 // HTTPGetStream sends an HTTP GET request to the specified URI and forwards the
 // upstream status code, Content-Type, and response body into w. The body is
 // never fully buffered, so an upstream that returns an arbitrarily large
@@ -33,7 +45,7 @@ import (
 func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error {
 	setResponseSecurityHeaders(w)
 
-	cli := &http.Client{Timeout: 10 * time.Second}
+	cli := &http.Client{Transport: serviceTransport}
 
 	logger.Log(logger.LevelInfo, nil, nil, fmt.Sprintf("make request to %s", uri))
 
