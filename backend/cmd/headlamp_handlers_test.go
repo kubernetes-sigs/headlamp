@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -586,4 +587,36 @@ func TestClusterRequestHandlerErrorsAndHelmNilCache(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, hh)
 	})
+}
+
+func TestAddedClusterKnowsTheEntriesItWasStoredWith(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+
+	add := func(context, server, token string) []kubeconfig.Context {
+		document := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- {name: default, cluster: {server: %q}}
+users:
+- {name: default, user: {token: %q}}
+contexts:
+- {name: %s, context: {cluster: default, user: default}}
+`, server, token, context)))
+
+		contexts, errs := cfg.processKubeConfig(ClusterReq{KubeConfig: &document})
+		require.Empty(t, errs)
+		require.Len(t, contexts, 1)
+
+		return contexts
+	}
+
+	first := add("a", "https://a.example.com", "token-a")
+	second := add("b", "https://b.example.com", "token-b")
+
+	// k3s names every cluster and user "default", so the second one is stored under another name.
+	assert.Equal(t, "default", first[0].KubeContext.Cluster)
+	assert.Equal(t, "default-1", second[0].KubeContext.Cluster)
+	assert.Equal(t, "default-1", second[0].KubeContext.AuthInfo)
+	assert.Equal(t, "https://b.example.com", second[0].Cluster.Server)
 }

@@ -133,8 +133,19 @@ func modifyConfigFile(
 }
 
 // WriteToFile writes the given config to the kubeconfig file.
-// If the config file already exists, the new config is merged into it.
+// If the config file already exists, the new config is merged into it: its
+// contexts replace those of the same name, and its clusters and users are
+// renamed where they would otherwise change another context.
 func WriteToFile(config clientcmdapi.Config, path string) error {
+	_, err := WriteMergedToFile(config, path)
+
+	return err
+}
+
+// WriteMergedToFile is WriteToFile, and returns the config that was written. Its contexts name
+// the clusters and users that were stored, which differ from the given ones where an entry was
+// renamed.
+func WriteMergedToFile(config clientcmdapi.Config, path string) (*clientcmdapi.Config, error) {
 	configFile := filepath.Join(path, "config")
 
 	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
@@ -154,25 +165,34 @@ func WriteToFile(config clientcmdapi.Config, path string) error {
 			err = fmt.Errorf("failed to acquire file lock for %q within %s", configFile, timeoutForLock)
 		}
 
-		return fmt.Errorf("locking kubeconfig file %q: %w", configFile, err)
+		return nil, fmt.Errorf("locking kubeconfig file %q: %w", configFile, err)
 	}
 
 	// If a config file already exists, merge the new config into it.
 	if _, err := os.Stat(configFile); err == nil {
 		merged, mergeErr := mergeWithExisting(config, path, configFile)
 		if mergeErr != nil {
-			return mergeErr
+			return nil, mergeErr
 		}
 
 		config = *merged
 	}
 
-	return clientcmd.WriteToFile(config, configFile)
+	if err := clientcmd.WriteToFile(config, configFile); err != nil {
+		return nil, err
+	}
+
+	return &config, nil
 }
 
 // mergeWithExisting writes config to a temp file, then loads and merges
 // it with the existing configFile. The temp file is always cleaned up.
 func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*clientcmdapi.Config, error) {
+	existing, err := clientcmd.LoadFromFile(configFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load existing kubeconfig: %w", err)
+	}
+
 	tmpFile, err := os.CreateTemp(dir, "config_*.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp kubeconfig file: %w", err)
@@ -184,7 +204,10 @@ func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*cli
 
 	// Write directly to the open file descriptor to avoid a TOCTOU
 	// window that would exist if we closed and re-opened by path.
-	data, err := clientcmd.Write(config)
+	// The merge below resolves relative file paths against dir, so the entries are compared that way.
+	renamed := renameConflictingEntries(*withResolvedPaths(&config, dir), withResolvedPaths(existing, dir))
+
+	data, err := clientcmd.Write(*renamed)
 	if err != nil {
 		_ = tmpFile.Close()
 
@@ -210,7 +233,8 @@ func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*cli
 
 	// The incoming config comes first so that it wins over the existing file:
 	// clientcmd resolves conflicts in favour of the first entry. Entries that
-	// only exist in the file on disk are still preserved by the merge.
+	// only exist in the file on disk are still preserved by the merge, as are
+	// those other contexts use, whose incoming namesakes were renamed above.
 	load := clientcmd.ClientConfigLoadingRules{
 		Precedence: []string{tmpPath, configFile},
 	}
@@ -219,6 +243,8 @@ func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*cli
 	if err != nil {
 		return nil, fmt.Errorf("failed to load merged kubeconfig: %w", err)
 	}
+
+	removeAbandonedEntries(merged, existing, config, *renamed)
 
 	return merged, nil
 }

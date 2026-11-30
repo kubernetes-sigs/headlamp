@@ -3093,12 +3093,13 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
 	if len(contextLoadErrors) == 0 {
-		configPath, err := c.writeKubeConfig(*clusterReq.KubeConfig)
+		configPath, written, err := c.writeKubeConfig(*clusterReq.KubeConfig)
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 		} else {
 			for i := range contexts {
 				contexts[i].KubeConfigPath = configPath
+				useStoredEntryNames(&contexts[i], written)
 			}
 		}
 	}
@@ -3141,28 +3142,46 @@ func (c *HeadlampConfig) handleLoadErrors(err error, contextLoadErrors []kubecon
 	return setupErrors
 }
 
-// writeKubeConfig persists the kubeconfig and returns its server-selected file path.
-func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error) {
+// useStoredEntryNames makes a context name the cluster and user it was stored with. The file
+// renames those of an added kubeconfig that would change another context, but the context was
+// loaded from the kubeconfig as it was given.
+func useStoredEntryNames(context *kubeconfig.Context, written *api.Config) {
+	stored := written.Contexts[context.KubeConfigContextName]
+	if stored == nil || context.KubeContext == nil {
+		return
+	}
+
+	// The context may be shared, so it is not changed in place.
+	kubeContext := context.KubeContext.DeepCopy()
+	kubeContext.Cluster = stored.Cluster
+	kubeContext.AuthInfo = stored.AuthInfo
+	context.KubeContext = kubeContext
+}
+
+// writeKubeConfig persists the kubeconfig and returns its server-selected file path, and the
+// config that was written.
+func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, *api.Config, error) {
 	kubeConfigByte, err := base64.StdEncoding.DecodeString(kubeConfigBase64)
 	if err != nil {
-		return "", fmt.Errorf("decoding kubeconfig: %w", err)
+		return "", nil, fmt.Errorf("decoding kubeconfig: %w", err)
 	}
 
 	config, err := clientcmd.Load(kubeConfigByte)
 	if err != nil {
-		return "", fmt.Errorf("loading kubeconfig: %w", err)
+		return "", nil, fmt.Errorf("loading kubeconfig: %w", err)
 	}
 
 	kubeConfigPersistenceDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
 	if err != nil {
-		return "", fmt.Errorf("getting default kubeconfig persistence dir: %w", err)
+		return "", nil, fmt.Errorf("getting default kubeconfig persistence dir: %w", err)
 	}
 
-	if err := kubeconfig.WriteToFile(*config, kubeConfigPersistenceDir); err != nil {
-		return "", err
+	written, err := kubeconfig.WriteMergedToFile(*config, kubeConfigPersistenceDir)
+	if err != nil {
+		return "", nil, err
 	}
 
-	return filepath.Join(kubeConfigPersistenceDir, "config"), nil
+	return filepath.Join(kubeConfigPersistenceDir, "config"), written, nil
 }
 
 // addContextsToStore adds the contexts to the store.
