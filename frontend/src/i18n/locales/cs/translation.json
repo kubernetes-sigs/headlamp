@@ -152,6 +152,7 @@
   "Change Color": "Změnit barvu",
   "Change Icon": "Změnit ikonu",
   "Change name": "Změnit název",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "Podívejte se, jak vygenerovat <1>token účtu služby</1>.",

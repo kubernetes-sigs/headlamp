@@ -152,6 +152,7 @@
   "Change Color": "Rengi Değiştir",
   "Change Icon": "Simgeyi Değiştir",
   "Change name": "Adı değiştirin",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "Sohbet",
   "Check cluster settings": "Küme ayarlarını kontrol et",
   "Check out how to generate a<1>service account token</1>.": "<1>Hizmet hesabı belirteci</1> oluşturmayı öğrenin.",

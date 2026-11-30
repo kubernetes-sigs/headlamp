@@ -152,6 +152,7 @@
   "Change Color": "Szín módosítása",
   "Change Icon": "Ikon módosítása",
   "Change name": "Név módosítása",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "Tekintse meg, hogyan hozhat létre<1>szolgáltatásfiók-jogkivonatot</1>.",

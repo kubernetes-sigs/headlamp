@@ -152,6 +152,7 @@
   "Change Color": "",
   "Change Icon": "",
   "Change name": "नाम बदलें",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "<1>सर्विस अकाउंट टोकन</1> बनाने का तरीका देखें।",

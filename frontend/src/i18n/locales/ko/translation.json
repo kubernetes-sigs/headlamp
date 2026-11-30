@@ -152,6 +152,7 @@
   "Change Color": "",
   "Change Icon": "",
   "Change name": "이름 변경",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "채팅",
   "Check cluster settings": "클러스터 설정 확인",
   "Check out how to generate a<1>service account token</1>.": "<1>서비스 계정 토큰</1> 생성 방법을 확인하세요.",
