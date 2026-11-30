@@ -3969,7 +3969,7 @@ func TestRewriteIndexHTML(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			rewriteIndexHTML(tempDir, tc.baseURL, "Branded & Headlamp")
+			require.NoError(t, rewriteIndexHTML(tempDir, tc.baseURL, "Branded & Headlamp"))
 
 			// Read the modified index.html
 			//nolint:gosec // Reading rewritten HTML file from temporary test directory

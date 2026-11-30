@@ -95,6 +95,9 @@ type HeadlampConfig struct {
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
+	// staticFilesCopyDir is the temporary copy of the static files made by
+	// copyStaticFiles. It is removed when the server stops.
+	staticFilesCopyDir string
 }
 
 func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
@@ -315,21 +318,38 @@ func makeBaseURLReplacements(data []byte, baseURL string) []byte {
 }
 
 // rewriteIndexHTML updates server-owned values in the index.html file.
-func rewriteIndexHTML(staticDir string, baseURL string, productName string) {
+func rewriteIndexHTML(staticDir string, baseURL string, productName string) error {
 	indexBaseURL := path.Join(staticDir, "index.baseUrl.html")
 	index := path.Join(staticDir, "index.html")
 
 	// keep a copy of the untouched index.html file as the source for replacements
 	if !fileExists(indexBaseURL) {
-		d := mustReadFile(index)
-		mustWriteFile(indexBaseURL, d)
+		d, err := os.ReadFile(index) //nolint:gosec // Path is inside the configured static dir
+		if err != nil {
+			return fmt.Errorf("reading index.html: %w", err)
+		}
+
+		//nolint:gosec // Path is inside the configured static dir
+		if err := os.WriteFile(indexBaseURL, d, fs.FileMode(0o600)); err != nil {
+			return fmt.Errorf("writing index.baseUrl.html: %w", err)
+		}
 	}
 
 	// replace baseURL starting from the original copy, in case we run this multiple times
-	data := mustReadFile(indexBaseURL)
+	data, err := os.ReadFile(indexBaseURL) //nolint:gosec // Path is inside the configured static dir
+	if err != nil {
+		return fmt.Errorf("reading index.baseUrl.html: %w", err)
+	}
+
 	output := makeBaseURLReplacements(data, baseURL)
 	output = spa.ReplaceProductName(output, productName)
-	mustWriteFile(index, output)
+
+	//nolint:gosec // Path is inside the configured static dir
+	if err := os.WriteFile(index, output, fs.FileMode(0o600)); err != nil {
+		return fmt.Errorf("writing index.html: %w", err)
+	}
+
+	return nil
 }
 
 func getUrlScheme(r *http.Request) string {
@@ -997,7 +1017,12 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	}
 
 	if config.StaticDir != "" {
-		rewriteIndexHTML(config.StaticDir, config.BaseURL, config.AppName)
+		if err := rewriteIndexHTML(config.StaticDir, config.BaseURL, config.AppName); err != nil {
+			logger.Log(logger.LevelError, nil, err, "rewriting index.html")
+			// os.Exit skips deferred cleanup, so remove the static files copy first.
+			config.removeStaticFilesCopy()
+			os.Exit(1)
+		}
 	}
 
 	// For when using a base-url, like "/headlamp" with a reverse proxy.
@@ -2110,6 +2135,8 @@ func StartHeadlampServer(config *HeadlampConfig) {
 		if err := copyStaticFiles(config); err != nil {
 			return
 		}
+
+		defer config.removeStaticFilesCopy()
 	}
 
 	// Create a cancellable context for watcher goroutines
@@ -2145,6 +2172,8 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 	if err != nil {
 		close(serverDone)
 		logger.Log(logger.LevelError, nil, err, "Failed to start server")
+		// HandleServerStartError can exit the process, which skips deferred cleanup.
+		config.removeStaticFilesCopy()
 		HandleServerStartError(&err)
 
 		return
@@ -2170,6 +2199,8 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 
 	if err != nil && err != http.ErrServerClosed {
 		logger.Log(logger.LevelError, nil, err, "Failed to start server")
+		// HandleServerStartError can exit the process, which skips deferred cleanup.
+		config.removeStaticFilesCopy()
 		HandleServerStartError(&err)
 	}
 }
@@ -2209,12 +2240,35 @@ func copyStaticFiles(config *HeadlampConfig) error {
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "Failed to copy files from static dir")
 
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			logger.Log(logger.LevelError, nil, removeErr, "Failed to remove static files copy")
+		}
+
 		return err
 	}
 
 	config.StaticDir = dir
+	config.staticFilesCopyDir = dir
 
 	return nil
+}
+
+// removeStaticFilesCopy removes the temporary copy made by copyStaticFiles.
+// Without this, every start leaves a full copy of the frontend in the
+// temp dir. It does nothing if there is no copy or it was already removed.
+func (c *HeadlampConfig) removeStaticFilesCopy() {
+	if c.staticFilesCopyDir == "" {
+		return
+	}
+
+	//nolint:gosec // Only removes the temp dir that copyStaticFiles made with os.MkdirTemp
+	if err := os.RemoveAll(c.staticFilesCopyDir); err != nil {
+		logger.Log(logger.LevelError, nil, err, "Failed to remove static files copy")
+
+		return
+	}
+
+	c.staticFilesCopyDir = ""
 }
 
 // setupGracefulShutdown starts a goroutine that listens for OS signals
