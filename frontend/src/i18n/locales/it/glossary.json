@@ -321,6 +321,7 @@
   "Timeout Seconds": "Secondi Timeout",
   "To": "",
   "Tolerations": "Tolleranze",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",
   "Traffic Distribution": "",
   "UDP Routes": "",

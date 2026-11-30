@@ -321,6 +321,7 @@
   "Timeout Seconds": "ثواني المهلة",
   "To": "إلى",
   "Tolerations": "التسامحات",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "قد تتجاوز الحدود الإجمالية 100٪، أي أن هناك إفراط في التخصيص.",
   "Traffic Distribution": "",
   "UDP Routes": "",

@@ -321,6 +321,7 @@
   "Timeout Seconds": "टाइमआउट सेकंड्स",
   "To": "",
   "Tolerations": "टोलरेशन्स",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",
   "Traffic Distribution": "",
   "UDP Routes": "",

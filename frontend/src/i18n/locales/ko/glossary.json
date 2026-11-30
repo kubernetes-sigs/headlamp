@@ -321,6 +321,7 @@
   "Timeout Seconds": "타임아웃(초)",
   "To": "대상",
   "Tolerations": "토러레이션",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "제한 합계는 100%를 넘을 수 있습니다(오버커밋).",
   "Traffic Distribution": "트래픽 분배",
   "UDP Routes": "UDP 라우트",

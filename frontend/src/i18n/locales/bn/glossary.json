@@ -321,6 +321,7 @@
   "Timeout Seconds": "টাইমআউট সেকেন্ড",
   "To": "প্রতি",
   "Tolerations": "সহনশীলতা",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "মোট সীমা ১০০ শতাংশের বেশি হতে পারে, অর্থাৎ অতিরিক্ত বরাদ্দ।",
   "Traffic Distribution": "ট্রাফিক বিতরণ",
   "UDP Routes": "",
