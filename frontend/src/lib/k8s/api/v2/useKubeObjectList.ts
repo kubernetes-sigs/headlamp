@@ -47,6 +47,26 @@ export function getWebsocketMultiplexerEnabled(): boolean {
 /** Default page size for list consumers that opt in to pagination. */
 export const DEFAULT_LIST_LIMIT = 1000;
 const DISCOVERED_NAMESPACE_REFRESH_MS = 60 * 1000;
+/**
+ * Tracks the latest resourceVersion written to each list query by watch events
+ * so watch updates do not re-trigger watch connection setup.
+ */
+const watchUpdatedQueryVersions = new Map<string, string>();
+
+function getWatchQueryVersionKey(
+  kubeObjectClass: { apiVersion: string | string[]; apiName: string },
+  cluster: string,
+  namespace: string | undefined,
+  queryParamsKey: string
+): string {
+  return JSON.stringify([
+    kubeObjectClass.apiVersion,
+    kubeObjectClass.apiName,
+    cluster,
+    namespace ?? '',
+    queryParamsKey,
+  ]);
+}
 
 /**
  * Checks whether an incoming update represents an expired resourceVersion error (e.g. HTTP 410 Gone).
@@ -529,6 +549,14 @@ export function kubeObjectListQuery<K extends KubeObject>(
           namespace,
         };
 
+        watchUpdatedQueryVersions.delete(
+          getWatchQueryVersionKey(
+            kubeObjectClass,
+            cluster,
+            namespace,
+            JSON.stringify(queryParams ?? {})
+          )
+        );
         return response;
       } catch (e) {
         // Rethrow error with cluster and namespace information
@@ -2123,6 +2151,14 @@ export function useKubeObjectList<K extends KubeObject>({
           const { list: raw } = page;
           const newItems = raw.items;
 
+          watchUpdatedQueryVersions.delete(
+            getWatchQueryVersionKey(
+              kubeObjectClass,
+              cached.cluster,
+              cached.namespace,
+              JSON.stringify(perRequestQueryParams ?? {})
+            )
+          );
           queryClient.setQueryData<ListResponse<K>>(q.queryKey!, old => {
             if (!old) return old;
             return {
