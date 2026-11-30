@@ -817,6 +817,66 @@ describe('DetailsGrid', () => {
   });
 });
 
+describe('ContainerEnvironmentVariables', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function found<T>(resource: T): [T, null] & QueryResponse<T, ApiError> {
+    const response: QueryResponse<T, ApiError> = {
+      data: resource,
+      error: null,
+      isError: false,
+      isLoading: false,
+      isFetching: false,
+      isSuccess: true,
+      status: 'success',
+    };
+    return Object.assign([resource, null] as [T, null], response);
+  }
+
+  it('shows a Secret value in any script when it overrides an envFrom ConfigMap value', () => {
+    const metadata = { namespace: 'default', creationTimestamp: '2025-01-01T00:00:00Z' };
+    const configMap = new ConfigMap(
+      {
+        kind: 'ConfigMap',
+        metadata: { ...metadata, name: 'base' },
+        data: { GREETING: 'hello' },
+      } as any,
+      'test-cluster'
+    );
+    const secret = new Secret(
+      {
+        kind: 'Secret',
+        metadata: { ...metadata, name: 'extra' },
+        data: { GREETING: Base64.encode('日本語') },
+      } as any,
+      'test-cluster'
+    );
+    vi.spyOn(ConfigMap, 'useGet').mockReturnValue(found(configMap) as any);
+    vi.spyOn(Secret, 'useGet').mockReturnValue(found(secret) as any);
+    const container = {
+      name: 'app',
+      image: 'app:1',
+      env: [{ name: 'GREETING', valueFrom: { secretKeyRef: { name: 'extra', key: 'GREETING' } } }],
+      envFrom: [{ configMapRef: { name: 'base' } }],
+    } as unknown as KubeContainer;
+    const pod = {
+      metadata: { ...metadata, name: 'pod' },
+      status: { containerStatuses: [{ name: 'app' }] },
+    } as unknown as KubePod;
+
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={pod} container={container} />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle field visibility' }));
+    expect(screen.getByDisplayValue('日本語')).toBeInTheDocument();
+  });
+});
+
 describe('SecretField', () => {
   afterEach(() => {
     vi.useRealTimers();
