@@ -521,8 +521,8 @@ func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*
 	// Try to get config for stateful cluster first.
 	clusterContext, err := m.getClusterContext(clusterID)
 	if err != nil {
-		// If not found, try with the combined key for stateless clusters.
-		combinedKey := fmt.Sprintf("%s%s", clusterID, userID)
+		// If not found, try the key that stateless clusters are stored under.
+		combinedKey := statelessContextKey(clusterID, userID)
 
 		clusterContext, err = m.getClusterContext(combinedKey)
 		if err != nil {

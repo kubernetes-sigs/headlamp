@@ -127,6 +127,29 @@ func TestGetClusterConfigWithFallback(t *testing.T) {
 	assert.Nil(t, config)
 }
 
+func TestGetClusterConfigWithFallbackStatelessCluster(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	// Stateless clusters are stored under the same key the HTTP handlers use.
+	err := store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name: "stateless-cluster",
+		Cluster: &api.Cluster{
+			Server: "https://stateless-cluster.example.com",
+		},
+	}, statelessContextKey("stateless-cluster", "test-user"), ContextCacheTTL)
+	require.NoError(t, err)
+
+	config, err := m.getClusterConfigWithFallback("stateless-cluster", "test-user")
+	require.NoError(t, err)
+	assert.Equal(t, "https://stateless-cluster.example.com", config.Host)
+
+	// Another user's stateless cluster stays hidden.
+	config, err = m.getClusterConfigWithFallback("stateless-cluster", "other-user")
+	assert.Error(t, err)
+	assert.Nil(t, config)
+}
+
 func TestCreateConnection(t *testing.T) {
 	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
 	clientConn, _ := createTestWebSocketConnection()
