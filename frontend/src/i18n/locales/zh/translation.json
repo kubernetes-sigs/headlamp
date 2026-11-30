@@ -587,6 +587,7 @@
   "Restarted {{ itemName }}.": "已重启 {{ itemName }}。",
   "Failed to restart {{ itemName }}.": "重启 {{ itemName }} 失败。",
   "Restart": "重启",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "您确定要重启 {{ itemName }} 吗？",
   "Are you sure you want to restart the following items?": "您确定要重启以下资源吗？",
   "Restarting {{ itemsLength }} items…": "正在重启 {{ itemsLength }} 个资源…",

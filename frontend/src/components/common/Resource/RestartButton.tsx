@@ -39,6 +39,14 @@ export function isRestartableResource(item: KubeObject): item is RestartableReso
   return item instanceof Deployment || item instanceof StatefulSet || item instanceof DaemonSet;
 }
 
+export function isPausedDeployment(item: RestartableResource): item is Deployment {
+  return item instanceof Deployment && item.spec?.paused === true;
+}
+
+export function getRestartableResources(items: RestartableResource[]) {
+  return items.filter(item => !isPausedDeployment(item));
+}
+
 interface RestartButtonProps {
   item: KubeObject;
   buttonStyle?: ButtonStyle;
@@ -64,6 +72,7 @@ function RestartButtonInner(
   const location = useLocation();
   const { t } = useTranslation(['translation']);
   const dispatchRestartEvent = useEventCallback(HeadlampEventType.RESTART_RESOURCE);
+  const isPaused = isPausedDeployment(item);
 
   async function restartResource() {
     const patchData = {
@@ -110,10 +119,16 @@ function RestartButtonInner(
       >
         <ActionButton
           description={t('translation|Restart')}
+          longDescription={
+            isPaused
+              ? t('translation|Cannot restart a paused deployment. Resume it first.')
+              : undefined
+          }
           buttonStyle={buttonStyle}
           onClick={() => {
             setOpenDialog(true);
           }}
+          iconButtonProps={{ disabled: isPaused }}
           icon="mdi:restart"
         />
       </AuthVisible>

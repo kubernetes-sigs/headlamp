@@ -592,6 +592,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} har startats om.",
   "Failed to restart {{ itemName }}.": "Det gick inte att starta om {{ itemName }}.",
   "Restart": "Starta om",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Vill du starta om {{ itemName }}?",
   "Are you sure you want to restart the following items?": "Vill du starta om följande objekt?",
   "Restarting {{ itemsLength }} items…": "Startar om {{ itemsLength }} objekt...",

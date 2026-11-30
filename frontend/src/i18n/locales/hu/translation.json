@@ -592,6 +592,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} újraindítva.",
   "Failed to restart {{ itemName }}.": "Nem sikerült a(z) {{ itemName }} újraindítása.",
   "Restart": "Újraindítás",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Biztosan újraindítja a(z) {{ itemName }} elemet?",
   "Are you sure you want to restart the following items?": "Biztosan újraindítja a következő elemeket?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} elem újraindítása…",
