@@ -3185,6 +3185,17 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 			return
 		}
 
+		if impersonation != nil {
+			// Any ordinary, authenticated cluster request re-verifies the same identity a
+			// port-forward was started under, so it extends that port-forward's expiry too --
+			// not only a request to the port-forward status/list routes specifically. Without
+			// this, a user actively browsing the rest of the cluster's UI, with no port-forward
+			// tab mounted at all, would still lose an otherwise-healthy port-forward to the
+			// shorter lifetime of whichever single ID token happened to be live when it started.
+			portforward.ExtendImpersonationExpiryForRequestClusterName(
+				mux.Vars(r)["clusterName"], impersonation.Username, impersonation.Groups, impersonation.Expiry)
+		}
+
 		switch {
 		case c.shouldUseUnsafeServiceAccountTokenForContext(kContext):
 			// The service account credential is used, so a client must not add its own identity.

@@ -945,6 +945,46 @@ func TestExtendImpersonationExpiryForCluster_DoesNotMatchClusterNamePrefix(t *te
 			"that never verified anything for it")
 }
 
+// TestExtendImpersonationExpiryForRequestClusterName_ExtendsMatchingIdentity locks in the fix
+// for a port-forward only ever being kept alive by a request to its own status/list routes: any
+// ordinary cluster request that re-verifies the same impersonated identity must extend it too,
+// matched by the human-readable request cluster name (portForward.Cluster) rather than the
+// owner-scoped cacheKey, since computing that key would require redoing a live SelfSubjectReview
+// on every proxied request.
+func TestExtendImpersonationExpiryForRequestClusterName_ExtendsMatchingIdentity(t *testing.T) {
+	originalExpiry := time.Now().Add(time.Minute)
+	pf := &portForward{
+		ID: "pf-browse", cacheKey: "portforward-owner:deadbeef", Cluster: "my-cluster", mu: &sync.Mutex{},
+		impersonationExpiry: originalExpiry, impersonatedUsername: "alice@example.com",
+		impersonatedGroups: []string{"dev"},
+	}
+	registerLivePortForward(pf)
+
+	laterExpiry := originalExpiry.Add(time.Hour)
+	ExtendImpersonationExpiryForRequestClusterName("my-cluster", "alice@example.com", []string{"dev"}, laterExpiry)
+
+	assert.True(t, pf.impersonationExpiry.Equal(laterExpiry),
+		"an unrelated cluster request re-verifying the same identity must extend the port-forward")
+}
+
+// TestExtendImpersonationExpiryForRequestClusterName_IgnoresOtherClusterOrIdentity covers both
+// the cluster-name and identity guards together: neither a different cluster nor a different
+// identity for the same cluster may extend a port-forward they do not own.
+func TestExtendImpersonationExpiryForRequestClusterName_IgnoresOtherClusterOrIdentity(t *testing.T) {
+	originalExpiry := time.Now().Add(time.Minute)
+	pf := &portForward{
+		ID: "pf-browse-2", cacheKey: "portforward-owner:cafef00d", Cluster: "my-cluster", mu: &sync.Mutex{},
+		impersonationExpiry: originalExpiry, impersonatedUsername: "alice@example.com",
+	}
+	registerLivePortForward(pf)
+
+	ExtendImpersonationExpiryForRequestClusterName("other-cluster", "alice@example.com", nil, originalExpiry.Add(time.Hour))
+	assert.True(t, pf.impersonationExpiry.Equal(originalExpiry), "a different cluster must not extend it")
+
+	ExtendImpersonationExpiryForRequestClusterName("my-cluster", "mallory@example.com", nil, originalExpiry.Add(time.Hour))
+	assert.True(t, pf.impersonationExpiry.Equal(originalExpiry), "a different identity must not extend it")
+}
+
 // TestExtendImpersonationExpiryForID_DoesNotMatchIDPrefix is the by-ID counterpart: an ID that
 // happens to be a prefix of another port-forward's ID in the same cluster must not extend that
 // other one too.
