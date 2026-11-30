@@ -234,6 +234,7 @@ type OauthConfig struct {
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
 	IssuerURL    string
+	Binding      auth.RefreshTokenBinding
 	createdAt    time.Time
 }
 
@@ -1538,6 +1539,11 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			Cluster:   cluster,
 			Popup:     r.URL.Query().Get("popup") == "true",
 			IssuerURL: oidcAuthConfig.IdpIssuerURL,
+			Binding: auth.NewRefreshTokenBinding(
+				oidcAuthConfig.IdpIssuerURL,
+				config.OidcValidatorIdpIssuerURL,
+				oidcAuthConfig,
+			),
 			createdAt: time.Now(),
 		}
 
@@ -1666,8 +1672,13 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		if err := config.Cache.Set(context.Background(),
-			fmt.Sprintf("oidc-token-%s", rawUserToken), oauth2Token.RefreshToken); err != nil {
+		if err := auth.CacheRefreshTokenWithBinding(
+			context.Background(),
+			config.Cache,
+			rawUserToken,
+			oauth2Token.RefreshToken,
+			oauthConfig.Binding,
+		); err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
 			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
 

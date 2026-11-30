@@ -79,6 +79,8 @@ func TestNewOIDCTokenRefreshMiddleware_BaseURL(t *testing.T) {
 	tokenCache := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
 	seedRefreshOwner(tokenCache, oldToken, "cid", srv.URL)
 
+	tokenCache.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
+
 	config := auth.OIDCTokenRefreshConfig{
 		KubeConfigStore:  kubeConfigStore,
 		Cache:            tokenCache,
@@ -215,6 +217,8 @@ func TestNewOIDCTokenRefreshMiddleware_ContextResolver(t *testing.T) {
 	tokenCache := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
 	seedRefreshOwner(tokenCache, oldToken, "cid", srv.URL)
 
+	tokenCache.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
+
 	config := auth.OIDCTokenRefreshConfig{
 		KubeConfigStore:  kubeConfigStore,
 		Cache:            tokenCache,
@@ -262,8 +266,11 @@ func TestNewOIDCTokenRefreshMiddleware_NilContextWithoutError(t *testing.T) {
 	_ = srv
 
 	config := auth.OIDCTokenRefreshConfig{
-		KubeConfigStore:  kubeconfig.NewContextStore(),
-		Cache:            &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}},
+		KubeConfigStore: kubeconfig.NewContextStore(),
+		Cache: &fakeCache{store: map[string]interface{}{
+			"oidc-token-" + oldToken:         "REFRESH_OLD",
+			"oidc-token-binding-" + oldToken: auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+		}},
 		TelemetryHandler: &telemetry.RequestHandler{},
 		ResolveContext: func(_ *http.Request, _ string) (*kubeconfig.Context, error) {
 			return nil, nil

@@ -549,6 +549,12 @@ func seedRefreshOwner(f *fakeCache, token, clientID, issuerURL string) {
 	}
 
 	f.store["oidc-token-owner-"+token] = clientID + "\x00" + issuerURL
+	if _, ok := f.store["oidc-token-binding-"+token]; !ok {
+		f.store["oidc-token-binding-"+token] = auth.RefreshTokenBinding{
+			IssuerURL: issuerURL,
+			ClientID:  clientID,
+		}
+	}
 }
 
 func TestCacheOIDCRefreshOwnerUsesSessionTTL(t *testing.T) {
@@ -832,8 +838,11 @@ var oauthSuccessBody = map[string]any{
 func TestGetNewToken_Success(t *testing.T) {
 	srv := newTokenServerJSON(t, http.StatusOK, oauthSuccessBody)
 
-	// Seed cache with old token -> old refresh mapping
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"}}
+	// Seed cache with old token -> old refresh mapping and binding
+	fc := &fakeCache{store: map[string]interface{}{
+		"oidc-token-OLD":         "REFRESH_OLD",
+		"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+	}}
 
 	newTok, err := auth.GetNewToken("cid", "secret", fc, "id_token", "OLD", srv.URL, context.Background(), time.Hour)
 	if err != nil {
@@ -852,15 +861,19 @@ func TestGetNewToken_Success(t *testing.T) {
 		t.Fatalf("id_token extra = %q, want %q", idt, "NEW")
 	}
 
-	// CacheRefreshedToken side-effects
-	if len(fc.setCalls) != 1 || len(fc.setWithTTLCalls) != 2 {
-		t.Fatalf("expected Set=1, SetWithTTL=2; got Set=%d, SetWithTTL=%d",
+	// CacheRefreshedToken + binding rotation side-effects
+	if len(fc.setCalls) != 2 || len(fc.setWithTTLCalls) != 3 {
+		t.Fatalf("expected Set=2, SetWithTTL=3; got Set=%d, SetWithTTL=%d",
 			len(fc.setCalls), len(fc.setWithTTLCalls))
 	}
 
-	if fc.setCalls[0].key != "oidc-token-NEW" || fc.setCalls[0].val != refreshNew {
-		t.Fatalf("Set call = {%q,%v}, want {%q,%q}",
-			fc.setCalls[0].key, fc.setCalls[0].val, "oidc-token-NEW", refreshNew)
+	if fc.setCalls[0].key != "oidc-token-binding-NEW" {
+		t.Fatalf("Set[0] key = %q, want %q", fc.setCalls[0].key, "oidc-token-binding-NEW")
+	}
+
+	if fc.setCalls[1].key != "oidc-token-NEW" || fc.setCalls[1].val != refreshNew {
+		t.Fatalf("Set[1] call = {%q,%v}, want {%q,%q}",
+			fc.setCalls[1].key, fc.setCalls[1].val, "oidc-token-NEW", refreshNew)
 	}
 
 	idTokenCall := fc.setWithTTLCalls[0]
@@ -868,7 +881,12 @@ func TestGetNewToken_Success(t *testing.T) {
 		t.Fatalf("ID token SetWithTTL call = {%q,%v,%v}", idTokenCall.key, idTokenCall.val, idTokenCall.ttl)
 	}
 
-	call := fc.setWithTTLCalls[1]
+	if fc.setWithTTLCalls[1].key != "oidc-token-binding-OLD" || fc.setWithTTLCalls[1].ttl != 10*time.Second {
+		t.Fatalf("SetWithTTL[1] = {%q,%v}, want {%q,%v}",
+			fc.setWithTTLCalls[1].key, fc.setWithTTLCalls[1].ttl, "oidc-token-binding-OLD", 10*time.Second)
+	}
+
+	call := fc.setWithTTLCalls[2]
 	if call.key != "oidc-token-OLD" || call.val != "REFRESH_OLD" || call.ttl != 10*time.Second {
 		t.Fatalf("SetWithTTL = {%q,%v,%v}, want {%q,%q,%v}",
 			call.key, call.val, call.ttl, "oidc-token-OLD", "REFRESH_OLD", 10*time.Second)
@@ -888,17 +906,19 @@ func TestGetNewToken_IDTokenOmittedRetainsRotatedRefreshToken(t *testing.T) {
 		"refresh_token": refreshNew,
 	})
 	fc := &fakeCache{store: map[string]interface{}{
-		"oidc-token-OLD":    "REFRESH_OLD",
-		"oidc-id-token-OLD": "OLD",
+		"oidc-token-OLD":         "REFRESH_OLD",
+		"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+		"oidc-id-token-OLD":      "OLD",
 	}}
 
 	newTok, err := auth.GetNewToken("cid", "secret", fc, "id_token", "OLD", srv.URL, context.Background(), time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, "OLD", newTok.Extra("id_token"))
 
-	require.Len(t, fc.setCalls, 1)
-	assert.Equal(t, "oidc-token-OLD", fc.setCalls[0].key)
-	assert.Equal(t, refreshNew, fc.setCalls[0].val)
+	require.Len(t, fc.setCalls, 2)
+	assert.Equal(t, "oidc-token-binding-OLD", fc.setCalls[0].key)
+	assert.Equal(t, "oidc-token-OLD", fc.setCalls[1].key)
+	assert.Equal(t, refreshNew, fc.setCalls[1].val)
 	require.Len(t, fc.setWithTTLCalls, 1)
 	assert.Equal(t, "oidc-id-token-OLD", fc.setWithTTLCalls[0].key)
 	assert.Empty(t, fc.deleteCalls)
@@ -917,12 +937,17 @@ func TestGetNewToken_PreHTTPFailures(t *testing.T) {
 		},
 		{
 			"refresh token wrong type",
-			&fakeCache{store: map[string]interface{}{"oidc-token-OLD": 123}},
+			&fakeCache{store: map[string]interface{}{
+				"oidc-token-OLD":         123,
+				"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: "https://issuer.example", ClientID: "cid"},
+			}},
 			"failed to get refresh token",
 		},
 		{
 			"missing refresh token",
-			&fakeCache{store: map[string]interface{}{}},
+			&fakeCache{store: map[string]interface{}{
+				"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: "https://issuer.example", ClientID: "cid"},
+			}},
 			"failed to get refresh token",
 		},
 	} {
@@ -950,7 +975,10 @@ func TestGetNewToken_EndpointFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newTokenServerJSON(t, tc.status, tc.body)
-			fc := &fakeCache{store: map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"}}
+			fc := &fakeCache{store: map[string]interface{}{
+				"oidc-token-OLD":         "REFRESH_OLD",
+				"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+			}}
 
 			if _, err := auth.GetNewToken(
 				"cid", "secret", fc, "id_token", "OLD", srv.URL, context.Background(), time.Hour); err == nil {
@@ -972,7 +1000,10 @@ func TestGetNewToken_CacheUpdateErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newTokenServerJSON(t, http.StatusOK, oauthSuccessBody)
 			fc := &fakeCache{
-				store:           map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"},
+				store: map[string]interface{}{
+					"oidc-token-OLD":         "REFRESH_OLD",
+					"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+				},
 				errOnSet:        tc.setErr,
 				errOnSetWithTTL: tc.setTTLErr,
 			}
@@ -1004,6 +1035,7 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
 	})
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 
 	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
 	seedRefreshOwner(fc, oldToken, config.ClientID, srv.URL)
@@ -1013,20 +1045,23 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.NotNil(t, tok)
 	assert.Equal(t, refreshNew, tok.RefreshToken)
 
-	require.Len(t, fc.setCalls, 1)
-	assert.Equal(t, "oidc-token-NEW", fc.setCalls[0].key)
-	assert.Equal(t, refreshNew, fc.setCalls[0].val)
+	require.Len(t, fc.setCalls, 2)
+	assert.Equal(t, "oidc-token-binding-NEW", fc.setCalls[0].key)
+	assert.Equal(t, "oidc-token-NEW", fc.setCalls[1].key)
+	assert.Equal(t, refreshNew, fc.setCalls[1].val)
 
-	require.Len(t, fc.setWithTTLCalls, 3)
+	require.Len(t, fc.setWithTTLCalls, 4)
 	assert.Equal(t, "oidc-id-token-NEW", fc.setWithTTLCalls[0].key)
 	assert.Equal(t, "NEW", fc.setWithTTLCalls[0].val)
 	assert.Positive(t, fc.setWithTTLCalls[0].ttl)
-	assert.Equal(t, oldKey, fc.setWithTTLCalls[1].key)
-	assert.Equal(t, "REFRESH_OLD", fc.setWithTTLCalls[1].val)
+	assert.Equal(t, "oidc-token-binding-"+oldToken, fc.setWithTTLCalls[1].key)
 	assert.Equal(t, 10*time.Second, fc.setWithTTLCalls[1].ttl)
-	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[2].key)
-	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[2].val)
-	assert.Equal(t, time.Hour, fc.setWithTTLCalls[2].ttl)
+	assert.Equal(t, oldKey, fc.setWithTTLCalls[2].key)
+	assert.Equal(t, "REFRESH_OLD", fc.setWithTTLCalls[2].val)
+	assert.Equal(t, 10*time.Second, fc.setWithTTLCalls[2].ttl)
+	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[3].key)
+	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[3].val)
+	assert.Equal(t, time.Hour, fc.setWithTTLCalls[3].ttl)
 	assert.Empty(t, fc.deleteCalls)
 	require.Len(t, fc.updateTTLCalls, 2)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
@@ -1056,9 +1091,14 @@ func TestRefreshAndCacheNewToken_ValidatorIssuerOverride(t *testing.T) {
 
 	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
 	seedRefreshOwner(fc, oldToken, config.ClientID, srv.URL)
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{
+		IssuerURL:          srv.URL,
+		ValidatorIssuerURL: issuerURL,
+		ClientID:           "cid",
+	}
 	_, err := auth.RefreshAndCacheNewToken(context.Background(), config, fc, "id_token", oldToken, srv.URL, "", time.Hour)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "did not match")
+	assert.Contains(t, err.Error(), "refresh token binding mismatch")
 
 	tok, err := auth.RefreshAndCacheNewToken(
 		context.Background(), config, fc, "id_token", oldToken, srv.URL, issuerURL, time.Hour)
@@ -1074,7 +1114,10 @@ func TestRefreshAndCacheNewToken_ProviderError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	fc := &fakeCache{store: map[string]interface{}{"oidc-token-OLD": "REFRESH_OLD"}}
+	fc := &fakeCache{store: map[string]interface{}{
+		"oidc-token-OLD":         "REFRESH_OLD",
+		"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+	}}
 	seedRefreshOwner(fc, "OLD", config.ClientID, srv.URL)
 	_, err := auth.RefreshAndCacheNewToken(
 		context.Background(), config, fc, "id_token", "OLD", srv.URL, "", time.Hour,
@@ -1122,6 +1165,7 @@ func TestRefreshAndCacheNewToken_TokenError(t *testing.T) {
 
 	config := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
 	seedRefreshOwner(fc, oldToken, config.ClientID, srv.URL)
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 	_, err := auth.RefreshAndCacheNewToken(context.Background(), config, fc, "id_token", oldToken, srv.URL, "", time.Hour)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refreshing token")
@@ -1150,6 +1194,7 @@ func TestRefreshAndSetToken_DefaultsToIDToken(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 
 	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
@@ -1205,6 +1250,7 @@ func TestRefreshAndSetToken_UsesAccessToken(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 
 	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
 		Ctx:                context.Background(),
@@ -1349,6 +1395,7 @@ func TestRefreshAndSetToken_AccessTokenWithoutIDTokenPreservesLogoutCookie(t *te
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 
 	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
 		Ctx:                context.Background(),
@@ -1395,13 +1442,14 @@ func TestTwoRefreshesFromOldAccessTokenRetainLogoutHint(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 
 	ctx := context.Background()
-	require.NoError(t, tokenCache.Set(ctx, "oidc-token-OLD", "REFRESH_OLD"))
-	require.NoError(t, auth.CacheIDToken(ctx, tokenCache, "OLD", "ID_ORIGINAL", time.Hour))
-
 	srv := newTokenServerJSON(t, http.StatusOK, map[string]any{
 		"access_token": "ACCESS_NEW", "token_type": "Bearer",
 		"expires_in": 3600, "refresh_token": refreshNew,
 	})
+
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(ctx, tokenCache, "OLD", "REFRESH_OLD",
+		auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}))
+	require.NoError(t, auth.CacheIDToken(ctx, tokenCache, "OLD", "ID_ORIGINAL", time.Hour))
 
 	for range 2 {
 		token, err := auth.GetNewToken("cid", "secret", tokenCache, "access_token", "OLD", srv.URL, ctx, time.Hour)
@@ -1424,13 +1472,14 @@ func TestAccessTokenExpiryDoesNotExpireSessionLogoutHint(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 
 	ctx := context.Background()
-	require.NoError(t, tokenCache.Set(ctx, "oidc-token-OLD", "REFRESH_OLD"))
-	require.NoError(t, auth.CacheIDToken(ctx, tokenCache, "OLD", "ID_ORIGINAL", time.Hour))
-
 	srv := newTokenServerJSON(t, http.StatusOK, map[string]any{
 		"access_token": "ACCESS_NEW", "token_type": "Bearer",
 		"expires_in": 1, "refresh_token": refreshNew,
 	})
+
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(ctx, tokenCache, "OLD", "REFRESH_OLD",
+		auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}))
+	require.NoError(t, auth.CacheIDToken(ctx, tokenCache, "OLD", "ID_ORIGINAL", time.Hour))
 
 	token, err := auth.GetNewToken("cid", "secret", tokenCache, "access_token", "OLD", srv.URL, ctx, time.Hour)
 	require.NoError(t, err)
@@ -1457,6 +1506,7 @@ func TestRefreshAndSetToken_ErrorDoesNotSetCookie(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
+	fc.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
 
 	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
 		Ctx:              context.Background(),
@@ -1919,4 +1969,309 @@ func TestHandleMe_MissingCookie(t *testing.T) {
 	assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
 	assert.Equal(t, "no-store, no-cache, must-revalidate, private", rr.Header().Get("Cache-Control"))
 	assert.Equal(t, "Cookie", rr.Header().Get("Vary"))
+}
+
+//nolint:funlen // Security regression suite covers issuer, client, TLS, legacy, and malformed binding cases.
+func TestRefreshAndCacheNewToken_BindingSecurity(t *testing.T) {
+	const (
+		oldToken     = "OLD"
+		refreshToken = "REFRESH_OLD"
+		clientID     = "cid-a"
+		clientSecret = "secret"
+	)
+
+	skipTLS := true
+	caPEM := "-----BEGIN CERTIFICATE-----\nTESTCA\n-----END CERTIFICATE-----"
+	otherCAPEM := "-----BEGIN CERTIFICATE-----\nOTHERCA\n-----END CERTIFICATE-----"
+
+	attackerHits := 0
+	attackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attackerHits++
+
+		http.Error(w, "attacker should not be contacted", http.StatusTeapot)
+	}))
+	t.Cleanup(attackerSrv.Close)
+
+	trustedSrv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	t.Run("rejects issuer mismatch before discovery or outbound HTTP", func(t *testing.T) {
+		attackerHits = 0
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		trustedCfg := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret}
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, oldToken, refreshToken,
+			auth.NewRefreshTokenBinding(trustedSrv.URL, "", trustedCfg),
+		))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, oldToken, clientID, trustedSrv.URL,
+		))
+
+		_, err := auth.RefreshAndCacheNewToken(
+			context.Background(), trustedCfg, tokenCache, "id_token", oldToken, attackerSrv.URL, "", time.Hour)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mismatch")
+		assert.Zero(t, attackerHits, "attacker issuer must receive zero HTTP requests")
+	})
+
+	t.Run("rejects client ID mismatch before discovery or outbound HTTP", func(t *testing.T) {
+		var discoveryOrTokenHits int
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			discoveryOrTokenHits++
+
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		cfgA := &kubeconfig.OidcConfig{ClientID: "client-a", ClientSecret: clientSecret}
+		cfgB := &kubeconfig.OidcConfig{ClientID: "client-b", ClientSecret: clientSecret}
+
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, oldToken, refreshToken,
+			auth.NewRefreshTokenBinding(srv.URL, "", cfgA),
+		))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, oldToken, cfgA.ClientID, srv.URL,
+		))
+
+		_, err := auth.RefreshAndCacheNewToken(
+			context.Background(), cfgB, tokenCache, "id_token", oldToken, srv.URL, "", time.Hour)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mismatch")
+		assert.Zero(t, discoveryOrTokenHits, "mismatched client must fail before discovery")
+	})
+
+	t.Run("rejects TLS configuration mismatch before discovery or outbound HTTP", func(t *testing.T) {
+		var hits int
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits++
+
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		cfgTrusted := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret, CACert: &caPEM}
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, oldToken, refreshToken,
+			auth.NewRefreshTokenBinding(srv.URL, "", cfgTrusted),
+		))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, oldToken, clientID, srv.URL,
+		))
+
+		cfgSkipTLS := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret, SkipTLSVerify: &skipTLS}
+		_, err := auth.RefreshAndCacheNewToken(
+			context.Background(), cfgSkipTLS, tokenCache, "id_token", oldToken, srv.URL, "", time.Hour)
+		require.Error(t, err)
+		assert.Zero(t, hits)
+
+		cfgOtherCA := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret, CACert: &otherCAPEM}
+		_, err = auth.RefreshAndCacheNewToken(
+			context.Background(), cfgOtherCA, tokenCache, "id_token", oldToken, srv.URL, "", time.Hour)
+		require.Error(t, err)
+		assert.Zero(t, hits)
+	})
+
+	t.Run("rejects missing, malformed, and legacy unbound cache entries", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			setupFn func(c cache.Cache[interface{}])
+		}{
+			{
+				name:    "missing binding",
+				setupFn: func(_ cache.Cache[interface{}]) {},
+			},
+			{
+				name: "malformed binding",
+				setupFn: func(c cache.Cache[interface{}]) {
+					require.NoError(t, c.Set(context.Background(), "oidc-token-"+oldToken, refreshToken))
+					require.NoError(t, c.Set(context.Background(), "oidc-token-binding-"+oldToken, "not-a-binding"))
+				},
+			},
+			{
+				name: "legacy unbound refresh token",
+				setupFn: func(c cache.Cache[interface{}]) {
+					require.NoError(t, c.Set(context.Background(), "oidc-token-"+oldToken, refreshToken))
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				attackerHits = 0
+				tokenCache := cache.New[interface{}]()
+
+				t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+				tc.setupFn(tokenCache)
+
+				cfg := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret}
+				_, err := auth.RefreshAndCacheNewToken(
+					context.Background(), cfg, tokenCache, "id_token", oldToken, attackerSrv.URL, "", time.Hour)
+				require.Error(t, err)
+				assert.Zero(t, attackerHits)
+			})
+		}
+	})
+}
+
+func newRotatingOIDCServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	var callCount int
+
+	return newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+
+		require.NoError(t, r.ParseForm())
+		w.Header().Set("Content-Type", "application/json")
+
+		switch callCount {
+		case 1:
+			require.Equal(t, "REFRESH_1", r.PostForm.Get("refresh_token"))
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "AT_2", "token_type": "Bearer",
+				"expires_in": 3600, "refresh_token": "REFRESH_2", "id_token": "ID_2",
+			}))
+		case 2:
+			require.Equal(t, "REFRESH_2", r.PostForm.Get("refresh_token"))
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "AT_3", "token_type": "Bearer",
+				"expires_in": 3600, "refresh_token": "REFRESH_3", "id_token": "ID_3",
+			}))
+		default:
+			require.Equal(t, "REFRESH_1", r.PostForm.Get("refresh_token"))
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "AT_GRACE", "token_type": "Bearer",
+				"expires_in": 3600, "refresh_token": "REFRESH_GRACE", "id_token": "ID_GRACE",
+			}))
+		}
+	})
+}
+
+func TestRefreshAndCacheNewToken_RotationPreservesBinding(t *testing.T) {
+	for _, tokenType := range []string{"id_token", "access_token"} {
+		t.Run(tokenType, func(t *testing.T) {
+			tokenCache := cache.New[interface{}]()
+
+			t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+			srv := newRotatingOIDCServer(t)
+
+			cfg := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+			binding := auth.NewRefreshTokenBinding(srv.URL, "", cfg)
+			require.NoError(t, auth.CacheRefreshTokenWithBinding(
+				context.Background(), tokenCache, "TOK_1", "REFRESH_1", binding))
+			require.NoError(t, auth.CacheOIDCRefreshOwner(
+				context.Background(), tokenCache, "TOK_1", cfg.ClientID, srv.URL))
+
+			tok2, err := auth.RefreshAndCacheNewToken(
+				context.Background(), cfg, tokenCache, tokenType, "TOK_1", srv.URL, "", time.Hour)
+			require.NoError(t, err)
+			require.NotNil(t, tok2)
+
+			nextKey := "ID_2"
+			otherKey := "ID_3"
+
+			if tokenType == "access_token" {
+				nextKey = "AT_2"
+				otherKey = "AT_3"
+			}
+
+			// New rotated token inherits the original binding and can refresh again.
+			tok3, err := auth.RefreshAndCacheNewToken(
+				context.Background(), cfg, tokenCache, tokenType, nextKey, srv.URL, "", time.Hour)
+			require.NoError(t, err)
+			require.NotNil(t, tok3)
+
+			// Old token retains its binding during the 10-second grace period.
+			tokGrace, err := auth.RefreshAndCacheNewToken(
+				context.Background(), cfg, tokenCache, tokenType, "TOK_1", srv.URL, "", time.Hour)
+			require.NoError(t, err)
+			require.NotNil(t, tokGrace)
+
+			// Mismatched issuer still rejected for the rotated token.
+			_, err = auth.RefreshAndCacheNewToken(
+				context.Background(), cfg, tokenCache, tokenType, otherKey, "https://attacker.example", "", time.Hour)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "mismatch")
+		})
+	}
+}
+
+type failingTokenWriteCache struct {
+	cache.Cache[interface{}]
+	failPrefix string
+	failErr    error
+}
+
+func (f *failingTokenWriteCache) Set(ctx context.Context, key string, value interface{}) error {
+	if strings.HasPrefix(key, f.failPrefix) {
+		return f.failErr
+	}
+
+	return f.Cache.Set(ctx, key, value)
+}
+
+func TestCacheRefreshTokenWithBinding_PartialWriteRollback(t *testing.T) {
+	t.Run("restores previous binding when token write fails on existing entry", func(t *testing.T) {
+		base := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+		prevBinding := auth.RefreshTokenBinding{IssuerURL: "https://issuer-a.example", ClientID: "client-a"}
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), base, "TOK_EXISTING", "REFRESH_A", prevBinding))
+
+		fc := &failingTokenWriteCache{
+			Cache:      base,
+			failPrefix: "oidc-token-TOK_EXISTING",
+			failErr:    errors.New("disk full"),
+		}
+		newBinding := auth.RefreshTokenBinding{IssuerURL: "https://issuer-b.example", ClientID: "client-b"}
+
+		err := auth.CacheRefreshTokenWithBinding(
+			context.Background(), fc, "TOK_EXISTING", "REFRESH_B", newBinding)
+		require.Error(t, err)
+
+		gotBinding, getErr := base.Get(context.Background(), "oidc-token-binding-TOK_EXISTING")
+		require.NoError(t, getErr)
+		assert.Equal(t, prevBinding, gotBinding, "existing binding must be restored on partial write failure")
+
+		gotToken, getTokErr := base.Get(context.Background(), "oidc-token-TOK_EXISTING")
+		require.NoError(t, getTokErr)
+		assert.Equal(t, "REFRESH_A", gotToken, "existing refresh token must remain intact")
+	})
+
+	t.Run("removes newly written binding when no previous binding existed", func(t *testing.T) {
+		base := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+		fc := &failingTokenWriteCache{
+			Cache:      base,
+			failPrefix: "oidc-token-TOK_NEW",
+			failErr:    errors.New("write failed"),
+		}
+		newBinding := auth.RefreshTokenBinding{IssuerURL: "https://issuer-b.example", ClientID: "client-b"}
+
+		err := auth.CacheRefreshTokenWithBinding(
+			context.Background(), fc, "TOK_NEW", "REFRESH_B", newBinding)
+		require.Error(t, err)
+
+		_, getErr := base.Get(context.Background(), "oidc-token-binding-TOK_NEW")
+		require.ErrorIs(t, getErr, cache.ErrNotFound, "new binding must be rolled back on token write failure")
+	})
 }
