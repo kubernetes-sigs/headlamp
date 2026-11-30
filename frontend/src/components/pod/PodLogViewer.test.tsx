@@ -299,10 +299,34 @@ describe('PodLogViewer', () => {
   });
 
   describe('log streaming', () => {
-    function getTerminalInstance() {
-      const results = (Terminal as unknown as { mock: { results: Array<{ value: any }> } }).mock
-        .results;
-      return results[results.length - 1]?.value;
+    // LogViewer may replace its xterm instance when it re-renders, so always look up
+    // the terminal that is current at the time of the assertion.
+    function terminals(): any[] {
+      return vi.mocked(Terminal).mock.results.map(result => result.value);
+    }
+
+    function currentTerminal() {
+      const all = terminals();
+      return all[all.length - 1];
+    }
+
+    function clearTerminalMocks() {
+      terminals().forEach(terminal => {
+        terminal.write.mockClear();
+        terminal.clear.mockClear();
+      });
+    }
+
+    function allWrites() {
+      return terminals().flatMap(terminal => terminal.write.mock.calls.map((c: any[]) => c[0]));
+    }
+
+    function renderViewer(getLogs: (...args: any[]) => any) {
+      render(
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
+        </TestContext>
+      );
     }
 
     it('writes only newly-appended lines on successive callbacks', () => {
@@ -312,22 +336,15 @@ describe('PodLogViewer', () => {
         return () => {};
       });
 
-      render(
-        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
-          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
-        </TestContext>
-      );
-
-      const term = getTerminalInstance();
-      expect(term).toBeTruthy();
-      term.write.mockClear();
+      renderViewer(getLogs);
+      expect(currentTerminal()).toBeTruthy();
 
       act(() => logsCb({ logs: ['line-a\n'], hasJsonLogs: false }));
-      expect(term.write).toHaveBeenLastCalledWith('line-a\r\n');
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-a\r\n');
 
+      clearTerminalMocks();
       act(() => logsCb({ logs: ['line-a\n', 'line-b\n'], hasJsonLogs: false }));
-      expect(term.write).toHaveBeenLastCalledWith('line-b\r\n');
-      expect(term.write).toHaveBeenCalledTimes(2);
+      expect(allWrites()).toEqual(['line-b\r\n']);
     });
 
     it('repaints from scratch when the stream resets to the same length', () => {
@@ -337,22 +354,15 @@ describe('PodLogViewer', () => {
         return () => {};
       });
 
-      render(
-        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
-          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
-        </TestContext>
-      );
-
-      const term = getTerminalInstance();
-      term.write.mockClear();
-      term.clear.mockClear();
+      renderViewer(getLogs);
 
       act(() => logsCb({ logs: ['line-a\n'], hasJsonLogs: false }));
-      expect(term.write).toHaveBeenLastCalledWith('line-a\r\n');
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-a\r\n');
 
+      clearTerminalMocks();
       act(() => logsCb({ logs: ['line-z\n'], hasJsonLogs: false }));
-      expect(term.clear).toHaveBeenCalled();
-      expect(term.write).toHaveBeenLastCalledWith('line-z\r\n');
+      expect(currentTerminal().clear).toHaveBeenCalled();
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-z\r\n');
     });
 
     it('clears the terminal on reconnect so old logs are not duplicated', () => {
@@ -364,17 +374,12 @@ describe('PodLogViewer', () => {
         return () => {};
       });
 
-      render(
-        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
-          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
-        </TestContext>
-      );
+      renderViewer(getLogs);
 
-      const term = getTerminalInstance();
       act(() => logsCb({ logs: ['line-a\n', 'line-b\n'], hasJsonLogs: false }));
-
       act(() => streamOpts.onReconnectStop?.());
 
+      const term = currentTerminal();
       term.clear.mockClear();
       fireEvent.click(screen.getByRole('button', { name: /reconnect/i }));
       expect(term.clear).toHaveBeenCalled();
