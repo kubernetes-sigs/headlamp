@@ -895,4 +895,74 @@ describe('HPA class', () => {
     expect(metrics[0].name).toBe('cpu');
     expect(metrics[0].value).toBe('<unknown>/70%');
   });
+  it('matches an Object status whose describedObject omits apiVersion', () => {
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'Object',
+            object: {
+              metric: { name: 'requests_per_second' },
+              describedObject: { apiVersion: 'networking.k8s.io/v1', kind: 'Ingress', name: 'web' },
+              target: { type: 'Value', value: '10k' },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'Object',
+            object: {
+              metric: { name: 'requests_per_second' },
+              describedObject: { kind: 'Ingress', name: 'web' },
+              current: { value: '5k' },
+            },
+          },
+        ],
+      },
+    } as any);
+    const mockT = (key: string) => key.replace('translation|', '');
+
+    expect(hpa.metrics(mockT)[0].value).toBe('5k/10k');
+  });
+
+  it('gives a shared cpu status to the Utilization target in either spec order', () => {
+    const averageValue = {
+      type: 'Resource',
+      resource: { name: 'cpu', target: { type: 'AverageValue', averageValue: '500m' } },
+    };
+    const utilization = {
+      type: 'Resource',
+      resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 80 } },
+    };
+    const status = {
+      ...mockHpaData.status,
+      currentMetrics: [
+        {
+          type: 'Resource',
+          resource: { name: 'cpu', current: { averageUtilization: 60, averageValue: '300m' } },
+        },
+      ],
+    };
+    const mockT = (key: string) => key.replace('translation|', '');
+
+    for (const metrics of [
+      [averageValue, utilization],
+      [utilization, averageValue],
+    ]) {
+      const values = new HPA({
+        ...mockHpaData,
+        spec: { ...mockHpaData.spec, metrics },
+        status,
+      } as any)
+        .metrics(mockT)
+        .map(m => m.value);
+      expect(values).toContain('60% (300m)/80%');
+      expect(values).toContain('<unknown>/500m');
+    }
+  });
 });

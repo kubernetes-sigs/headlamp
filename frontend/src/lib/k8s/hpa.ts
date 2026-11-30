@@ -242,12 +242,16 @@ function sameMetric(a?: MetricIdentifier, b?: MetricIdentifier) {
   return a?.name === b?.name && normalizedSelector(a?.selector) === normalizedSelector(b?.selector);
 }
 
-/** Status may omit describedObject; only compare it when both sides have one. */
+/**
+ * Status may omit describedObject, and apiVersion is optional on it, so each is only compared
+ * when both sides have one.
+ */
 function sameObject(a?: CrossVersionObjectReference, b?: CrossVersionObjectReference) {
   if (!a || !b) {
     return true;
   }
-  return a.apiVersion === b.apiVersion && a.kind === b.kind && a.name === b.name;
+  const sameVersion = !a.apiVersion || !b.apiVersion || a.apiVersion === b.apiVersion;
+  return sameVersion && a.kind === b.kind && a.name === b.name;
 }
 
 type SpecMetric = HpaSpec['metrics'][number];
@@ -310,9 +314,9 @@ function currentValue(cm: CurrentMetric): MetricValueStatus | undefined {
  * Pairs each spec metric with its own status entry. An HPA can list the same metric twice with
  * different targets (for example cpu by Utilization and by AverageValue), so a status entry
  * only counts as a candidate if it carries a reading in the target's form, and each entry is
- * used once. Entries with the fewest candidates are paired first: a Utilization status also
- * carries averageValue, so pairing in spec order could hand it to the AverageValue target and
- * leave the Utilization target without one.
+ * used once. Entries with the fewest candidates are paired first, and on a tie Utilization
+ * targets go first: a Utilization status also carries averageValue, so pairing in spec order
+ * could hand it to the AverageValue target and leave the Utilization target without one.
  */
 function matchCurrentMetrics(
   currentMetrics: HpaStatus['currentMetrics'],
@@ -335,9 +339,16 @@ function matchCurrentMetrics(
       })
       .map(({ index }) => index);
   });
+  const utilizationFirst = (index: number) =>
+    specTarget(specMetrics[index])?.type === 'Utilization' ? 0 : 1;
   const order = specMetrics
     .map((_, index) => index)
-    .sort((a, b) => candidates[a].length - candidates[b].length || a - b);
+    .sort(
+      (a, b) =>
+        candidates[a].length - candidates[b].length ||
+        utilizationFirst(a) - utilizationFirst(b) ||
+        a - b
+    );
   const used = new Set<number>();
   for (const specIndex of order) {
     const statusIndex = candidates[specIndex].find(index => !used.has(index));
