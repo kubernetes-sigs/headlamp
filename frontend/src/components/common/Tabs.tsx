@@ -91,6 +91,8 @@ export default function Tabs(props: TabsProps) {
   }, [defaultIndex]);
 
   const uniqueIdSuffix = useId('tabs-');
+  // Ids may not contain whitespace: aria-controls and aria-labelledby read it as a list separator.
+  const idLabel = ariaLabel.replace(/\s+/g, '');
 
   return (
     <React.Fragment>
@@ -118,11 +120,8 @@ export default function Tabs(props: TabsProps) {
                   }
                 : {}
             }
-            id={`full-width-tab-${i}-${ariaLabel.replace(' ', '')}-${uniqueIdSuffix}`}
-            aria-controls={`full-width-tabpanel-${i}-${ariaLabel.replace(
-              ' ',
-              ''
-            )}-${uniqueIdSuffix}`}
+            id={`full-width-tab-${i}-${idLabel}-${uniqueIdSuffix}`}
+            aria-controls={`full-width-tabpanel-${i}-${idLabel}-${uniqueIdSuffix}`}
           />
         ))}
       </MuiTabs>
@@ -131,8 +130,8 @@ export default function Tabs(props: TabsProps) {
           key={i}
           activeValue={tabIndex}
           index={i}
-          id={`full-width-tabpanel-${i}-${ariaLabel.replace(' ', '')}-${uniqueIdSuffix}`}
-          labeledBy={`full-width-tab-${i}-${ariaLabel.replace(' ', '')}-${uniqueIdSuffix}`}
+          id={`full-width-tabpanel-${i}-${idLabel}-${uniqueIdSuffix}`}
+          labeledBy={`full-width-tab-${i}-${idLabel}-${uniqueIdSuffix}`}
         >
           {component}
         </TabPanel>

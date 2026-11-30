@@ -138,4 +138,20 @@ describe('Tabs', () => {
     const panel = screen.getByTestId('panel-content').closest('[role="tabpanel"]');
     expect(panel).toHaveAttribute('hidden');
   });
+
+  it('links each tab to its panel when the label has several spaces', () => {
+    render(
+      <TestContext>
+        <Tabs tabs={mockTabs} ariaLabel="About dialog tabs" />
+      </TestContext>
+    );
+
+    for (const tab of screen.getAllByRole('tab')) {
+      const panelId = tab.getAttribute('aria-controls')!;
+      expect(panelId).not.toMatch(/\s/);
+      expect(document.getElementById(panelId)).not.toBeNull();
+    }
+    expect(screen.getByRole('tabpanel', { name: 'Tab 1' })).toBeInTheDocument();
+  });
+
 });
