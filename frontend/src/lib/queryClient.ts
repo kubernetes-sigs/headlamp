@@ -197,7 +197,7 @@ export function registerIdentityQueryClient(client: QueryClient) {
   identityQueryClientRefs.add(clientRef);
 }
 
-function resetAccessibleNamespacesLocally(cluster?: string) {
+export function resetAccessibleNamespacesLocally(cluster?: string) {
   if (cluster) {
     clusterIdentityGenerations.set(cluster, (clusterIdentityGenerations.get(cluster) ?? 0) + 1);
   } else {

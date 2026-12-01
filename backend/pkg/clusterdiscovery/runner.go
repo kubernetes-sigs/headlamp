@@ -83,6 +83,8 @@ type Options struct {
 	HubConfig *rest.Config
 	// HubNamespace is the default namespace for the in-cluster root.
 	HubNamespace string
+	// HubClusterKey identifies the in-cluster connection registered at startup.
+	HubClusterKey string
 	// DiscoverFromStore enables discovery from non-internal contexts already in Store.
 	DiscoverFromStore bool
 }
@@ -97,6 +99,7 @@ type Runner struct {
 	namespaces            []string
 	hubConfig             *rest.Config
 	hubNamespace          string
+	hubClusterKey         string
 	discoverFromStore     bool
 
 	source Source
@@ -115,6 +118,7 @@ type rootState struct {
 	rootID      string
 	serverURL   string
 	fingerprint string
+	clusterKey  string
 	ctx         context.Context
 	cancel      context.CancelFunc
 	watches     []rootWatch
@@ -129,6 +133,7 @@ type rootWatch struct {
 
 // rootConfig contains the Kubernetes client config and watched namespaces for one root.
 type rootConfig struct {
+	clusterKey string
 	restConfig *rest.Config
 	namespaces []string
 }
@@ -194,6 +199,7 @@ func NewRunner(opts Options, source Source) (*Runner, error) {
 		namespaces:            namespaces,
 		hubConfig:             opts.HubConfig,
 		hubNamespace:          opts.HubNamespace,
+		hubClusterKey:         opts.HubClusterKey,
 		discoverFromStore:     opts.DiscoverFromStore,
 		source:                source,
 		now:                   time.Now,
@@ -237,6 +243,7 @@ func (r *Runner) reconcileRoots(ctx context.Context) {
 		presentRoots[inClusterRootID] = struct{}{}
 		desiredRoots[inClusterRootID] = rootConfig{
 			restConfig: r.hubConfig,
+			clusterKey: r.hubClusterKey,
 			namespaces: r.namespacesForRoot(r.hubNamespace),
 		}
 	}
@@ -297,6 +304,7 @@ func (r *Runner) collectStoreSeedRoots(
 
 		desiredRoots[rootID] = rootConfig{
 			restConfig: seedConfig,
+			clusterKey: ManagementConnectionKey(headlampContext),
 			namespaces: r.namespacesForRoot(headlampContext.KubeContext.Namespace),
 		}
 	}
@@ -771,6 +779,21 @@ func makeOwnerKey(rootID, ownerPath string) string {
 	return rootID + "/" + ownerPath
 }
 
+// ManagementConnectionKey returns the identity of a usable public discovery root.
+// An empty key leaves the origin unresolved while discovery continues.
+func ManagementConnectionKey(c *kubeconfig.Context) string {
+	if c == nil || c.Internal || c.Error != "" || c.KubeContext == nil || c.Cluster == nil || c.IsDiscovered() {
+		return ""
+	}
+
+	key, err := c.ConnectionKey(c.Name)
+	if err != nil {
+		return ""
+	}
+
+	return key
+}
+
 // nameWithOwnerUID appends a short hash of the owner's UID to a connection name, so an
 // owner that is deleted and created again under the same name gets a new connection.
 // An empty name stays invalid, and an owner without a UID keeps the name.
@@ -892,6 +915,7 @@ func normalizeServerURL(host string) string {
 func rootFingerprint(root rootConfig) string {
 	fingerprintHash := sha256.New()
 
+	writeHashString(fingerprintHash, root.clusterKey)
 	writeRestConfigFingerprint(fingerprintHash, root.restConfig)
 	writeTLSConfigFingerprint(fingerprintHash, root.restConfig)
 	writeImpersonateFingerprint(fingerprintHash, root.restConfig)

@@ -15,8 +15,8 @@
  */
 
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { getRequestKubeconfig } from '../../discoveryOrigin';
 import { clusterFetch } from '../v2/fetch';
 import { JSON_HEADERS } from './constants';
 
@@ -70,7 +70,7 @@ export async function startPortForward(
   address: string = '',
   id: string = ''
 ): Promise<PortForward> {
-  const kubeconfig = await findKubeconfigByClusterName(cluster);
+  const kubeconfig = await getRequestKubeconfig(cluster);
   const headers = new Headers(addBackstageAuthHeaders(JSON_HEADERS));
 
   // This means cluster is dynamically configured.
@@ -139,7 +139,7 @@ export async function stopOrDeletePortForward(
   id: string,
   stopOrDelete: boolean = true
 ): Promise<string> {
-  const kubeconfig = await findKubeconfigByClusterName(cluster);
+  const kubeconfig = await getRequestKubeconfig(cluster);
   const headers = new Headers(addBackstageAuthHeaders(JSON_HEADERS));
 
   // This means cluster is dynamically configured.
@@ -172,7 +172,7 @@ export async function stopOrDeletePortForward(
  * @returns the list of port forwards for the cluster.
  */
 export async function listPortForward(cluster: string): Promise<PortForward[]> {
-  const kubeconfig = await findKubeconfigByClusterName(cluster);
+  const kubeconfig = await getRequestKubeconfig(cluster);
   const headers = new Headers(addBackstageAuthHeaders(JSON_HEADERS));
 
   // This means cluster is dynamically configured.

@@ -54,6 +54,8 @@ var sampleFleetResource = schema.GroupVersionResource{Group: "example.com", Vers
 // sampleFleetSource discovers FleetMember resources that carry a server URL and a region.
 type sampleFleetSource struct {
 	client dynamic.Interface
+	// beforeBuild lets lifecycle tests change the cache between the runner and source reads.
+	beforeBuild func()
 	// mutate lets a test make the source break the output contract.
 	mutate func(owner types.NamespacedName, g *GeneratedKubeconfig)
 }
@@ -92,6 +94,10 @@ func (s *sampleFleetSource) Build(
 	owner types.NamespacedName,
 	snapshot Snapshot,
 ) ([]GeneratedKubeconfig, error) {
+	if s.beforeBuild != nil {
+		s.beforeBuild()
+	}
+
 	obj, exists := snapshot.Get(sampleFleetResource, owner)
 	if !exists {
 		return nil, nil
@@ -163,7 +169,10 @@ func sampleFleetRunner(
 	}
 
 	runner, err := NewRunner(
-		Options{Store: store, OIDC: testOIDCOptions(), HubConfig: &rest.Config{Host: "https://hub.example.com"}},
+		Options{
+			Store: store, OIDC: testOIDCOptions(),
+			HubConfig: &rest.Config{Host: "https://hub.example.com"}, HubClusterKey: "management-key",
+		},
 		source,
 	)
 	require.NoError(t, err)
@@ -231,6 +240,8 @@ func TestSampleSourceUsesSharedOIDCLifecycle(t *testing.T) {
 	require.Equal(t, &kubeconfig.DiscoveryOrigin{
 		Source: sampleFleetID, DisplayName: "Sample Fleet", Root: inClusterRootID,
 		Namespace: "default", Name: "edge-1", Entry: "default",
+		ClusterKey: "management-key", ResourceAPIVersion: "example.com/v1",
+		ResourcePlural: "fleetmembers", ResourceUID: "uid-edge-1",
 	}, connection.Discovery)
 	require.Equal(t, "sample-fleet/in-cluster/default/edge-1", connection.ClusterID)
 	require.JSONEq(t, `{"region":"eu"}`, string(connection.DiscoveryMetadata["sampleFleet"]))

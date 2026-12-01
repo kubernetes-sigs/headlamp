@@ -20,6 +20,7 @@ import {
   getHeadlampWebSocketProtocol,
 } from '../../../../helpers/getHeadlampAPIHeaders';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { usesDiscoveryServerContext } from '../../discoveryOrigin';
 import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
 
@@ -161,6 +162,8 @@ const createWebSocketManager = (
       path: string;
       query: string;
       userId: string;
+      serverContext?: boolean;
+      connectionGeneration?: number;
       generation: number;
       resourceVersion?: string;
       needsSnapshot?: boolean;
@@ -317,10 +320,11 @@ const createWebSocketManager = (
   resubscribeAll(socket: WebSocket): void {
     this.activeSubscriptions.forEach((subscription, key) => {
       if (!this.retryableWatches.has(key) || !this.listeners.has(key)) return;
-      const { clusterId, path, query, userId } = subscription;
+      const { clusterId, path, query, userId, serverContext } = subscription;
       if (
-        subscription.resourceVersion &&
-        subscription.resourceVersion !== new URLSearchParams(query).get('resourceVersion')
+        !!serverContext !== usesDiscoveryServerContext(clusterId) ||
+        (subscription.resourceVersion &&
+          subscription.resourceVersion !== new URLSearchParams(query).get('resourceVersion'))
       ) {
         // The new backend session cannot resume its previous cursor.
         this.requestWatchSnapshot(key, subscription);
@@ -330,11 +334,41 @@ const createWebSocketManager = (
         clusterId,
         path,
         query,
-        userId: userId || '',
+        userId,
+        serverContext,
         type: 'REQUEST',
       };
       this.sendSubscriptionRequest(key, socket, requestMsg);
     });
+  },
+
+  /** Reopen a suspended watch on a new socket after a LIST confirms its opening cursor. */
+  resumeWatchAfterSnapshot(clusterId: string, path: string, query: string): void {
+    const key = this.createKey(clusterId, path, query);
+    const subscription = this.activeSubscriptions.get(key);
+    if (
+      !subscription?.needsSnapshot ||
+      subscription.connectionGeneration === this.connectionGeneration ||
+      !this.retryableWatches.has(key)
+    ) {
+      return;
+    }
+    subscription.needsSnapshot = false;
+    subscription.missedUpdate = false;
+    subscription.resourceVersion = undefined;
+    subscription.serverContext = usesDiscoveryServerContext(clusterId) || undefined;
+    subscription.userId = subscription.serverContext ? '' : getUserIdFromLocalStorage() || '';
+    const socket = this.socketMultiplexer;
+    if (socket?.readyState === WebSocket.OPEN) {
+      this.sendSubscriptionRequest(key, socket, {
+        clusterId,
+        path,
+        query,
+        userId: subscription.userId,
+        serverContext: subscription.serverContext,
+        type: 'REQUEST',
+      });
+    }
   },
 
   requestWatchSnapshot(
@@ -405,15 +439,26 @@ const createWebSocketManager = (
       this.reconnectForCredentials(clusterId);
     }
     const key = this.createKey(clusterId, path, query);
-    const subscription = this.activeSubscriptions.get(key) ?? {
-      clusterId,
-      path,
-      query,
-      userId: getUserIdFromLocalStorage() || '',
-      generation: ++this.subscriptionSequence,
-      missedUpdate: false,
-      readyListeners: new Set<() => void>(),
-    };
+    const serverContext = usesDiscoveryServerContext(clusterId) || undefined;
+    const previous = this.activeSubscriptions.get(key);
+    // Keep a live transport's routing fields until CLOSE. An effective identity change
+    // retires the socket, and the next snapshot can then bind the new route.
+    const reuse =
+      previous &&
+      (previous.serverContext === serverContext ||
+        previous.connectionGeneration === this.connectionGeneration);
+    const subscription = reuse
+      ? previous
+      : {
+          clusterId,
+          path,
+          query,
+          userId: serverContext ? '' : getUserIdFromLocalStorage() || '',
+          serverContext,
+          generation: ++this.subscriptionSequence,
+          missedUpdate: false,
+          readyListeners: previous?.readyListeners ?? new Set<() => void>(),
+        };
     const pendingUnsubscribe = this.pendingUnsubscribes.get(key);
     if (pendingUnsubscribe) {
       clearTimeout(pendingUnsubscribe);
@@ -460,6 +505,7 @@ const createWebSocketManager = (
       cleanup();
       throw error;
     });
+    if (this.activeSubscriptions.get(key) !== subscription) return cleanup;
     if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
       onReady?.();
       return cleanup;
@@ -469,6 +515,7 @@ const createWebSocketManager = (
       path,
       query,
       userId: subscription.userId,
+      serverContext: subscription.serverContext,
       type: 'REQUEST',
     };
     this.sendSubscriptionRequest(key, socket, requestMsg);
@@ -547,6 +594,7 @@ const createWebSocketManager = (
                 path,
                 query,
                 userId: subscription.userId,
+                serverContext: subscription.serverContext,
                 type: 'CLOSE',
               };
               this.socketMultiplexer.send(JSON.stringify(closeMsg));
@@ -931,12 +979,13 @@ const createWebSocketManager = (
     if (subscription && this.retryableWatches.has(key) && this.listeners.has(key)) {
       this.pendingWatchRetries.delete(key);
       this.completedPaths.delete(key);
-      const { clusterId, path, query, userId } = subscription;
+      const { clusterId, path, query, userId, serverContext } = subscription;
       this.sendSubscriptionRequest(key, socket, {
         clusterId,
         path,
         query,
         userId,
+        serverContext,
         type: 'REQUEST',
         reopen: true,
       });
@@ -956,7 +1005,9 @@ const createWebSocketManager = (
   },
 
   sendSubscriptionRequest(key: string, socket: WebSocket, request: WebSocketMessage): void {
-    if (this.activeSubscriptions.get(key)?.needsSnapshot) return;
+    const subscription = this.activeSubscriptions.get(key);
+    if (socket !== this.socketMultiplexer || !subscription || subscription.needsSnapshot) return;
+    subscription.connectionGeneration = this.connectionGeneration;
     if (!this.retryableWatches.has(key) || socket.protocol !== MULTIPLEXER_WATCH_PROTOCOL) {
       socket.send(JSON.stringify(request));
       return;
@@ -1209,6 +1260,8 @@ export interface WebSocketMessage {
    * The socket handshake credentials authorize upstream requests.
    */
   userId: string;
+  /** Select the registered server context even if a browser context was cached for this name. */
+  serverContext?: boolean;
   /** Explicitly replace a watch transport using this request's query. */
   reopen?: boolean;
   /** Opt into a processing ACK, used to pace list-watch requests. */

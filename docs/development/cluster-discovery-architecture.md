@@ -258,10 +258,14 @@ not create proxies or write directly to the context store.
 The engine owns informer startup, initial synchronization, shutdown, root
 replacement, and connection publication and removal. Adapters can use typed or
 dynamic client-go informers. Source-specific metadata is JSON; it must not contain
-credentials. The source display name is returned as `meta_data.sourceLabel`. Its `View` is
-returned in `/config.clusterSources`; enabled sources remain available as tabs
-even when they have no connections. The frontend renders those column definitions
-without source-specific components.
+credentials. The source display name is returned as `meta_data.sourceLabel`.
+`meta_data.discoveryOrigin` gives the Headlamp name of the management cluster,
+the owner resource's API version, plural name, namespace, name, and UID, and the
+entry key within that resource. For a ClusterProfile, the entry key is the
+access provider name. The management cluster name is empty when Headlamp has no
+connection to it. The source's `View` is returned in `/config.clusterSources`;
+enabled sources remain available as tabs even when they have no connections.
+The frontend renders those column definitions without source-specific components.
 
 ### What a new source touches
 

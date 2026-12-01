@@ -753,6 +753,12 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 			return "", err
 		}
 
+		// Server-context frames use an empty routing ID even when the handshake
+		// carries a cookie for a same-name stateless connection.
+		if clientUserID == "" {
+			return "", nil
+		}
+
 		ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
 		if isStatelessConnectionCapability(ownerCookie) {
 			key := statelessContextKey(clusterName, ownerCookie)
