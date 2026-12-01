@@ -21,9 +21,9 @@ import {
   establishDynamicOwnerSession,
   requiresDynamicOwnerSession,
 } from '../../../../stateless/dynamicOwnerSession';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { notifyTokenRefreshed } from '../../../queryClient';
+import { getRequestKubeconfig } from '../../discoveryOrigin';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
 
@@ -141,7 +141,7 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
   }
 
   // Set stateless kubeconfig if exists
-  const kubeconfig = await findKubeconfigByClusterName(init.cluster);
+  const kubeconfig = await getRequestKubeconfig(init.cluster);
   if (kubeconfig !== null) {
     const userID = getUserIdFromLocalStorage();
     init.headers.set('KUBECONFIG', kubeconfig);

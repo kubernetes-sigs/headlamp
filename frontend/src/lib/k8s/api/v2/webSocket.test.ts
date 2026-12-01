@@ -18,8 +18,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import WS from 'vitest-websocket-mock';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL } from '../../discoveryOrigin';
 import { openWebSocket, resetWebSocketsForTesting, useWebSockets } from './webSocket';
 import { BASE_WS_URL } from './webSocket';
 
@@ -1289,5 +1292,73 @@ describe('useWebSockets', () => {
     rerender({ type: 'binary', protocols: ['custom.proto'] });
     await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(3));
     expect(WebSocketMock.mock.calls[2][1]).toContain('custom.proto');
+  });
+
+  it('sends the server-context subprotocol for discovery-pinned clusters in openWebSocket', async () => {
+    const previous = store.getState().config;
+    store.dispatch(
+      setConfig({
+        clusters: {
+          management: { name: 'management', auth_type: '' },
+          spoke: {
+            name: 'spoke',
+            auth_type: '',
+            meta_data: {
+              discoveryOrigin: {
+                cluster: 'management',
+                resource: {
+                  apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+                  plural: 'clusterprofiles',
+                  namespace: 'fleet',
+                  name: 'spoke',
+                  uid: 'uid-1',
+                },
+                entryKey: 'provider',
+              },
+            },
+          },
+        },
+        isDynamicClusterEnabled: true,
+      })
+    );
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    (findKubeconfigByClusterName as Mock).mockClear();
+    (findKubeconfigByClusterName as Mock).mockResolvedValue('browser-kubeconfig');
+    (getUserIdFromLocalStorage as Mock).mockReturnValue('browser-user');
+
+    const capturedProtocols: string[][] = [];
+    const WebSocketMock = vi.fn(function (_url: string, protocols: string[]) {
+      capturedProtocols.push(protocols);
+      return { binaryType: '', addEventListener: vi.fn(), close: vi.fn() };
+    });
+    vi.stubGlobal('WebSocket', WebSocketMock);
+
+    try {
+      await openWebSocket('/api/v1/pods', {
+        type: 'json',
+        cluster: 'management',
+        onMessage: vi.fn(),
+      });
+      await openWebSocket('/api/v1/pods', {
+        type: 'json',
+        cluster: 'spoke',
+        onMessage: vi.fn(),
+      });
+
+      expect(capturedProtocols).toHaveLength(2);
+      for (const protocols of capturedProtocols) {
+        expect(protocols).toContain(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+        expect(protocols).not.toContain('base64url.headlamp.authorization.k8s.io.browser-user');
+      }
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
   });
 });

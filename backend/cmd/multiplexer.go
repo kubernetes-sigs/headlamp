@@ -106,6 +106,8 @@ type Connection struct {
 	UserID string
 	// OwnerID is the server-authorized owner key, if the connection is scoped.
 	OwnerID string
+	// watchContextKey pins upstream watch reconnects to the initially selected store entry.
+	watchContextKey string
 	// Path is the path of the connection.
 	Path string
 	// Query is the query of the connection.
@@ -162,6 +164,8 @@ type Message struct {
 	Query string `json:"query"`
 	// UserID is the ID of the user.
 	UserID string `json:"userId"`
+	// ServerContext selects the registered context without a browser user ID.
+	ServerContext bool `json:"serverContext,omitempty"`
 	// Data contains the message payload.
 	Data string `json:"data,omitempty"`
 	// Binary is a flag to indicate if the message is binary.
@@ -593,41 +597,25 @@ func (c *Connection) closeTransport() bool {
 	return notify
 }
 
-// establishClusterConnectionContext creates and dials a connection without registering it.
-//
-//nolint:unparam // The legacy test helper keeps every routing field explicit.
-func (m *Multiplexer) establishClusterConnectionContext(
-	ctx context.Context,
-	clusterID, userID, path, query, dialQuery string,
-	clientConn *WSConnLock,
-	token *string,
-) (*Connection, error) {
-	return m.establishOwnedClusterConnectionContext(
-		ctx, clusterID, userID, userID, path, query, dialQuery, clientConn, token)
-}
-
-// establishOwnedClusterConnectionContext dials the subscription for path and
-// dialQuery on clusterID using the context selected by ownerID, revalidating a
-// shared dynamic context's trusted binding first. userID is the client's
-// routing ID kept on the connection, query the subscription query it is
-// registered under, and token the caller's credential, used only when the
-// context may receive it.
+// establishClusterConnectionContext dials the subscription using the validated
+// owner for context selection and the client routing ID for message delivery.
 //
 //nolint:funlen // Context revalidation and transport setup share one dial boundary.
-func (m *Multiplexer) establishOwnedClusterConnectionContext(
+func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
-	clusterID, userID, ownerID, path, query, dialQuery string,
-	clientConn *WSConnLock,
+	key connectionKey,
+	ownerID, query, dialQuery, watchContextKey string,
 	token *string,
 ) (*Connection, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, ownerID)
+	clusterContext, err := m.resolveSubscriptionContext(key.clusterID, ownerID, watchContextKey)
 	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
+		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: key.clusterID}, err, "getting cluster config")
 		return nil, err
 	}
 
+	selectedContextKey := clusterContext.Name
 	clusterContext = revalidateMultiplexerDynamicBinding(
-		m.kubeConfigStore, clusterContext, clusterID)
+		m.kubeConfigStore, clusterContext, key.clusterID)
 
 	config, err := clusterContext.RESTConfig()
 	if err != nil {
@@ -646,16 +634,19 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 		}
 	}
 
-	connection := m.createConnection(clusterID, userID, path, query, clientConn, authToken)
-
+	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
 	connection.OwnerID = ownerID
 	connection.RequestToken = token
+
+	if isWatchQuery(query) {
+		connection.watchContextKey = selectedContextKey
+	}
 
 	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
 		connection.usesServiceAccountToken = true
 	}
 
-	wsURL := createWebSocketURL(config.Host, path, dialQuery)
+	wsURL := createWebSocketURL(config.Host, key.path, dialQuery)
 
 	tlsConfig, err := rest.TLSConfigFor(config)
 	if err != nil {
@@ -795,7 +786,7 @@ func (m *Multiplexer) startConnectionContext(
 // getClusterConfigWithFallback attempts to get the cluster config,
 // falling back to a combined key for stateless clusters.
 func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*rest.Config, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	clusterContext, err := m.resolveSubscriptionContext(clusterID, userID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -808,20 +799,25 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 	return config, nil
 }
 
-// getClusterContextWithFallback returns the context stored for clusterID and
-// userID, falling back to the cluster's global context. A userID that is a
-// stateless connection capability never falls back, so an expired capability
-// cannot reach another context.
-func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
-	if userID != "" {
-		key := statelessContextKey(clusterID, userID)
+// resolveSubscriptionContext keeps a watch on its originally selected store
+// entry. For new subscriptions, an expired stateless connection capability
+// cannot fall back to another context.
+func (m *Multiplexer) resolveSubscriptionContext(
+	clusterID, ownerID, watchContextKey string,
+) (*kubeconfig.Context, error) {
+	if watchContextKey != "" {
+		return m.getClusterContext(watchContextKey)
+	}
+
+	if ownerID != "" {
+		key := statelessContextKey(clusterID, ownerID)
 
 		clusterContext, err := m.getClusterContext(key)
 		if err == nil {
 			return clusterContext, nil
 		}
 
-		if isStatelessConnectionCapability(userID) {
+		if isStatelessConnectionCapability(ownerID) {
 			return nil, fmt.Errorf("getting scoped cluster context: %w", err)
 		}
 	}
@@ -1213,8 +1209,8 @@ func (m *Multiplexer) reconnectContext(
 	token := conn.RequestToken
 	conn.mu.RUnlock()
 
-	newConn, err := m.establishOwnedClusterConnectionContext(
-		ctx, conn.ClusterID, conn.UserID, conn.OwnerID, conn.Path, query, dialQuery, key.client, token,
+	newConn, err := m.establishClusterConnectionContext(
+		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -1334,7 +1330,7 @@ func (m *Multiplexer) HandleClientWebSocket(w http.ResponseWriter, r *http.Reque
 
 		var validationErr error
 
-		if msg.ClusterID == "" || msg.Path == "" || msg.UserID == "" || msg.Type == "" {
+		if msg.ClusterID == "" || msg.Path == "" || (!msg.ServerContext && msg.UserID == "") || msg.Type == "" {
 			validationErr = fmt.Errorf(
 				"missing required routing fields: clusterId='%s', path='%s', userId='%s', type='%s'",
 				msg.ClusterID, msg.Path, msg.UserID, msg.Type,
@@ -1921,6 +1917,11 @@ func (m *Multiplexer) readClientMessage(clientConn *websocket.Conn) (Message, bo
 		return Message{}, false, err
 	}
 
+	if msg.ServerContext {
+		// Keep context lookup, connection keys, and reconnects on the registered route.
+		msg.UserID = ""
+	}
+
 	return msg, false, nil
 }
 
@@ -1931,19 +1932,28 @@ func (m *Multiplexer) getOrCreateConnection(msg Message, clientConn *WSConnLock,
 		context.Background(), msg, msg.UserID, clientConn, token)
 }
 
-// validateConnectionRequest rejects a subscription that needs a user
-// credential when token is empty, and a reopen request for anything other than
-// a watch.
-func (m *Multiplexer) validateConnectionRequest(msg Message, ownerID string, token *string) error {
-	if token == nil || strings.TrimSpace(*token) == "" {
-		clusterContext, err := m.getClusterContextWithFallback(msg.ClusterID, ownerID)
-		if err == nil && clusterContext.RequiresUserAuthentication() {
-			return errUserAuthRequired
-		}
+// validateConnectionRequest checks the credential requirement and ensures
+// an existing watch still has its pinned context before reuse or reopen.
+func (m *Multiplexer) validateConnectionRequest(
+	msg Message, ownerID, watchContextKey string, token *string,
+) error {
+	hasToken := token != nil && strings.TrimSpace(*token) != ""
+	if hasToken && watchContextKey == "" {
+		return nil
 	}
 
-	if msg.Reopen && !isWatchQuery(msg.Query) {
-		return fmt.Errorf("reopen is only supported for watches")
+	clusterContext, err := m.resolveSubscriptionContext(msg.ClusterID, ownerID, watchContextKey)
+	if err != nil {
+		if watchContextKey == "" {
+			// The initial dial reports lookup failures through the subscription status.
+			return nil
+		}
+
+		return err
+	}
+
+	if !hasToken && clusterContext.RequiresUserAuthentication() {
+		return errUserAuthRequired
 	}
 
 	return nil
@@ -1967,21 +1977,62 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 	ctx context.Context, msg Message, ownerID string, clientConn *WSConnLock, token *string,
 ) (*Connection, error) {
-	if err := m.validateConnectionRequest(msg, ownerID, token); err != nil {
-		return nil, err
+	if msg.Reopen && !isWatchQuery(msg.Query) {
+		return nil, fmt.Errorf("reopen is only supported for watches")
 	}
 
 	connKey := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
+	validatedWatchKey := m.pinnedWatchContextKey(connKey)
 
-	m.mutex.Lock()
-	if err := m.connectionReservationErrorLocked(ctx, clientConn); err != nil {
-		m.mutex.Unlock()
+	for {
+		if err := m.validateConnectionRequest(msg, ownerID, validatedWatchKey, token); err != nil {
+			return nil, err
+		}
 
-		return nil, err
+		m.mutex.Lock()
+		if err := m.connectionReservationErrorLocked(ctx, clientConn); err != nil {
+			m.mutex.Unlock()
+
+			return nil, err
+		}
+
+		conn := m.connections[connKey]
+		if currentWatchKey := connectionWatchKey(conn); currentWatchKey != validatedWatchKey {
+			validatedWatchKey = currentWatchKey
+			m.mutex.Unlock()
+
+			continue
+		}
+
+		if conn != nil {
+			return m.reuseOrReconnectLocked(ctx, connKey, conn, msg, token)
+		}
+
+		return m.reserveAndDialLocked(ctx, connKey, msg, ownerID, clientConn, token)
+	}
+}
+
+func (m *Multiplexer) pinnedWatchContextKey(connKey connectionKey) string {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	return connectionWatchKey(m.connections[connKey])
+}
+
+func connectionWatchKey(conn *Connection) string {
+	if conn == nil {
+		return ""
 	}
 
-	conn := m.connections[connKey]
-	if call := m.inFlight[connKey]; call != nil && conn != nil {
+	return conn.watchContextKey
+}
+
+// reuseOrReconnectLocked handles an existing connection while m.mutex is held,
+// releasing m.mutex before waiting, reconnecting, or returning.
+func (m *Multiplexer) reuseOrReconnectLocked(
+	ctx context.Context, connKey connectionKey, conn *Connection, msg Message, token *string,
+) (*Connection, error) {
+	if call := m.inFlight[connKey]; call != nil {
 		if err := m.refreshConnectionToken(conn, token); err != nil {
 			m.mutex.Unlock()
 
@@ -1994,24 +2045,29 @@ func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 		return call.wait(ctx)
 	}
 
-	if conn != nil {
-		m.mutex.Unlock()
+	m.mutex.Unlock()
 
-		if err := m.refreshConnectionToken(conn, token); err != nil {
-			return nil, err
-		}
-
-		if msg.Reopen && !isWatchQuery(conn.Query) {
-			return nil, fmt.Errorf("reopen cannot replace a non-watch subscription")
-		}
-
-		if conn.IsClosed() || msg.Reopen {
-			return m.reconnectContext(ctx, conn, msg.Query, nil)
-		}
-
-		return conn, nil
+	if err := m.refreshConnectionToken(conn, token); err != nil {
+		return nil, err
 	}
 
+	if msg.Reopen && !isWatchQuery(conn.Query) {
+		return nil, fmt.Errorf("reopen cannot replace a non-watch subscription")
+	}
+
+	if conn.IsClosed() || msg.Reopen {
+		return m.reconnectContext(ctx, conn, msg.Query, nil)
+	}
+
+	return conn, nil
+}
+
+// reserveAndDialLocked reserves a new initial dial while m.mutex is held,
+// releases m.mutex, and dials the upstream connection.
+func (m *Multiplexer) reserveAndDialLocked(
+	ctx context.Context, connKey connectionKey, msg Message, ownerID string,
+	clientConn *WSConnLock, token *string,
+) (*Connection, error) {
 	// Reserve initial dials so CLOSE can invalidate a subscription before its handshake finishes.
 	previous := m.createConnection(
 		msg.ClusterID, msg.UserID, msg.Path, msg.Query, clientConn, token)
@@ -2058,9 +2114,8 @@ func (m *Multiplexer) dialInitialConnection(
 		close(call.done)
 	}()
 
-	conn, err := m.establishOwnedClusterConnectionContext(
-		ctx, previous.ClusterID, previous.UserID, previous.OwnerID, previous.Path,
-		previous.Query, previous.Query, connKey.client, previous.Token)
+	conn, err := m.establishClusterConnectionContext(
+		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token)
 	if err != nil {
 		call.err = err
 

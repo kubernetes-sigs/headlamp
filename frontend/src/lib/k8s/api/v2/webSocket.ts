@@ -17,9 +17,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import { getClusterWebSocketProtocol } from '../../discoveryOrigin';
 import { makeUrl } from './makeUrl';
 
 /**
@@ -159,11 +159,10 @@ export async function openWebSocket<T>(
     path.unshift('clusters', cluster);
 
     try {
-      const kubeconfig = await findKubeconfigByClusterName(cluster);
+      const contextProtocol = await getClusterWebSocketProtocol(cluster, getUserIdFromLocalStorage);
 
-      if (kubeconfig !== null) {
-        const userID = getUserIdFromLocalStorage();
-        protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
+      if (contextProtocol !== null) {
+        protocols.push(contextProtocol);
       }
     } catch (error) {
       console.error('Error while finding kubeconfig:', error);

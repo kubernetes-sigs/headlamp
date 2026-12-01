@@ -41,7 +41,10 @@ func (r *Runner) newRootState(
 ) (*rootState, bool) {
 	rootCtx, cancel := context.WithCancel(ctx)
 
-	state := &rootState{rootID: rootID, serverURL: serverURL, fingerprint: fingerprint, ctx: rootCtx, cancel: cancel}
+	state := &rootState{
+		rootID: rootID, serverURL: serverURL, fingerprint: fingerprint, clusterKey: root.clusterKey,
+		ctx: rootCtx, cancel: cancel,
+	}
 	for _, namespace := range root.namespaces {
 		watch, ok := r.newRootWatch(state, namespace, root.restConfig)
 		if !ok {
@@ -138,10 +141,10 @@ func (r *Runner) reconcileObject(state *rootState, watch rootWatch, obj interfac
 // selector, or whose build fails, loses all of its connections.
 func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.NamespacedName) {
 	key := makeOwnerKey(state.rootID, owner.Namespace+"/"+owner.Name)
-	obj, exists := watch.Get(r.source.Descriptor().Resource, owner)
+	resource := r.source.Descriptor().Resource
 
-	accessor, ok := obj.(metav1.Object)
-	if !exists || !ok || !r.ownerMatchesSelector(accessor) {
+	accessor := watch.cachedOwner(resource, owner)
+	if accessor == nil || !r.ownerMatchesSelector(accessor) {
 		r.pruneOwner(state, key)
 		return
 	}
@@ -150,17 +153,17 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 		return
 	}
 
+	uid := accessor.GetUID()
 	generated, err := r.source.Build(state.rootID, owner, watch)
+
+	// Build reads the live informer cache. Leave a deleted or replaced owner
+	// to its next event so the connection names match the data that produced them.
+	if current := watch.cachedOwner(resource, owner); current == nil || current.GetUID() != uid {
+		return
+	}
+
 	if err != nil {
-		logger.Log(
-			logger.LevelWarn,
-			map[string]string{
-				"discoverySource": r.source.Descriptor().ID,
-				"owner":           key,
-			},
-			err,
-			"discovery: could not build connection",
-		)
+		r.logOwnerError(key, err, "discovery: could not build connection")
 		r.pruneOwner(state, key)
 
 		return
@@ -168,22 +171,17 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 
 	names := make([]string, 0, len(generated))
 	for _, entry := range generated {
-		entry.Name = nameWithOwnerUID(entry.Name, accessor.GetUID())
+		entry.Name = nameWithOwnerUID(entry.Name, uid)
 
 		context, err := r.loadGenerated(state.rootID, owner, entry)
 		if err != nil {
-			logger.Log(
-				logger.LevelWarn,
-				map[string]string{
-					"discoverySource": r.source.Descriptor().ID,
-					"owner":           key,
-				},
-				err,
-				"discovery: ignored invalid connection",
-			)
+			r.logOwnerError(key, err, "discovery: ignored invalid connection")
 
 			continue
 		}
+
+		context.Discovery.ClusterKey = state.clusterKey
+		context.Discovery.ResourceUID = string(uid)
 
 		if err = r.store.AddContext(context); err != nil {
 			logger.Log(logger.LevelWarn, map[string]string{"owner": key}, err, "discovery: failed to store connection")
@@ -193,6 +191,25 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 	}
 
 	r.removeContexts(r.recordSyncedOwner(state, key, names))
+}
+
+func (r *Runner) logOwnerError(key string, err error, message string) {
+	logger.Log(logger.LevelWarn, map[string]string{
+		"discoverySource": r.source.Descriptor().ID,
+		"owner":           key,
+	}, err, message)
+}
+
+// cachedOwner reads the metadata of the owner currently at a cache key.
+func (w rootWatch) cachedOwner(resource schema.GroupVersionResource, owner types.NamespacedName) metav1.Object {
+	obj, exists := w.Get(resource, owner)
+	if !exists {
+		return nil
+	}
+
+	accessor, _ := obj.(metav1.Object)
+
+	return accessor
 }
 
 // handleOwnerDelete removes the connections of the owner that a deleted object represents.

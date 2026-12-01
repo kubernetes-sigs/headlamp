@@ -1173,6 +1173,11 @@ func TestStoreSeedsSkipClusterInventoryAndAllowSameServerPerRoot(t *testing.T) {
 	assert.Equal(t, "seed-b", fromB.Presentation.Fields["root"])
 	assert.Equal(t, "store/seed-a", fromA.Discovery.Root)
 	assert.Equal(t, "store/seed-b", fromB.Discovery.Root)
+	assert.NotEmpty(t, fromA.Discovery.ClusterKey)
+	assert.NotEmpty(t, fromB.Discovery.ClusterKey)
+	assert.NotEqual(t, fromA.Discovery.ClusterKey, fromB.Discovery.ClusterKey)
+	assert.Equal(t, "clusterprofiles", fromA.Discovery.ResourcePlural)
+	assert.Equal(t, "multicluster.x-k8s.io/v1alpha1", fromA.Discovery.ResourceAPIVersion)
 }
 
 func TestRemovedStoreSeedStopsWatcherAndPrunesDiscoveredContexts(t *testing.T) {
@@ -1252,7 +1257,7 @@ func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
 
 	ctx := testRunnerContext(t, runner)
 	reconcileAndWaitForRoot(t, ctx, runner, "store/seed-a")
-	requireProfileContextEventually(t, store, "store/seed-a/default/from-a")
+	original := requireProfileContextEventually(t, store, "store/seed-a/default/from-a")
 
 	require.NoError(t, store.AddContext(testStoreContext(
 		"seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-b", false)))
@@ -1262,7 +1267,11 @@ func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
 	assert.Equal(t, 1, requestedTokens["token-a"])
 	assert.Equal(t, 1, requestedTokens["token-b"])
 	requireNoProfileContextEventually(t, store, "store/seed-a/default/from-a")
-	requireProfileContextEventually(t, store, "store/seed-a/default/from-b")
+	replacement := requireProfileContextEventually(t, store, "store/seed-a/default/from-b")
+	seed, err := store.GetContext("seed-a")
+	require.NoError(t, err)
+	require.Equal(t, ManagementConnectionKey(seed), replacement.Discovery.ClusterKey)
+	require.NotEqual(t, original.Discovery.ClusterKey, replacement.Discovery.ClusterKey)
 }
 
 func TestStoreSeedNamespaceChangeRestartsWatcher(t *testing.T) {

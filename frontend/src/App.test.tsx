@@ -19,6 +19,8 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import React from 'react';
 import App from './App';
+import * as discoveryOrigin from './lib/k8s/discoveryOrigin';
+import { resetAccessibleNamespacesLocally } from './lib/queryClient';
 
 vi.mock('./components/common/ReleaseNotes/ReleaseNotes', () => ({
   default: () => <div data-testid="release-notes" />,
@@ -47,4 +49,26 @@ test('renders application UI after startup is ready', async () => {
     expect(getByText(/Skip to main content/i)).toBeInTheDocument();
     expect(getByTestId('release-notes')).toBeInTheDocument();
   });
+});
+
+test('subscribes and cleans up discovery route-change observer on mount and unmount', async () => {
+  const stop = vi.fn();
+  const spy = vi.spyOn(discoveryOrigin, 'observeDiscoveryRouteChanges').mockReturnValue(stop);
+
+  try {
+    const { unmount } = render(
+      <React.Suspense fallback="Loading...">
+        <App />
+      </React.Suspense>
+    );
+
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(resetAccessibleNamespacesLocally);
+    });
+
+    unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
 });

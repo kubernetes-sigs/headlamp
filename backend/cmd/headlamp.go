@@ -39,6 +39,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,6 +96,8 @@ type HeadlampConfig struct {
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	helmHandler       *helm.Handler
+	// discoveryHubClusterKey identifies the in-cluster connection before mounted contexts are loaded.
+	discoveryHubClusterKey string
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -863,7 +866,9 @@ func globalOidcConfig(config *HeadlampConfig) *kubeconfig.OidcConfig {
 	}
 }
 
+// setupInClusterContext registers the pod's connection before loading mounted contexts.
 func setupInClusterContext(config *HeadlampConfig) {
+	config.discoveryHubClusterKey = ""
 	if config.UnsafeUseServiceAccountToken {
 		logger.Log(
 			logger.LevelWarn,
@@ -893,6 +898,10 @@ func setupInClusterContext(config *HeadlampConfig) {
 		return
 	}
 
+	registerInClusterContext(config, inClusterContext)
+}
+
+func registerInClusterContext(config *HeadlampConfig, inClusterContext *kubeconfig.Context) {
 	if err := inClusterContext.SetupProxy(); err != nil {
 		logger.Log(logger.LevelError, nil, err, "Failed to setup proxy for in-cluster context")
 
@@ -901,7 +910,22 @@ func setupInClusterContext(config *HeadlampConfig) {
 
 	if err := config.KubeConfigStore.AddContext(inClusterContext); err != nil {
 		logger.Log(logger.LevelError, nil, err, "Failed to add in-cluster context")
+
+		return
 	}
+
+	config.discoveryHubClusterKey = inClusterDiscoveryKey(inClusterContext)
+}
+
+// In-cluster discovery watches the pod's API server directly, even when the
+// registered connection sends user requests through an OIDC API proxy.
+func inClusterDiscoveryKey(hub *kubeconfig.Context) string {
+	proxy, err := hub.APIProxy()
+	if err != nil || proxy != nil {
+		return ""
+	}
+
+	return clusterdiscovery.ManagementConnectionKey(hub)
 }
 
 // loadKubeConfigClusters loads clusters from the user-configured kubeconfig file.
@@ -2086,7 +2110,7 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 		contextKey != clusterName &&
 		errors.Is(err, cache.ErrNotFound) {
 		if explicit, _ := r.Context().Value(
-			explicitWebSocketCapabilityKey{},
+			explicitWebSocketRouteKey{},
 		).(bool); explicit {
 			return contextKey, nil, err
 		}
@@ -2884,6 +2908,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 		return clusters
 	}
 
+	managementClusters := discoveryManagementClusters(contexts)
 	for _, context := range contexts {
 		if c.UseInCluster && context.Source == kubeconfig.DynamicCluster {
 			if !context.Internal || ownerID == "" || context.OwnerID != ownerID {
@@ -2914,7 +2939,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 			continue
 		}
 
-		metadata := clusterMetadata(context)
+		metadata := clusterMetadata(context, managementClusters)
 		if c.UseInCluster && context.Internal &&
 			context.Source == kubeconfig.DynamicCluster {
 			metadata["isStateless"] = true
@@ -4671,9 +4696,29 @@ func (c *HeadlampConfig) invalidateDynamicOwnerConnections(ownerID string) {
 	}
 }
 
+// discoveryManagementClusters resolves watched connection keys against the same store
+// snapshot used for /config, including origins published before a connection changed.
+func discoveryManagementClusters(contexts []*kubeconfig.Context) map[string]string {
+	if !slices.ContainsFunc(contexts, func(c *kubeconfig.Context) bool {
+		return c.Discovery != nil && c.Discovery.ClusterKey != ""
+	}) {
+		return nil
+	}
+
+	names := make(map[string]string)
+
+	for _, c := range contexts {
+		if key := clusterdiscovery.ManagementConnectionKey(c); key != "" {
+			names[key] = c.Name
+		}
+	}
+
+	return names
+}
+
 // clusterMetadata returns the public metadata of a context that clients receive with the
 // cluster: its source, origin, discovery metadata and presentation.
-func clusterMetadata(context *kubeconfig.Context) map[string]interface{} {
+func clusterMetadata(context *kubeconfig.Context, managementClusters map[string]string) map[string]interface{} {
 	metadata := map[string]interface{}{
 		"source":     context.SourceStr(),
 		"canRename":  context.CanRename(),
@@ -4692,6 +4737,21 @@ func clusterMetadata(context *kubeconfig.Context) map[string]interface{} {
 
 	for key, value := range context.DiscoveryMetadata {
 		metadata[key] = value
+	}
+
+	// Set after the source's metadata so a source cannot replace the engine's value.
+	if origin := context.Discovery; origin != nil {
+		metadata["discoveryOrigin"] = map[string]interface{}{
+			"cluster":  managementClusters[origin.ClusterKey],
+			"entryKey": origin.Entry,
+			"resource": map[string]string{
+				"apiVersion": origin.ResourceAPIVersion,
+				"plural":     origin.ResourcePlural,
+				"namespace":  origin.Namespace,
+				"name":       origin.Name,
+				"uid":        origin.ResourceUID,
+			},
+		}
 	}
 
 	if context.Source == kubeconfig.ClusterInventory && context.ClusterInventory != nil {
@@ -4720,6 +4780,7 @@ func startDiscoverySources(ctx context.Context, config *HeadlampConfig, defaults
 		options.OIDC = globalOidcConfig(config)
 		options.HubConfig = defaults.HubConfig
 		options.HubNamespace = defaults.HubNamespace
+		options.HubClusterKey = config.discoveryHubClusterKey
 		options.DiscoverFromStore = !config.UseInCluster
 
 		runner, err := clusterdiscovery.NewRunner(options, source)
