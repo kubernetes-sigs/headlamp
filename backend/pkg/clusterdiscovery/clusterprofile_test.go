@@ -631,32 +631,24 @@ func TestClusterProfileDeletePrunesContextOutsideRunnerLock(t *testing.T) {
 	})
 	store.runner = runner
 
-	state := &rootState{rootID: inClusterRootID}
-	profileKey := makeOwnerKey(state.rootID, "default/spoke-a")
-	contextName := contextNameFromProfileKey(profileKey, "provider")
-	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: contextName}))
+	profile := clusterProfile("spoke-a", "provider", "https://spoke-a.example.com")
+	client := ciafake.NewSimpleClientset(profile)
+	runner.source.(*clusterProfileSource).clientForConfig = func(*rest.Config) (ciaclient.Interface, error) {
+		return client, nil
+	}
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	key := makeOwnerKey(inClusterRootID, "default/spoke-a")
+	requireProfileContextEventually(t, store, key)
 
-	runner.mu.Lock()
-	runner.roots[state.rootID] = state
-	runner.ownerKeysByRoot[state.rootID] = map[string]string{profileKey: "default"}
-	runner.owners[profileKey] = ownerState{contextNames: []string{contextName}}
-	runner.mu.Unlock()
-
-	runner.handleOwnerDelete(state, &apisv1alpha1.ClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "default",
-			Name:      "spoke-a",
-		},
-	})
-
+	profiles := client.ApisV1alpha1().ClusterProfiles(profile.Namespace)
+	require.NoError(t, profiles.Delete(ctx, profile.Name, metav1.DeleteOptions{}))
+	requireNoProfileContextEventually(t, store, key)
 	assert.False(t, store.removeWhileLocked.Load())
 
-	_, err := store.GetContext(contextName)
-	require.Error(t, err)
-
 	runner.mu.Lock()
-	_, profileExists := runner.owners[profileKey]
-	_, rootProfileExists := runner.ownerKeysByRoot[state.rootID][profileKey]
+	_, profileExists := runner.owners[key]
+	_, rootProfileExists := runner.ownerKeysByRoot[inClusterRootID][key]
 	runner.mu.Unlock()
 
 	assert.False(t, profileExists)

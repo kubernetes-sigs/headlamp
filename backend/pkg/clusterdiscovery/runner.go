@@ -43,6 +43,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/util/workqueue"
 )
 
 const (
@@ -50,8 +51,10 @@ const (
 	DefaultRootReconcileInterval = 5 * time.Minute
 	// DefaultNoCRDCacheTTL is the default TTL for API servers that do not have the owner CRD.
 	DefaultNoCRDCacheTTL = 2 * time.Hour
-	inClusterRootID      = "in-cluster"
-	storeRootPrefix      = "store/"
+	// Each verification worker can wait on management API metadata independently.
+	ownerVerificationWorkers = 4
+	inClusterRootID          = "in-cluster"
+	storeRootPrefix          = "store/"
 )
 
 // Structured-log field names that recur across many log sites.
@@ -126,9 +129,12 @@ type rootState struct {
 
 // rootWatch pairs a resource informer with the factory that owns it.
 type rootWatch struct {
-	namespace string
-	resources []ResourceWatch
-	informer  cache.SharedIndexInformer
+	namespace           string
+	resources           []ResourceWatch
+	owners              workqueue.TypedInterface[types.NamespacedName]
+	verifications       workqueue.TypedRateLimitingInterface[types.NamespacedName]
+	pendingVerification func(types.NamespacedName, Snapshot) metadataCheck
+	informer            cache.SharedIndexInformer
 }
 
 // rootConfig contains the Kubernetes client config and watched namespaces for one root.
@@ -140,7 +146,9 @@ type rootConfig struct {
 
 // ownerState tracks the Headlamp context created from one owner.
 type ownerState struct {
-	contextNames []string
+	contextNames    []string
+	uid             types.UID
+	rootFingerprint string
 }
 
 // ValidateOIDC checks that the OIDC settings discovery needs to authenticate users are present.
@@ -404,19 +412,59 @@ func (r *Runner) runRootInformer(state *rootState) {
 		for _, resource := range watch.resources {
 			resource.Factory.Start(state.ctx.Done())
 		}
-		go r.waitForRootWatchSync(state, watch)
+		go r.runOwnerQueue(state, watch)
 	}
 
 	<-state.ctx.Done()
 }
 
-// waitForRootWatchSync prunes stale owners after one namespace cache has synced.
-func (r *Runner) waitForRootWatchSync(state *rootState, watch rootWatch) {
+// runOwnerQueue reconciles owner keys after the namespace caches have synchronized.
+func (r *Runner) runOwnerQueue(state *rootState, watch rootWatch) {
 	if !cache.WaitForCacheSync(state.ctx.Done(), watch.hasSynced) {
 		return
 	}
 
 	r.completeRootWatchSyncFromCache(state, watch)
+
+	var workers sync.WaitGroup
+
+	if watch.verifications != nil {
+		for range ownerVerificationWorkers {
+			workers.Go(func() { r.runVerifications(state, watch) })
+		}
+	}
+
+	for {
+		owner, shutdown := watch.owners.Get()
+		if shutdown {
+			break
+		}
+
+		r.syncCachedOwner(state, watch, owner)
+		watch.owners.Done(owner)
+	}
+
+	workers.Wait()
+}
+
+// Only metadata workers can block on the management API. Each key is handed
+// to one worker at a time until Done, including during retries.
+func (r *Runner) runVerifications(state *rootState, watch rootWatch) {
+	for state.ctx.Err() == nil {
+		owner, shutdown := watch.verifications.Get()
+		if shutdown {
+			return
+		}
+
+		if err := r.verifyOwner(state, watch, owner); err != nil {
+			r.logOwnerError(makeOwnerKey(state.rootID, owner.String()), err, "discovery: could not verify owner")
+			watch.verifications.AddRateLimited(owner)
+		} else {
+			watch.verifications.Forget(owner)
+		}
+
+		watch.verifications.Done(owner)
+	}
 }
 
 // handleRootWatchError reacts to owner watch errors for one namespace of a root.
@@ -435,7 +483,7 @@ func (r *Runner) handleRootWatchError(state *rootState, namespace string, err er
 }
 
 // recordSyncedOwner records current connections and returns names no longer advertised.
-func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, contextNames []string) []string {
+func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, uid types.UID, contextNames []string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -451,7 +499,7 @@ func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, contextNam
 		}
 	}
 
-	r.owners[ownerKey] = ownerState{contextNames: contextNames}
+	r.owners[ownerKey] = ownerState{contextNames: contextNames, uid: uid, rootFingerprint: state.fingerprint}
 
 	return removed
 }
@@ -485,7 +533,9 @@ func (r *Runner) completeRootWatchSyncFromCache(state *rootState, watch rootWatc
 	r.removeContexts(contextNames)
 
 	for _, obj := range watch.informer.GetIndexer().List() {
-		r.reconcileObject(state, watch, obj)
+		for _, owner := range objectOwner(obj) {
+			watch.owners.Add(owner)
+		}
 	}
 }
 

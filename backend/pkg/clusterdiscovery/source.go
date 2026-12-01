@@ -17,6 +17,7 @@ limitations under the License.
 package clusterdiscovery
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -98,13 +99,51 @@ type ResourceWatch struct {
 	Factory InformerFactory
 	// Informer caches the objects of Resource.
 	Informer cache.SharedIndexInformer
+	// pendingVerification returns the management API check still needed for these cached inputs.
+	pendingVerification func(types.NamespacedName, Snapshot) metadataCheck
 }
+
+// A nil check means these inputs can be reconciled entirely from the cache.
+type metadataCheck func(context.Context) (bool, error)
 
 // Snapshot gives adapters access to the current resource caches within one namespace watch.
 type Snapshot interface {
 	// Get returns the cached object of a watched resource by namespace and name, and
 	// whether it exists.
 	Get(resource schema.GroupVersionResource, owner types.NamespacedName) (interface{}, bool)
+}
+
+// observedSnapshot keeps the exact cache entries checked by a source for Build.
+type observedSnapshot struct {
+	live    Snapshot
+	objects map[resourceKey]interface{}
+}
+
+type resourceKey struct {
+	resource schema.GroupVersionResource
+	owner    types.NamespacedName
+}
+
+func (s observedSnapshot) Get(resource schema.GroupVersionResource, owner types.NamespacedName) (interface{}, bool) {
+	key := resourceKey{resource, owner}
+
+	obj, read := s.objects[key]
+	if !read {
+		obj, _ = s.live.Get(resource, owner)
+		s.objects[key] = obj
+	}
+
+	return obj, obj != nil
+}
+
+func (s observedSnapshot) current() bool {
+	for key, checked := range s.objects {
+		if obj, _ := s.live.Get(key.resource, key.owner); obj != checked {
+			return false
+		}
+	}
+
+	return true
 }
 
 // GeneratedKubeconfig is one stable connection produced by a source owner.
