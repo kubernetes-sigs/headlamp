@@ -76,7 +76,8 @@ ClusterProfile access; `*` cannot be combined with named namespaces. The default
 label selector excludes profiles carrying `headlamp.dev/ignore`.
 
 Each valid `status.accessProviders` entry becomes a selectable connection, with
-`-<access-provider-name>` appended to its context name. Its `cluster` supplies the
+`-<access-provider-name>` and a hash of the ClusterProfile's UID appended to its
+context name. Its `cluster` supplies the
 HTTPS endpoint, inline CA data, TLS settings, and proxy URL. Invalid entries are
 excluded independently. Provider names do not select credentials.
 Headlamp does not execute access-provider plugins or read cluster credentials
@@ -103,6 +104,14 @@ The management identity needs `get`, `list`, and `watch` on `clusters` in
 `cluster.x-k8s.io` and core `secrets` in the selected namespaces.
 See [Cluster API discovery](../../development/cluster-api-discovery.md) for the Secret
 contract and supported settings.
+
+### Upgrading Cluster Inventory and Cluster API connections
+
+Cluster Inventory and Cluster API connection names now include a hash of the
+ClusterProfile or Cluster UID. When upgrading from a version without this suffix,
+existing connections receive new names even if the Kubernetes resources are
+unchanged. Open each connection and sign in again, update bookmarked URLs, and
+reapply any Headlamp settings saved under the old connection name.
 
 ### Namespace discovery for namespace-scoped users
 
