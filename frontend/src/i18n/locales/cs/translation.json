@@ -1040,6 +1040,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "použito",
   "Scheduling Enabled": "Plánování povoleno",
   "Scheduling Disabled (Drained)": "",
