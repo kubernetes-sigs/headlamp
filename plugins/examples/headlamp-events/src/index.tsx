@@ -20,6 +20,7 @@
  */
 import {
   DefaultHeadlampEvents,
+  getPluginTranslation,
   HeadlampEvent,
   registerAppBarAction,
   registerHeadlampEventCallback,
@@ -28,18 +29,47 @@ import { useSnackbar } from 'notistack';
 import React from 'react';
 
 let alreadyRegisteredEventHandler = false;
+const pluginName = '@headlamp-k8s/headlamp-events';
+
+type TranslatedEvent = {
+  event: HeadlampEvent;
+  message: string;
+};
+
+/**
+ * Read a resource name from an event payload when one is available.
+ *
+ * @param event The Headlamp event whose optional `data.resource` is inspected.
+ * @returns The resource name, or `undefined` for payloads without a named resource.
+ */
+function getResourceName(event: HeadlampEvent): string | undefined {
+  if (!event.data || typeof event.data !== 'object' || !('resource' in event.data)) {
+    return undefined;
+  }
+
+  const resource = event.data.resource as { getName?: () => string } | undefined;
+  return resource?.getName?.();
+}
 
 function EventNotifier() {
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
-  const [currentEvent, setCurrentEvent] = React.useState(null);
+  const [currentEvent, setCurrentEvent] = React.useState<TranslatedEvent | null>(null);
   const snackbarKey = React.useRef('');
   const timeoutHandler = React.useRef<NodeJS.Timeout | null>(null);
 
   React.useEffect(() => {
     // This should happen only once
     if (!alreadyRegisteredEventHandler) {
-      registerHeadlampEventCallback((event: HeadlampEvent) => {
-        setCurrentEvent(event);
+      registerHeadlampEventCallback(async (event: HeadlampEvent) => {
+        const t = await getPluginTranslation(pluginName);
+        const resourceName = getResourceName(event);
+        const message = resourceName
+          ? t('Headlamp Event: {{type}}, {{name}}', {
+              type: event.type,
+              name: resourceName,
+            })
+          : t('Headlamp Event: {{type}}', { type: event.type });
+        setCurrentEvent({ event, message });
       });
       alreadyRegisteredEventHandler = true;
     }
@@ -50,29 +80,21 @@ function EventNotifier() {
       return;
     }
 
-    const k8sResource = currentEvent.data.resource;
+    const { event, message } = currentEvent;
 
     // Ignore OBJECT_EVENTS for now
-    if (currentEvent.type === DefaultHeadlampEvents.OBJECT_EVENTS) {
+    if (event.type === DefaultHeadlampEvents.OBJECT_EVENTS) {
       return;
     }
 
-    let msg = '';
-    // If we have a resource, we can show its name in the snackbar
-    if (!!k8sResource) {
-      msg = `Headlamp Event: ${currentEvent.type}, ${k8sResource.getName()}`;
-    } else {
-      msg = `Headlamp Event: ${currentEvent.type}`;
-    }
-
-    if (snackbarKey.current !== currentEvent.type || !timeoutHandler.current) {
+    if (snackbarKey.current !== event.type || !timeoutHandler.current) {
       if (!!snackbarKey.current) {
         closeSnackbar(snackbarKey.current);
       }
-      snackbarKey.current = currentEvent.type;
+      snackbarKey.current = event.type;
 
-      enqueueSnackbar(msg, {
-        key: currentEvent.type,
+      enqueueSnackbar(message, {
+        key: event.type,
         anchorOrigin: {
           vertical: 'bottom',
           horizontal: 'center',
@@ -88,11 +110,11 @@ function EventNotifier() {
     }
 
     timeoutHandler.current = setTimeout(() => {
-      closeSnackbar(currentEvent.type);
+      closeSnackbar(event.type);
 
       timeoutHandler.current = null;
 
-      if (snackbarKey.current === currentEvent.type) {
+      if (snackbarKey.current === event.type) {
         snackbarKey.current = '';
       }
     }, 5000);

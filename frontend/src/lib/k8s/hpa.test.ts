@@ -100,11 +100,14 @@ describe('HPA class', () => {
   it('returns base object and status getter', () => {
     const base = HPA.getBaseObject();
     expect(base.spec).toEqual({
-      maxReplicas: 0,
-      minReplicas: 0,
+      maxReplicas: 10,
+      minReplicas: 1,
       scaleTargetRef: { apiVersion: '', kind: '', name: '' },
       metrics: [],
     });
+    // What the API server accepts: 1 <= minReplicas <= maxReplicas.
+    expect(base.spec.minReplicas).toBeGreaterThanOrEqual(1);
+    expect(base.spec.maxReplicas).toBeGreaterThanOrEqual(base.spec.minReplicas);
 
     const hpa = new HPA(JSON.parse(JSON.stringify(mockHpaData)));
     expect(hpa.status.currentReplicas).toBe(1);
@@ -283,8 +286,42 @@ describe('HPA class', () => {
       },
     } as any);
     const partialMetrics = hpaPartialStatus.metrics(mockT);
-    expect(partialMetrics[0].value).toBe('<unknown>% (<unknown>)/0%');
-    expect(partialMetrics[0].shortValue).toBe('<unknown>% /0%');
+    expect(partialMetrics[0].value).toBe('<unknown>/0%');
+    expect(partialMetrics[0].shortValue).toBe('<unknown>/0%');
+
+    // ContainerResource Utilization with averageUtilization of 0 should show 0%, not <unknown>
+    const hpaContainerZero = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'app',
+              name: 'cpu',
+              target: { type: 'Utilization', averageUtilization: 50 },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'app',
+              name: 'cpu',
+              current: { averageUtilization: 0 },
+            },
+          },
+        ],
+      },
+    } as any);
+    const containerZeroMetrics = hpaContainerZero.metrics(mockT);
+    expect(containerZeroMetrics[0].value).toBe('0%/50%');
+    expect(containerZeroMetrics[0].shortValue).toBe('0%/50%');
   });
 
   it('resolves referenceObject when target kind is known and returns null otherwise', () => {

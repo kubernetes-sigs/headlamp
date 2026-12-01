@@ -22,6 +22,7 @@ import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
 import { KubeObject } from '../../KubeObject';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
+import { useClusterEndpoints } from './hooks';
 import {
   DEFAULT_LIST_LIMIT,
   getResourceIdentity,
@@ -204,6 +205,43 @@ const mockNodeClass = class {
   }
 } as any;
 
+const mockMixedVersionClass = class {
+  static apiVersion = ['networking.k8s.io/v1', 'networking.k8s.io/v1beta1'];
+  static apiName = 'servicecidrs';
+  static kind = 'ServiceCIDR';
+  static apiEndpoint = {
+    apiInfo: [
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1' },
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1beta1' },
+    ],
+  };
+
+  constructor(public jsonData: any) {}
+
+  get metadata() {
+    return this.jsonData?.metadata;
+  }
+} as any;
+
+/**
+ * The watch hooks resolve an endpoint per cluster, because clusters can serve
+ * different versions of the same resource. These tests watch a single version, so
+ * every cluster they use maps to the same one.
+ */
+const podsEndpointEverywhere = Object.fromEntries(
+  [
+    'default',
+    'cluster-1',
+    'cluster-2',
+    'cluster-a',
+    'cluster-b',
+    'my-cluster',
+    'other-cluster',
+    'restricted',
+    'unrestricted',
+  ].map(cluster => [cluster, { version: 'v1', resource: 'pods' }])
+);
+
 function makeListResponse({
   kind = 'PodList',
   items = [],
@@ -253,6 +291,89 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+describe('useClusterEndpoints', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('updates endpoint errors when the scope and status change with the same message', async () => {
+    const endpoints = [
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1' },
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1beta1' },
+    ];
+    let status = 403;
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const namespace = url.toString().includes('namespaces/first') ? 'first' : 'second';
+      throw new ApiError('Unreachable', {
+        status,
+        cluster: options?.cluster,
+        namespace,
+      });
+    });
+    const queryClient = new QueryClient();
+    const { result, rerender } = renderHook(
+      ({ namespace }) =>
+        useClusterEndpoints(endpoints, ['cluster-a'], {
+          'cluster-a': [namespace],
+        }),
+      {
+        initialProps: { namespace: 'first' },
+        wrapper: queryClientWrapper(queryClient),
+      }
+    );
+
+    await waitFor(() => expect(result.current.errorByCluster['cluster-a']?.status).toBe(403));
+
+    status = 502;
+    rerender({ namespace: 'second' });
+
+    await waitFor(() => {
+      expect(result.current.errorByCluster['cluster-a']).toMatchObject({
+        status: 502,
+        cluster: 'cluster-a',
+        namespace: 'second',
+        message: 'Unreachable',
+      });
+    });
+  });
+
+  it('drops a cached endpoint when the same probe scope later fails', async () => {
+    const endpoints = [
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1' },
+      { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1beta1' },
+    ];
+    let serving = true;
+    mockClusterFetch.mockImplementation(async (url: string | URL) => {
+      if (serving && url.toString().includes('/v1/')) {
+        return {} as any;
+      }
+      throw new ApiError(serving ? 'not found' : 'Unreachable', {
+        status: serving ? 404 : 502,
+      });
+    });
+    const queryClient = new QueryClient();
+    const { result } = renderHook(
+      () => useClusterEndpoints(endpoints, ['cluster-a'], { 'cluster-a': ['namespace-a'] }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => expect(result.current.endpointByCluster['cluster-a']?.version).toBe('v1'));
+
+    serving = false;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['endpoints', 'cluster-a'] });
+    });
+
+    await waitFor(() => {
+      expect(result.current.endpointByCluster['cluster-a']).toBeUndefined();
+      expect(result.current.errorByCluster['cluster-a']).toMatchObject({
+        status: 502,
+        message: 'Unreachable',
+      });
+    });
+  });
+});
 
 describe('isWatchedListStillRequested', () => {
   // Regression test for 9542b5cb5: an empty-string namespace means "all namespaces"
@@ -379,7 +500,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '1' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
         }),
       {
         wrapper: ({ children }) => (
@@ -405,7 +526,7 @@ describe('useWatchKubeObjectLists', () => {
             { cluster: 'default', resourceVersion: '1', namespace: 'a' },
             { cluster: 'default', resourceVersion: '1', namespace: 'b' },
           ],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
         }),
       {
         wrapper: ({ children }) => (
@@ -465,11 +586,19 @@ describe('useWatchKubeObjectLists', () => {
     });
 
     // When watching lists
-    renderHook(() => useWatchKubeObjectLists({ kubeObjectClass, lists, endpoint }), {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-      ),
-    });
+    renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass,
+          lists,
+          endpointByCluster: podsEndpointEverywhere,
+        }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      }
+    );
 
     // And receiving updates
     const connectionToNamespaceA = useWebSocketSpy.mock.calls[0][0].connections[0];
@@ -495,13 +624,103 @@ describe('useWatchKubeObjectLists', () => {
     ).toBe(objectB);
   });
 
+  it('uses each legacy watch endpoint for updates and recovery', () => {
+    const useWebSocketSpy = vi.spyOn(websocket, 'useWebSockets');
+    const onReconnect = vi.fn();
+    const queryClient = new QueryClient();
+    const endpointByCluster = {
+      'cluster-a': {
+        group: 'networking.k8s.io',
+        resource: 'servicecidrs',
+        version: 'v1',
+      },
+      'cluster-b': {
+        group: 'networking.k8s.io',
+        resource: 'servicecidrs',
+        version: 'v1beta1',
+      },
+    };
+    const lists = [
+      { cluster: 'cluster-a', namespace: 'default', resourceVersion: '100' },
+      { cluster: 'cluster-b', namespace: 'default', resourceVersion: '200' },
+    ];
+    const keyA = kubeObjectListQuery(
+      mockMixedVersionClass,
+      endpointByCluster['cluster-a'],
+      'default',
+      'cluster-a',
+      {}
+    ).queryKey;
+    const keyB = kubeObjectListQuery(
+      mockMixedVersionClass,
+      endpointByCluster['cluster-b'],
+      'default',
+      'cluster-b',
+      {}
+    ).queryKey;
+    queryClient.setQueryData(keyA, {
+      list: { kind: 'ServiceCIDRList', items: [], metadata: { resourceVersion: '100' } },
+      cluster: 'cluster-a',
+    });
+    queryClient.setQueryData(keyB, {
+      list: { kind: 'ServiceCIDRList', items: [], metadata: { resourceVersion: '200' } },
+      cluster: 'cluster-b',
+    });
+
+    renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockMixedVersionClass,
+          endpointByCluster,
+          lists,
+          onReconnect,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    const connections = useWebSocketSpy.mock.calls.at(-1)?.[0].connections ?? [];
+    const connectionA = connections.find(connection => connection.cluster === 'cluster-a')!;
+    const connectionB = connections.find(connection => connection.cluster === 'cluster-b')!;
+    expect(connectionA.url).toContain('/networking.k8s.io/v1/');
+    expect(connectionB.url).toContain('/networking.k8s.io/v1beta1/');
+
+    act(() => {
+      connectionA.onMessage({
+        type: 'ADDED',
+        object: { metadata: { name: 'cidr-a', resourceVersion: '101' } },
+      });
+      connectionB.onMessage({
+        type: 'ADDED',
+        object: { metadata: { name: 'cidr-b', resourceVersion: '201' } },
+      });
+    });
+    expect((queryClient.getQueryData(keyA) as ListResponse<any>).list.items).toHaveLength(1);
+    expect((queryClient.getQueryData(keyA) as ListResponse<any>).list.items[0].metadata.name).toBe(
+      'cidr-a'
+    );
+    expect((queryClient.getQueryData(keyB) as ListResponse<any>).list.items).toHaveLength(1);
+    expect((queryClient.getQueryData(keyB) as ListResponse<any>).list.items[0].metadata.name).toBe(
+      'cidr-b'
+    );
+
+    act(() => {
+      connectionA.onMessage({
+        type: 'ERROR',
+        object: { kind: 'Status', code: 410, reason: 'Expired' },
+      });
+      connectionB.onClose?.();
+    });
+    expect(onReconnect).toHaveBeenCalledWith('cluster-a', 'default', '');
+    expect(onReconnect).toHaveBeenCalledWith('cluster-b', 'default', '201');
+  });
+
   it('should not call WebSocketManager.subscribe when multiplexer is disabled', () => {
     renderHook(
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '1' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
         }),
       {
         wrapper: ({ children }) => (
@@ -522,7 +741,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'a' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -548,7 +767,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'a' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
         }),
       {
         wrapper: ({ children }) => (
@@ -575,7 +794,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'a' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -609,7 +828,7 @@ describe('useWatchKubeObjectLists', () => {
             { cluster: 'default', resourceVersion: '100', namespace: 'ns-a' },
             { cluster: 'default', resourceVersion: '200', namespace: 'ns-b' },
           ],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -644,7 +863,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           watchQueryParams,
           onReconnect,
         }),
@@ -705,7 +924,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '', namespace: 'ns-cached' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -740,7 +959,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'a' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -792,7 +1011,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'a' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -855,7 +1074,7 @@ describe('useWatchKubeObjectLists', () => {
             { cluster: 'default', resourceVersion: '100', namespace: 'ns-a' },
             { cluster: 'default', resourceVersion: '200', namespace: 'ns-b' },
           ],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -896,14 +1115,13 @@ describe('useWatchKubeObjectLists', () => {
     const useWebSocketSpy = vi.spyOn(websocket, 'useWebSockets');
     const onReconnect = vi.fn();
     const queryClient = new QueryClient();
-    const endpoint = { version: 'v1', resource: 'pods' };
 
     renderHook(
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           watchQueryParams: {},
           onReconnect,
         }),
@@ -923,14 +1141,13 @@ describe('useWatchKubeObjectLists', () => {
     const useWebSocketSpy = vi.spyOn(websocket, 'useWebSockets');
     const onReconnect = vi.fn();
     const queryClient = new QueryClient();
-    const endpoint = { version: 'v1', resource: 'pods' };
 
     renderHook(
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '', namespace: 'ns-empty' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -968,7 +1185,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -1018,7 +1235,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -1056,14 +1273,13 @@ describe('useWatchKubeObjectLists', () => {
     const useWebSocketSpy = vi.spyOn(websocket, 'useWebSockets');
     const onReconnect = vi.fn();
     const queryClient = new QueryClient();
-    const endpoint = { version: 'v1', resource: 'pods' };
 
     renderHook(
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -1095,7 +1311,7 @@ describe('useWatchKubeObjectLists', () => {
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
             lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             onReconnect,
           }),
         {
@@ -1132,7 +1348,7 @@ describe('useWatchKubeObjectLists', () => {
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
             lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             onReconnect,
           }),
         {
@@ -1185,7 +1401,7 @@ describe('useWatchKubeObjectLists', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'default', resourceVersion: '100', namespace: 'default' }],
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           onReconnect,
         }),
       {
@@ -3636,7 +3852,7 @@ describe('useKubeObjectList', () => {
 
     // ns-a reconnects with its cursor 100, while healthy sibling ns-b retains its starting connection URL (200)
     await waitFor(() => {
-      const latestConnections = spy.mock.calls.at(-1)?.[0].connections;
+      const latestConnections = spy.mock.calls.at(-1)?.[0].connections ?? [];
       const currentA = latestConnections?.find((c: any) => c.url.includes('ns-a'));
       const currentB = latestConnections?.find((c: any) => c.url.includes('ns-b'));
       expect(currentA?.url).toContain('resourceVersion=100');
@@ -3654,7 +3870,7 @@ describe('useKubeObjectList', () => {
 
     // Only on its own disconnect does ns-b reconnect using its advanced cursor 250
     await waitFor(() => {
-      const latestConnections = spy.mock.calls.at(-1)?.[0].connections;
+      const latestConnections = spy.mock.calls.at(-1)?.[0].connections ?? [];
       const reconnectedB = latestConnections?.find((c: any) => c.url.includes('ns-b'));
       expect(reconnectedB?.url).toContain('resourceVersion=250');
     });
@@ -4582,7 +4798,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
         }),
       {
@@ -4612,7 +4828,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
         }),
       {
@@ -4643,6 +4859,101 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     );
   });
 
+  it('uses each multiplexed watch endpoint for updates and recovery', () => {
+    const onReconnect = vi.fn();
+    const queryClient = new QueryClient();
+    const endpointByCluster = {
+      'cluster-a': {
+        group: 'networking.k8s.io',
+        resource: 'servicecidrs',
+        version: 'v1',
+      },
+      'cluster-b': {
+        group: 'networking.k8s.io',
+        resource: 'servicecidrs',
+        version: 'v1beta1',
+      },
+    };
+    const lists = [
+      { cluster: 'cluster-a', namespace: 'default', resourceVersion: '100' },
+      { cluster: 'cluster-b', namespace: 'default', resourceVersion: '200' },
+    ];
+    const keyA = kubeObjectListQuery(
+      mockMixedVersionClass,
+      endpointByCluster['cluster-a'],
+      'default',
+      'cluster-a',
+      {}
+    ).queryKey;
+    const keyB = kubeObjectListQuery(
+      mockMixedVersionClass,
+      endpointByCluster['cluster-b'],
+      'default',
+      'cluster-b',
+      {}
+    ).queryKey;
+    queryClient.setQueryData(keyA, {
+      list: { kind: 'ServiceCIDRList', items: [], metadata: { resourceVersion: '100' } },
+      cluster: 'cluster-a',
+    });
+    queryClient.setQueryData(keyB, {
+      list: { kind: 'ServiceCIDRList', items: [], metadata: { resourceVersion: '200' } },
+      cluster: 'cluster-b',
+    });
+
+    renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockMixedVersionClass,
+          endpointByCluster,
+          lists,
+          onReconnect,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    expect(mockSubscribe).toHaveBeenCalledTimes(2);
+    const subscriptionA = mockSubscribe.mock.calls.find(call => call[0] === 'cluster-a')!;
+    const subscriptionB = mockSubscribe.mock.calls.find(call => call[0] === 'cluster-b')!;
+    expect(subscriptionA[1]).toContain('/networking.k8s.io/v1/');
+    expect(subscriptionB[1]).toContain('/networking.k8s.io/v1beta1/');
+    expect(subscriptionA[2]).toContain('resourceVersion=100');
+    expect(subscriptionB[2]).toContain('resourceVersion=200');
+
+    act(() => {
+      subscriptionA[3]({
+        type: 'ADDED',
+        object: { metadata: { name: 'cidr-a', resourceVersion: '101' } },
+      });
+      subscriptionB[3]({
+        type: 'ADDED',
+        object: { metadata: { name: 'cidr-b', resourceVersion: '201' } },
+      });
+    });
+    expect((queryClient.getQueryData(keyA) as ListResponse<any>).list.items[0].metadata.name).toBe(
+      'cidr-a'
+    );
+    expect((queryClient.getQueryData(keyB) as ListResponse<any>).list.items[0].metadata.name).toBe(
+      'cidr-b'
+    );
+
+    act(() => {
+      subscriptionA[3]({
+        type: 'ERROR',
+        object: { kind: 'Status', code: 410, reason: 'Expired' },
+      });
+      subscriptionB[5]();
+    });
+    expect(onReconnect).toHaveBeenCalledWith('cluster-a', 'default', '');
+    expect(onReconnect).toHaveBeenCalledWith(
+      'cluster-b',
+      'default',
+      '201',
+      undefined,
+      'networking.k8s.io/v1beta1/servicecidrs'
+    );
+  });
+
   it('should handle non-namespaced resources', () => {
     const lists = [{ cluster: 'cluster-a', resourceVersion: '1' }];
 
@@ -4650,7 +4961,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
         }),
       {
@@ -4678,7 +4989,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
           lists: [{ cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' }],
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
         }),
       {
         wrapper: ({ children }) => (
@@ -4704,7 +5015,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           lists: [{ cluster: 'default', namespace: 'a', resourceVersion: '1' }],
         }),
       { wrapper: queryClientWrapper(queryClient) }
@@ -4839,7 +5150,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
         }),
       {
@@ -4864,7 +5175,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -4906,7 +5217,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           watchQueryParams: {},
           onReconnect,
@@ -4962,7 +5273,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -5031,7 +5342,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       ({ listsProp }) =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint,
+          endpointByCluster: podsEndpointEverywhere,
           lists: listsProp,
           onReconnect,
         }),
@@ -5113,7 +5424,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       ({ listsProp }) =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists: listsProp,
         }),
       {
@@ -5167,7 +5478,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -5222,7 +5533,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         () =>
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             lists,
             onReconnect,
           }),
@@ -5265,7 +5576,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         () =>
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             lists: [{ cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '100' }],
             onReconnect,
           }),
@@ -5474,7 +5785,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -5586,7 +5897,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
         }),
       {
@@ -5618,7 +5929,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -5661,7 +5972,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       () =>
         useWatchKubeObjectLists({
           kubeObjectClass: mockClass,
-          endpoint: { version: 'v1', resource: 'pods' },
+          endpointByCluster: podsEndpointEverywhere,
           lists,
           onReconnect,
         }),
@@ -5789,7 +6100,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         () =>
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             lists: [{ cluster: 'cluster-a', namespace: 'default', resourceVersion: '100' }],
             onReconnect,
           }),
@@ -5845,7 +6156,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         () =>
           useWatchKubeObjectLists({
             kubeObjectClass: mockClass,
-            endpoint: { version: 'v1', resource: 'pods' },
+            endpointByCluster: podsEndpointEverywhere,
             lists: [{ cluster: 'cluster-a', namespace: 'default', resourceVersion: '100' }],
             onReconnect,
           }),
@@ -5951,5 +6262,639 @@ describe('matchesLabelSelectorString', () => {
   it('treats missing labels as no labels', () => {
     expect(matchesLabelSelectorString('team=frontend', undefined)).toBe(false);
     expect(matchesLabelSelectorString('!team', undefined)).toBe(true);
+  });
+});
+
+describe('useKubeObjectList across clusters on different API versions', () => {
+  // Clusters do not have to serve the same version of a resource: one can still be on
+  // v1beta1 while another has moved to v1. Resolving the version once, against the
+  // first cluster, asked the others for a version they do not serve and dropped their
+  // objects. See https://github.com/kubernetes-sigs/headlamp/issues/8812
+  const mixedVersionClass = class {
+    static apiVersion = ['networking.k8s.io/v1', 'networking.k8s.io/v1beta1'];
+    static apiName = 'servicecidrs';
+
+    static apiEndpoint = {
+      apiInfo: [
+        { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1' },
+        { group: 'networking.k8s.io', resource: 'servicecidrs', version: 'v1beta1' },
+      ],
+    };
+
+    constructor(public jsonData: any) {}
+
+    get metadata() {
+      return this.jsonData?.metadata;
+    }
+  } as any;
+
+  /** Serves `servicecidrs` under one version per cluster, and 404s every other one. */
+  function serveVersionPerCluster(versionByCluster: Record<string, string | undefined>) {
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const served = versionByCluster[options?.cluster];
+      if (!served || !url.toString().includes(`/${served}/`)) {
+        throw new ApiError('the server could not find the requested resource', { status: 404 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: `networking.k8s.io/${served}`,
+          metadata: { resourceVersion: '1' },
+          items: [{ metadata: { name: `cidr-${options.cluster}`, uid: `uid-${options.cluster}` } }],
+        }),
+      } as any;
+    });
+  }
+
+  function renderForClusters(clusters: string[]) {
+    return renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: clusters.map(cluster => ({ cluster })),
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  // Both orders: the bug only showed up for the clusters after the first one.
+  it.each([
+    ['the v1 cluster first', ['cluster-a', 'cluster-b']],
+    ['the v1beta1 cluster first', ['cluster-b', 'cluster-a']],
+  ])('lists every cluster on its own version, with %s', async (_label, clusters) => {
+    serveVersionPerCluster({ 'cluster-a': 'v1', 'cluster-b': 'v1beta1' });
+
+    const { result } = renderForClusters(clusters as string[]);
+
+    await waitFor(() => expect(result.current.items?.length).toBe(2));
+    expect(result.current.items?.map(item => item.metadata.name).sort()).toEqual([
+      'cidr-cluster-a',
+      'cidr-cluster-b',
+    ]);
+    expect(result.current.error).toBeNull();
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      'apis/networking.k8s.io/v1/servicecidrs',
+      expect.objectContaining({ cluster: 'cluster-a' })
+    );
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      'apis/networking.k8s.io/v1beta1/servicecidrs',
+      expect.objectContaining({ cluster: 'cluster-b' })
+    );
+  });
+
+  it('probes disjoint namespaces only within their own clusters', async () => {
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const requestUrl = url.toString();
+      const { cluster } = options;
+      const namespace = cluster === 'cluster-a' ? 'namespace-a' : 'namespace-b';
+      const version = cluster === 'cluster-a' ? 'v1' : 'v1beta1';
+      if (
+        !requestUrl.includes(`/namespaces/${namespace}/`) ||
+        !requestUrl.includes(`/${version}/`)
+      ) {
+        throw new ApiError('not found', { status: 404, cluster, namespace });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: `networking.k8s.io/${version}`,
+          metadata: { resourceVersion: '1' },
+          items: [
+            { metadata: { name: `${cluster}-${namespace}`, uid: `${cluster}-${namespace}` } },
+          ],
+        }),
+      } as any;
+    });
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [
+            { cluster: 'cluster-a', namespaces: ['namespace-a'] },
+            { cluster: 'cluster-b', namespaces: ['namespace-b'] },
+          ],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.items?.map(item => item.metadata.name).sort()).toEqual([
+      'cluster-a-namespace-a',
+      'cluster-b-namespace-b',
+    ]);
+    expect(mockClusterFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('namespaces/namespace-a'),
+      expect.objectContaining({ cluster: 'cluster-b' })
+    );
+    expect(mockClusterFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('namespaces/namespace-b'),
+      expect.objectContaining({ cluster: 'cluster-a' })
+    );
+  });
+
+  it('continues mixed-version pagination with each cluster version and token', async () => {
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const requestUrl = url.toString();
+      const { cluster } = options;
+      const version = cluster === 'cluster-a' ? 'v1' : 'v1beta1';
+      if (!requestUrl.includes(`/${version}/`)) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      const parsed = new URL(requestUrl, 'http://localhost');
+      const continuation = parsed.searchParams.get('continue');
+      const expectedContinuation = `next-${cluster}`;
+      if (continuation && continuation !== expectedContinuation) {
+        throw new ApiError(`unexpected continuation ${continuation}`, { status: 400 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: `networking.k8s.io/${version}`,
+          metadata: {
+            resourceVersion: continuation ? '2' : '1',
+            continue: continuation ? undefined : expectedContinuation,
+          },
+          items: [
+            {
+              metadata: {
+                name: continuation ? `${cluster}-page-2` : `${cluster}-page-1`,
+                uid: continuation ? `${cluster}-page-2` : `${cluster}-page-1`,
+              },
+            },
+          ],
+        }),
+      } as any;
+    });
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.loadMore).toEqual(expect.any(Function));
+
+    await act(async () => {
+      await result.current.loadMore?.();
+    });
+
+    await waitFor(() => expect(result.current.items).toHaveLength(4));
+    expect(result.current.items?.map(item => item.metadata.name).sort()).toEqual([
+      'cluster-a-page-1',
+      'cluster-a-page-2',
+      'cluster-b-page-1',
+      'cluster-b-page-2',
+    ]);
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      expect.stringMatching(/apis\/networking\.k8s\.io\/v1\/servicecidrs.*continue=next-cluster-a/),
+      expect.objectContaining({ cluster: 'cluster-a' })
+    );
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /apis\/networking\.k8s\.io\/v1beta1\/servicecidrs.*continue=next-cluster-b/
+      ),
+      expect.objectContaining({ cluster: 'cluster-b' })
+    );
+  });
+
+  it('keeps the other clusters listed when the first one serves no version', async () => {
+    serveVersionPerCluster({ 'cluster-a': undefined, 'cluster-b': 'v1' });
+
+    const { result } = renderForClusters(['cluster-a', 'cluster-b']);
+
+    await waitFor(() => expect(result.current.items?.length).toBe(1));
+    expect(result.current.items?.[0].metadata.name).toBe('cidr-cluster-b');
+    // The cluster that serves nothing reports for itself instead of emptying the list.
+    expect(result.current.errors?.length).toBe(1);
+    expect(result.current.isError).toBe(true);
+    expect(result.current.isSuccess).toBe(false);
+  });
+
+  it('refills a limited list slot after the first cluster endpoint fails', async () => {
+    serveVersionPerCluster({ 'cluster-a': undefined, 'cluster-b': 'v1' });
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+          queryParams: { limit: 1 },
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(result.current.items?.[0].metadata.name).toBe('cidr-cluster-b');
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(true);
+    expect(result.current.isSuccess).toBe(false);
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      'apis/networking.k8s.io/v1/servicecidrs?limit=1',
+      expect.objectContaining({ cluster: 'cluster-b' })
+    );
+  });
+
+  it('fills a limited list slot while the first cluster endpoint is still probing', async () => {
+    const firstProbe = deferred<any>();
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const { cluster } = options;
+      if (cluster === 'cluster-a') {
+        if (url.toString().includes('/v1beta1/')) {
+          throw new ApiError('not found', { status: 404 });
+        }
+        return firstProbe.promise;
+      }
+      if (!url.toString().includes('/v1/')) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: 'networking.k8s.io/v1',
+          metadata: { resourceVersion: '1' },
+          items: [{ metadata: { name: 'cidr-cluster-b', uid: 'cluster-b' } }],
+        }),
+      } as any;
+    });
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+          queryParams: { limit: 1 },
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.items?.[0]?.metadata.name).toBe('cidr-cluster-b'));
+    expect(result.current.isLoading).toBe(true);
+
+    firstProbe.resolve({
+      json: async () => ({
+        kind: 'ServiceCIDRList',
+        apiVersion: 'networking.k8s.io/v1',
+        metadata: { resourceVersion: '2' },
+        items: [{ metadata: { name: 'cidr-cluster-a', uid: 'cluster-a' } }],
+      }),
+    });
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.items?.map(item => item.metadata.name).sort()).toEqual([
+      'cidr-cluster-a',
+      'cidr-cluster-b',
+    ]);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('preserves a loaded list when an earlier limited cluster endpoint recovers', async () => {
+    let clusterAServesV1 = false;
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const { cluster } = options;
+      const servesVersion = cluster === 'cluster-a' ? (clusterAServesV1 ? 'v1' : undefined) : 'v1';
+      if (!servesVersion || !url.toString().includes(`/${servesVersion}/`)) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: 'networking.k8s.io/v1',
+          metadata: { resourceVersion: '1' },
+          items: [{ metadata: { name: `cidr-${cluster}`, uid: `uid-${cluster}` } }],
+        }),
+      } as any;
+    });
+    const queryClient = new QueryClient();
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+          queryParams: { limit: 1 },
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => expect(result.current.items?.[0]?.metadata.name).toBe('cidr-cluster-b'));
+
+    clusterAServesV1 = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['endpoints', 'cluster-a'] });
+    });
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.items?.map(item => item.metadata.name).sort()).toEqual([
+      'cidr-cluster-a',
+      'cidr-cluster-b',
+    ]);
+    expect(result.current.isSuccess).toBe(true);
+  });
+
+  it('refetches a cluster when endpoint discovery moves to another version', async () => {
+    let servedVersion = 'v1';
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      if (!url.toString().includes(`/${servedVersion}/`)) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: `networking.k8s.io/${servedVersion}`,
+          metadata: { resourceVersion: servedVersion },
+          items: [
+            {
+              metadata: {
+                name: `${options.cluster}-${servedVersion}`,
+                uid: `${options.cluster}-${servedVersion}`,
+              },
+            },
+          ],
+        }),
+      } as any;
+    });
+    const queryClient = new QueryClient();
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => expect(result.current.items?.[0]?.metadata.name).toBe('cluster-a-v1'));
+
+    servedVersion = 'v1beta1';
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['endpoints', 'cluster-a'] });
+    });
+
+    await waitFor(() => expect(result.current.items?.[0]?.metadata.name).toBe('cluster-a-v1beta1'));
+    expect(mockClusterFetch).toHaveBeenCalledWith(
+      'apis/networking.k8s.io/v1beta1/servicecidrs',
+      expect.objectContaining({ cluster: 'cluster-a' })
+    );
+  });
+
+  it('does not expose cached list data while a cluster endpoint is unresolved', async () => {
+    const endpointProbe = deferred<any>();
+    mockClusterFetch.mockImplementation(async (url: string | URL) => {
+      if (url.toString().includes('/v1beta1/')) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      return endpointProbe.promise;
+    });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(
+      kubeObjectListQuery(
+        mixedVersionClass,
+        mixedVersionClass.apiEndpoint.apiInfo[0],
+        undefined,
+        'cluster-a',
+        {}
+      ).queryKey,
+      {
+        list: {
+          kind: 'ServiceCIDRList',
+          metadata: { resourceVersion: 'old' },
+          items: [{ metadata: { name: 'stale-cidr', resourceVersion: 'old' } }],
+        },
+        cluster: 'cluster-a',
+        namespace: '',
+      }
+    );
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'cluster-a' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    expect(result.current.items).toBeNull();
+    expect(result.current.isLoading).toBe(true);
+
+    endpointProbe.resolve({
+      json: async () => ({
+        kind: 'ServiceCIDRList',
+        apiVersion: 'networking.k8s.io/v1',
+        metadata: { resourceVersion: 'new' },
+        items: [{ metadata: { name: 'fresh-cidr', resourceVersion: 'new' } }],
+      }),
+    });
+
+    await waitFor(() => expect(result.current.items?.[0]?.metadata.name).toBe('fresh-cidr'));
+  });
+
+  it('reports the failure when no cluster serves any version', async () => {
+    serveVersionPerCluster({});
+
+    const { result } = renderForClusters(['cluster-a', 'cluster-b']);
+
+    await waitFor(() => expect(result.current.errors?.length).toBe(2));
+    expect(result.current.items).toEqual([]);
+    expect(result.current.isSuccess).toBe(false);
+  });
+
+  it('treats prototype-named clusters as ordinary cluster keys', async () => {
+    const clusters = ['constructor', '__proto__'];
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      if (!url.toString().includes('/v1/')) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: 'networking.k8s.io/v1',
+          metadata: { resourceVersion: '1' },
+          items: [{ metadata: { name: options.cluster, uid: options.cluster } }],
+        }),
+      } as any;
+    });
+
+    const { result } = renderForClusters(clusters);
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.items?.map(item => item.metadata.name)).toEqual(clusters);
+    expect(Object.keys(result.current.clusterResults ?? {})).toEqual(clusters);
+  });
+
+  it('keeps pagination progress when a different cluster finishes probing late', async () => {
+    const slowProbe = deferred<any>();
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const { cluster } = options;
+      if (cluster === 'cluster-b') {
+        if (url.toString().includes('/v1beta1/')) {
+          throw new ApiError('not found', { status: 404 });
+        }
+        return slowProbe.promise;
+      }
+      if (!url.toString().includes('/v1/')) {
+        throw new ApiError('not found', { status: 404 });
+      }
+      const namespace = url.toString().includes('/namespaces/namespace-a/')
+        ? 'namespace-a'
+        : 'namespace-b';
+      return {
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: 'networking.k8s.io/v1',
+          metadata: { resourceVersion: '1' },
+          items: [{ metadata: { name: namespace, uid: namespace } }],
+        }),
+      } as any;
+    });
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [
+            { cluster: 'cluster-a', namespaces: ['namespace-a', 'namespace-b'] },
+            { cluster: 'cluster-b' },
+          ],
+          queryParams: { limit: 2 },
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.items?.length).toBe(2));
+    await act(async () => {
+      await result.current.loadMore?.();
+    });
+
+    slowProbe.resolve({
+      json: async () => ({
+        kind: 'ServiceCIDRList',
+        apiVersion: 'networking.k8s.io/v1',
+        metadata: { resourceVersion: '1' },
+        items: [{ metadata: { name: 'cluster-b', uid: 'cluster-b' } }],
+      }),
+    });
+
+    await waitFor(() => expect(result.current.items?.length).toBe(3));
+    expect(result.current.items?.map(item => item.metadata.name)).toEqual(
+      expect.arrayContaining(['namespace-a', 'namespace-b', 'cluster-b'])
+    );
+  });
+
+  it('keeps one cluster recovering while a sibling endpoint resolves late', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const siblingProbe = deferred<any>();
+    const relist = deferred<any>();
+    let clusterAV1Calls = 0;
+    mockClusterFetch.mockImplementation(async (url: string | URL, options?: any) => {
+      const urlString = url.toString();
+      if (options?.cluster === 'dev:prod') {
+        if (urlString.includes('/v1beta1/')) {
+          throw new ApiError('not found', { status: 404 });
+        }
+        clusterAV1Calls += 1;
+        if (clusterAV1Calls > 2) {
+          return relist.promise;
+        }
+        return {
+          json: async () => ({
+            kind: 'ServiceCIDRList',
+            apiVersion: 'networking.k8s.io/v1',
+            metadata: { resourceVersion: '100' },
+            items: [makePod('cidr-a', '100')],
+          }),
+        } as any;
+      }
+      if (urlString.includes('/v1beta1/')) {
+        return siblingProbe.promise;
+      }
+      throw new ApiError('not found', { status: 404 });
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mixedVersionClass,
+          requests: [{ cluster: 'dev:prod' }, { cluster: '' }],
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      const latestActive = spy.mock.calls
+        .map(call => call[0].connections)
+        .findLast(connections => connections.some(connection => connection.cluster === 'dev:prod'));
+      expect(latestActive?.[0].url).toContain('/v1/servicecidrs?');
+      expect(latestActive?.[0].url).toContain('resourceVersion=100');
+    });
+    const connectionA = spy.mock.calls
+      .flatMap(call => call[0].connections)
+      .find(connection => connection.cluster === 'dev:prod');
+
+    act(() => {
+      connectionA?.onMessage({
+        type: 'ERROR',
+        object: { kind: 'Status', code: 410, reason: 'Expired' },
+      });
+    });
+    await waitFor(() => expect(spy.mock.calls.at(-1)?.[0].connections).toHaveLength(0));
+
+    siblingProbe.resolve({
+      json: async () => ({
+        kind: 'ServiceCIDRList',
+        apiVersion: 'networking.k8s.io/v1beta1',
+        metadata: { resourceVersion: '300' },
+        items: [makePod('cidr-b', '300')],
+      }),
+    });
+
+    await waitFor(() => {
+      const latestConnections = spy.mock.calls.at(-1)?.[0].connections ?? [];
+      expect(latestConnections).toHaveLength(1);
+      expect(latestConnections[0].cluster).toBe('');
+      expect(latestConnections[0].url).toContain('/v1beta1/servicecidrs?');
+    });
+
+    await act(async () => {
+      relist.resolve({
+        json: async () => ({
+          kind: 'ServiceCIDRList',
+          apiVersion: 'networking.k8s.io/v1',
+          metadata: { resourceVersion: '200' },
+          items: [makePod('cidr-a', '200')],
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      const latestConnections = spy.mock.calls.at(-1)?.[0].connections ?? [];
+      expect(latestConnections).toHaveLength(2);
+      expect(
+        latestConnections.find(connection => connection.cluster === 'dev:prod')?.url
+      ).toContain('resourceVersion=200');
+      expect(latestConnections.find(connection => connection.cluster === '')?.url).toContain(
+        'resourceVersion=300'
+      );
+    });
   });
 });

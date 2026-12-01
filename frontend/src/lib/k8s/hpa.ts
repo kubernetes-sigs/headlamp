@@ -44,7 +44,7 @@ interface MetricValueStatus {
 }
 
 function metricValueStatus(status: MetricValueStatus, t: Function): string {
-  if (status.averageUtilization) {
+  if (status.averageUtilization !== undefined && status.averageUtilization !== null) {
     return `${status.averageUtilization}%`;
   }
   if (status.averageValue) {
@@ -96,6 +96,25 @@ type MetricType = 'Utilization' | 'Value' | 'AverageValue';
 
 type MetricSourceType = 'Resource' | 'Pods' | 'Object' | 'External' | 'ContainerResource';
 
+/** One limit on how fast an HPA may scale, e.g. at most 4 pods every 60 seconds. */
+export interface HPAScalingPolicy {
+  type: 'Pods' | 'Percent' | string;
+  value: number;
+  periodSeconds: number;
+}
+
+/** How an HPA scales in one direction (`spec.behavior.scaleUp` or `scaleDown`). */
+export interface HPAScalingRules {
+  stabilizationWindowSeconds?: number;
+  selectPolicy?: 'Max' | 'Min' | 'Disabled' | string;
+  policies?: HPAScalingPolicy[];
+}
+
+export interface HPABehavior {
+  scaleUp?: HPAScalingRules;
+  scaleDown?: HPAScalingRules;
+}
+
 interface HpaSpec {
   maxReplicas: number;
   minReplicas: number;
@@ -126,6 +145,7 @@ interface HpaSpec {
     };
     type: MetricSourceType;
   }[];
+  behavior?: HPABehavior;
 }
 
 interface HpaStatus {
@@ -190,8 +210,10 @@ class HPA extends KubeObject<KubeHPA> {
   static getBaseObject(): KubeHPA {
     const baseObject = super.getBaseObject() as KubeHPA;
     baseObject.spec = {
-      maxReplicas: 0,
-      minReplicas: 0,
+      // The API rejects maxReplicas 0 and, without the HPAScaleToZero alpha gate,
+      // minReplicas 0. These are the values of the Kubernetes HPA walkthrough.
+      maxReplicas: 10,
+      minReplicas: 1,
       scaleTargetRef: { apiVersion: '', kind: '', name: '' },
       metrics: [],
     };
@@ -302,20 +324,14 @@ class HPA extends KubeObject<KubeHPA> {
               }
               if (spec.resource.target.type === 'Utilization') {
                 definition = `${definition} ${defineMetricTarget(spec.resource.target)}`;
-                if (status) {
+                if (status?.resource) {
                   value = `${
-                    status.resource
-                      ? status.resource.current.averageUtilization
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageUtilization ?? t('translation|<unknown>')
                   }% (${
-                    status.resource
-                      ? status.resource.current.averageValue
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageValue ?? t('translation|<unknown>')
                   })/${metricTargetValue(spec.resource.target)}`;
                   shortValue = `${
-                    status.resource
-                      ? status.resource.current.averageUtilization
-                      : t('translation|<unknown>')
+                    status.resource.current?.averageUtilization ?? t('translation|<unknown>')
                   }% /${metricTargetValue(spec.resource.target)}`;
                 } else {
                   value = `${t('translation|<unknown>')}/${metricTargetValue(

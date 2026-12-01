@@ -42,12 +42,12 @@ function formatSelector(selector: ParamRef['selector']) {
 }
 
 function ruleRows(
-  includeRules: KubeRuleWithOperations[] = [],
-  excludeRules: KubeRuleWithOperations[] = []
+  includeRules?: KubeRuleWithOperations[] | null,
+  excludeRules?: KubeRuleWithOperations[] | null
 ) {
   return [
-    ...includeRules.map(rule => ({ ...rule, ruleType: 'include' })),
-    ...excludeRules.map(rule => ({ ...rule, ruleType: 'exclude' })),
+    ...(includeRules ?? []).map(rule => ({ ...rule, ruleType: 'include' })),
+    ...(excludeRules ?? []).map(rule => ({ ...rule, ruleType: 'exclude' })),
   ];
 }
 
@@ -114,7 +114,9 @@ export default function MutatingAdmissionPolicyBindingDetails(props: {
                     },
                     {
                       label: t('API Groups'),
-                      getter: rule => rule.apiGroups?.join(', '),
+                      // "" is the core API group, which the resource map also calls core.
+                      getter: rule =>
+                        rule.apiGroups?.map((group: string) => group || 'core').join(', '),
                     },
                     {
                       label: t('API Versions'),

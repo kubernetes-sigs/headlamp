@@ -17,10 +17,9 @@
 import { useTheme } from '@mui/material/styles';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerminal } from '@xterm/xterm';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { getXtermTheme } from '../../components/common/xtermTheme';
 
-const decoder = new TextDecoder('utf-8');
 const encoder = new TextEncoder();
 
 /**
@@ -32,6 +31,19 @@ export enum Channel {
   StdErr,
   ServerError,
   Resize,
+}
+
+/**
+ * Writes what the decoders still hold, so that output which ends in the middle of a character
+ * shows a replacement character for it instead of losing those bytes.
+ */
+function flushDecoders(decoders: Partial<Record<Channel, TextDecoder>>, xterm: XTerminal) {
+  Object.values(decoders).forEach(decoder => {
+    const rest = decoder?.decode();
+    if (rest) {
+      xterm.write(rest);
+    }
+  });
 }
 
 /**
@@ -51,8 +63,15 @@ export interface XTerminalConnected {
  * Options for configuring terminal stream behavior.
  */
 export interface TerminalStreamOptions {
-  /** Function that establishes stream connection */
-  connectStream: (onData: (data: ArrayBuffer) => void) => Promise<{
+  /**
+   * Function that establishes stream connection. It should call onConnect each time the
+   * stream opens a new connection, for example by passing it as the stream's connectCb, so
+   * that a reconnect doesn't carry anything over from the last connection.
+   */
+  connectStream: (
+    onData: (data: ArrayBuffer) => void,
+    onConnect: () => void
+  ) => Promise<{
     stream: any;
     initialMessage?: string;
   }>;
@@ -85,7 +104,8 @@ export interface TerminalStreamOptions {
  *
  * Sets up an XTerm.js terminal with WebSocket communication, handles I/O channels,
  * resizing, and platform-specific keyboard handling. Auto-connects when enabled
- * and container is available.
+ * and container is available. It connects again only when the container or enabled
+ * changes: callbacks passed on later renders are used without reconnecting.
  *
  * @param options - Configuration for terminal and stream connection
  * @returns Terminal refs and send function for stdin
@@ -104,6 +124,14 @@ export function useTerminalStream(options: TerminalStreamOptions) {
   const xtermRef = useRef<XTerminalConnected | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const streamRef = useRef<any | null>(null);
+  // One UTF-8 decoder per output channel of the current connection.
+  const decodersRef = useRef<Partial<Record<Channel, TextDecoder>>>({});
+  // The callbacks can be new on every render, for example after a theme or language change.
+  // Keep the latest ones here, so that a re-render doesn't close the session and connect again.
+  const callbacksRef = useRef({ connectStream, onClose, errorHandlers });
+  useLayoutEffect(() => {
+    callbacksRef.current = { connectStream, onClose, errorHandlers };
+  });
   const muiTheme = useTheme();
   const xtermTheme = useMemo(() => getXtermTheme(muiTheme), [muiTheme]);
 
@@ -151,7 +179,10 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       // The first byte is discarded because it just identifies whether
       // this data is from stderr, stdout, or stdin.
       const data = bytes.slice(1);
-      const text = decoder.decode(data);
+      // A multibyte character can be split across two messages, so decode each channel
+      // as a stream that keeps the bytes of an unfinished character for the next message.
+      const decoder = (decodersRef.current[channel] ??= new TextDecoder('utf-8'));
+      const text = decoder.decode(data, { stream: true });
 
       // Send resize command to server once connection is established.
       if (!xtermc.connected) {
@@ -165,20 +196,24 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       }
 
       // Use custom error handlers if provided
-      if (errorHandlers?.isSuccessfulExit?.(channel, text)) {
-        onClose?.();
+      const handlers = callbacksRef.current.errorHandlers;
+      if (handlers?.isSuccessfulExit?.(channel, text)) {
+        // The output is over, so write what is left of it before closing.
+        flushDecoders(decodersRef.current, xterm);
+        decodersRef.current = {};
+        callbacksRef.current.onClose?.();
         streamRef.current?.cancel();
         return;
       }
 
-      if (errorHandlers?.isShellNotFound?.(channel, text)) {
-        errorHandlers?.onConnectionFailed?.(xtermc);
+      if (handlers?.isShellNotFound?.(channel, text)) {
+        handlers.onConnectionFailed?.(xtermc);
         return;
       }
 
       xterm.write(text);
     },
-    [errorHandlers, onClose, send]
+    [send]
   );
 
   /**
@@ -258,6 +293,9 @@ export function useTerminalStream(options: TerminalStreamOptions) {
     const isWindows =
       detectOS && ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
 
+    // A new connection starts with new decoders, so nothing carries over from the last one.
+    decodersRef.current = {};
+
     const defaultOptions = {
       cursorBlink: true,
       cursorStyle: 'underline' as const,
@@ -268,7 +306,7 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       theme: xtermTheme,
     };
 
-    xtermRef.current = {
+    const xtermc: XTerminalConnected = {
       xterm: new XTerminal({
         ...defaultOptions,
         ...xtermOptions,
@@ -276,22 +314,47 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       connected: false,
       reconnectOnEnter: false,
     };
+    xtermRef.current = xtermc;
+    // Set once this terminal is closed or replaced. Its stream can still call back after that,
+    // for example from a retry it had already scheduled, and those calls must not reach the
+    // terminal and decoders that replaced it.
+    let retired = false;
 
     fitAddonRef.current = new FitAddon();
-    xtermRef.current.xterm.loadAddon(fitAddonRef.current);
+    xtermc.xterm.loadAddon(fitAddonRef.current);
+
+    // Open the terminal before connecting, so what connectStream writes while it works, like
+    // the debug container being created, shows up then and not only once it has connected.
+    setupTerminal(containerRef, xtermc.xterm, fitAddonRef.current);
 
     (async function () {
-      const { stream, initialMessage } = await connectStream((items: ArrayBuffer) =>
-        onData(xtermRef.current!, items)
+      const { stream, initialMessage } = await callbacksRef.current.connectStream(
+        (items: ArrayBuffer) => {
+          if (!retired) {
+            onData(xtermc, items);
+          }
+        },
+        // The stream can reconnect by itself, so each of its connections ends the output of the
+        // last one and starts new decoders.
+        () => {
+          if (!retired) {
+            flushDecoders(decodersRef.current, xtermc.xterm);
+            decodersRef.current = {};
+          }
+        }
       );
 
+      if (retired) {
+        // The terminal was closed while this connected, so nothing else will cancel the stream.
+        stream?.cancel();
+        return;
+      }
+
       if (initialMessage) {
-        xtermRef.current?.xterm.writeln(initialMessage);
+        xtermc.xterm.writeln(initialMessage);
       }
 
       streamRef.current = stream;
-
-      setupTerminal(containerRef, xtermRef.current!.xterm, fitAddonRef.current!);
     })();
 
     const resizeHandler = () => {
@@ -299,14 +362,21 @@ export function useTerminalStream(options: TerminalStreamOptions) {
     };
 
     window.addEventListener('resize', resizeHandler);
+    // The terminal's element can change size while the browser window doesn't, for example
+    // when the sidebar shrinks, so fit the terminal to it then too.
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeHandler);
+    resizeObserver?.observe(containerRef);
 
     return function cleanup() {
+      retired = true;
       xtermRef.current?.xterm.dispose();
       streamRef.current?.cancel();
       window.removeEventListener('resize', resizeHandler);
+      resizeObserver?.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef, enabled, send, onData, setupTerminal, connectStream]);
+  }, [containerRef, enabled, send, onData, setupTerminal]);
 
   return {
     xtermRef,

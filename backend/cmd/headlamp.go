@@ -95,6 +95,9 @@ type HeadlampConfig struct {
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
+	// staticFilesCopyDir is the temporary copy of the static files made by
+	// copyStaticFiles. It is removed when the server stops.
+	staticFilesCopyDir string
 }
 
 func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
@@ -315,21 +318,38 @@ func makeBaseURLReplacements(data []byte, baseURL string) []byte {
 }
 
 // rewriteIndexHTML updates server-owned values in the index.html file.
-func rewriteIndexHTML(staticDir string, baseURL string, productName string) {
+func rewriteIndexHTML(staticDir string, baseURL string, productName string) error {
 	indexBaseURL := path.Join(staticDir, "index.baseUrl.html")
 	index := path.Join(staticDir, "index.html")
 
 	// keep a copy of the untouched index.html file as the source for replacements
 	if !fileExists(indexBaseURL) {
-		d := mustReadFile(index)
-		mustWriteFile(indexBaseURL, d)
+		d, err := os.ReadFile(index) //nolint:gosec // Path is inside the configured static dir
+		if err != nil {
+			return fmt.Errorf("reading index.html: %w", err)
+		}
+
+		//nolint:gosec // Path is inside the configured static dir
+		if err := os.WriteFile(indexBaseURL, d, fs.FileMode(0o600)); err != nil {
+			return fmt.Errorf("writing index.baseUrl.html: %w", err)
+		}
 	}
 
 	// replace baseURL starting from the original copy, in case we run this multiple times
-	data := mustReadFile(indexBaseURL)
+	data, err := os.ReadFile(indexBaseURL) //nolint:gosec // Path is inside the configured static dir
+	if err != nil {
+		return fmt.Errorf("reading index.baseUrl.html: %w", err)
+	}
+
 	output := makeBaseURLReplacements(data, baseURL)
 	output = spa.ReplaceProductName(output, productName)
-	mustWriteFile(index, output)
+
+	//nolint:gosec // Path is inside the configured static dir
+	if err := os.WriteFile(index, output, fs.FileMode(0o600)); err != nil {
+		return fmt.Errorf("writing index.html: %w", err)
+	}
+
+	return nil
 }
 
 func getUrlScheme(r *http.Request) string {
@@ -602,6 +622,11 @@ func addPluginRoutes(config *HeadlampConfig, r *mux.Router) {
 
 	addPluginListRoute(config, r)
 
+	// Plugin discovery, code, package metadata, and package assets are part of the
+	// frontend bootstrap path. Browser development servers and desktop headless
+	// browsers do not have Electron IPC credentials, and resource elements cannot
+	// attach fetch headers. Keep these GET routes public; plugin mutation is gated
+	// by the backend token in addPluginDeleteRoute.
 	// Serve development plugins
 	pluginHandler := http.StripPrefix(config.BaseURL+"/plugins/",
 		spa.BrotliSidecars(config.PluginDir, http.FileServer(http.Dir(config.PluginDir))))
@@ -992,7 +1017,12 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	}
 
 	if config.StaticDir != "" {
-		rewriteIndexHTML(config.StaticDir, config.BaseURL, config.AppName)
+		if err := rewriteIndexHTML(config.StaticDir, config.BaseURL, config.AppName); err != nil {
+			logger.Log(logger.LevelError, nil, err, "rewriting index.html")
+			// os.Exit skips deferred cleanup, so remove the static files copy first.
+			config.removeStaticFilesCopy()
+			os.Exit(1)
+		}
 	}
 
 	// For when using a base-url, like "/headlamp" with a reverse proxy.
@@ -2105,6 +2135,8 @@ func StartHeadlampServer(config *HeadlampConfig) {
 		if err := copyStaticFiles(config); err != nil {
 			return
 		}
+
+		defer config.removeStaticFilesCopy()
 	}
 
 	// Create a cancellable context for watcher goroutines
@@ -2140,6 +2172,8 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 	if err != nil {
 		close(serverDone)
 		logger.Log(logger.LevelError, nil, err, "Failed to start server")
+		// HandleServerStartError can exit the process, which skips deferred cleanup.
+		config.removeStaticFilesCopy()
 		HandleServerStartError(&err)
 
 		return
@@ -2165,6 +2199,8 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 
 	if err != nil && err != http.ErrServerClosed {
 		logger.Log(logger.LevelError, nil, err, "Failed to start server")
+		// HandleServerStartError can exit the process, which skips deferred cleanup.
+		config.removeStaticFilesCopy()
 		HandleServerStartError(&err)
 	}
 }
@@ -2204,12 +2240,35 @@ func copyStaticFiles(config *HeadlampConfig) error {
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "Failed to copy files from static dir")
 
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			logger.Log(logger.LevelError, nil, removeErr, "Failed to remove static files copy")
+		}
+
 		return err
 	}
 
 	config.StaticDir = dir
+	config.staticFilesCopyDir = dir
 
 	return nil
+}
+
+// removeStaticFilesCopy removes the temporary copy made by copyStaticFiles.
+// Without this, every start leaves a full copy of the frontend in the
+// temp dir. It does nothing if there is no copy or it was already removed.
+func (c *HeadlampConfig) removeStaticFilesCopy() {
+	if c.staticFilesCopyDir == "" {
+		return
+	}
+
+	//nolint:gosec // Only removes the temp dir that copyStaticFiles made with os.MkdirTemp
+	if err := os.RemoveAll(c.staticFilesCopyDir); err != nil {
+		logger.Log(logger.LevelError, nil, err, "Failed to remove static files copy")
+
+		return
+	}
+
+	c.staticFilesCopyDir = ""
 }
 
 // setupGracefulShutdown starts a goroutine that listens for OS signals
@@ -3912,7 +3971,7 @@ func (c *HeadlampConfig) drainNodePods(
 
 	if len(safetyErrors) > 0 {
 		logger.Log(logger.LevelError, nil, nil,
-			fmt.Sprintf("node drain: refused to evict %d pod(s) with emptyDir volumes: %s",
+			fmt.Sprintf("node drain: refused to evict %d pod(s): %s",
 				len(safetyErrors), strings.Join(safetyErrors, "; ")))
 
 		finish(fmt.Sprintf("error: failed to evict %d pod(s): %s",
@@ -3964,9 +4023,31 @@ func filterDrainPods(pods []corev1.Pod) ([]*corev1.Pod, []string) {
 			continue
 		}
 
-		if hasEmptyDirVolume(pod) && !isTerminalPod(pod) {
+		// A terminal pod has already finished, so removing it is safe regardless of the
+		// checks below (it has no live workload to disrupt or data to lose). kubectl drain
+		// also allows terminal pods through its local-storage and unmanaged-pod filters.
+		if isTerminalPod(pod) {
+			pending = append(pending, pod)
+			continue
+		}
+
+		// Match kubectl's filter order: a pod with local storage is rejected for that reason
+		// before the unmanaged-pod check is considered.
+		if hasEmptyDirVolume(pod) {
 			safetyErrors = append(safetyErrors,
-				fmt.Sprintf("%s/%s: uses emptyDir volume", pod.Namespace, pod.Name))
+				fmt.Sprintf("cannot delete Pods with local storage: %s/%s",
+					pod.Namespace, pod.Name))
+
+			continue
+		}
+
+		// An unmanaged pod has no controller to recreate it, so evicting it destroys the only
+		// copy of that workload. kubectl drain refuses such pods unless --force is given;
+		// Headlamp intentionally exposes no force option, so the drain fails and names the pod.
+		if isUnmanagedPod(pod) {
+			safetyErrors = append(safetyErrors,
+				fmt.Sprintf("cannot delete Pods that declare no controller: %s/%s",
+					pod.Namespace, pod.Name))
 
 			continue
 		}
@@ -4141,6 +4222,13 @@ func isMirrorPod(pod *corev1.Pod) bool {
 	_, ok := pod.Annotations["kubernetes.io/config.mirror"]
 
 	return ok
+}
+
+// isUnmanagedPod reports whether the pod has no controller owner reference. Such a "bare" pod
+// is not backed by a ReplicaSet, StatefulSet, Job or similar, so nothing recreates it once it
+// is gone. Callers handle mirror and terminal pods before this check.
+func isUnmanagedPod(pod *corev1.Pod) bool {
+	return v1.GetControllerOf(pod) == nil
 }
 
 // hasEmptyDirVolume reports whether any pod volume uses emptyDir storage.

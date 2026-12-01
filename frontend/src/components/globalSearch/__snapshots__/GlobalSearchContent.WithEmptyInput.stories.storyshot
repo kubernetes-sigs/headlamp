@@ -61,7 +61,7 @@
     role="tooltip"
     style="position: absolute; top: 0px; left: 0px; margin: 0px; right: auto; bottom: auto; transform: translate(0px, 0px);"
   >
-    <ul
+    <div
       aria-labelledby=":mock-test-id:"
       class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-atm94b-MuiPaper-root"
       id=":mock-test-id:"
