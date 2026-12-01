@@ -100,6 +100,18 @@ describe('DeviceClass', () => {
     expect(makeDeviceClass({}).extendedResourceName).toBeUndefined();
   });
 
+  it('exposes capacity requests for extended DRA resources', () => {
+    const capacity = makeDeviceClass({
+      extendedResourceName: 'example.com/gpu-share',
+      extendedResourceRequest: {
+        capacity: { requests: { shares: '10', memory: '1Gi' } },
+      },
+    });
+
+    expect(capacity.extendedResourceCapacity).toEqual({ shares: '10', memory: '1Gi' });
+    expect(makeDeviceClass({}).extendedResourceCapacity).toEqual({});
+  });
+
   describe('isEnabled', () => {
     beforeEach(() => mockRequest.mockReset());
 

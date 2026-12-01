@@ -176,6 +176,41 @@ describe('ResourceClaim', () => {
     expect(claim.consumers.map(consumer => consumer.name)).toEqual(['pod0', 'pod1']);
   });
 
+  it('matches device conditions to an individual allocation share', () => {
+    const claim = makeClaim(
+      {},
+      {
+        devices: [
+          {
+            driver: 'gpu.example.com',
+            pool: 'worker-0',
+            device: 'gpu-0',
+            shareID: 'share-a',
+            conditions: [{ type: 'Ready', status: 'True' }],
+          },
+          {
+            driver: 'gpu.example.com',
+            pool: 'worker-0',
+            device: 'gpu-0',
+            shareID: 'share-b',
+            conditions: [{ type: 'Ready', status: 'False' }],
+          },
+        ],
+      }
+    );
+    const allocation = {
+      request: 'gpu',
+      driver: 'gpu.example.com',
+      pool: 'worker-0',
+      device: 'gpu-0',
+    };
+
+    expect(
+      claim.getDeviceStatus({ ...allocation, shareID: 'share-b' })?.conditions?.[0].status
+    ).toBe('False');
+    expect(claim.getDeviceStatus(allocation)).toBeUndefined();
+  });
+
   describe('allocatedNodeName', () => {
     const nodeSelector = (values: string[], operator = 'In') => ({
       nodeSelectorTerms: [{ matchFields: [{ key: 'metadata.name', operator, values }] }],
