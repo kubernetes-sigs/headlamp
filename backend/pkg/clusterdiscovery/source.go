@@ -202,7 +202,14 @@ func (r *Runner) loadGenerated(
 		return nil, err
 	}
 
-	contexts, errs := kubeconfig.LoadContextsFromAPIConfig(config, false)
+	d := r.source.Descriptor()
+
+	source := d.ContextSource
+	if source == 0 {
+		source = kubeconfig.DiscoveredCluster
+	}
+
+	contexts, errs := kubeconfig.LoadContextsFromAPIConfig(config, source, false)
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -212,12 +219,6 @@ func (r *Runner) loadGenerated(
 	}
 
 	context := &contexts[0]
-	d := r.source.Descriptor()
-
-	context.Source = d.ContextSource
-	if context.Source == 0 {
-		context.Source = kubeconfig.DiscoveredCluster
-	}
 
 	context.Presentation = generatedPresentation(root, owner, g)
 	context.ClusterID = g.ClusterID

@@ -232,7 +232,10 @@ type OauthConfig struct {
 	CodeVerifier string // PKCE code verifier
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
-	createdAt    time.Time
+	// ClientAssertionFile is the path to the JWT client assertion (RFC 7523)
+	// used to authenticate at the token endpoint.
+	ClientAssertionFile string
+	createdAt           time.Time
 }
 
 // evictExpiredOidcStates removes entries from m whose createdAt timestamp is
@@ -844,12 +847,13 @@ func globalOidcConfig(config *HeadlampConfig) *kubeconfig.OidcConfig {
 	}
 
 	return &kubeconfig.OidcConfig{
-		ClientID:      config.OidcClientID,
-		ClientSecret:  config.OidcClientSecret,
-		IdpIssuerURL:  config.OidcIdpIssuerURL,
-		Scopes:        config.OidcScopes,
-		SkipTLSVerify: &skipTLSVerify,
-		CACert:        caCert,
+		ClientID:            config.OidcClientID,
+		ClientSecret:        config.OidcClientSecret,
+		ClientAssertionFile: config.OidcClientAssertionFile,
+		IdpIssuerURL:        config.OidcIdpIssuerURL,
+		Scopes:              config.OidcScopes,
+		SkipTLSVerify:       &skipTLSVerify,
+		CACert:              caCert,
 	}
 }
 
@@ -868,6 +872,7 @@ func setupInClusterContext(config *HeadlampConfig) {
 		config.InClusterContextName,
 		config.OidcIdpIssuerURL,
 		config.OidcClientID, config.OidcClientSecret,
+		config.OidcClientAssertionFile,
 		strings.Join(config.OidcScopes, ","),
 		config.OidcSkipTLSVerify,
 		config.OidcCACert,
@@ -1490,6 +1495,18 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
+		clientAssertionFile := oidcAuthConfig.ClientAssertionFile
+
+		clientSecret := oidcAuthConfig.ClientSecret
+		if clientAssertionFile != "" {
+			// Config validation rejects setting both values through flags/env, but
+			// kubeconfig auth-provider entries bypass that validation. Prefer the
+			// assertion so client_secret is never sent with client_assertion.
+			clientSecret = ""
+		}
+
+		endpoint := auth.SetClientAssertionAuthStyle(provider.Endpoint(), clientAssertionFile)
+
 		validatorClientID := oidcAuthConfig.ClientID
 		if config.OidcValidatorClientID != "" {
 			validatorClientID = config.OidcValidatorClientID
@@ -1502,8 +1519,8 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		verifier := provider.Verifier(oidcConfig)
 		oauthConfig := &oauth2.Config{
 			ClientID:     oidcAuthConfig.ClientID,
-			ClientSecret: oidcAuthConfig.ClientSecret,
-			Endpoint:     provider.Endpoint(),
+			ClientSecret: clientSecret,
+			Endpoint:     endpoint,
 			RedirectURL:  getOidcCallbackURL(r, config),
 			Scopes:       append([]string{oidc.ScopeOpenID}, oidcAuthConfig.Scopes...),
 		}
@@ -1523,12 +1540,13 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		}
 
 		entry := &OauthConfig{
-			Config:    oauthConfig,
-			Verifier:  verifier,
-			Ctx:       ctx,
-			Cluster:   cluster,
-			Popup:     r.URL.Query().Get("popup") == "true",
-			createdAt: time.Now(),
+			Config:              oauthConfig,
+			Verifier:            verifier,
+			Ctx:                 ctx,
+			Cluster:             cluster,
+			Popup:               r.URL.Query().Get("popup") == "true",
+			ClientAssertionFile: clientAssertionFile,
+			createdAt:           time.Now(),
 		}
 
 		var authURL string
@@ -1586,24 +1604,29 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		var oauth2Token *oauth2.Token
-
-		// Exchange authorization code for token, with or without PKCE
+		var exchangeOpts []oauth2.AuthCodeOption
+		// Use PKCE code verifier for token exchange
 		if config.OidcUsePKCE && oauthConfig.CodeVerifier != "" {
-			// Use PKCE code verifier for token exchange
-			oauth2Token, err = oauthConfig.Config.Exchange(
-				oauthConfig.Ctx,
-				r.URL.Query().Get("code"),
-				oauth2.SetAuthURLParam("code_verifier", oauthConfig.CodeVerifier),
-			)
-		} else {
-			// Standard token exchange without PKCE
-			oauth2Token, err = oauthConfig.Config.Exchange(
-				oauthConfig.Ctx,
-				r.URL.Query().Get("code"),
-			)
+			exchangeOpts = append(exchangeOpts, oauth2.SetAuthURLParam("code_verifier", oauthConfig.CodeVerifier))
 		}
 
+		// Authenticate the client with a JWT assertion instead of a secret,
+		// when one is configured
+		assertionOpts, err := auth.ClientAssertionAuthCodeOptions(oauthConfig.ClientAssertionFile)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "failed to read client assertion")
+			http.Error(w, "Failed to read client assertion: "+err.Error(), http.StatusInternalServerError)
+
+			return
+		}
+
+		exchangeOpts = append(exchangeOpts, assertionOpts...)
+
+		oauth2Token, err := oauthConfig.Config.Exchange(
+			oauthConfig.Ctx,
+			r.URL.Query().Get("code"),
+			exchangeOpts...,
+		)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to exchange token")
 			http.Error(w, "Failed to exchange token: "+err.Error(), http.StatusInternalServerError)
@@ -3123,7 +3146,7 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, false)
+	return kubeconfig.LoadContextsFromAPIConfig(conf, kubeconfig.DynamicCluster, false)
 }
 
 // handleLoadErrors handles the load errors.
