@@ -347,9 +347,6 @@ func clientsetCachePrefixFromCacheKey(cacheKey string) string {
 	return cacheKey
 }
 
-// clearBlockedClientsetPrefixesForActiveContexts allows clientset caching again for
-// contexts that are currently active (for example after a cluster is re-added).
-
 // redactClientsetCacheKey returns a redacted version of a clientset cache key.
 func redactClientsetCacheKey(cacheKey string) string {
 	if i := strings.LastIndex(cacheKey, "\x00"); i >= 0 {
@@ -359,6 +356,8 @@ func redactClientsetCacheKey(cacheKey string) string {
 	return redactContextKey(cacheKey)
 }
 
+// clearBlockedClientsetPrefixesForActiveContexts allows clientset caching again for
+// contexts that are currently active (for example after a cluster is re-added).
 func clearBlockedClientsetPrefixesForActiveContexts(activeContexts []string) {
 	mu.Lock()
 	defer mu.Unlock()
