@@ -69,7 +69,7 @@ import { SelectionBreadcrumbs } from './SelectionBreadcrumbs';
 import { GraphSourceManager, useSources } from './sources/GraphSources';
 import { GraphSourcesView } from './sources/GraphSourcesView';
 import { useGraphViewport } from './useGraphViewport';
-import { useQueryParamsState } from './useQueryParamsState';
+import { useGraphViewState } from './useGraphViewState';
 import { useSyncNamespaceParam } from './useSyncNamespaceParam';
 
 // Re-exported here for backwards compatibility with existing consumers that
@@ -111,9 +111,21 @@ export interface GraphViewProps {
    * Defaults to true.
    */
   includePluginSources?: boolean;
+
+  /**
+   * Use the GraphView as a section of another page.
+   *
+   * In embedded mode the selected node and the grouping are kept in component
+   * state instead of the `node` and `group` URL query parameters, so the host
+   * page URL and browser history are left alone and several graphs can share a
+   * page. The graph also ignores the application wide namespace filter and
+   * does not change it, and the namespace selector is not shown.
+   */
+  embedded?: boolean;
 }
 
 const defaultFiltersValue: GraphFilter[] = [];
+const noNamespaces = new Set<string>();
 
 interface GraphViewInternalProps extends Omit<GraphViewProps, 'defaultSources'> {
   sources: GraphSource[];
@@ -138,14 +150,16 @@ function GraphViewContent({
   defaultNodeSelection,
   sources,
   defaultFilters = defaultFiltersValue,
+  embedded = false,
 }: GraphViewInternalProps) {
   const { t } = useTranslation();
 
-  // List of selected namespaces
-  const namespaces = useTypedSelector(state => state.filter).namespaces;
+  // List of selected namespaces. An embedded graph does not follow the global namespace filter.
+  const globalNamespaces = useTypedSelector(state => state.filter).namespaces;
+  const namespaces = embedded ? noNamespaces : globalNamespaces;
 
-  // Sync namespace and URL
-  useSyncNamespaceParam();
+  // Sync namespace and URL, this changes the global namespace filter so it is skipped when embedded
+  useSyncNamespaceParam(!embedded);
 
   // Filters
   const [hasErrorsFilter, setHasErrorsFilter] = useState(false);
@@ -157,15 +171,20 @@ function GraphViewContent({
   const [simplificationEnabled, setSimplificationEnabled] = useState(true);
 
   // Grouping state
-  const [groupBy, setGroupBy] = useQueryParamsState<GroupBy | undefined>('group', 'namespace');
+  const [groupBy, setGroupBy] = useGraphViewState<GroupBy | undefined>(
+    'group',
+    'namespace',
+    embedded
+  );
 
   // Keep track if user moved the viewport
   const viewportMovedRef = useRef(false);
 
   // ID of the selected Node, undefined means nothing is selected
-  const [selectedNodeId, _setSelectedNodeId] = useQueryParamsState<string | undefined>(
+  const [selectedNodeId, _setSelectedNodeId] = useGraphViewState<string | undefined>(
     'node',
-    defaultNodeSelection
+    defaultNodeSelection,
+    embedded
   );
   const setSelectedNodeId = useCallback(
     (id: string | undefined) => {
@@ -506,7 +525,7 @@ function GraphViewContent({
                 mb={1}
                 flexWrap="wrap"
               >
-                <NamespacesAutocomplete />
+                {!embedded && <NamespacesAutocomplete />}
 
                 <GraphSourcesView
                   sources={sources}
@@ -742,6 +761,7 @@ function GraphViewWithDefinitions({
  * @param props.defaultRelations - Relations to use instead of built-in discovery.
  * @param props.defaultFilters - Filters applied before user-selected filters.
  * @param props.includePluginSources - Set to false to leave out sources registered by plugins.
+ * @param props.embedded - Keep selection and grouping out of the URL and ignore the global namespace filter.
  * @returns The rendered Kubernetes resource map.
  */
 export function GraphView(props: GraphViewProps) {
