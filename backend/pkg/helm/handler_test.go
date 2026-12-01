@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/kube"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
@@ -142,10 +143,27 @@ func TestRestConfigGetterToRESTConfig(t *testing.T) {
 	assert.Equal(t, "https://127.0.0.1:6443", cfg.Host)
 }
 
-func TestRestConfigGetterToRawKubeConfigLoader(t *testing.T) {
+func TestRestConfigGetterToRawKubeConfigLoaderUsesRequestedNamespace(t *testing.T) {
 	cc := fakeClientConfig()
-	g := &restConfigGetter{clientConfig: cc, namespace: "default"}
-	assert.Equal(t, cc, g.ToRawKubeConfigLoader())
+	g := &restConfigGetter{clientConfig: cc, namespace: "apps"}
+
+	namespace, overridden, err := g.ToRawKubeConfigLoader().Namespace()
+	require.NoError(t, err)
+	assert.Equal(t, "apps", namespace)
+	assert.True(t, overridden)
+}
+
+func TestRestConfigGetterToRawKubeConfigLoaderKeepsContextNamespaceWhenUnset(t *testing.T) {
+	cc := fakeClientConfig()
+	expectedNamespace, _, err := cc.Namespace()
+	require.NoError(t, err)
+
+	g := &restConfigGetter{clientConfig: cc}
+
+	namespace, overridden, err := g.ToRawKubeConfigLoader().Namespace()
+	require.NoError(t, err)
+	assert.Equal(t, expectedNamespace, namespace)
+	assert.False(t, overridden)
 }
 
 func TestRestConfigGetterToDiscoveryClient(t *testing.T) {
@@ -171,9 +189,17 @@ func TestRestConfigGetterToRESTMapper(t *testing.T) {
 }
 
 func TestNewActionConfig(t *testing.T) {
-	cfg, err := NewActionConfig(fakeClientConfig(), "default")
+	cfg, err := NewActionConfig(fakeClientConfig(), "apps")
 	require.NoError(t, err)
 	assert.NotNil(t, cfg)
+
+	kubeClient, ok := cfg.KubeClient.(*kube.Client)
+	require.True(t, ok)
+
+	namespace, overridden, err := kubeClient.Factory.ToRawKubeConfigLoader().Namespace()
+	require.NoError(t, err)
+	assert.Equal(t, "apps", namespace)
+	assert.True(t, overridden)
 }
 
 func TestNewActionConfigLogger(t *testing.T) {
