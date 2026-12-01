@@ -15,13 +15,27 @@
  */
 
 import { Base64 } from 'js-base64';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { put } from './api/v1/clusterRequests';
 import type {
   CertificateSigningRequestCondition,
   KubeCertificateSigningRequest,
 } from './certificateSigningRequest';
-import CertificateSigningRequest from './certificateSigningRequest';
+import CertificateSigningRequest, {
+  DEFAULT_APPROVE_MESSAGE,
+  DEFAULT_APPROVE_REASON,
+  DEFAULT_DENY_MESSAGE,
+  DEFAULT_DENY_REASON,
+} from './certificateSigningRequest';
+
+vi.mock('./api/v1/clusterRequests', async importOriginal => {
+  const actual = await importOriginal<typeof import('./api/v1/clusterRequests')>();
+  return {
+    ...actual,
+    put: vi.fn(),
+  };
+});
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -34,26 +48,30 @@ const CERTIFICATE_PEM = '-----BEGIN CERTIFICATE-----\nMIIDATCCAemgAw\n-----END C
 const makeCSR = (
   conditions?: CertificateSigningRequestCondition[],
   certificate?: string,
-  spec: Partial<KubeCertificateSigningRequest['spec']> = {}
+  spec: Partial<KubeCertificateSigningRequest['spec']> = {},
+  cluster?: string
 ) =>
-  new CertificateSigningRequest({
-    kind: 'CertificateSigningRequest',
-    apiVersion: 'certificates.k8s.io/v1',
-    metadata: {
-      name: 'csr-node-1',
-      uid: 'csr-uid',
-      creationTimestamp: '2026-09-20T15:00:00Z',
-    },
-    spec: {
-      request: Base64.encode(REQUEST_PEM),
-      signerName: 'kubernetes.io/kubelet-serving',
-      username: 'system:node:node-1',
-      groups: ['system:nodes', 'system:authenticated'],
-      usages: ['digital signature', 'server auth'],
-      ...spec,
-    },
-    status: { conditions, certificate },
-  } as KubeCertificateSigningRequest);
+  new CertificateSigningRequest(
+    {
+      kind: 'CertificateSigningRequest',
+      apiVersion: 'certificates.k8s.io/v1',
+      metadata: {
+        name: 'csr-node-1',
+        uid: 'csr-uid',
+        creationTimestamp: '2026-09-20T15:00:00Z',
+      },
+      spec: {
+        request: Base64.encode(REQUEST_PEM),
+        signerName: 'kubernetes.io/kubelet-serving',
+        username: 'system:node:node-1',
+        groups: ['system:nodes', 'system:authenticated'],
+        usages: ['digital signature', 'server auth'],
+        ...spec,
+      },
+      status: { conditions, certificate },
+    } as KubeCertificateSigningRequest,
+    cluster
+  );
 
 const condition = (type: string, status = 'True'): CertificateSigningRequestCondition => ({
   type,
@@ -132,6 +150,134 @@ describe('CertificateSigningRequest', () => {
 
       decode.mockRestore();
       warn.mockRestore();
+    });
+  });
+
+  describe('approval actions', () => {
+    const mockedPut = vi.mocked(put);
+
+    beforeEach(() => {
+      mockedPut.mockReset();
+    });
+
+    it('approves a CSR via the /approval subresource with default reason and message', async () => {
+      const csr = makeCSR([], undefined, {}, 'cluster-a');
+      mockedPut.mockResolvedValueOnce(csr.jsonData);
+
+      await csr.approve();
+
+      expect(mockedPut).toHaveBeenCalledTimes(1);
+      const [url, body, autoLogout, options] = mockedPut.mock.calls[0];
+      expect(url).toBe(
+        '/apis/certificates.k8s.io/v1/certificatesigningrequests/csr-node-1/approval'
+      );
+      expect(autoLogout).toBe(true);
+      expect(options).toEqual({ cluster: 'cluster-a' });
+      expect(body.status?.conditions).toEqual([
+        expect.objectContaining({
+          type: 'Approved',
+          status: 'True',
+          reason: DEFAULT_APPROVE_REASON,
+          message: DEFAULT_APPROVE_MESSAGE,
+          lastUpdateTime: expect.any(String),
+        }),
+      ]);
+      // Must not mutate the original jsonData in place.
+      expect(csr.conditions).toEqual([]);
+    });
+
+    it('denies a CSR with custom reason, message, and cluster override', async () => {
+      const csr = makeCSR([condition('Failed', 'False')], undefined, {}, 'cluster-a');
+      mockedPut.mockResolvedValueOnce(csr.jsonData);
+
+      await csr.deny({
+        reason: 'PolicyViolation',
+        message: 'Requested signer is not permitted',
+        cluster: 'cluster-b',
+      });
+
+      expect(mockedPut).toHaveBeenCalledTimes(1);
+      const [url, body, , options] = mockedPut.mock.calls[0];
+      expect(url).toBe(
+        '/apis/certificates.k8s.io/v1/certificatesigningrequests/csr-node-1/approval'
+      );
+      expect(options).toEqual({ cluster: 'cluster-b' });
+      expect(body.status?.conditions).toEqual([
+        condition('Failed', 'False'),
+        expect.objectContaining({
+          type: 'Denied',
+          status: 'True',
+          reason: 'PolicyViolation',
+          message: 'Requested signer is not permitted',
+          lastUpdateTime: expect.any(String),
+        }),
+      ]);
+    });
+
+    it('replaces an existing condition of the same type and falls back to defaults on blank input', async () => {
+      const csr = makeCSR([condition('Denied', 'False')]);
+      mockedPut.mockResolvedValueOnce(csr.jsonData);
+
+      await csr.deny({ reason: '   ', message: '' });
+
+      const [, body] = mockedPut.mock.calls[0];
+      expect(body.status?.conditions).toHaveLength(1);
+      expect(body.status?.conditions[0]).toEqual(
+        expect.objectContaining({
+          type: 'Denied',
+          status: 'True',
+          reason: DEFAULT_DENY_REASON,
+          message: DEFAULT_DENY_MESSAGE,
+        })
+      );
+    });
+
+    it('handles CSRs without a status field, trims inputs, and falls back to csr.cluster on empty cluster override', async () => {
+      const csr = new CertificateSigningRequest(
+        {
+          kind: 'CertificateSigningRequest',
+          apiVersion: 'certificates.k8s.io/v1',
+          metadata: {
+            name: 'csr/special name',
+            uid: 'csr-uid-no-status',
+            creationTimestamp: '2026-09-20T15:00:00Z',
+          },
+          spec: {
+            request: Base64.encode(REQUEST_PEM),
+            signerName: 'kubernetes.io/kubelet-serving',
+          },
+        } as KubeCertificateSigningRequest,
+        'cluster-a'
+      );
+      mockedPut.mockResolvedValueOnce(csr.jsonData);
+
+      await csr.approve({
+        reason: '  TrimmedReason  ',
+        message: '  Trimmed message  ',
+        cluster: '',
+      });
+
+      const [url, body, , options] = mockedPut.mock.calls[0];
+      expect(url).toBe(
+        '/apis/certificates.k8s.io/v1/certificatesigningrequests/csr%2Fspecial%20name/approval'
+      );
+      expect(options).toEqual({ cluster: 'cluster-a' });
+      expect(body.status?.conditions).toEqual([
+        expect.objectContaining({
+          type: 'Approved',
+          status: 'True',
+          reason: 'TrimmedReason',
+          message: 'Trimmed message',
+          lastUpdateTime: expect.any(String),
+        }),
+      ]);
+    });
+
+    it('propagates API errors from the /approval PUT request', async () => {
+      const csr = makeCSR();
+      mockedPut.mockRejectedValueOnce(new Error('Forbidden'));
+
+      await expect(csr.approve()).rejects.toThrow('Forbidden');
     });
   });
 });
