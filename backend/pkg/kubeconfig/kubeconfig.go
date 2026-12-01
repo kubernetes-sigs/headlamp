@@ -1279,6 +1279,11 @@ func (c *Context) IsDiscovered() bool {
 	return c != nil && (c.Discovery != nil || c.Source == ClusterInventory || c.Source == DiscoveredCluster)
 }
 
+// IsDiscoveryRoot reports whether discovery can watch this store context as a management cluster.
+func (c *Context) IsDiscoveryRoot() bool {
+	return c != nil && !c.Internal && !c.IsDiscovered()
+}
+
 // SourceStr returns the source from which the context was loaded.
 func (c *Context) SourceStr() string {
 	if c.Discovery != nil {

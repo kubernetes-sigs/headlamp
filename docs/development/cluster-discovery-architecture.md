@@ -142,7 +142,8 @@ classDiagram
 
 Each enabled source gets its own `Runner`. Roots are the in-cluster hub and, outside
 a cluster, the non-internal, non-discovered contexts in the store. A root is
-reconciled at start-up and then every root reconcile interval.
+reconciled at start-up and at each root reconcile interval. When a store context is added, replaced,
+or removed, it wakes the runner if the old or new context is a discovery root.
 
 ```mermaid
 sequenceDiagram
@@ -154,7 +155,7 @@ sequenceDiagram
     participant St as ContextStore
 
     Main->>R: NewRunner(options, source) and go Run(ctx)
-    loop at start and every root reconcile interval
+    loop at start, on changes to store roots, and at the root reconcile interval
         R->>R: reconcileRoots (hub and store roots)
         R->>R: reconcileRoot, skip if the CRD is cached as missing or the root is unchanged
         R->>S: Watches(restConfig, namespace, selector)
