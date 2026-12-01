@@ -53,6 +53,13 @@ describe('getBaseUrl', () => {
     expect(getBaseUrl()).toBe('/build-base');
   });
 
+  it('returns an empty string when no runtime or build-time URL is configured', () => {
+    vi.stubEnv('PUBLIC_URL', '');
+
+    expect(window.headlampBaseUrl).toBeUndefined();
+    expect(getBaseUrl()).toBe('');
+  });
+
   it.each(['', '.', './', '/'])('normalizes the root base URL %j to an empty string', baseUrl => {
     window.headlampBaseUrl = baseUrl;
 
