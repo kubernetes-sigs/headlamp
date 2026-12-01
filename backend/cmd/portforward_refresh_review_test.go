@@ -72,6 +72,9 @@ func TestPortForwardValidatesAuthorizationBeforeRefresh(t *testing.T) {
 	require.True(t, auth.IsTokenAboutToExpire(oldToken))
 	cached := (&oauth2.Token{RefreshToken: "refresh"}).WithExtra(map[string]interface{}{"id_token": oldToken})
 	require.NoError(t, auth.CacheRefreshedToken(cached, "id_token", oldToken, "refresh", sessions))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		t.Context(), sessions, oldToken, "test-client", issuer.URL,
+	))
 	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{
 			UseInCluster: true, KubeConfigStore: store, KubeConfigDir: t.TempDir(), SessionTTL: 3600,
