@@ -27,7 +27,7 @@ export function getIngressPaths(ingress: Ingress): string[] {
 
   rules.forEach(({ http }) => {
     const text =
-      http?.paths.map(({ path, backend }) => {
+      http?.paths?.map(({ path, backend }) => {
         let target = '';
         if (!!backend?.service) {
           const service = backend.service.name;
