@@ -157,7 +157,7 @@ func TestReconcileOwnerIgnoresRootsThatAreNoLongerCurrent(t *testing.T) {
 	watch := sampleRootWatch(t, sample)
 	owner := types.NamespacedName{Namespace: "default", Name: "member-a"}
 
-	runner.reconcileOwner(&rootState{rootID: inClusterRootID}, watch, owner)
+	runner.reconcileOwner(&rootState{rootID: inClusterRootID}, watch, owner, watch)
 
 	contexts, err := store.GetContexts()
 	require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestReconcileOwnerIgnoresRootsThatAreNoLongerCurrent(t *testing.T) {
 	runner.roots[current.rootID] = current
 	runner.mu.Unlock()
 
-	runner.reconcileOwner(current, watch, owner)
+	runner.reconcileOwner(current, watch, owner, watch)
 
 	contexts, err = store.GetContexts()
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestReconcileOwnerPublishesOnlyWhileOwnerUIDMatches(t *testing.T) {
 	state := &rootState{rootID: inClusterRootID}
 	runner.roots[state.rootID] = state
 	owner := types.NamespacedName{Namespace: original.GetNamespace(), Name: original.GetName()}
-	runner.reconcileOwner(state, watch, owner)
+	runner.reconcileOwner(state, watch, owner, watch)
 	first := requireDiscovered(t, runner)
 
 	var writes int
@@ -220,13 +220,13 @@ func TestReconcileOwnerPublishesOnlyWhileOwnerUIDMatches(t *testing.T) {
 		require.NoError(t, watch.informer.GetIndexer().Update(replacement))
 	}
 
-	runner.reconcileOwner(state, watch, owner)
+	runner.reconcileOwner(state, watch, owner, watch)
 	require.Zero(t, writes)
 	require.Equal(t, first.Cluster.Server, requireDiscovered(t, runner).Cluster.Server)
 
 	sample.beforeBuild = nil
 
-	runner.reconcileOwner(state, watch, owner)
+	runner.reconcileOwner(state, watch, owner, watch)
 	second := requireDiscovered(t, runner)
 	require.NotEqual(t, first.Name, second.Name)
 	require.Equal(t, "replacement-uid", second.Discovery.ResourceUID)
@@ -238,9 +238,9 @@ func TestReconcileOwnerPublishesOnlyWhileOwnerUIDMatches(t *testing.T) {
 		require.NoError(t, watch.informer.GetIndexer().Delete(replacement))
 	}
 
-	runner.reconcileOwner(state, watch, owner)
+	runner.reconcileOwner(state, watch, owner, watch)
 	require.Zero(t, writes)
-	runner.reconcileOwner(state, watch, owner)
+	runner.reconcileOwner(state, watch, owner, watch)
 	requireContextCount(t, runner.store, 0)
 }
 
