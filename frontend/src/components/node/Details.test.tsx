@@ -494,3 +494,33 @@ describe('NodeDetails sections and actions', () => {
     expect(screen.getByText('No')).toBeInTheDocument();
   });
 });
+
+describe('Node resource allocation: status is undefined', () => {
+  // Kubelet posts NodeStatus asynchronously, so a freshly-joined Node (and
+  // any api-server snapshot taken before the first post) can arrive with no
+  // status field. The optional chain on node?.status?.allocatable / capacity
+  // keeps the Allocated Resources panel from crashing in that window.
+  const mutable = node as { status?: typeof node.status };
+  let originalStatus: typeof node.status | undefined;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    renderModeRef.full = false;
+    useGet.mockReturnValue([node, null]);
+    originalStatus = mutable.status;
+    mutable.status = undefined;
+  });
+  afterEach(() => {
+    mutable.status = originalStatus;
+  });
+  it('renders without throwing and falls back to parseCpu/parseRam of "0"', () => {
+    expect(() => renderAllocation([])).not.toThrow();
+    // With cpuCapacity = parseCpu('0') and memoryCapacity = parseRam('0'),
+    // both capacities are 0. getPercentage short-circuits to '0' (no decimal)
+    // when capacity === 0, which is how the existing capacity-2 '0.0 %' case
+    // differs from this one.
+    expectRow('CPU Requests', '0 m', '0 %');
+    expectRow('CPU Limits', '0 m', '0 %');
+    expectRow('Memory Requests', '0 Bi', '0 %');
+    expectRow('Memory Limits', '0 Bi', '0 %');
+  });
+});
