@@ -18,6 +18,7 @@ import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { useEffect } from 'react';
+import { createMuiTheme } from '../../lib/themes';
 import { API_BASE, TestContext } from '../../test';
 import PodDetails from './Details';
 import { podList } from './storyHelper';
@@ -43,6 +44,7 @@ const theme = createTheme({
     },
   },
 });
+const kubernetes138Theme = createMuiTheme({ base: 'light', name: 'light' });
 
 export default {
   title: 'Pod/PodDetailsView',
@@ -164,6 +166,64 @@ Running.parameters = {
         ),
         http.get(`${PODS_URL_NO_CLUSTER}/running`, () =>
           HttpResponse.json(podList.find(pod => pod.metadata.name === 'running'))
+        ),
+      ],
+    },
+  },
+};
+
+const runningPod = podList.find(pod => pod.metadata.name === 'running')!;
+const kubernetes138Pod = {
+  ...runningPod,
+  metadata: { ...runningPod.metadata, name: 'kubernetes-1-38' },
+  spec: {
+    ...runningPod.spec,
+    resources: {
+      requests: { cpu: '250m', memory: '128Mi' },
+      limits: { cpu: '1', memory: '256Mi' },
+    },
+    containers: runningPod.spec.containers.map((container, index) =>
+      index === 0
+        ? {
+            ...container,
+            lifecycle: { stopSignal: 'SIGUSR1' },
+            securityContext: {
+              cgroupOptions: { mountMode: 'ReadWrite' },
+              seccompProfile: {
+                type: 'OCI',
+                oci: {
+                  ref: 'registry.example.com/security/app@sha256:abc123',
+                  baseProfile: { type: 'RuntimeDefault' },
+                },
+              },
+            },
+          }
+        : container
+    ),
+  },
+};
+
+export const Kubernetes138 = Template.bind({});
+Kubernetes138.args = {
+  podName: 'kubernetes-1-38',
+};
+Kubernetes138.decorators = [
+  Story => (
+    <ThemeProvider theme={kubernetes138Theme}>
+      <Story />
+    </ThemeProvider>
+  ),
+];
+Kubernetes138.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${PODS_URL}/kubernetes-1-38`, () => HttpResponse.json(kubernetes138Pod)),
+        http.get(`${PODS_URL_NO_CLUSTER}/kubernetes-1-38`, () =>
+          HttpResponse.json(kubernetes138Pod)
+        ),
+        http.get('http://api/v1/namespaces/default/pods/kubernetes-1-38', () =>
+          HttpResponse.json(kubernetes138Pod)
         ),
       ],
     },
