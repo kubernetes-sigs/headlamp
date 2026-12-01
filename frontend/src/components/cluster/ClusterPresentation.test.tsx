@@ -152,10 +152,12 @@ it('merges all cluster sources by key, with stateless clusters taking precedence
         ...state.config,
         allClusters: {
           shared: makeCluster('shared', 'from allClusters'),
+          serverOverride: makeCluster('serverOverride', 'from allClusters'),
           allOnly: makeCluster('allOnly', 'all only'),
         },
         clusters: {
           shared: makeCluster('shared', 'from clusters'),
+          serverOverride: makeCluster('serverOverride', 'from clusters'),
           serverOnly: makeCluster('serverOnly', 'server only'),
         },
         statelessClusters: {
@@ -170,10 +172,12 @@ it('merges all cluster sources by key, with stateless clusters taking precedence
   expect(presentation.clusters.map(cluster => cluster.name).sort()).toEqual([
     'allOnly',
     'serverOnly',
+    'serverOverride',
     'shared',
     'statelessOnly',
   ]);
   expect(presentation.getLabel('shared').name).toBe('from statelessClusters');
+  expect(presentation.getLabel('serverOverride').name).toBe('from clusters');
 });
 
 it('updates translated summaries when the provider language changes', async () => {
