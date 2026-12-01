@@ -107,7 +107,7 @@ jobs:
           jq '{tools: [.runs[].tool.driver.name], rules: [.runs[].tool.driver.rules[]] | length, findings: [.runs[].results[]] | length}' semgrep.sarif
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@5895b2c9be147bc7f1c75ce72c5cb577febb1907 # v4
+        uses: github/codeql-action/upload-sarif@394261f58ca899c6084b9e4e4e20d50ca22a19f7 # v4
         with:
           sarif_file: semgrep.sarif
           category: semgrep-community
