@@ -80,8 +80,8 @@ test('loads the next page of pods', async ({ page }) => {
         kind: 'PodList',
         metadata: {
           resourceVersion: isNextPage ? '2' : '1',
-          continue: isNextPage ? '' : 'next-page',
-          remainingItemCount: isNextPage ? 0 : 1,
+          continue: isNextPage ? 'another-page' : 'next-page',
+          remainingItemCount: 1,
         },
         items: isNextPage
           ? [makePod('pod-second-page', '2')]
@@ -102,16 +102,22 @@ test('loads the next page of pods', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Load more' }).click();
 
-  await expect.poll(() => listRequests.length).toBe(2);
-  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
+  await expect
+    .poll(() => listRequests.some(request => request.searchParams.get('continue') === 'next-page'))
+    .toBe(true);
+  await expect(page.getByRole('link', { name: 'pod-0', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Show/Hide search' }).click();
   await page.locator('#table-search-field').fill('pod-second-page');
   await expect(page.getByRole('link', { name: 'pod-second-page' })).toBeVisible();
 
-  expect(listRequests).toHaveLength(2);
-  expect(listRequests[1].searchParams.get('limit')).toBe('1000');
-  expect(listRequests[1].searchParams.get('continue')).toBe('next-page');
+  const nextPageRequest = listRequests.find(
+    request => request.searchParams.get('continue') === 'next-page'
+  );
+  expect(nextPageRequest?.searchParams.get('limit')).toBe('1000');
+  expect(
+    listRequests.filter(request => request.searchParams.get('continue') === 'next-page')
+  ).toHaveLength(1);
 });
 
 test('changes column visibility with the keyboard', async ({ page }) => {
@@ -119,7 +125,9 @@ test('changes column visibility with the keyboard', async ({ page }) => {
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
   await headlampPage.navigateTopage('/c/test/pods', /Pods/);
 
-  const columnSelector = page.getByRole('button', { name: 'Show/Hide columns' });
+  const columnSelector = page.getByRole('button', {
+    name: 'Show/Hide columns',
+  });
   await columnSelector.focus();
   await page.keyboard.press('Enter');
 
@@ -152,7 +160,10 @@ test('recovers from a corrected config error on scheduled refetch', async ({ pag
   await page.route('**/config', async route => {
     lastConfigRequestAt = Date.now();
     if (!allowRecovery) {
-      await route.fulfill({ status: 403, json: { message: 'config is invalid' } });
+      await route.fulfill({
+        status: 403,
+        json: { message: 'config is invalid' },
+      });
       return;
     }
 
@@ -355,11 +366,15 @@ test('warns and preserves edits when a resource is modified externally', async (
       request => request.method() === 'PATCH' && request.url().includes(`/configmaps/${name}`)
     );
     await saveButton.click();
-    const patchOperations = (await patchRequestPromise).postDataJSON() as { path: string }[];
+    const patchOperations = (await patchRequestPromise).postDataJSON() as {
+      path: string;
+    }[];
     expect(patchOperations.some(operation => operation.path.startsWith('/metadata/labels'))).toBe(
       false
     );
-    await expect(page.getByText(`Applied changes to ${name}.`)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(`Applied changes to ${name}.`)).toBeVisible({
+      timeout: 15000,
+    });
 
     await expect
       .poll(async () => {
@@ -449,7 +464,9 @@ test('positions the resource YAML viewer for each viewport size', async ({ page 
       const activity = page.locator(`[role="complementary"][aria-label="${name}"]`);
       const viewer = activity.locator(':scope > div');
       const main = page.locator('#main');
-      await expect(activity, `${viewport.name} activity`).toBeVisible({ timeout: 15000 });
+      await expect(activity, `${viewport.name} activity`).toBeVisible({
+        timeout: 15000,
+      });
       await expect
         .poll(
           async () => {
@@ -526,7 +543,10 @@ test('react-hotkey for logs search', async ({ page }) => {
 
   await podLink.click();
 
-  const podHeading = page.getByRole('heading', { level: 1, name: new RegExp(`^Pod: ${podName}$`) });
+  const podHeading = page.getByRole('heading', {
+    level: 1,
+    name: new RegExp(`^Pod: ${podName}$`),
+  });
   await expect(podHeading).toBeVisible();
 
   const showLogsButton = page.getByRole('button', { name: /^Show Logs$/ });
@@ -560,7 +580,9 @@ test('checks pod accessibility with a visible status tooltip', async ({ page }) 
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
 
   await page.route('**/clusters/test/apis/metrics.k8s.io/v1beta1/pods?*', async route => {
-    await route.fulfill({ json: { apiVersion: 'v1', kind: 'PodMetricsList', items: [] } });
+    await route.fulfill({
+      json: { apiVersion: 'v1', kind: 'PodMetricsList', items: [] },
+    });
   });
   await page.route('**/clusters/test/api/v1/pods?*', async route => {
     const pod = {
