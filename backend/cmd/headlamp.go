@@ -611,6 +611,69 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 	return cfg.DefaultKubeConfigFile(kubeConfigDir)
 }
 
+// startPluginWatchers starts the plugin directory watchers and event handler,
+// closing event channels when ctx is cancelled so all goroutines exit cleanly.
+func startPluginWatchers(ctx context.Context, config *HeadlampConfig) {
+	// in-cluster mode is unlikely to want reloading plugins.
+	pluginEventChan := make(chan string)
+
+	var watchWG sync.WaitGroup
+
+	watchWG.Add(1)
+
+	go func() {
+		defer watchWG.Done()
+		plugins.Watch(ctx, config.PluginDir, pluginEventChan)
+	}()
+
+	// Watch user-plugins directory for catalog-installed plugins
+	if config.UserPluginDir != "" {
+		userPluginEventChan := make(chan string)
+
+		var userWG sync.WaitGroup
+
+		userWG.Add(1)
+
+		go func() {
+			defer userWG.Done()
+			plugins.Watch(ctx, config.UserPluginDir, userPluginEventChan)
+		}()
+
+		go func() {
+			userWG.Wait()
+			close(userPluginEventChan)
+		}()
+
+		// Merge both event channels into one
+		watchWG.Add(1)
+
+		go func() {
+			defer watchWG.Done()
+
+			for event := range userPluginEventChan {
+				select {
+				case pluginEventChan <- event:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+
+	go func() {
+		watchWG.Wait()
+		close(pluginEventChan)
+	}()
+
+	go plugins.HandlePluginEvents(
+		config.StaticPluginDir,
+		config.UserPluginDir,
+		config.PluginDir,
+		pluginEventChan,
+		config.Cache,
+	)
+}
+
 // addPluginRoutes adds plugin routes to a router.
 // It serves plugin list base paths as json at "plugins".
 // It serves plugin static files at "plugins/", "user-plugins/" and "static-plugins/".
@@ -992,29 +1055,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	skipFunc := kubeconfig.SkipKubeContextInCommaSeparatedString(config.SkippedKubeContexts)
 
 	if !config.UseInCluster || config.WatchPluginsChanges {
-		// in-cluster mode is unlikely to want reloading plugins.
-		pluginEventChan := make(chan string)
-		go plugins.Watch(ctx, config.PluginDir, pluginEventChan)
-
-		// Watch user-plugins directory for catalog-installed plugins
-		if config.UserPluginDir != "" {
-			userPluginEventChan := make(chan string)
-			go plugins.Watch(ctx, config.UserPluginDir, userPluginEventChan)
-			// Merge both event channels into one
-			go func() {
-				for event := range userPluginEventChan {
-					pluginEventChan <- event
-				}
-			}()
-		}
-
-		go plugins.HandlePluginEvents(
-			config.StaticPluginDir,
-			config.UserPluginDir,
-			config.PluginDir,
-			pluginEventChan,
-			config.Cache,
-		)
+		startPluginWatchers(ctx, config)
 	}
 
 	// In-cluster

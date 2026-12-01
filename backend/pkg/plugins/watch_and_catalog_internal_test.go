@@ -18,9 +18,11 @@ package plugins
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -166,4 +168,32 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, ready)
 		assert.NotEmpty(t, notify)
 	})
+}
+
+func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
+	rootDir := t.TempDir()
+	for i := range 30 {
+		require.NoError(t, os.MkdirAll(filepath.Join(rootDir, fmt.Sprintf("plugin-%02d", i)), 0o750))
+	}
+
+	baseline := runtime.NumGoroutine()
+
+	for range 5 {
+		ctx, cancel := context.WithCancel(context.Background())
+		notify := make(chan string, 100)
+		done := make(chan struct{})
+
+		go func() {
+			Watch(ctx, rootDir, notify)
+			close(done)
+		}()
+
+		// Cancel immediately so Watch exits while walk() is in flight.
+		cancel()
+		<-done
+
+		// Immediately after Watch returns, no watcher goroutine may still be running.
+		assert.LessOrEqual(t, runtime.NumGoroutine(), baseline,
+			"Watch returned before its internal goroutines exited")
+	}
 }

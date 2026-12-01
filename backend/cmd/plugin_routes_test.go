@@ -17,13 +17,19 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/stretchr/testify/require"
 )
@@ -112,4 +118,36 @@ func TestLocalStaticPluginCacheControl(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "no-cache", recorder.Header().Get("Cache-Control"))
+}
+
+func TestStartPluginWatchersStopsOnCancel(t *testing.T) {
+	c := cache.New[interface{}]()
+	baseline := runtime.NumGoroutine()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir:       t.TempDir(),
+				UserPluginDir:   t.TempDir(),
+				StaticPluginDir: t.TempDir(),
+			},
+			Cache: c,
+		},
+	}
+
+	startPluginWatchers(ctx, config)
+	cancel()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if runtime.NumGoroutine() > baseline {
+		var buf bytes.Buffer
+		_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
+		t.Fatalf("plugin watcher goroutines leaked after context cancellation (baseline=%d, current=%d):\n%s",
+			baseline, runtime.NumGoroutine(), buf.String())
+	}
 }

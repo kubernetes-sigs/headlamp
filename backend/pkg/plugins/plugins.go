@@ -29,6 +29,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -77,9 +78,20 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 		return
 	}
 
-	defer func() { _ = watcher.Close() }()
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+
+	var wg sync.WaitGroup
+
+	defer func() {
+		cancelWatch()
+		wg.Wait()
+		_ = watcher.Close()
+	}()
+
+	wg.Add(1)
 
 	go func() {
+		defer wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Log(logger.LevelError, nil,
@@ -93,23 +105,31 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 			r = ready[0]
 		}
 
-		periodicallyWatchSubfolders(ctx, watcher, notify, watchPath, subFolderWatchInterval, r)
+		periodicallyWatchSubfolders(watchCtx, watcher, notify, watchPath, subFolderWatchInterval, r)
 	}()
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-watchCtx.Done():
 			logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher")
 
 			return
-		case event := <-watcher.Events:
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+
 			select {
 			case notify <- event.Name + ":" + event.Op.String():
-			case <-ctx.Done():
+			case <-watchCtx.Done():
 				logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher during event notify")
 				return
 			}
-		case err := <-watcher.Errors:
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+
 			logger.Log(logger.LevelError, nil, err, "Plugin watcher Error")
 		}
 	}
