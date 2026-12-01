@@ -453,7 +453,7 @@ async function refreshStatelessClusterKubeConfigs(dispatch: any) {
 
   if (!config || config.length === 0) {
     const statelessClusters = store.getState().config.statelessClusters;
-    if (statelessClusters && Object.keys(statelessClusters).length > 0) {
+    if (!statelessClusters || Object.keys(statelessClusters).length > 0) {
       dispatch(setStatelessConfig({ statelessClusters: {} }));
     }
     return;

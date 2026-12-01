@@ -101,6 +101,8 @@ type Connection struct {
 	ClusterID string
 	// UserID is the ID of the user.
 	UserID string
+	// watchContextKey pins upstream watch reconnects to the initially selected store entry.
+	watchContextKey string
 	// Path is the path of the connection.
 	Path string
 	// Query is the query of the connection.
@@ -154,6 +156,8 @@ type Message struct {
 	Query string `json:"query"`
 	// UserID is the ID of the user.
 	UserID string `json:"userId"`
+	// ServerContext selects the registered context without a browser user ID.
+	ServerContext bool `json:"serverContext,omitempty"`
 	// Data contains the message payload.
 	Data string `json:"data,omitempty"`
 	// Binary is a flag to indicate if the message is binary.
@@ -523,13 +527,13 @@ func (c *Connection) closeTransport() bool {
 // establishClusterConnectionContext creates and dials a connection without registering it.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
-	clusterID, userID, path, query, dialQuery string,
-	clientConn *WSConnLock,
+	key connectionKey,
+	query, dialQuery, watchContextKey string,
 	token *string,
 ) (*Connection, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	clusterContext, err := m.resolveSubscriptionContext(key.clusterID, key.userID, watchContextKey)
 	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
+		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: key.clusterID}, err, "getting cluster config")
 		return nil, err
 	}
 
@@ -550,12 +554,16 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		}
 	}
 
-	connection := m.createConnection(clusterID, userID, path, query, clientConn, authToken)
+	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
+	if isWatchQuery(query) {
+		connection.watchContextKey = clusterContext.Name
+	}
+
 	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
 		connection.usesServiceAccountToken = true
 	}
 
-	wsURL := createWebSocketURL(config.Host, path, dialQuery)
+	wsURL := createWebSocketURL(config.Host, key.path, dialQuery)
 
 	tlsConfig, err := rest.TLSConfigFor(config)
 	if err != nil {
@@ -663,7 +671,7 @@ func (m *Multiplexer) startConnectionContext(
 // getClusterConfigWithFallback attempts to get the cluster config,
 // falling back to a combined key for stateless clusters.
 func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*rest.Config, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	clusterContext, err := m.resolveSubscriptionContext(clusterID, userID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -676,7 +684,13 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 	return config, nil
 }
 
-func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
+func (m *Multiplexer) resolveSubscriptionContext(
+	clusterID, userID, watchContextKey string,
+) (*kubeconfig.Context, error) {
+	if watchContextKey != "" {
+		return m.getClusterContext(watchContextKey)
+	}
+
 	if userID != "" {
 		clusterContext, err := m.getClusterContext(statelessContextKey(clusterID, userID))
 		if err == nil {
@@ -1023,7 +1037,7 @@ func (m *Multiplexer) reconnectContext(
 	conn.mu.RUnlock()
 
 	newConn, err := m.establishClusterConnectionContext(
-		ctx, conn.ClusterID, conn.UserID, conn.Path, query, dialQuery, key.client, token,
+		ctx, key, query, dialQuery, conn.watchContextKey, token,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -1142,7 +1156,7 @@ func (m *Multiplexer) HandleClientWebSocket(w http.ResponseWriter, r *http.Reque
 
 		var validationErr error
 
-		if msg.ClusterID == "" || msg.Path == "" || msg.UserID == "" || msg.Type == "" {
+		if msg.ClusterID == "" || msg.Path == "" || (!msg.ServerContext && msg.UserID == "") || msg.Type == "" {
 			validationErr = fmt.Errorf(
 				"missing required routing fields: clusterId='%s', path='%s', userId='%s', type='%s'",
 				msg.ClusterID, msg.Path, msg.UserID, msg.Type,
@@ -1467,6 +1481,11 @@ func (m *Multiplexer) readClientMessage(clientConn *websocket.Conn) (Message, bo
 		return Message{}, false, err
 	}
 
+	if msg.ServerContext {
+		// Keep context lookup, connection keys, and reconnects on the registered route.
+		msg.UserID = ""
+	}
+
 	return msg, false, nil
 }
 
@@ -1565,8 +1584,7 @@ func (m *Multiplexer) dialInitialConnection(
 	}()
 
 	conn, err := m.establishClusterConnectionContext(
-		ctx, previous.ClusterID, previous.UserID, previous.Path,
-		previous.Query, previous.Query, connKey.client, previous.Token)
+		ctx, connKey, previous.Query, previous.Query, "", previous.Token)
 	if err != nil {
 		call.err = err
 

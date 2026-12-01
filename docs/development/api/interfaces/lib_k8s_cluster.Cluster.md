@@ -1,41 +1,91 @@
-[API](../API.md) / [lib/k8s/cluster](../modules/lib_k8s_cluster.md) / Cluster
-
 # Interface: Cluster
 
-[lib/k8s/cluster](../modules/lib_k8s_cluster.md).Cluster
+Defined in: lib/k8s/cluster.ts:75
 
 ## Indexable
 
-▪ [propName: `string`]: `any`
+```ts
+[propName: string]: any
+```
 
 ## Properties
 
 ### auth\_type
 
-• **auth\_type**: `string`
+```ts
+auth_type: string;
+```
+
+Defined in: lib/k8s/cluster.ts:90
 
 Either 'oidc' or ''. '' means unknown.
 
-#### Defined in
+***
 
-[lib/k8s/cluster.ts:36](https://github.com/kubernetes-sigs/headlamp/blob/072d2509b/frontend/src/lib/k8s/cluster.ts#L36)
+### meta\_data?
 
-___
+```ts
+optional meta_data?: object;
+```
+
+Defined in: lib/k8s/cluster.ts:79
+
+Metadata the backend sends with the connection, such as its source and origin.
+
+#### Index Signature
+
+```ts
+[key: string]: any
+```
+
+#### discoveryOrigin?
+
+```ts
+optional discoveryOrigin?: ClusterDiscoveryOrigin;
+```
+
+The resource a discovered connection was created from, and the connection to its cluster.
+See [ClusterDiscoveryOrigin](lib_k8s_cluster.ClusterDiscoveryOrigin.md).
+
+#### presentation?
+
+```ts
+optional presentation?: ConnectionPresentation;
+```
+
+Human-readable name and fields to show for the connection.
+
+***
 
 ### name
 
-• **name**: `string`
+```ts
+name: string;
+```
 
-#### Defined in
+Defined in: lib/k8s/cluster.ts:77
 
-[lib/k8s/cluster.ts:31](https://github.com/kubernetes-sigs/headlamp/blob/072d2509b/frontend/src/lib/k8s/cluster.ts#L31)
+Connection key used for routes, authentication and persisted settings.
 
-___
+***
 
-### useToken
+### uses\_service\_account\_token?
 
-• `Optional` **useToken**: `boolean`
+```ts
+optional uses_service_account_token?: boolean;
+```
 
-#### Defined in
+Defined in: lib/k8s/cluster.ts:95
 
-[lib/k8s/cluster.ts:32](https://github.com/kubernetes-sigs/headlamp/blob/072d2509b/frontend/src/lib/k8s/cluster.ts#L32)
+Whether requests to this cluster are authenticated with the backend's own service
+account token, in which case a user-supplied token is never applied.
+
+***
+
+### useToken?
+
+```ts
+optional useToken?: boolean;
+```
+
+Defined in: lib/k8s/cluster.ts:86

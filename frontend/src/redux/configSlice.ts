@@ -17,6 +17,7 @@
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
 import type { ClusterSourceView } from '../helpers/clusterPresentation';
+import { getClusterTagIdentity } from '../helpers/clusterTags';
 import type { Cluster } from '../lib/k8s/cluster';
 
 export interface ConfigState {
@@ -315,6 +316,19 @@ const configSlice = createSlice({
     ) {
       state.statelessClusters = action.payload.statelessClusters;
     },
+    /** Cache the auth probe result on the connection that was tested. */
+    setClusterUseToken(state, action: PayloadAction<{ cluster: Cluster; useToken: boolean }>) {
+      const { cluster, useToken } = action.payload;
+      const name = cluster.name;
+      const current =
+        state.statelessClusters?.[name] ?? state.clusters?.[name] ?? state.allClusters?.[name];
+      if (
+        current &&
+        getClusterTagIdentity(name, current) === getClusterTagIdentity(name, cluster)
+      ) {
+        current.useToken = useToken;
+      }
+    },
     /**
      * Save the settings. To both the store, and localStorage.
      * @param state - The current state.
@@ -330,6 +344,7 @@ const configSlice = createSlice({
   },
 });
 
-export const { setConfig, setAppSettings, setStatelessConfig } = configSlice.actions;
+export const { setConfig, setAppSettings, setStatelessConfig, setClusterUseToken } =
+  configSlice.actions;
 
 export default configSlice.reducer;

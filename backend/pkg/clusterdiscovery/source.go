@@ -225,12 +225,14 @@ func (r *Runner) loadGenerated(
 	context.ClusterID = g.ClusterID
 	context.OidcConf = r.oidcConfig.Copy()
 	context.Discovery = &kubeconfig.DiscoveryOrigin{
-		Source:      d.ID,
-		DisplayName: d.DisplayName,
-		Root:        root,
-		Namespace:   owner.Namespace,
-		Name:        owner.Name,
-		Entry:       g.Key,
+		Source:             d.ID,
+		DisplayName:        d.DisplayName,
+		Root:               root,
+		Namespace:          owner.Namespace,
+		Name:               owner.Name,
+		Entry:              g.Key,
+		ResourceAPIVersion: d.Resource.GroupVersion().String(),
+		ResourcePlural:     d.Resource.Resource,
 	}
 
 	if err := context.SetDiscoveryMetadata(g.Metadata); err != nil {

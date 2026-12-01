@@ -1,0 +1,145 @@
+/*
+ * Copyright 2025 The Kubernetes Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { createSelector } from '@reduxjs/toolkit';
+import { has } from 'lodash';
+import type { ConfigState } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
+import { findKubeconfigByClusterName } from '../../stateless/findKubeconfigByClusterName';
+
+/** The connection displayed for each name, including browser overrides. */
+export const selectVisibleClusters = createSelector(
+  [
+    (config: ConfigState) => config.clusters,
+    (config: ConfigState) => config.allClusters,
+    (config: ConfigState) => config.statelessClusters,
+  ],
+  (clusters, allClusters, browserClusters) =>
+    clusters === null ? null : { ...allClusters, ...clusters, ...browserClusters }
+);
+
+/** Management connection names that plugins can use to read a visible discovery origin. */
+export const selectDiscoveryManagementNames = createSelector(
+  [
+    selectVisibleClusters,
+    (config: ConfigState) => config.statelessClusters,
+    (config: ConfigState) => config.isDynamicClusterEnabled,
+  ],
+  (clusters, browserClusters, dynamic) => {
+    const names = new Set<string>();
+    if (!clusters || (dynamic && !browserClusters)) {
+      return names;
+    }
+    for (const cluster of Object.values(clusters)) {
+      const name = cluster.meta_data?.discoveryOrigin?.cluster;
+      if (name && !has(browserClusters, [name])) {
+        names.add(name);
+      }
+    }
+    return names;
+  }
+);
+
+/** Both the discovered workload and its published management origin use server connections. */
+const selectDiscoveryServerNames = createSelector(
+  [selectVisibleClusters, selectDiscoveryManagementNames],
+  (clusters, managementNames) => {
+    const names = new Set(managementNames);
+    for (const [name, cluster] of Object.entries(clusters ?? {})) {
+      if (cluster.meta_data?.discoveryOrigin) names.add(name);
+    }
+    return names;
+  }
+);
+
+export function usesDiscoveryServerContext(clusterName: string) {
+  return selectDiscoveryServerNames(store.getState().config).has(clusterName);
+}
+
+/** Discard the old cluster's cached resources when a visible name changes routes. */
+export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void) {
+  let previous = store.getState().config;
+  const pendingLookups = new Map<string, Promise<string | null>>();
+
+  function canUseBrowserRoute(name: string, config: ConfigState) {
+    return config.isDynamicClusterEnabled && !selectDiscoveryServerNames(config).has(name);
+  }
+
+  function checkBrowserRoute(
+    name: string,
+    unpinnedConfig: ConfigState,
+    canUseBrowserAfter: boolean
+  ) {
+    pendingLookups.delete(name);
+    if (has(unpinnedConfig.statelessClusters, [name])) {
+      onChange(name);
+      return;
+    }
+
+    // A stored context can also match by its original name, before or after a browser rename.
+    const lookup = findKubeconfigByClusterName(name);
+    pendingLookups.set(name, lookup);
+    const finishLookup = (browserRoutePossible: boolean) => {
+      if (pendingLookups.get(name) !== lookup) return;
+      pendingLookups.delete(name);
+      if (
+        browserRoutePossible &&
+        canUseBrowserAfter === canUseBrowserRoute(name, store.getState().config)
+      ) {
+        onChange(name);
+      }
+    };
+    void lookup.then(
+      kubeconfig => finishLookup(kubeconfig !== null),
+      error => {
+        if (pendingLookups.get(name) !== lookup) return;
+        console.error('Could not check the browser route for cluster', name, error);
+        // A failed read cannot rule out resources cached from a browser connection.
+        finishLookup(true);
+      }
+    );
+  }
+
+  const unsubscribe = store.subscribe(() => {
+    const config = store.getState().config;
+    const previousConfig = previous;
+    previous = config; // onChange may dispatch another action.
+    const before = selectDiscoveryServerNames(previousConfig);
+    const after = selectDiscoveryServerNames(config);
+    const previousClusters = selectVisibleClusters(previousConfig);
+    const modeChanged = previousConfig.isDynamicClusterEnabled !== config.isDynamicClusterEnabled;
+    if (!previousClusters || (!modeChanged && before === after)) return;
+    // Changing dynamic mode can switch ordinary browser connections as well as discovery origins.
+    const names = modeChanged ? Object.keys(previousClusters) : new Set([...before, ...after]);
+    for (const name of names) {
+      if (!has(previousClusters, [name])) continue;
+      const wasBrowserEligible = canUseBrowserRoute(name, previousConfig);
+      const isBrowserEligible = canUseBrowserRoute(name, config);
+      if (wasBrowserEligible === isBrowserEligible) continue;
+      checkBrowserRoute(name, wasBrowserEligible ? previousConfig : config, isBrowserEligible);
+    }
+  });
+  return () => {
+    unsubscribe();
+    pendingLookups.clear();
+  };
+}
+
+export function getRequestKubeconfig(clusterName: string): Promise<string | null> {
+  return usesDiscoveryServerContext(clusterName)
+    ? Promise.resolve(null)
+    : findKubeconfigByClusterName(clusterName);
+}
