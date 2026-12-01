@@ -1599,8 +1599,9 @@ func TestDrainNodeStatusNonStringCacheValue(t *testing.T) {
 func TestDrainNodePodDeletionFailure(t *testing.T) {
 	podOk := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "pod-ok",
-			Namespace: "default",
+			Name:            "pod-ok",
+			Namespace:       "default",
+			OwnerReferences: managedOwnerRefs(),
 		},
 		Spec: corev1.PodSpec{
 			NodeName: "test-node",
@@ -1623,8 +1624,9 @@ func TestDrainNodePodDeletionFailure(t *testing.T) {
 	}
 	podFail := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "pod-fail",
-			Namespace: "kube-system",
+			Name:            "pod-fail",
+			Namespace:       "kube-system",
+			OwnerReferences: managedOwnerRefs(),
 		},
 		Spec: corev1.PodSpec{
 			NodeName: "test-node",
@@ -1689,8 +1691,9 @@ func TestDrainNodePodDeletionFailure(t *testing.T) {
 func TestDrainNodeAllPodsDeletedSuccessfully(t *testing.T) {
 	pod1 := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "pod-1",
-			Namespace: "default",
+			Name:            "pod-1",
+			Namespace:       "default",
+			OwnerReferences: managedOwnerRefs(),
 		},
 		Spec: corev1.PodSpec{
 			NodeName: "test-node",
@@ -1795,10 +1798,43 @@ func TestHasEmptyDirVolume(t *testing.T) {
 	assert.False(t, hasEmptyDirVolume(&corev1.Pod{}))
 }
 
+func TestIsUnmanagedPod(t *testing.T) {
+	controller := true
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want bool
+	}{
+		{name: "no owner references", pod: &corev1.Pod{}, want: true},
+		{
+			name: "owner reference without controller flag",
+			pod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{
+				Kind: "ReplicaSet", Name: "rs",
+			}}}},
+			want: true,
+		},
+		{
+			name: "controller owner reference",
+			pod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{
+				Kind: "ReplicaSet", Name: "rs", Controller: &controller,
+			}}}},
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isUnmanagedPod(tc.pod))
+		})
+	}
+}
+
 func TestDrainNodeSkipsMirrorAndFailsOnEmptyDir(t *testing.T) {
 	normalPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "normal", Namespace: "default"},
-		Spec:       corev1.PodSpec{NodeName: "test-node"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "normal", Namespace: "default", OwnerReferences: managedOwnerRefs(),
+		},
+		Spec: corev1.PodSpec{NodeName: "test-node"},
 	}
 	mirrorPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1811,7 +1847,9 @@ func TestDrainNodeSkipsMirrorAndFailsOnEmptyDir(t *testing.T) {
 		Spec: corev1.PodSpec{NodeName: "test-node"},
 	}
 	emptyDirPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "emptydir", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "emptydir", Namespace: "default", OwnerReferences: managedOwnerRefs(),
+		},
 		Spec: corev1.PodSpec{
 			NodeName: "test-node",
 			Volumes: []corev1.Volume{{
@@ -1832,7 +1870,8 @@ func TestDrainNodeSkipsMirrorAndFailsOnEmptyDir(t *testing.T) {
 	status := waitForDrainStatus(t, testCache, cacheKey)
 
 	assert.Equal(t,
-		"error: failed to evict 1 pod(s): default/emptydir: uses emptyDir volume",
+		"error: failed to evict 1 pod(s): "+
+			"cannot delete Pods with local storage: default/emptydir",
 		status)
 
 	_, err := fakeClient.CoreV1().Pods("default").Get(
@@ -1880,14 +1919,101 @@ func TestDrainNodeEvictsTerminalEmptyDirPod(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err), "terminal pod should be evicted")
 }
 
+// A bare pod (no controller) must fail the drain and must not be evicted, matching kubectl drain,
+// which refuses unmanaged pods without --force. A managed pod on the same node is spared because
+// the preflight check aborts the drain before any eviction.
+func TestDrainNodeRefusesUnmanagedPod(t *testing.T) {
+	barePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "default"},
+		Spec:       corev1.PodSpec{NodeName: "test-node"},
+	}
+	managedPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "managed", Namespace: "default", OwnerReferences: managedOwnerRefs(),
+		},
+		Spec: corev1.PodSpec{NodeName: "test-node"},
+	}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node"}}
+	fakeClient := fake.NewClientset(node, barePod, managedPod)
+	evictionRemovesPod(fakeClient)
+
+	testCache := cache.New[interface{}]()
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{Cache: testCache}}
+	cacheKey := uuid.NewSHA1(uuid.Nil, []byte("test-node"+"\x00"+"test-cluster")).String()
+
+	config.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+
+	assert.Equal(t,
+		"error: failed to evict 1 pod(s): "+
+			"cannot delete Pods that declare no controller: default/bare",
+		waitForDrainStatus(t, testCache, cacheKey))
+
+	_, err := fakeClient.CoreV1().Pods("default").Get(
+		context.Background(), "bare", metav1.GetOptions{})
+	assert.NoError(t, err, "unmanaged pod must not be evicted")
+
+	_, err = fakeClient.CoreV1().Pods("default").Get(
+		context.Background(), "managed", metav1.GetOptions{})
+	assert.NoError(t, err, "managed pod must remain when preflight blocks the drain")
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource(),
+			"no pods should be evicted after a safety failure")
+	}
+}
+
+func TestFilterDrainPodsMatchesKubectlSafetyOrder(t *testing.T) {
+	pods := []corev1.Pod{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "unmanaged-storage", Namespace: "default"},
+			Spec: corev1.PodSpec{Volumes: []corev1.Volume{{
+				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+			}}},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "terminal-bare", Namespace: "default",
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodSucceeded},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "failed-bare", Namespace: "default"},
+			Status:     corev1.PodStatus{Phase: corev1.PodFailed},
+		},
+	}
+
+	pending, safetyErrors := filterDrainPods(pods)
+
+	require.Len(t, pending, 2)
+	assert.Equal(t, "terminal-bare", pending[0].Name)
+	assert.Equal(t, "failed-bare", pending[1].Name)
+	assert.Equal(t, []string{
+		"cannot delete Pods with local storage: default/unmanaged-storage",
+	}, safetyErrors)
+}
+
+// managedOwnerRefs returns a controller owner reference so a test pod counts as managed by a
+// controller. Without it, filterDrainPods treats the pod as an unmanaged "bare" pod and refuses
+// the drain, which is not what these eviction-behaviour tests are exercising.
+func managedOwnerRefs() []metav1.OwnerReference {
+	controller := true
+
+	return []metav1.OwnerReference{{
+		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "rs", Controller: &controller,
+	}}
+}
+
 // drainTestSetup returns a fake clientset with one pod on test-node, a config and the cache key.
 func drainTestSetup(t *testing.T) (*fake.Clientset, *HeadlampConfig, cache.Cache[interface{}], string) {
 	t.Helper()
 
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node"}}
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "pdb-pod", Namespace: "default", UID: "original-uid"},
-		Spec:       corev1.PodSpec{NodeName: "test-node"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "pdb-pod", Namespace: "default", UID: "original-uid",
+			OwnerReferences: managedOwnerRefs(),
+		},
+		Spec: corev1.PodSpec{NodeName: "test-node"},
 	}
 	testCache := cache.New[interface{}]()
 	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{Cache: testCache}}
@@ -2306,8 +2432,11 @@ func TestDrainNodeStopsEvictingAtTheDeadline(t *testing.T) {
 
 	for _, name := range []string{"second", "third"} {
 		require.NoError(t, fakeClient.Tracker().Add(&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID(name)},
-			Spec:       corev1.PodSpec{NodeName: "test-node"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: "default", UID: k8stypes.UID(name),
+				OwnerReferences: managedOwnerRefs(),
+			},
+			Spec: corev1.PodSpec{NodeName: "test-node"},
 		}))
 	}
 
@@ -2957,6 +3086,97 @@ func TestRestrictedEndpointsBypassedWithoutConfiguredToken(t *testing.T) {
 			assert.NotEqual(t, http.StatusForbidden, rr.Code,
 				"%s %s must remain available when no backend token is configured",
 				route.method, route.path)
+		})
+	}
+}
+
+//nolint:funlen // Covers each plugin bootstrap mode and non-fetchable package asset class.
+func TestPluginLoadingRoutesAllowRequestsWithoutBackendToken(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
+	pluginDir := t.TempDir()
+	userPluginDir := t.TempDir()
+	staticPluginDir := t.TempDir()
+
+	for _, pluginRoot := range []struct {
+		dir      string
+		basePath string
+	}{
+		{dir: pluginDir, basePath: "browser-dev"},
+		{dir: userPluginDir, basePath: "headless-user"},
+		{dir: staticPluginDir, basePath: "headless-bundled"},
+	} {
+		packageDir := filepath.Join(pluginRoot.dir, pluginRoot.basePath)
+		require.NoError(t, os.MkdirAll(filepath.Join(packageDir, "images"), 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(packageDir, "styles"), 0o750))
+
+		for name, content := range map[string]string{
+			"main.js":         "window.plugins = window.plugins || {};",
+			"package.json":    `{"name":"example","version":"1.0.0"}`,
+			"images/logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`,
+			"styles/main.css": ".example { display: block; }",
+		} {
+			require.NoError(t, os.WriteFile(filepath.Join(packageDir, filepath.FromSlash(name)), []byte(content), 0o600))
+		}
+	}
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir:       pluginDir,
+				UserPluginDir:   userPluginDir,
+				StaticPluginDir: staticPluginDir,
+			},
+			Cache: cache.New[interface{}](),
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	for _, route := range []struct {
+		name        string
+		path        string
+		contentType string
+	}{
+		{
+			name:        "browser development plugin list",
+			path:        "/plugins",
+			contentType: "application/json",
+		},
+		{
+			name:        "browser development plugin package",
+			path:        "/plugins/browser-dev/package.json",
+			contentType: "application/json",
+		},
+		{
+			name:        "desktop headless user plugin script",
+			path:        "/user-plugins/headless-user/main.js",
+			contentType: "javascript",
+		},
+		{
+			name:        "desktop headless bundled plugin package",
+			path:        "/static-plugins/headless-bundled/package.json",
+			contentType: "application/json",
+		},
+		{
+			name:        "packaged stylesheet asset",
+			path:        "/static-plugins/headless-bundled/styles/main.css",
+			contentType: "text/css",
+		},
+		{
+			name:        "packaged image asset",
+			path:        "/static-plugins/headless-bundled/images/logo.svg",
+			contentType: "image/svg+xml",
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, route.path, nil)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, req)
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Header().Get("Content-Type"), route.contentType)
 		})
 	}
 }
@@ -3749,7 +3969,7 @@ func TestRewriteIndexHTML(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			rewriteIndexHTML(tempDir, tc.baseURL, "Branded & Headlamp")
+			require.NoError(t, rewriteIndexHTML(tempDir, tc.baseURL, "Branded & Headlamp"))
 
 			// Read the modified index.html
 			//nolint:gosec // Reading rewritten HTML file from temporary test directory

@@ -144,6 +144,7 @@
   "Disabled": "사용 안 함",
   "Loaded": "",
   "Enable": "사용",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "플러그인 삭제",
   "Advanced": "",
   "Development plugins enabled": "",

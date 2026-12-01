@@ -199,7 +199,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
   }, [defaultPodDebugImage]);
 
   const connectStream = useCallback(
-    async (onDataCallback: (data: ArrayBuffer) => void) => {
+    async (onDataCallback: (data: ArrayBuffer) => void, onConnect: () => void) => {
       const cluster = getCluster();
       if (!cluster) {
         enqueueSnackbar(t('translation|No cluster selected'), { variant: 'error' });
@@ -260,7 +260,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
         xtermRef.current?.xterm.writeln(t('translation|Attaching to debug container...'));
       }
 
-      const stream = item.attach(containerName, onDataCallback, {});
+      const stream = item.attach(containerName, onDataCallback, { connectCb: onConnect });
 
       return {
         stream,

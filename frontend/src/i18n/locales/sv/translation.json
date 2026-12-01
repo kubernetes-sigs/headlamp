@@ -144,6 +144,7 @@
   "Disabled": "Inaktiverat",
   "Loaded": "Inläst",
   "Enable": "Aktivera",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Ta bort plugin",
   "Advanced": "",
   "Development plugins enabled": "",

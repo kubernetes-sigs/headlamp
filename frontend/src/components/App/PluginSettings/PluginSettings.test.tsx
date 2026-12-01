@@ -174,6 +174,14 @@ describe('PluginSettingsPure', () => {
     expect(deleteButtons).toHaveLength(3);
   });
 
+  it('gives each enable switch an accessible name', () => {
+    renderPluginSettings();
+
+    for (const name of ['plugin-0', 'plugin-1', 'plugin-2']) {
+      expect(screen.getByRole('checkbox', { name: `Toggle ${name}` })).toBeInTheDocument();
+    }
+  });
+
   it('enables local plugin development', async () => {
     const onDevelopmentPluginsChange = vi.fn();
     renderPluginSettings({

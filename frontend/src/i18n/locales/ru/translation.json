@@ -144,6 +144,7 @@
   "Disabled": "Отключено",
   "Loaded": "Загружено",
   "Enable": "Включить",
+  "Toggle {{ name }}": "",
   "Delete Plugin": "Удалить плагин",
   "Advanced": "",
   "Development plugins enabled": "",

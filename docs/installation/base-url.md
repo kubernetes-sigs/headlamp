@@ -92,3 +92,29 @@ readinessProbe:
   httpGet:
     path: /headlamp/   # note the trailing slash
 ```
+
+### Kubernetes with Helm
+
+When installing with the Helm chart, set `config.baseURL`. The chart passes
+`-base-url` to Headlamp and sets the liveness and readiness probe paths to
+match, so you don't need to override the probes.
+
+```bash
+helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+helm install headlamp headlamp/headlamp --namespace headlamp \
+  --create-namespace --set config.baseURL=/headlamp
+```
+
+Or in a values file:
+
+```yaml
+config:
+  baseURL: /headlamp
+```
+
+Headlamp is then available at `/headlamp/` (with the trailing slash). To log
+in, create a token for the chart's service account:
+
+```bash
+kubectl create token headlamp --namespace headlamp
+```
