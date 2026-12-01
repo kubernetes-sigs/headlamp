@@ -135,7 +135,7 @@ func TestStartPortForward(t *testing.T) {
 	req.Body = io.NopCloser(bytes.NewReader(jsonReq))
 	req.Header.Set("Content-Type", "application/json")
 
-	portforward.StartPortForward(kubeConfigStore, ch, false, minikubeName, resp, req)
+	portforward.StartPortForward(kubeConfigStore, ch, false, nil, minikubeName, resp, req)
 
 	res := resp.Result()
 
@@ -180,7 +180,7 @@ func TestStartPortForward(t *testing.T) {
 			"/clusters/minikube/portforward", bytes.NewReader(cleanupPayload))
 		cleanupReq = mux.SetURLVars(cleanupReq, map[string]string{"clusterName": minikubeName})
 		cleanupResp := httptest.NewRecorder()
-		portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, cleanupResp, cleanupReq)
+		portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, cleanupResp, cleanupReq)
 		assert.Contains(t, []int{http.StatusOK, http.StatusNotFound}, cleanupResp.Code,
 			"failed to clean up port-forward: %s", cleanupResp.Body.String())
 	})
@@ -225,7 +225,7 @@ func TestStartPortForward(t *testing.T) {
 	stopReq.Header.Set("Content-Type", "application/json")
 	stopReq = mux.SetURLVars(stopReq, map[string]string{"clusterName": minikubeName})
 
-	portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, stopResp, stopReq)
+	portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, stopResp, stopReq)
 
 	stopRes := stopResp.Result()
 
@@ -237,13 +237,21 @@ func TestStartPortForward(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(stopRespBody), "stopped")
 
+	cacheKey := "PORT_FORWARD_" + minikubeName + "\x00" + id
+	chState, err := ch.Get(context.Background(), cacheKey)
+	require.NoError(t, err, "failed to get port-forward state from cache with key %s", cacheKey)
+
+	chData, err := json.Marshal(chState)
+	require.NoError(t, err)
+	assert.Contains(t, string(chData), "Stopped")
+
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/clusters/minikube/portforward/list", nil)
 	listResp := httptest.NewRecorder()
 
 	listReq = mux.SetURLVars(listReq, map[string]string{"clusterName": minikubeName})
 
-	portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, listResp, listReq)
+	portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, listResp, listReq)
 
 	listRes := listResp.Result()
 
@@ -290,7 +298,7 @@ func TestStartPortForward(t *testing.T) {
 
 	getReq = mux.SetURLVars(getReq, map[string]string{"clusterName": minikubeName})
 
-	portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, getResp, getReq)
+	portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, getResp, getReq)
 
 	getRes := getResp.Result()
 
@@ -325,7 +333,7 @@ func TestStartPortForward(t *testing.T) {
 	deleteReq.Header.Set("Content-Type", "application/json")
 	deleteReq = mux.SetURLVars(deleteReq, map[string]string{"clusterName": minikubeName})
 
-	portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, deleteResp, deleteReq)
+	portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, deleteResp, deleteReq)
 
 	deleteRes := deleteResp.Result()
 
@@ -338,7 +346,7 @@ func TestStartPortForward(t *testing.T) {
 	require.Contains(t, string(deleteRespBody), "stopped")
 
 	getResp = httptest.NewRecorder()
-	portforward.RequestHandler(kubeConfigStore, ch, false, true, minikubeName, getResp, getReq)
+	portforward.RequestHandler(kubeConfigStore, ch, false, nil, true, minikubeName, getResp, getReq)
 	require.Equal(t, http.StatusNotFound, getResp.Code, "deleted forward must not be visible to its owner")
 
 	deleted = true
@@ -373,7 +381,7 @@ func TestGetPortForwardsClusterNameNotExposingUserID(t *testing.T) {
 	listReq.Header.Set("X-HEADLAMP-USER-ID", userID)
 	listReq = mux.SetURLVars(listReq, map[string]string{"clusterName": clusterName})
 
-	portforward.GetPortForwards(ch, contextKey, listResp, listReq)
+	portforward.GetPortForwards(ch, contextKey, nil, listResp, listReq)
 
 	listRes := listResp.Result()
 	defer func() { _ = listRes.Body.Close() }()

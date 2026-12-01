@@ -121,6 +121,7 @@ type HeadlampCFG struct {
 	EnableNamespaceDiscovery     bool
 	NamespaceDiscoveryQPS        float64
 	NamespaceDiscoveryTimeout    time.Duration
+	OidcUseImpersonation         bool
 
 	DiscoverySources map[string]clusterdiscovery.Settings
 }

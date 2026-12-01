@@ -56,7 +56,8 @@ func requestToken(r *http.Request) (string, error) {
 // cached sessions by the Kubernetes-verified principal, not a client routing ID.
 // Stored credentials without server-managed provenance require explicit desktop/development trust.
 func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interface{}],
-	unsafeUseServiceAccountToken, allowUploadedCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
+	unsafeUseServiceAccountToken bool, impersonation *kubeconfig.Impersonation,
+	allowUploadedCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
 ) {
 	kContext, err := store.GetContext(contextKey)
 	if err != nil {
@@ -74,7 +75,7 @@ func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interfac
 	}
 
 	trustedContext := !kContext.Internal && trustedSource
-	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, contextKey,
+	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, impersonation, contextKey,
 		trustedContext, trustedContext, w, r)
 }
 
@@ -83,9 +84,10 @@ func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interfac
 // Local credentials are allowed only for trusted desktop/development requests
 // after the backend-token middleware.
 func RequestHandlerWithContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
-	unsafeUseServiceAccountToken, allowLocalCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
+	unsafeUseServiceAccountToken bool, impersonation *kubeconfig.Impersonation,
+	allowLocalCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
 ) {
-	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, contextKey,
+	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, impersonation, contextKey,
 		true, allowLocalCredentials, w, r)
 }
 
@@ -190,32 +192,48 @@ func preparePortForwardTrust(kContext *kubeconfig.Context, token string, allowFi
 
 //nolint:funlen // Authentication must complete before dispatching any local session operation.
 func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
-	unsafeUseServiceAccountToken bool, contextKey string, allowContextCredentials, allowLocalCredentials bool,
+	unsafeUseServiceAccountToken bool, impersonation *kubeconfig.Impersonation,
+	contextKey string, allowContextCredentials, allowLocalCredentials bool,
 	w http.ResponseWriter, r *http.Request,
 ) {
 	kContext = kContext.Copy()
 
-	token, err := requestToken(r)
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+	var token string
 
-		return
-	}
+	if impersonation != nil {
+		// The identity was already verified from the caller's OIDC ID token before this request
+		// reached here (see HeadlampConfig.impersonationForRequest); kContext now authenticates
+		// to the API server with Headlamp's own in-cluster service account credential while
+		// impersonating that identity, never with a token read from this request. token stays
+		// "" for the rest of this function, so none of the ordinary token-credential checks
+		// below -- meant for a token forwarded straight from the request -- apply, and the
+		// SelfSubjectReview below reports the impersonated identity for cache-key isolation.
+		kContext = kContext.WithImpersonation(*impersonation)
+	} else {
+		var err error
 
-	if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
-		logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
-		http.Error(w, "authentication required", http.StatusUnauthorized)
+		token, err = requestToken(r)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
+			http.Error(w, "invalid credentials", http.StatusUnauthorized)
 
-		return
-	}
+			return
+		}
 
-	if !allowLocalCredentials && token == "" && requestContextUsesLocalCredentials(kContext.AuthInfo) {
-		logger.Log(logger.LevelWarn, nil, nil, "stateless portforward requires embedded or independent credentials")
-		http.Error(w, "request kubeconfig credential files and providers require an independent request token",
-			http.StatusBadRequest)
+		if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
+			logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 
-		return
+			return
+		}
+
+		if !allowLocalCredentials && token == "" && requestContextUsesLocalCredentials(kContext.AuthInfo) {
+			logger.Log(logger.LevelWarn, nil, nil, "stateless portforward requires embedded or independent credentials")
+			http.Error(w, "request kubeconfig credential files and providers require an independent request token",
+				http.StatusBadRequest)
+
+			return
+		}
 	}
 
 	authority, ok := preparePortForwardTrust(kContext, token, allowLocalCredentials, w)
@@ -226,7 +244,7 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 	useServiceAccount := unsafeUseServiceAccountToken && kContext.UsesInClusterServiceAccountToken()
 	if useServiceAccount {
 		token = ""
-	} else if token == "" && kContext.UsesInClusterServiceAccountToken() {
+	} else if impersonation == nil && token == "" && kContext.UsesInClusterServiceAccountToken() {
 		logger.Log(logger.LevelWarn, nil, nil, "portforward requires user credentials")
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 
@@ -277,14 +295,14 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 
 	switch r.Method {
 	case http.MethodPost:
-		startPortForwardForOwner(kContext, sessions, unsafeUseServiceAccountToken, contextKey, cacheKey, w, r)
+		startPortForwardForOwner(kContext, sessions, unsafeUseServiceAccountToken, impersonation, contextKey, cacheKey, w, r)
 	case http.MethodDelete:
 		StopOrDeletePortForward(sessions, cacheKey, w, r)
 	case http.MethodGet:
 		if strings.HasSuffix(r.URL.Path, "/portforward/list") {
-			GetPortForwards(sessions, cacheKey, w, r)
+			GetPortForwards(sessions, cacheKey, impersonation, w, r)
 		} else {
-			GetPortForwardByID(sessions, cacheKey, w, r)
+			GetPortForwardByID(sessions, cacheKey, impersonation, w, r)
 		}
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")

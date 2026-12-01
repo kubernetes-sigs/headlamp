@@ -305,10 +305,22 @@ func accessibleNamespacesRequest(t *testing.T, headers map[string]string, cookie
 
 	if cookieToken != "" {
 		w := httptest.NewRecorder()
-		require.NoError(t, auth.SetTokenCookie(w, req, "main", cookieToken, "", 3600))
+		require.NoError(t, auth.SetTokenCookie(w, req, "main", cookieToken, "", 3600, false))
 
+		// ClearTokenCookie's pre-step can emit its own clearing Set-Cookie header for a name
+		// before the real value is written for that same name; a browser's cookie jar keeps
+		// only the last Set-Cookie per name, so take the last one here too instead of replaying
+		// every header onto the request (see findAuthCookie in pkg/auth/auth_test.go for the
+		// same reasoning).
+		latest := map[string]*http.Cookie{}
 		for _, cookie := range w.Result().Cookies() {
-			req.AddCookie(cookie)
+			latest[cookie.Name] = cookie
+		}
+
+		for _, cookie := range latest {
+			if cookie.MaxAge >= 0 {
+				req.AddCookie(cookie)
+			}
 		}
 	}
 
