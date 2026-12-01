@@ -85,8 +85,8 @@ export function NetworkPolicyDetails(props: {
       typeof portValue === 'number' && typeof endPort === 'number' && endPort !== portValue;
     const basePort = portValue ?? endPort;
 
-    if (basePort === undefined && !protocol) {
-      return null;
+    if (basePort === undefined) {
+      return <Box>{allPortsLabel(protocol)}</Box>;
     }
 
     return (
@@ -170,6 +170,12 @@ export function NetworkPolicyDetails(props: {
     );
   }
 
+  function allPortsLabel(protocol?: string) {
+    return protocol
+      ? t('translation|All {{ protocol }} ports', { protocol })
+      : t('translation|All ports');
+  }
+
   function Ingress(props: { ingress: NetworkPolicyIngressRule[] }) {
     const { ingress } = props;
 
@@ -181,7 +187,9 @@ export function NetworkPolicyDetails(props: {
               rows={[
                 {
                   name: t('Ports'),
-                  value: item.ports?.map((port, index) => <Port key={index} port={port} />),
+                  value: item.ports?.length
+                    ? item.ports.map((port, index) => <Port key={index} port={port} />)
+                    : allPortsLabel(),
                 },
               ]}
             />
@@ -203,7 +211,9 @@ export function NetworkPolicyDetails(props: {
               rows={[
                 {
                   name: t('Ports'),
-                  value: item.ports?.map((port, index) => <Port key={index} port={port} />),
+                  value: item.ports?.length
+                    ? item.ports.map((port, index) => <Port key={index} port={port} />)
+                    : allPortsLabel(),
                 },
               ]}
             />
