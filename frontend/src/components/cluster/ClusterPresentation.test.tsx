@@ -138,6 +138,44 @@ it('shares the index between consumers and retains it when unrelated settings ch
   expect(first.getLabel(clusters[0].name)).toBe(first.getLabel(clusters[0]));
 });
 
+it('merges all cluster sources by key, with stateless clusters taking precedence', () => {
+  const makeCluster = (name: string, displayName: string): Cluster => ({
+    name,
+    auth_type: 'oidc',
+    meta_data: { presentation: { displayName, fields: {} } },
+  });
+  const state = store.getState();
+  const presentation = selectClusterPresentation(
+    {
+      ...state,
+      config: {
+        ...state.config,
+        allClusters: {
+          shared: makeCluster('shared', 'from allClusters'),
+          allOnly: makeCluster('allOnly', 'all only'),
+        },
+        clusters: {
+          shared: makeCluster('shared', 'from clusters'),
+          serverOnly: makeCluster('serverOnly', 'server only'),
+        },
+        statelessClusters: {
+          shared: makeCluster('shared', 'from statelessClusters'),
+          statelessOnly: makeCluster('statelessOnly', 'stateless only'),
+        },
+      },
+    },
+    'en'
+  );
+
+  expect(presentation.clusters.map(cluster => cluster.name).sort()).toEqual([
+    'allOnly',
+    'serverOnly',
+    'shared',
+    'statelessOnly',
+  ]);
+  expect(presentation.getLabel('shared').name).toBe('from statelessClusters');
+});
+
 it('updates translated summaries when the provider language changes', async () => {
   const instance = createInstance();
   await instance.init({
