@@ -371,14 +371,16 @@ export function PodListRenderer(props: PodListProps) {
   const getCpuUsage = (pod: Pod) => {
     const metric = metricsMap.get(podMetricKey(pod.cluster, pod.getNamespace(), pod.getName()));
     if (!metric) return;
-    return metric.jsonData.containers.map(it => parseCpu(it.usage.cpu)).reduce((a, b) => a + b, 0);
+    return (metric.jsonData?.containers ?? [])
+      .map(it => parseCpu(it.usage?.cpu || '0'))
+      .reduce((a, b) => a + b, 0);
   };
 
   const getMemoryUsage = (pod: Pod) => {
     const metric = metricsMap.get(podMetricKey(pod.cluster, pod.getNamespace(), pod.getName()));
     if (!metric) return;
-    return metric.jsonData.containers
-      .map(it => parseRam(it.usage.memory))
+    return (metric.jsonData?.containers ?? [])
+      .map(it => parseRam(it.usage?.memory || '0'))
       .reduce((a, b) => a + b, 0);
   };
 
@@ -488,11 +490,11 @@ export function PodListRenderer(props: PodListProps) {
 
                   const { value: aValue, unit: aUnit } = unparseCpu(String(cpu));
 
-                  const request = pod.spec.containers
+                  const request = (pod.spec?.containers ?? [])
                     .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
                     .reduce((a, b) => a + b, 0);
 
-                  const limit = pod.spec.containers
+                  const limit = (pod.spec?.containers ?? [])
                     .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
                     .reduce((a, b) => a + b, 0);
 
@@ -575,11 +577,11 @@ export function PodListRenderer(props: PodListProps) {
                   if (memory === undefined) return;
                   const { value: aValue, unit: aUnit } = unparseRam(memory);
 
-                  const request = pod.spec.containers
+                  const request = (pod.spec?.containers ?? [])
                     .map(c => parseRam(c.resources?.requests?.memory || '0'))
                     .reduce((a, b) => a + b, 0);
 
-                  const limit = pod.spec.containers
+                  const limit = (pod.spec?.containers ?? [])
                     .map(c => parseRam(c.resources?.limits?.memory || '0'))
                     .reduce((a, b) => a + b, 0);
 

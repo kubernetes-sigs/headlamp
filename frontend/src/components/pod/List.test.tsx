@@ -528,6 +528,41 @@ describe('PodListRenderer resource columns', () => {
     expect(memory.sort(small, large)).toBeLessThan(0);
     expect(cpu.sort(small, large)).toBeLessThan(0);
   });
+
+  it('handles missing container metrics, usage, or pod spec containers without throwing', () => {
+    const partialPod = {
+      cluster: 'test',
+      getName: () => 'partial',
+      getNamespace: () => 'default',
+      spec: {},
+    } as unknown as Pod;
+    const noUsagePod = makePod('no-usage');
+    const metrics = [
+      {
+        cluster: 'test',
+        getName: () => 'partial',
+        getNamespace: () => 'default',
+        jsonData: {},
+      },
+      {
+        cluster: 'test',
+        getName: () => 'no-usage',
+        getNamespace: () => 'default',
+        jsonData: { containers: [{ name: 'app' }] },
+      },
+    ];
+
+    const { cpu, memory } = renderColumns([partialPod, noUsagePod], metrics);
+
+    expect(cpu.getValue(partialPod)).toBe('0:0');
+    expect(memory.getValue(partialPod)).toBe('0:0');
+    expect(cpu.sort(partialPod, noUsagePod)).toBe(0);
+    expect(memory.sort(partialPod, noUsagePod)).toBe(0);
+    expect(() => render(<>{cpu.render(partialPod)}</>)).not.toThrow();
+    expect(() => render(<>{memory.render(partialPod)}</>)).not.toThrow();
+    expect(() => render(<>{cpu.render(noUsagePod)}</>)).not.toThrow();
+    expect(() => render(<>{memory.render(noUsagePod)}</>)).not.toThrow();
+  });
 });
 
 describe('resourceCellValue', () => {
