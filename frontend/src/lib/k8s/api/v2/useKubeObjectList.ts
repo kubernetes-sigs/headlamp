@@ -27,7 +27,7 @@ import type { QueryParameters } from '../v1/queryParameters';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
 import type { QueryListResponse } from './hooks';
-import { useEndpoints } from './hooks';
+import { useClusterEndpoints } from './hooks';
 import type { KubeListUpdateEvent } from './KubeList';
 import { KubeList } from './KubeList';
 import { KubeObjectEndpoint } from './KubeObjectEndpoint';
@@ -401,7 +401,7 @@ function allowedNamespaceListQuery<K extends KubeObject>(
  */
 export function kubeObjectListQuery<K extends KubeObject>(
   kubeObjectClass: KubeObjectClass,
-  endpoint: KubeObjectEndpoint,
+  endpoint: KubeObjectEndpoint | undefined,
   namespace: string | undefined = '',
   cluster: string,
   queryParams: QueryParameters,
@@ -448,6 +448,9 @@ export function kubeObjectListQuery<K extends KubeObject>(
       kubeObjectClass.apiName,
       cluster,
       namespace,
+      ...(kubeObjectClass.apiEndpoint?.apiInfo.length > 1
+        ? [getResourceIdentity(endpoint, kubeObjectClass)]
+        : []),
       queryParams,
       ...(asTable ? ['Table'] : []),
     ],
@@ -548,7 +551,7 @@ export function kubeObjectListQuery<K extends KubeObject>(
  */
 export function useWatchKubeObjectLists<K extends KubeObject>({
   kubeObjectClass,
-  endpoint,
+  endpointByCluster = {},
   lists,
   queryParams,
   watchQueryParams,
@@ -560,8 +563,8 @@ export function useWatchKubeObjectLists<K extends KubeObject>({
   queryParams?: QueryParameters;
   /** Query parameters for the WebSocket URL. Defaults to queryParams. */
   watchQueryParams?: QueryParameters;
-  /** Kube resource API endpoint information */
-  endpoint?: KubeObjectEndpoint | null;
+  /** Kube resource API endpoint information, per cluster */
+  endpointByCluster?: Record<string, KubeObjectEndpoint | undefined>;
   /** Which clusters and namespaces to watch */
   lists: Array<{ cluster: string; namespace?: string; resourceVersion: string }>;
   /** Callback invoked when an active watch connection disconnects and needs to reconnect */
@@ -577,7 +580,7 @@ export function useWatchKubeObjectLists<K extends KubeObject>({
 
   useWatchKubeObjectListsMultiplexed({
     kubeObjectClass,
-    endpoint,
+    endpointByCluster,
     lists: multiplexerEnabled ? lists : [],
     queryParams: multiplexerEnabled ? queryParams : undefined,
     watchQueryParams: multiplexerEnabled ? watchQueryParams : undefined,
@@ -587,7 +590,7 @@ export function useWatchKubeObjectLists<K extends KubeObject>({
 
   useWatchKubeObjectListsLegacy({
     kubeObjectClass,
-    endpoint,
+    endpointByCluster,
     lists: !multiplexerEnabled ? lists : [],
     queryParams: !multiplexerEnabled ? queryParams : undefined,
     watchQueryParams: !multiplexerEnabled ? watchQueryParams : undefined,
@@ -603,13 +606,13 @@ export function useWatchKubeObjectLists<K extends KubeObject>({
  *
  * @template K - Type extending KubeObject for the resources being watched
  * @param kubeObjectClass - Class constructor for the Kubernetes resource type
- * @param endpoint - API endpoint information for the resource
+ * @param endpointByCluster - API endpoint information for the resource, per cluster
  * @param lists - Array of cluster, namespace, and resourceVersion combinations to watch
  * @param queryParams - Optional query parameters for the WebSocket URL
  */
 function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   kubeObjectClass,
-  endpoint,
+  endpointByCluster = {},
   lists,
   queryParams,
   watchQueryParams,
@@ -617,7 +620,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   onReconnect,
 }: {
   kubeObjectClass: (new (...args: any) => K) & typeof KubeObject<any>;
-  endpoint?: KubeObjectEndpoint | null;
+  endpointByCluster?: Record<string, KubeObjectEndpoint | undefined>;
   lists: Array<{ cluster: string; namespace?: string; resourceVersion: string }>;
   queryParams?: QueryParameters;
   watchQueryParams?: QueryParameters;
@@ -631,8 +634,16 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   ) => void;
 }): void {
   const client = useQueryClient();
-  const endpointKey = getResourceIdentity(endpoint, kubeObjectClass);
-
+  // Each cluster may serve its own version of the resource, so the endpoint and the
+  // identity its bookkeeping is keyed by are resolved per cluster.
+  const endpointFor = useCallback(
+    (cluster: string) => endpointByCluster[cluster],
+    [endpointByCluster]
+  );
+  const resourceKeyFor = useCallback(
+    (cluster: string) => getResourceIdentity(endpointByCluster[cluster], kubeObjectClass),
+    [endpointByCluster, kubeObjectClass]
+  );
   // Track the latest resource versions to prevent duplicate updates
   const latestResourceVersions = useRef<Record<string, string>>({});
   const prevListsResourceVersions = useRef<Record<string, string>>({});
@@ -671,13 +682,19 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   // Updates only when endpoint, lists, or stableQueryParams change
   const connections = useMemo(() => {
     void subscriptionGeneration;
-    if (!enabled || !endpoint) {
+    if (!enabled) {
       return [];
     }
 
     return lists
       .map(list => {
-        const key = `${list.cluster}:${endpointKey}:${list.namespace || ''}:${watchQueryKey}`;
+        // A cluster still probing, or serving none of the versions, gets no watch.
+        const listEndpoint = endpointFor(list.cluster);
+        if (!listEndpoint) {
+          return null;
+        }
+        const resourceKey = resourceKeyFor(list.cluster);
+        const key = getWatchStateKey(list.cluster, resourceKey, list.namespace, watchQueryKey);
 
         const prevListRV = prevListsResourceVersions.current[key];
         if (list.resourceVersion && list.resourceVersion !== prevListRV) {
@@ -689,7 +706,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
 
         // Construct WebSocket URL with current parameters
         return {
-          url: makeUrl([KubeObjectEndpoint.toUrl(endpoint, list.namespace)], {
+          url: makeUrl([KubeObjectEndpoint.toUrl(listEndpoint, list.namespace)], {
             ...stableWatchQueryParams,
             watch: 1,
             resourceVersion: latestResourceVersions.current[key] || list.resourceVersion || '',
@@ -697,18 +714,26 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
           cluster: list.cluster,
           namespace: list.namespace,
           watchQueryKey,
+          endpoint: listEndpoint,
+          resourceKey,
         };
       })
+      .filter((connection): connection is NonNullable<typeof connection> => connection !== null)
       .filter(
         connection =>
           !retryTimersRef.current[
-            `${connection.cluster}:${endpointKey}:${connection.namespace || ''}:${watchQueryKey}`
+            getWatchStateKey(
+              connection.cluster,
+              connection.resourceKey,
+              connection.namespace,
+              watchQueryKey
+            )
           ]
       );
   }, [
     enabled,
-    endpoint,
-    endpointKey,
+    endpointFor,
+    resourceKeyFor,
     lists,
     stableWatchQueryParams,
     watchQueryKey,
@@ -725,20 +750,22 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
       currentWatchQueryKey?: string,
       subscriptionResourceKey?: string
     ) => {
-      if (!update || typeof update !== 'object' || !endpoint) {
+      const clusterEndpoint = endpointFor(cluster);
+      if (!update || typeof update !== 'object' || !clusterEndpoint) {
         return;
       }
 
+      const endpointKey = resourceKeyFor(cluster);
       if (subscriptionResourceKey !== undefined && subscriptionResourceKey !== endpointKey) {
         return;
       }
 
       const activeWatchQueryKey = currentWatchQueryKey ?? watchQueryKey;
-      const key = `${cluster}:${endpointKey}:${namespace || ''}:${activeWatchQueryKey}`;
+      const key = getWatchStateKey(cluster, endpointKey, namespace, activeWatchQueryKey);
 
       const queryKey = kubeObjectListQuery<K>(
         kubeObjectClass,
-        endpoint,
+        clusterEndpoint,
         namespace,
         cluster,
         stableQueryParams ?? {}
@@ -820,8 +847,8 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
     [
       client,
       kubeObjectClass,
-      endpoint,
-      endpointKey,
+      endpointFor,
+      resourceKeyFor,
       stableQueryParams,
       watchQueryKey,
       hasQueryParams,
@@ -831,20 +858,27 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
 
   // Set up WebSocket subscriptions
   useEffect(() => {
-    if (!enabled || !endpoint || connections.length === 0) {
+    if (!enabled || connections.length === 0) {
       return;
     }
 
     const cleanups: (() => void)[] = [];
     let disposed = false;
-    const subscriptionResourceKey = endpointKey;
 
     // Create subscriptions for each connection
-    connections.forEach(({ url, cluster, namespace, watchQueryKey: connWatchQueryKey }) => {
+    connections.forEach(connection => {
+      const {
+        url,
+        cluster,
+        namespace,
+        watchQueryKey: connWatchQueryKey,
+        endpoint,
+        resourceKey: subscriptionResourceKey,
+      } = connection;
       const parsedUrl = new URL(url, BASE_WS_URL);
       let isExpired = false;
       let isForbidden = false;
-      const key = `${cluster}:${subscriptionResourceKey}:${namespace || ''}:${connWatchQueryKey}`;
+      const key = getWatchStateKey(cluster, subscriptionResourceKey, namespace, connWatchQueryKey);
 
       // Subscribe to WebSocket updates
       WebSocketManager.subscribe(
@@ -952,7 +986,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
             return;
           }
 
-          if (subscriptionResourceKey !== undefined && subscriptionResourceKey !== endpointKey) {
+          if (subscriptionResourceKey !== resourceKeyFor(cluster)) {
             return;
           }
 
@@ -1055,8 +1089,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
   }, [
     connections,
     enabled,
-    endpoint,
-    endpointKey,
+    resourceKeyFor,
     handleUpdate,
     kubeObjectClass,
     client,
@@ -1079,13 +1112,13 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
  * Accepts a list of lists to watch.
  * Upon receiving update it will modify query data for list query
  * @param kubeObjectClass - KubeObject class of the watched resource list
- * @param endpoint - Kube resource API endpoint information
+ * @param endpointByCluster - Kube resource API endpoint information, per cluster
  * @param lists - Which clusters and namespaces to watch
  * @param queryParams - Query parameters for the WebSocket connection URL
  */
 function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   kubeObjectClass,
-  endpoint,
+  endpointByCluster = {},
   lists,
   queryParams,
   watchQueryParams,
@@ -1098,8 +1131,8 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   queryParams?: QueryParameters;
   /** Query parameters for the WebSocket URL. Defaults to queryParams. */
   watchQueryParams?: QueryParameters;
-  /** Kube resource API endpoint information */
-  endpoint?: KubeObjectEndpoint | null;
+  /** Kube resource API endpoint information, per cluster */
+  endpointByCluster?: Record<string, KubeObjectEndpoint | undefined>;
   /** Which clusters and namespaces to watch */
   lists: Array<{ cluster: string; namespace?: string; resourceVersion: string }>;
   enabled?: boolean;
@@ -1112,7 +1145,16 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   ) => void;
 }) {
   const client = useQueryClient();
-  const endpointKey = getResourceIdentity(endpoint, kubeObjectClass);
+  // Resolved per cluster: clusters may serve different versions of the resource.
+  const endpointFor = useCallback(
+    (cluster: string) => endpointByCluster[cluster],
+    [endpointByCluster]
+  );
+  const resourceKeyFor = useCallback(
+    (cluster: string) => getResourceIdentity(endpointByCluster[cluster], kubeObjectClass),
+    [endpointByCluster, kubeObjectClass]
+  );
+  const hasAnyEndpoint = Object.values(endpointByCluster).some(Boolean);
   const latestResourceVersions = useRef<Record<string, string>>({});
   const prevListsResourceVersions = useRef<Record<string, string>>({});
   const retryCountsRef = useRef<Record<string, number>>({});
@@ -1153,11 +1195,17 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
 
   const connections = useMemo(() => {
     void subscriptionGeneration;
-    if (!enabled || !endpoint) return [];
+    if (!enabled) return [];
 
     return lists
       .map(({ cluster, namespace, resourceVersion }) => {
-        const watchKey = `${cluster}:${endpointKey}:${namespace || ''}:${watchQueryKey}`;
+        // A cluster still probing, or serving none of the versions, gets no watch.
+        const endpoint = endpointFor(cluster);
+        if (!endpoint) {
+          return null;
+        }
+        const endpointKey = resourceKeyFor(cluster);
+        const watchKey = getWatchStateKey(cluster, endpointKey, namespace, watchQueryKey);
         if (retryTimersRef.current[watchKey]) {
           return null;
         }
@@ -1358,8 +1406,8 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
     enabled,
     lists,
     kubeObjectClass,
-    endpoint,
-    endpointKey,
+    endpointFor,
+    resourceKeyFor,
     stableQueryParams,
     stableWatchQueryParams,
     watchQueryKey,
@@ -1370,7 +1418,7 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
   ]);
 
   useWebSockets<KubeListUpdateEvent<K>>({
-    enabled: enabled && !!endpoint,
+    enabled: enabled && hasAnyEndpoint,
     connections,
   });
 }
@@ -1453,6 +1501,15 @@ export function getWatchQueryParamsKey(queryParams?: QueryParameters): string {
 
   params.sort();
   return params.toString();
+}
+
+function getWatchStateKey(
+  cluster: string,
+  resourceKey: string,
+  namespace: string | undefined,
+  queryKey: string
+): string {
+  return JSON.stringify([cluster, resourceKey, namespace || '', queryKey]);
 }
 
 function getListRequestCount(requests: Array<{ cluster: string; namespaces?: string[] }>) {
@@ -1556,27 +1613,51 @@ export function useKubeObjectList<K extends KubeObject>({
     /** Oldest successful query update in the combined list, or zero while unresolved. */
     dataUpdatedAt: number;
   } {
-  const candidateNamespaces = useMemo(
-    () => [
-      ...new Set(
-        requests
-          .filter(it => it.cluster === requests[0]?.cluster)
-          .flatMap(it => it.namespaces ?? [])
-      ),
-    ],
-    [requests]
-  );
+  const requestsKey = JSON.stringify(requests);
+  /** The clusters to list, with the namespace candidates to probe each one with. */
+  const { clusters, namespacesByCluster } = useMemo(() => {
+    const byCluster = Object.create(null) as Record<string, string[] | undefined>;
+    requests.forEach(request => {
+      byCluster[request.cluster] = [
+        ...new Set([...(byCluster[request.cluster] ?? []), ...(request.namespaces ?? [])]),
+      ];
+    });
+    return { clusters: Object.keys(byCluster), namespacesByCluster: byCluster };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the serialized requests
+  }, [requestsKey]);
   const queryClient = useQueryClient();
 
-  // Get working endpoint from the first cluster
-  // Now if clusters have different apiVersions for the same resource for example, this will not work
-  const { endpoint, error: endpointError } = useEndpoints(
+  // Every cluster resolves its own endpoint. Clusters do not have to serve the same
+  // version of a resource, and a cluster that serves none of them has to report that
+  // for itself instead of emptying the list for the others.
+  const { endpointByCluster, errorByCluster } = useClusterEndpoints(
     requests.length === 0 ? [] : kubeObjectClass.apiEndpoint.apiInfo,
-    requests[0]?.cluster,
-    candidateNamespaces
+    clusters,
+    namespacesByCluster
   );
 
-  const endpointKey = getResourceIdentity(endpoint, kubeObjectClass);
+  const endpointFor = useCallback(
+    (cluster: string) => endpointByCluster[cluster],
+    [endpointByCluster]
+  );
+  /** The resource identity a cluster's lists and watches are booked under. */
+  const resourceKeyFor = useCallback(
+    (cluster: string) => getResourceIdentity(endpointByCluster[cluster], kubeObjectClass),
+    [endpointByCluster, kubeObjectClass]
+  );
+  /** A stable key over every cluster's resolved version, for memos and effects. */
+  const endpointsKey = JSON.stringify(clusters.map(cluster => [cluster, resourceKeyFor(cluster)]));
+  const endpointErrors = useMemo(
+    () => clusters.map(cluster => errorByCluster[cluster]).filter((it): it is ApiError => !!it),
+    [clusters, errorByCluster]
+  );
+  /** Whether a cluster is still probing, so the list is not settled yet. */
+  const isResolvingEndpoints = clusters.some(
+    cluster => !endpointByCluster[cluster] && !errorByCluster[cluster]
+  );
+  /** Whether no cluster serves any of the versions, which settles the list as empty. */
+  const allEndpointsFailed =
+    clusters.length > 0 && clusters.every(cluster => !!errorByCluster[cluster]);
   const queryParamsKey = JSON.stringify(
     queryParams
       ? Object.entries(queryParams)
@@ -1596,17 +1677,57 @@ export function useKubeObjectList<K extends KubeObject>({
   const initialListRequestCount =
     limit && listRequests.length > limit ? limit : listRequests.length;
   const [activeListRequestCount, setActiveListRequestCount] = useState(initialListRequestCount);
-  const listRequestInputKey = JSON.stringify([endpointKey, listRequests, cleanedUpQueryParams]);
+  const paginationInputKey = JSON.stringify([
+    kubeObjectClass.apiName,
+    kubeObjectClass.apiEndpoint.apiInfo,
+    listRequests,
+    cleanedUpQueryParams,
+  ]);
+  const resourceKeysByCluster = Object.fromEntries(
+    clusters.map(cluster => [cluster, resourceKeyFor(cluster)])
+  );
 
   useEffect(() => {
     setActiveListRequestCount(initialListRequestCount);
-  }, [initialListRequestCount, listRequestInputKey]);
+  }, [initialListRequestCount, paginationInputKey]);
+
+  useEffect(() => {
+    if (!limit) {
+      return;
+    }
+    const activeEligibleCount = listRequests
+      .slice(0, activeListRequestCount)
+      .filter(({ cluster }) => !!endpointByCluster[cluster]).length;
+    const targetEligibleCount = Math.min(
+      limit,
+      listRequests.filter(({ cluster }) => !!endpointByCluster[cluster]).length
+    );
+    if (activeEligibleCount >= targetEligibleCount) {
+      return;
+    }
+    let eligibleCount = activeEligibleCount;
+    let nextEnd = activeListRequestCount;
+    while (nextEnd < listRequests.length && eligibleCount < targetEligibleCount) {
+      if (endpointByCluster[listRequests[nextEnd].cluster]) {
+        eligibleCount += 1;
+      }
+      nextEnd += 1;
+    }
+    if (nextEnd > activeListRequestCount) {
+      setActiveListRequestCount(nextEnd);
+    }
+  }, [activeListRequestCount, endpointByCluster, limit, listRequests]);
 
   const activeListRequests = useMemo(
-    () => listRequests.slice(0, activeListRequestCount),
-    [activeListRequestCount, listRequests]
+    () =>
+      listRequests
+        .slice(0, activeListRequestCount)
+        .filter(({ cluster }) => !errorByCluster[cluster]),
+    [activeListRequestCount, errorByCluster, listRequests]
   );
-  const hasPendingListRequests = activeListRequests.length < listRequests.length;
+  const hasPendingListRequests = listRequests
+    .slice(activeListRequestCount)
+    .some(({ cluster }) => !errorByCluster[cluster]);
   const perRequestQueryParams = useMemo(
     () => getPerRequestQueryParams(cleanedUpQueryParams, requests),
     [cleanedUpQueryParams, requests]
@@ -1614,21 +1735,33 @@ export function useKubeObjectList<K extends KubeObject>({
 
   const queries = useMemo(
     () =>
-      endpoint
-        ? activeListRequests.map(({ cluster, namespace }) =>
-            kubeObjectListQuery<K>(
-              kubeObjectClass,
-              endpoint,
-              namespace,
-              cluster,
-              perRequestQueryParams,
-              refetchInterval,
-              asTable
-            )
-          )
-        : [],
+      activeListRequests.map(({ cluster, namespace }) => {
+        const clusterEndpoint = endpointFor(cluster);
+        const query = kubeObjectListQuery<K>(
+          kubeObjectClass,
+          clusterEndpoint,
+          namespace,
+          cluster,
+          perRequestQueryParams,
+          refetchInterval,
+          asTable
+        );
+        // A cluster still probing keeps its result slot aligned with the requests and
+        // asks for nothing until its own version is known. The query key is versioned
+        // once multiple endpoints are possible, so a changed resolution cannot reuse
+        // data or accept watch updates cached under the previous endpoint.
+        return clusterEndpoint ? query : { ...query, enabled: false };
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeListRequests, kubeObjectClass, endpoint, perRequestQueryParams, refetchInterval, asTable]
+    [
+      activeListRequests,
+      kubeObjectClass,
+      endpointsKey,
+      endpointFor,
+      perRequestQueryParams,
+      refetchInterval,
+      asTable,
+    ]
   );
 
   const query = useQueries({
@@ -1647,14 +1780,17 @@ export function useKubeObjectList<K extends KubeObject>({
       // counts, also the ones still loading or failed. A request still loading shows its
       // placeholder data, which React Query reports as a success, so isPlaceholderData is what
       // marks it as loading.
-      const resultsByCluster: Record<string, typeof results> = {};
+      const resultsByCluster = Object.create(null) as Record<string, typeof results>;
       results.forEach((result, index) => {
         const cluster = activeListRequests[index]?.cluster;
         if (cluster) {
           (resultsByCluster[cluster] ??= []).push(result);
         }
       });
-      const clusterResults: Record<string, QueryListResponse<any, K, ApiError>> = {};
+      const clusterResults = Object.create(null) as Record<
+        string,
+        QueryListResponse<any, K, ApiError>
+      >;
       Object.entries(resultsByCluster).forEach(([cluster, clusterQueryResults]) => {
         const withData = clusterQueryResults.filter(result => result.data);
         // A cluster only gets an entry once one of its namespaces has data, as before.
@@ -1734,8 +1870,8 @@ export function useKubeObjectList<K extends KubeObject>({
   const relistRetryTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [reconnectTrigger, setReconnectTrigger] = useState(0);
 
-  const endpointRef = useRef(endpoint);
-  endpointRef.current = endpoint;
+  const endpointByClusterRef = useRef(endpointByCluster);
+  endpointByClusterRef.current = endpointByCluster;
   const kubeObjectClassRef = useRef(kubeObjectClass);
   kubeObjectClassRef.current = kubeObjectClass;
   const perRequestQueryParamsRef = useRef(perRequestQueryParams);
@@ -1750,7 +1886,7 @@ export function useKubeObjectList<K extends KubeObject>({
       resourceKey?: string
     ) => {
       const currentEndpointKey = getResourceIdentity(
-        endpointRef.current,
+        endpointByClusterRef.current[cluster],
         kubeObjectClassRef.current
       );
 
@@ -1773,14 +1909,15 @@ export function useKubeObjectList<K extends KubeObject>({
       }
 
       const activeQueryKey = watchQueryKey ?? currentWatchQueryKey;
-      const key = `${cluster}:${currentEndpointKey}:${namespace || ''}:${activeQueryKey}`;
+      const key = getWatchStateKey(cluster, currentEndpointKey, namespace, activeQueryKey);
       if (!latestResourceVersion) {
         pendingRelistKeysRef.current.add(key);
         disconnectedWatchesRef.current.delete(key);
-        const queryKey = endpointRef.current
+        const clusterEndpoint = endpointByClusterRef.current[cluster];
+        const queryKey = clusterEndpoint
           ? kubeObjectListQuery<K>(
               kubeObjectClassRef.current,
-              endpointRef.current,
+              clusterEndpoint,
               namespace,
               cluster,
               perRequestQueryParamsRef.current,
@@ -1806,22 +1943,51 @@ export function useKubeObjectList<K extends KubeObject>({
     [queryClient, refetchInterval]
   );
 
-  const prevListRequestInputKeyRef = useRef(listRequestInputKey);
+  const prevPaginationInputKeyRef = useRef(paginationInputKey);
+  const prevResourceKeysByClusterRef = useRef(resourceKeysByCluster);
   const prevDataUpdateCountsRef = useRef<Record<string, number>>({});
   const prevIsFetchingRef = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
-    const inputsChanged = prevListRequestInputKeyRef.current !== listRequestInputKey;
-    prevListRequestInputKeyRef.current = listRequestInputKey;
+    const inputsChanged = prevPaginationInputKeyRef.current !== paginationInputKey;
+    prevPaginationInputKeyRef.current = paginationInputKey;
+    const endpointChangedClusters = new Set(
+      clusters.filter(
+        cluster => prevResourceKeysByClusterRef.current[cluster] !== resourceKeysByCluster[cluster]
+      )
+    );
+    prevResourceKeysByClusterRef.current = resourceKeysByCluster;
+
+    const clearRecoveryState = (cluster?: string) => {
+      const belongsToCluster = (key: string) =>
+        cluster === undefined || (JSON.parse(key) as [string])[0] === cluster;
+      for (const key of pendingRelistKeysRef.current) {
+        if (belongsToCluster(key)) pendingRelistKeysRef.current.delete(key);
+      }
+      Object.keys(prevDataUpdateCountsRef.current).forEach(key => {
+        if (belongsToCluster(key)) delete prevDataUpdateCountsRef.current[key];
+      });
+      Object.keys(prevIsFetchingRef.current).forEach(key => {
+        if (belongsToCluster(key)) delete prevIsFetchingRef.current[key];
+      });
+      for (const key of disconnectedWatchesRef.current.keys()) {
+        if (belongsToCluster(key)) disconnectedWatchesRef.current.delete(key);
+      }
+      Object.entries(relistRetryTimersRef.current).forEach(([key, timer]) => {
+        if (belongsToCluster(key)) {
+          clearTimeout(timer);
+          delete relistRetryTimersRef.current[key];
+        }
+      });
+      Object.keys(relistRetryCountsRef.current).forEach(key => {
+        if (belongsToCluster(key)) delete relistRetryCountsRef.current[key];
+      });
+    };
 
     if (inputsChanged) {
-      pendingRelistKeysRef.current.clear();
-      prevDataUpdateCountsRef.current = {};
-      prevIsFetchingRef.current = {};
-      disconnectedWatchesRef.current.clear();
-      Object.values(relistRetryTimersRef.current).forEach(timer => clearTimeout(timer));
-      relistRetryTimersRef.current = {};
-      relistRetryCountsRef.current = {};
+      clearRecoveryState();
+    } else {
+      endpointChangedClusters.forEach(cluster => clearRecoveryState(cluster));
     }
 
     const activeWatchQueryKey = getWatchQueryParamsKey(
@@ -1833,9 +1999,12 @@ export function useKubeObjectList<K extends KubeObject>({
     if (query.data) {
       query.data.forEach((data, index) => {
         if (data && query.queryStatuses?.[index] === 'success') {
-          const key = `${data.cluster}:${endpointKey}:${
-            data.namespace || ''
-          }:${activeWatchQueryKey}`;
+          const key = getWatchStateKey(
+            data.cluster,
+            resourceKeyFor(data.cluster),
+            data.namespace,
+            activeWatchQueryKey
+          );
           const isFetching = Boolean(query.isFetchings?.[index]);
           const wasFetching = Boolean(prevIsFetchingRef.current[key]);
           prevIsFetchingRef.current[key] = isFetching;
@@ -1871,19 +2040,30 @@ export function useKubeObjectList<K extends KubeObject>({
       const nextListsToWatch = query.data
         .filter(data => data && !data.skipWatch)
         .filter(data => {
-          const key = `${data!.cluster}:${endpointKey}:${
-            data!.namespace || ''
-          }:${activeWatchQueryKey}`;
+          const key = getWatchStateKey(
+            data!.cluster,
+            resourceKeyFor(data!.cluster),
+            data!.namespace,
+            activeWatchQueryKey
+          );
           return !pendingRelistKeysRef.current.has(key);
         })
         .map(data => {
-          const key = `${data!.cluster}:${endpointKey}:${
-            data!.namespace || ''
-          }:${activeWatchQueryKey}`;
+          const key = getWatchStateKey(
+            data!.cluster,
+            resourceKeyFor(data!.cluster),
+            data!.namespace,
+            activeWatchQueryKey
+          );
           const isDisconnected = disconnectedWatches.has(key);
           const wasRelisted = relistedKeys.has(key);
           const wasRefetched = refetchedKeys.has(key);
-          const shouldRefresh = inputsChanged || isDisconnected || wasRelisted || wasRefetched;
+          const shouldRefresh =
+            inputsChanged ||
+            endpointChangedClusters.has(data!.cluster) ||
+            isDisconnected ||
+            wasRelisted ||
+            wasRefetched;
 
           // If this watch was already established and hasn't been disconnected or refreshed,
           // preserve its starting resourceVersion so healthy connections aren't torn down.
@@ -1936,15 +2116,18 @@ export function useKubeObjectList<K extends KubeObject>({
     query.queryStatuses,
     requests,
     shouldWatch,
-    listRequestInputKey,
+    paginationInputKey,
+    clusters,
+    resourceKeysByCluster,
     reconnectTrigger,
-    endpointKey,
+    endpointsKey,
+    resourceKeyFor,
     perRequestQueryParams,
   ]);
 
   useEffect(() => {
     activeListRequests.forEach(({ cluster, namespace }, index) => {
-      if (!endpoint || query.queryStatuses?.[index] !== 'error') {
+      if (!endpointFor(cluster) || query.queryStatuses?.[index] !== 'error') {
         return;
       }
       const error = query.queryErrors?.[index] as ApiError | undefined;
@@ -1952,7 +2135,7 @@ export function useKubeObjectList<K extends KubeObject>({
         return;
       }
       const watchQueryKey = getWatchQueryParamsKey(withoutPaginationParams(perRequestQueryParams));
-      const key = `${cluster}:${endpointKey}:${namespace || ''}:${watchQueryKey}`;
+      const key = getWatchStateKey(cluster, resourceKeyFor(cluster), namespace, watchQueryKey);
       if (!pendingRelistKeysRef.current.has(key) || relistRetryTimersRef.current[key]) {
         return;
       }
@@ -1968,8 +2151,8 @@ export function useKubeObjectList<K extends KubeObject>({
     });
   }, [
     activeListRequests,
-    endpoint,
-    endpointKey,
+    endpointFor,
+    resourceKeyFor,
     perRequestQueryParams,
     queries,
     query.queryErrors,
@@ -1985,7 +2168,6 @@ export function useKubeObjectList<K extends KubeObject>({
     []
   );
 
-  const currentEndpointKey = endpointKey;
   const boundWatchReconnect = useCallback(
     (
       cluster: string,
@@ -1999,15 +2181,15 @@ export function useKubeObjectList<K extends KubeObject>({
         namespace,
         latestResourceVersion,
         watchQueryKey,
-        resourceKey ?? currentEndpointKey
+        resourceKey ?? resourceKeyFor(cluster)
       );
     },
-    [handleWatchReconnect, currentEndpointKey]
+    [handleWatchReconnect, resourceKeyFor]
   );
 
   useWatchKubeObjectLists({
     lists: shouldWatch ? listsToWatch : [],
-    endpoint,
+    endpointByCluster,
     kubeObjectClass,
     queryParams: perRequestQueryParams,
     watchQueryParams: withoutPaginationParams(perRequestQueryParams),
@@ -2015,19 +2197,21 @@ export function useKubeObjectList<K extends KubeObject>({
   });
 
   const [paginationError, setPaginationError] = useState<ApiError | null>(null);
-  const paginationInputKey = JSON.stringify(queries.map(q => q.queryKey));
+  const paginationQueryKey = JSON.stringify(queries.map(q => q.queryKey));
   useEffect(() => {
     setPaginationError(null);
-  }, [paginationInputKey]);
+  }, [paginationQueryKey]);
 
-  const errors = [...query.errors.filter(it => it !== null), paginationError].filter(
-    it => it !== null
-  );
+  const errors = [
+    ...endpointErrors,
+    ...query.errors.filter(it => it !== null),
+    paginationError,
+  ].filter(it => it !== null);
 
   const loadMorePromiseRef = useRef<Promise<void> | null>(null);
 
   const loadMore = useCallback(async () => {
-    if (!endpoint) return;
+    if (clusters.every(cluster => !endpointFor(cluster))) return;
 
     if (loadMorePromiseRef.current) {
       return loadMorePromiseRef.current;
@@ -2037,25 +2221,39 @@ export function useKubeObjectList<K extends KubeObject>({
       setPaginationError(null);
 
       if (hasPendingListRequests) {
-        const nextListRequestCount = Math.min(
-          listRequests.length,
-          activeListRequestCount + (limit ?? listRequests.length)
-        );
-        const nextListRequests = listRequests.slice(activeListRequestCount, nextListRequestCount);
-        const nextQueries = nextListRequests.map(({ cluster, namespace }) =>
-          kubeObjectListQuery<K>(
-            kubeObjectClass,
-            endpoint,
-            namespace,
-            cluster,
-            perRequestQueryParams,
-            refetchInterval,
-            asTable
-          )
-        );
+        const targetAdditionalRequests = limit ?? listRequests.length;
+        let additionalRequests = 0;
+        let nextListRequestCount = activeListRequestCount;
+        while (
+          nextListRequestCount < listRequests.length &&
+          additionalRequests < targetAdditionalRequests
+        ) {
+          const request = listRequests[nextListRequestCount];
+          nextListRequestCount += 1;
+          if (endpointByCluster[request.cluster]) {
+            additionalRequests += 1;
+          }
+        }
+        const nextListRequests = listRequests
+          .slice(activeListRequestCount, nextListRequestCount)
+          .filter(({ cluster }) => !errorByCluster[cluster]);
+        const nextQueries = nextListRequests.map(({ cluster, namespace }) => {
+          const clusterEndpoint = endpointFor(cluster);
+          return clusterEndpoint
+            ? kubeObjectListQuery<K>(
+                kubeObjectClass,
+                clusterEndpoint,
+                namespace,
+                cluster,
+                perRequestQueryParams,
+                refetchInterval,
+                asTable
+              )
+            : undefined;
+        });
 
         const results = await Promise.allSettled(
-          nextQueries.map(q => queryClient.fetchQuery(q as any))
+          nextQueries.map(q => (q ? queryClient.fetchQuery(q as any) : Promise.resolve(null)))
         );
 
         const rejectedResultIndex = results.findIndex(result => result.status === 'rejected');
@@ -2084,6 +2282,8 @@ export function useKubeObjectList<K extends KubeObject>({
         pageRequests.map(async ({ query: q, cached }) => {
           const continueToken = cached?.list?.metadata?.continue;
           if (!continueToken || !cached) return;
+          const clusterEndpoint = endpointFor(cached.cluster);
+          if (!clusterEndpoint) return;
 
           const fetchParams: QueryParameters = {
             ...perRequestQueryParams,
@@ -2094,7 +2294,7 @@ export function useKubeObjectList<K extends KubeObject>({
             // Reuse the first-page query's Table conversion for paginated Secret lists.
             const pageQueryFn = kubeObjectListQuery<K>(
               kubeObjectClass,
-              endpoint,
+              clusterEndpoint,
               cached.namespace,
               cached.cluster,
               fetchParams,
@@ -2157,11 +2357,14 @@ export function useKubeObjectList<K extends KubeObject>({
       loadMorePromiseRef.current = null;
     }
   }, [
-    endpoint,
+    clusters,
+    endpointFor,
+    endpointByCluster,
     activeListRequestCount,
     hasPendingListRequests,
     limit,
     listRequests,
+    errorByCluster,
     queries,
     queryClient,
     kubeObjectClass,
@@ -2172,21 +2375,24 @@ export function useKubeObjectList<K extends KubeObject>({
 
   // @ts-ignore - TS compiler gets confused with iterators
   return {
-    items: endpointError ? [] : query.items,
+    // A cluster that cannot resolve a version contributes its error, not a blank list:
+    // the clusters that did resolve one keep their items. Only when none of them does
+    // is the list settled and empty, rather than still loading.
+    items: allEndpointsFailed ? [] : query.items,
     dataUpdatedAt: query.dataUpdatedAt,
-    errors: endpointError ? [endpointError] : errors.length > 0 ? errors : null,
-    error: endpointError ?? paginationError ?? query.errors.find(it => it !== null) ?? null,
+    errors: errors.length > 0 ? errors : null,
+    error: endpointErrors[0] ?? paginationError ?? query.errors.find(it => it !== null) ?? null,
     clusterResults: query.clusterResults,
-    isError: query.isError || !!paginationError,
-    isLoading: query.isLoading,
+    isError: query.isError || !!paginationError || endpointErrors.length > 0,
+    isLoading: query.isLoading || isResolvingEndpoints,
     isFetching: query.isFetching,
-    isSuccess: query.isSuccess,
+    isSuccess: query.isSuccess && endpointErrors.length === 0 && !isResolvingEndpoints,
     hasMore: query.hasMore,
     remainingItemCount: query.remainingItemCount,
     loadMore: query.hasMore ? loadMore : undefined,
     *[Symbol.iterator](): ArrayIterator<ApiError | K[] | null> {
-      yield query.items;
-      yield endpointError ?? paginationError ?? query.errors.find(it => it !== null) ?? null;
+      yield allEndpointsFailed ? [] : query.items;
+      yield endpointErrors[0] ?? paginationError ?? query.errors.find(it => it !== null) ?? null;
     },
   };
 }

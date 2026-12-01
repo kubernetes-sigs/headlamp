@@ -20,6 +20,9 @@ jobs:
     # Users verify chart signatures and provenance against this workflow on
     # main, so don't release charts from a manual run on another branch.
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: helm-chart-release
+      cancel-in-progress: false
     permissions:
       contents: write # need to write a commit to the repo
       packages: write # need to push chart to ghcr
@@ -72,6 +75,53 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Create signed chart tags
+        id: sign_tags
+        env:
+          GPG_SIGNING_KEY_NAME: "${{ secrets.GPG_SIGNING_KEY_NAME }}"
+        run: |
+          gnupg_home=$(mktemp -d)
+          gpg_wrapper=$(mktemp)
+          created_tags=""
+          cleanup() {
+            echo "created_tags=$(echo "$created_tags" | xargs)" >> "$GITHUB_OUTPUT"
+            rm -rf "$gnupg_home" "$gpg_wrapper"
+          }
+          trap cleanup EXIT
+          chmod 700 "$gnupg_home"
+          export GNUPGHOME="$gnupg_home"
+
+          gpg --batch --import "$CR_KEYRING"
+          key_fpr=$(gpg --batch --list-secret-keys --with-colons "$GPG_SIGNING_KEY_NAME" | awk -F: '/^fpr:/ { print $10; exit }')
+          if [ -z "$key_fpr" ]; then
+            echo "::error::Failed to resolve GPG signing key for '$GPG_SIGNING_KEY_NAME'"
+            exit 1
+          fi
+
+          cat <<'EOF' > "$gpg_wrapper"
+          #!/usr/bin/env bash
+          exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$CR_PASSPHRASE_FILE" "$@"
+          EOF
+          chmod 700 "$gpg_wrapper"
+
+          for chart in charts/*; do
+            [ -f "$chart/Chart.yaml" ] || continue
+            name=$(helm show chart "$chart" | awk '/^name:/ { print $2; exit }')
+            version=$(helm show chart "$chart" | awk '/^version:/ { print $2; exit }')
+            tag="${name}-helm-${version}"
+
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+              echo "Tag ${tag} already exists, skipping"
+              continue
+            fi
+
+            git -c user.signingkey="$key_fpr" -c gpg.program="$gpg_wrapper" \
+              tag -s "$tag" -m "Release ${tag}"
+            git tag -v "$tag"
+            git push origin "refs/tags/${tag}"
+            created_tags="${created_tags} ${tag}"
+          done
+
       - name: Run chart-releaser
         id: cr
         uses: helm/chart-releaser-action@cae68fefc6b5f367a0275617c9f83181ba54714f # v1.7.0
@@ -83,6 +133,25 @@ jobs:
           config: .github/cr.yaml
           mark_as_latest: false # only headlamp is set to latest
           skip_existing: true # skip package upload if release already exists
+
+      - name: Clean up orphaned chart tags on failure
+        if: (failure() || cancelled()) && steps.sign_tags.outputs.created_tags != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED_CHART_TAGS: ${{ steps.sign_tags.outputs.created_tags }}
+        run: |
+          for tag in $CREATED_CHART_TAGS; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}") || status="000"
+            if [ "$status" = "404" ]; then
+              echo "Deleting orphaned tag ${tag} because its release was not created"
+              git push origin --delete "refs/tags/${tag}" || true
+            elif [ "$status" != "200" ]; then
+              echo "::warning::Could not verify release ${tag} (HTTP ${status}); preserving tag"
+            fi
+          done
 
       - name: Push Charts to GHCR
         run: |
