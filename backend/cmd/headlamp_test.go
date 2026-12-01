@@ -4838,6 +4838,7 @@ func newHeadlampConfig(t *testing.T, fakeK8s *httptest.Server) *HeadlampConfig {
 			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store, CacheEnabled: true},
 			TelemetryHandler: &telemetry.RequestHandler{},
 			Cache:            cache.New[interface{}](),
+			ClientsetCache:   k8cache.NewClientsetCache(),
 		},
 	}
 }
@@ -5107,6 +5108,7 @@ func newRealK8sHeadlampConfig(t *testing.T) (*HeadlampConfig, string) {
 				UserPluginDir:   userPluginDir,
 			},
 			Cache:            cache.New[interface{}](),
+			ClientsetCache:   k8cache.NewClientsetCache(),
 			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
 			TelemetryHandler: &telemetry.RequestHandler{},
 		},
