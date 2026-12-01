@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1225,19 +1226,21 @@ func TestRemovedStoreSeedStopsWatcherAndPrunesDiscoveredContexts(t *testing.T) {
 	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
 }
 
-func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
+func TestStoreSeedCredentialRotationRefreshesDiscoveryOrigin(t *testing.T) {
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, store.AddContext(testStoreContext(
-		"seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-a", false)))
+	seed := testStoreContext("seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-a", false)
+	require.NoError(t, store.AddContext(seed))
 
 	runner := newTestRunner(t, Options{
-		Store:             store,
-		DiscoverFromStore: true,
+		Store:                 store,
+		DiscoverFromStore:     true,
+		RootReconcileInterval: time.Hour,
 	})
 
-	requestedTokens := map[string]int{}
+	var clients atomic.Int32
+
 	runner.source.(*clusterProfileSource).clientForConfig = func(config *rest.Config) (ciaclient.Interface, error) {
-		requestedTokens[config.BearerToken]++
+		clients.Add(1)
 
 		switch config.BearerToken {
 		case "token-a":
@@ -1249,28 +1252,26 @@ func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
 				clusterProfile("from-b", "static-token", "https://from-b.example.com"),
 			), nil
 		default:
-			t.Fatalf("unexpected token %q", config.BearerToken)
-
-			return nil, nil
+			return nil, errors.New("unexpected seed credentials")
 		}
 	}
 
-	ctx := testRunnerContext(t, runner)
-	reconcileAndWaitForRoot(t, ctx, runner, "store/seed-a")
+	var workers sync.WaitGroup
+	workers.Go(func() { runner.Run(t.Context()) })
+	t.Cleanup(workers.Wait)
+
 	original := requireProfileContextEventually(t, store, "store/seed-a/default/from-a")
 
-	require.NoError(t, store.AddContext(testStoreContext(
-		"seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-b", false)))
+	rotated := seed.Copy()
+	rotated.AuthInfo.Token = "token-b"
+	replaced, err := store.ReplaceContext(seed.Name, seed, rotated)
+	require.NoError(t, err)
+	require.True(t, replaced)
 
-	reconcileAndWaitForRoot(t, ctx, runner, "store/seed-a")
-
-	assert.Equal(t, 1, requestedTokens["token-a"])
-	assert.Equal(t, 1, requestedTokens["token-b"])
 	requireNoProfileContextEventually(t, store, "store/seed-a/default/from-a")
 	replacement := requireProfileContextEventually(t, store, "store/seed-a/default/from-b")
-	seed, err := store.GetContext("seed-a")
-	require.NoError(t, err)
-	require.Equal(t, ManagementConnectionKey(seed), replacement.Discovery.ClusterKey)
+	require.EqualValues(t, 2, clients.Load())
+	require.Equal(t, ManagementConnectionKey(rotated), replacement.Discovery.ClusterKey)
 	require.NotEqual(t, original.Discovery.ClusterKey, replacement.Discovery.ClusterKey)
 }
 

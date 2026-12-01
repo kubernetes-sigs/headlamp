@@ -214,17 +214,24 @@ func NewRunner(opts Options, source Source) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context) {
 	defer r.stopAllRoots()
 
-	r.reconcileRoots(ctx)
-
 	ticker := time.NewTicker(r.rootReconcileInterval)
 	defer ticker.Stop()
 
 	for {
+		// Subscribe before reading the store so changes during reconciliation
+		// wake this runner as well. Hub-only discovery has no store roots.
+		var changed <-chan struct{}
+		if r.discoverFromStore {
+			changed = r.store.DiscoveryRootsChanged()
+		}
+
+		r.reconcileRoots(ctx)
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			r.reconcileRoots(ctx)
+		case <-changed:
 		}
 	}
 }
@@ -283,11 +290,7 @@ func (r *Runner) collectStoreSeedRoots(
 	})
 
 	for _, headlampContext := range contexts {
-		if headlampContext.IsDiscovered() {
-			continue
-		}
-
-		if headlampContext.Internal {
+		if !headlampContext.IsDiscoveryRoot() {
 			continue
 		}
 
@@ -782,7 +785,7 @@ func makeOwnerKey(rootID, ownerPath string) string {
 // ManagementConnectionKey returns the identity of a usable public discovery root.
 // An empty key leaves the origin unresolved while discovery continues.
 func ManagementConnectionKey(c *kubeconfig.Context) string {
-	if c == nil || c.Internal || c.Error != "" || c.KubeContext == nil || c.Cluster == nil || c.IsDiscovered() {
+	if !c.IsDiscoveryRoot() || c.Error != "" || c.KubeContext == nil || c.Cluster == nil {
 		return ""
 	}
 
