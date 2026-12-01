@@ -1486,6 +1486,34 @@ export interface ContainerInfoKubeObjectProps {
 
 export type ContainerInfoProps = ContainerInfoKubeObjectProps | ContainerInfoLegacyProps;
 
+/**
+ * Formats a container seccomp profile for the compact details table.
+ * @param profile - A container security profile from the Pod spec.
+ * @returns A stable description of the selected local, runtime, or OCI profile.
+ */
+function formatSeccompProfile(
+  profile: NonNullable<KubeContainer['securityContext']>['seccompProfile']
+): string | undefined {
+  if (!profile) {
+    return undefined;
+  }
+  if (profile.type === 'Localhost') {
+    return profile.localhostProfile ? `${profile.type}: ${profile.localhostProfile}` : profile.type;
+  }
+  if (profile.type !== 'OCI' || !profile.oci) {
+    return profile.type;
+  }
+
+  const base = profile.oci.baseProfile;
+  const baseProfile = base
+    ? base.type === 'Localhost' && base.localhostProfile
+      ? `${base.type}: ${base.localhostProfile}`
+      : base.type
+    : undefined;
+  const reference = `${profile.type}: ${profile.oci.ref}`;
+  return baseProfile ? `${reference} (base: ${baseProfile})` : reference;
+}
+
 export function ContainerInfo(props: ContainerInfoProps) {
   const { container, status, resource } = props;
   const { t } = useTranslation(['glossary', 'translation']);
@@ -1717,6 +1745,21 @@ export function ContainerInfo(props: ContainerInfoProps) {
         name: t('Command'),
         value: (container.command || []).join(' '),
         hide: !container.command,
+      },
+      {
+        name: t('translation|Stop Signal'),
+        value: container.lifecycle?.stopSignal,
+        hide: !container.lifecycle?.stopSignal,
+      },
+      {
+        name: t('translation|Cgroup Mount Mode'),
+        value: container.securityContext?.cgroupOptions?.mountMode,
+        hide: !container.securityContext?.cgroupOptions?.mountMode,
+      },
+      {
+        name: t('translation|Seccomp Profile'),
+        value: formatSeccompProfile(container.securityContext?.seccompProfile),
+        hide: !container.securityContext?.seccompProfile,
       },
       {
         name: t('glossary|Environment'),
