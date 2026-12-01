@@ -40,6 +40,17 @@ export default function ResourceSliceDevices({ slice }: { slice: ResourceSlice }
   const { t } = useTranslation(['glossary', 'translation']);
   const hasTaints = slice.devices.some(device => !!device.taints?.length);
   const consumesCounters = slice.devices.some(device => !!device.consumesCounters?.length);
+  const hasBindsToNode = slice.devices.some(device => device.bindsToNode !== undefined);
+  const hasBindingConditions = slice.devices.some(device => !!device.bindingConditions?.length);
+  const hasBindingFailureConditions = slice.devices.some(
+    device => !!device.bindingFailureConditions?.length
+  );
+  const hasMultipleAllocations = slice.devices.some(
+    device => device.allowMultipleAllocations !== undefined
+  );
+  const hasNodeAllocatableResources = slice.devices.some(
+    device => !!Object.keys(device.nodeAllocatableResources ?? {}).length
+  );
 
   return (
     <SimpleTable
@@ -70,6 +81,57 @@ export default function ResourceSliceDevices({ slice }: { slice: ResourceSlice }
             />
           ),
         },
+        ...(hasBindsToNode
+          ? [
+              {
+                label: t('translation|Binds To Node'),
+                getter: (device: ResourceSliceDevice) =>
+                  device.bindsToNode === undefined ? '' : String(device.bindsToNode),
+              },
+            ]
+          : []),
+        ...(hasBindingConditions
+          ? [
+              {
+                label: t('translation|Binding Conditions'),
+                getter: (device: ResourceSliceDevice) => device.bindingConditions?.join(', '),
+              },
+            ]
+          : []),
+        ...(hasBindingFailureConditions
+          ? [
+              {
+                label: t('translation|Binding Failure Conditions'),
+                getter: (device: ResourceSliceDevice) =>
+                  device.bindingFailureConditions?.join(', '),
+              },
+            ]
+          : []),
+        ...(hasMultipleAllocations
+          ? [
+              {
+                label: t('translation|Multiple Allocations'),
+                getter: (device: ResourceSliceDevice) =>
+                  device.allowMultipleAllocations === undefined
+                    ? ''
+                    : String(device.allowMultipleAllocations),
+              },
+            ]
+          : []),
+        ...(hasNodeAllocatableResources
+          ? [
+              {
+                label: t('translation|Node Resources'),
+                getter: (device: ResourceSliceDevice) => (
+                  <NameValueLines
+                    values={Object.entries(device.nodeAllocatableResources ?? {}).map(
+                      ([name, value]) => [name, JSON.stringify(value)]
+                    )}
+                  />
+                ),
+              },
+            ]
+          : []),
         ...(slice.nodeAccess === 'perDevice'
           ? [
               {

@@ -20,6 +20,15 @@ import { getRequestedDeviceClasses } from '../../lib/k8s/resourceClaim';
 import Link from '../common/Link';
 import SimpleTable from '../common/SimpleTable';
 
+function capacityRequests(request: DeviceRequest) {
+  return [
+    request.exactly?.capacity?.requests,
+    ...(request.firstAvailable?.map(alternative => alternative.capacity?.requests) ?? []),
+  ].filter(
+    (entries): entries is Record<string, string> => !!entries && Object.keys(entries).length > 0
+  );
+}
+
 export interface DeviceRequestsTableProps {
   requests: DeviceRequest[];
   cluster?: string;
@@ -32,6 +41,7 @@ export default function DeviceRequestsTable({
   emptyMessage,
 }: DeviceRequestsTableProps) {
   const { t } = useTranslation(['glossary', 'translation']);
+  const hasCapacityRequests = requests.some(request => capacityRequests(request).length > 0);
 
   return (
     <SimpleTable
@@ -67,6 +77,36 @@ export default function DeviceRequestsTable({
                   </div>
                 )),
         },
+        ...(hasCapacityRequests
+          ? [
+              {
+                label: t('translation|Capacity Requests'),
+                getter: (request: DeviceRequest) => {
+                  if (request.exactly) {
+                    return Object.entries(request.exactly.capacity?.requests ?? {}).map(
+                      ([name, value]) => (
+                        <div key={name}>
+                          {name}: {value}
+                        </div>
+                      )
+                    );
+                  }
+
+                  return request.firstAvailable?.map(alternative => {
+                    const capacities = Object.entries(alternative.capacity?.requests ?? {});
+                    return (
+                      <div key={alternative.name}>
+                        {alternative.name}:{' '}
+                        {capacities.length
+                          ? capacities.map(([name, value]) => `${name}: ${value}`).join(', ')
+                          : '—'}
+                      </div>
+                    );
+                  });
+                },
+              },
+            ]
+          : []),
       ]}
       data={requests}
       emptyMessage={emptyMessage}

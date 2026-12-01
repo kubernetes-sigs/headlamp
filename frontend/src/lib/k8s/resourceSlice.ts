@@ -29,6 +29,14 @@ export interface DeviceAttribute {
   string?: string;
   /** A semantic version, for example a driver or firmware version. */
   version?: string;
+  /** A list of integer values. */
+  ints?: number[];
+  /** A list of boolean values. */
+  bools?: boolean[];
+  /** A list of string values. */
+  strings?: string[];
+  /** A list of semantic versions. */
+  versions?: string[];
 }
 
 /** How much of one resource a device has. */
@@ -71,6 +79,16 @@ export interface ResourceSliceDevice {
   allNodes?: boolean;
   /** The taints the driver put on the device. */
   taints?: DeviceTaint[];
+  /** Whether allocations using this device are bound to the selected node. */
+  bindsToNode?: boolean;
+  /** Conditions the driver must report before the scheduler binds the Pod. */
+  bindingConditions?: string[];
+  /** Conditions that abort binding when they become true. */
+  bindingFailureConditions?: string[];
+  /** Whether independent allocations can share this device. */
+  allowMultipleAllocations?: boolean;
+  /** Node-allocatable resource mappings or overhead published for this device. */
+  nodeAllocatableResources?: Record<string, unknown>;
   /**
    * The shared counters the device draws from when it is allocated, for devices that are
    * partitions of the same hardware. The counter sets are published by a slice in the same pool.
@@ -133,6 +151,8 @@ export interface ResourceSliceSpec {
   allNodes?: boolean;
   /** Set when each device says which nodes can use it. */
   perDeviceNodeSelection?: boolean;
+  /** Kubelet node operations the driver requests to skip, when the feature is enabled. */
+  skipNodeOperations?: string[];
   /** The devices in the slice. */
   devices?: ResourceSliceDevice[];
   /**

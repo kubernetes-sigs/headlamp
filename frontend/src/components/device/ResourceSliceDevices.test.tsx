@@ -54,6 +54,15 @@ describe('ResourceSliceDevices', () => {
     for (const name of ['gpu-0', 'gpu-1', 'gpu-2', 'gpu-3']) {
       expect(screen.getByText(name)).toBeVisible();
     }
+    for (const column of [
+      'Binds To Node',
+      'Binding Conditions',
+      'Binding Failure Conditions',
+      'Multiple Allocations',
+      'Node Resources',
+    ]) {
+      expect(screen.queryByText(column)).not.toBeInTheDocument();
+    }
   });
 
   it('says when the slice publishes no devices', () => {
@@ -87,6 +96,35 @@ describe('ResourceSliceDevices', () => {
       '/c/gpu-cluster/nodes/gpu-worker-0'
     );
     expect(screen.getByText('All nodes')).toBeVisible();
+  });
+
+  it('shows allocation and node-allocatable requirements', () => {
+    renderDevices({
+      ...nodeSlice,
+      spec: {
+        ...nodeSlice.spec,
+        devices: [
+          {
+            ...nodeSlice.spec.devices![0],
+            bindsToNode: true,
+            bindingConditions: ['driver.example.com/Ready'],
+            bindingFailureConditions: ['driver.example.com/Failed'],
+            allowMultipleAllocations: true,
+            nodeAllocatableResources: {
+              memory: { overhead: { value: '2Gi' } },
+            },
+          },
+        ],
+      },
+    });
+
+    const row = within(screen.getByText('gpu-0').closest('tr')!);
+    expect(screen.getByText('Binds To Node')).toBeVisible();
+    expect(row.getAllByText('true')).toHaveLength(2);
+    expect(row.getByText('driver.example.com/Ready')).toBeVisible();
+    expect(row.getByText('driver.example.com/Failed')).toBeVisible();
+    expect(screen.getByText('Multiple Allocations')).toBeVisible();
+    expect(row.getByText('memory: {"overhead":{"value":"2Gi"}}')).toBeVisible();
   });
 
   it('shows the taints of each device only when a device is tainted', () => {

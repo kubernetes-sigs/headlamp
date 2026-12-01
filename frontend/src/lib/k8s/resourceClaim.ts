@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { DeviceSelector } from './deviceClass';
+import type { BaseCondition } from './cluster';
+import type { CapacityRequirements, DeviceSelector } from './deviceClass';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import { isResourceServed } from './resourceAvailability';
@@ -29,6 +30,8 @@ export interface DeviceSubRequest {
   selectors?: DeviceSelector[];
   allocationMode?: DeviceAllocationMode;
   count?: number;
+  /** Consumable device capacity requested for each allocation. */
+  capacity?: CapacityRequirements;
 }
 
 /** A request for devices of one class. */
@@ -37,6 +40,8 @@ export interface ExactDeviceRequest {
   selectors?: DeviceSelector[];
   allocationMode?: DeviceAllocationMode;
   count?: number;
+  /** Consumable device capacity requested for each allocation. */
+  capacity?: CapacityRequirements;
 }
 
 /**
@@ -65,6 +70,16 @@ export interface DeviceRequestAllocationResult {
   driver: string;
   pool: string;
   device: string;
+  /** Identifies one independently allocated share of a consumable device. */
+  shareID?: string;
+  /** Conditions the allocated device must satisfy before Pod binding. */
+  bindingConditions?: string[];
+  /** Conditions that indicate binding failed. */
+  bindingFailureConditions?: string[];
+  /** Resolved consumable capacity used by this allocation. */
+  consumedCapacity?: Record<string, string>;
+  /** Node-local operations the kubelet can skip for this allocation. */
+  skipNodeOperations?: string[];
 }
 
 /** One requirement on a node's labels or fields. */
@@ -102,6 +117,17 @@ export interface ResourceClaimStatus {
   /** Stays unset until the scheduler has allocated the claim. */
   allocation?: AllocationResult;
   reservedFor?: ResourceClaimConsumerReference[];
+  /** Conditions and driver data reported for each allocated device. */
+  devices?: AllocatedDeviceStatus[];
+}
+
+/** Driver-reported state for one allocated device or allocation share. */
+export interface AllocatedDeviceStatus {
+  driver: string;
+  pool: string;
+  device: string;
+  shareID?: string;
+  conditions?: BaseCondition[];
 }
 
 export interface KubeResourceClaim extends KubeObjectInterface {
@@ -204,6 +230,21 @@ class ResourceClaim extends KubeObject<KubeResourceClaim> {
   /** The workloads allowed to use this claim. A back reference, not an owner. */
   get consumers(): ResourceClaimConsumerReference[] {
     return this.status?.reservedFor ?? [];
+  }
+
+  /**
+   * Gets the driver-reported status for an allocation result.
+   * @param result - An allocated device or allocation share.
+   * @returns The matching per-device status, when the driver has published one.
+   */
+  getDeviceStatus(result: DeviceRequestAllocationResult): AllocatedDeviceStatus | undefined {
+    return this.status?.devices?.find(
+      status =>
+        status.driver === result.driver &&
+        status.pool === result.pool &&
+        status.device === result.device &&
+        status.shareID === result.shareID
+    );
   }
 
   /**
