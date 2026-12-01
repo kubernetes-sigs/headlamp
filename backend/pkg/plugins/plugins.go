@@ -85,6 +85,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	defer func() {
 		cancelWatch()
 		wg.Wait()
+
 		_ = watcher.Close()
 	}()
 
@@ -108,9 +109,13 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 		periodicallyWatchSubfolders(watchCtx, watcher, notify, watchPath, subFolderWatchInterval, r)
 	}()
 
+	runWatchLoop(watchCtx, watcher, notify)
+}
+
+func runWatchLoop(ctx context.Context, watcher *fsnotify.Watcher, notify chan<- string) {
 	for {
 		select {
-		case <-watchCtx.Done():
+		case <-ctx.Done():
 			logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher")
 
 			return
@@ -121,7 +126,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 
 			select {
 			case notify <- event.Name + ":" + event.Op.String():
-			case <-watchCtx.Done():
+			case <-ctx.Done():
 				logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher during event notify")
 				return
 			}

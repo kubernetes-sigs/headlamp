@@ -146,6 +146,7 @@ func TestStartPluginWatchersStopsOnCancel(t *testing.T) {
 
 	if runtime.NumGoroutine() > baseline {
 		var buf bytes.Buffer
+
 		_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
 		t.Fatalf("plugin watcher goroutines leaked after context cancellation (baseline=%d, current=%d):\n%s",
 			baseline, runtime.NumGoroutine(), buf.String())

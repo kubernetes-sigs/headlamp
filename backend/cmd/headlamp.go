@@ -623,6 +623,7 @@ func startPluginWatchers(ctx context.Context, config *HeadlampConfig) {
 
 	go func() {
 		defer watchWG.Done()
+
 		plugins.Watch(ctx, config.PluginDir, pluginEventChan)
 	}()
 
@@ -636,6 +637,7 @@ func startPluginWatchers(ctx context.Context, config *HeadlampConfig) {
 
 		go func() {
 			defer userWG.Done()
+
 			plugins.Watch(ctx, config.UserPluginDir, userPluginEventChan)
 		}()
 
