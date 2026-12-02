@@ -1263,6 +1263,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Node Affinity": "",
   "Controlled Resources": "제어된 리소스",
   "Controlled Values": "제어된 값",
   "Min Allowed": "허용되는 최소값",

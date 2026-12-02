@@ -1299,6 +1299,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Node Affinity": "",
   "Controlled Resources": "Zasoby kontrolowane",
   "Controlled Values": "Wartości kontrolowane",
   "Min Allowed": "Minimalna dozwolona",

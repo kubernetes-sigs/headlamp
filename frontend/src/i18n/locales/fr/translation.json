@@ -1287,6 +1287,7 @@
   "Use default StorageClass": "Utiliser la StorageClass par défaut",
   "No StorageClass (static provisioning)": "Aucune StorageClass (provisionnement statique)",
   "Specify StorageClass": "Indiquer une StorageClass",
+  "Node Affinity": "",
   "Controlled Resources": "Ressources contrôlées",
   "Controlled Values": "Valeurs contrôlées",
   "Min Allowed": "Min autorisé",
