@@ -131,6 +131,23 @@ describe('clusterRequest transports', () => {
     window.removeEventListener('headlamp-credentials-changed', credentialChange);
   });
 
+  it('signals a refresh of a shared token to every cluster', async () => {
+    const credentialChange = vi.fn();
+    window.addEventListener('headlamp-credentials-changed', credentialChange);
+    (fetch as Mock).mockResolvedValue(
+      new Response(JSON.stringify({ message: 'ok' }), {
+        status: 200,
+        headers: { 'X-Headlamp-Auth-Changed': 'all' },
+      })
+    );
+
+    await clusterRequest('/api/v1/pods', { cluster: 'desktop-cluster' });
+
+    expect(credentialChange).toHaveBeenCalledTimes(1);
+    expect(credentialChange.mock.calls[0][0].detail?.cluster).toBeUndefined();
+    window.removeEventListener('headlamp-credentials-changed', credentialChange);
+  });
+
   it('preserves the backend token when Backstage headers are added', async () => {
     vi.mocked(isBackstage).mockReturnValue(true);
     vi.mocked(addBackstageAuthHeaders).mockImplementation(headers => {
