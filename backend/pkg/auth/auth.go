@@ -673,6 +673,7 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 	if !binding.Matches(expectedBinding) {
 		return nil, errors.New("refresh token binding mismatch")
 	}
+
 	ctx = ConfigureTLSContext(ctx, oidcAuthConfig.SkipTLSVerify, oidcAuthConfig.CACert)
 
 	if validatorIssuerURL != "" {
