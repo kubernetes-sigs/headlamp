@@ -289,6 +289,9 @@ const configSlice = createSlice({
         state.backstageOrigin = action.payload.backstageOrigin;
       }
       if (action.payload.isDynamicClusterEnabled !== undefined) {
+        if (!action.payload.isDynamicClusterEnabled) {
+          state.statelessClusters = null;
+        }
         state.isDynamicClusterEnabled = action.payload.isDynamicClusterEnabled;
       }
       if (action.payload.namespaceDiscoveryEnabled !== undefined) {
