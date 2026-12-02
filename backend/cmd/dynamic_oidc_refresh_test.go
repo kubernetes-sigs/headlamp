@@ -147,6 +147,31 @@ func addStaticOIDCContext(t *testing.T, store kubeconfig.ContextStore, serverURL
 	}))
 }
 
+func newDynamicOIDCRefreshSessionCache(t *testing.T, idpURL, oldToken string) cache.Cache[interface{}] {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		t.Context(),
+		sessions,
+		oldToken,
+		"refresh-old",
+		auth.RefreshTokenBinding{IssuerURL: idpURL, ClientID: "cid"},
+	))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		t.Context(),
+		sessions,
+		oldToken,
+		"cid",
+		idpURL,
+	))
+
+	return sessions
+}
+
 func setupDynamicOIDCRefreshFixture(t *testing.T) dynamicOIDCRefreshFixture {
 	t.Helper()
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-secret")
@@ -163,24 +188,7 @@ func setupDynamicOIDCRefreshFixture(t *testing.T) dynamicOIDCRefreshFixture {
 	oldToken := makeExpiringJWT(t, time.Now().Add(auth.JWTExpirationTTL/2))
 	require.True(t, auth.IsTokenAboutToExpire(oldToken))
 
-	sessions := cache.New[interface{}]()
-
-	t.Cleanup(func() { _ = sessions.Close() })
-
-	require.NoError(t, auth.CacheRefreshTokenWithBinding(
-		t.Context(),
-		sessions,
-		oldToken,
-		"refresh-old",
-		auth.RefreshTokenBinding{IssuerURL: idp.URL, ClientID: "cid"},
-	))
-	require.NoError(t, auth.CacheOIDCRefreshOwner(
-		t.Context(),
-		sessions,
-		oldToken,
-		"cid",
-		idp.URL,
-	))
+	sessions := newDynamicOIDCRefreshSessionCache(t, idp.URL, oldToken)
 
 	store := kubeconfig.NewContextStore()
 	addStaticOIDCContext(t, store, k8sAPI.URL, idp.URL)
