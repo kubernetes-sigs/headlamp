@@ -173,7 +173,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 
 			// The token is resolved once (below) and handed to the next handler; a
 			// refresh updates the Authorization header itself. sharedKey records
-			// that it came from the shared cookie.
+			// that it came from the shared cookie, which the refresh then renews.
 			var token, sharedKey string
 
 			// The context is loaded at most once per request, and only once a token
@@ -290,6 +290,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				OIDCValidatorIdpIssuerURL: config.OidcValidatorIdpIssuerURL,
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
+				SharedTokenKey:            sharedKey,
 			})
 
 			authorizationAfterRefresh := r.Header.Get("Authorization")
