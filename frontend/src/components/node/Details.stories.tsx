@@ -100,6 +100,56 @@ Default.parameters = {
   },
 };
 
+const nodeWithDrainConditions = {
+  ...NODE_DETAILED_DATA,
+  status: {
+    ...NODE_DETAILED_DATA.status,
+    conditions: [
+      ...(NODE_DETAILED_DATA.status?.conditions ?? []),
+      {
+        type: 'DrainInProgress',
+        status: 'False',
+        reason: 'DrainComplete',
+        message: 'The reporting tool completed its drain checks.',
+        lastHeartbeatTime: '2026-01-02T00:00:00Z',
+      },
+      {
+        type: 'Drained',
+        status: 'True',
+        reason: 'DrainComplete',
+        message: 'The reporting tool met its drain criteria.',
+        lastHeartbeatTime: '2026-01-02T00:00:00Z',
+      },
+    ],
+  },
+};
+
+export const WithDrainConditions = Template.bind({});
+WithDrainConditions.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/nodes/node`, () => HttpResponse.json(nodeWithDrainConditions)),
+        ...commonHandlers.slice(1),
+        ...metricsHandlers,
+        http.get('http://api/v1/nodes/node', () => HttpResponse.json(nodeWithDrainConditions)),
+        http.get('http://api/v1/pods', () => HttpResponse.json(emptyList)),
+        http.get('http://api/v1/events', () => HttpResponse.json(emptyList)),
+        http.get('http://api/v1/nodes/node/proxy/stats/summary', () =>
+          HttpResponse.json({
+            node: {
+              fs: {
+                capacityBytes: 50000000000,
+                usedBytes: 10000000000,
+              },
+            },
+          })
+        ),
+      ],
+    },
+  },
+};
+
 export const NoMetrics = Template.bind({});
 NoMetrics.parameters = {
   msw: {
