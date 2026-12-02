@@ -2070,7 +2070,7 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 
 			return kContext, err
 		},
-		OidcUseTokenBroadcast:        c.OidcUseTokenBroadcast,
+		OidcUseTokenBroadcast: c.OidcUseTokenBroadcast,
 	}
 
 	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
