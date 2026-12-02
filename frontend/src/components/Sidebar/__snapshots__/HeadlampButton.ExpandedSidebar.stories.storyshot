@@ -4,21 +4,27 @@
       class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-1if9c89-MuiPaper-root"
     >
       <div
-        class="MuiBox-root css-0"
+        class="MuiBox-root css-70qvj9"
       >
         <button
           aria-label="Shrink sidebar"
-          class="MuiButtonBase-root MuiButton-root MuiButton-text MuiButton-textInherit MuiButton-sizeMedium MuiButton-textSizeMedium MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-text MuiButton-textInherit MuiButton-sizeMedium MuiButton-textSizeMedium MuiButton-colorInherit MuiButton-disableElevation css-1f0vfvz-MuiButtonBase-root-MuiButton-root"
+          class="MuiButtonBase-root MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeMedium MuiButton-textSizeMedium MuiButton-colorPrimary MuiButton-disableElevation MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeMedium MuiButton-textSizeMedium MuiButton-colorPrimary MuiButton-disableElevation css-1475lf0-MuiButtonBase-root-MuiButton-root"
           tabindex="0"
           type="button"
         >
-          <div
-            class="MuiBox-root css-19midj6"
-          />
           <span
             class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
           />
         </button>
+        <a
+          aria-label="Home"
+          class="MuiBox-root css-1yr0ymh"
+          href="/"
+        >
+          <div
+            class="MuiBox-root css-19midj6"
+          />
+        </a>
       </div>
     </div>
   </div>
