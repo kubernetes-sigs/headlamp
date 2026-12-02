@@ -66,6 +66,12 @@ function HTTPRouteRuleTable(props: { rule: HTTPRouteRule; namespace?: string; cl
       valueFullRow: true,
       hide: (rule.filters?.length || 0) === 0,
     },
+    {
+      name: t('translation|Timeouts'),
+      value: <RuleTimeouts timeouts={rule.timeouts} />,
+      valueFullRow: true,
+      hide: !rule.timeouts?.request && !rule.timeouts?.backendRequest,
+    },
   ];
   return <NameValueTable rows={mainRows} />;
 }
@@ -114,6 +120,34 @@ export function RuleMatches(props: RuleMatchesProps) {
         },
       ]}
       data={matches}
+    />
+  );
+}
+
+export interface RuleTimeoutsProps {
+  timeouts?: HTTPRouteRule['timeouts'];
+}
+
+export function RuleTimeouts(props: RuleTimeoutsProps) {
+  const { timeouts } = props;
+  const { t } = useTranslation();
+  if (!timeouts) {
+    return null;
+  }
+
+  return (
+    <InnerTable
+      columns={[
+        {
+          label: t('translation|Request'),
+          getter: (data: NonNullable<HTTPRouteRule['timeouts']>) => data.request || '-',
+        },
+        {
+          label: t('translation|Backend Request'),
+          getter: (data: NonNullable<HTTPRouteRule['timeouts']>) => data.backendRequest || '-',
+        },
+      ]}
+      data={[timeouts]}
     />
   );
 }
