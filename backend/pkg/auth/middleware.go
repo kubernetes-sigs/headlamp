@@ -48,8 +48,8 @@ type OIDCTokenRefreshConfig struct {
 	UseInCluster                 bool
 	UnsafeUseServiceAccountToken bool
 	ResolveContext               func(*http.Request, string) (*kubeconfig.Context, error)
-	// OidcUseTokenBroadcast enables reading the shared (broadcast) token; off,
-	// the middleware behaves as it always did.
+	// OidcUseTokenBroadcast enables reading the shared (broadcast) token and
+	// handing it on; off, the middleware only strips the shared cookies.
 	OidcUseTokenBroadcast bool
 }
 
@@ -89,9 +89,74 @@ func (c *OIDCTokenRefreshConfig) sharedTokenResolver(load func() *kubeconfig.Con
 	}
 }
 
+// webSocketBearerProtocolPrefix marks the WebSocket subprotocol that carries a bearer token.
+const webSocketBearerProtocolPrefix = "base64url.bearer.authorization.k8s.io." // #nosec G101
+
+// suppliesCredential reports whether the request names its own credential: an
+// Authorization header, or a bearer token in the subprotocol of a WebSocket
+// request. The shared token is neither read nor refreshed for such a request.
+func suppliesCredential(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+		return true
+	}
+
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+
+	// All header lines: the backend token middleware joins them further on.
+	for _, protocol := range strings.Split(strings.Join(r.Header.Values("Sec-WebSocket-Protocol"), ","), ",") {
+		token, ok := strings.CutPrefix(strings.TrimSpace(protocol), webSocketBearerProtocolPrefix)
+		if ok && token != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// handOff returns the handler requests are passed on to. When the token was
+// read from the shared cookie, it puts it in the Authorization header, unless a
+// refresh already put the renewed one there, along with its session expiry, and
+// marks the request (IsSharedTokenRequest) so it is still treated as a cookie
+// credential. Then it strips the shared token cookies, with the flag on or off.
+func handOff(inner http.Handler, token, sharedKey *string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if *sharedKey != "" {
+			if r.Header.Get("Authorization") == "" {
+				r.Header.Set("Authorization", "Bearer "+*token)
+			}
+
+			if _, ok := r.Context().Value(sessionExpiryContextKey{}).(time.Time); !ok {
+				if expiry, ok := sharedTokenSessionExpiry(r, *sharedKey); ok {
+					setRequestSessionExpiry(r, expiry)
+				}
+			}
+
+			*r = *r.WithContext(context.WithValue(r.Context(), sharedTokenRequestKey{}, true))
+		}
+
+		StripSharedTokenCookies(r)
+		inner.ServeHTTP(w, r)
+	})
+}
+
+type sharedTokenRequestKey struct{}
+
+// IsSharedTokenRequest reports whether the OIDC middleware put the shared token
+// in this request's Authorization header: like the cluster's own cookie, it is
+// a browser cookie credential, not one supplied by an external caller.
+func IsSharedTokenRequest(r *http.Request) bool {
+	shared, _ := r.Context().Value(sharedTokenRequestKey{}).(bool)
+
+	return shared
+}
+
 // NewOIDCTokenRefreshMiddleware creates an HTTP middleware that checks whether
 // the incoming request carries an OIDC token that is about to expire and, if
-// so, refreshes it transparently using the configured OIDC provider.
+// so, refreshes it transparently using the configured OIDC provider. It is the
+// common entry point of every <baseURL>/clusters/{cluster}/ route, so it also
+// owns the hand-off of the shared token (handOff).
 //
 //nolint:funlen,gocognit // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
 func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Handler) http.Handler {
@@ -106,7 +171,10 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 
 			cluster := clusterFromPath(r.URL.Path, config.BaseURL)
 
-			var token string
+			// The token is resolved once (below) and handed to the next handler; a
+			// refresh updates the Authorization header itself. sharedKey records
+			// that it came from the shared cookie.
+			var token, sharedKey string
 
 			// The context is loaded at most once per request, and only once a token
 			// or a shared cookie makes it necessary: the resolver loads it lazily.
@@ -135,7 +203,11 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 
 				return kContext
 			})
-			next := inner
+			if suppliesCredential(r) {
+				resolve = nil
+			}
+
+			next := handOff(inner, &token, &sharedKey)
 
 			var span trace.Span
 			if config.Telemetry != nil {
@@ -166,7 +238,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			token, _ = requestToken(r, cluster, resolve)
+			token, sharedKey = requestToken(r, cluster, resolve)
 			if config.shouldBypassOIDCRefresh(cluster, token, w, r, span, &status, next) {
 				return
 			}
