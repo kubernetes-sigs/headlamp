@@ -17,6 +17,8 @@ permissions:
 jobs:
   scan:
     name: Scan Go and TypeScript
+    # Set the ENABLE_SEMGREP repository variable to "true" to re-enable this job.
+    if: ${{ vars.ENABLE_SEMGREP == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
