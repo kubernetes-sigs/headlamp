@@ -18,14 +18,27 @@
 type Requirement =
   | { operator: 'equals' | 'notEquals'; key: string; value: string }
   | { operator: 'exists' | 'notExists'; key: string }
-  | { operator: 'in' | 'notIn'; key: string; values: string[] };
+  | { operator: 'in' | 'notIn'; key: string; values: string[] }
+  | { operator: 'greaterThan' | 'lessThan'; key: string; value: bigint };
 
 const KEY_RE = /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/;
 const PREFIX_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
 const VALUE_RE = /^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$/;
+const INT_RE = /^[+-]?[0-9]+$/;
+const INT64_MIN = BigInt('-9223372036854775808');
+const INT64_MAX = BigInt('9223372036854775807');
 
 function isValidValue(value: string): boolean {
   return value.length <= 63 && VALUE_RE.test(value);
+}
+
+/** Parses a base-10 signed 64-bit integer like Go's `strconv.ParseInt`, or returns null. */
+function parseInt64(value: string): bigint | null {
+  if (!INT_RE.test(value)) {
+    return null;
+  }
+  const parsed = BigInt(value);
+  return parsed < INT64_MIN || parsed > INT64_MAX ? null : parsed;
 }
 
 /** Validates a label name with an optional DNS subdomain prefix. */
@@ -108,6 +121,20 @@ function parseRequirement(raw: string): Requirement {
     return { operator: 'notEquals', key, value };
   }
 
+  // Must precede the equality form so that e.g. `a>=1` is rejected (its
+  // value `=1` is not an integer) rather than read as an equality.
+  const compareMatch = text.match(/^(.+?)\s*([<>])\s*(.*)$/);
+  if (compareMatch) {
+    const key = compareMatch[1].trim();
+    const rawValue = compareMatch[3].trim();
+    // The apiserver requires the value to be both a valid label value and an int64.
+    const value = isValidValue(rawValue) ? parseInt64(rawValue) : null;
+    if (!isValidKey(key) || value === null) {
+      throw new Error(`invalid requirement: ${text}`);
+    }
+    return { operator: compareMatch[2] === '>' ? 'greaterThan' : 'lessThan', key, value };
+  }
+
   const equalsMatch = text.match(/^(.+?)\s*==?\s*(.*)$/);
   if (equalsMatch) {
     const key = equalsMatch[1].trim();
@@ -145,6 +172,19 @@ function matchesRequirement(labels: Record<string, string>, requirement: Require
         !Object.prototype.hasOwnProperty.call(labels, requirement.key) ||
         !requirement.values.includes(labels[requirement.key])
       );
+    case 'greaterThan':
+    case 'lessThan': {
+      if (!Object.prototype.hasOwnProperty.call(labels, requirement.key)) {
+        return false;
+      }
+      const labelValue = parseInt64(labels[requirement.key]);
+      if (labelValue === null) {
+        return false;
+      }
+      return requirement.operator === 'greaterThan'
+        ? labelValue > requirement.value
+        : labelValue < requirement.value;
+    }
     default:
       return false;
   }
@@ -156,7 +196,8 @@ function matchesRequirement(labels: Record<string, string>, requirement: Require
  *
  * Supports the standard Kubernetes label selector grammar: comma-separated
  * requirements ANDed together, using the `=`/`==`, `!=`, bare key (exists),
- * `!key` (does not exist), `in (...)` and `notin (...)` forms. A malformed
+ * `!key` (does not exist), `in (...)`, `notin (...)` and integer `>`/`<` forms.
+ * As in the apiserver, `>`/`<` never match an absent or non-integer label. A malformed
  * requirement fails closed (returns false for the whole selector) rather than
  * throwing.
  *

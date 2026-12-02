@@ -203,6 +203,34 @@ describe('matchesLabelSelector', () => {
     });
   });
 
+  describe('numeric comparison operators', () => {
+    it('matches integer label values like the apiserver', () => {
+      expect(matchesLabelSelector({ x: '2' }, 'x>1')).toBe(true);
+      expect(matchesLabelSelector({ x: '0' }, 'x<1')).toBe(true);
+      expect(matchesLabelSelector({ x: '1' }, 'x>1')).toBe(false);
+      expect(matchesLabelSelector({ x: '1' }, 'x<1')).toBe(false);
+      expect(matchesLabelSelector({ x: '10' }, ' x > 9 ')).toBe(true);
+      expect(matchesLabelSelector({ x: '9223372036854775807' }, 'x>9223372036854775806')).toBe(
+        true
+      );
+    });
+
+    it('does not match an absent or non-integer label', () => {
+      expect(matchesLabelSelector({}, 'x>1')).toBe(false);
+      expect(matchesLabelSelector({}, 'x<1')).toBe(false);
+      expect(matchesLabelSelector({ x: 'abc' }, 'x>1')).toBe(false);
+      expect(matchesLabelSelector({ x: '1.5' }, 'x>1')).toBe(false);
+      expect(matchesLabelSelector({ x: '9223372036854775808' }, 'x>1')).toBe(false);
+    });
+
+    it.each(['x>', 'x>a', 'x>1.5', 'x>-1', 'x>=1', 'x<=1', 'x>9223372036854775808', '>1'])(
+      'fails closed for the malformed selector %s',
+      selector => {
+        expect(matchesLabelSelector({ x: '5' }, selector)).toBe(false);
+      }
+    );
+  });
+
   describe('malformed input', () => {
     it('fails closed without throwing on an unbalanced set', () => {
       expect(() => matchesLabelSelector({ foo: 'a' }, 'foo in (a,b')).not.toThrow();
