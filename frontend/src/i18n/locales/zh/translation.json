@@ -779,6 +779,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "在此项目中未找到 {{category}} 资源。",
   "Node": "节点",
+  "Node Affinity": "",
   "Node Name": "节点名称",
   "Node Port": "",
   "Node Resources": "",

@@ -781,6 +781,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "اس پروجیکٹ کے لیے کوئی {{category}} وسائل نہیں ملے",
   "Node": "نوڈ",
+  "Node Affinity": "",
   "Node Name": "نوڈ کا نام",
   "Node Port": "",
   "Node Resources": "",

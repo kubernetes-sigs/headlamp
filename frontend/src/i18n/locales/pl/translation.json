@@ -785,6 +785,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "Nie znaleziono żadnych zasobów {{category}} dla tego projektu.",
   "Node": "Węzeł",
+  "Node Affinity": "",
   "Node Name": "Nazwa węzła",
   "Node Port": "",
   "Node Resources": "",

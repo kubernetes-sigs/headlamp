@@ -781,6 +781,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "Er zijn geen {{category}}-resources gevonden voor dit project.",
   "Node": "Knooppunt",
+  "Node Affinity": "",
   "Node Name": "Knooppuntnaam",
   "Node Port": "",
   "Node Resources": "",

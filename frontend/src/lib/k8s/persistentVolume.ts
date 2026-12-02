@@ -16,6 +16,7 @@
 
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
+import type { NodeSelectorTerm } from './resourceClaim';
 
 export interface KubeClaimRef {
   apiVersion?: string;
@@ -65,6 +66,16 @@ export interface KubePersistentVolume extends KubeObjectInterface {
     persistentVolumeReclaimPolicy?: string;
     storageClassName?: string;
     claimRef?: KubeClaimRef;
+    /** Mount options the kubelet passes when it mounts the volume, e.g. for NFS. */
+    mountOptions?: string[];
+    /** The nodes the volume can be used from, e.g. the node a local volume is on. */
+    nodeAffinity?: {
+      required?: {
+        nodeSelectorTerms: NodeSelectorTerm[];
+      };
+    };
+    /** The VolumeAttributesClass the volume was provisioned or modified with. */
+    volumeAttributesClassName?: string;
     [other: string]: any;
   };
   status: {
