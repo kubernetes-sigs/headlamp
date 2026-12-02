@@ -14,10 +14,21 @@
  * limitations under the License.
  */
 
+import type { LabelSelector } from './cluster';
 import { KubeObject } from './KubeObject';
 import type { KubeRole } from './role';
 
-class ClusterRole extends KubeObject<KubeRole> {
+export interface KubeClusterRole extends KubeRole {
+  /**
+   * Makes this a combination of other ClusterRoles: the controller manager
+   * fills in `rules` from every ClusterRole matched by one of the selectors.
+   */
+  aggregationRule?: {
+    clusterRoleSelectors?: LabelSelector[];
+  };
+}
+
+class ClusterRole extends KubeObject<KubeClusterRole> {
   static kind = 'ClusterRole';
   static apiName = 'clusterroles';
   static apiVersion = 'rbac.authorization.k8s.io/v1';
@@ -25,6 +36,10 @@ class ClusterRole extends KubeObject<KubeRole> {
 
   get rules() {
     return this.jsonData!.rules;
+  }
+
+  get aggregationRule() {
+    return this.jsonData.aggregationRule;
   }
 }
 
