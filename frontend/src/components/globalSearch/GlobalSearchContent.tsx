@@ -56,6 +56,7 @@ import ServiceAccount from '../../lib/k8s/serviceAccount';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
+import { getRouteUseClusterURL } from '../../lib/router/getRouteUseClusterURL';
 import { getClusterPrefixedPath } from '../../lib/util';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import { useTypedSelector } from '../../redux/hooks';
@@ -328,7 +329,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
       filteredRoutes
         .filter(([, route]) => route.name && !route.path.includes(':'))
         .filter(([key, route]) => {
-          const clusterRoute = route.useClusterURL ?? true;
+          const clusterRoute = getRouteUseClusterURL(route);
           // settingsCluster is an old route that is just a redirect and shouldn't be included in the search results
           if (key === 'settingsCluster') {
             return false;
