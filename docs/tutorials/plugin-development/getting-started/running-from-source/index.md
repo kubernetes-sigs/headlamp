@@ -58,7 +58,7 @@ Install these tools before proceeding:
 | **Git** | Latest | [git-scm.com](https://git-scm.com/downloads) |
 | **Node.js** | ≥22.0.0 LTS  | [nodejs.org](https://nodejs.org/en/download) or use [nvm](https://github.com/nvm-sh/nvm) |
 | **npm**     | ≥11.0.0      | Included with Node.js |
-| **Go**      | ≥1.25.9      | [go.dev/doc/install](https://go.dev/doc/install) |
+| **Go**      | ≥1.26.0      | [go.dev/doc/install](https://go.dev/doc/install) |
 
 ### Optional (for testing with a cluster)
 
@@ -73,7 +73,7 @@ Install these tools before proceeding:
 # Check versions
 node --version    # Should be v22.0.0 or higher
 npm --version     # Should be 11.0.0 or higher
-go version        # Should be go1.25.9 or higher
+go version        # Should be go1.26.0 or higher
 git --version     # Any recent version
 ```
 
@@ -312,7 +312,7 @@ npm run backend:build
 # Check versions match requirements
 node --version  # Need ≥22.0.0
 npm --version   # Need ≥11.0.0
-go version      # Need ≥1.25.9
+go version      # Need ≥1.26.0
 ```
 
 ### kubeconfig Not Found
