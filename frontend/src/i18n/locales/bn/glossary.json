@@ -179,6 +179,7 @@
   "Node Pool": "নোড পুল",
   "Pod CIDR": "Pod CIDR",
   "Allocatable": "বরাদ্দযোগ্য",
+  "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
   "Uptime": "আপটাইম",
   "Resource Allocation": "Resource বরাদ্দ",
   "Total limits may be over 100 percent, i.e., overcommitted.": "মোট সীমা ১০০ শতাংশের বেশি হতে পারে, অর্থাৎ অতিরিক্ত বরাদ্দ।",
