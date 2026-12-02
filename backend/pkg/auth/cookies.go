@@ -420,7 +420,7 @@ func SetMultiplexerOwnerCookie(
 
 	clusterHash := multiplexerCookieCluster(cluster)
 	if current := GetMultiplexerOwnerCookie(r, cluster); current != ownerID {
-		w.Header().Set(authChangeHeader, "1")
+		setAuthChanged(w, "1")
 	}
 
 	cookies := []*http.Cookie{
@@ -465,6 +465,17 @@ func GetMultiplexerOwnerCookie(r *http.Request, cluster string) string {
 	return ""
 }
 
+// setAuthChanged tells the frontend which WebSocket credentials to reset: "1"
+// for the request's cluster, "all" for every cluster. A "1" never narrows an
+// "all" already set on the response.
+func setAuthChanged(w http.ResponseWriter, value string) {
+	if w.Header().Get(authChangeHeader) == "all" {
+		return
+	}
+
+	w.Header().Set(authChangeHeader, value)
+}
+
 // ClearMultiplexerOwnerCookie removes both direct-route and multiplexer
 // variants when a browser returns to a trusted global connection.
 func ClearMultiplexerOwnerCookie(
@@ -475,7 +486,7 @@ func ClearMultiplexerOwnerCookie(
 	clusterHash := multiplexerCookieCluster(cluster)
 	secure := IsSecureContext(r)
 
-	w.Header().Set(authChangeHeader, "1")
+	setAuthChanged(w, "1")
 
 	for _, cookie := range []*http.Cookie{
 		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.

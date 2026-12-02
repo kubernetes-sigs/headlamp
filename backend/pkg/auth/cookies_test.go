@@ -1274,6 +1274,38 @@ func TestDynamicOwnerCookieIsApplicationScopedAndClearedOnlyWhenPresent(t *testi
 	require.Equal(t, "browser-generation", auth.GetDynamicOwnerGenerationCookie(plain))
 }
 
+// A shared-token refresh asks the frontend to reset every cluster's WebSocket
+// credentials ("all"). An owner-cookie change on the same response must not
+// narrow that to the requesting cluster ("1").
+func TestOwnerCookieChangesKeepSharedRefreshNotification(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+
+	tests := []struct {
+		name   string
+		change func(http.ResponseWriter)
+	}{
+		{name: "set", change: func(w http.ResponseWriter) {
+			auth.SetMultiplexerOwnerCookie(w, request, "stateless", "connection-abc", "", 60)
+		}},
+		{name: "clear", change: func(w http.ResponseWriter) {
+			auth.ClearMultiplexerOwnerCookie(w, request, "stateless", "")
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			refreshed := httptest.NewRecorder()
+			refreshed.Header().Set("X-Headlamp-Auth-Changed", "all")
+			tt.change(refreshed)
+			require.Equal(t, "all", refreshed.Header().Get("X-Headlamp-Auth-Changed"))
+
+			plain := httptest.NewRecorder()
+			tt.change(plain)
+			require.Equal(t, "1", plain.Header().Get("X-Headlamp-Auth-Changed"))
+		})
+	}
+}
+
 func TestMultiplexerOwnerCookieLifecycle(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
 	issued := httptest.NewRecorder()
