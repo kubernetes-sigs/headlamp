@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,6 +29,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 )
 
 const (
@@ -37,7 +40,58 @@ const (
 	maxIDTokenChunks   = 16
 	maxAuthTokenChunks = 32
 	authChangeHeader   = "X-Headlamp-Auth-Changed"
+
+	// sharedTokenCookiePrefix names the cookies holding a token shared by every
+	// cluster that trusts the same OIDC issuer + client-id (token broadcast).
+	// SanitizeClusterName strips "~", so no cluster name can produce this prefix.
+	sharedTokenCookiePrefix = "headlamp-auth~shared-" //nolint:gosec // cookie name, not a credential
+	// sharedTokenExpirySuffix names the cookie holding the shared token's session
+	// expiry, next to its chunks: headlamp-auth~shared-<key>.expiry.
+	sharedTokenExpirySuffix = ".expiry"
+	// logoutMarkerPrefix names the cookie that keeps a logged-out cluster from
+	// reading the shared token. It lives on the shared cookie's path.
+	logoutMarkerPrefix = "headlamp-auth~out-"
+	// logoutMarkerMaxAge is the lifetime of a logout marker: 400 days, the most
+	// browsers allow. The shared cookie slides with every refresh, so a marker
+	// with the session TTL could expire before it; refreshes never touch the
+	// markers, so a login is the only thing that lifts one.
+	logoutMarkerMaxAge = 400 * 24 * 60 * 60
 )
+
+// sharedTokenKeyRegex matches keys produced by SharedTokenKey.
+var sharedTokenKeyRegex = regexp.MustCompile(`^[a-f0-9]{16}$`)
+
+// SharedTokenKeyResolver returns the shared token key and logout marker name
+// of a cluster, resolved on the server from its kubeconfig, or ok=false.
+type SharedTokenKeyResolver func(cluster string) (key, logoutMarker string, ok bool)
+
+// SharedTokenIdentity returns the OIDC issuer + client-id a context may share a
+// token under. Only operator-configured contexts qualify: a client-controlled
+// kubeconfig must not be able to claim an issuer.
+func SharedTokenIdentity(kCtx *kubeconfig.Context) (issuer, clientID string, ok bool) {
+	if kCtx == nil || kCtx.Internal || !operatorConfigured(kCtx.Source) || !isOIDCAuthContext(kCtx) {
+		return "", "", false
+	}
+
+	issuer, clientID = oidcIssuerAndClientID(kCtx)
+	if issuer == "" || clientID == "" {
+		return "", "", false
+	}
+
+	return issuer, clientID, true
+}
+
+// operatorConfigured reports whether a context from this source is set up by
+// the operator rather than by a client. It is an allow-list: a source that is
+// unset, or added later, is not trusted until it is listed here.
+func operatorConfigured(source int) bool {
+	switch source {
+	case kubeconfig.KubeConfig, kubeconfig.InCluster, kubeconfig.ClusterInventory:
+		return true
+	default:
+		return false
+	}
+}
 
 // GetCookiePath returns the full cookie path including baseURL.
 func GetCookiePath(baseURL, cluster string) string {
@@ -189,25 +243,7 @@ func SetTokenCookie(
 	setRequestSessionExpiry(r, expires)
 
 	chunks, sizeErr := boundedAuthTokenChunks(token)
-	for i, chunk := range chunks {
-		// G124: Secure is set from IsSecureContext so localhost development still works;
-		// HttpOnly and SameSite are set unconditionally.
-		cookie := &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
-			Name:     fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i),
-			Value:    chunk,
-			HttpOnly: true,
-			Secure:   secure,
-			SameSite: http.SameSiteStrictMode,
-			Path:     cookiePath,
-			MaxAge:   sessionTTL,
-		}
-
-		http.SetCookie(w, cookie)
-	}
-
-	if len(chunks) < maxAuthTokenChunks {
-		clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
-	}
+	setAuthTokenChunks(w, secure, cookiePath, authTokenCookiePrefix(sanitizedCluster), chunks, sessionTTL)
 
 	if sizeErr == nil {
 		setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, sessionTTL, expires)
@@ -447,6 +483,45 @@ func getChunkedAuthToken(r *http.Request, prefix, sanitizedCluster string) strin
 	return token.String()
 }
 
+// ReadClusterToken returns the cluster's own cookie token or, unless the
+// cluster is logged out, its shared token and key. sharedKey is "" for an own
+// token; a nil resolve reads the own cookie only, like GetTokenFromCookie.
+func ReadClusterToken(
+	r *http.Request, cluster string, resolve SharedTokenKeyResolver,
+) (token, sharedKey string, err error) {
+	token, err = GetTokenFromCookie(r, cluster)
+	if err != nil || token != "" || resolve == nil || !hasCookieWithPrefix(r, sharedTokenCookiePrefix) {
+		return token, "", err
+	}
+
+	// Without the marker name a logout cannot be seen, so nothing is shared.
+	key, logoutMarker, ok := resolve(cluster)
+	if !ok || logoutMarker == "" {
+		return "", "", nil
+	}
+
+	if _, err := r.Cookie(logoutMarker); err == nil {
+		return "", "", nil
+	}
+
+	token = getChunkedAuthToken(r, sharedTokenCookiePrefix, key)
+	if token == "" {
+		return "", "", nil
+	}
+
+	return token, key, nil
+}
+
+func hasCookieWithPrefix(r *http.Request, prefix string) bool {
+	for _, cookie := range r.Cookies() {
+		if strings.HasPrefix(cookie.Name, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // ClearTokenCookie clears an authentication cookie for a specific cluster.
 func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL string) {
 	sanitizedCluster := SanitizeClusterName(cluster)
@@ -535,6 +610,152 @@ func clearAuthTokenExpiryCookie(w http.ResponseWriter, secure bool, path, cluste
 	})
 }
 
+// MarkLoggedOut keeps a cluster from reading the shared token until its next
+// login or set-token. markerID is the cluster's LogoutMarkerID.
+func MarkLoggedOut(w http.ResponseWriter, r *http.Request, markerID, baseURL string) {
+	if markerID == "" {
+		return
+	}
+
+	// G124: Secure is set from IsSecureContext so localhost development still works;
+	// HttpOnly and SameSite are set unconditionally.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
+		Name:     LogoutMarkerName(markerID),
+		Value:    "1",
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     GetCookiePath(baseURL, ""),
+		MaxAge:   logoutMarkerMaxAge,
+	})
+}
+
+// ClearLogoutMarker lifts the logout marker set by MarkLoggedOut. Called when
+// the user picks a new identity for the cluster (login, set-token). markerID
+// is the cluster's LogoutMarkerID.
+func ClearLogoutMarker(w http.ResponseWriter, r *http.Request, markerID, baseURL string) {
+	if markerID == "" {
+		return
+	}
+
+	clearAuthCookie(w, IsSecureContext(r), GetCookiePath(baseURL, ""), LogoutMarkerName(markerID))
+}
+
+// LogoutMarkerID returns what the logout marker of a context is derived from:
+// its kubeconfig file and the name it has there, which a rename leaves alone,
+// or its own name when it does not come from a file. A NUL joins the file and
+// the name, so a context name that has one gets no ID.
+func LogoutMarkerID(kCtx *kubeconfig.Context) string {
+	if kCtx == nil {
+		return ""
+	}
+
+	if kCtx.KubeConfigContextName != "" {
+		return kCtx.KubeConfigPath + "\x00" + kCtx.KubeConfigContextName
+	}
+
+	if strings.Contains(kCtx.Name, "\x00") {
+		return ""
+	}
+
+	return kCtx.Name
+}
+
+// LogoutMarkerName returns the logout marker cookie name for a marker ID, or
+// "" without one. It hashes the full ID: the markers share one path, so names
+// that sanitize alike (prod.eu, prodeu) must not share a marker.
+func LogoutMarkerName(markerID string) string {
+	if markerID == "" {
+		return ""
+	}
+
+	sum := sha256.Sum256([]byte(markerID))
+
+	return logoutMarkerPrefix + hex.EncodeToString(sum[:8])
+}
+
+// SharedTokenKey derives the shared cookie key for an OIDC issuer + client-id.
+func SharedTokenKey(issuer, clientID string) string {
+	sum := sha256.Sum256([]byte(issuer + "\x00" + clientID))
+	return hex.EncodeToString(sum[:8])
+}
+
+// SetSharedTokenCookie stores a token once, under headlamp-auth~shared-<key>,
+// for every cluster whose kubeconfig resolves to key, with its session expiry
+// next to it, as SetTokenCookie does for a cluster's own token. Like
+// SetTokenCookie, an empty token stores nothing.
+func SetSharedTokenCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	key, token, baseURL string,
+	sessionTTL int,
+) error {
+	if !sharedTokenKeyRegex.MatchString(key) {
+		return errors.New("invalid shared token key")
+	}
+
+	if token == "" {
+		return nil
+	}
+
+	secure := IsSecureContext(r)
+	// Scoped to <baseURL>/clusters/: visible to every cluster.
+	cookiePath := GetCookiePath(baseURL, "")
+	namePrefix := sharedTokenCookiePrefix + key
+
+	chunks, sizeErr := boundedAuthTokenChunks(token)
+	setAuthTokenChunks(w, secure, cookiePath, namePrefix, chunks, sessionTTL)
+
+	if sizeErr != nil {
+		return sizeErr
+	}
+
+	expires := time.Now().Add(time.Duration(sessionTTL) * time.Second)
+	setRequestSessionExpiry(r, expires)
+
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is derived from request context.
+		Name:     namePrefix + sharedTokenExpirySuffix,
+		Value:    strconv.FormatInt(expires.Unix(), 10),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     cookiePath,
+		MaxAge:   sessionTTL,
+		Expires:  expires,
+	})
+
+	return nil
+}
+
+// sharedTokenSessionExpiry returns the session expiry stored with the shared
+// token of key.
+func sharedTokenSessionExpiry(r *http.Request, key string) (time.Time, bool) {
+	cookie, err := r.Cookie(sharedTokenCookiePrefix + key + sharedTokenExpirySuffix)
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	seconds, err := strconv.ParseInt(cookie.Value, 10, 64)
+	if err != nil || seconds <= 0 {
+		return time.Time{}, false
+	}
+
+	return time.Unix(seconds, 0), true
+}
+
+// joinSharedToken makes a cluster read the shared token: its own cookies are
+// cleared so a stale private token cannot shadow it, its WebSocket cookie too so
+// the next WebSocket bootstrap copies the shared token, and its logout marker is
+// lifted.
+func joinSharedToken(w http.ResponseWriter, r *http.Request, kCtx *kubeconfig.Context, baseURL string) {
+	if SanitizeClusterName(kCtx.Name) == "" {
+		return
+	}
+
+	ClearTokenCookieBounded(w, r, kCtx.Name, baseURL)
+	ClearLogoutMarker(w, r, LogoutMarkerID(kCtx), baseURL)
+}
+
 func boundedAuthTokenChunks(token string) ([]string, error) {
 	chunks := splitToken(token, chunkSize)
 	if len(chunks) > maxAuthTokenChunks {
@@ -545,10 +766,48 @@ func boundedAuthTokenChunks(token string) ([]string, error) {
 }
 
 func clearAuthTokenChunkCookie(w http.ResponseWriter, secure bool, cookiePath, sanitizedCluster string, index int) {
+	clearAuthCookie(w, secure, cookiePath, fmt.Sprintf("%s.%d", authTokenCookiePrefix(sanitizedCluster), index))
+}
+
+func authTokenCookiePrefix(sanitizedCluster string) string {
+	return "headlamp-auth-" + sanitizedCluster
+}
+
+// setAuthTokenChunks writes chunks as <namePrefix>.<i> cookies and clears the
+// chunk following the last one.
+func setAuthTokenChunks(
+	w http.ResponseWriter,
+	secure bool,
+	cookiePath, namePrefix string,
+	chunks []string,
+	sessionTTL int,
+) {
+	for i, chunk := range chunks {
+		// G124: Secure is set from IsSecureContext so localhost development still works;
+		// HttpOnly and SameSite are set unconditionally.
+		cookie := &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
+			Name:     fmt.Sprintf("%s.%d", namePrefix, i),
+			Value:    chunk,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     cookiePath,
+			MaxAge:   sessionTTL,
+		}
+
+		http.SetCookie(w, cookie)
+	}
+
+	if len(chunks) < maxAuthTokenChunks {
+		clearAuthCookie(w, secure, cookiePath, fmt.Sprintf("%s.%d", namePrefix, len(chunks)))
+	}
+}
+
+func clearAuthCookie(w http.ResponseWriter, secure bool, cookiePath, name string) {
 	// G124: Secure is set from IsSecureContext so localhost development still works;
 	// HttpOnly and SameSite are set unconditionally.
 	cookie := &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
-		Name:     fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, index),
+		Name:     name,
 		Value:    "",
 		HttpOnly: true,
 		Secure:   secure,
