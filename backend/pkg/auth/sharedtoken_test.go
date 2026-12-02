@@ -18,11 +18,13 @@ package auth_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -570,6 +572,245 @@ func TestOIDCTokenRefreshMiddlewareWithoutBroadcastOnlyStrips(t *testing.T) {
 			assert.Equal(t, 0, store.calls, "no token means no context load, as before")
 		})
 	}
+}
+
+func TestRefreshAndSetToken_SharedClusterUpdatesSharedCookie(t *testing.T) {
+	const oldToken = "OLD"
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		require.NoError(t, r.ParseForm())
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
+
+	req := clusterRequest(sharedTestCluster)
+	addRequestCookie(req, sharedCookieName(sharedTestKey, 0), oldToken)
+
+	rr := httptest.NewRecorder()
+
+	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+		Ctx:              context.Background(),
+		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret", IdpIssuerURL: srv.URL},
+		Cache:            fc,
+		Token:            oldToken,
+		Cluster:          sharedTestCluster,
+		Writer:           rr,
+		Request:          req,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		SessionTTL:       600,
+		SharedTokenKey:   sharedTestKey,
+	})
+
+	shared := findResponseCookie(t, rr, sharedCookieName(sharedTestKey, 0))
+	require.NotNil(t, shared, "refresh on a shared cluster must update the shared cookie")
+	assert.Equal(t, "NEW", shared.Value)
+	assert.Nil(t, findResponseCookie(t, rr, ownCookieName(sharedTestCluster)))
+	assert.Equal(t, "Bearer NEW", req.Header.Get("Authorization"))
+	assert.Equal(t, "all", rr.Header().Get("X-Headlamp-Auth-Changed"),
+		"every cluster reading the shared token must re-bootstrap its WebSocket credential")
+
+	// The session expiry slides with the shared token, as it does for an own token.
+	expiry := findResponseCookie(t, rr, "headlamp-auth~shared-"+sharedTestKey+".expiry")
+	require.NotNil(t, expiry)
+	assert.Equal(t, shared.Path, expiry.Path)
+	assert.Equal(t, 600, expiry.MaxAge)
+
+	seconds, err := strconv.ParseInt(expiry.Value, 10, 64)
+	require.NoError(t, err)
+	assert.InDelta(t, time.Now().Add(600*time.Second).Unix(), seconds, 5)
+}
+
+// TestOIDCTokenRefreshMiddlewareKeepsWebSocketBearerOverExpiringSharedToken: a
+// WebSocket request that brings its own bearer token in the subprotocol is
+// served with it, even when the shared cookie holds a token about to expire:
+// that token is neither refreshed nor put in the Authorization header, which
+// would win over the subprotocol further on. The shared cookie is still
+// stripped.
+func TestOIDCTokenRefreshMiddlewareKeepsWebSocketBearerOverExpiringSharedToken(t *testing.T) {
+	const clientID = "cid"
+
+	refreshes := 0
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		refreshes++
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(newOIDCContext(sharedTestCluster, srv.URL, clientID)))
+
+	expiring := makeJWTWithPayload(t, map[string]interface{}{"exp": time.Now().Add(5 * time.Second).Unix()})
+	require.True(t, auth.IsTokenAboutToExpire(expiring))
+
+	key := auth.SharedTokenKey(srv.URL, clientID)
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + expiring: "REFRESH_OLD"}}
+	seedRefreshOwner(fc, expiring, clientID, srv.URL)
+
+	var seenAuth, seenCookie string
+
+	handler := auth.NewOIDCTokenRefreshMiddleware(auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:       store,
+		Cache:                 fc,
+		TelemetryHandler:      &telemetry.RequestHandler{},
+		OidcUseTokenBroadcast: true,
+		SessionTTL:            600,
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		seenCookie = r.Header.Get("Cookie")
+	}))
+
+	serve := func(protocols string) *httptest.ResponseRecorder {
+		seenAuth, seenCookie = "", ""
+		req := clusterRequest(sharedTestCluster)
+		req.Header.Set("Cookie", "other=keep; "+sharedCookieName(key, 0)+"="+expiring)
+		req.Header.Set("Upgrade", "websocket")
+
+		if protocols != "" {
+			req.Header.Set("Sec-WebSocket-Protocol", protocols)
+		}
+
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+
+		return rr
+	}
+
+	// Without a bearer of its own, the WebSocket uses the shared token, which
+	// is refreshed: the setup does reach a refresh.
+	serve("")
+	require.Equal(t, 1, refreshes, "the setup must refresh the shared token, or this case proves nothing")
+	require.Equal(t, "Bearer NEW", seenAuth)
+
+	rr := serve("base64url.bearer.authorization.k8s.io.d3MtdG9rZW4, headlamp.multiplexer.k8s.io")
+
+	assert.Equal(t, 1, refreshes, "the shared token must not be refreshed for a request with its own bearer")
+	assert.Empty(t, seenAuth, "the subprotocol bearer must stay the request's credential")
+	assert.Equal(t, "other=keep", seenCookie, "the shared cookie is still stripped")
+	assert.Empty(t, rr.Result().Cookies())
+}
+
+// TestRefreshAndSetToken_SharedClusterLeavesLogoutMarkersAlone: a refresh
+// whose request still carries a sibling's logout marker (it started while the
+// sibling was logged out) must not set that marker again when it finishes: the
+// sibling may have logged in meanwhile, which lifted it.
+func TestRefreshAndSetToken_SharedClusterLeavesLogoutMarkersAlone(t *testing.T) {
+	const oldToken = "OLD"
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		require.NoError(t, r.ParseForm())
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
+
+	otherOut := auth.LogoutMarkerName(sharedTestOther)
+
+	// The request started while the sibling was logged out.
+	req := clusterRequest(sharedTestCluster)
+	addRequestCookie(req, sharedCookieName(sharedTestKey, 0), oldToken)
+	addRequestCookie(req, otherOut, "1")
+
+	rr := httptest.NewRecorder()
+
+	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+		Ctx:              context.Background(),
+		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret", IdpIssuerURL: srv.URL},
+		Cache:            fc,
+		Token:            oldToken,
+		Cluster:          sharedTestCluster,
+		Writer:           rr,
+		Request:          req,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		SessionTTL:       600,
+		SharedTokenKey:   sharedTestKey,
+	})
+
+	shared := findResponseCookie(t, rr, sharedCookieName(sharedTestKey, 0))
+	require.NotNil(t, shared, "the refresh must have run, or this case proves nothing")
+	assert.Equal(t, "NEW", shared.Value)
+
+	// The sibling logs in before the refresh response reaches the browser: its
+	// marker is gone, and the refresh response must not bring it back.
+	for _, cookie := range rr.Result().Cookies() {
+		assert.False(t, strings.HasPrefix(cookie.Name, "headlamp-auth~out-"),
+			"a refresh must not set logout markers, got %s", cookie.Name)
+	}
+}
+
+// TestLogoutMarkerNamesDoNotCollide: markers share one path, so clusters whose
+// names sanitize to the same cookie name must still get their own marker.
+func TestLogoutMarkerNamesDoNotCollide(t *testing.T) {
+	long := strings.Repeat("a", 60)
+	resolve := func(cluster string) (string, string, bool) {
+		return sharedTestKey, auth.LogoutMarkerName(cluster), true
+	}
+
+	tests := []struct {
+		name      string
+		loggedOut string
+		sibling   string
+	}{
+		{name: "dots are stripped by sanitizing", loggedOut: "prod.eu", sibling: "prodeu"},
+		{name: "names cut at the sanitized length limit", loggedOut: long + "1", sibling: long + "2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, auth.SanitizeClusterName(tt.loggedOut), auth.SanitizeClusterName(tt.sibling),
+				"the names must collide once sanitized, or this case proves nothing")
+
+			rr := httptest.NewRecorder()
+			auth.MarkLoggedOut(rr, clusterRequest(tt.loggedOut), tt.loggedOut, "/headlamp")
+
+			cookies := rr.Result().Cookies()
+			require.Len(t, cookies, 1)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/headlamp/clusters/x/api", nil)
+			req.Header.Set("Cookie", cookies[0].Name+"="+cookies[0].Value+"; headlamp-auth~shared-"+sharedTestKey+".0=shared")
+
+			token, _, err := auth.ReadClusterToken(req, tt.loggedOut, resolve)
+			require.NoError(t, err)
+			assert.Empty(t, token, "the logged-out cluster must not read the shared token")
+
+			token, _, err = auth.ReadClusterToken(req, tt.sibling, resolve)
+			require.NoError(t, err)
+			assert.Equal(t, "shared", token, "logging out of one cluster must not log its look-alike out")
+		})
+	}
+}
+
+// TestMarkLoggedOutUsesSharedPathAndOutlivesTheSession: the marker is set where
+// every cluster request sends it, for 400 days rather than the session TTL, as
+// the shared cookie it guards slides with every refresh, and lifted from there.
+func TestMarkLoggedOutUsesSharedPathAndOutlivesTheSession(t *testing.T) {
+	req := clusterRequest(sharedTestCluster)
+
+	rr := httptest.NewRecorder()
+	auth.MarkLoggedOut(rr, req, sharedTestCluster, "/headlamp")
+
+	marker := findResponseCookie(t, rr, outCookieName())
+	require.NotNil(t, marker)
+	assert.Equal(t, "1", marker.Value)
+	assert.Equal(t, 400*24*60*60, marker.MaxAge)
+	assert.Equal(t, "/headlamp/clusters/", marker.Path)
+
+	rr = httptest.NewRecorder()
+	auth.ClearLogoutMarker(rr, req, sharedTestCluster, "/headlamp")
+
+	cleared := findResponseCookie(t, rr, outCookieName())
+	require.NotNil(t, cleared)
+	assert.Equal(t, -1, cleared.MaxAge)
+	assert.Equal(t, "/headlamp/clusters/", cleared.Path, "lifted from the path it was set on")
 }
 
 func TestStripSharedTokenCookies(t *testing.T) {
