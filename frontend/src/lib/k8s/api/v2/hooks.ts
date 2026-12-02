@@ -183,9 +183,38 @@ export function useKubeObject<K extends KubeObject>({
   const queryData: Instance | null = query.error ? null : query.data ?? null;
   const data = initialData && seededInitialData !== initialData ? initialData : queryData;
 
+  // The API server ends every watch after --min-request-timeout (30-60 min by
+  // default). When that happens, fetch the object again and watch on from its
+  // resourceVersion. Keyed by queryKey so a resume never carries over to
+  // another object after navigating.
+  const [resumeFrom, setResumeFrom] = useState<{
+    queryKey: typeof queryKey;
+    resourceVersion: string;
+  } | null>(null);
+  const resumeResourceVersion =
+    resumeFrom?.queryKey === queryKey ? resumeFrom.resourceVersion : undefined;
+
+  const handleClose = useCallback(() => {
+    // Depending on resumeFrom gives each resumed watch a new callback, which
+    // makes both watch hooks below subscribe again even when the resumed URL
+    // is the same as the one that just closed (nothing changed in between).
+    void resumeFrom;
+    void client.invalidateQueries({ queryKey }).then(() => {
+      const fresh = client.getQueryData<K | null>(queryKey);
+      if (client.getQueryState(queryKey)?.status !== 'success' || !fresh) {
+        return;
+      }
+      setResumeFrom({ queryKey, resourceVersion: fresh.jsonData?.metadata?.resourceVersion ?? '' });
+    });
+  }, [client, queryKey, resumeFrom]);
+
   const handleMessage = useCallback(
     (update: KubeListUpdateEvent<K>) => {
-      if (update.type !== 'ADDED' && update.object) {
+      // ADDED is the initial state the server replays, which we already have
+      // from the GET above. ERROR carries a Status (e.g. 410 Expired), not the
+      // object, and the server closes the watch right after it, so handleClose
+      // takes care of recovery.
+      if ((update.type === 'MODIFIED' || update.type === 'DELETED') && update.object) {
         // Rebuild with the cluster this hook was asked for, the same as the
         // initial fetch above. Without it the object falls back to getCluster(),
         // which reads the URL — wrong whenever the caller passed an explicit
@@ -197,37 +226,38 @@ export function useKubeObject<K extends KubeObject>({
     [client, queryKey, kubeObjectClass, cluster]
   );
 
+  const makeWatchUrl = useCallback(
+    () =>
+      makeUrl([KubeObjectEndpoint.toUrl(endpoint!, namespace)], {
+        ...cleanedUpQueryParams,
+        watch: 1,
+        fieldSelector: `metadata.name=${name}`,
+        ...(resumeResourceVersion ? { resourceVersion: resumeResourceVersion } : {}),
+      }),
+    [endpoint, namespace, cleanedUpQueryParams, name, resumeResourceVersion]
+  );
+
   const connectionsRequests = useMemo(() => {
     if (!endpoint) return [];
 
     return [
       {
-        url: makeUrl([KubeObjectEndpoint.toUrl(endpoint!, namespace)], {
-          ...cleanedUpQueryParams,
-          watch: 1,
-          fieldSelector: `metadata.name=${name}`,
-        }),
+        url: makeWatchUrl(),
         cluster,
         onMessage: handleMessage,
+        onClose: handleClose,
       },
     ];
-  }, [endpoint, namespace, name, cleanedUpQueryParams, cluster, handleMessage]);
+  }, [endpoint, makeWatchUrl, cluster, handleMessage, handleClose]);
 
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
 
   useWebSocket<KubeListUpdateEvent<K>>({
-    url: useCallback(
-      () =>
-        makeUrl([KubeObjectEndpoint.toUrl(endpoint!, namespace)], {
-          ...cleanedUpQueryParams,
-          watch: 1,
-          fieldSelector: `metadata.name=${name}`,
-        }),
-      [endpoint, namespace, cleanedUpQueryParams, name]
-    ),
+    url: makeWatchUrl,
     enabled: multiplexerEnabled && !!endpoint && !!data,
     cluster,
     onMessage: handleMessage,
+    onClose: handleClose,
   });
 
   useWebSockets({

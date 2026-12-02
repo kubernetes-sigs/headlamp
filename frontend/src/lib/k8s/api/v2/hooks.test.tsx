@@ -616,4 +616,101 @@ describe('useKubeObject watch wiring', () => {
       expect(lastCall.connections[0]?.url).not.toContain('metadata.name%3Dpod-a');
     });
   });
+
+  const podAt = (resourceVersion: string) =>
+    mockJsonResponse({
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion },
+    });
+
+  const lastLegacyConnection = () =>
+    mockUseWebSockets.mock.calls[mockUseWebSockets.mock.calls.length - 1][0].connections[0];
+
+  it('refetches and resumes the watch after the server closes it', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    mockClusterFetch.mockResolvedValueOnce(podAt('1'));
+
+    const { result } = renderHook(
+      () =>
+        useKubeObject({
+          kubeObjectClass: MockPod,
+          name: 'my-pod',
+          namespace: 'my-ns',
+          cluster: 'test',
+        }),
+      { wrapper: createWrapper() }
+    );
+
+    await waitFor(() => expect(result.current.data?.jsonData?.metadata?.resourceVersion).toBe('1'));
+    const firstConnection = lastLegacyConnection();
+    expect(firstConnection.url).not.toContain('resourceVersion');
+
+    // The pod changed while nothing was watching it.
+    mockClusterFetch.mockResolvedValueOnce(podAt('7'));
+    firstConnection.onClose();
+
+    await waitFor(() => {
+      expect(result.current.data?.jsonData?.metadata?.resourceVersion).toBe('7');
+      expect(lastLegacyConnection().url).toContain('resourceVersion=7');
+    });
+    expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('subscribes again when the resumed watch URL has not changed', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    mockClusterFetch.mockResolvedValue(podAt('5'));
+
+    renderHook(
+      () =>
+        useKubeObject({
+          kubeObjectClass: MockPod,
+          name: 'my-pod',
+          namespace: 'my-ns',
+          cluster: 'test',
+        }),
+      { wrapper: createWrapper() }
+    );
+
+    const lastMultiplexerCall = () =>
+      mockUseWebSocket.mock.calls[mockUseWebSocket.mock.calls.length - 1][0];
+
+    await waitFor(() => expect(lastMultiplexerCall().enabled).toBe(true));
+    lastMultiplexerCall().onClose();
+    await waitFor(() => expect(lastMultiplexerCall().url()).toContain('resourceVersion=5'));
+
+    // The object did not change, so the second resume has the same URL. useWebSocket
+    // only subscribes again when one of its inputs changes, so onClose has to.
+    const resumed = lastMultiplexerCall();
+    resumed.onClose();
+    await waitFor(() => expect(lastMultiplexerCall().onClose).not.toBe(resumed.onClose));
+    expect(lastMultiplexerCall().url()).toBe(resumed.url());
+  });
+
+  it('does not replace the object with the Status of an ERROR event', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    mockClusterFetch.mockResolvedValue(podAt('1'));
+
+    const { result } = renderHook(
+      () =>
+        useKubeObject({
+          kubeObjectClass: MockPod,
+          name: 'my-pod',
+          namespace: 'my-ns',
+          cluster: 'test',
+        }),
+      { wrapper: createWrapper() }
+    );
+
+    await waitFor(() => expect(result.current.data?.jsonData?.kind).toBe('Pod'));
+
+    lastLegacyConnection().onMessage({
+      type: 'ERROR',
+      object: { kind: 'Status', code: 410, reason: 'Expired', message: 'too old resource version' },
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(result.current.data?.jsonData?.kind).toBe('Pod');
+    expect(result.current.data?.jsonData?.metadata?.resourceVersion).toBe('1');
+  });
 });
