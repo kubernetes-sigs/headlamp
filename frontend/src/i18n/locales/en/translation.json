@@ -411,6 +411,8 @@
   "Metadata": "Metadata",
   "Labels": "Labels",
   "Resource form": "Resource form",
+  "Name is required when there is more than one port": "Name is required when there is more than one port",
+  "Port names must be unique": "Port names must be unique",
   "Port": "Port",
   "Target Port": "Target Port",
   "Please enter a valid port number (1-65535).": "Please enter a valid port number (1-65535).",

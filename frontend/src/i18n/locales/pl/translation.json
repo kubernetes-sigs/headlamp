@@ -417,6 +417,8 @@
   "Metadata": "",
   "Labels": "Etykiety",
   "Resource form": "",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "Port",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "Wprowadź prawidłowy numer portu (1–65535).",

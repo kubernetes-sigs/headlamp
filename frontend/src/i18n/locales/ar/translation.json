@@ -423,6 +423,8 @@
   "Metadata": "البيانات الوصفية",
   "Labels": "التسميات",
   "Resource form": "نموذج المورد",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "المنفذ",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "يرجى إدخال رقم منفذ صالح (1-65535)",

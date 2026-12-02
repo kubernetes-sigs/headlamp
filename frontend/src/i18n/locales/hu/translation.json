@@ -411,6 +411,8 @@
   "Metadata": "",
   "Labels": "Címkék",
   "Resource form": "",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "Port",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "Adjon meg egy érvényes portszámot (1-65535).",

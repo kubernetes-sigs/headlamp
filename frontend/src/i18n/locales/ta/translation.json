@@ -411,6 +411,8 @@
   "Metadata": "",
   "Labels": "லேபல்கள்",
   "Resource form": "",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "போர்ட்",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "",
