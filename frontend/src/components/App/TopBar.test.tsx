@@ -91,6 +91,11 @@ vi.mock('react-redux', () => ({
   useSelector: vi.fn(),
 }));
 vi.mock('react-router-dom', () => ({
+  Link: ({ to, children, ...props }: React.PropsWithChildren<{ to: string }>) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
   useHistory: vi.fn(() => ({ push: vi.fn(), location: { pathname: '/' } })),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: vi.fn(() => ({ t: (k: string) => k })) }));
@@ -166,6 +171,7 @@ describe('TopBar sidebar toggle', () => {
     );
 
     expect(screen.queryByRole('button', { name: 'Toggle sidebar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'translation|Home' })).toHaveAttribute('href', '/');
   });
 });
 
