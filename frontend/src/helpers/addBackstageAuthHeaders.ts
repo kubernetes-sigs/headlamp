@@ -36,7 +36,14 @@ export function addBackstageAuthHeaders(headers: HeadersInit = {}): HeadersInit 
     return newHeaders;
   }
 
-  // If headers is a plain object or array, spread it and add the token
+  // HeadersInit also allows [name, value] tuple arrays. Spreading those into
+  // an object would turn the array indices into keys and drop the tuple
+  // shape, so append a new tuple to a copy instead.
+  if (Array.isArray(headers)) {
+    return [...headers, ['X-BACKSTAGE-TOKEN', token]];
+  }
+
+  // Plain Record<string, string>: spread and add the token.
   if (typeof headers === 'object' && headers !== null) {
     return {
       ...headers,
