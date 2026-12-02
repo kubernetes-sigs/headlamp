@@ -72,7 +72,11 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
   }
 
   const { cluster } = init as RequestInit & { cluster?: string };
-  if (response.headers.get('X-Headlamp-Auth-Changed') === '1') {
+  const authChanged = response.headers.get('X-Headlamp-Auth-Changed');
+  if (authChanged === 'all') {
+    // A token shared by several clusters (OIDC token broadcast) was refreshed.
+    notifyTokenRefreshed();
+  } else if (authChanged === '1') {
     notifyTokenRefreshed(cluster ?? clusterFromRequest(url));
   }
 
