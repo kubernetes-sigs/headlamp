@@ -57,6 +57,7 @@ import (
 	cfg "github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
@@ -232,6 +233,7 @@ type OauthConfig struct {
 	CodeVerifier string // PKCE code verifier
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
+	IssuerURL    string
 	createdAt    time.Time
 }
 
@@ -956,6 +958,10 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 
 //nolint:gocognit,funlen,gocyclo // Main router setup function wires all endpoints and middleware
 func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Handler {
+	if config.ClientsetCache == nil {
+		config.ClientsetCache = k8cache.NewClientsetCache()
+	}
+
 	kubeConfigPath := config.KubeConfigPath
 
 	config.ServerCtx = ctx
@@ -1388,7 +1394,10 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	// Websocket connections
 	if config.Multiplexer != nil {
 		r.Handle("/wsMultiplexer", config.authenticatedHandler(
-			http.HandlerFunc(config.Multiplexer.HandleClientWebSocket),
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				config.normalizeMultiplexerHandshakeCredentials(r)
+				config.Multiplexer.HandleClientWebSocket(w, r)
+			}),
 		))
 	}
 
@@ -1528,6 +1537,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			Ctx:       ctx,
 			Cluster:   cluster,
 			Popup:     r.URL.Query().Get("popup") == "true",
+			IssuerURL: oidcAuthConfig.IdpIssuerURL,
 			createdAt: time.Now(),
 		}
 
@@ -1664,6 +1674,20 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
+		if err := auth.CacheOIDCRefreshOwner(
+			context.Background(),
+			config.Cache,
+			rawUserToken,
+			oauthConfig.Config.ClientID,
+			oauthConfig.IssuerURL,
+			time.Duration(config.SessionTTL)*time.Second,
+		); err != nil {
+			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
+			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)
+
+			return
+		}
+
 		if err := auth.CacheIDToken(
 			context.Background(),
 			config.Cache,
@@ -1765,6 +1789,10 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		handler = handlers.CORS(
 			headers,
 			methods,
+			handlers.ExposedHeaders([]string{
+				"X-Headlamp-Multiplexer-Auth",
+				"X-Headlamp-Auth-Changed",
+			}),
 			handlers.AllowCredentials(),
 			handlers.AllowedOriginValidator(func(s string) bool { return true }),
 		)(r)
@@ -1801,6 +1829,16 @@ func (c *HeadlampConfig) proxyAuthToken(r *http.Request) string {
 	}
 
 	return strings.TrimSpace(r.Header.Get(c.ProxyAuthTokenHeader))
+}
+
+func (c *HeadlampConfig) normalizeMultiplexerHandshakeCredentials(r *http.Request) {
+	token := c.proxyAuthToken(r)
+	if token == "" {
+		return
+	}
+
+	r.Header.Set("Authorization", "Bearer "+auth.BearerTokenValue(token))
+	clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
 }
 
 // Keep the shared user-authentication gate without letting credential
@@ -1981,6 +2019,28 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 		SessionTTL:                   c.SessionTTL,
 		UseInCluster:                 c.UseInCluster,
 		UnsafeUseServiceAccountToken: c.UnsafeUseServiceAccountToken,
+		ResolveContext: func(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+			if err := auth.VerifyBackendToken(c.UseInCluster, r); err != nil {
+				return nil, err
+			}
+
+			request := r.Clone(r.Context())
+
+			request.Header = r.Header.Clone()
+
+			if mux.Vars(r)["clusterName"] == "" {
+				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+			}
+
+			contextKey, err := c.getContextKeyForRequest(request)
+			if err != nil {
+				return nil, err
+			}
+
+			_, kContext, err := c.getContextWithWebSocketFallback(request, contextKey)
+
+			return kContext, err
+		},
 	}
 
 	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
@@ -2142,6 +2202,13 @@ func StartHeadlampServer(config *HeadlampConfig) {
 	// Create a cancellable context for watcher goroutines
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	if config.ClientsetCache == nil {
+		config.ClientsetCache = k8cache.NewClientsetCache()
+	}
+
+	config.ClientsetCache.Start(ctx)
+	defer config.ClientsetCache.Stop()
 
 	handler, err := serverHandler(ctx, config)
 	if err != nil {
@@ -2672,6 +2739,8 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleNodeDrain))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/drain-node-status",
 		c.authenticatedHandler(http.HandlerFunc(c.handleNodeDrainStatus))).Methods("GET")
+	router.Handle("/clusters/{clusterName}/multiplexer-auth",
+		c.authenticatedHandler(http.HandlerFunc(c.handleMultiplexerAuth))).Methods("POST")
 	router.Handle("/encoded-clusters/{encodedClusterName}/clear-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleClearToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/set-token",
@@ -4336,7 +4405,64 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		nil, "handleNodeDrainStatus completed")
 }
 
-// handlerSetToken sets the authentication token in a cookie.
+func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Request) {
+	cluster := mux.Vars(r)["clusterName"]
+	_, token := auth.ParseClusterAndTokenWithBaseURL(r, c.BaseURL)
+
+	if cluster == "" {
+		http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+		return
+	}
+
+	if token != "" && !isBrowserCookieCredential(r) {
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", "backend")
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	if token == "" {
+		contextKey, err := c.getContextKeyForRequest(r)
+		if err != nil {
+			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+			return
+		}
+
+		kContext, err := c.KubeConfigStore.GetContext(contextKey)
+		if err != nil || kContext.RequiresUserAuthentication() {
+			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+			return
+		}
+
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", "backend")
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	if err := auth.SetMultiplexerTokenCookie(w, r, cluster, token, c.BaseURL, c.SessionTTL); err != nil {
+		if errors.Is(err, auth.ErrAuthenticationSessionExpired) {
+			http.Error(w, "Authentication session has expired", http.StatusUnauthorized)
+
+			return
+		}
+
+		if errors.Is(err, auth.ErrAuthenticationSessionExpiryMissing) {
+			http.Error(w, "Authentication session must be renewed", http.StatusUnauthorized)
+
+			return
+		}
+
+		http.Error(w, "Authentication token exceeds cookie storage limit", http.StatusRequestEntityTooLarge)
+
+		return
+	}
+
+	w.Header().Set("X-Headlamp-Multiplexer-Auth", "cookie")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleSetToken sets the authentication token in a cookie.
 // If the token is an empty string, the cookie is cleared.
 func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) {
 	cluster := mux.Vars(r)["clusterName"]
