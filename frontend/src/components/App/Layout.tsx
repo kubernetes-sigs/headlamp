@@ -210,7 +210,17 @@ export default function Layout({}: LayoutProps) {
 
   const panels = useUIPanelsGroupedBySide();
 
-  if (!arePluginsLoaded || !isThemeConfigReady || allClusters === null) {
+  if (!arePluginsLoaded || !isThemeConfigReady) {
+    return <Loader title={t('Loading')} color="inherit" style={{ color: 'GrayText' }} />;
+  }
+
+  // Selector-dependent routes stay unmounted until cluster configuration
+  // arrives. A failed initial fetch never sets it, so report the failure
+  // instead of loading indefinitely; the periodic refetch can still recover.
+  if (allClusters === null) {
+    if (error) {
+      return <ErrorPage message={<Trans>Failed to connect to the backend</Trans>} error={error} />;
+    }
     return <Loader title={t('Loading')} color="inherit" style={{ color: 'GrayText' }} />;
   }
 

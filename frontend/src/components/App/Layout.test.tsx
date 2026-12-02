@@ -460,6 +460,32 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(mockRouteMount).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a failed initial configuration request without mounting routes', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    expect(await view.findByTestId('error-page')).toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(view.queryByTestId('error-page')).not.toBeInTheDocument();
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
   it('does not remount a project route when more cluster configuration arrives', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const tree = () => (
