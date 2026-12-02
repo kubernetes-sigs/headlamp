@@ -87,10 +87,12 @@ function SpawnJobDialog(props: { cronJob: CronJob; cluster?: string; onClose: ()
       'cronjob.kubernetes.io/instantiate': 'manual',
     };
     if (!!cronJob.jsonData) {
+      // No blockOwnerDeletion, like `kubectl create job --from=cronjob/...`: setting it
+      // needs update permission on cronjobs/finalizers when the API server enables
+      // the OwnerReferencesPermissionEnforcement admission plugin.
       job.metadata.ownerReferences = [
         {
           apiVersion: cronJob.jsonData.apiVersion,
-          blockOwnerDeletion: true,
           controller: true,
           kind: cronJob.jsonData.kind,
           name: cronJob.metadata.name,
