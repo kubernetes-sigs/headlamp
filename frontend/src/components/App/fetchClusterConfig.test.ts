@@ -52,6 +52,27 @@ it('refreshes parsed admin settings even when the cluster inventory is unchanged
   }
 });
 
+it('updates dynamic cluster mode when a restarted backend returns the same clusters', async () => {
+  const hub: Cluster = { name: 'hub', auth_type: '' };
+  store.dispatch(
+    setConfig({ clusters: { hub }, clusterSources: [], isDynamicClusterEnabled: false })
+  );
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config.isDynamicClusterEnabled).toBe(true);
+  await enqueueConfigOperation(async () => {});
+  const local: Cluster = { name: 'local', auth_type: '' };
+  store.dispatch(setStatelessConfig({ statelessClusters: { local } }));
+
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config).toMatchObject({
+    isDynamicClusterEnabled: false,
+    statelessClusters: null,
+  });
+  expect(store.getState().config.clusters).toEqual({ hub });
+});
+
 it('orders delayed server polling before saves and coalesces redundant requests', async () => {
   const original: Cluster = {
     name: 'a',
