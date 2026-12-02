@@ -108,6 +108,15 @@ describe('ScaleButton', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Scale' }));
       expect(screen.getByText('Current number of replicas: Unknown')).toBeInTheDocument();
+
+      const applyButton = screen.getByRole('button', { name: 'Apply' });
+      expect(applyButton).toBeDisabled();
+      expect(item.scale).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '2' } });
+      expect(applyButton).toBeEnabled();
+      fireEvent.click(applyButton);
+      expect(item.scale).toHaveBeenCalledWith(2);
     }
   );
 });

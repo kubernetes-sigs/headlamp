@@ -222,6 +222,7 @@ function ScaleDialog(props: ScaleDialogProps) {
           {t('translation|Cancel')}
         </Button>
         <Button
+          disabled={!Number.isInteger(numReplicas) || numReplicas < 0}
           onClick={() => {
             onSave(numReplicas);
             dispatchHeadlampEvent({
