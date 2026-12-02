@@ -707,12 +707,14 @@ export function ConditionsTable(props: ConditionsTableProps) {
       },
       {
         label: t('Last Update'),
-        getter: condition =>
-          condition.lastUpdateTime !== null && condition.lastUpdateTime !== undefined ? (
-            <DateLabel date={condition.lastUpdateTime} />
+        getter: condition => {
+          const lastUpdate = condition.lastUpdateTime ?? condition.lastHeartbeatTime;
+          return lastUpdate !== null && lastUpdate !== undefined ? (
+            <DateLabel date={lastUpdate} />
           ) : (
             '-'
-          ),
+          );
+        },
         hide: !showLastUpdate,
       },
       {
