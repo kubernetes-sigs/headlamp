@@ -213,6 +213,7 @@ function EditorActivityContent({
     <EditorDialog
       noDialog
       item={editorItem}
+      cluster={item.cluster}
       open
       onClose={handleClose}
       onSave={handleSave}
