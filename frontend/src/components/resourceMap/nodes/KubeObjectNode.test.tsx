@@ -226,7 +226,7 @@ describe('KubeObjectNodeComponent', () => {
     expect(label.parentElement).toHaveClass('label-container');
   });
 
-  it('clamps the label to two lines at rest, with a reveal hook for hover/focus', () => {
+  it('clamps the label to two lines at rest, with the full name as a tooltip', () => {
     mocks.node = {
       id: 'deployment',
       kubeObject: makeKubeObject({
@@ -240,13 +240,9 @@ describe('KubeObjectNodeComponent', () => {
     render(<KubeObjectNodeComponent {...nodeProps('deployment')} />);
 
     const label = screen.getByText('frontend-deployment-with-a-long-name');
-    // The clamp keeps the label within the node's fixed-size card at rest. The
-    // `node-title` class is targeted by Container's `:hover`/`:focus-within`
-    // styles to remove the clamp and reveal the full label (see
-    // KubeObjectNode.tsx `& .node-title` rules) -- jsdom does not evaluate
-    // those pseudo-class rules, so this only asserts the resting clamp and
-    // the hook the reveal relies on.
+    // The clamp keeps the label within the node's fixed-size card at rest.
     expect(label).toHaveClass('node-title');
+    expect(label).toHaveAttribute('title', 'frontend-deployment-with-a-long-name');
     expect(label).toHaveStyle({
       display: '-webkit-box',
       WebkitLineClamp: '2',
@@ -437,6 +433,26 @@ describe('KubeObjectNodeComponent', () => {
 
     fireEvent.blur(button);
     expect(screen.queryByTestId('node-glance')).not.toBeInTheDocument();
+  });
+
+  it('keeps the label clamped until the node expands, and re-clamps on blur', () => {
+    mocks.node = { id: 'hovered', label: 'hovered-with-a-long-node-name' };
+    render(<KubeObjectNodeComponent {...nodeProps('hovered')} />);
+    const button = screen.getByRole('button');
+    const label = screen.getByText('hovered-with-a-long-node-name');
+
+    fireEvent.focus(button);
+    act(() => vi.advanceTimersByTime(449));
+    expect(button).not.toHaveClass('kube-object-node--expanded');
+    expect(label).toHaveStyle({ overflow: 'hidden' });
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(button).toHaveClass('kube-object-node--expanded');
+    expect(label).toHaveStyle({ overflow: 'visible' });
+
+    fireEvent.blur(button);
+    expect(button).not.toHaveClass('kube-object-node--expanded');
+    expect(label).toHaveStyle({ overflow: 'hidden' });
   });
 
   it('cancels pending expansion when the pointer leaves', () => {
