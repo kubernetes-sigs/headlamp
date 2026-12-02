@@ -82,6 +82,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/coreos/go-oidc/v3/oidc/oidctest"
+	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
@@ -89,6 +90,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -795,6 +797,118 @@ func TestOIDCRefreshAndMeWithBaseURL(t *testing.T) {
 	assert.Equal(t, baseURL+"/clusters/"+cluster, refreshedCookie.Path)
 }
 
+//nolint:funlen,wsl_v5 // Covers the complete user-scoped refresh and cookie replacement lifecycle.
+func TestOIDCRefreshMiddlewareUsesUserScopedKubeconfig(t *testing.T) {
+	const userID = "stateless-user"
+
+	srv := newOIDCTestServer(t, nil)
+	tokenCache := cache.New[interface{}]()
+	config, cluster := newOIDCTestConfig(t, srv, withCache(tokenCache), withAccessToken())
+	config.EnableDynamicClusters = true
+	config.SessionTTL = 3600
+	require.NoError(t, config.KubeConfigStore.RemoveContext(cluster))
+
+	expiredToken, renewedToken := configureBaseURLRefreshTokens(t, srv, tokenCache)
+	userConfig, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			cluster: {Server: "https://user-scoped.example", InsecureSkipTLSVerify: true},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			cluster: {
+				AuthProvider: &api.AuthProviderConfig{
+					Name: "oidc",
+					Config: map[string]string{
+						"client-id":      "test-client-id",
+						"client-secret":  "test-client-secret",
+						"idp-issuer-url": srv.URL(),
+						"scope":          "profile,email",
+					},
+				},
+			},
+		},
+		Contexts: map[string]*api.Context{
+			cluster: {Cluster: cluster, AuthInfo: cluster},
+		},
+		CurrentContext: cluster,
+	})
+	require.NoError(t, err)
+
+	var downstreamToken string
+	handler := config.OIDCTokenRefreshMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downstreamToken = auth.BearerTokenValue(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/api/v1/pods", nil,
+	)
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(userConfig))
+	req.Header.Set("X-HEADLAMP-USER-ID", userID)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    expiredToken,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, req)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.Equal(t, renewedToken, downstreamToken)
+	require.Equal(t, "1", response.Header().Get("X-Headlamp-Auth-Changed"))
+	_, err = config.KubeConfigStore.GetContext(statelessContextKey(cluster, userID))
+	require.NoError(t, err)
+
+	cookieRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	for _, cookie := range response.Result().Cookies() {
+		cookieRequest.AddCookie(cookie)
+	}
+	refreshedCookie, err := auth.GetTokenFromCookie(cookieRequest, cluster)
+	require.NoError(t, err)
+	require.Equal(t, renewedToken, refreshedCookie)
+}
+
+func TestOIDCRefreshMiddlewarePreservesWebSocketIdentityHeaders(t *testing.T) {
+	const userID = "websocket-user"
+
+	srv := newOIDCTestServer(t, nil)
+	config, cluster := newOIDCTestConfig(t, srv, withAccessToken())
+	kContext, err := config.KubeConfigStore.GetContext(cluster)
+	require.NoError(t, err)
+	require.NoError(t, config.KubeConfigStore.AddContextWithKeyAndTTL(
+		kContext.Copy(), statelessContextKey(cluster, userID), time.Minute,
+	))
+
+	token, _ := configureBaseURLRefreshTokens(t, srv, config.Cache)
+	identityProtocol := "base64url.headlamp.authorization.k8s.io." +
+		base64.RawURLEncoding.EncodeToString([]byte(userID))
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/api/v1/pods?watch=true", nil,
+	)
+	request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("Sec-WebSocket-Protocol",
+		"headlamp.multiplexer.v2.k8s.io, "+identityProtocol)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	handler := config.OIDCTokenRefreshMiddleware(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			require.Contains(t, r.Header.Get("Sec-WebSocket-Protocol"), identityProtocol)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	require.Equal(t, http.StatusNoContent, response.Code)
+}
+
 func configureBaseURLRefreshTokens(
 	t *testing.T, srv *oidcTestServer, tokenCache cache.Cache[interface{}],
 ) (string, string) {
@@ -822,6 +936,9 @@ func configureBaseURLRefreshTokens(
 	})
 
 	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), tokenCache, expiredToken, "test-client-id", srv.URL(),
+	))
 
 	return expiredToken, renewedToken
 }
@@ -850,6 +967,10 @@ func TestOIDCCallback_CachesRefreshToken(t *testing.T) {
 	got, err := c.Get(context.Background(), "oidc-token-"+idToken)
 	require.NoError(t, err, "refresh token should be cached under oidc-token-<raw token>")
 	assert.Equal(t, "refresh-xyz", got)
+
+	owner, err := c.Get(context.Background(), "oidc-token-owner-"+idToken)
+	require.NoError(t, err, "refresh token owner should be bound during callback")
+	assert.Equal(t, "test-client-id\x00"+srv.URL(), owner)
 }
 
 // TestOIDCCallback_TokenMissingFromResponse characterizes a token endpoint

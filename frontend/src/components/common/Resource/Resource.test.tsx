@@ -26,7 +26,7 @@ import { KubeCondition, KubeContainer } from '../../../lib/k8s/cluster';
 import ConfigMap from '../../../lib/k8s/configMap';
 import Event from '../../../lib/k8s/event';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
-import { KubePod } from '../../../lib/k8s/pod';
+import Pod, { KubePod } from '../../../lib/k8s/pod';
 import Secret from '../../../lib/k8s/secret';
 import { createMuiTheme } from '../../../lib/themes';
 import reducers from '../../../redux/reducers/reducers';
@@ -38,6 +38,7 @@ import {
 import {
   buildEnvironmentVariables,
   ConditionsTable,
+  ContainerEnvironmentVariables,
   DataField,
   DetailsGrid,
   extractEnvVarReferences,
@@ -161,7 +162,141 @@ describe('ConditionsTable', () => {
   });
 });
 
+function resourceResponse<T extends KubeObject>(
+  resource: T | null,
+  error: ApiError | null = null
+): [T | null, ApiError | null] & QueryResponse<T, ApiError> {
+  const tuple: [T | null, ApiError | null] = [resource, error];
+  const response: QueryResponse<T, ApiError> = {
+    data: resource,
+    error,
+    isError: error !== null,
+    isLoading: resource === null && error === null,
+    isFetching: resource === null && error === null,
+    isSuccess: resource !== null && error === null,
+    status: error ? 'error' : resource ? 'success' : 'pending',
+  };
+  return Object.assign(tuple, response);
+}
+
 describe('environment variable resolution', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(['secret', 'configMap', 'secretRef', 'configMapRef'] as const)(
+    'retains usable %s values when a recovery error accompanies the resource',
+    type => {
+      const secret = new Secret({
+        kind: 'Secret',
+        metadata,
+        type: 'Opaque',
+        data: { value: Base64.encode('cached-value') },
+      });
+      const configMap = new ConfigMap({
+        kind: 'ConfigMap',
+        metadata,
+        data: { value: 'cached-value' },
+      });
+      const warning = new ApiError('Cannot refresh cached resource', { status: 403 });
+      const variables = build(
+        [{ name: 'VALUE', type, resourceName: 'cached', key: 'value', prefix: 'BULK_' }],
+        new Map([['cached', { resource: secret, error: warning }]]),
+        new Map([['cached', { resource: configMap, error: warning }]])
+      );
+      expect(variables).toHaveLength(1);
+      expect(variables[0]).toMatchObject({
+        value: 'cached-value',
+        isError: false,
+        isSecret: type.startsWith('secret'),
+      });
+    }
+  );
+
+  it('keeps resolved environment values with recovery warnings and clears the warnings on recovery', async () => {
+    const secret = new Secret({
+      kind: 'Secret',
+      metadata,
+      type: 'Opaque',
+      data: { token: Base64.encode('cached-secret') },
+    });
+    const configMap = new ConfigMap({ kind: 'ConfigMap', metadata, data: { mode: 'cached-mode' } });
+    const warning = new ApiError('Watch recovery failed', { status: 403 });
+    const getSecret = vi.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret, warning));
+    const getConfigMap = vi
+      .spyOn(ConfigMap, 'useGet')
+      .mockReturnValue(resourceResponse(configMap, warning));
+    const envContainer: KubeContainer = {
+      ...container,
+      env: [
+        { name: 'TOKEN', valueFrom: { secretKeyRef: { name: 'credentials', key: 'token' } } },
+        { name: 'MODE', valueFrom: { configMapKeyRef: { name: 'settings', key: 'mode' } } },
+      ],
+    };
+    const content = () => (
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={pod} container={envContainer} />
+        </ThemedContext>
+      </TestContext>
+    );
+    const view = render(content());
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(screen.getByText('cached-mode')).toBeVisible();
+
+    getSecret.mockReturnValue(resourceResponse(secret));
+    getConfigMap.mockReturnValue(resourceResponse(configMap));
+    view.rerender(content());
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByText('cached-mode')).toBeVisible();
+
+    getSecret.mockReturnValue(resourceResponse<Secret>(null, warning));
+    getConfigMap.mockReturnValue(resourceResponse<ConfigMap>(null, warning));
+    view.rerender(content());
+    await waitFor(() => expect(screen.queryByText('cached-mode')).not.toBeInTheDocument());
+    expect(screen.getAllByText('Watch recovery failed')).toHaveLength(2);
+  });
+
+  it('clears resolved secret and ConfigMap values while replacement reads are pending', async () => {
+    const secret = new Secret({
+      kind: 'Secret',
+      metadata,
+      type: 'Opaque',
+      data: { token: Base64.encode('old-secret') },
+    });
+    const configMap = new ConfigMap({
+      kind: 'ConfigMap',
+      metadata,
+      data: { mode: 'old-mode' },
+    });
+    const getSecret = vi.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret));
+    const getConfigMap = vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(configMap));
+    const envContainer: KubeContainer = {
+      ...container,
+      env: [
+        { name: 'TOKEN', valueFrom: { secretKeyRef: { name: 'credentials', key: 'token' } } },
+        { name: 'MODE', valueFrom: { configMapKeyRef: { name: 'settings', key: 'mode' } } },
+      ],
+    };
+    const content = () => (
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={pod} container={envContainer} />
+        </ThemedContext>
+      </TestContext>
+    );
+    const view = render(content());
+    await waitFor(() => expect(screen.getByText('old-mode')).toBeVisible());
+    expect(screen.getByDisplayValue('••••••••')).toBeVisible();
+
+    getSecret.mockReturnValue(resourceResponse<Secret>(null));
+    getConfigMap.mockReturnValue(resourceResponse<ConfigMap>(null));
+    view.rerender(content());
+
+    await waitFor(() => {
+      expect(screen.queryByText('old-mode')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('••••••••')).not.toBeInTheDocument();
+    });
+  });
+
   it('extracts literal, downward API and bulk references, preserving optional flags and prefixes', () => {
     const references = extractEnvVarReferences({
       ...container,
@@ -347,6 +482,55 @@ describe('environment variable resolution', () => {
     ]);
   });
 
+  it('resolves downward API fields of a Pod object like the details page passes', () => {
+    const podObject = new Pod({
+      ...pod,
+      metadata: { ...metadata, labels: { tier: 'backend' } },
+      status: {
+        ...pod.status,
+        podIP: '10.0.0.7',
+        podIPs: [{ ip: '10.0.0.7' }, { ip: 'fd00::7' }],
+        hostIPs: [{ ip: '192.168.49.2' }],
+      },
+    });
+    const variables = build(
+      [
+        { name: 'POD_NAME', type: 'field', fieldPath: 'metadata.name' },
+        { name: 'NODE_NAME', type: 'field', fieldPath: 'spec.nodeName' },
+        { name: 'POD_IP', type: 'field', fieldPath: 'status.podIP' },
+        { name: 'POD_IPS', type: 'field', fieldPath: 'status.podIPs' },
+        { name: 'HOST_IPS', type: 'field', fieldPath: 'status.hostIPs' },
+        { name: 'TIER', type: 'field', fieldPath: "metadata.labels['tier']" },
+      ],
+      undefined,
+      undefined,
+      podObject
+    );
+    expect(variables.map(({ key, value, isError }) => ({ key, value, isError }))).toEqual([
+      { key: 'HOST_IPS', value: '192.168.49.2', isError: false },
+      { key: 'NODE_NAME', value: 'node-1', isError: false },
+      { key: 'POD_IP', value: '10.0.0.7', isError: false },
+      { key: 'POD_IPS', value: '10.0.0.7,fd00::7', isError: false },
+      { key: 'POD_NAME', value: 'workload', isError: false },
+      { key: 'TIER', value: 'backend', isError: false },
+    ]);
+  });
+
+  it('keeps other list fields as JSON instead of joining them like the IP lists', () => {
+    const variables = build(
+      [{ name: 'COMMAND', type: 'field', fieldPath: 'spec.containers[0].command' }],
+      undefined,
+      undefined,
+      {
+        ...pod,
+        spec: { ...pod.spec, containers: [{ ...container, command: ['sleep', '3600'] }] },
+      }
+    );
+    expect(variables.map(({ key, value, isError }) => ({ key, value, isError }))).toEqual([
+      { key: 'COMMAND', value: '["sleep","3600"]', isError: false },
+    ]);
+  });
+
   it('divides resource quantities, rounds upward and treats a zero divisor as one', () => {
     const variables = build([
       { name: 'CPU', type: 'resourceField', resource: 'requests.cpu', divisor: '100m' },
@@ -439,23 +623,6 @@ describe('DataField', () => {
 });
 
 describe('DetailsGrid', () => {
-  function resourceResponse(
-    resource: ConfigMap | null,
-    error: ApiError | null = null
-  ): [ConfigMap | null, ApiError | null] & QueryResponse<ConfigMap, ApiError> {
-    const tuple: [ConfigMap | null, ApiError | null] = [resource, error];
-    const response: QueryResponse<ConfigMap, ApiError> = {
-      data: resource,
-      error,
-      isError: error !== null,
-      isLoading: resource === null && error === null,
-      isFetching: resource === null && error === null,
-      isSuccess: resource !== null && error === null,
-      status: error ? 'error' : resource ? 'success' : 'pending',
-    };
-    return Object.assign(tuple, response);
-  }
-
   function makeResource(version = '1') {
     return new ConfigMap(
       { kind: 'ConfigMap', metadata: { ...metadata, resourceVersion: version } },

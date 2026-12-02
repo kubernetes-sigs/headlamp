@@ -170,9 +170,10 @@ describe('PodDebugTerminal', () => {
     );
 
     const onData = vi.fn();
-    const res = await terminalHookArgsRef.current.connectStream(onData);
+    const onConnect = vi.fn();
+    const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
     expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
-    expect(pod.attach).toHaveBeenCalledWith('headlamp-debug', onData, {});
+    expect(pod.attach).toHaveBeenCalledWith('headlamp-debug', onData, { connectCb: onConnect });
     expect(mockWriteln).toHaveBeenCalledWith('Attaching to existing debug container...');
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
   });
@@ -211,7 +212,8 @@ describe('PodDebugTerminal', () => {
     );
 
     const onData = vi.fn();
-    const connectPromise = terminalHookArgsRef.current.connectStream(onData);
+    const onConnect = vi.fn();
+    const connectPromise = terminalHookArgsRef.current.connectStream(onData, onConnect);
     await vi.advanceTimersByTimeAsync(1000);
     const res = await connectPromise;
 
@@ -222,7 +224,9 @@ describe('PodDebugTerminal', () => {
       'app'
     );
     const createdContainerName = pod.addEphemeralContainer.mock.calls[0][0];
-    expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, {});
+    expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, {
+      connectCb: onConnect,
+    });
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
   });
 

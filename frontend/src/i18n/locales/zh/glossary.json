@@ -291,7 +291,7 @@
   "BackendTLSPolicies": "",
   "BackendTrafficPolicies": "",
   "Security": "安全",
-  "Configuration": "设置",
+  "Configuration": "配置",
   "HPAs": "水平 Pod 自动扩缩",
   "VPAs": "垂直 Pod 自动扩缩",
   "Pod Disruption Budgets": "Pod 中断预算",
