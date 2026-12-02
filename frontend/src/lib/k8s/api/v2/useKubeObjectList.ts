@@ -84,62 +84,6 @@ export interface ListResponse<K extends KubeObject> {
 }
 
 /**
- * Checks labels against a Kubernetes label selector string, supporting
- * equality-based (`k=v`, `k==v`, `k!=v`) and set-based (`k in (a,b)`,
- * `k notin (a,b)`, `k`, `!k`) requirements separated by commas.
- *
- * @param selector - The label selector, e.g. "team=frontend,env in (dev,test)".
- * @param labels - The labels of the object.
- * @returns Whether every requirement matches.
- */
-export function matchesLabelSelectorString(
-  selector: string,
-  labels: Record<string, string> = {}
-): boolean {
-  const requirements: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const char of selector) {
-    if (char === '(') depth++;
-    if (char === ')') depth--;
-    if (char === ',' && depth === 0) {
-      requirements.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  requirements.push(current);
-
-  const has = (key: string) => Object.prototype.hasOwnProperty.call(labels, key);
-
-  return requirements
-    .map(requirement => requirement.trim())
-    .filter(Boolean)
-    .every(requirement => {
-      let match = requirement.match(/^([^\s!=]+)\s+(in|notin)\s*\((.*)\)$/);
-      if (match) {
-        const values = match[3].split(',').map(value => value.trim());
-        const inSet = has(match[1]) && values.includes(labels[match[1]]);
-        return match[2] === 'in' ? inSet : !inSet;
-      }
-      match = requirement.match(/^([^\s!=]+)\s*!=\s*(.*)$/);
-      if (match) {
-        return labels[match[1]] !== match[2].trim();
-      }
-      match = requirement.match(/^([^\s!=]+)\s*==?\s*(.*)$/);
-      if (match) {
-        return has(match[1]) && labels[match[1]] === match[2].trim();
-      }
-      match = requirement.match(/^!\s*(\S+)$/);
-      if (match) {
-        return !has(match[1]);
-      }
-      return has(requirement);
-    });
-}
-
-/**
  * Loads a namespace the user was found to have access to. Discovery does not
  * guarantee "get namespaces": a namespace that is forbidden or gone is left out
  * of the Namespace list instead of failing it (it still restricts list
@@ -176,7 +120,7 @@ async function discoveredNamespaceObject<K extends KubeObject>(
     }
     return null;
   }
-  if (requestedSelector && !matchesLabelSelectorString(requestedSelector, item.metadata?.labels)) {
+  if (!matchesLabelSelector(item.metadata?.labels, requestedSelector)) {
     return null;
   }
   const kubeObject = new kubeObjectClass(item) as K;

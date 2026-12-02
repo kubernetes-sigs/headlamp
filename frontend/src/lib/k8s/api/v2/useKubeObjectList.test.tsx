@@ -30,7 +30,6 @@ import {
   kubeObjectListQuery,
   ListResponse,
   makeListRequests,
-  matchesLabelSelectorString,
   useKubeObjectList,
   useWatchKubeObjectLists,
 } from './useKubeObjectList';
@@ -910,6 +909,30 @@ describe('useKubeObjectList', () => {
         undefined,
         'restricted',
         { labelSelector: 'team=frontend' }
+      );
+      const response = await (query.queryFn as any)();
+
+      expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
+        'team-a',
+      ]);
+    });
+
+    it('evaluates the requested selector like the manually configured path', async () => {
+      setDiscoveredNamespaces('restricted', ['team-a', 'team-b']);
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'team-a', labels: { tier: '2' } } }),
+        } as Response)
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'team-b', labels: { tier: '1' } } }),
+        } as Response);
+
+      const query = kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        { labelSelector: 'tier>1' }
       );
       const response = await (query.queryFn as any)();
 
@@ -3063,36 +3086,5 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         )
       ).toBe(true)
     );
-  });
-});
-
-describe('matchesLabelSelectorString', () => {
-  const labels = { team: 'frontend', env: 'dev' };
-
-  it.each([
-    ['team=frontend', true],
-    ['team==frontend', true],
-    ['team=backend', false],
-    ['team!=backend', true],
-    ['team!=frontend', false],
-    ['missing!=x', true],
-    ['env in (dev,test)', true],
-    ['env in (prod)', false],
-    ['env notin (prod)', true],
-    ['missing notin (prod)', true],
-    ['team', true],
-    ['missing', false],
-    ['!missing', true],
-    ['!team', false],
-    ['team=frontend,env in (dev, test)', true],
-    ['team=frontend,env=prod', false],
-    ['', true],
-  ])('%s matches: %s', (selector, expected) => {
-    expect(matchesLabelSelectorString(selector, labels)).toBe(expected);
-  });
-
-  it('treats missing labels as no labels', () => {
-    expect(matchesLabelSelectorString('team=frontend', undefined)).toBe(false);
-    expect(matchesLabelSelectorString('!team', undefined)).toBe(true);
   });
 });
