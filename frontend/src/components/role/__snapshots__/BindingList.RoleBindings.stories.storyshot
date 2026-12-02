@@ -22,7 +22,19 @@
               </h1>
               <div
                 class="MuiBox-root css-ldp2l3"
-              />
+              >
+                <button
+                  aria-label="Create RoleBinding"
+                  class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-whz9ym-MuiButtonBase-root-MuiIconButton-root"
+                  data-mui-internal-clone-element="true"
+                  tabindex="0"
+                  type="button"
+                >
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+              </div>
             </div>
           </div>
           <div
@@ -124,6 +136,53 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+        <div
+          class="MuiBox-root css-1l2ipo2"
+        >
+          <div
+            class="MuiTabs-root css-1ujnqem-MuiTabs-root"
+          >
+            <div
+              class="MuiTabs-scroller MuiTabs-fixed css-jpln7h-MuiTabs-scroller"
+              style="overflow: hidden; margin-bottom: 0px;"
+            >
+              <div
+                aria-label="Role Bindings"
+                class="MuiTabs-flexContainer css-heg063-MuiTabs-flexContainer"
+                role="tablist"
+              >
+                <button
+                  aria-selected="true"
+                  class="MuiButtonBase-root MuiTab-root MuiTab-textColorPrimary Mui-selected css-f00lt7-MuiButtonBase-root-MuiTab-root"
+                  role="tab"
+                  tabindex="0"
+                  type="button"
+                >
+                  Role Bindings
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+                <button
+                  aria-selected="false"
+                  class="MuiButtonBase-root MuiTab-root MuiTab-textColorPrimary css-f00lt7-MuiButtonBase-root-MuiTab-root"
+                  role="tab"
+                  tabindex="-1"
+                  type="button"
+                >
+                  Cluster Role Bindings
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+              </div>
+              <span
+                class="MuiTabs-indicator css-1s2zz1g-MuiTabs-indicator"
+                style="left: 0px; width: 0px;"
+              />
             </div>
           </div>
         </div>
@@ -265,7 +324,7 @@
               </div>
             </div>
             <table
-              class="MuiTable-root css-1912gwa-MuiTable-root"
+              class="MuiTable-root css-akaxx1-MuiTable-root"
             >
               <thead
                 class="MuiTableHead-root css-1tmrira-MuiTableHead-root"
@@ -316,61 +375,6 @@
                             />
                           </span>
                         </div>
-                      </div>
-                      <div
-                        class="Mui-TableHeadCell-Content-Actions MuiBox-root css-epvm6"
-                      />
-                    </div>
-                  </th>
-                  <th
-                    aria-sort="none"
-                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-h8hlgh-MuiTableCell-root"
-                    colspan="1"
-                    data-can-sort="true"
-                    data-index="-1"
-                    scope="col"
-                  >
-                    <div
-                      class="Mui-TableHeadCell-Content MuiBox-root css-1w86f15"
-                    >
-                      <div
-                        class="Mui-TableHeadCell-Content-Labels MuiBox-root css-68rqdf"
-                      >
-                        <div
-                          class="Mui-TableHeadCell-Content-Wrapper MuiBox-root css-lapokc"
-                        >
-                          Kind
-                        </div>
-                        <span
-                          aria-label="Sort by Kind ascending"
-                          class="MuiBadge-root css-1c32n2y-MuiBadge-root"
-                          data-mui-internal-clone-element="true"
-                        >
-                          <span
-                            aria-label="Sort by Kind ascending"
-                            class="MuiButtonBase-root MuiTableSortLabel-root Mui-active css-542clt-MuiButtonBase-root-MuiTableSortLabel-root"
-                            role="button"
-                            tabindex="0"
-                          >
-                            <svg
-                              aria-hidden="true"
-                              class="MuiSvgIcon-root MuiSvgIcon-fontSizeMedium MuiTableSortLabel-icon MuiTableSortLabel-iconDirectionAsc css-1vweko9-MuiSvgIcon-root-MuiTableSortLabel-icon"
-                              data-testid="SyncAltIcon"
-                              focusable="false"
-                              style="transform: rotate(-90deg) scaleX(0.9) translateX(-1px);"
-                              viewBox="0 0 24 24"
-                            >
-                              <path
-                                d="m18 12 4-4-4-4v3H3v2h15zM6 12l-4 4 4 4v-3h15v-2H6z"
-                              />
-                            </svg>
-                          </span>
-                          <span
-                            class="MuiBadge-badge MuiBadge-standard MuiBadge-invisible MuiBadge-anchorOriginTopRight MuiBadge-anchorOriginTopRightCircular MuiBadge-overlapCircular css-dniquu-MuiBadge-badge"
-                          >
-                            0
-                          </span>
-                        </span>
                       </div>
                       <div
                         class="Mui-TableHeadCell-Content-Actions MuiBox-root css-epvm6"
@@ -826,11 +830,6 @@
                     </span>
                   </td>
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-nch70x-MuiTableCell-root"
-                  >
-                    RoleBinding
-                  </td>
-                  <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1adoll5-MuiTableCell-root"
                   >
                     <a
@@ -944,121 +943,6 @@
                         class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
                       />
                     </span>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-nch70x-MuiTableCell-root"
-                  >
-                    ClusterRoleBinding
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1adoll5-MuiTableCell-root"
-                  >
-                    <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="/"
-                    >
-                      view-nodes
-                    </a>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2bq9ry-MuiTableCell-root"
-                  >
-                    All namespaces
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-rnhjxc-MuiTableCell-root"
-                  >
-                    <a
-                      aria-label="node-viewer"
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      data-mui-internal-clone-element="true"
-                      href="/"
-                    >
-                      node-viewer
-                    </a>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-vx8s2x-MuiTableCell-root"
-                  />
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-4mupc5-MuiTableCell-root"
-                  >
-                    <span
-                      aria-label="operators"
-                      class=""
-                      data-mui-internal-clone-element="true"
-                    >
-                      operators
-                    </span>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-xwte0g-MuiTableCell-root"
-                  />
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignRight MuiTableCell-sizeMedium css-14i1ub9-MuiTableCell-root"
-                  >
-                    <p
-                      aria-label="2023-04-01T10:15:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
-                      data-mui-internal-clone-element="true"
-                    >
-                      90d
-                    </p>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-hq12h3-MuiTableCell-root"
-                  >
-                    <button
-                      aria-label="Row Actions"
-                      class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-1cxdeyj-MuiButtonBase-root-MuiIconButton-root"
-                      data-mui-internal-clone-element="true"
-                      tabindex="0"
-                      type="button"
-                    >
-                      <span
-                        class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
-                      />
-                    </button>
-                  </td>
-                </tr>
-                <tr
-                  class="css-1ospngb"
-                  data-selected="false"
-                >
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1nchbpl-MuiTableCell-root"
-                  >
-                    <span
-                      aria-label="Toggle select row"
-                      class="MuiButtonBase-root MuiCheckbox-root MuiCheckbox-colorPrimary MuiCheckbox-sizeSmall PrivateSwitchBase-root MuiCheckbox-root MuiCheckbox-colorPrimary MuiCheckbox-sizeSmall MuiCheckbox-root MuiCheckbox-colorPrimary MuiCheckbox-sizeSmall css-3nlepf-MuiButtonBase-root-MuiSwitchBase-root-MuiCheckbox-root"
-                      data-mui-internal-clone-element="true"
-                    >
-                      <input
-                        aria-label="Toggle select row"
-                        class="PrivateSwitchBase-input css-1p3z7et-MuiSwitchBase-root"
-                        data-indeterminate="false"
-                        type="checkbox"
-                      />
-                      <svg
-                        aria-hidden="true"
-                        class="MuiSvgIcon-root MuiSvgIcon-fontSizeSmall css-ptiqhd-MuiSvgIcon-root"
-                        data-testid="CheckBoxOutlineBlankIcon"
-                        focusable="false"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          d="M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"
-                        />
-                      </svg>
-                      <span
-                        class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
-                      />
-                    </span>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-nch70x-MuiTableCell-root"
-                  >
-                    RoleBinding
                   </td>
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1adoll5-MuiTableCell-root"
