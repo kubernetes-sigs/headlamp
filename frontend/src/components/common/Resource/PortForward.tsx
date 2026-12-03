@@ -36,7 +36,7 @@ import {
 } from '../../../lib/k8s/api/v1/portForward';
 import { KubeContainer } from '../../../lib/k8s/cluster';
 import { KubeObject, KubeObjectInterface } from '../../../lib/k8s/KubeObject';
-import Pod from '../../../lib/k8s/pod';
+import Pod, { KubePod } from '../../../lib/k8s/pod';
 import Service from '../../../lib/k8s/service';
 import ActionButton from '../ActionButton';
 export { type PortForward as PortForwardState } from '../../../lib/k8s/api/v1/portForward';
@@ -153,10 +153,27 @@ function getPortForwardsFromStorage(): PortForwardState[] {
   }
 }
 
-function PortForwardContent(props: PortForwardProps) {
-  const { containerPort, resource } = props;
+type PortForwardViewProps = PortForwardProps & {
+  pods?: Pod[] | null;
+  podsFetchError?: unknown;
+};
+
+function ServicePortForwardContent(props: PortForwardProps) {
+  const { resource } = props;
+  const service = resource as Service;
+  const namespace = service?.metadata?.namespace || '';
+  const [pods, podsFetchError] = Pod.useList({
+    namespace,
+    labelSelector: getPodsSelectorFilter(service),
+    cluster: service?.cluster,
+  });
+
+  return <PortForwardView {...props} pods={pods} podsFetchError={podsFetchError} />;
+}
+
+function PortForwardView(props: PortForwardViewProps) {
+  const { containerPort, resource, pods, podsFetchError } = props;
   const isPod = resource?.kind !== 'Service';
-  const service = !isPod ? (resource as Service) : undefined;
   const namespace = resource?.metadata?.namespace || '';
   const name = resource?.metadata?.name || '';
 
@@ -166,12 +183,6 @@ function PortForwardContent(props: PortForwardProps) {
   const [startDialogOpen, setStartDialogOpen] = React.useState(false);
 
   const { t } = useTranslation(['translation', 'resource']);
-
-  const [pods, podsFetchError] = Pod.useList({
-    namespace,
-    labelSelector: getPodsSelectorFilter(service),
-    cluster: resource?.cluster,
-  });
 
   const cluster = React.useMemo(() => {
     if (!resource) {
@@ -184,11 +195,18 @@ function PortForwardContent(props: PortForwardProps) {
   }, [resource]);
 
   const isNamedPort = typeof containerPort === 'string' && !/^\d+$/.test(containerPort.trim());
+  const podSpec = isPod
+    ? (resource as Pod | undefined)?.spec ??
+      (resource as KubeObject<KubePod> | undefined)?.jsonData?.spec
+    : undefined;
+  const podStatus = isPod
+    ? (resource as Pod | undefined)?.status ??
+      (resource as KubeObject<KubePod> | undefined)?.jsonData?.status
+    : undefined;
+  const targetContainers = isPod ? podSpec?.containers : pods?.[0]?.spec?.containers;
 
   const numericContainerPort = isNamedPort
-    ? !pods || pods.length === 0
-      ? 0
-      : getPortNumberFromPortName(pods[0]?.spec?.containers, containerPort)
+    ? getPortNumberFromPortName(targetContainers, containerPort)
     : typeof containerPort === 'string'
     ? parseInt(containerPort, 10)
     : containerPort;
@@ -201,7 +219,7 @@ function PortForwardContent(props: PortForwardProps) {
     isElectron() &&
     !(!isPod && podsFetchError) &&
     !(!isPod && (!pods || pods.length === 0)) &&
-    !(isPod && (!resource || (resource as Pod).status.phase === 'Failed'));
+    !(isPod && (!resource || podStatus?.phase === 'Failed'));
 
   React.useEffect(() => {
     if (!cluster || !shouldRender) {
@@ -269,14 +287,14 @@ function PortForwardContent(props: PortForwardProps) {
   }
 
   function startPortForwardWithSelection(chosenPort?: string) {
-    if (!namespace || !cluster || !pods) {
+    if (!namespace || !cluster || (!isPod && (!pods || pods.length === 0))) {
       return;
     }
 
     setError(null);
 
     const resourceName = name || '';
-    const podNamespace = isPod ? namespace : pods[0].metadata.namespace!;
+    const podNamespace = isPod ? namespace : pods![0].metadata.namespace!;
     const serviceNamespace = namespace;
     const serviceName = !isPod ? resourceName : '';
     const podName = isPod ? resourceName : pods![0].metadata.name;
@@ -548,5 +566,9 @@ function PortForwardContent(props: PortForwardProps) {
 export default function PortForward(props: PortForwardProps) {
   if (!isElectron()) return null;
 
-  return <PortForwardContent {...props} />;
+  if (props.resource?.kind === 'Service') {
+    return <ServicePortForwardContent {...props} />;
+  }
+
+  return <PortForwardView {...props} />;
 }
