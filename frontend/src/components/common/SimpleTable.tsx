@@ -32,6 +32,7 @@ import { SxProps } from '@mui/system';
 import { visuallyHidden } from '@mui/utils';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
 import { getTablesRowsPerPage, setTablesRowsPerPage } from '../../helpers/tablesRowsPerPage';
 import { useURLState } from '../../lib/util';
 import { useSettings } from '../App/Settings/hook';
@@ -124,32 +125,38 @@ function ColumnSortButtons(props: ColumnSortButtonProps) {
   );
 }
 
-// Use a zero-indexed "useURLState" hook, so pages are shown in the URL as 1-indexed
-// but internally are 0-indexed.
-function usePageURLState(
-  key: string,
-  prefix: string,
-  initialPage: number
-): ReturnType<typeof useURLState> {
-  const [page, setPage] = useURLState(key, { defaultValue: initialPage + 1, prefix });
-  const [zeroIndexPage, setZeroIndexPage] = React.useState(page - 1);
+// Browser navigation can change either pagination parameter without remounting the table.
+function usePaginationParam(key: string, prefix: string, defaultValue: number) {
+  const [value, setValue] = useURLState(key, { defaultValue, prefix });
+  const { search } = useLocation();
+  const param = new URLSearchParams(search).get(prefix ? `${prefix}.${key}` : key);
+  const parsed = param === null ? defaultValue : Number(param);
+  const requested = !key ? undefined : Number.isNaN(parsed) ? defaultValue : parsed;
+  const [previousRequest, setPreviousRequest] = React.useState(requested);
+
+  // Apply navigation before clamping so a simultaneous filter uses the new page size.
+  if (requested !== previousRequest) {
+    setPreviousRequest(requested);
+    if (requested !== undefined) {
+      setValue(requested);
+    }
+  }
+
+  return [value, setValue] as const;
+}
+
+// Keep a single one-based page and convert only at the table boundary.
+function usePageURLState(key: string, prefix: string, initialPage: number, pageCount: number) {
+  const [page, setPage] = usePaginationParam(key, prefix, initialPage + 1);
 
   React.useEffect(() => {
-    setZeroIndexPage((zeroIndexPage: number) => {
-      if (page - 1 !== zeroIndexPage) {
-        return page - 1;
-      }
+    if (page < 1 || page > pageCount) {
+      // A navigation in this same update may already have selected a valid page.
+      setPage(current => Math.max(1, Math.min(current, pageCount)));
+    }
+  }, [page, pageCount, setPage]);
 
-      return zeroIndexPage;
-    });
-  }, [page]);
-
-  React.useEffect(() => {
-    setPage(zeroIndexPage + 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zeroIndexPage]);
-
-  return [zeroIndexPage, setZeroIndexPage];
+  return [page - 1, (index: number) => setPage(index + 1)] as const;
 }
 
 export default function SimpleTable(props: SimpleTableProps) {
@@ -170,17 +177,33 @@ export default function SimpleTable(props: SimpleTableProps) {
   } = props;
   const shouldReflectInURL = reflectInURL !== undefined && reflectInURL !== false;
   const prefix = reflectInURL === true ? '' : reflectInURL || '';
-  const [page, setPage] = usePageURLState(shouldReflectInURL ? 'p' : '', prefix, initialPage);
   const [currentData, setCurrentData] = React.useState(data);
   const [displayData, setDisplayData] = React.useState(data);
+  const filteredData =
+    displayData && filterFunction ? displayData.filter(filterFunction) : displayData;
+  const filteredCount = filteredData?.length;
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const rowsPerPageOptions = props.rowsPerPage || storeRowsPerPageOptions;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const defaultRowsPerPage = React.useMemo(() => getTablesRowsPerPage(rowsPerPageOptions[0]), []);
-  const [rowsPerPage, setRowsPerPage] = useURLState(shouldReflectInURL ? 'perPage' : '', {
-    defaultValue: defaultRowsPerPage,
+  const firstRowsPerPageOption = rowsPerPageOptions[0];
+  const defaultRowsPerPage = React.useMemo(
+    () => getTablesRowsPerPage(firstRowsPerPageOption),
+    [firstRowsPerPageOption]
+  );
+  // Keep the option-derived default live until the URL or the user selects a page size.
+  const [selectedRowsPerPage, setRowsPerPage] = usePaginationParam(
+    shouldReflectInURL ? 'perPage' : '',
     prefix,
-  });
+    0
+  );
+  const rowsPerPage = selectedRowsPerPage || defaultRowsPerPage;
+  const pageCount =
+    filteredCount === undefined ? Infinity : Math.max(1, Math.ceil(filteredCount / rowsPerPage));
+  const [page, setPage] = usePageURLState(
+    shouldReflectInURL ? 'p' : '',
+    prefix,
+    initialPage,
+    pageCount
+  );
   const gridTemplateColumns = React.useMemo(() => {
     const columnsTemplates = columns.map(column => column.gridTemplate || 1);
     const templates: string[] = [];
@@ -207,19 +230,6 @@ export default function SimpleTable(props: SimpleTableProps) {
     setPage(newPage);
   }
 
-  // Protect against invalid page values
-  React.useEffect(() => {
-    if (page < 0) {
-      setPage(0);
-      return;
-    }
-
-    if (displayData && page * rowsPerPage > displayData.length) {
-      setPage(Math.floor(displayData.length / rowsPerPage));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, displayData, rowsPerPage]);
-
   function handleChangeRowsPerPage(
     event: React.ChangeEvent<HTMLTextAreaElement> | React.ChangeEvent<HTMLInputElement>
   ) {
@@ -243,7 +253,7 @@ export default function SimpleTable(props: SimpleTableProps) {
       }
     },
     // eslint-disable-next-line
-    [data, currentData]
+    [data, currentData, page]
   );
 
   function defaultSortingFunction(column: SimpleTableDatumColumn | SimpleTableGetterColumn) {
@@ -344,21 +354,9 @@ export default function SimpleTable(props: SimpleTableProps) {
       content = <Loader title={t('Loading table data')} />;
     }
   } else {
-    let filteredData = displayData;
-    if (filterFunction) {
-      filteredData = displayData?.filter(filterFunction);
-    }
-
     function getPagedRows() {
       const startIndex = page * rowsPerPage;
       return filteredData!.slice(startIndex, startIndex + rowsPerPage);
-    }
-
-    if (
-      (filteredData?.length === 0 || (filteredData?.length ?? 0) < page * rowsPerPage) &&
-      page !== 0
-    ) {
-      setPage(0);
     }
 
     function sortClickHandler(isIncreasingOrder: boolean, index: number) {
