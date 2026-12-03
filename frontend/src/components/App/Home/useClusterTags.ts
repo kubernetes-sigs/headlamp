@@ -14,13 +14,29 @@
  * limitations under the License.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { loadRawClusterSettings, parseClusterSettings } from '../../../helpers/clusterSettings';
 import {
   CLUSTER_TAGS_CHANGED_EVENT,
   ClusterTags,
   loadClusterTags,
 } from '../../../helpers/clusterTags';
 import type { Cluster } from '../../../lib/k8s/cluster';
+
+/** Calls onChange when cluster tags change in this window or in another tab. */
+function subscribeToClusterTags(onChange: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith('cluster_settings.')) {
+      onChange();
+    }
+  };
+  window.addEventListener(CLUSTER_TAGS_CHANGED_EVENT, onChange);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(CLUSTER_TAGS_CHANGED_EVENT, onChange);
+    window.removeEventListener('storage', onStorage);
+  };
+}
 
 /**
  * Returns the local tags of the given clusters, reloading them when they are changed in
@@ -33,35 +49,24 @@ export function useClusterTags(
   clusterNames: string[],
   clusters?: Cluster[] | null
 ): Record<string, ClusterTags> {
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    const reload = () => setRevision(value => value + 1);
-    const reloadOnStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key.startsWith('cluster_settings.')) {
-        reload();
-      }
-    };
-    window.addEventListener(CLUSTER_TAGS_CHANGED_EVENT, reload);
-    window.addEventListener('storage', reloadOnStorage);
-    return () => {
-      window.removeEventListener(CLUSTER_TAGS_CHANGED_EVENT, reload);
-      window.removeEventListener('storage', reloadOnStorage);
-    };
-  }, []);
-
-  return useMemo(
-    () =>
-      Object.fromEntries(
-        clusterNames.map(name => [
-          name,
-          loadClusterTags(
-            name,
-            clusters?.find(c => c.name === name)
-          ),
-        ])
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [clusterNames, clusters, revision]
+  // A string, so the snapshot only changes when the stored settings do.
+  const getStoredSettings = useCallback(
+    () => JSON.stringify(clusterNames.map(loadRawClusterSettings)),
+    [clusterNames]
   );
+  const storedSettings = useSyncExternalStore(subscribeToClusterTags, getStoredSettings);
+
+  return useMemo(() => {
+    const storedByCluster = JSON.parse(storedSettings) as Array<string | null>;
+    return Object.fromEntries(
+      clusterNames.map((name, index) => [
+        name,
+        loadClusterTags(
+          name,
+          clusters?.find(c => c.name === name),
+          parseClusterSettings(name, storedByCluster[index])
+        ),
+      ])
+    );
+  }, [clusterNames, clusters, storedSettings]);
 }
