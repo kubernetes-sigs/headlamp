@@ -334,6 +334,7 @@
   "Finish": "Son",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "Yinelenen küme: {{ clusterNames }} listede. Lütfen bağlam adını düzenleyin.",
   "Error setting up clusters, please load a valid kubeconfig file": "Kümeler ayarlanırken hata oluştu, lütfen geçerli bir kubeconfig dosyası yükleyin",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",
