@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/singleflight"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -98,6 +97,15 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
+type inFlight struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	waiters int
+	done    chan struct{}
+	result  Result
+	err     error
+}
+
 // ListError reports that Headlamp's own credentials could not list namespaces.
 // It is a configuration problem of the deployment, not of the user.
 type ListError struct {
@@ -123,10 +131,10 @@ type Discoverer struct {
 	// MaxEntries bounds the number of cached results.
 	MaxEntries int
 
-	now   func() time.Time
-	mu    sync.Mutex
-	cache map[string]cacheEntry
-	group singleflight.Group
+	now     func() time.Time
+	mu      sync.Mutex
+	cache   map[string]cacheEntry
+	flights map[string]*inFlight
 }
 
 // New returns a Discoverer with default settings.
@@ -195,21 +203,105 @@ func (d *Discoverer) Discover(
 		return result, nil
 	}
 
-	value, err, _ := d.group.Do(cacheKey, func() (interface{}, error) {
-		result, err := d.discover(ctx, lister, userClient)
-		if err != nil {
-			return Result{}, err
-		}
-
-		d.store(cacheKey, result)
-
-		return result, nil
-	})
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 
-	return value.(Result), nil
+	flight := d.joinFlight(ctx, cacheKey, lister, userClient)
+
+	select {
+	case <-flight.done:
+		if flight.err != nil {
+			return Result{}, flight.err
+		}
+
+		return flight.result, nil
+	case <-ctx.Done():
+		d.releaseFlight(cacheKey, flight)
+
+		return Result{}, ctx.Err()
+	}
+}
+
+func (d *Discoverer) joinFlight(
+	ctx context.Context,
+	cacheKey string,
+	lister kubernetes.Interface,
+	userClient kubernetes.Interface,
+) *inFlight {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.flights == nil {
+		d.flights = make(map[string]*inFlight)
+	}
+
+	if flight, ok := d.flights[cacheKey]; ok {
+		flight.waiters++
+
+		return flight
+	}
+
+	flightCtx, cancel := detachedContext(ctx)
+	flight := &inFlight{
+		ctx:     flightCtx,
+		cancel:  cancel,
+		waiters: 1,
+		done:    make(chan struct{}),
+	}
+	d.flights[cacheKey] = flight
+
+	go d.runFlight(cacheKey, flight, lister, userClient)
+
+	return flight
+}
+
+func (d *Discoverer) runFlight(
+	cacheKey string,
+	flight *inFlight,
+	lister kubernetes.Interface,
+	userClient kubernetes.Interface,
+) {
+	defer flight.cancel()
+
+	result, err := d.discover(flight.ctx, lister, userClient)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.flights[cacheKey] == flight {
+		delete(d.flights, cacheKey)
+
+		if err == nil {
+			d.storeLocked(cacheKey, result)
+		}
+	}
+
+	flight.result = result
+	flight.err = err
+	close(flight.done)
+}
+
+func (d *Discoverer) releaseFlight(cacheKey string, flight *inFlight) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	flight.waiters--
+
+	if flight.waiters == 0 && d.flights[cacheKey] == flight {
+		delete(d.flights, cacheKey)
+		flight.cancel()
+	}
+}
+
+func detachedContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	flightCtx := context.WithoutCancel(ctx)
+
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(flightCtx, deadline)
+	}
+
+	return context.WithCancel(flightCtx)
 }
 
 func (d *Discoverer) cached(key string) (Result, bool) {
@@ -224,10 +316,7 @@ func (d *Discoverer) cached(key string) (Result, bool) {
 	return entry.result, true
 }
 
-func (d *Discoverer) store(key string, result Result) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
+func (d *Discoverer) storeLocked(key string, result Result) {
 	if d.cache == nil {
 		d.cache = make(map[string]cacheEntry)
 	}
