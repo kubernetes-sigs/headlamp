@@ -87,9 +87,7 @@ export function AdvancedSearch() {
     setSelectedResourcesState(() =>
       getSelectedResourcesValue(selectedResources, resources?.length)
     );
-    // setSelectedResourcesState is not stable between renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedResources, resources]);
+  }, [selectedResources, resources, setSelectedResourcesState]);
 
   const resourcesList = useMemo(
     () => resources?.filter(resource => selectedResources?.has(apiResourceId(resource))),
