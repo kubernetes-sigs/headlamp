@@ -25,10 +25,11 @@ import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
 import { createMuiTheme } from '../../../lib/themes';
 import { initialState as configInitialState, setConfig } from '../../../redux/configSlice';
+import { HeadlampEventType } from '../../../redux/headlampEventSlice';
 import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
-import { TestContext } from '../../../test';
+import { recordHeadlampEvents, TestContext } from '../../../test';
 import SettingsCluster from './SettingsCluster';
 import * as tagStorage from './useClusterTagStorage';
 
@@ -134,6 +135,38 @@ describe('SettingsCluster appearance controls', () => {
         meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
       },
     };
+  });
+
+  it('emits a view event once per selected cluster', async () => {
+    mockState.clustersConf['another-cluster'] = {
+      name: 'another-cluster',
+      meta_data: { namespace: 'default', source: 'kubeconfig' },
+    };
+    const events = recordHeadlampEvents();
+    const viewEvents = () =>
+      events.filter(event => event.type === HeadlampEventType.CLUSTER_SETTINGS_VIEW);
+
+    renderSettings();
+    await waitFor(() =>
+      expect(viewEvents()).toEqual([
+        { type: HeadlampEventType.CLUSTER_SETTINGS_VIEW, data: { cluster: clusterName } },
+      ])
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Appearance Accent color Choose Color' })
+    );
+    expect(viewEvents()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Close color picker' }));
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Cluster' }));
+    await userEvent.click(screen.getByRole('option', { name: 'another-cluster' }));
+    await waitFor(() =>
+      expect(viewEvents()).toEqual([
+        { type: HeadlampEventType.CLUSTER_SETTINGS_VIEW, data: { cluster: clusterName } },
+        { type: HeadlampEventType.CLUSTER_SETTINGS_VIEW, data: { cluster: 'another-cluster' } },
+      ])
+    );
   });
 
   it('keeps delete publication ahead of a queued save so the delayed response cannot undo tags', async () => {
