@@ -25,6 +25,7 @@ import {
   kubeOwnersEdgesReversed,
   makeKubeObjectNode,
   makeKubeToKubeEdge,
+  SELECTED_SOURCES_STORAGE_KEY,
   SOURCE_LOADING_TIMEOUT_MS,
   useSources,
 } from './GraphSources';
@@ -112,6 +113,11 @@ describe('GraphSources helpers', () => {
 
 describe('GraphSourceManager', () => {
   let context: ReturnType<typeof useSources>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
 
   const Probe = () => {
     const value = useSources();
@@ -421,5 +427,137 @@ describe('GraphSourceManager', () => {
         label: undefined,
       },
     ]);
+  });
+
+  it('persists selected sources to localStorage and restores them on remount', async () => {
+    const first = source('first', { nodes: [] });
+    const security = source('security', { nodes: [] }, { enabled: false });
+
+    const { unmount } = render(
+      <GraphSourceManager sources={[first, security]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first']));
+    expect(localStorage.getItem(SELECTED_SOURCES_STORAGE_KEY)).toBeNull();
+
+    act(() => context.toggleSelection(security));
+    expect(context.selectedSources).toEqual(new Set(['first', 'security']));
+    expect(JSON.parse(localStorage.getItem(SELECTED_SOURCES_STORAGE_KEY)!)).toEqual([
+      'first',
+      'security',
+    ]);
+
+    unmount();
+
+    render(
+      <GraphSourceManager sources={[first, security]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first', 'security']));
+  });
+
+  it('persists empty selection from setSelectedSources and restores it instead of defaults', async () => {
+    const first = source('first', { nodes: [] });
+
+    const { unmount } = render(
+      <GraphSourceManager sources={[first]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    act(() => context.setSelectedSources(new Set()));
+    expect(localStorage.getItem(SELECTED_SOURCES_STORAGE_KEY)).toBe('[]');
+
+    unmount();
+
+    render(
+      <GraphSourceManager sources={[first]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    expect(context.selectedSources).toEqual(new Set());
+    expect(context.isLoading).toBe(false);
+  });
+
+  it('neither restores nor saves the selection when persistence is off', async () => {
+    localStorage.setItem(SELECTED_SOURCES_STORAGE_KEY, JSON.stringify(['other-map-source']));
+    const first = source('first', { nodes: [] });
+
+    render(
+      <GraphSourceManager sources={[first]} relations={[]} persistSelection={false}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first']));
+
+    act(() => context.toggleSelection(first));
+    expect(context.selectedSources).toEqual(new Set());
+    expect(localStorage.getItem(SELECTED_SOURCES_STORAGE_KEY)).toBe('["other-map-source"]');
+  });
+
+  it('falls back to default sources when localStorage contains invalid data', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    localStorage.setItem(SELECTED_SOURCES_STORAGE_KEY, '{invalid json');
+
+    const first = source('first', { nodes: [] });
+    const disabled = source('disabled', { nodes: [] }, { enabled: false });
+
+    const { unmount } = render(
+      <GraphSourceManager sources={[first, disabled]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first']));
+    expect(warnSpy).toHaveBeenCalled();
+
+    unmount();
+    localStorage.setItem(SELECTED_SOURCES_STORAGE_KEY, JSON.stringify(['first', 123]));
+
+    render(
+      <GraphSourceManager sources={[first, disabled]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first']));
+  });
+
+  it('handles localStorage read and write errors gracefully', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+
+    const first = source('first', { nodes: [] });
+    const second = source('second', { nodes: [] }, { enabled: false });
+
+    render(
+      <GraphSourceManager sources={[first, second]} relations={[]}>
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+    expect(context.selectedSources).toEqual(new Set(['first']));
+
+    act(() => context.toggleSelection(second));
+    expect(context.selectedSources).toEqual(new Set(['first', 'second']));
+    expect(warnSpy).toHaveBeenCalledTimes(2);
   });
 });
