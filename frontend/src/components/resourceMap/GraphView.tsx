@@ -189,7 +189,15 @@ function GraphViewContent({
   );
 
   // Load source data
-  const { nodes, edges, selectedSources, sourceData, isLoading, toggleSelection } = useSources();
+  const {
+    nodes,
+    edges,
+    selectedSources,
+    sourceData,
+    isLoading,
+    toggleSelection,
+    setSelectedSources,
+  } = useSources();
 
   // Track previous graph state for incremental update detection.
   // When only a small fraction of nodes change (e.g., WebSocket updates),
@@ -512,6 +520,7 @@ function GraphViewContent({
                   sources={sources}
                   selectedSources={selectedSources}
                   toggleSource={toggleSelection}
+                  setSelectedSources={setSelectedSources}
                   sourceData={sourceData ?? new Map()}
                 />
                 <Box sx={{ fontSize: '14px', marginLeft: 1 }}>{t('Group By')}</Box>
@@ -720,7 +729,12 @@ function GraphViewWithDefinitions({
   return (
     <StrictMode>
       <ReactFlowProvider>
-        <GraphSourceManager sources={sources} relations={relations}>
+        <GraphSourceManager
+          sources={sources}
+          relations={relations}
+          // Maps with their own sources must not share the built-in map's saved selection
+          persistSelection={props.defaultSources === undefined}
+        >
           <GraphViewContent {...props} sources={sources} />
         </GraphSourceManager>
       </ReactFlowProvider>
