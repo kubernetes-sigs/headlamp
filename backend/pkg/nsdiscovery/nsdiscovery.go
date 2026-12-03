@@ -195,8 +195,15 @@ func (d *Discoverer) Discover(
 		return result, nil
 	}
 
-	value, err, _ := d.group.Do(cacheKey, func() (interface{}, error) {
-		result, err := d.discover(ctx, lister, userClient)
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	ch := d.group.DoChan(cacheKey, func() (interface{}, error) {
+		flightCtx, cancel := detachedContext(ctx)
+		defer cancel()
+
+		result, err := d.discover(flightCtx, lister, userClient)
 		if err != nil {
 			return Result{}, err
 		}
@@ -205,11 +212,27 @@ func (d *Discoverer) Discover(
 
 		return result, nil
 	})
-	if err != nil {
-		return Result{}, err
+
+	select {
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return Result{}, res.Err
+		}
+
+		return res.Val.(Result), nil
+	}
+}
+
+func detachedContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	flightCtx := context.WithoutCancel(ctx)
+
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(flightCtx, deadline)
 	}
 
-	return value.(Result), nil
+	return flightCtx, func() {}
 }
 
 func (d *Discoverer) cached(key string) (Result, bool) {

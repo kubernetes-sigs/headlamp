@@ -27,7 +27,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	authorizationv1client "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -245,4 +247,180 @@ func TestCacheKeyDoesNotContainToken(t *testing.T) {
 	assert.NotContains(t, key, "secret-token")
 	assert.NotEqual(t, key, CacheKey("cluster", "other-token"))
 	assert.NotEqual(t, key, CacheKey("other", "secret-token"))
+}
+
+type discoverCallResult struct {
+	result Result
+	err    error
+}
+
+type contextAwareUserClient struct {
+	kubernetes.Interface
+	authz authorizationv1client.AuthorizationV1Interface
+}
+
+func (c *contextAwareUserClient) AuthorizationV1() authorizationv1client.AuthorizationV1Interface {
+	return c.authz
+}
+
+type contextAwareAuthzV1 struct {
+	authorizationv1client.AuthorizationV1Interface
+	reviews authorizationv1client.SelfSubjectAccessReviewInterface
+}
+
+func (a *contextAwareAuthzV1) SelfSubjectAccessReviews() authorizationv1client.SelfSubjectAccessReviewInterface {
+	return a.reviews
+}
+
+type contextAwareSSAR struct {
+	authorizationv1client.SelfSubjectAccessReviewInterface
+	started   chan struct{}
+	release   chan struct{}
+	allowedNS string
+}
+
+func (s *contextAwareSSAR) Create(
+	ctx context.Context,
+	review *authorizationv1.SelfSubjectAccessReview,
+	_ metav1.CreateOptions,
+) (*authorizationv1.SelfSubjectAccessReview, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	attrs := review.Spec.ResourceAttributes
+	if attrs.Resource == "namespaces" && attrs.Verb == "list" && attrs.Namespace == "" {
+		close(s.started)
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.release:
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	out := review.DeepCopy()
+	out.Status.Allowed = attrs.Namespace == s.allowedNS
+
+	return out, nil
+}
+
+// blockingUserClient returns a context-aware client that pauses on the initial
+// cluster-wide namespace list probe until release is closed or ctx is cancelled.
+func blockingUserClient(started, release chan struct{}, allowedNS string) kubernetes.Interface {
+	base := fake.NewClientset()
+	reviews := &contextAwareSSAR{
+		SelfSubjectAccessReviewInterface: base.AuthorizationV1().SelfSubjectAccessReviews(),
+		started:                          started,
+		release:                          release,
+		allowedNS:                        allowedNS,
+	}
+
+	return &contextAwareUserClient{
+		Interface: base,
+		authz: &contextAwareAuthzV1{
+			AuthorizationV1Interface: base.AuthorizationV1(),
+			reviews:                  reviews,
+		},
+	}
+}
+
+func TestDiscoverFirstCallerCancelDoesNotFailCoalescedCaller(t *testing.T) {
+	d := New()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	user := blockingUserClient(started, release, "team-a")
+	lister := namespaceLister("team-a", "team-b")
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+
+	errA := make(chan error, 1)
+
+	go func() {
+		_, err := d.Discover(ctxA, "shared", lister, user)
+		errA <- err
+	}()
+
+	<-started
+
+	resB := make(chan discoverCallResult, 1)
+
+	go func() {
+		result, err := d.Discover(context.Background(), "shared", lister, user)
+		resB <- discoverCallResult{result: result, err: err}
+	}()
+
+	// Allow caller B to join the in-flight singleflight call.
+	time.Sleep(20 * time.Millisecond)
+
+	cancelA()
+
+	select {
+	case err := <-errA:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("first caller did not return after cancellation")
+	}
+
+	close(release)
+
+	select {
+	case got := <-resB:
+		require.NoError(t, got.err)
+		assert.Equal(t, StatusRestricted, got.result.Status)
+		assert.Equal(t, []string{"team-a"}, got.result.Namespaces)
+	case <-time.After(time.Second):
+		t.Fatal("coalesced caller did not receive discovery result")
+	}
+}
+
+func TestDiscoverCoalescedCallerCancelReturnsImmediately(t *testing.T) {
+	d := New()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	user := blockingUserClient(started, release, "team-b")
+	lister := namespaceLister("team-b")
+
+	resA := make(chan discoverCallResult, 1)
+
+	go func() {
+		result, err := d.Discover(context.Background(), "shared", lister, user)
+		resA <- discoverCallResult{result: result, err: err}
+	}()
+
+	<-started
+
+	ctxB, cancelB := context.WithCancel(context.Background())
+	errB := make(chan error, 1)
+
+	go func() {
+		_, err := d.Discover(ctxB, "shared", lister, user)
+		errB <- err
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+
+	cancelB()
+
+	select {
+	case err := <-errB:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("coalesced caller did not return promptly after cancellation")
+	}
+
+	close(release)
+
+	select {
+	case got := <-resA:
+		require.NoError(t, got.err)
+		assert.Equal(t, []string{"team-b"}, got.result.Namespaces)
+	case <-time.After(time.Second):
+		t.Fatal("first caller did not receive discovery result")
+	}
 }
