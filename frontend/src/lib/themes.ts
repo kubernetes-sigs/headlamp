@@ -401,10 +401,20 @@ export function createMuiTheme(currentTheme: AppTheme) {
           },
         },
       },
+      MuiCssBaseline: {
+        styleOverrides: {
+          ':root': {
+            '--headlamp-link-active-color': '#9333ea',
+          },
+        },
+      },
       MuiLink: {
         styleOverrides: {
           root: {
             color: currentTheme.link?.color ?? '#0078D4',
+            '&:active': {
+              color: '#9333ea',
+            },
           },
         },
         defaultProps: {
@@ -525,10 +535,20 @@ export function createMuiTheme(currentTheme: AppTheme) {
             },
           },
         },
+        MuiCssBaseline: {
+          styleOverrides: {
+            ':root': {
+              '--headlamp-link-active-color': '#c084fc',
+            },
+          },
+        },
         MuiLink: {
           styleOverrides: {
             root: {
               color: '#6CB6F2',
+              '&:active': {
+                color: '#c084fc',
+              },
             },
           },
           defaultProps: {

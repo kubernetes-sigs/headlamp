@@ -16,12 +16,15 @@
 
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
 import Secret from '../../lib/k8s/secret';
+import { createMuiTheme } from '../../lib/themes';
 import Link from './Link';
 
 vi.mock('../../redux/hooks', () => ({
@@ -162,5 +165,52 @@ describe('Secret detail cache when following a resource link', () => {
     const { client, key, full } = renderSecretLink();
     expect(client.getQueryData(key)).toBe(full);
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+});
+
+describe('Link :active state styling', () => {
+  it('defines theme-aware WCAG AA purple :active color in index.css and themes for text links without affecting MuiButtonBase-root', () => {
+    const indexCss = fs.readFileSync(path.resolve(__dirname, '../../index.css'), 'utf8');
+    expect(indexCss).toMatch(/a\.MuiLink-root:active/);
+    expect(indexCss).toMatch(/a\[href\]:not\(\.MuiButtonBase-root\):active/);
+    expect(indexCss).toContain('var(--headlamp-link-active-color, #9333ea)');
+
+    const lightMuiTheme = createMuiTheme({ name: 'light', base: 'light' });
+    expect(
+      (lightMuiTheme.components?.MuiCssBaseline?.styleOverrides as any)?.[':root']?.[
+        '--headlamp-link-active-color'
+      ]
+    ).toBe('#9333ea');
+    expect(
+      (lightMuiTheme.components?.MuiLink?.styleOverrides?.root as any)?.['&:active']?.color
+    ).toBe('#9333ea');
+
+    const darkMuiTheme = createMuiTheme({ name: 'dark', base: 'dark' });
+    expect(
+      (darkMuiTheme.components?.MuiCssBaseline?.styleOverrides as any)?.[':root']?.[
+        '--headlamp-link-active-color'
+      ]
+    ).toBe('#c084fc');
+    expect(
+      (darkMuiTheme.components?.MuiLink?.styleOverrides?.root as any)?.['&:active']?.color
+    ).toBe('#c084fc');
+
+    const { container } = render(
+      <MemoryRouter>
+        <Link routeName="home">Home</Link>
+        <a href="/action" className="MuiButtonBase-root">
+          Action
+        </a>
+      </MemoryRouter>
+    );
+
+    const textLink = container.querySelector('a.MuiLink-root');
+    expect(textLink).not.toBeNull();
+    expect(textLink?.matches('a.MuiLink-root')).toBe(true);
+    expect(textLink?.matches('a[href]:not(.MuiButtonBase-root)')).toBe(true);
+
+    const buttonLink = screen.getByRole('link', { name: 'Action' });
+    expect(buttonLink.matches('a.MuiLink-root')).toBe(false);
+    expect(buttonLink.matches('a[href]:not(.MuiButtonBase-root)')).toBe(false);
   });
 });
