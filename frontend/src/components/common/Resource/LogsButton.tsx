@@ -264,7 +264,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
         if (fetchedPods.length > 0) {
           setPods(fetchedPods);
           setSelectedPodIndex('all');
-          setSelectedContainer(fetchedPods[0].spec.containers[0].name);
+          setSelectedContainer(fetchedPods[0]?.spec?.containers?.[0]?.name ?? '');
         } else {
           enqueueSnackbar(t('translation|No pods found for this workload'), {
             variant: 'warning',
