@@ -274,6 +274,7 @@
   "Services": "Services",
   "No role bindings reference this service account.": "Aucun role binding ne fait référence à ce service account.",
   "Unable to list the role bindings for this service account.": "Impossible de lister les role bindings de ce service account.",
+  "Subject": "",
   "Image Pull Secrets": "Secrets d'extraction d'image",
   "Automount Service Account Token": "Montage automatique du jeton de service account",
   "Map": "Carte",
