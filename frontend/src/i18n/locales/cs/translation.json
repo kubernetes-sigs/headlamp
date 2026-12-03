@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "Pody nasazení",
   "Description": "Popis",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "Požadovaný počet replik:",
   "Desired//context:pods": "Požadováno",

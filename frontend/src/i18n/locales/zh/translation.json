@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "通过 YAML 部署新应用",
   "Deployment pods": "部署 pod",
   "Description": "描述",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "期望的副本數：",
   "Desired//context:pods": "期望",

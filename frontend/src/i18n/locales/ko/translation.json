@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "배포된 포드",
   "Description": "설명",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "원하는 레플리카 수:",
   "Desired//context:pods": "Desired",

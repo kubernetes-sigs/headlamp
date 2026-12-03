@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "Dağıtım podları",
   "Description": "Açıklama",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "İstenen çoğaltma sayısı:",
   "Desired//context:pods": "İstenen",

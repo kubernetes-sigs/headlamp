@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "Üzembe helyezési podok",
   "Description": "Leírás",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "A replikák kívánt száma:",
   "Desired//context:pods": "Elvárt",
