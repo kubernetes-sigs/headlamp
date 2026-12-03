@@ -162,7 +162,7 @@
               class="MuiBox-root css-e0xvpb"
             >
               <a
-                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                 href="/c/minikube/pods/default/imagepullbackoff?view=logs&container=imagepullbackoff"
               >
                 imagepullbackoff

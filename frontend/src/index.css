@@ -50,3 +50,8 @@
 body {
   font-family: 'Overpass', sans-serif;
 }
+
+a.MuiLink-root:active,
+a[href]:not(.MuiButtonBase-root):active {
+  color: var(--headlamp-link-active-color, #9333ea);
+}

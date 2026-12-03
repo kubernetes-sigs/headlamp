@@ -38,7 +38,7 @@
             >
               JobSet is not enabled. 
               <a
-                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-147kpcx-MuiTypography-root-MuiLink-root"
+                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-iofeha-MuiTypography-root-MuiLink-root"
                 href="https://jobset.sigs.k8s.io/docs/installation/"
                 rel="noopener noreferrer"
                 target="_blank"
