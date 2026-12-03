@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
+import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { KubePod } from '../../../lib/k8s/pod';
 import { TestContext } from '../../../test';
 import PortForward, { PORT_FORWARD_STOP_STATUS, PORT_FORWARDS_STORAGE_KEY } from './PortForward';
@@ -27,6 +29,7 @@ const {
   mockUsePodList,
   mockIsElectron,
   mockIsDockerDesktop,
+  mockGetAuthorization,
 } = vi.hoisted(() => ({
   mockListPortForward: vi.fn(),
   mockStartPortForward: vi.fn(),
@@ -37,6 +40,7 @@ const {
   ]),
   mockIsElectron: vi.fn(() => true),
   mockIsDockerDesktop: vi.fn(() => false),
+  mockGetAuthorization: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -52,7 +56,7 @@ vi.mock('../../../lib/k8s/api/v1/portForward', () => ({
   stopOrDeletePortForward: mockStopOrDeletePortForward,
 }));
 vi.mock('../../../lib/k8s/pod', () => ({
-  default: { useList: mockUsePodList },
+  default: { useList: mockUsePodList, getAuthorization: mockGetAuthorization },
 }));
 
 const runningPortForward = {
@@ -82,22 +86,39 @@ function makePod(): KubePod {
   };
 }
 
+let queryClient: QueryClient;
+
+function TestWrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TestContext>{children}</TestContext>
+    </QueryClientProvider>
+  );
+}
+
 function renderPortForward() {
   return render(
-    <TestContext>
+    <TestWrapper>
       <PortForward containerPort={80} resource={makePod()} />
-    </TestContext>
+    </TestWrapper>
   );
 }
 
 describe('PortForward stop handler', () => {
   beforeEach(() => {
+    queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
     localStorage.clear();
     vi.clearAllMocks();
     mockUsePodList.mockReturnValue([[], null]);
     mockIsElectron.mockReturnValue(true);
     mockIsDockerDesktop.mockReturnValue(false);
     mockListPortForward.mockResolvedValue([runningPortForward]);
+    mockGetAuthorization.mockResolvedValue({ status: { allowed: true, reason: '' } });
+    vi.spyOn(KubeObject.prototype, 'getAuthorization').mockImplementation(mockGetAuthorization);
   });
 
   it('loads service pods from the resource cluster', () => {
@@ -109,9 +130,9 @@ describe('PortForward stop handler', () => {
     };
 
     render(
-      <TestContext>
+      <TestWrapper>
         <PortForward containerPort={80} resource={service as any} />
-      </TestContext>
+      </TestWrapper>
     );
 
     expect(mockUsePodList).toHaveBeenCalledWith({
@@ -244,7 +265,7 @@ describe('PortForward stop handler', () => {
     renderPortForward();
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     expect(screen.getByRole('dialog')).toHaveTextContent('my-pod (default)');
     fireEvent.change(screen.getByLabelText('translation|Local Port'), {
       target: { value: '8080' },
@@ -272,7 +293,7 @@ describe('PortForward stop handler', () => {
     mockListPortForward.mockResolvedValue([]);
     renderPortForward();
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalled());
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     fireEvent.click(screen.getByRole('button', { name: 'translation|Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(mockStartPortForward).not.toHaveBeenCalled();
@@ -315,7 +336,7 @@ describe('PortForward stop handler', () => {
     mockStartPortForward.mockRejectedValue({ message: 'port is occupied' });
     renderPortForward();
     await screen.findByLabelText(/Delete port forward/i);
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('port is occupied');
@@ -343,7 +364,7 @@ describe('PortForward stop handler', () => {
     mockStartPortForward.mockRejectedValue(failure);
     renderPortForward();
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalled());
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByLabelText(/Start port forward/i)).toBeEnabled();
@@ -391,12 +412,12 @@ describe('PortForward stop handler', () => {
       jsonData: { spec: { selector: { app: 'web', tier: 'frontend' } } },
     };
     render(
-      <TestContext>
+      <TestWrapper>
         <PortForward containerPort="http" resource={service} />
-      </TestContext>
+      </TestWrapper>
     );
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalledWith('service-cluster'));
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
     await waitFor(() =>
       expect(mockStartPortForward).toHaveBeenCalledWith(
@@ -438,12 +459,12 @@ describe('PortForward stop handler', () => {
       jsonData: { spec: { selector: { app: 'web', tier: 'frontend' } } },
     };
     render(
-      <TestContext>
+      <TestWrapper>
         <PortForward containerPort="123-abc" resource={service} />
-      </TestContext>
+      </TestWrapper>
     );
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalledWith('service-cluster'));
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     expect(screen.getByRole('dialog')).toHaveTextContent('8080');
     fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
     await waitFor(() =>
@@ -473,12 +494,12 @@ describe('PortForward stop handler', () => {
       jsonData: { spec: { selector: { app: 'web', tier: 'frontend' } } },
     };
     render(
-      <TestContext>
+      <TestWrapper>
         <PortForward containerPort="9090" resource={service} />
-      </TestContext>
+      </TestWrapper>
     );
     await waitFor(() => expect(mockListPortForward).toHaveBeenCalledWith('service-cluster'));
-    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
     await waitFor(() =>
       expect(mockStartPortForward).toHaveBeenCalledWith(
@@ -512,7 +533,7 @@ describe('PortForward stop handler', () => {
         PORT_FORWARDS_STORAGE_KEY,
         JSON.stringify([{ ...runningPortForward, id: 'busy', pod: 'other-pod', port: '30000' }])
       );
-      fireEvent.click(screen.getByLabelText(/Start port forward/i));
+      fireEvent.click(await screen.findByLabelText(/Start port forward/i));
       fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
       await waitFor(() =>
         expect(mockStartPortForward).toHaveBeenCalledWith(
@@ -555,11 +576,173 @@ describe('PortForward stop handler', () => {
     const pod = makePod();
     pod.status.phase = 'Failed';
     render(
-      <TestContext>
+      <TestWrapper>
         <PortForward containerPort={80} resource={pod} />
-      </TestContext>
+      </TestWrapper>
     );
     expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
     expect(mockListPortForward).not.toHaveBeenCalled();
+  });
+
+  it('does not call Pod.useList for Pod resources and resolves named ports from the Pod spec', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    mockStartPortForward.mockResolvedValue({
+      ...runningPortForward,
+      port: '9090',
+      targetPort: '8080',
+    });
+
+    const pod = makePod();
+    pod.spec.containers = [
+      { name: 'web', image: 'nginx', ports: [{ name: 'http', containerPort: 8080 }] } as any,
+    ];
+
+    render(
+      <TestWrapper>
+        <PortForward containerPort="http" resource={pod} />
+      </TestWrapper>
+    );
+
+    expect(mockUsePodList).not.toHaveBeenCalled();
+
+    const startBtn = await screen.findByLabelText(/Start port forward/i);
+    fireEvent.click(startBtn);
+
+    const confirmBtn = await screen.findByRole('button', { name: /Start|Apply/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        8080,
+        '',
+        'default',
+        undefined,
+        'localhost',
+        undefined
+      );
+    });
+  });
+
+  it('renders without throwing when a Pod has undefined status', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    const pod = makePod();
+    delete (pod as any).status;
+
+    render(
+      <TestWrapper>
+        <PortForward containerPort={80} resource={pod} />
+      </TestWrapper>
+    );
+
+    expect(mockUsePodList).not.toHaveBeenCalled();
+    expect(await screen.findByLabelText(/Start port forward/i)).toBeInTheDocument();
+  });
+
+  it('resolves named ports from jsonData.spec when resource is a base KubeObject wrapping a Pod', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    mockStartPortForward.mockResolvedValue({
+      ...runningPortForward,
+      port: '9090',
+      targetPort: '8080',
+    });
+
+    const podJson = makePod();
+    podJson.spec.containers = [
+      { name: 'web', image: 'nginx', ports: [{ name: 'http', containerPort: 8080 }] } as any,
+    ];
+    const wrappedPod = new KubeObject(podJson, 'test-cluster');
+
+    render(
+      <TestWrapper>
+        <PortForward containerPort="http" resource={wrappedPod} />
+      </TestWrapper>
+    );
+
+    expect(mockUsePodList).not.toHaveBeenCalled();
+
+    const startBtn = await screen.findByLabelText(/Start port forward/i);
+    fireEvent.click(startBtn);
+
+    const confirmBtn = await screen.findByRole('button', { name: /Start|Apply/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        8080,
+        '',
+        'default',
+        undefined,
+        'localhost',
+        undefined
+      );
+    });
+  });
+
+  it('does not render when a base KubeObject wrapping a Pod has Failed status in jsonData', () => {
+    const podJson = makePod();
+    podJson.status.phase = 'Failed';
+    const wrappedPod = new KubeObject(podJson, 'test-cluster');
+
+    render(
+      <TestWrapper>
+        <PortForward containerPort={80} resource={wrappedPod} />
+      </TestWrapper>
+    );
+
+    expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
+    expect(mockListPortForward).not.toHaveBeenCalled();
+  });
+
+  it('hides start and restart controls when portforward create is unauthorized while keeping stop and delete', async () => {
+    mockGetAuthorization.mockResolvedValue({ status: { allowed: false, reason: 'forbidden' } });
+    mockListPortForward.mockResolvedValue([]);
+
+    const pod = new KubeObject(makePod(), 'test-cluster');
+    const idleRender = render(
+      <TestWrapper>
+        <PortForward containerPort={80} resource={pod} />
+      </TestWrapper>
+    );
+
+    await waitFor(() => {
+      expect(mockGetAuthorization).toHaveBeenCalledWith(
+        'create',
+        { subresource: 'portforward', namespace: 'default' },
+        'test-cluster'
+      );
+    });
+    expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
+    idleRender.unmount();
+
+    // Stopped port-forward: restart must be hidden, delete must remain available
+    mockListPortForward.mockResolvedValue([
+      { ...runningPortForward, status: PORT_FORWARD_STOP_STATUS },
+    ]);
+    const stoppedRender = render(
+      <TestWrapper>
+        <PortForward containerPort={80} resource={new KubeObject(makePod(), 'test-cluster')} />
+      </TestWrapper>
+    );
+
+    expect(await screen.findByLabelText(/Delete port forward/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
+    stoppedRender.unmount();
+
+    // Running port-forward: stop must remain available
+    mockListPortForward.mockResolvedValue([runningPortForward]);
+    const runningRender = render(
+      <TestWrapper>
+        <PortForward containerPort={80} resource={new KubeObject(makePod(), 'test-cluster')} />
+      </TestWrapper>
+    );
+
+    expect(await screen.findByLabelText(/Stop port forward/i)).toBeInTheDocument();
+    runningRender.unmount();
   });
 });
