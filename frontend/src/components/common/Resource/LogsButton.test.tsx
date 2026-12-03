@@ -1152,4 +1152,45 @@ describe('LogsButton', () => {
     // (default was ['error', 'warn', 'info'], so unchecking INFO leaves ['error', 'warn'])
     expect(result.current[0]).toEqual(['error', 'warn']);
   });
+
+  it.each([
+    { name: 'empty containers', spec: { containers: [] } },
+    { name: 'missing containers', spec: {} },
+    { name: 'missing spec', spec: undefined },
+  ])('does not throw when the first fetched pod has $name', async ({ spec }) => {
+    mockClusterFetch.mockResolvedValue({
+      json: async () => ({
+        items: [
+          {
+            kind: 'Pod',
+            metadata: { name: 'test-pod', namespace: 'default', uid: 'pod-1' },
+            spec,
+          },
+        ],
+      }),
+    });
+
+    mockActivityLaunch.mockClear();
+    mockEnqueueSnackbar.mockClear();
+
+    render(
+      <TestContext>
+        <LogsButton item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show logs' }));
+
+    const activityContent = mockActivityLaunch.mock.calls[0][0].content;
+    render(<TestContext>{activityContent}</TestContext>);
+
+    await waitFor(() => {
+      expect(mockClusterFetch).toHaveBeenCalled();
+    });
+
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.stringContaining('Failed to fetch pods'),
+      expect.anything()
+    );
+    expect(screen.getByTestId('mock-log-viewer')).toBeInTheDocument();
+  });
 });
