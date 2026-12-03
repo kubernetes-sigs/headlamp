@@ -562,4 +562,61 @@ describe('PortForward stop handler', () => {
     expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
     expect(mockListPortForward).not.toHaveBeenCalled();
   });
+
+  it('does not call Pod.useList for Pod resources and resolves named ports from the Pod spec', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    mockStartPortForward.mockResolvedValue({
+      ...runningPortForward,
+      port: '9090',
+      targetPort: '8080',
+    });
+
+    const pod = makePod();
+    pod.spec.containers = [
+      { name: 'web', image: 'nginx', ports: [{ name: 'http', containerPort: 8080 }] } as any,
+    ];
+
+    render(
+      <TestContext>
+        <PortForward containerPort="http" resource={pod} />
+      </TestContext>
+    );
+
+    expect(mockUsePodList).not.toHaveBeenCalled();
+
+    const startBtn = await screen.findByLabelText(/Start port forward/i);
+    fireEvent.click(startBtn);
+
+    const confirmBtn = await screen.findByRole('button', { name: /Start|Apply/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        8080,
+        '',
+        'default',
+        undefined,
+        'localhost',
+        undefined
+      );
+    });
+  });
+
+  it('renders without throwing when a Pod has undefined status', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    const pod = makePod();
+    delete (pod as any).status;
+
+    render(
+      <TestContext>
+        <PortForward containerPort={80} resource={pod} />
+      </TestContext>
+    );
+
+    expect(mockUsePodList).not.toHaveBeenCalled();
+    expect(await screen.findByLabelText(/Start port forward/i)).toBeInTheDocument();
+  });
 });
