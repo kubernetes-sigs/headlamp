@@ -142,4 +142,56 @@ describe('GraphSourcesView', () => {
 
     await waitFor(() => expect(screen.queryByText('Services')).not.toBeInTheDocument());
   });
+
+  it('supports Select All and Deselect All actions with appropriate disabled states', () => {
+    const setSelectedSources = vi.fn();
+    const { rerender } = render(
+      <GraphSourcesView
+        sources={[workloads, services]}
+        sourceData={new Map()}
+        selectedSources={new Set(['pods'])}
+        toggleSource={vi.fn()}
+        setSelectedSources={setSelectedSources}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button'));
+
+    const selectAll = screen.getByRole('button', { name: 'Select All' });
+    const deselectAll = screen.getByRole('button', { name: 'Deselect All' });
+    expect(selectAll).toBeEnabled();
+    expect(deselectAll).toBeEnabled();
+
+    fireEvent.click(selectAll);
+    expect(setSelectedSources).toHaveBeenCalledWith(new Set(['pods', 'deployments', 'services']));
+
+    fireEvent.click(deselectAll);
+    expect(setSelectedSources).toHaveBeenCalledWith(new Set());
+
+    rerender(
+      <GraphSourcesView
+        sources={[workloads, services]}
+        sourceData={new Map()}
+        selectedSources={new Set(['pods', 'deployments', 'services'])}
+        toggleSource={vi.fn()}
+        setSelectedSources={setSelectedSources}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Select All' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deselect All' })).toBeEnabled();
+
+    rerender(
+      <GraphSourcesView
+        sources={[workloads, services]}
+        sourceData={new Map()}
+        selectedSources={new Set()}
+        toggleSource={vi.fn()}
+        setSelectedSources={setSelectedSources}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Select All' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Deselect All' })).toBeDisabled();
+  });
 });
