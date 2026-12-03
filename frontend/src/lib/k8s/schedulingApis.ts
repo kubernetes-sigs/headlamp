@@ -27,7 +27,6 @@ import SchedulingWorkload from './schedulingWorkload';
 export type ClustersByVersion = Record<string, string[]>;
 
 const NO_VERSIONS: ClustersByVersion = {};
-const NO_CLUSTERS: string[] = [];
 const NO_ITEMS: KubeObject[] = [];
 
 /**
@@ -142,35 +141,11 @@ export function useSchedulingApisEnabled(): boolean {
   return useSchedulingApiClusters().length > 0;
 }
 
-const versionedClasses = new Map<string, KubeObjectClass>();
-
 /**
- * The class with its API version fixed to one of the versions it declares.
+ * Lists a resource from the clusters that serve it.
  *
- * A list resolves one endpoint for every cluster it is given, by racing the declared
- * versions against the first of them, so clusters on different versions can only be
- * listed together once each list is held to a single version.
- * @param resourceClass - The class to fix the version of.
- * @param apiVersion - One of the versions the class declares.
- * @returns A subclass that declares only that version, the same one on every call.
- */
-export function withApiVersion<C extends KubeObjectClass>(resourceClass: C, apiVersion: string): C {
-  const key = `${resourceClass.kind}:${apiVersion}`;
-  let versioned = versionedClasses.get(key);
-  if (!versioned) {
-    versioned = class extends (resourceClass as any) {
-      static apiVersion = apiVersion;
-      // The endpoint is cached on the class, and statics are inherited, so the cache of
-      // the unversioned class has to be shadowed for this one to build its own.
-      static _internalApiEndpoint = undefined;
-    } as unknown as KubeObjectClass;
-    versionedClasses.set(key, versioned);
-  }
-  return versioned as C;
-}
-
-/**
- * Lists a resource from the clusters that serve it, asking each one for its own version.
+ * The list resolves the version of each cluster on its own, so clusters on different
+ * versions can be listed together.
  * @param resourceClass - The class to list.
  * @param clustersByVersion - The clusters to list from, per version they serve.
  * @param namespace - The namespaces to list from.
@@ -181,17 +156,7 @@ export function useListPerVersion(
   clustersByVersion: ClustersByVersion,
   namespace?: string[]
 ): KubeObject[] | null {
-  const { apiVersion } = resourceClass;
-  const versions = Array.isArray(apiVersion) ? apiVersion : [apiVersion];
-
-  // The declared versions are fixed per class, so the same hooks run on every render.
-  const lists = versions.map(version => {
-    const clusters = clustersByVersion[version] ?? NO_CLUSTERS;
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    const [items] = withApiVersion(resourceClass, version).useList({ namespace, clusters });
-    return clusters.length > 0 ? items : NO_ITEMS;
-  });
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => (lists.includes(null) ? null : (lists as KubeObject[][]).flat()), lists);
+  const clusters = useMemo(() => Object.values(clustersByVersion).flat(), [clustersByVersion]);
+  const [items] = resourceClass.useList({ namespace, clusters });
+  return clusters.length > 0 ? items : NO_ITEMS;
 }

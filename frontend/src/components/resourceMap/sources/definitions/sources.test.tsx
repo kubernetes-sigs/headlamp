@@ -68,11 +68,8 @@ const V1BETA1 = 'scheduling.k8s.io/v1beta1';
 const V1ALPHA3 = 'scheduling.k8s.io/v1alpha3';
 const V1ALPHA2 = 'scheduling.k8s.io/v1alpha2';
 
-const askedVersions = (useList: { mock: { calls: any[][]; contexts: any[] } }) =>
-  useList.mock.calls.map((call, index) => [
-    useList.mock.contexts[index].apiVersion,
-    call[0].clusters,
-  ]);
+const askedClusters = (useList: { mock: { calls: any[][] } }) =>
+  useList.mock.calls.map(call => call[0].clusters);
 
 const findGroup = (sources: GraphSource[], id: string) =>
   sources.find(source => source.id === id && 'sources' in source) as Extract<
@@ -236,7 +233,7 @@ describe('useGetAllSources', () => {
     ]);
   });
 
-  it('asks each cluster for the PodGroup version it serves', () => {
+  it('lists PodGroup from every serving cluster, whatever version it serves', () => {
     vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'older']);
     vi.mocked(usePodGroupClustersByVersion).mockReturnValue({
       [V1BETA1]: ['beta'],
@@ -248,11 +245,7 @@ describe('useGetAllSources', () => {
     const podGroupSource = findLeaf(sources.current, 'scheduling.k8s.io/PodGroup')!;
     renderHook(() => podGroupSource.useData());
 
-    expect(askedVersions(useList)).toEqual([
-      [V1BETA1, ['beta']],
-      [V1ALPHA3, []],
-      [V1ALPHA2, ['older']],
-    ]);
+    expect(askedClusters(useList)).toEqual([['beta', 'older']]);
   });
 
   it('shows the scheduling kinds with their own icons in the source picker', () => {
@@ -287,7 +280,7 @@ describe('useGetAllSources', () => {
     const compositeSource = findLeaf(sources.current, 'scheduling.k8s.io/CompositePodGroup')!;
     renderHook(() => compositeSource.useData());
 
-    expect(askedVersions(useList)).toEqual([[V1ALPHA3, ['composite']]]);
+    expect(askedClusters(useList)).toEqual([['composite']]);
   });
 
   it('keeps Gateway sources group-gated without adding undiscovered L4 kinds', () => {
