@@ -136,10 +136,16 @@ describe('IndexedDB failures', () => {
     ['rename', () => updateStatelessClusterKubeconfig('', 'new', 'test')],
   ] as const)(
     'rejects %s cursor processing errors and releases the queue',
-    async (_, operation) => {
-      await storeStatelessClusterKubeconfig(btoa('contexts: [invalid yaml'));
+    async (kind, operation) => {
+      await storeStatelessClusterKubeconfig(btoa(`contexts: [invalid yaml\n# ${kind}`));
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      await expect(enqueueConfigOperation<unknown>(operation)).rejects.toBeInstanceOf(Error);
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      if (kind === 'lookup' || kind === 'delete') {
+        await expect(enqueueConfigOperation<unknown>(operation)).resolves.toBeNull();
+        expect(warning).toHaveBeenCalled();
+      } else {
+        await expect(enqueueConfigOperation<unknown>(operation)).rejects.toBeInstanceOf(Error);
+      }
       await expect(enqueueConfigOperation(async () => 'released')).resolves.toBe('released');
     }
   );
@@ -618,10 +624,12 @@ describe('fetchStatelessClusterKubeConfigs', () => {
       try {
         // Another tab adds the document before this tab's next configuration poll.
         await storeStatelessClusterKubeconfig(document);
-        await expect(findKubeconfigByClusterName('management')).resolves.toBe(document);
+        await expect(findKubeconfigByClusterName('management')).resolves.toBe(
+          displayedName === 'management' ? document : null
+        );
         await expect(getRequestKubeconfig('management')).resolves.toBeNull();
         await expect(getRequestKubeconfig('ordinary')).resolves.toBe(document);
-        await expect(findKubeconfigByClusterName(member.name)).resolves.toBe(document);
+        await expect(findKubeconfigByClusterName(member.name)).resolves.toBeNull();
         await expect(getRequestKubeconfig(member.name)).resolves.toBeNull();
         await expect(getRequestKubeconfig('local-member')).resolves.toBe(document);
 
@@ -642,7 +650,9 @@ describe('fetchStatelessClusterKubeConfigs', () => {
 
         // Without a discovered member, even the management name follows the usual lookup.
         store.dispatch(setConfig({ clusters: { management: hub }, isDynamicClusterEnabled: true }));
-        await expect(getRequestKubeconfig('management')).resolves.toBe(document);
+        await expect(getRequestKubeconfig('management')).resolves.toBe(
+          displayedName === 'management' ? document : null
+        );
       } finally {
         store.dispatch(
           setConfig({
@@ -1156,5 +1166,28 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
 
     await inFlight;
     expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'contexts: [broken',
+    'contexts: [null]',
+    'contexts:\n- name: bad',
+    'contexts:\n- name: 42\n  context: {}',
+    'contexts:\n- name: valid\n  context: {}\n- name: null\n  context: {}',
+  ])('warns and skips malformed stored contexts before matching: %s', async invalidYaml => {
+    const valid = btoa('apiVersion: v1\nkind: Config\ncontexts:\n- name: valid\n  context: {}');
+    const invalid = btoa(invalidYaml);
+    await storeStatelessClusterKubeconfig(valid);
+    await storeStatelessClusterKubeconfig(invalid);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(findKubeconfigByClusterName('valid')).resolves.toBe(valid);
+      await expect(findKubeconfigByClusterName('missing')).resolves.toBeNull();
+      expect(warning).toHaveBeenCalledTimes(1);
+      await expect(deleteClusterKubeconfig('missing')).resolves.toBeNull();
+      await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([valid, invalid]);
+    } finally {
+      warning.mockRestore();
+    }
   });
 });

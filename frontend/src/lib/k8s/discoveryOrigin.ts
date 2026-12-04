@@ -90,7 +90,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     }
 
     // A stored context can also match by its original name, before or after a browser rename.
-    const lookup = findKubeconfigByClusterName(name);
+    const lookup = findKubeconfigByClusterName(name, undefined, true);
     pendingLookups.set(name, lookup);
     const finishLookup = (browserRoutePossible: boolean) => {
       if (pendingLookups.get(name) !== lookup) return;

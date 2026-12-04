@@ -20,7 +20,6 @@ import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
-import { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import {
   ConfigState,
   setStatelessClustersUnavailable,
@@ -30,6 +29,7 @@ import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
+import { findMatchingContexts } from './findMatchingContexts';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
@@ -291,49 +291,6 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
 }
 
 /**
- * Finds the kubeconfig and context with the matching cluster name or custom name in headlamp_info.
- * @param clusterID The ID for a cluster, composed of the kubeconfig path and cluster name
- * @param clusterName The name of the cluster to find.
- * @param parsedKubeconfig The parsed kubeconfig object.
- * @returns An object containing the matching kubeconfig and context.
- */
-export function findMatchingContexts(
-  clusterName: string,
-  parsedKubeconfig: KubeconfigObject,
-  clusterID?: string
-) {
-  let matchingContext;
-  let matchingKubeconfig;
-
-  // Note: currently clusterID is being used for non dynamic clusters only
-  if (clusterID) {
-    // Find source for the kubeconfig
-    const source = parsedKubeconfig.contexts.find(
-      context => context.context.clusterID === clusterID
-    )?.context.source;
-
-    // Find the context with the matching clusterID
-    if (source === 'kubeconfig') {
-      matchingKubeconfig = parsedKubeconfig.contexts.find(
-        context => context.context.clusterID === clusterID
-      );
-    }
-  } else {
-    // Find the context with the matching cluster name or custom name in headlamp_info
-    matchingContext = parsedKubeconfig.contexts.find(
-      context =>
-        context.name === clusterName ||
-        context.context.extensions?.find(extension => extension.name === 'headlamp_info')?.extension
-          .customName === clusterName
-    );
-
-    matchingKubeconfig = parsedKubeconfig.contexts.find(context => context.name === clusterName);
-  }
-
-  return { matchingKubeconfig, matchingContext };
-}
-
-/**
  * Finds and replaces a kubeconfig by cluster name.
  * @param clusterName - The name of the cluster to find and replace.
  * @param kubeconfig - The base64 encoded kubeconfig to replace the existing one with.
@@ -553,5 +510,7 @@ const exportFunctions = {
   // @deprecated - use isEqualClusterConfigs instead
   processClusterComparison: isEqualClusterConfigs,
 };
+
+export { findMatchingContexts };
 
 export default exportFunctions;
