@@ -20,6 +20,7 @@ import { isEqual } from 'lodash';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHistory, useLocation } from 'react-router-dom';
+import { ClusterNavigationPendingContext } from '../ClusterRouter';
 import { useAutoConnectClusters } from '../../../helpers/clusterAutoConnect';
 import {
   getClusterSource,
@@ -44,20 +45,21 @@ import RecentClusters from './RecentClusters';
 
 export default function Home() {
   const history = useHistory();
-  const location = useLocation<{ fromAuthChooser?: boolean }>();
+  const location = useLocation<{ fromAuthChooser?: boolean; showClusterChooser?: boolean }>();
+  const navigationPending = React.useContext(ClusterNavigationPendingContext);
   const clusters = useClustersConf();
   const sources = useTypedSelector(state => state.config.clusterSources);
   // Keep users on the chooser when they leave a cluster's auth screen.
   const fromAuthChooser = location.state?.fromAuthChooser;
 
-  if (!isElectron() && clusters && Object.keys(clusters).length === 1) {
+  if (!navigationPending && !isElectron() && clusters && Object.keys(clusters).length === 1) {
     const cluster = Object.keys(clusters)[0];
     const clusterPath = formatClusterPathParam([cluster]);
     const isLogout = new URLSearchParams(location.search).get('logout') === 'true';
     if (isLogout) {
       history.push(createRouteURL('login', { clusterPathParam: clusterPath }) + '?logout=true');
       return null;
-    } else if (!fromAuthChooser && !hasConfiguredClusterSources(sources)) {
+    } else if (!fromAuthChooser && !location.state?.showClusterChooser && !hasConfiguredClusterSources(sources)) {
       history.push(createRouteURL('cluster', { clusterPathParam: clusterPath }));
       return null;
     }

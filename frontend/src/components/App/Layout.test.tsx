@@ -24,7 +24,7 @@ import {
   setRuntimeBackstageOrigins,
 } from '../../helpers/backstageMessageReceiver';
 import { pluginsLoaded } from '../../plugin/pluginsSlice';
-import { setConfig, setStatelessConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig, setStatelessConfigError } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
 import store from '../../redux/stores/store';
 import { uiSlice } from '../../redux/uiSlice';
@@ -135,13 +135,17 @@ import { getSavedNamespaces } from '../../lib/storage';
 import { getUserSelectedThemeName } from '../../lib/themes';
 import { useSetting } from '../../settings/useAdminSettings';
 import { fetchStatelessClusterKubeConfigs } from '../../stateless/';
-import Layout from './Layout';
+import Layout, { initialSettingsPreparationTarget } from './Layout';
 
-function renderLayout(urlPrefix?: string, customStore?: ReturnType<typeof configureStore>) {
+function renderLayout(
+  urlPrefix?: string,
+  customStore?: ReturnType<typeof configureStore>,
+  urlSearchParams?: Record<string, string>
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TestContext urlPrefix={urlPrefix} store={customStore}>
+      <TestContext urlPrefix={urlPrefix} urlSearchParams={urlSearchParams} store={customStore}>
         <Layout />
       </TestContext>
     </QueryClientProvider>
@@ -282,6 +286,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError(null));
     vi.clearAllMocks();
     vi.mocked(isBackstage).mockReturnValue(false);
     vi.mocked(request).mockResolvedValue({ clusters: [] });
@@ -301,6 +306,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError(null));
     vi.restoreAllMocks();
   });
 
@@ -484,6 +490,62 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     expect(view.queryByTestId('error-page')).not.toBeInTheDocument();
     expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a direct settings target actionable when initial configuration fails', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+
+    const view = renderLayout('/settings/cluster', undefined, { c: 'cluster-a' });
+
+    expect(
+      await view.findByRole('heading', { name: 'Could not open cluster' })
+    ).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+  });
+
+  it('stops observing a loaded settings target when its selector is cleared', () => {
+    const target = 'cluster-a';
+    const clusters = { [target]: { name: target, auth_type: '' } };
+
+    expect(initialSettingsPreparationTarget(target, true, null)).toEqual([target]);
+    expect(initialSettingsPreparationTarget(target, true, clusters)).toBeUndefined();
+    expect(initialSettingsPreparationTarget(null, true, clusters)).toBeUndefined();
+  });
+
+  it('reports an initial stored-config failure with Retry and Back actions', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError('stored configuration unavailable'));
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(getCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({});
+    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+
+    const view = renderLayout();
+
+    expect(view.getByRole('heading', { name: 'Could not open cluster' })).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(view.getByRole('link', { name: 'Back to clusters' })).toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+  });
+
+  it('returns to the cluster chooser after an initial stored-config failure', () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError('stored configuration unavailable'));
+    vi.mocked(useCluster).mockReturnValue(null);
+    vi.mocked(getCluster).mockReturnValue(null);
+    vi.mocked(useClustersConf).mockReturnValue({});
+    vi.mocked(useSelectedClusters).mockReturnValue([]);
+
+    const view = renderLayout();
+
+    expect(view.queryByRole('heading', { name: 'Could not open cluster' })).not.toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(view.getByTestId('route-switcher')).toBeInTheDocument();
   });
 
   it('mounts routes only once browser-stored clusters have loaded', async () => {
