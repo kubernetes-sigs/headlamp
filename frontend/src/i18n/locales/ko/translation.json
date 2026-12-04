@@ -987,6 +987,7 @@
   "Renew Time": "갱신 시간",
   "Holder": "Holder",
   "Container Limits": "컨테이너 한도",
+  "{{ type }} Limits": "",
   "Default Request": "기본 요청",
   "Max": "최대",
   "Min": "최소",

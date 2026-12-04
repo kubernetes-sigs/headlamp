@@ -994,6 +994,7 @@
   "Renew Time": "",
   "Holder": "",
   "Container Limits": "",
+  "{{ type }} Limits": "",
   "Default Request": "",
   "Max": "",
   "Min": "",

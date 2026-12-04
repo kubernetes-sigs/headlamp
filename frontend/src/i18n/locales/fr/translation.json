@@ -1001,6 +1001,7 @@
   "Renew Time": "Temps de renouvellement",
   "Holder": "Détenteur",
   "Container Limits": "Limites du conteneur",
+  "{{ type }} Limits": "",
   "Default Request": "Demande par défaut",
   "Max": "Max",
   "Min": "Min",

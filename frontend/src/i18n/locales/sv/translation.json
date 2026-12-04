@@ -994,6 +994,7 @@
   "Renew Time": "Förnya tid",
   "Holder": "Innehavare",
   "Container Limits": "Containergränser",
+  "{{ type }} Limits": "",
   "Default Request": "Standardbegäran",
   "Max": "Max",
   "Min": "Min",
