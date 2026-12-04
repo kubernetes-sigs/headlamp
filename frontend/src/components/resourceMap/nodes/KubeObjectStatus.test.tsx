@@ -19,6 +19,7 @@ import CertificateSigningRequest from '../../../lib/k8s/certificateSigningReques
 import CompositePodGroup, {
   COMPOSITE_POD_GROUP_INITIALLY_SCHEDULED_CONDITION,
 } from '../../../lib/k8s/compositePodGroup';
+import Pod from '../../../lib/k8s/pod';
 import PodGroup, {
   POD_GROUP_INITIALLY_SCHEDULED_CONDITION,
   POD_GROUP_SCHEDULED_CONDITION,
@@ -139,5 +140,35 @@ describe('getStatus for a CompositePodGroup', () => {
         ])
       )
     ).toBe('success');
+  });
+});
+
+describe('getStatus for a Pod', () => {
+  const makePod = (status?: Record<string, any>) =>
+    new Pod({
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { uid: 'pod-1', name: 'pod-1', namespace: 'default' },
+      spec: { containers: [] },
+      ...(status !== undefined ? { status } : {}),
+    } as any);
+
+  it('does not crash when pod.status is undefined', () => {
+    expect(getStatus(makePod())).toBe('success');
+  });
+
+  it('does not crash when pod.status.conditions is undefined', () => {
+    expect(getStatus(makePod({ phase: 'Running' }))).toBe('warning');
+    expect(getStatus(makePod({ phase: 'Succeeded' }))).toBe('success');
+  });
+
+  it.each([
+    [{ phase: 'Failed' }, 'error'],
+    [{ phase: 'Pending' }, 'warning'],
+    [{ phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }] }, 'success'],
+    [{ phase: 'Running', conditions: [{ type: 'Ready', status: 'False' }] }, 'warning'],
+    [{ phase: 'Succeeded', conditions: [] }, 'success'],
+  ])('maps pod status %j to %s', (status, expected) => {
+    expect(getStatus(makePod(status))).toBe(expected);
   });
 });

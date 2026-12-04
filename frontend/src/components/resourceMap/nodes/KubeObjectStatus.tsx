@@ -31,12 +31,12 @@ const POD_GROUP_API_GROUP = 'scheduling.k8s.io';
  * Status is determined based on phase and conditions
  */
 function getPodStatus(pod: Pod): KubeObjectStatus {
-  const phase = pod.status.phase;
+  const phase = pod.status?.phase;
 
   if (phase === 'Failed') {
     return 'error';
   } else if (phase === 'Succeeded' || phase === 'Running') {
-    const readyCondition = pod.status.conditions.find(condition => condition.type === 'Ready');
+    const readyCondition = pod.status?.conditions?.find(condition => condition.type === 'Ready');
     if (readyCondition?.status === 'True' || phase === 'Succeeded') {
       return 'success';
     } else {
