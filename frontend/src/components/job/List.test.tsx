@@ -72,4 +72,58 @@ describe('JobsListRenderer', () => {
     expect(button.props.buttonStyle).toBe('menu');
     expect(button.props.afterConfirm).toBe(closeMenu);
   });
+
+  it('correctly calculates completions and defaults spec.completions to 1 without rendering undefined', () => {
+    render(<JobsListRenderer jobs={[fakeJob]} />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const completionsCol = props.columns.find((c: any) => c.id === 'completions');
+
+    // Standard non-parallel Job with omitted spec.completions and no succeeded count
+    const nonParallelRunningJob: any = {
+      spec: { template: {} },
+      status: {},
+    };
+    expect(completionsCol.getValue(nonParallelRunningJob)).toBe('0/1');
+
+    // Job with status.succeeded = 1 and omitted spec.completions
+    const nonParallelCompletedJob: any = {
+      spec: { template: {} },
+      status: { succeeded: 1 },
+    };
+    expect(completionsCol.getValue(nonParallelCompletedJob)).toBe('1/1');
+
+    // Job with explicit spec.completions = 5 and status.succeeded = 2
+    const parallelJob: any = {
+      spec: { completions: 5, parallelism: 2 },
+      status: { succeeded: 2 },
+    };
+    expect(completionsCol.getValue(parallelJob)).toBe('2/5');
+
+    // Work-queue Job with explicit parallelism but omitted completions displays succeeded count
+    const workQueueJob: any = {
+      spec: { parallelism: 5 },
+      status: { succeeded: 3 },
+    };
+    expect(completionsCol.getValue(workQueueJob)).toBe('3');
+
+    // Bare Job without spec or status
+    const bareJob: any = {};
+    expect(completionsCol.getValue(bareJob)).toBe('-');
+  });
+
+  it('sorts completions safely even with undefined spec or status', () => {
+    render(<JobsListRenderer jobs={[fakeJob]} />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const completionsCol = props.columns.find((c: any) => c.id === 'completions');
+
+    const jobA: any = { status: { succeeded: 1 }, spec: { completions: 3 } };
+    const jobB: any = { status: { succeeded: 2 }, spec: { completions: 3 } };
+    const jobBare: any = {};
+
+    expect(completionsCol.sort(jobA, jobB)).toBeLessThan(0);
+    expect(completionsCol.sort(jobB, jobA)).toBeGreaterThan(0);
+    expect(() => completionsCol.sort(jobA, jobBare)).not.toThrow();
+  });
 });
