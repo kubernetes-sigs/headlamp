@@ -318,6 +318,51 @@ describe('ActionsNotifier', () => {
       expect(mockCloseSnackbar).toHaveBeenCalledWith(firstKey);
     });
 
+    it('uses updated dispatch when dispatch prop changes across rerenders', () => {
+      const firstDispatch = vi.fn();
+      const secondDispatch = vi.fn();
+
+      const { rerender } = renderPure(
+        {
+          'btn-action-1': {
+            id: 'btn-action-1',
+            message: 'First action',
+            buttons: [{ label: 'First Undo', actionToDispatch: 'FIRST_UNDO' }],
+          },
+        },
+        firstDispatch
+      );
+
+      rerender(
+        <Router history={history}>
+          <PureActionsNotifier
+            clusterActions={{
+              'btn-action-1': {
+                id: 'btn-action-1',
+                message: 'First action',
+                buttons: [{ label: 'First Undo', actionToDispatch: 'FIRST_UNDO' }],
+              },
+              'btn-action-2': {
+                id: 'btn-action-2',
+                message: 'Second action',
+                buttons: [{ label: 'Second Undo', actionToDispatch: 'SECOND_UNDO' }],
+              },
+            }}
+            dispatch={secondDispatch}
+          />
+        </Router>
+      );
+
+      expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(2);
+      const secondOptions = mockEnqueueSnackbar.mock.calls[1][1];
+      const SecondActionComponent = secondOptions.action;
+      render(<SecondActionComponent />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Second Undo' }));
+      expect(secondDispatch).toHaveBeenCalledWith({ type: 'SECOND_UNDO' });
+      expect(firstDispatch).not.toHaveBeenCalled();
+    });
+
     it('dismisses all open snackbars upon unmount', () => {
       const { unmount } = renderPure({
         actionA: {
