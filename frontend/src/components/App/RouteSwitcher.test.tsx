@@ -208,4 +208,36 @@ describe('RouteSwitcher', () => {
       });
     }
   );
+
+  it('redirects to chooser when requiresAuth is true and no cluster is selected', async () => {
+    vi.mocked(useCluster).mockReturnValue(null);
+    vi.mocked(getCluster).mockReturnValue(null);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/cluster-free-auth']}>
+            <CurrentPath />
+            <AuthRoute
+              path="/cluster-free-auth"
+              sidebar={null}
+              requiresAuth
+              requiresCluster={false}
+              requiresToken={() => true}
+            >
+              <div>Protected content</div>
+            </AuthRoute>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('current-route')).toHaveTextContent(/^\/$/);
+    });
+    expect(screen.queryByText('Protected content')).not.toBeInTheDocument();
+  });
 });
