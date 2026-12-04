@@ -19,6 +19,7 @@ import { loadClusterSettings } from '../../../../helpers/clusterSettings';
 import { ClusterTags, getClusterConfigIdentity } from '../../../../helpers/clusterTags';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
+import { hasClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
 import type { ConfigState, setConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { storeStatelessClusterKubeconfig } from '../../../../stateless';
@@ -26,6 +27,10 @@ import { deleteClusterKubeconfig } from '../../../../stateless/deleteClusterKube
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
 import { getCluster, getSelectedClusters } from '../../../cluster';
+import {
+  completeClusterConnectionPreparation,
+  releaseImportedClusterConnection,
+} from '../../../preparedClusterConnection';
 import type { Cluster } from '../../cluster';
 import type { ClusterRequest } from './clusterRequests';
 import { clusterRequest, post, request } from './clusterRequests';
@@ -143,7 +148,7 @@ export async function setCluster(clusterReq: ClusterRequest) {
 
   if (kubeconfig) {
     await storeStatelessClusterKubeconfig(kubeconfig);
-    return request(
+    const parsed = await request(
       '/parseKubeConfig',
       {
         method: 'POST',
@@ -156,6 +161,17 @@ export async function setCluster(clusterReq: ClusterRequest) {
       false,
       false
     );
+    if (!hasClusterPreOpenHooks() && Array.isArray(parsed?.clusters)) {
+      for (const cluster of parsed.clusters) {
+        completeClusterConnectionPreparation(cluster.name, {
+          stored: true,
+          kubeconfig,
+        });
+      }
+    } else if (Array.isArray(parsed?.clusters)) {
+      for (const cluster of parsed.clusters) releaseImportedClusterConnection(cluster.name);
+    }
+    return parsed;
   }
 
   return request(
