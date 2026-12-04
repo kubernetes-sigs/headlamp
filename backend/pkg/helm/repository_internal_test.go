@@ -17,6 +17,7 @@ limitations under the License.
 package helm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -762,8 +763,9 @@ func TestDynamicRepositoryQuotaBoundsStoreEntriesAndIndexes(t *testing.T) {
 	}))
 	t.Cleanup(oversized.Close)
 
-	getter := &boundedDynamicRepositoryGetter{
+	getter := &boundedRepositoryGetter{
 		entry: &repo.Entry{URL: oversized.URL},
+		limit: maxDynamicRepositoryIndexBytes,
 	}
 	_, err = getter.Get(oversized.URL)
 	require.ErrorIs(t, err, errRepositoryIndexTooLarge)
@@ -836,7 +838,7 @@ func TestDynamicRepositoryQuotaBoundsSerializedConfig(t *testing.T) {
 	require.ErrorContains(t, err, "dynamic Helm repository config exceeds")
 }
 
-func TestBoundedDynamicRepositoryGetterSupportsCustomDefaultTransport(t *testing.T) {
+func TestBoundedRepositoryGetterSupportsCustomDefaultTransport(t *testing.T) {
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = roundTripperFunc(func(request *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("unexpected request to %s", request.URL)
@@ -850,10 +852,144 @@ func TestBoundedDynamicRepositoryGetterSupportsCustomDefaultTransport(t *testing
 	}))
 	t.Cleanup(server.Close)
 
-	getter := &boundedDynamicRepositoryGetter{entry: &repo.Entry{URL: server.URL}}
+	getter := &boundedRepositoryGetter{
+		entry:   &repo.Entry{URL: server.URL},
+		limit:   maxRepositoryIndexBytes,
+		timeout: time.Second,
+	}
 	contents, err := getter.Get(server.URL)
 	require.NoError(t, err)
 	assert.Contains(t, contents.String(), "entries")
+}
+
+//nolint:funlen // One table verifies the compatibility policy in every store mode.
+func TestConfiguredRepositoryGetterBoundsEveryStoreMode(t *testing.T) {
+	index := []byte("apiVersion: v1\nentries: {}\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		username, password, ok := request.BasicAuth()
+		require.True(t, ok)
+		assert.Equal(t, "repository-user", username)
+		assert.Equal(t, "repository-password", password)
+
+		_, err := w.Write(index)
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	tests := []struct {
+		name      string
+		configure func(*cli.EnvSettings)
+		limit     int64
+	}{
+		{
+			name: "authenticated user",
+			configure: func(settings *cli.EnvSettings) {
+				root := filepath.Dir(settings.RepositoryConfig)
+				settings.RepositoryConfig = filepath.Join(root, "users", "alice", "repositories.yaml")
+				settings.RepositoryCache = filepath.Join(root, "users", "alice", "cache")
+			},
+			limit: maxRepositoryIndexBytes,
+		},
+		{
+			name: "shared unsafe store",
+			configure: func(settings *cli.EnvSettings) {
+				root := filepath.Dir(settings.RepositoryConfig)
+				settings.RepositoryConfig = filepath.Join(root, "shared", "repositories.yaml")
+				settings.RepositoryCache = filepath.Join(root, "shared", "cache")
+			},
+			limit: maxRepositoryIndexBytes,
+		},
+		{
+			name: "desktop store",
+			configure: func(*cli.EnvSettings) {
+			},
+			limit: maxRepositoryIndexBytes,
+		},
+		{
+			name: "dynamic user quota",
+			configure: func(settings *cli.EnvSettings) {
+				root := filepath.Dir(settings.RepositoryConfig)
+				settings.RepositoryConfig = filepath.Join(root, "dynamic-users", "alice", "repositories.yaml")
+				settings.RepositoryCache = filepath.Join(root, "dynamic-users", "alice", "cache")
+			},
+			limit: maxDynamicRepositoryIndexBytes,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			settings := newIsolatedEnvSettings(t)
+			test.configure(settings)
+			require.NoError(t, os.MkdirAll(settings.RepositoryCache, 0o700))
+
+			chartRepo, err := newConfiguredChartRepository(&repo.Entry{
+				Name:     "bounded",
+				URL:      server.URL,
+				Username: "repository-user",
+				Password: "repository-password",
+			}, settings)
+			require.NoError(t, err)
+
+			bounded, ok := chartRepo.Client.(*boundedRepositoryGetter)
+			require.True(t, ok)
+			assert.Equal(t, test.limit, bounded.limit)
+
+			indexPath, err := chartRepo.DownloadIndexFile()
+			require.NoError(t, err)
+			assert.FileExists(t, indexPath)
+		})
+	}
+}
+
+func TestBoundedRepositoryGetterRejectsOversizedChunkedBody(t *testing.T) {
+	const limit = 1024
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		require.True(t, ok)
+
+		w.Header().Set("Transfer-Encoding", "chunked")
+		_, err := w.Write(bytes.Repeat([]byte("x"), limit))
+		require.NoError(t, err)
+		flusher.Flush()
+
+		_, err = w.Write([]byte("x"))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	getter := &boundedRepositoryGetter{
+		entry:   &repo.Entry{URL: server.URL},
+		limit:   limit,
+		timeout: time.Second,
+	}
+	_, err := getter.Get(server.URL)
+	require.ErrorIs(t, err, errRepositoryIndexTooLarge)
+}
+
+func TestBoundedRepositoryGetterTimesOutStalledBody(t *testing.T) {
+	released := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte("apiVersion: v1\n"))
+		require.NoError(t, err)
+		w.(http.Flusher).Flush()
+		<-released
+	}))
+
+	t.Cleanup(func() {
+		close(released)
+		server.Close()
+	})
+
+	getter := &boundedRepositoryGetter{
+		entry:   &repo.Entry{URL: server.URL},
+		limit:   maxRepositoryIndexBytes,
+		timeout: 50 * time.Millisecond,
+	}
+	started := time.Now()
+	_, err := getter.Get(server.URL)
+	require.Error(t, err)
+	assert.Less(t, time.Since(started), time.Second)
 }
 
 // roundTripperFunc adapts a test function to http.RoundTripper.

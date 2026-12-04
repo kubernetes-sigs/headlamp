@@ -91,6 +91,14 @@ Headlamp has two primary deployment models with different trust boundaries:
   retained; caller-supplied dynamic stores have hard store, repository,
   per-index, and aggregate cache limits and are never allowed to grow saved
   state without bound.
+  Every repository index download is limited before Helm parses it and has a
+  total download timeout, including responses with no reliable
+  `Content-Length`. The general 32 MiB per-index ceiling leaves room for large
+  legitimate public Helm catalogs whose uncompressed YAML indexes can exceed
+  8 MiB. Request-supplied dynamic stores intentionally retain an 8 MiB
+  per-index ceiling as part of their stricter aggregate cache quota. A
+  repository whose index exceeds the applicable ceiling cannot be added or
+  updated; operators should replace oversized catalogs with a curated mirror.
   A repository URL update downloads the replacement index before publishing the
   new configuration and leaves the old URL/index pair intact on download
   failure. Do not point template variables at shared user-writable Helm paths.

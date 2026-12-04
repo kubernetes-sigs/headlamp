@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,12 +49,13 @@ const (
 	defaultNewConfigFileMode         os.FileMode = os.FileMode(0o644)
 	defaultNewConfigFolderMode       os.FileMode = os.FileMode(0o770)
 	maxDynamicRepositories                       = 16
+	maxRepositoryIndexBytes          int64       = 32 << 20
 	maxDynamicRepositoryIndexBytes   int64       = 8 << 20
 	maxDynamicRepositoryTotalBytes   int64       = 32 << 20
 	maxDynamicRepositoryConfigBytes  int64       = 256 << 10
 	maxRepositoryRequestBytes        int64       = 64 << 10
 	maxConcurrentRepositorySnapshots             = 8
-	repositoryDownloadTimeout                    = 30 * time.Second
+	defaultRepositoryDownloadTimeout             = 30 * time.Second
 )
 
 // afterRepositoryIndexPublish is a test hook for pausing between the index and
@@ -61,7 +63,7 @@ const (
 var (
 	errRepositoryNotFound        = errors.New("repository not found")
 	errRepositoryLockNotAcquired = errors.New("repository lock not acquired")
-	errRepositoryIndexTooLarge   = errors.New("repository index exceeds dynamic-store limit")
+	errRepositoryIndexTooLarge   = errors.New("repository index exceeds size limit")
 	repositoryStateLocks         [64]sync.RWMutex
 	afterRepositoryIndexPublish  func()
 	repositorySnapshotSlots      = make(chan struct{}, maxConcurrentRepositorySnapshots)
@@ -662,7 +664,11 @@ func dropWeakenedInheritedCredentials(entry, existing *repo.Entry, request AddUp
 }
 
 // newConfiguredChartRepository keeps downloaded indexes inside the handler's
-// settings-owned cache instead of Helm's process-global default directory.
+// settings-owned cache and bounds the download in every store mode. Dynamic
+// stores retain their stricter 8 MiB per-index quota; ordinary user and
+// shared/desktop stores receive a 32 MiB compatibility allowance. Helm indexes
+// are uncompressed YAML and large public catalogs can exceed 8 MiB, while 32
+// MiB remains bounded before Helm parses the YAML and materializes chart data.
 func newConfiguredChartRepository(entry *repo.Entry, settings *cli.EnvSettings) (*repo.ChartRepository, error) {
 	chartRepo, err := repo.NewChartRepository(entry, getter.All(settings))
 	if err != nil {
@@ -670,52 +676,47 @@ func newConfiguredChartRepository(entry *repo.Entry, settings *cli.EnvSettings) 
 	}
 
 	chartRepo.CachePath = settings.RepositoryCache
+
+	limit := maxRepositoryIndexBytes
 	if isDynamicRepositoryPath(settings.RepositoryConfig) {
-		chartRepo.Client = &boundedDynamicRepositoryGetter{entry: entry}
+		limit = maxDynamicRepositoryIndexBytes
+	}
+
+	chartRepo.Client = &boundedRepositoryGetter{
+		entry:   entry,
+		limit:   limit,
+		timeout: defaultRepositoryDownloadTimeout,
 	}
 
 	return chartRepo, nil
 }
 
-// boundedDynamicRepositoryGetter bounds index reads before Helm materializes
-// untrusted repository state in the dynamic-user cache.
-type boundedDynamicRepositoryGetter struct {
-	entry *repo.Entry
+// boundedRepositoryGetter bounds index bytes and request duration before Helm
+// materializes untrusted repository state.
+type boundedRepositoryGetter struct {
+	entry   *repo.Entry
+	limit   int64
+	timeout time.Duration
 }
 
-func (g *boundedDynamicRepositoryGetter) Get(
+func (g *boundedRepositoryGetter) Get(
 	href string,
 	_ ...getter.Option,
 ) (*bytes.Buffer, error) {
-	baseTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		baseTransport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	transport, err := repositoryDownloadTransport(g.entry)
+	if err != nil {
+		return nil, err
 	}
-
-	transport := baseTransport.Clone()
 	defer transport.CloseIdleConnections()
 
-	transport.DisableCompression = true
-	if transport.TLSClientConfig == nil {
-		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	} else {
-		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
-	}
-
-	transport.TLSClientConfig.InsecureSkipVerify = g.entry.InsecureSkipTLSverify
-
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, href, nil)
+	request, err := repositoryDownloadRequest(g.entry, href)
 	if err != nil {
 		return nil, err
 	}
 
-	if g.entry.Username != "" || g.entry.Password != "" {
-		request.SetBasicAuth(g.entry.Username, g.entry.Password)
-	}
-
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   repositoryDownloadTimeout,
+		Timeout:   g.timeout,
 	}
 
 	response, err := client.Do(request)
@@ -729,20 +730,105 @@ func (g *boundedDynamicRepositoryGetter) Get(
 		return nil, fmt.Errorf("failed to fetch %s: %s", href, response.Status)
 	}
 
-	if response.ContentLength > maxDynamicRepositoryIndexBytes {
+	if response.ContentLength > g.limit {
 		return nil, errRepositoryIndexTooLarge
 	}
 
-	contents, err := io.ReadAll(io.LimitReader(response.Body, maxDynamicRepositoryIndexBytes+1))
+	contents, err := io.ReadAll(io.LimitReader(response.Body, g.limit+1))
 	if err != nil {
 		return nil, err
 	}
 
-	if int64(len(contents)) > maxDynamicRepositoryIndexBytes {
+	if int64(len(contents)) > g.limit {
 		return nil, errRepositoryIndexTooLarge
 	}
 
 	return bytes.NewBuffer(contents), nil
+}
+
+func repositoryDownloadTransport(entry *repo.Entry) (*http.Transport, error) {
+	baseTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		baseTransport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+
+	transport := baseTransport.Clone()
+	transport.DisableCompression = true
+
+	tlsConfig, err := repositoryDownloadTLSConfig(entry, transport.TLSClientConfig)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, err
+	}
+
+	transport.TLSClientConfig = tlsConfig
+
+	return transport, nil
+}
+
+func repositoryDownloadTLSConfig(entry *repo.Entry, existing *tls.Config) (*tls.Config, error) {
+	tlsConfig := existing
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else {
+		tlsConfig = tlsConfig.Clone()
+	}
+
+	if entry.CAFile != "" {
+		pem, err := os.ReadFile(entry.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read repository CA file: %w", err)
+		}
+
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil {
+			roots = x509.NewCertPool()
+		}
+
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("repository CA file contains no certificates")
+		}
+
+		tlsConfig.RootCAs = roots
+	}
+
+	if entry.CertFile != "" || entry.KeyFile != "" {
+		certificate, err := tls.LoadX509KeyPair(entry.CertFile, entry.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("load repository client certificate: %w", err)
+		}
+
+		tlsConfig.Certificates = append(tlsConfig.Certificates, certificate)
+	}
+
+	tlsConfig.InsecureSkipVerify = entry.InsecureSkipTLSverify
+
+	return tlsConfig, nil
+}
+
+func repositoryDownloadRequest(entry *repo.Entry, href string) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, href, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	credentialURL, err := url.Parse(entry.URL)
+	if err != nil {
+		return nil, err
+	}
+
+	targetURL, err := url.Parse(href)
+	if err != nil {
+		return nil, err
+	}
+
+	sameOrigin := credentialURL.Scheme == targetURL.Scheme && credentialURL.Host == targetURL.Host
+	if (sameOrigin || entry.PassCredentialsAll) &&
+		entry.Username != "" && entry.Password != "" {
+		request.SetBasicAuth(entry.Username, entry.Password)
+	}
+
+	return request, nil
 }
 
 func validateDynamicRepositoryQuota(
