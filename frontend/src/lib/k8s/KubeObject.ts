@@ -209,7 +209,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     const params = {
       namespace: this.getNamespace(),
       name: this.getName(),
-      cluster,
+      clusterPathParam: cluster,
     };
     const link = createRouteURL(this.detailsRoute, params);
     return link;

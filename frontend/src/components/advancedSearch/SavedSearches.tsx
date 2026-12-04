@@ -43,6 +43,21 @@ import {
   writeSavedAdvancedSearches,
 } from './savedAdvancedSearches';
 
+export function updateNamespaceQuery(
+  history: Pick<ReturnType<typeof useHistory>, 'push'>,
+  location: Pick<ReturnType<typeof useLocation>, 'pathname' | 'search'>,
+  nextNamespaces: string[]
+) {
+  const searchParams = new URLSearchParams(location.search);
+  if (nextNamespaces.length > 0) {
+    searchParams.set('namespace', nextNamespaces.join(' '));
+  } else {
+    searchParams.delete('namespace');
+  }
+
+  history.push(`?${searchParams.toString()}`);
+}
+
 export function SavedSearches({
   rawQuery,
   resourcesValue,
@@ -92,24 +107,10 @@ export function SavedSearches({
     }
   };
 
-  const updateNamespaceQuery = (nextNamespaces: string[]) => {
-    const searchParams = new URLSearchParams(location.search);
-    if (nextNamespaces.length > 0) {
-      searchParams.set('namespace', nextNamespaces.join(' '));
-    } else {
-      searchParams.delete('namespace');
-    }
-
-    history.push({
-      pathname: location.pathname,
-      search: searchParams.toString(),
-    });
-  };
-
   const restoreSearch = (search: SavedAdvancedSearch) => {
     onSearchSelected(search);
     dispatch(setNamespaceFilter(search.namespaces));
-    updateNamespaceQuery(search.namespaces);
+    updateNamespaceQuery(history, location, search.namespaces);
     closePopover();
   };
 

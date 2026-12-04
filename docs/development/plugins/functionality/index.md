@@ -259,6 +259,28 @@ Show a component in the main area at a given URL with
 - API reference: [registerRoute](../../api/plugin/registry/functions/registerroute)
 - API reference: [registerRouteFilter](../../api/plugin/registry/functions/registerroutefilter)
 
+#### Cluster route URLs
+
+`Router.createRouteURL()` generates URLs for route names. For a raw cluster name,
+pass `cluster`. For an explicitly preformatted selection, use `clusterPathParam`:
+
+```ts
+import { Router } from '@kinvolk/headlamp-plugin/lib';
+import { formatClusterPathParam } from '@kinvolk/headlamp-plugin/lib/lib/cluster';
+
+Router.createRouteURL('pods', { cluster: 'east' });
+Router.createRouteURL('pods', { clusterPathParam: formatClusterPathParam(['east', 'west']) });
+Router.createRouteURL('pods', { clusterPathParam: formatClusterPathParam(['east+west']) });
+```
+
+The legacy `cluster` argument still interprets literal `+` characters as selection
+separators, so `cluster: formatClusterPathParam(['east', 'west'])` continues to
+select both clusters. When a single raw name itself contains `+` (or a name could
+contain literal percent escapes together with `+`), use `clusterPathParam:
+formatClusterPathParam([name])` to disambiguate it. The explicit `clusterPathParam`
+value is already encoded and takes precedence over `cluster`; do not encode it
+again. `getClusterPathParam()` can supply the current preformatted selection.
+
 ### Sidebar Item
 
 Add items to the left sidebar with

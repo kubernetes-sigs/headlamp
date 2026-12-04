@@ -27,10 +27,27 @@ export default mergeConfig(
       environment: 'jsdom',
       alias: [
         {
+          find: /^history$/,
+          replacement: __dirname + '/src/lib/router/history.ts',
+        },
+        {
+          find: /^react-router$/,
+          replacement: __dirname + '/node_modules/react-router/esm/react-router.js',
+        },
+        {
+          find: /^react-router-dom$/,
+          replacement: __dirname + '/node_modules/react-router-dom/esm/react-router-dom.js',
+        },
+        {
           find: /^monaco-editor$/,
           replacement: __dirname + '/node_modules/monaco-editor/esm/vs/editor/editor.api',
         },
       ],
+      server: {
+        deps: {
+          inline: ['history', 'react-router', 'react-router-dom'],
+        },
+      },
       fakeTimers: {
         toFake: ['Date', 'setTimeout', 'clearTimeout'],
       },

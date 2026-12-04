@@ -21,12 +21,12 @@ import _ from 'lodash';
 import React, { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
-import { generatePath, useHistory, useLocation } from 'react-router-dom';
+import { useHistory, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
-import { getCluster, getClusterPrefixedPath } from '../../lib/cluster';
+import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/queryClient';
-import { createRouteURL } from '../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
 import { setClusterUseToken } from '../../redux/configSlice';
@@ -240,18 +240,20 @@ function AuthChooser({ children }: AuthChooserProps) {
                 // we know that it requires token and also doesn't have oidc configured
                 // so let's redirect to token page
                 history.replace({
-                  pathname: generatePath(getClusterPrefixedPath('token'), {
-                    cluster: clusterName as string,
-                  }),
+                  pathname: generateClusterPath(
+                    getClusterPrefixedPath('token'),
+                    formatClusterPathParam([clusterName as string])
+                  ),
                 });
               }
             }
           });
       } else if (cluster.useToken) {
         history.replace({
-          pathname: generatePath(getClusterPrefixedPath('token'), {
-            cluster: clusterName as string,
-          }),
+          pathname: generateClusterPath(
+            getClusterPrefixedPath('token'),
+            formatClusterPathParam([clusterName as string])
+          ),
         });
       }
     },
@@ -282,7 +284,9 @@ function AuthChooser({ children }: AuthChooserProps) {
           : t('Authentication')
       }
       error={error}
-      oauthUrl={`${getAppUrl()}oidc?dt=${Date()}&cluster=${getCluster()}&popup=true`}
+      oauthUrl={`${getAppUrl()}oidc?dt=${Date()}&cluster=${encodeURIComponent(
+        getCluster() || ''
+      )}&popup=true`}
       clusterAuthType={clusterAuthType}
       oidcTokenRejected={oidcTokenRejected}
       handleTryAgain={runTestAuthAgain}
@@ -318,9 +322,10 @@ function AuthChooser({ children }: AuthChooserProps) {
           return;
         }
         history.push({
-          pathname: generatePath(getRoutePath(tokenRoute), {
-            cluster: clusterName as string,
-          }),
+          pathname: generateClusterPath(
+            getRoutePath(tokenRoute),
+            formatClusterPathParam([clusterName as string])
+          ),
         });
       }}
     >

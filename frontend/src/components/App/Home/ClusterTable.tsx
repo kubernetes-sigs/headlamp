@@ -35,7 +35,7 @@ import {
 } from 'material-react-table';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath, useHistory } from 'react-router-dom';
+import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../../helpers/clusterAppearance';
 import {
   ClusterSourceView,
@@ -61,7 +61,7 @@ import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { Cluster } from '../../../lib/k8s/cluster';
-import { createRouteURL } from '../../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../../lib/router/createRouteURL';
 import { getClusterPrefixedPath } from '../../../lib/util';
 import { ClusterStatusComponent } from '../../../redux/clusterProviderSlice';
 import { useTypedSelector } from '../../../redux/hooks';
@@ -652,7 +652,10 @@ export default function ClusterTable({
                     }
                   }}
                 >
-                  <Link routeName="cluster" params={{ cluster: original.name }}>
+                  <Link
+                    routeName="cluster"
+                    params={{ clusterPathParam: formatClusterPathParam([original.name]) }}
+                  >
                     <ClusterBadge
                       name={getClusterDisplayName(original)}
                       secondary={getNameSecondary(original)}
@@ -882,9 +885,10 @@ export default function ClusterTable({
             // Opening clusters counts as using them; record as recently-used.
             selectedClusterNames.forEach(name => setRecentCluster(name));
             history.push({
-              pathname: generatePath(getClusterPrefixedPath(), {
-                cluster: formatClusterPathParam(selectedClusterNames),
-              }),
+              pathname: generateClusterPath(
+                getClusterPrefixedPath(),
+                formatClusterPathParam(selectedClusterNames)
+              ),
             });
           }}
         >

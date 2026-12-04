@@ -19,6 +19,7 @@ import { without } from 'lodash';
 import { matchPath } from 'react-router';
 import { getBaseUrl } from '../helpers/getBaseUrl';
 import { isElectron } from '../helpers/isElectron';
+import { getCommittedClusterPathname } from './router/clusterLocation';
 
 /**
  * @returns A path prefixed with cluster path, and the given path.
@@ -55,20 +56,19 @@ function decodeClusterPath(encodedCluster: string): string | undefined {
  * @returns The current cluster name, or null if not in a cluster context.
  */
 export function getCluster(urlPath?: string): string | null {
-  const clusterString = getClusterPathParam(urlPath);
-  if (!clusterString) return null;
-
-  if (clusterString.includes('+')) {
-    return clusterString.split('+')[0];
-  }
-  return clusterString;
+  return getSelectedClusters([], urlPath)[0] ?? null;
 }
 
-/** Returns cluster URL parameter from the current path or the given path */
+/**
+ * Returns the cluster parameter from the selected app location or an explicit
+ * path. During a pending browser POP the selected location is still the previous
+ * prepared cluster, even though the address bar already shows the destination.
+ */
 export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
   const prefix = getBaseUrl();
   const urlPath =
     maybeUrlPath ??
+    getCommittedClusterPathname() ??
     (isElectron()
       ? window.location.hash.substring(1)
       : window.location.pathname.slice(prefix.length));
@@ -87,7 +87,10 @@ export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
   });
 
   return encodedClusterURLMatch?.params?.encodedCluster
-    ? decodeClusterPath(encodedClusterURLMatch.params.encodedCluster)
+    ? (() => {
+        const cluster = decodeClusterPath(encodedClusterURLMatch.params.encodedCluster);
+        return cluster === undefined ? undefined : encodeURIComponent(cluster);
+      })()
     : undefined;
 }
 
@@ -106,7 +109,9 @@ export const formatClusterPathParam = (selectedClusters: string[], currentCluste
     ? // Put current cluster as first
       [currentCluster, ...without(selectedClusters, currentCluster)]
     : selectedClusters
-  ).join('+');
+  )
+    .map(cluster => encodeURIComponent(cluster))
+    .join('+');
 
 /**
  * Gets clusters.
@@ -130,5 +135,13 @@ export function getSelectedClusters(
   urlPath?: string
 ): string[] {
   const clusterFromURL = getClusterPathParam(urlPath);
-  return clusterFromURL?.split('+') || returnWhenNoClusters;
+  return (
+    clusterFromURL?.split('+').map(cluster => {
+      try {
+        return decodeURIComponent(cluster);
+      } catch {
+        return cluster;
+      }
+    }) ?? returnWhenNoClusters
+  );
 }

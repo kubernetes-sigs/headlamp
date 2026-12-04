@@ -15,6 +15,7 @@
  */
 
 import react from '@vitejs/plugin-react';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
@@ -39,6 +40,14 @@ export default defineConfig({
   },
   envPrefix: 'REACT_APP_',
   base: process.env.PUBLIC_URL,
+  resolve: {
+    alias: [
+      {
+        find: /^history$/,
+        replacement: resolve(process.cwd(), 'src/lib/router/history.ts'),
+      },
+    ],
+  },
   server: {
     port: 3000,
     proxy: {

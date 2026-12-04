@@ -36,6 +36,7 @@ vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
 }));
 
 vi.mock('../../lib/cluster', () => ({
+  formatClusterPathParam: vi.fn((clusters: string[]) => clusters.join('+')),
   getCluster: vi.fn(() => 'test-cluster'),
   getClusterPrefixedPath: vi.fn((path?: string | null) => {
     const base = '/c/test-cluster';

@@ -36,14 +36,14 @@ import _ from 'lodash';
 import React, { isValidElement, PropsWithChildren } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
-import { generatePath } from 'react-router';
 import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { Cluster } from '../../lib/k8s/cluster';
-import { createRouteURL } from '../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { useShortcut } from '../../lib/useShortcut';
 import { getCluster, getClusterPrefixedPath } from '../../lib/util';
 import { useTypedSelector } from '../../redux/hooks';
@@ -419,9 +419,10 @@ function Chooser(props: ClusterDialogProps) {
     if (cluster.name !== getCluster()) {
       setRecentCluster(cluster);
       history.push({
-        pathname: generatePath(getClusterPrefixedPath(), {
-          cluster: cluster.name,
-        }),
+        pathname: generateClusterPath(
+          getClusterPrefixedPath(),
+          formatClusterPathParam([cluster.name])
+        ),
       });
     }
 

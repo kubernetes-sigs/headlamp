@@ -31,6 +31,7 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { sanitizeCssColor } from '../../../helpers/clusterAppearance';
 import { ClusterTags, getClusterTagIdentity, loadClusterTags } from '../../../helpers/clusterTags';
 import { isElectron } from '../../../helpers/isElectron';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useCluster, useClustersConf } from '../../../lib/k8s';
 import { useAllowedNamespacesFromSelector } from '../../../lib/k8s/allowedNamespaces';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
@@ -297,7 +298,7 @@ export default function SettingsCluster() {
           <ClusterSelector clusters={clusters} currentCluster={cluster} />
           <Link
             routeName="cluster"
-            params={{ cluster: cluster }}
+            params={{ clusterPathParam: formatClusterPathParam([cluster]) }}
             tooltip={t('translation|Go to cluster')}
           >
             {t('translation|Go to cluster')}

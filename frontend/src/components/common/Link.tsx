@@ -16,6 +16,7 @@
 
 import MuiLink from '@mui/material/Link';
 import { useQueryClient } from '@tanstack/react-query';
+import { parsePath } from 'history';
 import React, { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { formatClusterPathParam, getCluster, getSelectedClusters } from '../../lib/cluster';
@@ -118,7 +119,7 @@ function KubeObjectLink(props: {
         }
       }}
       component={RouterLink}
-      to={kubeObject.getDetailsLink()}
+      to={parsePath(kubeObject.getDetailsLink())}
       {...otherProps}
     >
       {props.children || kubeObject!.getName()}
@@ -147,21 +148,46 @@ function PureLink(
     ...otherProps
   } = props as LinkObjectProps;
 
+  const settingsRoute =
+    routeName === 'settingsCluster' || routeName === 'settingsClusterHomeContext';
+  const explicitSettingsCluster = params.cluster ?? activeCluster;
   const finalParams = activeCluster
     ? {
         ...params,
-        cluster: formatClusterPathParam(getSelectedClusters(), activeCluster),
+        cluster: settingsRoute ? explicitSettingsCluster : undefined,
+        clusterPathParam: formatClusterPathParam(getSelectedClusters(), activeCluster),
       }
     : params;
 
   const searchString = typeof search === 'object' ? new URLSearchParams(search).toString() : search;
+  const destination = parsePath(createRouteURL(routeName, finalParams));
+  const mergedSearch =
+    destination.search && searchString ? new URLSearchParams(destination.search) : undefined;
+  if (mergedSearch) {
+    const supplied = new URLSearchParams(searchString);
+    for (const key of new Set(supplied.keys())) {
+      if (key !== 'c' || !settingsRoute || explicitSettingsCluster === undefined) {
+        mergedSearch.delete(key);
+        supplied.getAll(key).forEach(value => mergedSearch.append(key, value));
+      }
+    }
+  }
+  const settingsSearch =
+    settingsRoute && explicitSettingsCluster !== undefined
+      ? new URLSearchParams(mergedSearch ?? searchString ?? destination.search)
+      : undefined;
+  if (settingsSearch) settingsSearch.set('c', explicitSettingsCluster);
 
   return (
     <MuiLink
       component={RouterLink}
       to={{
-        pathname: createRouteURL(routeName, finalParams),
-        search: searchString,
+        ...destination,
+        search: settingsSearch
+          ? `?${settingsSearch}`
+          : mergedSearch
+          ? `?${mergedSearch}`
+          : searchString || destination.search,
         state,
       }}
       {...otherProps}

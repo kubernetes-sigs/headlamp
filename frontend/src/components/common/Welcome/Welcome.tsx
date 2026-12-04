@@ -31,6 +31,7 @@ import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router-dom';
 import { isElectron } from '../../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../../helpers/recentClusters';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf } from '../../../lib/k8s';
 import { useCluster } from '../../../lib/k8s/api/v1/hooks';
 import { getClusterAuthQueryState } from '../../../lib/k8s/clusterAuthType';
@@ -208,7 +209,11 @@ export default function Welcome() {
         if (singleCluster) {
           // Record it like the cluster choosers do, so Home and Notifications treat it as in use.
           setRecentCluster(singleCluster);
-          goTo(createRouteURL('cluster', { cluster: singleCluster }));
+          goTo(
+            createRouteURL('cluster', {
+              clusterPathParam: formatClusterPathParam([singleCluster]),
+            })
+          );
         } else {
           goTo(createRouteURL('chooser'));
         }

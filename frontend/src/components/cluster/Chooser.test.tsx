@@ -52,7 +52,10 @@ vi.mock('../../helpers/clusterAppearance', () => ({
   getClusterAppearanceFromMeta: vi.fn(() => ({ icon: undefined, accentColor: undefined })),
 }));
 vi.mock('../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
-vi.mock('../../lib/router/createRouteURL', () => ({ createRouteURL: vi.fn(() => '/load') }));
+vi.mock('../../lib/router/createRouteURL', () => ({
+  createRouteURL: vi.fn(() => '/load'),
+  generateClusterPath: vi.fn((path: string, cluster: string) => path.replace(':cluster', cluster)),
+}));
 vi.mock('../../lib/util', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, any>;
   return {
