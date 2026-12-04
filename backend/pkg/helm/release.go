@@ -893,10 +893,13 @@ func (h *Handler) loadChart(
 		err = action.CheckDependencies(chart, chart.Metadata.Dependencies)
 		if err != nil {
 			manager := &downloader.Manager{
-				ChartPath:        chartPath,
-				Keyring:          chartPathOptions.Keyring,
-				SkipUpdate:       false,
-				Getters:          getter.All(settings, getter.WithTimeout(defaultChartDownloadTimeout)),
+				ChartPath:  chartPath,
+				Keyring:    chartPathOptions.Keyring,
+				SkipUpdate: false,
+				Getters: boundedDependencyGetters(
+					settings,
+					getter.All(settings, getter.WithTimeout(defaultChartDownloadTimeout)),
+				),
 				RepositoryConfig: settings.RepositoryConfig,
 				RepositoryCache:  settings.RepositoryCache,
 			}

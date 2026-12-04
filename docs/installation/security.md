@@ -86,14 +86,38 @@ Headlamp has two primary deployment models with different trust boundaries:
   `HEADLAMP_HELM_REPOSITORY_TEMPLATE_CACHE`. Headlamp copies these administrator
   controlled files only into stores for operator-trusted connections; stores
   for request-supplied dynamic kubeconfigs start empty. Provisioned files and
-  directories are private. Inactive cache-only stores are reclaimed. The count
-  is a soft target for operator-trusted connections so saved repositories are
-  retained; caller-supplied dynamic stores have hard store, repository,
-  per-index, and aggregate cache limits and are never allowed to grow saved
-  state without bound.
+  directories are private. Inactive cache-only stores are reclaimed, but any
+  store with a saved `repositories.yaml` is durable quota state and is never
+  evicted to admit another identity. The count is a soft target for
+  operator-trusted connections; caller-supplied dynamic roots use a hard store
+  limit and reject new identities once durable stores fill that limit. They also
+  retain hard repository, per-index, and aggregate cache limits. An
+  administrator can retire an obsolete hashed store only after confirming that
+  it is no longer the active connection scope; Headlamp does not migrate or
+  delete saved repository credentials automatically.
+  TLS trust inputs, including CA contents, are part of the connection scope.
+  Rotating a connection CA therefore selects a new repository store and does
+  not reuse credentials across trust authorities. Plan CA rotation with an
+  explicit export or operator-managed migration of the old store's
+  `repositories.yaml` and referenced indexes, or retire the obsolete hashed
+  store after users finish migrating.
+  Every repository index download is limited before Helm parses it and has a
+  total download timeout, including responses with no reliable
+  `Content-Length`. The general 32 MiB per-index ceiling leaves room for large
+  legitimate public Helm catalogs whose uncompressed YAML indexes can exceed
+  8 MiB. Request-supplied dynamic stores intentionally retain an 8 MiB
+  per-index ceiling as part of their stricter aggregate cache quota. A
+  repository whose index exceeds the applicable ceiling cannot be added or
+  updated; operators should replace oversized catalogs with a curated mirror.
   A repository URL update downloads the replacement index before publishing the
   new configuration and leaves the old URL/index pair intact on download
-  failure. Do not point template variables at shared user-writable Helm paths.
+  failure. Chart and dependency downloads use the same kind of bounded request
+  timeout, and repository snapshots hold a bounded slot only for the duration
+  of one timed install or upgrade preparation. Slot admission is also timed so
+  concurrent slow repositories cannot block other operations indefinitely. Do
+  not point template variables at shared user-writable Helm paths. When a
+  repository entry sets a CA file, that file is the complete private trust
+  bundle for that repository rather than an extension of system roots.
   Helm's authenticated Kubernetes connection must use an effective HTTPS API
   endpoint without URL-embedded credentials. This applies to the selected
   cluster and any persisted OIDC API-proxy endpoint. Move credentials out of
