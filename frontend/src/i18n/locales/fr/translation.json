@@ -597,6 +597,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} redémarré.",
   "Failed to restart {{ itemName }}.": "Échec du redémarrage de {{ itemName }}.",
   "Restart": "Redémarrer",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Êtes-vous sûr de vouloir redémarrer {{ itemName }} ?",
   "Are you sure you want to restart the following items?": "Êtes-vous sûr de vouloir redémarrer les éléments suivants ?",
   "Restarting {{ itemsLength }} items…": "Redémarrage de {{ itemsLength }} éléments…",

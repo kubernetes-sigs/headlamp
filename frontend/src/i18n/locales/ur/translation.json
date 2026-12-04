@@ -592,6 +592,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} دوبارہ شروع کر دیا گیا",
   "Failed to restart {{ itemName }}.": "{{ itemName }} دوبارہ شروع کرنے میں ناکامی",
   "Restart": "دوبارہ شروع کریں",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "کیا آپ واقعی {{ itemName }} کو دوبارہ شروع کرنا چاہتے ہیں؟",
   "Are you sure you want to restart the following items?": "کیا آپ واقعی درج ذیل آئٹمز دوبارہ شروع کرنا چاہتے ہیں؟",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} آئٹمز دوبارہ شروع کیے جا رہے ہیں…",

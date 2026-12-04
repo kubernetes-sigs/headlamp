@@ -592,6 +592,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} opnieuw gestart.",
   "Failed to restart {{ itemName }}.": "Kan {{ itemName }} niet opnieuw starten.",
   "Restart": "Opnieuw starten",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Weet je zeker dat je {{ itemName }} opnieuw wilt starten?",
   "Are you sure you want to restart the following items?": "Weet je zeker dat je de volgende items opnieuw wilt starten?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} items opnieuw starten...",

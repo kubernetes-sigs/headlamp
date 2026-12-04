@@ -592,6 +592,7 @@
   "Restarted {{ itemName }}.": "পুনরায় চালু {{ itemName }}।",
   "Failed to restart {{ itemName }}.": "পুনরায় আরম্ভ করতে Failed {{ itemName }}।",
   "Restart": "পুনরায় চালু করুন",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "আপনি কি নিশ্চিত যে আপনি পুনরায় আরম্ভ করতে চান? {{ itemName }}?",
   "Are you sure you want to restart the following items?": "আপনি কি নিশ্চিত যে আপনি নিম্নলিখিত itemগুলি পুনরায় চালু করতে চান?",
   "Restarting {{ itemsLength }} items…": "পুনঃসূচনা {{ itemsLength }} item ...",

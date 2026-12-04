@@ -587,6 +587,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} dimulai ulang.",
   "Failed to restart {{ itemName }}.": "Gagal memulai ulang {{ itemName }}.",
   "Restart": "Mulai ulang",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Yakin ingin memulai ulang {{ itemName }}?",
   "Are you sure you want to restart the following items?": "Yakin ingin memulai ulang item berikut?",
   "Restarting {{ itemsLength }} items…": "Memulai ulang {{ itemsLength }} item…",

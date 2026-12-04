@@ -602,6 +602,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} перезапущен.",
   "Failed to restart {{ itemName }}.": "Не удалось перезапустить {{ itemName }}.",
   "Restart": "Перезапуск",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Вы уверены, что хотите перезапустить {{ itemName }}?",
   "Are you sure you want to restart the following items?": "Вы уверены, что хотите перезапустить следующие элементы?",
   "Restarting {{ itemsLength }} items…": "Перезапуск элементов ({{ itemsLength }})…",

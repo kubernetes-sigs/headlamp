@@ -32,6 +32,7 @@ import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
 import AuthVisible from './AuthVisible';
+import { isPausedDeployment } from './restartableResources';
 
 export type RestartableResource = Deployment | StatefulSet | DaemonSet;
 
@@ -64,6 +65,7 @@ function RestartButtonInner(
   const location = useLocation();
   const { t } = useTranslation(['translation']);
   const dispatchRestartEvent = useEventCallback(HeadlampEventType.RESTART_RESOURCE);
+  const isPaused = isPausedDeployment(item);
 
   async function restartResource() {
     const patchData = {
@@ -110,10 +112,16 @@ function RestartButtonInner(
       >
         <ActionButton
           description={t('translation|Restart')}
+          longDescription={
+            isPaused
+              ? t('translation|Cannot restart a paused deployment. Resume it first.')
+              : undefined
+          }
           buttonStyle={buttonStyle}
           onClick={() => {
             setOpenDialog(true);
           }}
+          iconButtonProps={{ disabled: isPaused }}
           icon="mdi:restart"
         />
       </AuthVisible>
