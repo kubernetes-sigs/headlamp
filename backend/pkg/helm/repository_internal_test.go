@@ -242,16 +242,21 @@ func TestRemoveRepository_Errors(t *testing.T) {
 
 func TestUpdateRepository_DirectAndErrors(t *testing.T) {
 	t.Run("direct_update_success_and_not_found", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		}))
+		defer server.Close()
+
 		settings := newIsolatedEnvSettings(t)
 		repoFile := repo.NewFile()
 		repoFile.Update(&repo.Entry{Name: "myrepo", URL: "https://old.example.test"})
 		require.NoError(t, repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode))
 
-		require.NoError(t, UpdateRepository("myrepo", "https://new.example.test", settings))
+		require.NoError(t, UpdateRepository("myrepo", server.URL, settings))
 
 		loaded, err := repo.LoadFile(settings.RepositoryConfig)
 		require.NoError(t, err)
-		assert.Equal(t, "https://new.example.test", loaded.Get("myrepo").URL)
+		assert.Equal(t, server.URL, loaded.Get("myrepo").URL)
 
 		err = UpdateRepository("missing", "https://new.example.test", settings)
 		require.ErrorIs(t, err, errRepositoryNotFound)
