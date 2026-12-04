@@ -39,7 +39,6 @@ import Pod from '../../lib/k8s/pod';
 import { Dialog } from './Dialog';
 import { getXtermTheme } from './xtermTheme';
 
-const decoder = new TextDecoder('utf-8');
 const encoder = new TextEncoder();
 
 /**
@@ -82,6 +81,8 @@ export default function Terminal(props: TerminalProps) {
   const execOrAttachRef = React.useRef<execReturn | null>(null);
   const fitAddonRef = React.useRef<FitAddon | null>(null);
   const xtermRef = React.useRef<XTerminalConnected | null>(null);
+  // One streaming decoder per channel of the current connection.
+  const decodersRef = React.useRef<Partial<Record<Channel, TextDecoder>>>({});
   const [shells, setShells] = React.useState({
     available: getAvailableShells(),
     currentIdx: 0,
@@ -201,7 +202,9 @@ export default function Terminal(props: TerminalProps) {
     // The first byte is discarded because it just identifies whether
     // this data is from stderr, stdout, or stdin.
     const data = bytes.slice(1);
-    let text = decoder.decode(data);
+    // Decode as a stream: a multibyte character can be split across two messages.
+    const decoder = (decodersRef.current[channel] ??= new TextDecoder('utf-8'));
+    let text = decoder.decode(data, { stream: true });
 
     // to check if we are connecting to the socket for the first time
     let firstConnect = false;
@@ -220,6 +223,7 @@ export default function Terminal(props: TerminalProps) {
     }
 
     if (isSuccessfulExitError(channel, text)) {
+      flushOutput(xtermc);
       if (!!onClose) {
         onClose();
       }
@@ -238,7 +242,8 @@ export default function Terminal(props: TerminalProps) {
     if (isAttach) {
       // in case of attach if we didn't receive any data from the process we should notify the user that if any data comes
       // we will be showing it in the terminal
-      if (firstConnect && !text) {
+      // (an empty text can also be the first half of a character, which is output)
+      if (firstConnect && data.byteLength === 0) {
         text =
           t(
             "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…"
@@ -266,7 +271,19 @@ export default function Terminal(props: TerminalProps) {
     return shells.available[shells.currentIdx];
   }
 
+  /** Writes what the stream decoders still hold: a character cut off at the very end of the output. */
+  function flushOutput(xtermc: XTerminalConnected) {
+    for (const channel of [Channel.StdOut, Channel.StdErr, Channel.ServerError]) {
+      const rest = decodersRef.current[channel]?.decode();
+      if (rest) {
+        xtermc.xterm.write(rest);
+      }
+    }
+    decodersRef.current = {};
+  }
+
   function shellConnectFailed(xtermc: XTerminalConnected) {
+    flushOutput(xtermc);
     const xterm = xtermc.xterm;
     const command = getCurrentShellCommand();
     if (isLastShell()) {
@@ -317,6 +334,7 @@ export default function Terminal(props: TerminalProps) {
       }
 
       const isWindows = ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
+      decodersRef.current = {};
       xtermRef.current = {
         xterm: new XTerminal({
           cursorBlink: true,
@@ -334,27 +352,36 @@ export default function Terminal(props: TerminalProps) {
       fitAddonRef.current = new FitAddon();
       xtermRef.current.xterm.loadAddon(fitAddonRef.current);
 
+      // cancel() can't stop a connection that is still being set up, so once this connection is
+      // replaced or closed, ignore whatever it still sends.
+      let isReplaced = false;
+      const onOutput = (items: ArrayBuffer) => {
+        if (!isReplaced) {
+          onData(xtermRef.current!, items);
+        }
+      };
+      const onFail = () => {
+        if (!isReplaced) {
+          shellConnectFailed(xtermRef.current!);
+        }
+      };
+
       (async function () {
         if (isAttach) {
           xtermRef?.current?.xterm.writeln(
             t('Trying to attach to the container {{ container }}…', { container }) + '\n'
           );
 
-          execOrAttachRef.current = await item.attach(
-            container,
-            items => onData(xtermRef.current!, items),
-            { failCb: () => shellConnectFailed(xtermRef.current!) }
-          );
+          execOrAttachRef.current = await item.attach(container, onOutput, { failCb: onFail });
         } else {
           const command = getCurrentShellCommand();
 
           xtermRef?.current?.xterm.writeln(t('Trying to run "{{command}}"…', { command }) + '\n');
 
-          execOrAttachRef.current = await item.exec(
-            container,
-            items => onData(xtermRef.current!, items),
-            { command: [command], failCb: () => shellConnectFailed(xtermRef.current!) }
-          );
+          execOrAttachRef.current = await item.exec(container, onOutput, {
+            command: [command],
+            failCb: onFail,
+          });
         }
         setupTerminal(terminalContainerRef, xtermRef.current!.xterm, fitAddonRef.current!);
       })();
@@ -378,6 +405,7 @@ export default function Terminal(props: TerminalProps) {
 
       return function cleanup() {
         clearInterval(keepAlive);
+        isReplaced = true;
         xtermRef.current?.xterm.dispose();
         execOrAttachRef.current?.cancel();
         execOrAttachRef.current = null;
