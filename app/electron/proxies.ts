@@ -16,6 +16,7 @@
 
 import { defaultUserPluginsDir } from '@headlamp-k8s/pluginctl/plugin-management';
 import { ChildProcessWithoutNullStreams, execFile, spawn, SpawnOptions } from 'child_process';
+import type { BrowserWindow } from 'electron';
 import { stat } from 'fs/promises';
 import { createConnection, createServer } from 'net';
 import path from 'path';
@@ -150,13 +151,81 @@ const startingProxies = new Map<string, { startKey: string; promise: Promise<Sta
 let proxyStartQueue: Promise<unknown> = Promise.resolve();
 let isShuttingDown = false;
 
+const READY_MATCH_TAIL_CHARS = 256;
 const STDERR_TAIL_CHARS = 2_048;
 const PROXY_READY_TIMEOUT_MS = 30_000;
 const PROXY_LIVENESS_TIMEOUT_MS = 1_000;
+const PROXY_READINESS_RETRY_MS = 100;
+const PROXY_STDIO_CLOSE_TIMEOUT_MS = 1_000;
 const PROXY_TERMINATION_TIMEOUT_MS = 5_000;
+const POSIX_AZURE_SUPERVISOR_SCRIPT = String.raw`
+const { execFile, spawn } = require('node:child_process');
+const [command, ...args] = process.argv.slice(1);
+const MAX_PROBE_FAILURES = 3;
+let childExited = false;
+let childExitCode = 1;
+let childError;
+let checking = false;
+let probeFailures = 0;
+const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+child.stdout.pipe(process.stdout);
+child.stderr.pipe(process.stderr);
+child.once('exit', (code, signal) => {
+  childExitCode = code === null ? (signal ? 1 : 0) : code;
+  childExited = true;
+});
+child.once('error', error => {
+  childError = error;
+  process.stderr.write(String(error && error.stack ? error.stack : error) + '\n');
+  childExited = true;
+});
+function finish() {
+  clearInterval(interval);
+  process.exit(childError ? 1 : childExitCode);
+}
+function probeFailed(error) {
+  checking = false;
+  probeFailures++;
+  if (error && (error.code === 'ENOENT' || error.code === 'EACCES') ||
+      probeFailures >= MAX_PROBE_FAILURES) finish();
+}
+const interval = setInterval(() => {
+  if (!childExited || checking) return;
+  checking = true;
+  let probe;
+  try {
+    probe = execFile('ps', ['-A', '-o', 'pgid=', '-o', 'pid='], { timeout: 1_000 }, (error, output) => {
+      if (error) {
+        probeFailed(error);
+        return;
+      }
+      if (typeof output !== 'string') {
+        probeFailed();
+        return;
+      }
+      const lines = output.trim() ? output.trim().split(/\n/) : [];
+      const processes = lines.map(line => line.trim().split(/\s+/).map(Number));
+      if (processes.some(parts => parts.length !== 2 || !Number.isInteger(parts[0]) || parts[0] < 0 || !Number.isInteger(parts[1]) || parts[1] <= 0)) {
+        probeFailed();
+        return;
+      }
+      checking = false;
+      probeFailures = 0;
+      const members = processes.filter(parts => parts[0] === process.pid &&
+        parts[1] !== process.pid && parts[1] !== probe?.pid);
+      if (members.length === 0) finish();
+    });
+  } catch (error) {
+    probeFailed(error);
+  }
+}, 100);
+`;
 const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 5_000;
 const FIRST_PROXY_PORT = 47_011;
 const PROXY_PORT_STEP = 2;
+const SUBSCRIPTION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RESOURCE_GROUP_PATTERN = /^[A-Za-z0-9_().-]{1,90}$/;
+const CLUSTER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 
 /**
  * Removes user-plugin executable directories from a proxy child environment.
@@ -471,6 +540,150 @@ async function isOwnedProxyRunning(entry: ProxyChildEntry): Promise<boolean> {
   return false;
 }
 
+/** Waits for Azure's banner and a reachable loopback endpoint within the startup deadline. */
+function waitForAzureProxyReady({
+  child,
+  localPort,
+  timeoutMs,
+  formatError,
+}: ProxyReadinessContext): Promise<StartProxyResult> {
+  return new Promise(resolve => {
+    let settled = false;
+    let tail = '';
+    let bannerSeen = false;
+    let exitFailure: string | undefined;
+    let closeTimer: NodeJS.Timeout | undefined;
+    let retryTimer: NodeJS.Timeout | undefined;
+
+    function cleanup() {
+      clearTimeout(timer);
+      clearTimeout(closeTimer);
+      clearTimeout(retryTimer);
+      child.stdout.off('data', onData);
+      child.off('exit', onExit);
+      child.off('error', onError);
+      child.off('close', onClose);
+    }
+
+    function finish(result: StartProxyResult) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (result.success) {
+        child.stdout.on('data', () => {});
+      }
+      resolve(result);
+    }
+
+    async function checkEndpoint() {
+      let reachable = false;
+      try {
+        reachable = await isProxyEndpointReachable(localPort);
+      } catch {
+        // An unsuccessful connection probe can be retried within the same deadline.
+      }
+      if (settled || exitFailure) return;
+      if (reachable) {
+        finish({ success: true });
+      } else {
+        retryTimer = setTimeout(checkEndpoint, PROXY_READINESS_RETRY_MS);
+        retryTimer.unref?.();
+      }
+    }
+
+    function onData(data: string | Buffer) {
+      if (bannerSeen || exitFailure) return;
+      const combined = tail + data.toString();
+      if (/Start sending kubectl requests/i.test(combined)) {
+        bannerSeen = true;
+        void checkEndpoint();
+        return;
+      }
+      tail = combined.slice(-READY_MATCH_TAIL_CHARS);
+    }
+
+    function onClose() {
+      if (exitFailure) {
+        finish({ success: false, error: formatError(exitFailure) });
+      }
+    }
+
+    function onExit(code: number | null, signal: NodeJS.Signals | null) {
+      if (exitFailure) return;
+      const reason = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
+      exitFailure = `Cluster proxy exited before reporting readiness (${reason}).`;
+      clearTimeout(timer);
+      clearTimeout(retryTimer);
+      child.stdout.off('data', onData);
+      closeTimer = setTimeout(onClose, PROXY_STDIO_CLOSE_TIMEOUT_MS);
+      closeTimer.unref?.();
+    }
+
+    function onError(error: Error) {
+      if (exitFailure) return;
+      finish({
+        success: false,
+        error: formatError(`Cluster proxy failed before readiness: ${error.message}`),
+      });
+    }
+
+    const timer = setTimeout(
+      () =>
+        finish({
+          success: false,
+          error: formatError(`Cluster proxy did not report readiness within ${timeoutMs}ms.`),
+        }),
+      timeoutMs
+    );
+    timer.unref?.();
+    child.stdout.on('data', onData);
+    child.once('exit', onExit);
+    child.once('error', onError);
+    child.once('close', onClose);
+  });
+}
+
+/** Azure Connected Kubernetes behavior hosted by the shared proxy lifecycle. */
+export const azureConnectedK8sProxyProvider: ManagedProxyProvider<ClusterProxyTarget> = {
+  id: 'azure-connectedk8s',
+  validateRequest: request => {
+    const data = (request ?? {}) as Partial<StartProxyRequest>;
+    if (!data.cluster || !data.subscriptionId || !data.resourceGroup) {
+      return { error: 'Cluster proxy target is incomplete.' };
+    }
+    if (
+      typeof data.cluster !== 'string' ||
+      typeof data.subscriptionId !== 'string' ||
+      typeof data.resourceGroup !== 'string' ||
+      !SUBSCRIPTION_ID_PATTERN.test(data.subscriptionId) ||
+      !RESOURCE_GROUP_PATTERN.test(data.resourceGroup) ||
+      !CLUSTER_NAME_PATTERN.test(data.cluster)
+    ) {
+      return { error: 'Cluster proxy target is invalid.' };
+    }
+    return {
+      target: {
+        cluster: data.cluster,
+        subscriptionId: data.subscriptionId,
+        resourceGroup: data.resourceGroup,
+      },
+    };
+  },
+  targetKey: target =>
+    JSON.stringify([target.subscriptionId, target.resourceGroup, target.cluster]),
+  buildSpawnSpec: (target, localPort, environment) =>
+    buildProxySpawnSpec(
+      target,
+      localPort,
+      process.platform,
+      windowsSystem32Path('cmd.exe'),
+      environment
+    ),
+  waitUntilReady: waitForAzureProxyReady,
+};
+
 /** Adds the bounded Azure CLI diagnostic tail to an actionable startup error. */
 function startupError(message: string, entry: ProxyChildEntry): string {
   return entry.stderrTail ? `${message}\n${entry.stderrTail}` : message;
@@ -721,6 +934,15 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
     let command = spec.command;
     let args = spec.args;
     let environment = env;
+    if (
+      process.platform !== 'win32' &&
+      provider.id === 'azure-connectedk8s' &&
+      spec.options.detached
+    ) {
+      command = process.execPath;
+      args = ['-e', POSIX_AZURE_SUPERVISOR_SCRIPT, spec.command, ...spec.args];
+      environment = { ...env, ELECTRON_RUN_AS_NODE: '1' };
+    }
     child = spawn(command, args, {
       ...spec.options,
       env: environment,
@@ -979,4 +1201,31 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
       }
     }
   });
+}
+
+/**
+ * Registers the capability-protected cluster proxy IPC handler.
+ *
+ * @param mainWindow - Desktop window owning the authorized renderer.
+ * @param ipcMain - Electron IPC registrar.
+ * @param capabilitySecret - Secret injected only into the AKS Desktop plugin.
+ * @param getEnvironment - Resolves the user's shell environment.
+ * @returns Nothing.
+ */
+export function setupProxyHandlers(
+  mainWindow: BrowserWindow,
+  ipcMain: Electron.IpcMain,
+  capabilitySecret: string | (() => string),
+  getEnvironment: () => Promise<NodeJS.ProcessEnv>,
+  authorizeEvent?: (event: Electron.IpcMainInvokeEvent) => boolean
+): void {
+  void mainWindow;
+  setupManagedProxyHandler(
+    ipcMain,
+    'start-cluster-proxy',
+    capabilitySecret,
+    azureConnectedK8sProxyProvider,
+    getEnvironment,
+    authorizeEvent
+  );
 }
