@@ -18,9 +18,13 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 - **In-cluster (`-in-cluster`):** Runs as a web service inside Kubernetes. Users
   authenticate per request with their own credentials (bearer token, OIDC, or
-  an authenticating proxy). Keep `-enable-dynamic-clusters`,
-  `-allow-kubeconfig-changes`, and `-enable-helm` disabled unless explicitly
-  needed, and do not expose an unauthenticated instance to untrusted networks.
+  an authenticating proxy). `-enable-dynamic-clusters` enables only stateless,
+  per-request kubeconfig use. The shared `POST /cluster`, `DELETE /cluster`,
+  rename, and tag mutations are disabled in this mode because the backend
+  token is a desktop credential, not a multi-user authorization policy.
+  Keep `-allow-kubeconfig-changes` and `-enable-helm` disabled unless
+  explicitly needed, and do not expose an unauthenticated instance to
+  untrusted networks.
 - **Desktop / local (`headlamp-server`):** Runs locally for a single user. The
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).
@@ -43,6 +47,11 @@ Headlamp has two primary deployment models with different trust boundaries:
   Kubernetes-accepted user token via `-proxy-auth-token-header` (default
   `X-Forwarded-Id-Token`), rather than relying on the pod's shared
   ServiceAccount.
+- **Dynamic cluster separation:** In shared mode, `/config` publishes trusted
+  server-discovered bootstrap connections and does not publish global dynamic
+  destinations. Stateless kubeconfig state is scoped to its authenticated
+  caller. Client-supplied identity headers are routing hints only and are not
+  accepted as proof of identity.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token
