@@ -32,11 +32,35 @@ export interface LocaleSelectProps {
 }
 
 /**
+ * Retrieves full language names for the given supported languages.
+ *
+ * @param supportedLngs - The supported language codes from the i18next configuration.
+ * @returns An object mapping language codes to their full names.
+ */
+function getFullNames(supportedLngs?: false | readonly string[]) {
+  if (!supportedLngs) {
+    return {};
+  }
+
+  const fullNames: { [langCore: string]: string } = {};
+  supportedLngs.forEach((lng: string) => {
+    if (!lng) {
+      return;
+    }
+
+    fullNames[lng] = supportedLanguages[lng]?.label || lng;
+  });
+
+  return fullNames;
+}
+
+/**
  * A UI for selecting the locale with i18next
  */
 export default function LocaleSelect(props: LocaleSelectProps) {
   const { formControlProps, showFullNames } = props;
   const { t, i18n } = useTranslation();
+  const supportedLngs = i18n?.options?.supportedLngs;
   /**
    * Returns a memoized mapping of language codes to their full names if showFullNames is true.
    *
@@ -47,9 +71,8 @@ export default function LocaleSelect(props: LocaleSelectProps) {
       return {};
     }
 
-    return getFullNames();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showFullNames]);
+    return getFullNames(supportedLngs);
+  }, [showFullNames, supportedLngs]);
 
   /**
    * Handles the change in language selection.
@@ -61,28 +84,6 @@ export default function LocaleSelect(props: LocaleSelectProps) {
 
     i18n.changeLanguage(lng);
   };
-
-  /**
-   * Retrieves full language names for supported languages from the i18next configuration.
-   *
-   * @returns An object mapping language codes to their full names.
-   */
-  function getFullNames() {
-    if (!i18n?.options?.supportedLngs) {
-      return {};
-    }
-
-    const fullNames: { [langCore: string]: string } = {};
-    i18n?.options?.supportedLngs.forEach((lng: string) => {
-      if (!lng) {
-        return;
-      }
-
-      fullNames[lng] = supportedLanguages[lng]?.label || lng;
-    });
-
-    return fullNames;
-  }
 
   // Select has a problem with aria-controls not being stable under test.
   const extraInputProps = import.meta.env.UNDER_TEST ? { 'aria-controls': 'under-test' } : {};
