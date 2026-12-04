@@ -14,6 +14,7 @@
 package k8cache
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,83 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestDisconnectContextCancelsInFlightSSAR(t *testing.T) {
+	resetSSARCache()
+
+	connection := "connection-revision"
+	key := connection + "\x00token\x00get"
+	_, _, entry, leader := acquireSSARRequest(key)
+	require.True(t, leader)
+
+	cancelled := make(chan struct{})
+
+	startSSARRequest(t.Context(), key, entry, ssarRequestTimeout, func(ctx context.Context) (bool, error) {
+		<-ctx.Done()
+		close(cancelled)
+
+		return false, ctx.Err()
+	})
+
+	DisconnectContext(cache.New[string](), connection, defaultClientsetCache)
+
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel the in-flight authorization request")
+	}
+}
+
+func TestDisconnectContextForTokenCancelsTokenlessSSAR(t *testing.T) {
+	resetSSARCache()
+
+	connection := "shared-connection"
+	authorizationConnection := defaultClientsetCache.CaptureClientsetConnection(connection, "")
+	key := authorizationConnection + "\x00\x00get"
+	_, _, entry, leader := acquireSSARRequest(key)
+	require.True(t, leader)
+
+	cancelled := make(chan struct{})
+
+	startSSARRequest(t.Context(), key, entry, ssarRequestTimeout, func(ctx context.Context) (bool, error) {
+		<-ctx.Done()
+		close(cancelled)
+
+		return false, ctx.Err()
+	})
+
+	DisconnectContextForToken(connection, "", defaultClientsetCache)
+
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("tokenless disconnect did not cancel the in-flight authorization request")
+	}
+}
+
+func TestCanceledCallerDoesNotStartDetachedSSAR(t *testing.T) {
+	resetSSARCache()
+
+	key := "connection\x00credential-generation-1\x00\x00get"
+	_, _, entry, leader := acquireSSARRequest(key)
+	require.True(t, leader)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	started := false
+
+	startSSARRequest(ctx, key, entry, ssarRequestTimeout, func(context.Context) (bool, error) {
+		started = true
+
+		return true, nil
+	})
+
+	allowed, err := waitForSSARRequest(t.Context(), entry)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, allowed)
+	require.False(t, started)
+}
 
 type watchAPI struct {
 	server      *httptest.Server
@@ -255,6 +333,7 @@ func TestSharedWatchUsesRequestCredentialAndFencesLateResponses(t *testing.T) {
 			"metadata": map[string]string{"name": "web", "namespace": "team", "resourceVersion": "2"},
 		}}
 	}
+
 	a.mu.Unlock()
 	require.Eventually(t, func() bool {
 		_, err := c.Get(t.Context(), key)
@@ -263,6 +342,52 @@ func TestSharedWatchUsesRequestCredentialAndFencesLateResponses(t *testing.T) {
 	storePod(t, read)
 	_, err = c.Get(t.Context(), key)
 	require.Error(t, err, "a response from before the event must not repopulate the cache")
+}
+
+func TestDisconnectContextForTokenRetiresOnlyCallerWatch(t *testing.T) {
+	a, c, _, key := newWatchFixture(t, "/api/v1/pods")
+	read := readyRead(t, c, key, a.connection(), "alice")
+	scope, ok := scopeForKey(key)
+	require.True(t, ok)
+
+	DisconnectContextForToken(scope.Context, "alice")
+
+	select {
+	case <-read.watcher.done:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not retire the caller's watch")
+	}
+
+	replacement := BeginCacheRead(c, key, a.connection(), "bob", NewClientsetCache())
+	require.NotNil(t, replacement)
+	require.NotSame(t, read.watcher, replacement.watcher)
+}
+
+func TestDisconnectContextStopsWatchAndAllowsFreshRevision(t *testing.T) {
+	a, c, request, _ := newWatchFixture(t, "/api/v1/namespaces/team/pods")
+	kContext := a.connection()
+	oldConnection, err := ContextCacheKey(kContext.Name, kContext)
+	require.NoError(t, err)
+	oldKey, err := GenerateRequestKey(request, oldConnection)
+	require.NoError(t, err)
+	oldRead := readyRead(t, c, oldKey, kContext, "user-a")
+	storePod(t, oldRead)
+
+	DisconnectContext(c, oldConnection)
+
+	require.False(t, oldRead.Ready())
+	_, err = c.Get(t.Context(), oldKey)
+	require.Error(t, err)
+
+	kContext.ResetProxy()
+	newConnection, err := ContextCacheKey(kContext.Name, kContext)
+	require.NoError(t, err)
+	require.NotEqual(t, oldConnection, newConnection)
+	newKey, err := GenerateRequestKey(request, newConnection)
+	require.NoError(t, err)
+	newRead := readyRead(t, c, newKey, kContext, "user-a")
+
+	require.NotSame(t, oldRead.watcher, newRead.watcher)
 }
 
 func TestWatchDisconnectAndCredentialRecovery(t *testing.T) {
@@ -330,6 +455,18 @@ func TestUnwatchableResourceDoesNotBecomeCacheable(t *testing.T) {
 	served, err := read.Load(httptest.NewRecorder(), request)
 	require.NoError(t, err)
 	require.True(t, served)
+}
+
+func TestBeginCacheReadRejectsRetiredCallerGeneration(t *testing.T) {
+	a, c, _, key := newWatchFixture(t, "/api/v1/pods")
+	authCache := NewClientsetCache()
+	connection := authCache.CaptureClientsetConnection("connection", "old-token")
+
+	authCache.EvictClientsetsForToken("connection", "old-token")
+	require.Nil(t, BeginCacheRead(c, key, a.connection(), "old-token", authCache, connection))
+
+	reconnected := authCache.CaptureClientsetConnection("connection", "old-token")
+	require.NotNil(t, BeginCacheRead(c, key, a.connection(), "old-token", authCache, reconnected))
 }
 
 func TestWatchIdleShutdownRejectsLateFill(t *testing.T) {

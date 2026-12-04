@@ -210,6 +210,29 @@ func TestDiscoverListError(t *testing.T) {
 	assert.Contains(t, err.Error(), "Headlamp service account")
 }
 
+func TestCancelStopsActiveDiscoveriesForCredential(t *testing.T) {
+	d := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelDone := make(chan struct{})
+
+	runID := d.registerActive("credential", func() {
+		cancel()
+		close(cancelDone)
+	})
+
+	t.Cleanup(func() { d.unregisterActive("credential", runID) })
+
+	d.Cancel("credential")
+
+	select {
+	case <-cancelDone:
+	case <-time.After(time.Second):
+		t.Fatal("discovery cancellation was not invoked")
+	}
+
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
 func TestDiscoverReviewErrorIsNotCached(t *testing.T) {
 	d := New()
 

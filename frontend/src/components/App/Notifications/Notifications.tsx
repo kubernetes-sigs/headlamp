@@ -31,11 +31,15 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router';
 import { FixedSizeList, ListChildComponentProps } from 'react-window';
-import { getAutoConnectClusterNames } from '../../../helpers/clusterAutoConnect';
+import {
+  getClusterConnectionSignal,
+  useAutoConnectClusters,
+} from '../../../helpers/clusterAutoConnect';
 import { useClustersConf } from '../../../lib/k8s';
 import Event, { useEventWarningList } from '../../../lib/k8s/event';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { useTypedSelector } from '../../../redux/hooks';
+import { useSetting } from '../../../settings/useAdminSettings';
 import Empty from '../../common/EmptyContent';
 import { DateLabel } from '../../common/Label';
 import {
@@ -159,16 +163,29 @@ export default function Notifications() {
   const notifications = useTypedSelector(state => state.notifications.notifications);
   const dispatch = useDispatch();
   const clusters = useClustersConf();
-  // Only fetch warnings for auto-connect (recently-used) clusters to avoid a
-  // credential/exec process per cluster from the always-mounted bell.
-  const warnings = useEventWarningList(
-    getAutoConnectClusterNames(Object.values(clusters ?? {}).map(c => c.name)),
-    {
-      queryParams: {
-        limit: defaultMaxNotificationsStored,
-      },
-    }
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const allClusterNames = useMemo(
+    () => Object.values(clusters ?? {}).map(cluster => cluster.name),
+    [clusters]
   );
+  const { connectedClusters } = useAutoConnectClusters(
+    allClusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
+  const warningClusterNames = useMemo(
+    () =>
+      allClusterNames.filter(
+        name => connectedClusters.has(name) && !getClusterConnectionSignal(name).aborted
+      ),
+    [allClusterNames, connectedClusters]
+  );
+  // Only fetch warnings for currently connected clusters to avoid a credential
+  // or exec process from the always-mounted bell.
+  const warnings = useEventWarningList(warningClusterNames, {
+    queryParams: {
+      limit: defaultMaxNotificationsStored,
+    },
+  });
   const { t } = useTranslation();
   const history = useHistory();
   const maxNotificationsInPopup = 50;

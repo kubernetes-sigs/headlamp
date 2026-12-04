@@ -23,6 +23,10 @@ export function shouldRetryKubeRequest(failureCount: number, error: unknown) {
     return false;
   }
 
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'CanceledError')) {
+    return false;
+  }
+
   return failureCount < MAX_RETRIES;
 }
 

@@ -60,6 +60,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
@@ -2715,7 +2716,27 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 
 		plugins.HandlePluginReload(c.Cache, w)
 
-		if err = kContext.ProxyRequest(w, r); err != nil {
+		authorizationConnection, callerGuarded := r.Context().Value(requestClientsetConnectionKey{}).(string)
+		if callerGuarded && c.ClientsetCache.ClientsetConnectionRetired(authorizationConnection) {
+			http.Error(w, "cluster connection changed", http.StatusConflict)
+
+			return
+		}
+
+		expectedGeneration, guarded := r.Context().Value(requestProxyGenerationKey{}).(uint64)
+		if guarded {
+			err = kContext.ProxyRequestForGeneration(w, r, expectedGeneration)
+		} else {
+			err = kContext.ProxyRequest(w, r)
+		}
+
+		if err != nil {
+			if errors.Is(err, kubeconfig.ErrProxyReset) {
+				http.Error(w, "cluster connection changed", http.StatusConflict)
+
+				return
+			}
+
 			c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "proxy_error"),
 				attribute.String("cluster", contextKey))
 			c.handleError(w, ctx, span, err, "failed to proxy request", http.StatusInternalServerError)
@@ -2728,6 +2749,31 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 			c.TelemetryHandler.RecordEvent(span, "Cluster API request completed")
 		}
 	})
+}
+
+func resolvePortForwardDisconnectOwner(
+	ctx context.Context,
+	sessions cache.Cache[interface{}],
+	kContext *kubeconfig.Context,
+	contextKey, token string,
+	allowServiceAccount bool,
+) (string, error) {
+	if ownerKey, ok := portforward.PortForwardOwnerForToken(sessions, contextKey, token); ok {
+		return ownerKey, nil
+	}
+
+	if !portforward.HasPortForwardsForContext(sessions, contextKey) {
+		return "", nil
+	}
+
+	ownerKey, err := portforward.ResolvePortForwardOwnerKey(
+		ctx, kContext, contextKey, token, allowServiceAccount,
+	)
+	if err == nil {
+		return ownerKey, nil
+	}
+
+	return "", err
 }
 
 // handleClusterAPI handles cluster API requests. It is responsible for
@@ -2747,6 +2793,8 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
 		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
+	router.Handle("/clusters/{clusterName}/connection",
+		c.authenticatedHandler(http.HandlerFunc(c.handleDisconnectCluster))).Methods("DELETE")
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
@@ -2754,6 +2802,70 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 	}
 
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
+}
+
+func (c *HeadlampConfig) handleDisconnectCluster(w http.ResponseWriter, r *http.Request) {
+	contextKey, err := c.getContextKeyForRequest(r)
+	if err != nil {
+		http.Error(w, "invalid cluster request", http.StatusBadRequest)
+
+		return
+	}
+
+	contextKey, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
+	if err != nil {
+		http.Error(w, "cluster not found", http.StatusNotFound)
+
+		return
+	}
+
+	requestedClusterName := mux.Vars(r)["clusterName"]
+
+	connection, err := k8cache.ContextCacheKey(contextKey, kContext)
+	if err != nil {
+		http.Error(w, "invalid cluster context", http.StatusBadRequest)
+
+		return
+	}
+
+	fullTeardown := !c.UseInCluster ||
+		(kContext.Source == kubeconfig.DynamicCluster && contextKey != requestedClusterName)
+	if fullTeardown {
+		portforward.StopPortForwardsForContext(c.Cache, contextKey)
+	} else {
+		token := requestBearerToken(r)
+		namespaceDiscoverer.Cancel(nsdiscovery.CacheKey(contextKey, token))
+		portforward.StopPendingPortForwards(contextKey, token)
+		k8cache.DisconnectContextForToken(connection, token, c.ClientsetCache)
+
+		resolveContext, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		ownerKey, err := resolvePortForwardDisconnectOwner(
+			resolveContext, c.Cache, kContext, contextKey, token,
+			c.shouldUseUnsafeServiceAccountTokenForContext(kContext),
+		)
+
+		cancel()
+
+		if err != nil {
+			http.Error(w, "could not identify portforward owner", http.StatusServiceUnavailable)
+
+			return
+		}
+
+		portforward.StopPortForwardsForOwner(c.Cache, contextKey, ownerKey)
+	}
+
+	// The desktop and caller-scoped contexts can be torn down completely.
+	// Shared in-cluster contexts stay alive for other callers, while their
+	// per-credential port-forwards are stopped above.
+	if fullTeardown {
+		kContext.ResetProxy()
+		k8cache.DisconnectContext(k8sResponseCache, connection, c.ClientsetCache)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"message":"disconnected"}`))
 }
 
 func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {

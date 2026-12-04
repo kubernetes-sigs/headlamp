@@ -16,6 +16,10 @@
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../../../helpers/clusterAutoConnect';
 import { getCluster } from '../../../cluster';
 import {
   captureObjectIdentityGeneration,
@@ -185,6 +189,9 @@ export function useKubeObject<K extends KubeObject>({
 
   const client = useQueryClient();
   useEffect(() => registerIdentityQueryClient(client), [client]);
+  const connectionRevision = useClusterConnectionRevision();
+  void connectionRevision;
+  const connectionSignal = getClusterConnectionSignal(cluster);
   const [identityGeneration, setIdentityGeneration] = useState(() =>
     getClusterIdentityGeneration(cluster)
   );
@@ -233,12 +240,13 @@ export function useKubeObject<K extends KubeObject>({
     [client, watchQueryKey]
   );
   const query = useQuery<Instance | null, ApiError>({
-    enabled: !!endpoint,
+    enabled: !!endpoint && !connectionSignal.aborted,
     placeholderData: null,
     staleTime: 5000,
     retry: kubeRequestRetry,
     queryKey,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal: querySignal }) => {
+      const signal = AbortSignal.any([querySignal, connectionSignal]);
       if (client.getQueryData<ObjectWatchState>(watchQueryKey)?.expired) {
         // An unchanged object's own version can remain expired after a GET.
         // A name-filtered collection snapshot supplies a fresh watch cursor.
@@ -552,6 +560,7 @@ export function useKubeObject<K extends KubeObject>({
         onRecoveryNeeded: recoverSnapshot,
         recoveryOwner: client.getQueryCache().find({ queryKey, exact: true }),
         generation: watchState.generation,
+        signal: connectionSignal,
       },
     ];
   }, [
@@ -569,6 +578,7 @@ export function useKubeObject<K extends KubeObject>({
     watchQueryKey,
     queryKey,
     watchState.generation,
+    connectionSignal,
   ]);
 
   useWebSocket<KubeListUpdateEvent<K>>({
@@ -582,8 +592,9 @@ export function useKubeObject<K extends KubeObject>({
         }),
       [endpoint, namespace, cleanedUpQueryParams, name, watchResourceVersion]
     ),
-    enabled: multiplexerEnabled && !!endpoint && watchReady,
+    enabled: multiplexerEnabled && !!endpoint && watchReady && !connectionSignal.aborted,
     cluster,
+    signal: connectionSignal,
     onMessage: handleMessage,
     onError: updateTransportError,
     onReady: handleReady,
@@ -593,7 +604,7 @@ export function useKubeObject<K extends KubeObject>({
   });
 
   useWebSockets({
-    enabled: !multiplexerEnabled && !!endpoint && watchReady,
+    enabled: !multiplexerEnabled && !!endpoint && watchReady && !connectionSignal.aborted,
     connections: connectionsRequests,
   });
 
@@ -638,7 +649,8 @@ const getWorkingEndpoint = async (
   endpoints: KubeObjectEndpoint[],
   cluster: string,
   namespace?: string | string[],
-  name?: string
+  name?: string,
+  signal?: AbortSignal
 ) => {
   // No candidates (an unfiltered list) means the cluster-wide endpoint.
   const namespaces: Array<string | undefined> = Array.isArray(namespace)
@@ -648,8 +660,9 @@ const getWorkingEndpoint = async (
     : [namespace];
   let firstError: unknown;
   for (const ns of namespaces) {
+    signal?.throwIfAborted();
     try {
-      return await probeEndpoints(endpoints, cluster, ns, name);
+      return await probeEndpoints(endpoints, cluster, ns, name, signal);
     } catch (e) {
       if ((e as ApiError)?.status === 401) {
         throw e;
@@ -664,7 +677,8 @@ const probeEndpoints = (
   endpoints: KubeObjectEndpoint[],
   cluster: string,
   namespace?: string,
-  name?: string
+  name?: string,
+  signal?: AbortSignal
 ) => {
   const promises = endpoints.map(endpoint => {
     const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
@@ -675,6 +689,7 @@ const probeEndpoints = (
     return clusterFetch(url, {
       method: 'GET',
       cluster: cluster ?? getCluster() ?? '',
+      signal,
     }).then(() => endpoint);
   });
 
@@ -704,21 +719,31 @@ export const useEndpoints = (
   namespace?: string | string[],
   name?: string
 ) => {
+  const connectionRevision = useClusterConnectionRevision();
+  void connectionRevision;
+  const connectionSignal = getClusterConnectionSignal(cluster);
   const endpointsKey = useMemo(
     () => endpoints.map(ep => `${ep.group ?? ''}/${ep.version}/${ep.resource}`),
     [endpoints]
   );
 
   const { data: endpoint, error } = useQuery<KubeObjectEndpoint, ApiError>({
-    enabled: endpoints.length > 1,
+    enabled: endpoints.length > 1 && !connectionSignal.aborted,
     retry: false,
     queryKey: ['endpoints', cluster, namespace, name ?? '', endpointsKey],
-    queryFn: () => getWorkingEndpoint(endpoints, cluster!, namespace, name),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      getWorkingEndpoint(
+        endpoints,
+        cluster,
+        namespace,
+        name,
+        AbortSignal.any([signal, connectionSignal])
+      ),
   });
 
   if (endpoints.length === 1) return { endpoint: endpoints[0], error: null };
 
-  return { endpoint, error };
+  return { endpoint: connectionSignal.aborted ? undefined : endpoint, error };
 };
 
 /** A working endpoint per cluster, with the probe error for the clusters that have none. */
@@ -747,6 +772,8 @@ export const useClusterEndpoints = (
   clusters: string[],
   namespacesByCluster?: Record<string, string[] | undefined>
 ): ClusterEndpoints => {
+  const connectionRevision = useClusterConnectionRevision();
+  void connectionRevision;
   const endpointsKey = useMemo(
     () => endpoints.map(ep => `${ep.group ?? ''}/${ep.version}/${ep.resource}`),
     [endpoints]
@@ -755,17 +782,29 @@ export const useClusterEndpoints = (
   const soleEndpoint = endpoints.length === 1 ? endpoints[0] : undefined;
 
   const results = useQueries({
-    queries: clusters.map(cluster => ({
-      enabled: endpoints.length > 1,
-      retry: false,
-      queryKey: ['endpoints', cluster, namespacesByCluster?.[cluster], '', endpointsKey],
-      queryFn: () => getWorkingEndpoint(endpoints, cluster, namespacesByCluster?.[cluster]),
-    })),
+    queries: clusters.map(cluster => {
+      const connectionSignal = getClusterConnectionSignal(cluster);
+      return {
+        enabled: endpoints.length > 1 && !connectionSignal.aborted,
+        retry: false,
+        queryKey: ['endpoints', cluster, namespacesByCluster?.[cluster], '', endpointsKey],
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          getWorkingEndpoint(
+            endpoints,
+            cluster,
+            namespacesByCluster?.[cluster],
+            undefined,
+            AbortSignal.any([signal, connectionSignal])
+          ),
+      };
+    }),
   });
 
   const resolved = clusters.map((cluster, index) => ({
     cluster,
-    endpoint: soleEndpoint
+    endpoint: getClusterConnectionSignal(cluster).aborted
+      ? undefined
+      : soleEndpoint
       ? soleEndpoint
       : results[index]?.error
       ? undefined

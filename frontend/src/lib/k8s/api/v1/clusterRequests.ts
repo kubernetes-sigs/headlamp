@@ -200,10 +200,11 @@ export async function clusterRequest(
   });
   const opts = { ...otherParams, headers };
   const cluster = paramsCluster || '';
-
   let fullPath = path;
   if (cluster) {
+    otherParams.signal?.throwIfAborted();
     const kubeconfig = await findKubeconfigByClusterName(cluster);
+    otherParams.signal?.throwIfAborted();
     if (kubeconfig !== null) {
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;

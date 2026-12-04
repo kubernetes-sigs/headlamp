@@ -238,7 +238,7 @@ describe('NewProjectPopup', () => {
     fireEvent.mouseDown(screen.getByLabelText('Clusters'));
     fireEvent.click(screen.getByText('cluster-1'));
     fireEvent.mouseDown(screen.getByLabelText('Namespace'));
-    fireEvent.click(screen.getByText('existing-ns'));
+    fireEvent.click(await screen.findByText('existing-ns'));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -443,7 +443,9 @@ describe('NewProjectPopup', () => {
       target: { value: 'cluster-3' },
     });
     fireEvent.click(await screen.findByRole('option', { name: 'cluster-3' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const create = screen.getByRole('button', { name: 'Create' });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
     await waitFor(() => expect(mockHistoryPush).toHaveBeenCalled());
 
     const created = events.filter(e => e.type === HeadlampEventType.CREATE_PROJECT);

@@ -122,6 +122,7 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
  * @returns fetch Response
  */
 export async function clusterFetch(url: string | URL, init: RequestInit & { cluster: string }) {
+  init.signal?.throwIfAborted();
   init.headers = new Headers(init.headers);
   if (init.cluster) {
     for (const [name, value] of Object.entries(getHeadlampAPIHeaders())) {
@@ -136,6 +137,7 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
     init.headers.set('KUBECONFIG', kubeconfig);
     init.headers.set('X-HEADLAMP-USER-ID', userID);
   }
+  init.signal?.throwIfAborted();
 
   const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
 

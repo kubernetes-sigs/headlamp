@@ -17,6 +17,7 @@
 import { useQueries } from '@tanstack/react-query';
 import _ from 'lodash';
 import React, { useMemo } from 'react';
+import { getClusterConnectionSignal } from '../../helpers/clusterAutoConnect';
 import { ConfigState } from '../../redux/configSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import { getCluster } from '../cluster';
@@ -64,8 +65,12 @@ export type { CancellablePromise } from './api/v1/hooks';
  * @param clusterName - the name of the cluster to query, or the currently selected cluster.
  * @returns a promise that resolves to a dictionary containing version info.
  */
-export function getVersion(clusterName: string = ''): Promise<StringDict> {
-  return clusterRequest('/version', { cluster: clusterName || getCluster() });
+export function getVersion(clusterName: string = '', signal?: AbortSignal): Promise<StringDict> {
+  const cluster = clusterName || getCluster() || '';
+  const signals = [getClusterConnectionSignal(cluster), signal].filter(
+    (item): item is AbortSignal => item !== undefined
+  );
+  return clusterRequest('/version', { cluster, signal: AbortSignal.any(signals) });
 }
 
 /**
@@ -121,7 +126,7 @@ export function useClustersVersion(clusters: Cluster[]) {
     () =>
       clusterNames.map(clusterName => ({
         queryKey: ['clusterVersion', clusterName],
-        queryFn: () => getVersion(clusterName),
+        queryFn: ({ signal }: { signal: AbortSignal }) => getVersion(clusterName, signal),
         refetchInterval: versionFetchInterval,
         refetchIntervalInBackground: false,
         refetchOnWindowFocus: 'always' as const,

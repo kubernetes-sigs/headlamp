@@ -197,6 +197,21 @@ export function registerIdentityQueryClient(client: QueryClient) {
   identityQueryClientRefs.add(clientRef);
 }
 
+export function refetchClusterQueries(cluster: string) {
+  const predicate = (query: { queryKey: readonly unknown[] }) =>
+    isIdentityQuery(query.queryKey, cluster);
+
+  for (const clientRef of identityQueryClientRefs) {
+    const client = clientRef.deref();
+    if (!client) {
+      identityQueryClientRefs.delete(clientRef);
+      continue;
+    }
+
+    void client.refetchQueries({ predicate, type: 'active' });
+  }
+}
+
 function resetAccessibleNamespacesLocally(cluster?: string) {
   if (cluster) {
     clusterIdentityGenerations.set(cluster, (clusterIdentityGenerations.get(cluster) ?? 0) + 1);

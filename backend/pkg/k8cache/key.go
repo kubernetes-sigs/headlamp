@@ -30,9 +30,21 @@ import (
 // ContextCacheKey binds cached responses, authorization clients and watchers to
 // the same connection settings, while preserving stateless users' store keys.
 func ContextCacheKey(contextKey string, k *kubeconfig.Context) (string, error) {
+	key, _, err := ContextCacheKeyAndGeneration(contextKey, k)
+
+	return key, err
+}
+
+// ContextCacheKeyAndGeneration returns the cache identity and the exact proxy
+// generation included in it, so request authorization can fence reconnects.
+func ContextCacheKeyAndGeneration(
+	contextKey string, k *kubeconfig.Context,
+) (string, uint64, error) {
 	if contextKey == "" || k == nil {
-		return "", fmt.Errorf("context key and context are required for caching")
+		return "", 0, fmt.Errorf("context key and context are required for caching")
 	}
+
+	generation := k.ProxyGeneration()
 
 	var cluster api.Cluster
 	if k.Cluster != nil {
@@ -68,15 +80,18 @@ func ContextCacheKey(contextKey string, k *kubeconfig.Context) (string, error) {
 		AuthInfo  api.AuthInfo
 		Source    int
 		Namespace string
+		// A disconnect creates a fresh connection revision so old in-flight
+		// cache work cannot be reused after reconnecting.
+		ProxyGeneration uint64
 		// These exec settings are excluded from AuthInfo's JSON.
 		ExecDetails any
-	}{cluster, authInfo, k.Source, namespace, execDetails})
+	}{cluster, authInfo, k.Source, namespace, generation, execDetails})
 	if err != nil {
 		// Serialization errors may contain credential values supplied by an exec plugin.
-		return "", fmt.Errorf("could not identify connection settings for caching")
+		return "", 0, fmt.Errorf("could not identify connection settings for caching")
 	}
 
-	return fmt.Sprintf("%s\x00%x", contextKey, sha256.Sum256(connection)), nil
+	return fmt.Sprintf("%s\x00%x", contextKey, sha256.Sum256(connection)), generation, nil
 }
 
 // CacheKey identifies a representation of an API request within one connection.

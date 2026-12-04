@@ -20,6 +20,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ReactNode } from 'react';
 import { afterEach, vi } from 'vitest';
 
+const requestMock = vi.hoisted(() => vi.fn(() => Promise.resolve({})));
+vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({ request: requestMock }));
+
 const { MockKubeObject } = vi.hoisted(() => {
   class MockKubeObject {
     static kind = '';
@@ -70,6 +73,7 @@ vi.mock('./ProjectList', () => ({
 }));
 
 import App from '../../App';
+import { disconnectCluster } from '../../helpers/clusterAutoConnect';
 import { HeadlampEventType } from '../../redux/headlampEventSlice';
 import {
   addDetailsTab,
@@ -457,6 +461,31 @@ describe('ProjectDetails tabs', () => {
 describe('ProjectDetailsContent', () => {
   beforeEach(() => {
     vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+  });
+
+  it('does not mount project data consumers until pending disconnect finishes', async () => {
+    vi.mocked(useProjectItems).mockClear();
+    let finishDisconnect!: () => void;
+    requestMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishDisconnect = () => resolve({});
+        })
+    );
+    disconnectCluster('cluster-a');
+
+    render(
+      <TestContext>
+        <ProjectDetailsContent project={overviewProject} />
+      </TestContext>
+    );
+    expect(useProjectItems).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishDisconnect();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(useProjectItems).toHaveBeenCalled());
   });
 
   afterEach(() => {

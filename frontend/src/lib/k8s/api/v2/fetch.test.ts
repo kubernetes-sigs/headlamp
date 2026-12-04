@@ -72,6 +72,28 @@ describe('clusterFetch', () => {
     expect(responseBody).toEqual(mockResponse);
   });
 
+  it('does not send a request when aborted during kubeconfig lookup', async () => {
+    let resolveLookup!: (value: string) => void;
+    (findKubeconfigByClusterName as Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveLookup = resolve;
+      })
+    );
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const controller = new AbortController();
+    const pending = clusterFetch(testUrl, {
+      cluster: clusterName,
+      signal: controller.signal,
+    });
+
+    controller.abort();
+    resolveLookup(kubeconfig);
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
   it('signals a successful OIDC refresh before returning the response', async () => {
     const credentialChange = vi.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);

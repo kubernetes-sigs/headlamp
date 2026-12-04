@@ -14,18 +14,24 @@
 package k8cache_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 var testKeyCounter int
@@ -282,4 +288,218 @@ func TestLRUEviction_DoesNotCloseSharedTransport(t *testing.T) {
 	assert.Equal(t, "ok", string(body))
 	assert.Equal(t, 1, tr.requests)
 	assert.False(t, tr.closeCalled)
+}
+
+func TestContextEvictionClosesClientsetTransport(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	tr := &mockTransport{}
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			return kubernetes.NewForConfig(&rest.Config{
+				Host:      "http://localhost:8080",
+				Transport: tr,
+			})
+		},
+	)
+
+	defer restoreCreator()
+
+	kContext := &kubeconfig.Context{ClusterID: "disconnect"}
+	_, err := k8cache.GetClientSetForTesting("cluster\x00connection", kContext, "token")
+	require.NoError(t, err)
+
+	k8cache.EvictClientsetsForClusterForTesting("cluster\x00connection")
+
+	assert.True(t, tr.closeCalled)
+}
+
+func TestContextEvictionRejectsLateClientset(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	tr := &mockTransport{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			close(started)
+			<-release
+
+			return kubernetes.NewForConfig(&rest.Config{
+				Host:      "http://localhost:8080",
+				Transport: tr,
+			})
+		},
+	)
+
+	defer restoreCreator()
+
+	const connection = "cluster\x00connection"
+
+	authorizationConnection := k8cache.CaptureClientsetConnection(connection, "token")
+
+	result := make(chan error, 1)
+
+	go func() {
+		_, err := k8cache.GetClientSetForConnection(
+			authorizationConnection,
+			&kubeconfig.Context{ClusterID: "old"},
+			"token",
+		)
+		result <- err
+	}()
+
+	<-started
+	k8cache.EvictClientsetsForClusterForTesting(connection)
+	close(release)
+
+	require.Error(t, <-result)
+	assert.True(t, tr.closeCalled)
+}
+
+func TestTokenEvictionRejectsLateClientset(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	tr := &mockTransport{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			close(started)
+			<-release
+
+			return kubernetes.NewForConfig(&rest.Config{
+				Host:      "http://localhost:8080",
+				Transport: tr,
+			})
+		},
+	)
+
+	defer restoreCreator()
+
+	const connection = "cluster\x00connection"
+
+	authorizationConnection := k8cache.CaptureClientsetConnection(connection, "token")
+
+	result := make(chan error, 1)
+
+	go func() {
+		_, err := k8cache.GetClientSetForConnection(
+			authorizationConnection, &kubeconfig.Context{ClusterID: "old"}, "token",
+		)
+		result <- err
+	}()
+
+	<-started
+	k8cache.EvictClientsetsForToken(connection, "token")
+	close(release)
+
+	require.Error(t, <-result)
+	assert.True(t, tr.closeCalled)
+}
+
+func TestSameTokenReconnectUsesFreshClientsetGeneration(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	created := atomic.Int32{}
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			created.Add(1)
+
+			return kubernetes.NewForConfig(&rest.Config{Host: "http://localhost:8080"})
+		},
+	)
+	defer restoreCreator()
+
+	const connection = "cluster\x00connection"
+
+	oldGeneration := k8cache.CaptureClientsetConnection(connection, "token")
+	_, err := k8cache.GetClientSetForConnection(
+		oldGeneration, &kubeconfig.Context{ClusterID: "old"}, "token",
+	)
+	require.NoError(t, err)
+
+	k8cache.EvictClientsetsForToken(connection, "token")
+	newGeneration := k8cache.CaptureClientsetConnection(connection, "token")
+	require.NotEqual(t, oldGeneration, newGeneration)
+
+	_, err = k8cache.GetClientSetForConnection(
+		newGeneration, &kubeconfig.Context{ClusterID: "new"}, "token",
+	)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, created.Load())
+	assert.True(t, k8cache.HasCachedClientset(connection, "token"))
+}
+
+func TestContextEvictionRejectsGenerationsCapturedAfterTeardown(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	created := atomic.Int32{}
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			created.Add(1)
+
+			return nil, errors.New("unexpected clientset creation")
+		},
+	)
+	defer restoreCreator()
+
+	const connection = "cluster\x00connection"
+	k8cache.EvictClientsetsForClusterForTesting(connection)
+	lateConnection := k8cache.CaptureClientsetConnection(connection, "token")
+
+	_, err := k8cache.GetClientSetForConnection(
+		lateConnection, &kubeconfig.Context{ClusterID: "late"}, "token",
+	)
+	require.ErrorContains(t, err, "clientset connection was reset")
+	assert.Zero(t, created.Load())
+}
+
+func TestIsAllowedForConnectionRejectsTornDownGeneration(t *testing.T) {
+	k8cache.ResetClientsetCache()
+	t.Cleanup(k8cache.ResetClientsetCache)
+
+	var creates atomic.Int32
+
+	restoreCreator := k8cache.SetClientsetCreator(
+		func(*kubeconfig.Context, string) (*kubernetes.Clientset, error) {
+			creates.Add(1)
+
+			return nil, errors.New("unexpected clientset creation")
+		},
+	)
+	defer restoreCreator()
+
+	kContext := &kubeconfig.Context{
+		Name:        "stale",
+		ClusterID:   "stale",
+		KubeContext: &api.Context{Cluster: "stale", AuthInfo: "stale"},
+		Cluster:     &api.Cluster{Server: "https://example.invalid"},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	connection, _, err := k8cache.ContextCacheKeyAndGeneration("stale", kContext)
+	require.NoError(t, err)
+
+	authorizationConnection := k8cache.CaptureClientsetConnection(connection, "token")
+
+	kContext.ResetProxy()
+	k8cache.EvictClientsetsForClusterForTesting(connection)
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/pods", nil)
+	request = mux.SetURLVars(request, map[string]string{"api": "api/v1/pods"})
+	request.Header.Set("Authorization", "Bearer token")
+	_, err = k8cache.IsAllowedForConnection("stale", authorizationConnection, kContext, request)
+
+	require.ErrorContains(t, err, "clientset connection was reset")
+	assert.Zero(t, creates.Load())
 }

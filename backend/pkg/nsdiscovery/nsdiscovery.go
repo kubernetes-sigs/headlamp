@@ -127,6 +127,10 @@ type Discoverer struct {
 	mu    sync.Mutex
 	cache map[string]cacheEntry
 	group singleflight.Group
+
+	activeMu     sync.Mutex
+	nextActiveID uint64
+	active       map[string]map[uint64]context.CancelFunc
 }
 
 // New returns a Discoverer with default settings.
@@ -195,8 +199,19 @@ func (d *Discoverer) Discover(
 		return result, nil
 	}
 
+	runCtx, runCancel := context.WithCancel(ctx)
+
+	runID := d.registerActive(cacheKey, runCancel)
+
+	defer d.unregisterActive(cacheKey, runID)
+	defer runCancel()
+
+	if err := runCtx.Err(); err != nil {
+		return Result{}, err
+	}
+
 	value, err, _ := d.group.Do(cacheKey, func() (interface{}, error) {
-		result, err := d.discover(ctx, lister, userClient)
+		result, err := d.discover(runCtx, lister, userClient)
 		if err != nil {
 			return Result{}, err
 		}
@@ -210,6 +225,52 @@ func (d *Discoverer) Discover(
 	}
 
 	return value.(Result), nil
+}
+
+// Cancel stops in-flight discovery for one cluster and credential identity.
+func (d *Discoverer) Cancel(cacheKey string) {
+	d.activeMu.Lock()
+	registrations := d.active[cacheKey]
+
+	cancels := make([]context.CancelFunc, 0, len(registrations))
+	for _, cancel := range registrations {
+		cancels = append(cancels, cancel)
+	}
+	d.activeMu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (d *Discoverer) registerActive(cacheKey string, cancel context.CancelFunc) uint64 {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+
+	if d.active == nil {
+		d.active = make(map[string]map[uint64]context.CancelFunc)
+	}
+
+	if d.active[cacheKey] == nil {
+		d.active[cacheKey] = make(map[uint64]context.CancelFunc)
+	}
+
+	d.nextActiveID++
+	id := d.nextActiveID
+	d.active[cacheKey][id] = cancel
+
+	return id
+}
+
+func (d *Discoverer) unregisterActive(cacheKey string, id uint64) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+
+	delete(d.active[cacheKey], id)
+
+	if len(d.active[cacheKey]) == 0 {
+		delete(d.active, cacheKey)
+	}
 }
 
 func (d *Discoverer) cached(key string) (Result, bool) {
