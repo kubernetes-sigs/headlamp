@@ -717,6 +717,7 @@
   "No data in this config map": "Inga data i den här konfigurationsöversikten",
   "Binary Data": "",
   "No binary data in this config map": "",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "Fel vid hämtning av anpassad resursdefinition {{ crdName }}: {{ errorMessage }}",
   "Loading custom resource details": "Läser in information om anpassad resurs",
   "This CustomResourceDefinition has an incomplete spec.": "",
