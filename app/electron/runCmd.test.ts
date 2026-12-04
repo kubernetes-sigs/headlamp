@@ -2541,19 +2541,17 @@ describe('addRunCmdConsent', () => {
     }
   });
 
-  it('pre-populates the Azure AKS script command', async () => {
+  it('does not pre-populate the obsolete AKS Desktop script command', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
     vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
     vi.mocked(saveSettings).mockClear();
 
-    addRunCmdConsent({ name: 'azure-aks' });
+    addRunCmdConsent({ name: 'aks-desktop' });
 
     expect(saveSettings).toHaveBeenCalledWith(
       '/fake/settings.json',
       expect.objectContaining({
-        confirmedCommands: {
-          'scriptjs azure-aks/azure-api.js': true,
-        },
+        confirmedCommands: {},
       })
     );
   });
@@ -2662,7 +2660,45 @@ describe('setupRunCmdHandlers', () => {
     expect(ipcMain.on).not.toHaveBeenCalled();
   });
 
-  it('sends permission secrets once per trusted main-frame navigation', () => {
+  it('fails closed after the main window or its web contents are destroyed', async () => {
+    let windowDestroyed = false;
+    let contentsDestroyed = false;
+    const handlers = new Map<string, (...args: any[]) => any>();
+    const mainFrame = { url: 'https://headlamp.test/' };
+    const webContents = {
+      id: 7,
+      mainFrame,
+      on: vi.fn(),
+      isDestroyed: () => contentsDestroyed,
+    };
+    const mainWindow = {
+      webContents,
+      on: vi.fn(),
+      isDestroyed: () => windowDestroyed,
+    } as any;
+    const ipcMain = {
+      on: vi.fn(),
+      off: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) =>
+        handlers.set(channel, handler)
+      ),
+      removeHandler: vi.fn(),
+    } as any;
+    setupRunCmdHandlers(mainWindow, ipcMain, [], 'https://headlamp.test/');
+    const register = handlers.get('register-plugin-command-capabilities')!;
+
+    windowDestroyed = true;
+    await expect(register({ sender: webContents, senderFrame: mainFrame }, [])).resolves.toEqual(
+      []
+    );
+    windowDestroyed = false;
+    contentsDestroyed = true;
+    await expect(register({ sender: webContents, senderFrame: mainFrame }, [])).resolves.toEqual(
+      []
+    );
+  });
+
+  it('sends permission secrets once per trusted main-frame navigation', async () => {
     const ipcHandlers = new Map<string, (...args: any[]) => void>();
     const webContentsHandlers = new Map<string, (...args: any[]) => void>();
     const send = vi.fn();
@@ -2678,29 +2714,56 @@ describe('setupRunCmdHandlers', () => {
       },
       on: vi.fn(),
     } as any;
+    const trustedEvent = {
+      sender: mainWindow.webContents,
+      senderFrame: mainFrame,
+    } as any;
     const ipcMain = {
       on: vi.fn((channel: string, handler: (...args: any[]) => void) => {
         ipcHandlers.set(channel, handler);
       }),
-      handle: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+        ipcHandlers.set(channel, handler);
+      }),
+      off: vi.fn(),
       removeAllListeners: vi.fn(),
-      removeHandler: vi.fn(),
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlers.delete(channel);
+      }),
     } as any;
 
     setupRunCmdHandlers(mainWindow, ipcMain, [], 'https://headlamp.test/');
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
     const requestSecrets = ipcHandlers.get('request-plugin-permission-secrets')!;
-    requestSecrets();
-    requestSecrets();
+    requestSecrets({ sender: { id: 8 }, senderFrame: mainFrame });
+    expect(send).not.toHaveBeenCalled();
+    requestSecrets(trustedEvent);
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', false);
-    requestSecrets();
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-start-navigation')!({}, 'https://headlamp.test/', false, true);
-    requestSecrets();
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
-    requestSecrets();
+    requestSecrets(trustedEvent);
 
     expect(send).toHaveBeenCalledTimes(2);
     expect(ipcHandlers.has('run-command')).toBe(true);
+    const permissionSecrets = send.mock.calls[0][1];
+    const replacementSecrets = send.mock.calls[1][1];
+    expect(permissionSecrets.startClusterProxy).toMatch(/^[0-9a-f]{32}$/);
+    expect(replacementSecrets.startClusterProxy).toMatch(/^[0-9a-f]{32}$/);
+    expect(replacementSecrets.startClusterProxy).not.toBe(permissionSecrets.startClusterProxy);
+    expect(permissionSecrets).not.toHaveProperty('runCmd-scriptjs-azure-aks/azure-api.js');
+    const startProxy = ipcHandlers.get('start-cluster-proxy')!;
+    await expect(
+      startProxy(
+        { sender: { id: 8 }, senderFrame: mainFrame },
+        { capabilitySecret: replacementSecrets.startClusterProxy }
+      )
+    ).resolves.toEqual({ success: false, error: 'Cluster proxy caller is invalid.' });
+    await expect(
+      startProxy(trustedEvent, { capabilitySecret: replacementSecrets.startClusterProxy })
+    ).resolves.toEqual({ success: false, error: 'Cluster proxy target is incomplete.' });
     expect(ipcMain.handle).toHaveBeenCalledWith(
       'register-plugin-command-capabilities',
       expect.any(Function)

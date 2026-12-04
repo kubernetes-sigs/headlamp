@@ -880,20 +880,26 @@ describe('identifyPackages', () => {
   });
 
   test.each([
-    'plugins/azure-aks',
-    'static-plugins/azure-aks',
-    'user-plugins/azure-aks',
-    'plugins\\azure-aks',
-  ])('should identify the Azure AKS package at %s', pluginPath => {
-    expect(identifyPackages(pluginPath, 'azure-aks', false)).toEqual({
+    'plugins/aks-desktop',
+    'static-plugins/aks-desktop',
+    'user-plugins/aks-desktop',
+    'plugins\\aks-desktop',
+  ])('should identify the AKS Desktop package at %s', pluginPath => {
+    expect(identifyPackages(pluginPath, 'aks-desktop', false)).toEqual({
       '@headlamp-k8s/minikube': false,
       '@headlamp-k8s/ai-assistant': false,
-      'azure-aks': true,
+      'aks-desktop': true,
     });
   });
 
-  test('should not identify the Azure AKS package when its name does not match', () => {
-    expect(identifyPackages('plugins/azure-aks', 'other-plugin', false)['azure-aks']).toBe(false);
+  test('should not identify AKS Desktop when its name does not match', () => {
+    expect(identifyPackages('plugins/aks-desktop', 'other-plugin', false)['aks-desktop']).toBe(
+      false
+    );
+  });
+
+  test('does not treat azure-aks as the AKS Desktop plugin identity', () => {
+    expect(identifyPackages('plugins/azure-aks', 'azure-aks', false)['aks-desktop']).toBe(false);
   });
 });
 

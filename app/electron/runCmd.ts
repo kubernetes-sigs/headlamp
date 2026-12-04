@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'path';
 import i18n from './i18next.config';
+import { setupProxyHandlers } from './proxies';
 import { isRunCommandAllowed, RunCommandGrant } from './runCommandPolicy';
 import { isTrustedDocumentUrl } from './secureStorage';
 import { loadSettings, saveSettings, SETTINGS_PATH } from './settings';
@@ -181,7 +182,7 @@ export interface RegisteredPluginCommandCapability extends ProductPluginCommandP
 type PluginRoots = Record<ProductPluginCommandPolicy['source'], string>;
 
 type RunCmdIpcListeners = {
-  requestPermissionSecrets: () => void;
+  requestPermissionSecrets: (event: IpcMainEvent) => void;
   revokeCapabilities: () => void;
   runCommand: (event: IpcMainEvent, eventData: CommandDataPartial) => Promise<void>;
 };
@@ -676,12 +677,10 @@ const COMMANDS_WITH_CONSENT = {
     'scriptjs minikube/manage-minikube.js',
   ],
   headlamp_ai_assistant: ['gh auth', 'az account', 'az cognitiveservices'],
-  azure_aks: ['scriptjs azure-aks/azure-api.js'],
 };
 
 const LEGACY_MINIKUBE_COMMANDS = new Set(COMMANDS_WITH_CONSENT.headlamp_minikube);
 const LEGACY_AI_ASSISTANT_COMMANDS = new Set(COMMANDS_WITH_CONSENT.headlamp_ai_assistant);
-const LEGACY_AZURE_AKS_COMMANDS = new Set(COMMANDS_WITH_CONSENT.azure_aks);
 const LEGACY_CONSENT_PLUGIN_COMMANDS = new Map<string, ReadonlySet<string>>([
   ['development\0@headlamp-k8s/minikube\0minikube', LEGACY_MINIKUBE_COMMANDS],
   ['development\0@headlamp-k8s/minikube\0headlamp_minikube', LEGACY_MINIKUBE_COMMANDS],
@@ -704,7 +703,6 @@ const LEGACY_CONSENT_PLUGIN_COMMANDS = new Map<string, ReadonlySet<string>>([
     'development\0@headlamp-k8s/ai-assistantprerelease\0headlamp_ai_assistantprerelease',
     LEGACY_AI_ASSISTANT_COMMANDS,
   ],
-  ['development\0azure-aks\0azure-aks', LEGACY_AZURE_AKS_COMMANDS],
 ]);
 
 /**
@@ -741,10 +739,6 @@ export function addRunCmdConsent(pluginInfo: { name: string }): void {
     (process.env.NODE_ENV === 'development' && pluginInfo.name === 'ai-assistant');
   if (pluginIsAiAssistant) {
     commands = COMMANDS_WITH_CONSENT.headlamp_ai_assistant;
-  }
-
-  if (pluginInfo.name === 'azure-aks') {
-    commands = COMMANDS_WITH_CONSENT.azure_aks;
   }
 
   for (const command of commands) {
@@ -1340,6 +1334,11 @@ export interface PrivatePluginCapabilities {
   isGitHubOAuthCapabilityLive(capability: string): boolean;
 }
 
+/** Returns a 128-bit bearer capability encoded without shell-sensitive characters. */
+function cryptoRandomToken(): string {
+  return crypto.randomBytes(16).toString('hex');
+}
+
 /**
  * Sets up the IPC handlers for running commands.
  * Called in the main process to handle 'run-command' events.
@@ -1380,36 +1379,49 @@ export function setupRunCmdHandlers(
 
   let capabilityRegistrationAllowed = trustedStartUrl === undefined;
   let capabilityRegistry = new Map<string, RegisteredPluginCommandCapability>();
+  let startClusterProxy = cryptoRandomToken();
+  const isTrustedMainFrameEvent = (event: IpcMainEvent | Electron.IpcMainInvokeEvent) => {
+    if (!mainWindow || mainWindow.isDestroyed?.() || mainWindow.webContents.isDestroyed?.()) {
+      return false;
+    }
+    const frame = event.senderFrame;
+    return (
+      event.sender === mainWindow.webContents &&
+      frame !== null &&
+      frame === mainWindow.webContents.mainFrame &&
+      (trustedStartUrl === undefined || isTrustedDocumentUrl(frame.url, trustedStartUrl))
+    );
+  };
   const revokeCapabilities = () => {
     capabilityRegistrationAllowed = false;
     capabilityRegistry.clear();
+    startClusterProxy = cryptoRandomToken();
   };
-  const permissionSecrets = {
+  const commandPermissionSecrets = {
     'runCmd-minikube': cryptoRandom(),
     'runCmd-scriptjs-minikube/manage-minikube.js': cryptoRandom(),
     'runCmd-scriptjs-headlamp_minikube/manage-minikube.js': cryptoRandom(),
     'runCmd-scriptjs-headlamp_minikubeprerelease/manage-minikube.js': cryptoRandom(),
     'runCmd-gh': cryptoRandom(),
     'runCmd-az': cryptoRandom(),
-    'runCmd-scriptjs-azure-aks/azure-api.js': cryptoRandom(),
   };
 
-  const requestPermissionSecrets = () => {
+  const requestPermissionSecrets = (event: IpcMainEvent) => {
+    if (!isTrustedMainFrameEvent(event)) {
+      return;
+    }
     if (!pluginPermissionSecretsSent) {
       pluginPermissionSecretsSent = true;
-      mainWindow?.webContents.send('plugin-permission-secrets', permissionSecrets);
+      event.sender.send('plugin-permission-secrets', {
+        ...commandPermissionSecrets,
+        startClusterProxy,
+      });
     }
   };
   ipcMain.on('request-plugin-permission-secrets', requestPermissionSecrets);
 
   ipcMain.handle('register-plugin-command-capabilities', async (event, registrations: unknown) => {
-    if (
-      event.sender !== mainWindow.webContents ||
-      (trustedStartUrl !== undefined &&
-        (event.senderFrame !== mainWindow.webContents.mainFrame ||
-          !isTrustedDocumentUrl(event.senderFrame.url, trustedStartUrl))) ||
-      !capabilityRegistrationAllowed
-    ) {
+    if (!isTrustedMainFrameEvent(event) || !capabilityRegistrationAllowed) {
       return [];
     }
     capabilityRegistrationAllowed = false;
@@ -1436,6 +1448,7 @@ export function setupRunCmdHandlers(
     (_event, url, _httpResponseCode, _httpStatusText, isMainFrame) => {
       if (isMainFrame) {
         pluginPermissionSecretsSent = false;
+        startClusterProxy = cryptoRandomToken();
         capabilityRegistrationAllowed =
           trustedStartUrl === undefined || isTrustedDocumentUrl(url, trustedStartUrl);
         capabilityRegistry.clear();
@@ -1452,13 +1465,25 @@ export function setupRunCmdHandlers(
       event,
       eventData,
       mainWindow,
-      permissionSecrets,
+      commandPermissionSecrets,
       capabilityRegistry,
       trustedStartUrl,
       pluginRoots ?? defaultPluginRoots()
     );
   ipcMain.on('run-command', runCommand);
   runCmdIpcListeners.set(ipcMain, { requestPermissionSecrets, revokeCapabilities, runCommand });
+
+  setupProxyHandlers(
+    mainWindow,
+    ipcMain,
+    () => startClusterProxy,
+    async () => {
+      const { getShellEnvironment } = await import('./main');
+      return getShellEnvironment();
+    },
+    isTrustedMainFrameEvent
+  );
+
   return {
     authorizeClusterRegistration(event, providerId, capability) {
       const registered = capabilityRegistry.get(capability);

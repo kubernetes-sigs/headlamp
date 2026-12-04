@@ -286,7 +286,11 @@ export function identifyPackages(
       'user-plugins/headlamp_ai_assistantprerelease',
       'static-plugins/headlamp_ai_assistantprerelease',
     ],
-    'azure-aks': ['plugins/azure-aks', 'static-plugins/azure-aks', 'user-plugins/azure-aks'],
+    'aks-desktop': [
+      'plugins/aks-desktop',
+      'static-plugins/aks-desktop',
+      'user-plugins/aks-desktop',
+    ],
   };
 
   if (isDevelopmentMode) {
@@ -303,7 +307,7 @@ export function identifyPackages(
       '@headlamp-k8s/ai-assistant',
       '@headlamp-k8s/ai-assistantprerelease',
     ],
-    'azure-aks': ['azure-aks'],
+    'aks-desktop': ['aks-desktop'],
   };
   const isPackage: Record<string, boolean> = {};
   for (const key in pluginPaths) {

@@ -53,6 +53,7 @@ import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
 import store from '../redux/stores/store';
 import { PluginSettingsAPI } from '../settings/pluginSettings';
 import * as stateless from '../stateless/index';
+import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
 import {
   createPluginRunCommand,
   findCommandCapability,
@@ -187,6 +188,13 @@ export async function loadMonacoEditorForPlugins(sources: string[], deadline: nu
   } catch (error) {
     console.error('Failed to load monaco-editor for plugins:', error);
   }
+}
+
+export function isPluginDevelopmentMode(
+  electronDevelopment: boolean | undefined,
+  rendererEnvironment: string | undefined
+): boolean {
+  return electronDevelopment ?? rendererEnvironment === 'development';
 }
 
 /**
@@ -606,6 +614,16 @@ export async function fetchAndExecutePlugins(
   const sources = await sourcesPromise;
   const packageInfos = await packageInfosPromise;
   const permissionSecrets = await beforePluginStartupDeadline(permissionSecretsPromise, deadline);
+  const commandPermissionSecrets = Object.fromEntries(
+    Object.entries(permissionSecrets).filter((entry): entry is [string, number] =>
+      Number.isFinite(entry[1])
+    )
+  );
+  const clusterProxyCapability =
+    typeof permissionSecrets.startClusterProxy === 'string'
+      ? permissionSecrets.startClusterProxy
+      : undefined;
+
   // Update settings to include all plugin versions (by name + type)
   let updatedSettingsPackages = updateSettingsPackages(packageInfos, settingsPackages);
 
@@ -704,10 +722,15 @@ export async function fetchAndExecutePlugins(
   const pluginDesktopApiReceive = window?.desktopApi?.receive;
   const pluginRegisterCluster = window?.desktopApi?.registerCluster;
   const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
+  const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
   const internalRunCommand = runCommand;
   const PrivateFunction = Function;
   const internalRunPlugin = runPlugin;
   const isDevelopmentMode = process.env.NODE_ENV === 'development';
+  const isElectronDevelopmentMode = isPluginDevelopmentMode(
+    window?.desktopApi?.isDevelopment,
+    process.env.NODE_ENV
+  );
   const consoleError = console.error;
 
   const pluginsLoaded = updatedSettingsPackages
@@ -726,7 +749,7 @@ export async function fetchAndExecutePlugins(
         pluginPath: pluginPathsToExecute[index],
         packageName: packageInfosToExecute[index].name,
         packageVersion: packageInfosToExecute[index].version || '',
-        permissionSecrets,
+        permissionSecrets: commandPermissionSecrets,
         handleError: handlePluginRunError,
         getAllowedPermissions: (pluginName, pluginPath, secrets): Record<string, number> => {
           const secretsToReturn: Record<string, number> = {};
@@ -752,16 +775,20 @@ export async function fetchAndExecutePlugins(
             secretsToReturn['runCmd-az'] = secrets['runCmd-az'];
           }
 
-          if (isPackage['azure-aks']) {
-            secretsToReturn['runCmd-scriptjs-azure-aks/azure-api.js'] =
-              secrets['runCmd-scriptjs-azure-aks/azure-api.js'];
-          }
-
           return secretsToReturn;
         },
         getArgValues: (pluginName, pluginPath, allowedPermissions) => {
           const argumentNames: string[] = [];
           const argumentValues: unknown[] = [];
+          const isPackage = identifyPackages(pluginPath, pluginName, isDevelopmentMode);
+          const packageInfo = packageInfosToExecute[index];
+          const isTrustedAksDesktop =
+            packageInfo.type === packageInfo.source &&
+            isTrustedClusterProxyPlugin(
+              isPackage['aks-desktop'],
+              packageInfo.source,
+              isElectronDevelopmentMode
+            );
           const commandCapability = findCommandCapability(
             commandCapabilities,
             packageInfosToExecute[index]
@@ -776,6 +803,16 @@ export async function fetchAndExecutePlugins(
           if (productRunCommand) {
             argumentNames.push('pluginRunCommand', 'pluginPath');
             argumentValues.push(productRunCommand, pluginPath);
+          }
+
+          if (isPackage['aks-desktop']) {
+            const [proxyArgs, proxyValues] = getClusterProxyArgValues(
+              isTrustedAksDesktop,
+              pluginStartClusterProxy,
+              clusterProxyCapability
+            );
+            argumentNames.push(...proxyArgs);
+            argumentValues.push(...proxyValues);
           }
           const [registrationArgs, registrationValues] = getPluginClusterRegistrationArgValues(
             commandCapabilities,
@@ -902,11 +939,11 @@ async function afterPluginsRun(
  *
  * @returns promise with permissions secrets like { 'runCmd-minikube': 1235555 }
  */
-export async function permissionSecretsFromApp(): Promise<Record<string, number>> {
+export async function permissionSecretsFromApp(): Promise<Record<string, unknown>> {
   const { desktopApi } = window;
   if (desktopApi) {
     return new Promise(resolve => {
-      desktopApi.receive('plugin-permission-secrets', (secrets: Record<string, number>) => {
+      desktopApi.receive('plugin-permission-secrets', (secrets: Record<string, unknown>) => {
         resolve(secrets);
       });
       desktopApi.send('request-plugin-permission-secrets');
