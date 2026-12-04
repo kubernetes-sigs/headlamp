@@ -728,6 +728,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
     }
 
     let disposed = false;
+    const controller = new AbortController();
     const cleanups: (() => void)[] = [];
     const resumeWatchByQueryHash = new Map<string, (version: string) => void>();
 
@@ -783,7 +784,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         query,
         update => handleUpdate(update, cluster, namespace, resourceVersion),
         onError,
-        { retryWatch: true, onReady }
+        { retryWatch: true, onReady, signal: controller.signal }
       ).then(cleanup => {
         if (disposed) cleanup();
         else cleanups.push(cleanup);
@@ -804,6 +805,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
     // Cleanup subscriptions when effect re-runs or unmounts
     return () => {
       disposed = true;
+      controller.abort();
       unsubscribeSnapshots();
       cleanups.forEach(cleanup => cleanup());
       // Other observers still need the shared opening cursor. Once the last
