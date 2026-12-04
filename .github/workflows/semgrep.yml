@@ -90,6 +90,7 @@ jobs:
         run: |
           semgrep scan \
             --strict \
+            --verbose \
             --config selected-rules.yml \
             --exclude .semgrep-rules \
             --exclude selected-rules.yml \
