@@ -50,6 +50,10 @@ describe('pluginLib variable', () => {
     await expect(window.pluginLib).toMatchFileSnapshot('__snapshots__/pluginLib.snapshot');
   });
 
+  it('does not expose private rejected-import rollback to plugins', () => {
+    expect(window.pluginLib.stateless).not.toHaveProperty('removeStatelessClusterKubeconfigRow');
+  });
+
   it('should not expose queryClient to plugins', () => {
     // queryClient is an internal singleton that plugins must not access directly.
     // Exposing it lets plugins invalidate or mutate queries belonging to other

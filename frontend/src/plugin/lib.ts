@@ -154,6 +154,7 @@ export abstract class Headlamp {
   static setCluster(clusterReq: ClusterRequest) {
     return setCluster(clusterReq).catch(e => {
       console.error(e);
+      throw e;
     });
   }
 

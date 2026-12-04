@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clusterPreOpenOptions } from '../lib/clusterPreOpen';
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
 import {
@@ -31,7 +33,7 @@ import {
   resetPreparedClusterConnections,
   resolveClusterRequestKubeconfig,
 } from '../lib/preparedClusterConnection';
-import { hasClusterPreOpenHooks } from '../plugin/clusterPreOpen';
+import { hasClusterPreOpenHooks, runClusterPreOpenHooks } from '../plugin/clusterPreOpen';
 import {
   setConfig,
   setStatelessClustersUnavailable,
@@ -2205,6 +2207,74 @@ users: []
 
     expect(store.getState().config.statelessConfigRevision).toBe(revision);
     expect(getAcceptedStoredKubeconfig('unchanged', revision)).toBe(replacement);
+  });
+
+  it('keeps a live hook query stable when its explicit endpoint publish is polled before settlement', async () => {
+    const { setCluster } = await import('../lib/k8s/api/v1/clusterApi');
+    const document = (server: string) =>
+      btoa(
+        JSON.stringify({
+          clusters: [{ name: 'live', cluster: { server } }],
+          contexts: [{ name: 'live', context: { cluster: 'live' } }],
+          users: [],
+        })
+      );
+    const original = document('https://original.example');
+    const published = document('https://endpoint.example');
+    const parsed = { name: 'live', auth_type: '' };
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    let finishHook!: () => void;
+    let hookSignal: AbortSignal | undefined;
+    let hookRun: number | undefined;
+    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(({ signal, preparationRunId }) => {
+      hookSignal = signal;
+      hookRun = preparationRunId;
+      return new Promise(resolve => (finishHook = resolve));
+    });
+    const client = new QueryClient();
+    const dispatch = store.dispatch;
+    await storeStatelessClusterKubeconfig(original);
+    await fetchStatelessClusterKubeConfigs(dispatch);
+    const revision = store.getState().config.statelessConfigRevision ?? 0;
+    const options = () =>
+      clusterPreOpenOptions(
+        'live',
+        parsed,
+        true,
+        0,
+        dispatch,
+        true,
+        store.getState().config.statelessConfigRevision ?? 0
+      );
+    const observer = new QueryObserver(client, options());
+    const stop = observer.subscribe(() => {});
+    try {
+      await waitFor(() => expect(runClusterPreOpenHooks).toHaveBeenCalledOnce());
+      expect(hookRun).toBeDefined();
+      await setCluster({ kubeconfig: published, preparationRunId: hookRun });
+      await fetchStatelessClusterKubeConfigs(dispatch);
+      expect(store.getState().config.statelessConfigRevision).toBe(revision);
+      expect(getAcceptedStoredKubeconfig('live', revision)).toBe(published);
+      const nextOptions = options();
+      expect(nextOptions.queryKey).toEqual(observer.options.queryKey);
+      observer.setOptions(nextOptions);
+      await Promise.resolve();
+      expect(runClusterPreOpenHooks).toHaveBeenCalledOnce();
+      expect(hookSignal?.aborted).toBe(false);
+      expect(observer.getCurrentResult().status).toBe('pending');
+      finishHook();
+      await waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+      expect(hookSignal?.aborted).toBe(false);
+      expect(runClusterPreOpenHooks).toHaveBeenCalledOnce();
+      expect(getCompletedClusterConnection('live')?.kubeconfig).toBe(published);
+    } finally {
+      finishHook?.();
+      stop();
+      client.clear();
+      vi.mocked(runClusterPreOpenHooks).mockReset();
+      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    }
   });
 
   it('revisions a mixed snapshot when another cluster changed externally', async () => {

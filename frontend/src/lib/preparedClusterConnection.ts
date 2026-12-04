@@ -38,7 +38,13 @@ const preparedConnections = new Map<string, PreparedClusterConnection>();
 const preparingClusters = new Set<string>();
 const kubeconfigMutationCounts = new Map<string, number>();
 const pendingImportCounts = new Map<string, number>();
+const ordinaryImportGenerations = new Map<string, number>();
 const pendingOrdinaryKubeconfigRows = new Map<number, string>();
+const ordinaryImportSnapshots = new Map<
+  string,
+  { document: string; previous: PreparedClusterConnection | undefined; generation: number }
+>();
+const validatedOrdinaryDocuments = new Map<string, string>();
 const retainedConnections = new Map<string, number>();
 const connectionRevisions = new Map<string, number>();
 const acceptedStoredConfigs = new Map<number, string[]>();
@@ -209,6 +215,79 @@ export function isOrdinaryKubeconfigRowPending(id: IDBValidKey, kubeconfig: stri
   return typeof id === 'number' && pendingOrdinaryKubeconfigRows.get(id) === kubeconfig;
 }
 
+/** Restores a prior prepared state only if this exact import still owns it. */
+export function captureClusterConnectionKubeconfig(kubeconfig: string) {
+  const snapshots = new Map<string, PreparedClusterConnection | undefined>();
+  const generations = new Map<string, number>();
+  try {
+    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+    for (const context of parsed?.contexts ?? []) {
+      for (const name of kubeconfigContextNames(context).aliases) {
+        const current = preparedConnections.get(name);
+        const pending = ordinaryImportSnapshots.get(name);
+        if (current?.kubeconfig !== validatedOrdinaryDocuments.get(name))
+          validatedOrdinaryDocuments.delete(name);
+        snapshots.set(
+          name,
+          pending && pending.document === current?.kubeconfig ? pending.previous : current
+        );
+      }
+    }
+  } catch {
+    /* The backend validates malformed imports. */
+  }
+  const mark = () => {
+    for (const [cluster, previous] of snapshots) {
+      const generation = ordinaryImportGenerations.get(cluster) ?? 0;
+      generations.set(cluster, generation);
+      ordinaryImportSnapshots.set(cluster, { document: kubeconfig, previous, generation });
+    }
+  };
+  const isCurrent = (cluster?: string) => {
+    if (cluster)
+      return (
+        !generations.has(cluster) ||
+        generations.get(cluster) === (ordinaryImportGenerations.get(cluster) ?? 0)
+      );
+    return [...generations].every(
+      ([name, generation]) => generation === (ordinaryImportGenerations.get(name) ?? 0)
+    );
+  };
+  const rollback = () => {
+    for (const [cluster, previous] of snapshots) {
+      if (generations.get(cluster) !== (ordinaryImportGenerations.get(cluster) ?? 0)) continue;
+      if (ordinaryImportSnapshots.get(cluster)?.document === kubeconfig)
+        ordinaryImportSnapshots.delete(cluster);
+      if (validatedOrdinaryDocuments.get(cluster) === kubeconfig) continue;
+      const current = preparedConnections.get(cluster);
+      if (current?.kubeconfig === kubeconfig) {
+        if (previous) preparedConnections.set(cluster, previous);
+        else preparedConnections.delete(cluster);
+        advanceClusterConnectionRevision(cluster);
+      }
+      pendingImportCounts.delete(cluster);
+    }
+  };
+  return { mark, rollback, isCurrent };
+}
+
+/** Marks an ordinary import as validated so a later rejected duplicate cannot undo it. */
+export function settleClusterConnectionKubeconfig(kubeconfig: string, target?: string) {
+  try {
+    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+    for (const context of parsed?.contexts ?? []) {
+      for (const cluster of kubeconfigContextNames(context).aliases) {
+        if (target && cluster !== target) continue;
+        if (ordinaryImportSnapshots.get(cluster)?.document === kubeconfig)
+          ordinaryImportSnapshots.delete(cluster);
+        validatedOrdinaryDocuments.set(cluster, kubeconfig);
+      }
+    }
+  } catch {
+    /* The backend validates malformed imports. */
+  }
+}
+
 /** Reports whether a completed connection is stale for the accepted raw document. */
 export function completedConnectionNeedsReplacement(cluster: string, kubeconfig: string): boolean {
   const completed = preparedConnections.get(cluster);
@@ -255,6 +334,35 @@ export function beginPreparationOwnedKubeconfigMutation(
   preparationRunId?: number
 ) {
   return beginOwnedClusterConnectionKubeconfigMutation(kubeconfig, cluster, true, preparationRunId);
+}
+
+/** Validates an explicitly supplied SDK run before it can change storage. */
+export function assertPreparationRunForKubeconfig(kubeconfig: string, runId: number) {
+  const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+  const matches = parsed?.contexts?.some(context =>
+    kubeconfigContextNames(context).aliases.some(name => {
+      const active = activePreparationRuns.get(name);
+      return active?.id === runId && !active.signal.aborted;
+    })
+  );
+  if (!matches) throw new DOMException('Cluster preparation is no longer active.', 'AbortError');
+}
+
+/** Reports overlap without assigning an ordinary import to a hook. */
+export function hasActivePreparationForKubeconfig(kubeconfig: string): boolean {
+  try {
+    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+    return (
+      parsed?.contexts?.some(context =>
+        kubeconfigContextNames(context).aliases.some(name => {
+          const active = activePreparationRuns.get(name);
+          return !!active && !active.signal.aborted;
+        })
+      ) === true
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Finds a uniquely active preparation represented by an internal refresh. */
@@ -341,6 +449,8 @@ function beginOwnedClusterConnectionKubeconfigMutation(
         kubeconfigMutationCounts.delete(cluster);
       }
       if (commit) {
+        if (!preparationOwned)
+          ordinaryImportGenerations.set(cluster, (ordinaryImportGenerations.get(cluster) ?? 0) + 1);
         pendingImportCounts.set(cluster, (pendingImportCounts.get(cluster) ?? 0) + 1);
         const owner = preparationOwners.get(cluster);
         if (owner && !owner.signal.aborted && activePreparationRuns.get(cluster)?.id === owner.id) {
@@ -653,7 +763,10 @@ export function resetPreparedClusterConnections() {
   activePreparationIdentities.clear();
   kubeconfigMutationCounts.clear();
   pendingImportCounts.clear();
+  ordinaryImportGenerations.clear();
   pendingOrdinaryKubeconfigRows.clear();
+  ordinaryImportSnapshots.clear();
+  validatedOrdinaryDocuments.clear();
   connectionCapabilities.clear();
   activePreparationRuns.clear();
   retiredPreparationRuns.clear();
