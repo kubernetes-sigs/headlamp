@@ -173,6 +173,27 @@ describe('WebSocket Multiplexer', () => {
       expect(mockClusterFetch).toHaveBeenCalledTimes(2);
     });
 
+    it('does not open a watch cancelled during authentication', async () => {
+      let finishBootstrap!: (response: object) => void;
+      mockClusterFetch.mockReturnValueOnce(new Promise(resolve => (finishBootstrap = resolve)));
+      const controller = new AbortController();
+      const subscription = WebSocketManager.subscribe(
+        clusterName,
+        '/pods',
+        'watch=1',
+        onMessage,
+        onError,
+        { retryWatch: true, signal: controller.signal }
+      );
+      await waitFor(() => expect(mockClusterFetch).toHaveBeenCalledOnce());
+      controller.abort();
+      finishBootstrap({});
+
+      await expect(subscription).rejects.toMatchObject({ name: 'AbortError' });
+      expect(WebSocketManager.listeners.size).toBe(0);
+      expect(WebSocketManager.socketMultiplexer).toBeNull();
+    });
+
     it('reconnects before subscribing a newly bootstrapped cluster', async () => {
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
         retryWatch: true,

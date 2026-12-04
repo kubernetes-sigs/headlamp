@@ -483,6 +483,87 @@ describe('useWatchKubeObjectLists', () => {
 });
 
 describe('useKubeObjectList', () => {
+  it.each([true, false])(
+    'pauses list watches after the hidden grace period and relists before resuming (multiplexer=%s)',
+    async multiplexer => {
+      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      vi.useFakeTimers();
+      mockClusterFetch.mockClear();
+      mockSubscribe.mockClear();
+      const unsubscribe = vi.fn();
+      mockSubscribe.mockResolvedValueOnce(unsubscribe);
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const setVisibility = (state: DocumentVisibilityState) => {
+        visibility.mockReturnValue(state);
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+      };
+      mockClusterFetch.mockResolvedValue(
+        new Response(JSON.stringify(makeListResponse({ items: [makePod('pod-1', '1')] })))
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+      });
+      const hook = renderHook(
+        () => useKubeObjectList({ kubeObjectClass: Pod, requests: [{ cluster: 'default' }] }),
+        { wrapper: queryClientWrapper(client) }
+      );
+      onTestFinished(async () => {
+        hook.unmount();
+        setVisibility('visible');
+        visibility.mockRestore();
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+        await client.cancelQueries();
+        client.clear();
+      });
+
+      const cursors = () =>
+        multiplexer
+          ? mockSubscribe.mock.calls.map(([, , query]) => query)
+          : mockUseWebSockets.mock.calls
+              .at(-1)?.[0]
+              .connections.map(({ url }: { url: string }) => url);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(cursors()).toEqual([expect.stringContaining('resourceVersion=1')]);
+
+      setVisibility('hidden');
+      await act(() => vi.advanceTimersByTimeAsync(29_999));
+      setVisibility('visible');
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(cursors()).toEqual([expect.stringContaining('resourceVersion=1')]);
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(mockClusterFetch).toHaveBeenCalledOnce();
+
+      setVisibility('hidden');
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      const expectPaused = () => {
+        if (multiplexer) {
+          expect(unsubscribe).toHaveBeenCalledOnce();
+          expect(mockSubscribe).toHaveBeenCalledOnce();
+        } else {
+          expect(cursors()).toEqual([]);
+        }
+      };
+      expectPaused();
+      expect(hook.result.current.items?.[0].getName()).toBe('pod-1');
+
+      let finishList!: (response: Response) => void;
+      mockClusterFetch.mockImplementationOnce(() => new Promise(resolve => (finishList = resolve)));
+      setVisibility('visible');
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+      expectPaused();
+      await act(async () => {
+        finishList(
+          new Response(JSON.stringify(makeListResponse({ items: [], resourceVersion: '20' })))
+        );
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(cursors()?.at(-1)).toContain('resourceVersion=20');
+      expect(hook.result.current.items).toEqual([]);
+    }
+  );
+
   it('keeps legacy transport errors visible through successful LISTs until the watch opens', async () => {
     vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
