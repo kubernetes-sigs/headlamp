@@ -61,13 +61,17 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -1640,6 +1644,7 @@ func TestDrainNodePodDeletionFailure(t *testing.T) {
 	}
 
 	fakeClient := fake.NewClientset(node, podOk, podDaemonset, podFail)
+	allowDrainPodEvictions(fakeClient)
 	evictionRemovesPod(fakeClient)
 
 	// Inject error for evicting pod-fail
@@ -1707,6 +1712,7 @@ func TestDrainNodeAllPodsDeletedSuccessfully(t *testing.T) {
 	}
 
 	fakeClient := fake.NewClientset(node, pod1)
+	allowDrainPodEvictions(fakeClient)
 	evictionRemovesPod(fakeClient)
 
 	testCache := cache.New[interface{}]()
@@ -1859,6 +1865,7 @@ func TestDrainNodeSkipsMirrorAndFailsOnEmptyDir(t *testing.T) {
 	}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node"}}
 	fakeClient := fake.NewClientset(node, normalPod, mirrorPod, emptyDirPod)
+	allowDrainPodEvictions(fakeClient)
 	evictionRemovesPod(fakeClient)
 
 	testCache := cache.New[interface{}]()
@@ -1904,6 +1911,7 @@ func TestDrainNodeEvictsTerminalEmptyDirPod(t *testing.T) {
 	}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node"}}
 	fakeClient := fake.NewClientset(node, terminalPod)
+	allowDrainPodEvictions(fakeClient)
 	evictionRemovesPod(fakeClient)
 
 	testCache := cache.New[interface{}]()
@@ -2019,7 +2027,10 @@ func drainTestSetup(t *testing.T) (*fake.Clientset, *HeadlampConfig, cache.Cache
 	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{Cache: testCache}}
 	cacheKey := uuid.NewSHA1(uuid.Nil, []byte("test-node"+"\x00"+"test-cluster")).String()
 
-	return fake.NewClientset(node, pod), c, testCache, cacheKey
+	fakeClient := fake.NewClientset(node, pod)
+	allowDrainPodEvictions(fakeClient)
+
+	return fakeClient, c, testCache, cacheKey
 }
 
 // waitForDrainStatus waits for the drain to finish and returns its final status.
@@ -2057,6 +2068,16 @@ func evictionRemovesPod(fakeClient *fake.Clientset) {
 	})
 }
 
+func allowDrainPodEvictions(fakeClient *fake.Clientset) {
+	fakeClient.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			review.Status.Allowed = true
+
+			return true, review, nil
+		})
+}
+
 // TestDrainNodeEvictsInsteadOfDeleting checks that the drain goes through the Eviction API, so that
 // PodDisruptionBudgets and eviction webhooks apply, and never deletes pods directly.
 func TestDrainNodeEvictsInsteadOfDeleting(t *testing.T) {
@@ -2065,8 +2086,9 @@ func TestDrainNodeEvictsInsteadOfDeleting(t *testing.T) {
 
 	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
 	assert.Equal(t, "success", waitForDrainStatus(t, testCache, cacheKey))
+	waitForDrainToEnd(t, c, cacheKey)
 
-	var evictions, deletes int
+	var evictions, podDeletes, nodeUpdates, nodeDeletes int
 
 	for _, action := range fakeClient.Actions() {
 		if action.GetSubresource() == "eviction" {
@@ -2079,12 +2101,1347 @@ func TestDrainNodeEvictsInsteadOfDeleting(t *testing.T) {
 		}
 
 		if action.GetVerb() == "delete" && action.GetResource().Resource == "pods" {
-			deletes++
+			podDeletes++
+		}
+
+		if action.GetResource().Resource == "nodes" {
+			switch action.GetVerb() {
+			case "update":
+				nodeUpdates++
+			case "delete":
+				nodeDeletes++
+			}
 		}
 	}
 
 	assert.Equal(t, 1, evictions)
-	assert.Zero(t, deletes, "pods must not be deleted directly")
+	assert.Zero(t, podDeletes, "pods must not be deleted directly")
+	assert.Equal(t, 2, nodeUpdates, "the drain must cordon and release the node through update")
+	assert.Zero(t, nodeDeletes, "the drain must not delete the node")
+}
+
+func TestDrainNodeDoesNotCordonWhenEvictionPermissionIsDenied(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+
+	fakeClient.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			review.Status.Allowed = false
+			review.Status.Reason = "RBAC: cannot create pods/eviction"
+
+			return true, review, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+
+	status := waitForDrainStatus(t, testCache, cacheKey)
+	assert.Contains(t, status, "RBAC: cannot create pods/eviction")
+
+	for _, action := range fakeClient.Actions() {
+		if action.GetResource().Resource == "nodes" {
+			assert.NotEqual(t, "update", action.GetVerb(), "node must not be cordoned after RBAC denial")
+			assert.NotEqual(t, "delete", action.GetVerb(), "node must never be deleted")
+		}
+
+		assert.NotEqual(t, "eviction", action.GetSubresource(), "no pod may be evicted after RBAC denial")
+	}
+}
+
+func TestDrainNodeReportsPreflightTimeout(t *testing.T) {
+	oldTimeout := drainPreflightTimeout
+	drainPreflightTimeout = 10 * time.Millisecond
+
+	t.Cleanup(func() { drainPreflightTimeout = oldTimeout })
+
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	fakeClient.PrependReactor("list", "pods",
+		func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			time.Sleep(20 * time.Millisecond)
+
+			return false, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Equal(t, "error: node drain preflight timed out",
+		waitForDrainStatus(t, testCache, cacheKey))
+	waitForDrainToEnd(t, c, cacheKey)
+
+	for _, action := range fakeClient.Actions() {
+		if action.GetResource().Resource == "nodes" {
+			assert.NotEqual(t, "update", action.GetVerb())
+		}
+	}
+}
+
+func TestDrainNodePreflightAllowsRateLimitedAuthorizationBatches(t *testing.T) {
+	oldTimeout := drainPreflightTimeout
+	drainPreflightTimeout = 20 * time.Millisecond
+
+	t.Cleanup(func() { drainPreflightTimeout = oldTimeout })
+
+	objects := make([]k8sruntime.Object, 0, 20)
+	for index := range 20 {
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            fmt.Sprintf("pod-%d", index),
+				Namespace:       "default",
+				OwnerReferences: managedOwnerRefs(),
+			},
+			Spec: corev1.PodSpec{NodeName: "test-node"},
+		})
+	}
+
+	clientset := fake.NewClientset(objects...)
+	config := &HeadlampConfig{drainPodAuthorizer: func(context.Context, kubernetes.Interface, *corev1.Pod) error {
+		time.Sleep(30 * time.Millisecond)
+
+		return nil
+	}}
+
+	pods, err := config.preflightDrainNodePods(
+		context.Background(), clientset, "test-node")
+	require.NoError(t, err)
+	assert.Len(t, pods, 20)
+}
+
+func TestAuthorizeDrainPodEvictionsAcceptsAllowedResultWithEvaluationError(t *testing.T) {
+	clientset := fake.NewClientset()
+	clientset.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			review.Status.Allowed = true
+			review.Status.EvaluationError = "a referenced role could not be evaluated"
+
+			return true, review, nil
+		})
+
+	err := auth.AuthorizePodEvictions(context.Background(), clientset, []*corev1.Pod{{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "default"},
+	}}, nil)
+	assert.NoError(t, err)
+}
+
+func TestAuthorizeDrainPodEvictionsUsesNamespaceAuthorization(t *testing.T) {
+	clientset := fake.NewClientset()
+
+	reviews := make(chan authorizationv1.ResourceAttributes, 2)
+
+	clientset.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+
+			reviews <- *review.Spec.ResourceAttributes
+
+			review.Status.Allowed = true
+
+			return true, review, nil
+		})
+
+	pods := []*corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "one", Namespace: "default"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "two", Namespace: "default"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "three", Namespace: "other"}},
+	}
+	require.NoError(t, auth.AuthorizePodEvictions(
+		context.Background(), clientset, pods, nil))
+
+	first := <-reviews
+	second := <-reviews
+	assert.ElementsMatch(t, []string{"default", "other"}, []string{
+		first.Namespace, second.Namespace,
+	})
+	assert.Empty(t, first.Name)
+	assert.Empty(t, second.Name)
+}
+
+func TestAuthorizeDrainPodEvictionsFallsBackForNamespacedRules(t *testing.T) {
+	clientset := fake.NewClientset()
+
+	names := make(chan string, 3)
+
+	clientset.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+
+			attrs := review.Spec.ResourceAttributes
+
+			names <- attrs.Name
+
+			review.Status.Allowed = attrs.Name != ""
+
+			return true, review, nil
+		})
+
+	pods := []*corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "one", Namespace: "default"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "two", Namespace: "default"}},
+	}
+	require.NoError(t, auth.AuthorizePodEvictions(
+		context.Background(), clientset, pods, nil))
+
+	checked := []string{<-names, <-names, <-names}
+	assert.ElementsMatch(t, []string{"", "one", "two"}, checked)
+}
+
+func TestAuthorizeDrainPodEvictionsUsesBoundedConcurrency(t *testing.T) {
+	clientset := fake.NewClientset()
+	started := make(chan struct{}, 6)
+	release := make(chan struct{})
+
+	var active, maxActive atomic.Int32
+
+	authorizer := func(
+		ctx context.Context, _ kubernetes.Interface, _ *corev1.Pod,
+	) error {
+		current := active.Add(1)
+
+		for {
+			max := maxActive.Load()
+			if current <= max || maxActive.CompareAndSwap(max, current) {
+				break
+			}
+		}
+
+		started <- struct{}{}
+
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+
+		active.Add(-1)
+
+		return nil
+	}
+
+	pods := make([]*corev1.Pod, 6)
+	for i := range pods {
+		pods[i] = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name: fmt.Sprintf("pod-%d", i), Namespace: "default",
+		}}
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		result <- auth.AuthorizePodEvictions(context.Background(), clientset, pods, authorizer)
+	}()
+
+	for range 5 {
+		<-started
+	}
+
+	select {
+	case <-started:
+		t.Fatal("more than five authorization requests ran concurrently")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-result)
+	assert.Equal(t, int32(5), maxActive.Load())
+	assert.Len(t, started, 1)
+}
+
+func TestDrainNodeRetriesCordonConflictWithCurrentNode(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	evictionRemovesPod(fakeClient)
+
+	nodeWatch := watch.NewFake()
+
+	fakeClient.PrependWatchReactor("nodes",
+		func(k8stesting.Action) (bool, watch.Interface, error) {
+			return true, nodeWatch, nil
+		})
+
+	var updates atomic.Int32
+
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if updates.Add(1) == 1 {
+				tracked, getErr := fakeClient.Tracker().Get(
+					corev1.SchemeGroupVersion.WithResource("nodes"), "", "test-node")
+				require.NoError(t, getErr)
+
+				current := tracked.(*corev1.Node).DeepCopy()
+				current.ResourceVersion = "external-update"
+				require.NoError(t, fakeClient.Tracker().Update(
+					corev1.SchemeGroupVersion.WithResource("nodes"), current, ""))
+
+				return true, nil, apierrors.NewConflict(
+					corev1.Resource("nodes"), "test-node", errors.New("resource version changed"))
+			}
+
+			return false, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Equal(t, "success", waitForDrainStatus(t, testCache, cacheKey))
+	waitForDrainToEnd(t, c, cacheKey)
+	assert.Equal(t, int32(3), updates.Load(), "cordon retry and ownership cleanup both update the node")
+}
+
+func TestDrainNodePreservesSchedulingWhenCordonResponseIsLost(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			committed := action.(k8stesting.UpdateAction).GetObject().(*corev1.Node).DeepCopy()
+			require.NoError(t, fakeClient.Tracker().Update(
+				corev1.SchemeGroupVersion.WithResource("nodes"), committed, ""))
+
+			return true, nil, errors.New("node update response lost")
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "node update response lost")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable,
+		"an ambiguous response must restore the original scheduling state")
+	assert.NotContains(t, node.Annotations, drainOwnerAnnotation)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource())
+	}
+}
+
+func TestDrainNodePreservesInitiallyCordonedStateWhenCordonResponseIsLost(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+
+	node.Spec.Unschedulable = true
+
+	_, err = fakeClient.CoreV1().Nodes().Update(context.Background(), node, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			committed := action.(k8stesting.UpdateAction).GetObject().(*corev1.Node).DeepCopy()
+			require.NoError(t, fakeClient.Tracker().Update(
+				corev1.SchemeGroupVersion.WithResource("nodes"), committed, ""))
+
+			return true, nil, errors.New("node update response lost")
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "node update response lost")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err = fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, node.Spec.Unschedulable,
+		"a node that was cordoned before drain must remain cordoned")
+	assert.NotContains(t, node.Annotations, drainOwnerAnnotation)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource())
+	}
+}
+
+func TestDrainNodeRechecksPodsAddedWhileCordonIsApplied(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+
+	var updates, podLists atomic.Int32
+
+	fakeClient.PrependReactor("list", "pods",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if podLists.Add(1) != 2 {
+				return false, nil, nil
+			}
+
+			return true, nil, apierrors.NewForbidden(
+				corev1.Resource("pods"), "", errors.New("cannot list newly scheduled pods"))
+		})
+
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			switch updates.Add(1) {
+			case 1:
+				require.NoError(t, fakeClient.Tracker().Add(&corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "new-pod", Namespace: "restricted", UID: "new-pod-uid",
+					},
+					Spec: corev1.PodSpec{NodeName: "test-node"},
+				}))
+			case 2:
+				return true, nil, apierrors.NewConflict(
+					corev1.Resource("nodes"), "test-node", errors.New("resource version changed"))
+			}
+
+			return false, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "cannot list newly scheduled pods")
+	waitForDrainToEnd(t, c, cacheKey)
+	assert.Equal(t, int32(3), updates.Load(), "the cordon rollback must retry resource version conflicts")
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable, "the previously schedulable node must be restored")
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource(), "nothing may be evicted after revalidation fails")
+	}
+}
+
+func TestDrainNodeDoesNotUndoNewerCordonDuringRollback(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	watcher := watch.NewFake()
+
+	var ownedNode *corev1.Node
+
+	fakeClient.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, watcher, nil
+	})
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			ownedNode = action.(k8stesting.UpdateAction).GetObject().(*corev1.Node).DeepCopy()
+
+			return false, nil, nil
+		})
+
+	var podLists atomic.Int32
+
+	fakeClient.PrependReactor("list", "pods",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if podLists.Add(1) != 2 {
+				return false, nil, nil
+			}
+
+			uncordoned := ownedNode.DeepCopy()
+			uncordoned.Spec.Unschedulable = false
+			watcher.Modify(uncordoned)
+
+			recordoned := ownedNode.DeepCopy()
+			require.NoError(t, fakeClient.Tracker().Update(
+				corev1.SchemeGroupVersion.WithResource("nodes"), recordoned, ""))
+			require.Eventually(t, watcher.IsStopped, time.Second, time.Millisecond)
+
+			return true, nil, apierrors.NewForbidden(
+				corev1.Resource("pods"), "", errors.New("cannot list newly scheduled pods"))
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "node was uncordoned during drain")
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, node.Spec.Unschedulable, "the newer cordon must be preserved")
+}
+
+func TestDrainNodeRollsBackAfterUnrelatedControllerNodeUpdate(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	watcher := watch.NewFake()
+
+	var ownedNode *corev1.Node
+
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			updated := action.(k8stesting.UpdateAction).GetObject().(*corev1.Node)
+			if ownedNode == nil {
+				updated.ResourceVersion = "cordon-version"
+				ownedNode = updated.DeepCopy()
+			}
+
+			return false, nil, nil
+		})
+	fakeClient.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, watcher, nil
+	})
+
+	var podLists atomic.Int32
+
+	fakeClient.PrependReactor("list", "pods",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if podLists.Add(1) != 2 {
+				return false, nil, nil
+			}
+
+			node := ownedNode.DeepCopy()
+			node.ResourceVersion = "controller-version"
+			node.Spec.Taints = []corev1.Taint{{Key: "node.kubernetes.io/unreachable", Effect: corev1.TaintEffectNoSchedule}}
+			require.NoError(t, fakeClient.Tracker().Update(
+				corev1.SchemeGroupVersion.WithResource("nodes"), node, ""))
+			watcher.Modify(node)
+			watcher.Modify(node)
+
+			return true, nil, apierrors.NewForbidden(
+				corev1.Resource("pods"), "", errors.New("cannot list newly scheduled pods"))
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "cannot list newly scheduled pods")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable, "an unrelated taint update must not block rollback")
+	assert.NotEmpty(t, node.Spec.Taints, "the controller taint must be preserved")
+	assert.NotContains(t, node.Annotations, drainOwnerAnnotation)
+}
+
+func TestDrainOwnershipRenewalFailureCancelsDrainContext(t *testing.T) {
+	owner := drainOwnership{
+		Token:     "owner",
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-node",
+			Annotations: map[string]string{
+				drainOwnerAnnotation: string(encoded),
+			},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	clientset := fake.NewClientset(node)
+	clientset.PrependReactor("update", "nodes",
+		func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			return true, nil, errors.New("ownership update forbidden")
+		})
+
+	oldRenewal := drainOwnershipRenewal
+	drainOwnershipRenewal = 10 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipRenewal = oldRenewal })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	failed := make(chan error, 1)
+	stop := renewDrainOwnership(ctx, clientset.CoreV1().Nodes(), node.Name, owner,
+		func(err error) {
+			cancel()
+
+			failed <- err
+		}, nil)
+	t.Cleanup(stop)
+
+	select {
+	case err := <-failed:
+		assert.ErrorContains(t, err, "failed to renew node drain ownership")
+	case <-time.After(time.Second):
+		t.Fatal("ownership renewal did not fail")
+	}
+
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+func TestDrainOwnershipRenewalStopsAtCurrentLeaseExpiry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	clientset, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		ContentConfig: rest.ContentConfig{
+			AcceptContentTypes: k8sruntime.ContentTypeJSON,
+			ContentType:        k8sruntime.ContentTypeJSON,
+		},
+	})
+	require.NoError(t, err)
+
+	oldRenewal := drainOwnershipRenewal
+	drainOwnershipRenewal = 5 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipRenewal = oldRenewal })
+
+	owner := drainOwnership{
+		Token:     "owner",
+		ExpiresAt: time.Now().Add(200 * time.Millisecond),
+	}
+	failed := make(chan error, 1)
+	stop := renewDrainOwnership(
+		context.Background(), clientset.CoreV1().Nodes(), "test-node", owner,
+		func(err error) { failed <- err }, nil,
+	)
+	t.Cleanup(stop)
+
+	select {
+	case err := <-failed:
+		assert.ErrorContains(t, err, "failed to renew node drain ownership")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("stalled renewal outlived the current ownership lease")
+	}
+}
+
+func TestDrainOwnershipRenewalCanStopAStalledAttempt(t *testing.T) {
+	requestStarted := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requestStarted <- struct{}{}
+
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	clientset, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		ContentConfig: rest.ContentConfig{
+			AcceptContentTypes: k8sruntime.ContentTypeJSON,
+			ContentType:        k8sruntime.ContentTypeJSON,
+		},
+	})
+	require.NoError(t, err)
+
+	oldRenewal := drainOwnershipRenewal
+	drainOwnershipRenewal = 5 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipRenewal = oldRenewal })
+
+	failed := make(chan error, 1)
+	stop := renewDrainOwnership(
+		context.Background(),
+		clientset.CoreV1().Nodes(),
+		"test-node",
+		drainOwnership{Token: "owner", ExpiresAt: time.Now().Add(time.Second)},
+		func(err error) { failed <- err },
+		nil,
+	)
+
+	<-requestStarted
+
+	stopped := make(chan struct{})
+
+	go func() {
+		stop()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("stopping renewal did not cancel the stalled request")
+	}
+
+	assert.Empty(t, failed, "intentional shutdown must not report a renewal failure")
+}
+
+func TestDrainOwnershipRenewalHonorsShortRemainingLease(t *testing.T) {
+	owner := drainOwnership{
+		Token:     "owner",
+		ExpiresAt: time.Now().Add(40 * time.Millisecond),
+	}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "test-node",
+			Annotations: map[string]string{drainOwnerAnnotation: string(encoded)},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	clientset := fake.NewClientset(node)
+	renewed := make(chan struct{}, 1)
+
+	oldRenewal := drainOwnershipRenewal
+	drainOwnershipRenewal = time.Second
+
+	t.Cleanup(func() { drainOwnershipRenewal = oldRenewal })
+
+	stop := renewDrainOwnership(
+		context.Background(),
+		clientset.CoreV1().Nodes(),
+		node.Name,
+		owner,
+		func(err error) { require.NoError(t, err) },
+		func(_, _ string) { renewed <- struct{}{} },
+	)
+	t.Cleanup(stop)
+
+	select {
+	case <-renewed:
+	case <-time.After(150 * time.Millisecond):
+		t.Fatal("renewal waited for the normal interval despite the near lease expiry")
+	}
+}
+
+func TestDrainNodeOwnershipLossCancelsEviction(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	watcher := watch.NewFake()
+
+	var ownedNode *corev1.Node
+
+	fakeClient.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, watcher, nil
+	})
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			ownedNode = action.(k8stesting.UpdateAction).GetObject().(*corev1.Node).DeepCopy()
+
+			return false, nil, nil
+		})
+
+	var podLists atomic.Int32
+
+	fakeClient.PrependReactor("list", "pods",
+		func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if podLists.Add(1) != 2 {
+				return false, nil, nil
+			}
+
+			stolen := ownedNode.DeepCopy()
+			owner, err := drainOwnerFromNode(stolen)
+			require.NoError(t, err)
+
+			owner.Token = "other-owner"
+			encoded, err := json.Marshal(owner)
+			require.NoError(t, err)
+
+			stolen.Annotations[drainOwnerAnnotation] = string(encoded)
+			require.NoError(t, fakeClient.Tracker().Update(
+				corev1.SchemeGroupVersion.WithResource("nodes"), stolen, ""))
+			watcher.Modify(stolen)
+			require.Eventually(t, watcher.IsStopped, time.Second, time.Millisecond)
+
+			return false, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "node drain ownership changed")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource(), "ownership loss must cancel eviction")
+	}
+}
+
+func TestDrainNodeUncordonCancelsActiveEviction(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	watcher := watch.NewFake()
+	evictionStarted := make(chan struct{}, 1)
+	releaseEviction := make(chan struct{})
+
+	var ownedNode *corev1.Node
+
+	fakeClient.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, watcher, nil
+	})
+	fakeClient.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			ownedNode = action.(k8stesting.UpdateAction).GetObject().(*corev1.Node).DeepCopy()
+
+			return false, nil, nil
+		})
+	fakeClient.PrependReactor("create", "pods",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if action.GetSubresource() != "eviction" {
+				return false, nil, nil
+			}
+
+			evictionStarted <- struct{}{}
+
+			<-releaseEviction
+
+			return true, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	<-evictionStarted
+
+	uncordoned := ownedNode.DeepCopy()
+	uncordoned.Spec.Unschedulable = false
+	require.NoError(t, fakeClient.Tracker().Update(
+		corev1.SchemeGroupVersion.WithResource("nodes"), uncordoned, ""))
+	watcher.Modify(uncordoned)
+	require.Eventually(t, watcher.IsStopped, time.Second, time.Millisecond)
+	close(releaseEviction)
+
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "node was uncordoned during drain")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable)
+}
+
+//nolint:funlen // Exercises the real concurrent API interaction.
+func TestDrainNodeJoinsOwnershipRenewalBeforeRollback(t *testing.T) {
+	oldRenewal := drainOwnershipRenewal
+	drainOwnershipRenewal = 5 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipRenewal = oldRenewal })
+
+	renewalStarted := make(chan struct{}, 1)
+	watchEvents := make(chan *corev1.Node, 3)
+
+	var (
+		updates  atomic.Int32
+		podLists atomic.Int32
+		mu       sync.Mutex
+	)
+
+	node := &corev1.Node{
+		TypeMeta: metav1.TypeMeta{Kind: "Node", APIVersion: "v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-node", ResourceVersion: "1",
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch {
+		case r.URL.Path == "/api/v1/nodes" && r.URL.Query().Get("watch") == "true":
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+
+			flusher.Flush()
+
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case event := <-watchEvents:
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"type": "MODIFIED", "object": event,
+					})
+
+					flusher.Flush()
+				}
+			}
+		case r.URL.Path == "/api/v1/nodes/test-node" && r.Method == http.MethodGet:
+			mu.Lock()
+			current := node.DeepCopy()
+			mu.Unlock()
+			require.NoError(t, json.NewEncoder(w).Encode(current))
+		case r.URL.Path == "/api/v1/nodes/test-node" && r.Method == http.MethodPut:
+			var updated corev1.Node
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&updated))
+
+			update := updates.Add(1)
+			if update == 2 {
+				renewalStarted <- struct{}{}
+
+				<-r.Context().Done()
+
+				return
+			}
+
+			mu.Lock()
+			if updated.ResourceVersion != node.ResourceVersion {
+				mu.Unlock()
+				w.WriteHeader(http.StatusConflict)
+				require.NoError(t, json.NewEncoder(w).Encode(metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   "Failure", Code: http.StatusConflict,
+					Reason:  metav1.StatusReasonConflict,
+					Message: "resource version changed",
+				}))
+
+				return
+			}
+
+			updated.ResourceVersion = strconv.Itoa(int(update) + 1)
+			node = updated.DeepCopy()
+			current := node.DeepCopy()
+			mu.Unlock()
+
+			watchEvents <- current
+
+			require.NoError(t, json.NewEncoder(w).Encode(current))
+		case r.URL.Path == "/api/v1/pods":
+			if podLists.Add(1) == 2 {
+				<-renewalStarted
+				w.WriteHeader(http.StatusForbidden)
+				require.NoError(t, json.NewEncoder(w).Encode(metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   "Failure", Code: http.StatusForbidden,
+					Reason:  metav1.StatusReasonForbidden,
+					Message: "cannot list newly scheduled pods",
+				}))
+
+				return
+			}
+
+			require.NoError(t, json.NewEncoder(w).Encode(corev1.PodList{
+				TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"},
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	clientset, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		ContentConfig: rest.ContentConfig{
+			AcceptContentTypes: k8sruntime.ContentTypeJSON,
+			ContentType:        k8sruntime.ContentTypeJSON,
+		},
+	})
+	require.NoError(t, err)
+
+	testCache := cache.New[interface{}]()
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{Cache: testCache}}
+	cacheKey := uuid.NewSHA1(uuid.Nil, []byte("test-node\x00test-cluster")).String()
+
+	c.drainNode(context.Background(), clientset, "test-node", "test-cluster")
+
+	started := time.Now()
+	status := waitForDrainStatus(t, testCache, cacheKey)
+	assert.Less(t, time.Since(started), time.Second, "cancellation must stop the stalled renewal promptly")
+	waitForDrainToEnd(t, c, cacheKey)
+	assert.Contains(t, status, "cannot list newly scheduled pods")
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	assert.False(t, node.Spec.Unschedulable)
+}
+
+func TestDrainOwnershipAcquisitionCannotOutliveLease(t *testing.T) {
+	oldLifetime := drainOwnershipLifetime
+	drainOwnershipLifetime = 30 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipLifetime = oldLifetime })
+
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+
+	var nodeGets atomic.Int32
+
+	fakeClient.PrependReactor("get", "nodes",
+		func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if nodeGets.Add(1) == 2 {
+				time.Sleep(50 * time.Millisecond)
+			}
+
+			return false, nil, nil
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey),
+		"node drain ownership expired during acquisition")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource())
+	}
+}
+
+func TestDrainNodeWatchSetupCannotOutliveLease(t *testing.T) {
+	oldLifetime := drainOwnershipLifetime
+	drainOwnershipLifetime = 500 * time.Millisecond
+
+	t.Cleanup(func() { drainOwnershipLifetime = oldLifetime })
+
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+
+	fakeClient.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		time.Sleep(600 * time.Millisecond)
+
+		tracked, err := fakeClient.Tracker().Get(
+			corev1.SchemeGroupVersion.WithResource("nodes"), "", "test-node")
+		require.NoError(t, err)
+
+		current := tracked.(*corev1.Node).DeepCopy()
+		owner, err := drainOwnerFromNode(current)
+		require.NoError(t, err)
+
+		owner.Token = "other-owner"
+		encoded, err := json.Marshal(owner)
+		require.NoError(t, err)
+
+		current.Annotations[drainOwnerAnnotation] = string(encoded)
+		require.NoError(t, fakeClient.Tracker().Update(
+			corev1.SchemeGroupVersion.WithResource("nodes"), current, ""))
+
+		return true, nil, errors.New("watch setup blocked")
+	})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey),
+		"node drain ownership expired while starting node watch")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource())
+	}
+}
+
+func TestDrainNodeRollsBackWhenWatchSetupFails(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	fakeClient.PrependWatchReactor("nodes",
+		func(k8stesting.Action) (bool, watch.Interface, error) {
+			return true, nil, errors.New("watch nodes is forbidden")
+		})
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "watch nodes is forbidden")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	node, err := fakeClient.CoreV1().Nodes().Get(
+		context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable)
+	assert.NotContains(t, node.Annotations, drainOwnerAnnotation)
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource())
+	}
+}
+
+func TestRollbackDrainCordonWaitsForDelayedWatchCoverage(t *testing.T) {
+	owner := drainOwnership{
+		Token: "owner", ExpiresAt: time.Now().Add(time.Minute), WasCordoned: false,
+	}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-node", UID: "node-uid", ResourceVersion: "1",
+			Annotations: map[string]string{drainOwnerAnnotation: string(encoded)},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	clientset := fake.NewClientset(node)
+
+	nodeWatch := watch.NewFake()
+
+	clientset.PrependWatchReactor("nodes",
+		func(k8stesting.Action) (bool, watch.Interface, error) {
+			return true, nodeWatch, nil
+		})
+
+	watcher, err := watchDrainNodeScheduling(
+		context.Background(), clientset.CoreV1().Nodes(), node, owner.Token, func(error) {})
+	require.NoError(t, err)
+	t.Cleanup(watcher.stop)
+
+	current := node.DeepCopy()
+	current.ResourceVersion = "2"
+	require.NoError(t, clientset.Tracker().Update(
+		corev1.SchemeGroupVersion.WithResource("nodes"), current, ""))
+
+	result := make(chan error, 1)
+	go func() {
+		result <- rollbackDrainCordon(context.Background(),
+			clientset.CoreV1().Nodes(), &acquiredDrain{Node: node, Owner: owner}, watcher)
+	}()
+
+	select {
+	case err := <-result:
+		t.Fatalf("rollback completed before watch coverage: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	nodeWatch.Modify(current)
+	require.NoError(t, <-result)
+
+	restored, err := clientset.CoreV1().Nodes().Get(
+		context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, restored.Spec.Unschedulable)
+	assert.NotContains(t, restored.Annotations, drainOwnerAnnotation)
+}
+
+func TestDrainOwnershipWatchResumesAfterCleanClosure(t *testing.T) {
+	owner := drainOwnership{Token: "owner", ExpiresAt: time.Now().Add(time.Minute)}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: "test-node", ResourceVersion: "1",
+		Annotations: map[string]string{drainOwnerAnnotation: string(encoded)},
+	}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	clientset := fake.NewClientset(node)
+	first, second := watch.NewFake(), watch.NewFake()
+
+	var watches atomic.Int32
+
+	clientset.PrependWatchReactor("nodes", func(k8stesting.Action) (bool, watch.Interface, error) {
+		if watches.Add(1) == 1 {
+			return true, first, nil
+		}
+
+		return true, second, nil
+	})
+
+	ownershipLost := make(chan error, 1)
+	nodeWatch, err := watchDrainNodeScheduling(
+		context.Background(), clientset.CoreV1().Nodes(), node, owner.Token,
+		func(err error) { ownershipLost <- err },
+	)
+	require.NoError(t, err)
+	t.Cleanup(nodeWatch.stop)
+
+	first.Stop()
+	require.Eventually(t, func() bool { return watches.Load() == 2 }, time.Second, time.Millisecond)
+
+	updated := node.DeepCopy()
+	updated.ResourceVersion = "2"
+	second.Modify(updated)
+	require.Eventually(t, func() bool {
+		version, _ := nodeWatch.latestRV.Load().(string)
+
+		return version == "2"
+	}, time.Second, time.Millisecond)
+	assert.Empty(t, ownershipLost)
+}
+
+func TestRollbackDrainUsesRenewedVersionWithoutWatch(t *testing.T) {
+	owner := drainOwnership{Token: "owner", ExpiresAt: time.Now().Add(time.Minute)}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-node", ResourceVersion: "renewed-version",
+			Annotations: map[string]string{drainOwnerAnnotation: string(encoded)},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	clientset := fake.NewClientset(node)
+	nodeWatch := &drainNodeWatch{unsupported: true}
+	nodeWatch.latestRV.Store("renewed-version")
+
+	err = rollbackDrainCordon(
+		context.Background(),
+		clientset.CoreV1().Nodes(),
+		&acquiredDrain{
+			Node:  &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node.Name, ResourceVersion: "cordon-version"}},
+			Owner: owner,
+		},
+		nodeWatch,
+	)
+	require.NoError(t, err)
+
+	updated, err := clientset.CoreV1().Nodes().Get(
+		context.Background(), node.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, updated.Spec.Unschedulable)
+	assert.NotContains(t, updated.Annotations, drainOwnerAnnotation)
+}
+
+func TestRollbackDrainRejectsUnverifiedRenewedVersionWithoutWatch(t *testing.T) {
+	owner := drainOwnership{Token: "owner", ExpiresAt: time.Now().Add(time.Minute)}
+	encoded, err := json.Marshal(owner)
+	require.NoError(t, err)
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-node", ResourceVersion: "admin-recordon",
+			Annotations: map[string]string{drainOwnerAnnotation: string(encoded)},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	clientset := fake.NewClientset(node)
+	nodeWatch := &drainNodeWatch{unsupported: true}
+	nodeWatch.latestRV.Store("admin-re-recordon")
+	nodeWatch.coverageLost.Store(true)
+
+	err = rollbackDrainCordon(
+		context.Background(),
+		clientset.CoreV1().Nodes(),
+		&acquiredDrain{
+			Node:  &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node.Name, ResourceVersion: "cordon-version"}},
+			Owner: owner,
+		},
+		nodeWatch,
+	)
+	assert.ErrorContains(t, err, "scheduling state changed")
+
+	updated, err := clientset.CoreV1().Nodes().Get(
+		context.Background(), node.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, updated.Spec.Unschedulable)
+	assert.Contains(t, updated.Annotations, drainOwnerAnnotation)
+}
+
+func TestDrainNodeOwnershipSerializesIndependentHeadlampConfigs(t *testing.T) {
+	var mu sync.Mutex
+
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+
+		switch r.Method {
+		case http.MethodGet:
+			require.NoError(t, json.NewEncoder(w).Encode(node))
+		case http.MethodPut:
+			var updated corev1.Node
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&updated))
+			node = &updated
+			require.NoError(t, json.NewEncoder(w).Encode(node))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	clientA, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		ContentConfig: rest.ContentConfig{
+			AcceptContentTypes: k8sruntime.ContentTypeJSON,
+			ContentType:        k8sruntime.ContentTypeJSON,
+		},
+	})
+	require.NoError(t, err)
+	clientB, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		ContentConfig: rest.ContentConfig{
+			AcceptContentTypes: k8sruntime.ContentTypeJSON,
+			ContentType:        k8sruntime.ContentTypeJSON,
+		},
+	})
+	require.NoError(t, err)
+
+	ownershipA, err := cordonDrainNode(
+		context.Background(), clientA.CoreV1().Nodes(), "test-node", node.UID)
+	require.NoError(t, err)
+	_, err = cordonDrainNode(
+		context.Background(), clientB.CoreV1().Nodes(), "test-node", node.UID)
+	assert.ErrorContains(t, err, "already being drained by another Headlamp instance")
+
+	require.NoError(t, releaseDrainOwnership(
+		context.Background(), clientA.CoreV1().Nodes(), "test-node", ownershipA.Owner.Token))
+}
+
+func TestDrainNodeRollsBackAfterPostCordonEvictionDenial(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+
+	var lists atomic.Int32
+
+	fakeClient.PrependReactor("list", "pods",
+		func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+			if lists.Add(1) != 2 {
+				return false, nil, nil
+			}
+
+			return true, &corev1.PodList{Items: []corev1.Pod{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:            "new-pod",
+					Namespace:       "restricted",
+					UID:             "new-pod-uid",
+					OwnerReferences: managedOwnerRefs(),
+				},
+				Spec: corev1.PodSpec{NodeName: "test-node"},
+			}}}, nil
+		})
+
+	c.drainPodAuthorizer = func(
+		_ context.Context, _ kubernetes.Interface, pod *corev1.Pod,
+	) error {
+		if pod.Namespace == "restricted" {
+			return errors.New("RBAC: cannot evict newly bound pod")
+		}
+
+		return nil
+	}
+
+	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "cannot evict newly bound pod")
+
+	node, err := fakeClient.CoreV1().Nodes().Get(context.Background(), "test-node", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable, "the original scheduling state must be restored")
+
+	for _, action := range fakeClient.Actions() {
+		assert.NotEqual(t, "eviction", action.GetSubresource(), "no pod may be evicted after post-cordon denial")
+	}
+}
+
+func TestDrainNodeSerializesStatelessUserContexts(t *testing.T) {
+	c := &HeadlampConfig{}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: "test-node", UID: "node-uid",
+	}}
+
+	const (
+		contextA = "cluster-alias-a\x00user-a"
+		contextB = "cluster-alias-b\x00user-b"
+	)
+
+	unlockA := c.lockDrainNode(contextA, node, "https://shared.example.com")
+	acquiredB := make(chan struct{})
+
+	go func() {
+		unlockB := c.lockDrainNode(contextB, node.DeepCopy(), "https://shared.example.com")
+
+		close(acquiredB)
+
+		unlockB()
+	}()
+
+	select {
+	case <-acquiredB:
+		t.Fatal("a second user acquired the node lock while the first drain held it")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	unlockA()
+
+	select {
+	case <-acquiredB:
+	case <-time.After(time.Second):
+		t.Fatal("the second user never acquired the node lock after the first drain released it")
+	}
+
+	assert.Eventually(t, func() bool {
+		c.drainNodeLocksMu.Lock()
+		defer c.drainNodeLocksMu.Unlock()
+
+		return len(c.drainNodeLocks) == 0
+	},
+		time.Second, 10*time.Millisecond, "unused keyed locks must be released")
+}
+
+func TestDrainNodeLockSeparatesUpstreamsWithMatchingNodeUIDs(t *testing.T) {
+	c := &HeadlampConfig{}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: "test-node", UID: "reused-node-uid",
+	}}
+
+	unlockA := c.lockDrainNode("cluster-a", node, "https://cluster-a.example.com")
+	acquiredB := make(chan struct{})
+
+	go func() {
+		unlockB := c.lockDrainNode(
+			"cluster-b", node.DeepCopy(), "https://cluster-b.example.com")
+
+		close(acquiredB)
+		unlockB()
+	}()
+
+	select {
+	case <-acquiredB:
+	case <-time.After(time.Second):
+		t.Fatal("a distinct upstream was blocked by a matching node UID")
+	}
+
+	unlockA()
+}
+
+func TestDrainLockIdentityIsUserScopedForDynamicClusters(t *testing.T) {
+	cluster := &api.Cluster{Server: "HTTPS://Shared.Example.com/"}
+	first := drainLockIdentity("cluster-a\x00user-a", &kubeconfig.Context{
+		Source: kubeconfig.DynamicCluster, Cluster: cluster,
+	})
+	second := drainLockIdentity("cluster-b\x00user-b", &kubeconfig.Context{
+		Source: kubeconfig.DynamicCluster, Cluster: cluster,
+	})
+	assert.NotEqual(t, first, second)
+
+	staticA := drainLockIdentity("cluster-a", &kubeconfig.Context{
+		Source: kubeconfig.KubeConfig, Cluster: cluster,
+	})
+	staticB := drainLockIdentity("cluster-b", &kubeconfig.Context{
+		Source: kubeconfig.KubeConfig, Cluster: cluster,
+	})
+	assert.Equal(t, staticA, staticB)
 }
 
 func TestDrainNodeRetriesEvictionBlockedByPDB(t *testing.T) {
@@ -2594,7 +3951,7 @@ func TestDrainNodeIgnoresRequestsWhileDraining(t *testing.T) {
 
 	c.drainNode(ctx, fakeClient, "test-node", "test-cluster")
 
-	assert.Equal(t, int32(1), nodeReads.Load(), "a drain that is already running must not be started again")
+	assert.Equal(t, int32(2), nodeReads.Load(), "a drain that is already running must not be started again")
 
 	close(release)
 	require.NoError(t, fakeClient.Tracker().Delete(
@@ -2608,10 +3965,8 @@ func TestDrainNodeIgnoresRequestsWhileDraining(t *testing.T) {
 	c.drainNode(ctx, fakeClient, "test-node", "test-cluster")
 
 	assert.Equal(t, "success", waitForDrainStatus(t, testCache, cacheKey))
-	assert.Equal(t, int32(2), nodeReads.Load(), "the node must be drainable again after the drain finished")
-
-	// Let the second drain end before the test restores the intervals it shortened.
 	waitForDrainToEnd(t, c, cacheKey)
+	assert.Equal(t, int32(6), nodeReads.Load(), "the node must be drainable again after the drain finished")
 }
 
 // When the pods cannot be read, for example without the get permission, the failure says so instead
