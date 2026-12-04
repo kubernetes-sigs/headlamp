@@ -1758,9 +1758,12 @@ export function ContainerInfo(props: ContainerInfoProps) {
                         <ValueLabel>{`${protocol}:`}</ValueLabel>
                         <ValueLabel>{containerPort}</ValueLabel>
                       </Box>
-                      {!!resource && ['Service', 'Pod'].includes(resource.kind) && (
-                        <PortForward containerPort={containerPort} resource={resource} />
-                      )}
+                      {/* Kubernetes port forwarding only carries TCP. */}
+                      {!!resource &&
+                        ['Service', 'Pod'].includes(resource.kind) &&
+                        (protocol ?? 'TCP') === 'TCP' && (
+                          <PortForward containerPort={containerPort} resource={resource} />
+                        )}
                     </Box>
                   </Grid>
                   {index < container.ports!.length - 1 && (

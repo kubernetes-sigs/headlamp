@@ -111,6 +111,36 @@ describe('ServiceDetails', () => {
     );
   });
 
+  it('offers port forwarding only for TCP ports', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-svc' }}>
+        <ServiceDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const service = {
+      metadata: { name: 'my-svc', namespace: 'default' },
+      spec: {
+        type: 'ClusterIP',
+        ports: [
+          { name: 'dns', port: 53, targetPort: 1053, protocol: 'UDP' },
+          { name: 'dns-tcp', port: 53, targetPort: 1054, protocol: 'TCP' },
+          { name: 'sctp', port: 9899, targetPort: 9899, protocol: 'SCTP' },
+        ],
+      },
+      getExternalAddresses: () => '',
+    };
+
+    const sections = props.extraSections(service);
+    const portsSection = sections.find((s: any) => s.id === 'headlamp.service-ports');
+
+    render(<TestContext>{portsSection.section}</TestContext>);
+
+    const forwardedPorts = new Set(mockPortForward.mock.calls.map(([p]) => p.containerPort));
+    expect([...forwardedPorts]).toEqual([1054]);
+  });
+
   it('does not crash when spec is undefined', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-svc' }}>
