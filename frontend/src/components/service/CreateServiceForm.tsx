@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RecursivePartial } from '../../lib/k8s/api/v1/factories';
 import type { KubeService } from '../../lib/k8s/service';
@@ -58,18 +58,21 @@ function ExternalIPsField({ value, onChange, label }: ExternalIPsFieldProps) {
   const [raw, setRaw] = useState<string>(() => incoming.join(', '));
   /** Last list sent to onChange, so the echo of our own edit isn't treated as
    *  an external update (which would overwrite the text mid-typing). */
-  const lastEmittedRef = useRef<string[]>(incoming);
+  const [lastEmitted, setLastEmitted] = useState<string[]>(incoming);
 
-  // Adopt external updates (e.g. resource reset).
-  useEffect(() => {
-    const emitted = lastEmittedRef.current;
+  const [prevIncoming, setPrevIncoming] = useState<string[]>(incoming);
+
+  // Adopt external updates (e.g. resource reset) while rendering, instead of in an
+  // effect, so the field never shows the stale text for a frame.
+  if (incoming !== prevIncoming) {
+    setPrevIncoming(incoming);
     const sameContents =
-      emitted.length === incoming.length && emitted.every((ip, i) => ip === incoming[i]);
+      lastEmitted.length === incoming.length && lastEmitted.every((ip, i) => ip === incoming[i]);
     if (!sameContents) {
-      lastEmittedRef.current = incoming;
+      setLastEmitted(incoming);
       setRaw(incoming.join(', '));
     }
-  }, [incoming]);
+  }
 
   return (
     <FormTextField
@@ -78,7 +81,7 @@ function ExternalIPsField({ value, onChange, label }: ExternalIPsFieldProps) {
       onChange={event => {
         const next = event.target.value;
         const ips = parseExternalIPs(next);
-        lastEmittedRef.current = ips;
+        setLastEmitted(ips);
         setRaw(next);
         onChange(ips);
       }}
