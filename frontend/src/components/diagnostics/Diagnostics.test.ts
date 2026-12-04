@@ -127,6 +127,33 @@ describe('diagnostics helpers', () => {
     expect(diagnostics.every(item => !item.references)).toBe(true);
   });
 
+  it('reports pod readiness gates whatever they are named', () => {
+    // Readiness gates can have any name, so the workload rules for conditions such as
+    // Suspended or Degraded don't apply: a gate that isn't True keeps the pod unready.
+    const pod = makePod({
+      status: {
+        phase: 'Running',
+        conditions: [
+          { type: 'Suspended', status: 'False', reason: 'GateNotReady' },
+          { type: 'Degraded', status: 'False', reason: 'GateNotReady' },
+          { type: 'Failed', status: 'False', reason: 'GateNotReady' },
+          { type: 'Progressing', status: 'False', reason: 'GroupsProgressing' },
+        ],
+        containerStatuses: [],
+      },
+    });
+
+    const conditionIds = getPodDiagnostics(pod, [])
+      .map(item => item.id)
+      .filter(id => id.startsWith('condition-'));
+    expect(conditionIds).toEqual([
+      'condition-Suspended',
+      'condition-Degraded',
+      'condition-Failed',
+      'condition-Progressing',
+    ]);
+  });
+
   it('keeps informative conditions and adds a diagnosis hint when the message is missing', () => {
     const pod = makePod({
       status: {
@@ -293,6 +320,153 @@ describe('diagnostics helpers', () => {
 
     const diagnostics = getWorkloadDiagnostics(replicaSet, []);
     expect(diagnostics.some(item => item.id.includes('ReplicaFailure'))).toBe(false);
+  });
+
+  // Controllers set some conditions to False to say something has ended, not failed.
+  const conditionFindings = (kind: string, conditions: any[]) =>
+    getWorkloadDiagnostics(
+      {
+        kind,
+        metadata: { name: 'app', namespace: 'default' },
+        spec: { replicas: 1 },
+        status: { replicas: 1, readyReplicas: 1, conditions },
+      } as any,
+      []
+    )
+      .filter(item => item.id.startsWith('workload-condition-'))
+      .map(item => item.id.replace('workload-condition-', ''));
+
+  it('reports nothing for a LeaderWorkerSet whose rollout has finished', () => {
+    // When Available turns True, the controller sets Progressing and
+    // UpdateInProgress to False, keeping their reasons.
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Available', status: 'True', reason: 'AllGroupsReady' },
+        { type: 'Progressing', status: 'False', reason: 'GroupsProgressing' },
+        { type: 'UpdateInProgress', status: 'False', reason: 'GroupsUpdating' },
+      ])
+    ).toEqual([]);
+  });
+
+  it('reports a LeaderWorkerSet that lost availability, whatever reason Available keeps', () => {
+    // Available turns False keeping its reason, both during a rolling update and when a
+    // group stops being ready, so it can't tell the two apart.
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Available', status: 'False', reason: 'AllGroupsReady' },
+        { type: 'Progressing', status: 'True', reason: 'GroupUnschedulable' },
+      ])
+    ).toEqual(['Available']);
+  });
+
+  it('reports nothing for a recovered LeaderWorkerSet that kept a stale Progressing=False', () => {
+    // After a group that ran out of restarts is scaled away, Progressing stays False.
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Available', status: 'True', reason: 'AllGroupsReady' },
+        { type: 'Progressing', status: 'False', reason: 'ReplicaRestartBudgetExceeded' },
+        { type: 'UpdateInProgress', status: 'False', reason: 'ReplicaRestartBudgetExceeded' },
+        { type: 'Degraded', status: 'False', reason: 'AsExpected' },
+      ])
+    ).toEqual([]);
+  });
+
+  it('reports nothing for a resumed JobSet whose startup has completed', () => {
+    expect(
+      conditionFindings('JobSet', [
+        { type: 'Suspended', status: 'False', reason: 'ResumeJobs' },
+        {
+          type: 'StartupPolicyInProgress',
+          status: 'False',
+          reason: 'InOrderStartupPolicyInProgress',
+        },
+        { type: 'StartupPolicyCompleted', status: 'True', reason: 'InOrderStartupPolicyCompleted' },
+        { type: 'RestartingJobSet', status: 'False', reason: 'JobsReady' },
+      ])
+    ).toEqual([]);
+    // StartupPolicyCompleted turns False when the startup runs again.
+    expect(
+      conditionFindings('JobSet', [
+        {
+          type: 'StartupPolicyInProgress',
+          status: 'True',
+          reason: 'InOrderStartupPolicyInProgress',
+        },
+        {
+          type: 'StartupPolicyCompleted',
+          status: 'False',
+          reason: 'InOrderStartupPolicyCompleted',
+        },
+      ])
+    ).toEqual([]);
+  });
+
+  it('reports nothing for an Unknown status of a condition that only describes a state', () => {
+    // Synthetic: JobSet and LeaderWorkerSet don't write Unknown for these, but an
+    // unknown rollout or suspension state still isn't a failure.
+    expect(
+      conditionFindings('JobSet', [
+        { type: 'Suspended', status: 'Unknown' },
+        { type: 'UpdateInProgress', status: 'Unknown' },
+      ])
+    ).toEqual([]);
+  });
+
+  it('reports a LeaderWorkerSet that ran out of restarts', () => {
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Available', status: 'False', reason: 'ReplicaRestartBudgetExceeded' },
+        { type: 'Progressing', status: 'False', reason: 'ReplicaRestartBudgetExceeded' },
+        { type: 'Degraded', status: 'True', reason: 'ReplicaRestartBudgetExceeded' },
+      ])
+    ).toEqual(['Available', 'Degraded']);
+  });
+
+  it('reports a False condition named like an Object property', () => {
+    // E.g. a custom condition; looking it up must not reach Object.prototype.
+    expect(
+      conditionFindings('Deployment', [
+        { type: 'toString', status: 'False', reason: 'NotReady' },
+        { type: 'constructor', status: 'False', reason: 'NotReady' },
+      ])
+    ).toEqual(['toString', 'constructor']);
+  });
+
+  it('reports Progressing=False while Available for any other controller', () => {
+    // E.g. an aborted Argo Rollouts canary, whose stable pods still serve.
+    expect(
+      conditionFindings('Rollout', [
+        { type: 'Available', status: 'True', reason: 'AvailableReason' },
+        { type: 'Progressing', status: 'False', reason: 'RolloutAborted' },
+      ])
+    ).toEqual(['Progressing']);
+  });
+
+  it('reports a Deployment rollout that stalled while the Deployment is still Available', () => {
+    expect(
+      conditionFindings('Deployment', [
+        { type: 'Available', status: 'True', reason: 'MinimumReplicasAvailable' },
+        { type: 'Progressing', status: 'False', reason: 'ProgressDeadlineExceeded' },
+      ])
+    ).toEqual(['Progressing']);
+  });
+
+  it('reports Failed and Degraded only when they are True', () => {
+    expect(
+      conditionFindings('JobSet', [{ type: 'Failed', status: 'True', reason: 'FailedJobs' }])
+    ).toEqual(['Failed']);
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Degraded', status: 'True', reason: 'ReplicaRestartBudgetExceeded' },
+      ])
+    ).toEqual(['Degraded']);
+    // Every healthy LeaderWorkerSet has Degraded=False.
+    expect(
+      conditionFindings('LeaderWorkerSet', [
+        { type: 'Available', status: 'True', reason: 'AllGroupsReady' },
+        { type: 'Degraded', status: 'False', reason: 'AsExpected' },
+      ])
+    ).toEqual([]);
   });
 
   it.each([
