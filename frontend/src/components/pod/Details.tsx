@@ -751,42 +751,42 @@ export default function PodDetails(props: PodDetailsProps) {
             ),
         },
         // Show Host IP only if Host IPs doesn't exist or is empty
-        ...(item.status.hostIPs && item.status.hostIPs.length > 0
+        ...(item.status?.hostIPs && item.status.hostIPs.length > 0
           ? []
           : [
               {
                 name: t('Host IP'),
-                value: item.status.hostIP ?? '',
+                value: item.status?.hostIP ?? '',
               },
             ]),
         // Always include Host IPs, but hide if empty
         {
           name: t('Host IPs'),
-          value: item.status.hostIPs
+          value: item.status?.hostIPs
             ? item.status.hostIPs.map((ipObj: { ip: string }) => ipObj.ip).join(', ')
             : '',
-          hideLabel: !item.status.hostIPs || item.status.hostIPs.length === 0,
+          hideLabel: !item.status?.hostIPs || item.status.hostIPs.length === 0,
         },
         // Show Pod IP only if Pod IPs doesn't exist or is empty
-        ...(item.status.podIPs && item.status.podIPs.length > 0
+        ...(item.status?.podIPs && item.status.podIPs.length > 0
           ? []
           : [
               {
                 name: t('Pod IP'),
-                value: item.status.podIP ?? '',
+                value: item.status?.podIP ?? '',
               },
             ]),
         // Always include Pod IPs, but hide if empty
         {
           name: t('Pod IPs'),
-          value: item.status.podIPs
+          value: item.status?.podIPs
             ? item.status.podIPs.map((ipObj: { ip: string }) => ipObj.ip).join(', ')
             : '',
-          hideLabel: !item.status.podIPs || item.status.podIPs.length === 0,
+          hideLabel: !item.status?.podIPs || item.status.podIPs.length === 0,
         },
         {
           name: t('QoS Class'),
-          value: item.status.qosClass,
+          value: item.status?.qosClass,
         },
         {
           name: t('Priority'),
@@ -832,13 +832,13 @@ export default function PodDetails(props: PodDetailsProps) {
         },
         {
           name: t('Nominated Node'),
-          value: item.status.nominatedNodeName,
-          hide: !item.status.nominatedNodeName,
+          value: item.status?.nominatedNodeName,
+          hide: !item.status?.nominatedNodeName,
         },
         {
           name: t('Start Time'),
-          value: item.status.startTime ? localeDate(item.status.startTime) : '',
-          hide: !item.status.startTime,
+          value: item.status?.startTime ? localeDate(item.status.startTime) : '',
+          hide: !item.status?.startTime,
         },
         {
           name: t('Termination Grace Period'),
@@ -852,13 +852,13 @@ export default function PodDetails(props: PodDetailsProps) {
         },
         {
           name: t('translation|Reason'),
-          value: item.status.reason,
-          hide: !item.status.reason,
+          value: item.status?.reason,
+          hide: !item.status?.reason,
         },
         {
           name: t('translation|Message'),
-          value: item.status.message,
-          hide: !item.status.message,
+          value: item.status?.message,
+          hide: !item.status?.message,
         },
         {
           name: t('Node Selectors'),
