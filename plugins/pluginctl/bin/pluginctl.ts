@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { table } from 'table';
 import * as tar from 'tar';
-import yargs from 'yargs/yargs';
+import yargs from 'yargs';
 import type { BulkProgressCallback } from '../src/multi-plugin-management';
 import MultiPluginManager from '../src/multi-plugin-management';
 import type { PluginData, ProgressCallback, ProgressResp } from '../src/plugin-management';

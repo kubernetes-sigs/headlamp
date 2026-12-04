@@ -33,8 +33,6 @@ function testPluginctl() {
   // remove some temporary files.
   cleanup();
 
-  // Use "link" to test the repo version of the pluginctl tool.
-  run('npm', ['link']);
   curDir = process.cwd();
   pluginsDir = curDir + '/.plugins';
   // test install command
