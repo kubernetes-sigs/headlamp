@@ -41,6 +41,11 @@ import { KubeList } from './KubeList';
 import { KubeObjectEndpoint } from './KubeObjectEndpoint';
 import { makeUrl } from './makeUrl';
 import { WebSocketManager } from './multiplexer';
+import {
+  getResourceWatchVisibility,
+  refreshWatchOnResume,
+  useResourceWatchVisibility,
+} from './resourceWatchVisibility';
 import { kubeRequestRetry } from './retry';
 import { BASE_WS_URL, useWebSockets } from './webSocket';
 
@@ -88,6 +93,8 @@ export interface ListResponse<K extends KubeObject> {
    * unverified placeholders (see {@link isUnverifiedNamespace}).
    */
   incomplete?: boolean;
+  /** Visibility generation at the start of the LIST that supplied the watch cursor. */
+  watchVisibilityGeneration?: number;
 }
 
 /** Name-only Namespace placeholders standing in for namespaces the user could not get. */
@@ -446,6 +453,7 @@ export function kubeObjectListQuery<K extends KubeObject>(
     queryFn: async ({ signal } = {} as any) => {
       // If no valid endpoint is passed, don't make the request
       if (!endpoint) return;
+      const watchVisibilityGeneration = getResourceWatchVisibility().generation;
 
       try {
         const requestTable =
@@ -521,6 +529,7 @@ export function kubeObjectListQuery<K extends KubeObject>(
           cluster,
           namespace,
           watchResourceVersion: list.metadata.resourceVersion,
+          watchVisibilityGeneration,
         };
 
         return response;
@@ -782,7 +791,9 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
         cluster,
         parsedUrl.pathname,
         query,
-        update => handleUpdate(update, cluster, namespace, resourceVersion),
+        update => {
+          if (!disposed) handleUpdate(update, cluster, namespace, resourceVersion);
+        },
         onError,
         { retryWatch: true, onReady, signal: controller.signal }
       ).then(cleanup => {
@@ -1437,6 +1448,46 @@ export function useKubeObjectList<K extends KubeObject>({
           refetchInterval,
           asTable
         );
+        const fetchList = query.queryFn;
+        if (typeof fetchList === 'function') {
+          query.queryFn = async context => {
+            const cached = queryClient.getQueryData<ListResponse<K>>(query.queryKey!);
+            const refreshCompleteList =
+              watch &&
+              !asTable &&
+              !refetchInterval &&
+              cached &&
+              !cached.list.metadata.continue &&
+              cached.watchVisibilityGeneration !== undefined &&
+              cached.watchVisibilityGeneration !== getResourceWatchVisibility().generation;
+            const snapshot = await fetchList(context);
+            if (!refreshCompleteList || !snapshot) return snapshot;
+
+            // Replace a previously watched collection only once every page is fresh.
+            // A partial snapshot would drop loaded objects and disable its watch.
+            while (snapshot.list.metadata.continue) {
+              const fetchPage = kubeObjectListQuery<K>(
+                kubeObjectClass,
+                clusterEndpoint,
+                namespace,
+                cluster,
+                { ...perRequestQueryParams, continue: snapshot.list.metadata.continue },
+                refetchInterval,
+                asTable
+              ).queryFn;
+              if (typeof fetchPage !== 'function') {
+                throw new ApiError('Cannot refresh another page without a list query');
+              }
+              const page = await fetchPage(context);
+              context.signal.throwIfAborted();
+              if (!page) throw new ApiError('Missing page while refreshing resources');
+              snapshot.list.items.push(...page.list.items);
+              snapshot.list.metadata = page.list.metadata;
+              snapshot.watchResourceVersion = page.watchResourceVersion;
+            }
+            return snapshot;
+          };
+        }
         // A cluster still probing keeps its result slot aligned with the requests and
         // asks for nothing until its own version is known. The query key is versioned
         // once multiple endpoints are possible, so a changed resolution cannot reuse
@@ -1452,6 +1503,8 @@ export function useKubeObjectList<K extends KubeObject>({
       perRequestQueryParams,
       refetchInterval,
       asTable,
+      queryClient,
+      watch,
     ]
   );
 
@@ -1558,8 +1611,25 @@ export function useKubeObjectList<K extends KubeObject>({
   // for resources outside our fetched page, causing the list to grow unboundedly.
   const shouldWatch = watch && !asTable && !refetchInterval && !query.isLoading && !query.hasMore;
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
+  const { paused, generation: visibilityGeneration } = useResourceWatchVisibility();
 
-  const watchScope = hashKey([resourceKeysByCluster, perRequestQueryParams]);
+  useEffect(() => {
+    if (paused || !shouldWatch || visibilityGeneration === 0) return;
+    queries.forEach(({ queryKey, enabled }, index) => {
+      const snapshot = query.data[index];
+      if (
+        queryKey &&
+        enabled !== false &&
+        snapshot &&
+        !snapshot.skipWatch &&
+        (snapshot.watchVisibilityGeneration ?? visibilityGeneration) !== visibilityGeneration
+      ) {
+        refreshWatchOnResume(queryClient, queryKey, visibilityGeneration);
+      }
+    });
+  }, [paused, shouldWatch, visibilityGeneration, queries, query.data, queryClient]);
+
+  const watchScope = hashKey([resourceKeysByCluster, perRequestQueryParams, visibilityGeneration]);
   const [listsScope, setListsScope] = useState(watchScope);
   const [listsToWatch, setListsToWatch] = useState<
     { cluster: string; namespace?: string; resourceVersion: string }[]
@@ -1580,7 +1650,12 @@ export function useKubeObjectList<K extends KubeObject>({
       }
 
       const nextListsToWatch = query.data
-        .filter(data => data && !data.skipWatch)
+        .filter(
+          data =>
+            data &&
+            !data.skipWatch &&
+            (data.watchVisibilityGeneration ?? visibilityGeneration) === visibilityGeneration
+        )
         .map(data => ({
           cluster: data!.cluster,
           namespace: data!.namespace,
@@ -1605,10 +1680,18 @@ export function useKubeObjectList<K extends KubeObject>({
 
       return nextListsToWatch;
     });
-  }, [query.data, requests, shouldWatch, multiplexerEnabled, watchScope, listsScope]);
+  }, [
+    query.data,
+    requests,
+    shouldWatch,
+    multiplexerEnabled,
+    watchScope,
+    listsScope,
+    visibilityGeneration,
+  ]);
 
   const subscriptionErrors = useWatchKubeObjectLists({
-    lists: shouldWatch && listsScope === watchScope ? listsToWatch : [],
+    lists: shouldWatch && !paused && listsScope === watchScope ? listsToWatch : [],
     endpointByCluster,
     kubeObjectClass,
     queryParams: perRequestQueryParams,
