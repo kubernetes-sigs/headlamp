@@ -866,6 +866,30 @@ describe('EditorDialog', () => {
     expect(mockApply).toHaveBeenCalledWith(expect.any(Object), '', { dryRun: true });
   });
 
+  it.each([
+    ['Save & Apply', /save & apply/i],
+    ['Dry Run', /dry run/i],
+  ])(
+    'shows an error instead of running %s when the editor has no resources',
+    (_label, buttonName) => {
+      // e.g. an empty editor, only comments, or only "---" separators
+      mockLoadAll.mockReturnValueOnce([]);
+      const onClose = vi.fn();
+      renderEditorDialog({ onClose });
+      fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+        target: { value: '# nothing here' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: buttonName }));
+
+      expect(
+        screen.getByText("Error parsing the code. Please verify it's valid YAML or JSON!")
+      ).toBeInTheDocument();
+      expect(mockClusterAction).not.toHaveBeenCalled();
+      expect(mockDispatchCreateEvent).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    }
+  );
+
   it('shows an apply error and reopens the dialog', async () => {
     const setOpen = vi.fn();
     mockApply.mockRejectedValueOnce(new Error('API unavailable'));
