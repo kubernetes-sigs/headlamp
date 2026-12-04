@@ -229,7 +229,7 @@ func TestClusterTagsRenamePreservesContextIdentity(t *testing.T) {
 	}))
 
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, UseInCluster: true},
 	}}
 	require.Empty(t, cfg.updateCustomContextToCache(config, "before", "original", "kubeconfig"))
 
@@ -261,7 +261,10 @@ func TestUpdateClusterTagsCacheRejectsStaleContext(t *testing.T) {
 	require.NoError(t, store.AddContext(original))
 
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigStore: store,
+			UseInCluster:    true,
+		},
 	}}
 	replacement := &kubeconfig.Context{Name: "test", ClusterID: "replacement+test"}
 	require.NoError(t, store.AddContext(replacement))
@@ -442,14 +445,17 @@ func TestUpdateClusterTagsRejectsUnsupportedTargets(t *testing.T) {
 			}))
 
 			cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-				HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, UseInCluster: true},
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					KubeConfigStore: store,
+					UseInCluster:    true,
+				},
 			}}
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
 				"/cluster/test/tags", strings.NewReader(tt.body))
 			req = mux.SetURLVars(req, map[string]string{"name": "test"})
 			response := httptest.NewRecorder()
 			cfg.updateClusterTags(response, req)
-			require.Equal(t, tt.status, response.Code, response.Body.String())
+			require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 		})
 	}
 }

@@ -89,6 +89,7 @@ func TestClusterScopedDrainStatelessUserIsolation(t *testing.T) { //nolint:funle
 	cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "unrelated"})
 	cfg.UseInCluster = false
 	cfg.EnableDynamicClusters = true
+	cfg.DynamicClusterAllowedNetworks = "127.0.0.0/8"
 	router := mux.NewRouter()
 	handleClusterAPI(cfg, router)
 

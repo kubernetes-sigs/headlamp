@@ -3181,10 +3181,9 @@ func TestPluginLoadingRoutesAllowRequestsWithoutBackendToken(t *testing.T) {
 	}
 }
 
-// TestRestrictedEndpointsBypassedInCluster checks the other half of the gate:
-// when UseInCluster is true it must never fire, since there's no desktop app
-// to hand a token to. A non-empty env var is set to make sure that doesn't
-// accidentally re-enable rejection.
+// TestRestrictedEndpointsBypassedInCluster verifies that non-dynamic routes
+// do not consult the desktop backend token, while global dynamic mutations
+// use the explicit in-cluster deny policy.
 func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "some-token")
 
@@ -3207,13 +3206,14 @@ func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 	handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
 
 	routes := []struct {
-		method string
-		path   string
+		method          string
+		path            string
+		expectForbidden bool
 	}{
-		{http.MethodPost, "/cluster"},
-		{http.MethodDelete, "/cluster/" + minikubeName},
-		{http.MethodDelete, "/plugins/test-plugin"},
-		{http.MethodGet, "/clusters/" + minikubeName + "/helm/releases"},
+		{http.MethodPost, "/cluster", true},
+		{http.MethodDelete, "/cluster/" + minikubeName, true},
+		{http.MethodDelete, "/plugins/test-plugin", false},
+		{http.MethodGet, "/clusters/" + minikubeName + "/helm/releases", false},
 	}
 
 	for _, route := range routes {
@@ -3225,9 +3225,13 @@ func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 
-			assert.NotEqual(t, http.StatusForbidden, rr.Code,
-				"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
-				route.method, route.path)
+			if route.expectForbidden {
+				assert.Equal(t, http.StatusForbidden, rr.Code)
+			} else {
+				assert.NotEqual(t, http.StatusForbidden, rr.Code,
+					"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
+					route.method, route.path)
+			}
 			assert.NotEqual(t, http.StatusUnauthorized, rr.Code,
 				"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
 				route.method, route.path)

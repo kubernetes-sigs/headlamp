@@ -29,6 +29,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1259,6 +1260,16 @@ func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
 
 			store := kubeconfig.NewContextStore()
 			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, source, nil))
+			if source == kubeconfig.DynamicCluster {
+				contexts, err := store.GetContexts()
+				require.NoError(t, err)
+				require.Len(t, contexts, 1)
+				updated := contexts[0].Copy()
+				updated.DynamicClusterAllowedNetworks = []netip.Prefix{
+					netip.MustParsePrefix("127.0.0.0/8"),
+				}
+				require.NoError(t, store.UpdateContextIfCurrent(contexts[0], updated))
+			}
 
 			proxyThroughContext(t, store)
 			require.Equal(t, "user-1", <-seen)
