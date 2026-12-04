@@ -652,6 +652,7 @@ import { registerDetailsViewHeaderActionsProcessor, DetailsViewDefaultHeaderActi
 registerDetailsViewHeaderActionsProcessor((resource, headerActions) => {
  return headerActions.filter(action => action.name !== DetailsViewDefaultHeaderActions.EDIT);
 });
+```
 
 More complete detail view example in plugins/examples/details-view:
 @see [Detail View Example](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/details-view)
