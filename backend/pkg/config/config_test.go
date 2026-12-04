@@ -1702,7 +1702,11 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 
 		dir, err := config.MakeKubeConfigsDir("")
 		require.NoError(t, err)
-		assert.Contains(t, dir, filepath.Join("Headlamp", "kubeconfigs"))
+		expectedSubpath := filepath.Join("Headlamp", "kubeconfigs")
+		if runtime.GOOS == "windows" {
+			expectedSubpath = filepath.Join("Headlamp", "Config", "kubeconfigs")
+		}
+		assert.Contains(t, dir, expectedSubpath)
 	})
 
 	t.Run("falls back to the executable directory", func(t *testing.T) {
