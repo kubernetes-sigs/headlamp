@@ -17,6 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import _ from 'lodash';
 import { decodeBase64 } from '../helpers/base64';
+import { fingerprintStatelessConfig } from '../stateless/configFingerprint';
 import { kubeconfigContextNames } from '../stateless/findMatchingContexts';
 import type { KubeconfigObject } from './k8s/kubeconfig';
 
@@ -37,9 +38,19 @@ const preparedConnections = new Map<string, PreparedClusterConnection>();
 const preparingClusters = new Set<string>();
 const kubeconfigMutationCounts = new Map<string, number>();
 const pendingImportCounts = new Map<string, number>();
+const pendingOrdinaryKubeconfigRows = new Map<number, string>();
 const retainedConnections = new Map<string, number>();
 const connectionRevisions = new Map<string, number>();
 const acceptedStoredConfigs = new Map<number, string[]>();
+let latestAcceptedRevision: number | undefined;
+const completedPreparationIdentities = new Map<
+  string,
+  { document: string; previous: string; identity: string }
+>();
+const activePreparationIdentities = new Map<
+  string,
+  Map<number, Map<string, { previous: string; identity: string }>>
+>();
 const connectionCapabilities = new Map<string, Map<string, string>>();
 interface ActivePreparationRun {
   id: number;
@@ -100,6 +111,7 @@ function kubeconfigContextAliases(
 
 /** Records raw stored documents privately for one accepted Redux snapshot revision. */
 export function rememberAcceptedStoredKubeconfigs(revision: number, kubeconfigs: string[]) {
+  latestAcceptedRevision = revision;
   acceptedStoredConfigs.delete(revision);
   acceptedStoredConfigs.set(revision, [...kubeconfigs]);
   while (acceptedStoredConfigs.size > 4) {
@@ -130,6 +142,35 @@ export function getAcceptedStoredKubeconfigs(revision: number): string[] {
   return [...(acceptedStoredConfigs.get(revision) ?? [])];
 }
 
+export function getClusterPreparationIdentity(cluster: string, document: string): string {
+  const active = activePreparationRuns.get(cluster);
+  const activeIdentity =
+    active && activePreparationIdentities.get(cluster)?.get(active.id)?.get(document);
+  if (activeIdentity) return activeIdentity.identity;
+  const completed = completedPreparationIdentities.get(cluster);
+  if (completed?.document === document) return completed.identity;
+  if (
+    completed?.previous === document &&
+    preparedConnections.get(cluster)?.kubeconfig === completed.document
+  ) {
+    return fingerprintStatelessConfig([document, 'rollback', completed.document]);
+  }
+  return fingerprintStatelessConfig([document]);
+}
+
+/** Preserves sibling contexts when an SDK import appends a new stored row. */
+export function appendAcceptedStoredKubeconfig(
+  revision: number,
+  cluster: string,
+  kubeconfig: string
+) {
+  if (!acceptedStoredConfigs.has(revision)) return;
+  const snapshot = getAcceptedStoredKubeconfigs(revision);
+  if (getAcceptedStoredKubeconfig(cluster, revision) === kubeconfig) return;
+  snapshot.push(kubeconfig);
+  rememberAcceptedStoredKubeconfigs(revision, snapshot);
+}
+
 /** Keeps an accepted target snapshot current after an in-place tag write. */
 export function replaceAcceptedStoredKubeconfig(
   revision: number,
@@ -152,6 +193,20 @@ export function findStoredKubeconfigInSnapshot(
   kubeconfigs: string[]
 ): string | undefined {
   return kubeconfigs.findLast(kubeconfig => kubeconfigContextAliases(kubeconfig, cluster).size > 0);
+}
+
+/** Hides an ordinary SDK row from inventory until its parse succeeds. */
+export function markOrdinaryKubeconfigPending(id: number, kubeconfig: string) {
+  pendingOrdinaryKubeconfigRows.set(id, kubeconfig);
+}
+
+export function settleOrdinaryKubeconfigRow(id: number, kubeconfig: string) {
+  if (pendingOrdinaryKubeconfigRows.get(id) === kubeconfig)
+    pendingOrdinaryKubeconfigRows.delete(id);
+}
+
+export function isOrdinaryKubeconfigRowPending(id: IDBValidKey, kubeconfig: string): boolean {
+  return typeof id === 'number' && pendingOrdinaryKubeconfigRows.get(id) === kubeconfig;
 }
 
 /** Reports whether a completed connection is stale for the accepted raw document. */
@@ -294,6 +349,24 @@ function beginOwnedClusterConnectionKubeconfigMutation(
           owned.add(kubeconfig);
           ownedByRun.set(owner.id, owned);
           preparationOwnedKubeconfigs.set(cluster, ownedByRun);
+          const previous =
+            latestAcceptedRevision === undefined
+              ? undefined
+              : getAcceptedStoredKubeconfig(cluster, latestAcceptedRevision);
+          if (previous && previous !== kubeconfig) {
+            const identities =
+              activePreparationIdentities.get(cluster) ??
+              new Map<number, Map<string, { previous: string; identity: string }>>();
+            const documents =
+              identities.get(owner.id) ?? new Map<string, { previous: string; identity: string }>();
+            if (!documents.has(kubeconfig))
+              documents.set(kubeconfig, {
+                previous,
+                identity: getClusterPreparationIdentity(cluster, previous),
+              });
+            identities.set(owner.id, documents);
+            activePreparationIdentities.set(cluster, identities);
+          }
         }
       }
     }
@@ -318,6 +391,9 @@ export function beginClusterPreparationRun(cluster: string, signal: AbortSignal)
       released = true;
       if (activePreparationRuns.get(cluster)?.id !== run.id) return;
       activePreparationRuns.delete(cluster);
+      activePreparationIdentities.get(cluster)?.delete(run.id);
+      if (activePreparationIdentities.get(cluster)?.size === 0)
+        activePreparationIdentities.delete(cluster);
       preparationOwnedKubeconfigs.get(cluster)?.delete(run.id);
       if (preparationOwnedKubeconfigs.get(cluster)?.size === 0) {
         preparationOwnedKubeconfigs.delete(cluster);
@@ -353,6 +429,13 @@ export function isActivePreparationOwnedKubeconfig(cluster: string, kubeconfig: 
   return false;
 }
 
+export function isCompletedPreparationOwnedKubeconfig(
+  cluster: string,
+  kubeconfig: string
+): boolean {
+  return completedPreparationIdentities.get(cluster)?.document === kubeconfig;
+}
+
 /** Pins every alias of one refreshed context without pinning unrelated contexts. */
 export function beginClusterConnectionContextMutation(kubeconfig: string, cluster: string) {
   const newlyPinned: string[] = [];
@@ -369,6 +452,34 @@ export function completeClusterConnectionPreparation(
   cluster: string,
   connection: PreparedClusterConnection
 ) {
+  const active = activePreparationRuns.get(cluster);
+  if (
+    active &&
+    connection.kubeconfig &&
+    isPreparationOwnedKubeconfig(cluster, connection.kubeconfig, active.id)
+  ) {
+    const activeIdentity = activePreparationIdentities
+      .get(cluster)
+      ?.get(active.id)
+      ?.get(connection.kubeconfig);
+    const previous =
+      activeIdentity?.previous ??
+      (latestAcceptedRevision === undefined
+        ? undefined
+        : getAcceptedStoredKubeconfig(cluster, latestAcceptedRevision));
+    if (previous && previous !== connection.kubeconfig) {
+      const identity = activeIdentity?.identity ?? getClusterPreparationIdentity(cluster, previous);
+      completedPreparationIdentities.set(cluster, {
+        document: connection.kubeconfig,
+        previous,
+        identity,
+      });
+      if (latestAcceptedRevision !== undefined)
+        appendAcceptedStoredKubeconfig(latestAcceptedRevision, cluster, connection.kubeconfig);
+    }
+  } else if (completedPreparationIdentities.has(cluster)) {
+    completedPreparationIdentities.delete(cluster);
+  }
   preparedConnections.set(cluster, connection);
   pruneClusterConnectionCapabilities(cluster, connection.kubeconfig);
   advanceClusterConnectionRevision(cluster);
@@ -537,8 +648,12 @@ export function resetPreparedClusterConnections() {
   retainedConnections.clear();
   connectionRevisions.clear();
   acceptedStoredConfigs.clear();
+  latestAcceptedRevision = undefined;
+  completedPreparationIdentities.clear();
+  activePreparationIdentities.clear();
   kubeconfigMutationCounts.clear();
   pendingImportCounts.clear();
+  pendingOrdinaryKubeconfigRows.clear();
   connectionCapabilities.clear();
   activePreparationRuns.clear();
   retiredPreparationRuns.clear();
