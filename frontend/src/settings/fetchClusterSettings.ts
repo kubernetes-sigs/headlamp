@@ -14,10 +14,17 @@
  * limitations under the License.
  */
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { isEqual } from 'lodash';
 import { useEffect, useMemo } from 'react';
 import { useDispatch, useStore } from 'react-redux';
 import { decodeBase64 } from '../helpers/base64';
+import {
+  clusterConfigReadiness,
+  clusterPreOpenOptions,
+  withPreparedCluster,
+} from '../lib/clusterPreOpen';
+import { useClustersConf } from '../lib/k8s';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
 import {
@@ -32,10 +39,14 @@ import { clearClusterSettings, setClusterSettings } from './adminSettingsSlice';
 
 const SETTINGS_DATA_KEY = 'settings.json';
 const REFETCH_INTERVAL = 60_000; // 1 minute
-type SettingsFetchResult = { data: Record<string, any> | null; failed: boolean };
 export type ClusterSettingsSnapshot = {
   settings: Record<string, any>;
   completeClusters: string[];
+};
+type ClusterSettingsResult = {
+  data: Record<string, any> | null;
+  identityGeneration: string;
+  failed?: boolean;
 };
 
 /**
@@ -69,7 +80,7 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>): Re
 
 /**
  * Fetches a single source (ConfigMap or Secret) from a cluster.
- * Returns the parsed settings.json data, or null on failure.
+ * Returns the parsed settings.json data, or null when it is absent.
  *
  * Fetches use the user's own credentials via `clusterFetch`, so Kubernetes RBAC
  * gates access: a user only receives source contents (including Secret data)
@@ -77,47 +88,33 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>): Re
  * `disabled` is a UI affordance, not a confidentiality boundary — anything
  * sensitive must be protected via RBAC on the underlying ConfigMap/Secret.
  */
-async function fetchSourceResult(
+export async function fetchSource(
   clusterName: string,
-  source: SettingsSource
-): Promise<SettingsFetchResult> {
+  source: SettingsSource,
+  signal: AbortSignal = new AbortController().signal
+): Promise<Record<string, any> | null> {
   const ns = source.namespace ?? 'headlamp-tools';
   const isSecret = source.type?.toLowerCase() === 'secret';
   const resourceType = isSecret ? 'secrets' : 'configmaps';
   const url = `/api/v1/namespaces/${ns}/${resourceType}/${source.name}`;
 
-  try {
-    const response = await clusterFetch(url, { cluster: clusterName, method: 'GET' });
-    const resource = await response.json();
+  signal.throwIfAborted();
+  const response = await clusterFetch(url, { cluster: clusterName, method: 'GET', signal });
+  const resource = await response.json();
 
-    let raw: string | undefined;
-    if (isSecret) {
-      const encoded = resource?.data?.[SETTINGS_DATA_KEY];
-      if (typeof encoded === 'string') {
-        raw = decodeBase64(encoded);
-      }
-    } else {
-      raw = resource?.data?.[SETTINGS_DATA_KEY];
+  let raw: string | undefined;
+  if (isSecret) {
+    const encoded = resource?.data?.[SETTINGS_DATA_KEY];
+    if (typeof encoded === 'string') {
+      raw = decodeBase64(encoded);
     }
-
-    if (typeof raw !== 'string') {
-      return { data: null, failed: false };
-    }
-
-    return { data: JSON.parse(raw), failed: false };
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      return { data: null, failed: false };
-    }
-    return { data: null, failed: true };
+  } else {
+    raw = resource?.data?.[SETTINGS_DATA_KEY];
   }
-}
-
-export async function fetchSource(
-  clusterName: string,
-  source: SettingsSource
-): Promise<Record<string, any> | null> {
-  return (await fetchSourceResult(clusterName, source)).data;
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  return JSON.parse(raw);
 }
 
 /**
@@ -126,21 +123,30 @@ export async function fetchSource(
  */
 async function fetchClusterSources(
   clusterName: string,
-  sources: SettingsSource[]
-): Promise<SettingsFetchResult> {
+  sources: SettingsSource[],
+  signal: AbortSignal
+): Promise<Record<string, any> | null> {
   let merged: Record<string, any> | null = null;
+  const errors: unknown[] = [];
 
   for (const source of sources) {
-    const { data, failed } = await fetchSourceResult(clusterName, source);
-    if (failed) {
-      return { data: null, failed: true };
-    }
-    if (data !== null) {
-      merged = merged ? deepMerge(merged, data) : structuredClone(data);
+    try {
+      const data = await fetchSource(clusterName, source, signal);
+      if (data !== null) {
+        merged = merged ? deepMerge(merged, data) : structuredClone(data);
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ApiError && error.status === 404) continue;
+      console.error('Error getting cluster settings source:', error);
+      errors.push(error);
     }
   }
 
-  return { data: merged, failed: false };
+  // Publish real partial results as before, but never replace prior settings
+  // with an empty success when every usable source failed.
+  if (merged === null && errors.length > 0) throw errors[0];
+  return merged;
 }
 
 /**
@@ -174,7 +180,8 @@ function resolveClusterNames(
  */
 export async function fetchAllClusterSettings(
   sources: Record<string, SettingsSource[]>,
-  knownClusters: string[]
+  knownClusters: string[],
+  signal: AbortSignal = new AbortController().signal
 ): Promise<ClusterSettingsSnapshot> {
   const targets = resolveClusterNames(sources, knownClusters);
   if (targets.length === 0) {
@@ -184,51 +191,58 @@ export async function fetchAllClusterSettings(
   const entries = await Promise.all(
     targets.map(async ({ clusterName, clusterSources }) => {
       const identityGeneration = getClusterIdentityGeneration(clusterName);
-      const result = await fetchClusterSources(clusterName, clusterSources);
-      return [clusterName, result, identityGeneration] as const;
+      try {
+        const data = await fetchClusterSources(clusterName, clusterSources, signal);
+        return [clusterName, { data, identityGeneration }] as const;
+      } catch (error) {
+        signal.throwIfAborted();
+        return [clusterName, { data: null, identityGeneration, failed: true }] as const;
+      }
     })
   );
 
-  const result: Record<string, any> = {};
-  const completeClusters = new Set<string>();
-  for (const [clusterName, outcome, identityGeneration] of entries) {
-    if (getClusterIdentityGeneration(clusterName) === identityGeneration && !outcome.failed) {
-      completeClusters.add(clusterName);
-      if (outcome.data !== null) {
-        result[clusterName] = outcome.data;
-      }
+  const settings: Record<string, any> = {};
+  const completeClusters: string[] = [];
+  for (const [clusterName, result] of entries) {
+    if (
+      !('failed' in result && result.failed) &&
+      getClusterIdentityGeneration(clusterName) === result.identityGeneration
+    ) {
+      completeClusters.push(clusterName);
+      if (result.data !== null) settings[clusterName] = result.data;
     }
   }
-  return { settings: result, completeClusters: [...completeClusters] };
+
+  return { settings, completeClusters };
 }
 
 /**
  * Hook that fetches cluster-defined settings and dispatches them to Redux.
- * Only active when admin settings include sources.
+ * Each target is prepared independently, after plugin registration and config
+ * loading. A background read retains preparation only until that read finishes.
  */
 export function useClusterDefinedSettings() {
   const dispatch = useDispatch();
-  const queryClient = useQueryClient();
   const settingsStore = useStore();
+  const client = useQueryClient();
   const sources = useTypedSelector(state => state.adminSettings.sources);
-  const clusters = useTypedSelector(state => state.config.clusters);
-  const currentClusterSettings = useTypedSelector(state => state.adminSettings.clusterSettings);
+  const clusters = useClustersConf();
+  const pluginsState = useTypedSelector(state => (state as any).plugins);
+  const pluginsLoaded = pluginsState?.loaded ?? true;
+  const pluginLoadError = pluginsState?.loadError;
+  const revision =
+    useTypedSelector(state => (state as any).clusterProvider?.preOpenHooksRevision) ?? 0;
+  const config = useTypedSelector(state => state.config);
+  const clusterSettings = useTypedSelector(state => state.adminSettings.clusterSettings);
+  const legacyMode = !pluginsState || !(settingsStore.getState() as any).clusterProvider;
+  const targets = useMemo(
+    () => resolveClusterNames(sources, Object.keys(clusters ?? {})),
+    [sources, clusters]
+  );
+  const knownClusterNames = useMemo(() => Object.keys(clusters ?? {}), [clusters]);
 
-  const knownClusterNames = useMemo(() => (clusters ? Object.keys(clusters) : []), [clusters]);
-
-  const hasSources = Object.keys(sources).length > 0;
-  useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
+  useEffect(() => registerIdentityQueryClient(client), [client]);
   useEffect(() => registerIdentitySettingsStore(settingsStore), [settingsStore]);
-
-  const { data: snapshot } = useQuery({
-    queryKey: ['cluster-defined-settings', sources, knownClusterNames],
-    queryFn: () => fetchAllClusterSettings(sources, knownClusterNames),
-    enabled: hasSources && knownClusterNames.length > 0,
-    refetchInterval: REFETCH_INTERVAL,
-    structuralSharing: false,
-  });
-  const data = snapshot?.settings;
-
   useEffect(() => {
     const reset = (event: Event) => {
       const cluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
@@ -238,42 +252,118 @@ export function useClusterDefinedSettings() {
     return () => window.removeEventListener(IDENTITY_RESET_EVENT, reset);
   }, [dispatch]);
 
-  useEffect(() => {
-    const configuredClusters = new Set(
-      resolveClusterNames(sources, knownClusterNames).map(target => target.clusterName)
-    );
-    if (!data) {
-      const pruned = Object.fromEntries(
-        Object.entries(currentClusterSettings).filter(([cluster]) =>
-          configuredClusters.has(cluster)
-        )
-      );
-      if (Object.keys(pruned).length !== Object.keys(currentClusterSettings).length) {
-        dispatch(setClusterSettings(pruned));
-      }
-      return;
-    }
-
-    if (data) {
-      const completeClusters = new Set(snapshot?.completeClusters ?? []);
-      const nextSettings = { ...currentClusterSettings, ...data };
-      for (const cluster of Object.keys(currentClusterSettings)) {
+  useEffect(
+    () =>
+      client.getQueryCache().subscribe(event => {
         if (
-          !configuredClusters.has(cluster) ||
-          (!(cluster in data) && completeClusters.has(cluster))
+          event.type === 'updated' &&
+          event.action.type === 'success' &&
+          event.query.queryKey[0] === 'clusterPreOpen'
         ) {
-          delete nextSettings[cluster];
+          // A gate retry can recover a failed settings read. Refetch immediately,
+          // but do not interrupt a read already waiting on this preparation.
+          void client.invalidateQueries({
+            predicate: query =>
+              query.queryKey[0] === 'cluster-defined-settings' &&
+              query.queryKey[1] === event.query.queryKey[1] &&
+              query.state.fetchStatus !== 'fetching',
+          });
+        }
+      }),
+    [client]
+  );
+
+  const snapshot = useQueries({
+    queries: legacyMode
+      ? [
+          {
+            queryKey: ['cluster-defined-settings', sources, knownClusterNames],
+            queryFn: ({ signal }: { signal: AbortSignal }) =>
+              fetchAllClusterSettings(sources, knownClusterNames, signal),
+            enabled: targets.length > 0,
+            refetchInterval: REFETCH_INTERVAL,
+            structuralSharing: false,
+          },
+        ]
+      : targets.map(({ clusterName, clusterSources }) => {
+          const preparation = clusterPreOpenOptions(
+            clusterName,
+            clusters![clusterName],
+            true,
+            revision,
+            dispatch,
+            Object.hasOwn(config.statelessClusters ?? {}, clusterName)
+          );
+          return {
+            queryKey: [
+              'cluster-defined-settings',
+              clusterName,
+              clusterSources,
+              preparation.queryKey,
+            ],
+            queryFn: async ({ signal }: { signal: AbortSignal }) => {
+              const identityGeneration = getClusterIdentityGeneration(clusterName);
+              const data = await withPreparedCluster(client, preparation, signal, () =>
+                fetchClusterSources(clusterName, clusterSources, signal)
+              );
+              return { data, identityGeneration } satisfies ClusterSettingsResult;
+            },
+            enabled:
+              pluginsLoaded && !pluginLoadError && clusterConfigReadiness(clusters, config).ready,
+            retry: false,
+            refetchInterval: REFETCH_INTERVAL,
+          };
+        }),
+    combine: (results: any[]) => {
+      if (legacyMode) {
+        return (
+          (results[0]?.data as ClusterSettingsSnapshot | undefined) ?? {
+            settings: {},
+            completeClusters: [],
+          }
+        );
+      }
+      const settings: Record<string, any> = {};
+      const completeClusters: string[] = [];
+      for (let index = 0; index < results.length; index++) {
+        const result = results[index] as { isSuccess: boolean; data?: ClusterSettingsResult };
+        const clusterName = targets[index].clusterName;
+        if (
+          result.isSuccess &&
+          result.data &&
+          getClusterIdentityGeneration(clusterName) === result.data.identityGeneration
+        ) {
+          completeClusters.push(clusterName);
+          if (result.data.data !== null) settings[clusterName] = result.data.data;
         }
       }
+      return { settings, completeClusters };
+    },
+  } as any) as ClusterSettingsSnapshot;
+  const data = snapshot.settings;
+
+  useEffect(() => {
+    if (clusters === null) return;
+    const configuredClusters = new Set(targets.map(target => target.clusterName));
+    const completeClusters = new Set(snapshot.completeClusters);
+    const nextSettings = Object.fromEntries(
+      targets.flatMap(({ clusterName }) => {
+        // A new hook revision has no result yet; retain only real prior reads,
+        // not success-shaped query data that would conceal preparation errors.
+        const settings = Object.hasOwn(data, clusterName)
+          ? data[clusterName]
+          : clusterSettings[clusterName];
+        return settings ? [[clusterName, settings]] : [];
+      })
+    );
+    for (const cluster of Object.keys(clusterSettings)) {
       if (
-        Object.entries(nextSettings).every(
-          ([cluster, settings]) => currentClusterSettings[cluster] === settings
-        ) &&
-        Object.keys(nextSettings).length === Object.keys(currentClusterSettings).length
+        !configuredClusters.has(cluster) ||
+        (!(cluster in data) && completeClusters.has(cluster))
       ) {
-        return;
+        delete nextSettings[cluster];
       }
-      dispatch(setClusterSettings(nextSettings));
     }
-  }, [currentClusterSettings, data, dispatch, knownClusterNames, snapshot, sources]);
+    if (!isEqual(nextSettings, clusterSettings)) dispatch(setClusterSettings(nextSettings));
+  }, [data, targets, clusters, clusterSettings, dispatch, snapshot.completeClusters]);
 }

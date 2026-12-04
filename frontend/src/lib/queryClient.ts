@@ -106,7 +106,12 @@ const clusterQueryFields = new Map<string, (queryKey: readonly unknown[]) => rea
   ['clusterMe', key => key.slice(1, 2)],
   [
     'cluster-defined-settings',
-    key => (Array.isArray(key[2]) ? key.slice(2, 3).flat() : key.slice(2, 3)),
+    key =>
+      typeof key[1] === 'string'
+        ? key.slice(1, 2)
+        : Array.isArray(key[2])
+        ? key.slice(2, 3).flat()
+        : key.slice(2, 3),
   ],
   ['clusterVersion', key => key.slice(1, 2)],
   ['clusterWideList', key => key.slice(1, 2)],
