@@ -22,6 +22,7 @@ import {
   hasAllowedNamespacesRestriction,
   loadClusterSettings,
 } from '../../../../helpers/clusterSettings';
+import { matchesLabelSelector } from '../../../labelSelectorValidation';
 import {
   getClusterIdentityGeneration,
   IDENTITY_RESET_EVENT,
@@ -281,7 +282,12 @@ function allowedNamespaceListQuery<K extends KubeObject>(
         kubeObject.cluster = cluster;
         return kubeObject;
       });
-      const items = [...manualItems, ...selectorItems, ...discoveredItems].filter(
+      const filteredManualItems = requestedSelector
+        ? manualItems.filter(item =>
+            matchesLabelSelector(item.jsonData.metadata.labels, requestedSelector)
+          )
+        : manualItems;
+      const items = [...filteredManualItems, ...selectorItems, ...discoveredItems].filter(
         (item, index, allItems) =>
           allItems.findIndex(
             candidate => candidate.jsonData.metadata.name === item.jsonData.metadata.name
@@ -1160,6 +1166,7 @@ export function useKubeObjectList<K extends KubeObject>({
   requests,
   kubeObjectClass,
   queryParams,
+  fetchAllRequests = false,
   watch = true,
   refetchInterval,
   asTable = false,
@@ -1169,6 +1176,8 @@ export function useKubeObjectList<K extends KubeObject>({
   /** Class to instantiate the object with */
   kubeObjectClass: (new (...args: any) => K) & typeof KubeObject<any>;
   queryParams?: QueryParameters;
+  /** Automatically fetch every cluster/namespace request in bounded batches. */
+  fetchAllRequests?: boolean;
   /** Watch for updates @default true */
   watch?: boolean;
   /** How often to refetch the list. Won't refetch by default. Disables watching if set. */
@@ -1244,22 +1253,34 @@ export function useKubeObjectList<K extends KubeObject>({
   );
   const listRequests = useMemo(() => flattenListRequests(requests), [requests]);
   const limit = getPositiveLimit(cleanedUpQueryParams);
-  const initialListRequestCount =
-    limit && listRequests.length > limit ? limit : listRequests.length;
-  const [activeListRequestCount, setActiveListRequestCount] = useState(initialListRequestCount);
+  const initialListRequestCount = fetchAllRequests
+    ? Math.min(1, listRequests.length)
+    : limit && listRequests.length > limit
+    ? limit
+    : listRequests.length;
   const paginationInputKey = JSON.stringify([
     kubeObjectClass.apiName,
     kubeObjectClass.apiEndpoint.apiInfo,
     listRequests,
     cleanedUpQueryParams,
+    fetchAllRequests,
   ]);
+  const listRequestInputKey = paginationInputKey;
+  const [listRequestSchedule, setListRequestSchedule] = useState({
+    count: initialListRequestCount,
+    key: listRequestInputKey,
+  });
+  const activeListRequestCount =
+    listRequestSchedule.key === listRequestInputKey
+      ? listRequestSchedule.count
+      : initialListRequestCount;
   const resourceKeysByCluster = Object.fromEntries(
     clusters.map(cluster => [cluster, resourceKeyFor(cluster)])
   );
 
   useEffect(() => {
-    setActiveListRequestCount(initialListRequestCount);
-  }, [initialListRequestCount, paginationInputKey]);
+    setListRequestSchedule({ count: initialListRequestCount, key: listRequestInputKey });
+  }, [initialListRequestCount, listRequestInputKey]);
 
   useEffect(() => {
     if (!limit) {
@@ -1284,9 +1305,9 @@ export function useKubeObjectList<K extends KubeObject>({
       nextEnd += 1;
     }
     if (nextEnd > activeListRequestCount) {
-      setActiveListRequestCount(nextEnd);
+      setListRequestSchedule({ count: nextEnd, key: listRequestInputKey });
     }
-  }, [activeListRequestCount, endpointByCluster, limit, listRequests]);
+  }, [activeListRequestCount, endpointByCluster, limit, listRequestInputKey, listRequests]);
 
   const activeListRequests = useMemo(
     () =>
@@ -1430,6 +1451,30 @@ export function useKubeObjectList<K extends KubeObject>({
       };
     },
   });
+
+  useEffect(() => {
+    if (!fetchAllRequests || query.isFetching || !hasPendingListRequests) {
+      return;
+    }
+
+    setListRequestSchedule(currentSchedule => ({
+      count: Math.min(
+        (currentSchedule.key === listRequestInputKey
+          ? currentSchedule.count
+          : initialListRequestCount) + 1,
+        listRequests.length
+      ),
+      key: listRequestInputKey,
+    }));
+  }, [
+    activeListRequestCount,
+    fetchAllRequests,
+    hasPendingListRequests,
+    initialListRequestCount,
+    listRequestInputKey,
+    listRequests.length,
+    query.isFetching,
+  ]);
 
   // Don't watch when results are paginated — the watch stream would deliver events
   // for resources outside our fetched page, causing the list to grow unboundedly.
@@ -1603,7 +1648,7 @@ export function useKubeObjectList<K extends KubeObject>({
           return;
         }
 
-        setActiveListRequestCount(nextListRequestCount);
+        setListRequestSchedule({ count: nextListRequestCount, key: listRequestInputKey });
         return;
       }
 
@@ -1710,6 +1755,7 @@ export function useKubeObjectList<K extends KubeObject>({
     activeListRequestCount,
     hasPendingListRequests,
     limit,
+    listRequestInputKey,
     listRequests,
     errorByCluster,
     queries,
