@@ -3232,6 +3232,7 @@ func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 					"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
 					route.method, route.path)
 			}
+
 			assert.NotEqual(t, http.StatusUnauthorized, rr.Code,
 				"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
 				route.method, route.path)

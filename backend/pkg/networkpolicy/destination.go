@@ -131,9 +131,11 @@ func (p Policy) Resolve(ctx context.Context, network, address string) (string, e
 		addresses = append(addresses, parsed)
 	} else {
 		lookupNetwork := "ip"
-		if network == "tcp4" {
+
+		switch network {
+		case "tcp4":
 			lookupNetwork = "ip4"
-		} else if network == "tcp6" {
+		case "tcp6":
 			lookupNetwork = "ip6"
 		}
 

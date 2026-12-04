@@ -54,11 +54,13 @@ func dynamicOwnerReviewServer(t *testing.T) *httptest.Server {
 		}
 
 		user, ok := users[token]
+
 		w.Header().Set("Content-Type", "application/json")
 
 		if !ok {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`))
+
 			return
 		}
 
@@ -208,6 +210,7 @@ func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
 	req.Header.Set("Authorization", "Bearer alice-token")
 	req.Header.Set("X-HEADLAMP-USER-ID", "bob")
+
 	resp := httptest.NewRecorder()
 	c.getConfig(resp, req)
 
@@ -218,6 +221,7 @@ func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
 	spoofed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
 	spoofed.Header.Set("Authorization", "Bearer invalid")
 	spoofed.Header.Set("X-HEADLAMP-USER-ID", aliceOwner)
+
 	resp = httptest.NewRecorder()
 	c.getConfig(resp, spoofed)
 	assert.NotContains(t, resp.Body.String(), "alice.internal")
@@ -246,6 +250,7 @@ func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
 
 func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 	var authorization string
+
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization = r.Header.Get("Authorization")
 		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
@@ -275,11 +280,13 @@ func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 		TelemetryHandler: &telemetry.RequestHandler{},
 	}}
 	require.NoError(t, c.KubeConfigStore.AddContext(connection))
+
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/dynamic/version", nil)
 	req = mux.SetURLVars(req, map[string]string{"clusterName": "dynamic", "api": "/version"})
 	req = req.WithContext(context.WithValue(req.Context(), resolvedClusterContextKey{},
 		resolvedClusterContext{key: "dynamic\x00auth-owner", context: connection}))
 	req.Header.Set("Authorization", "Bearer trusted-login-token")
+
 	resp := httptest.NewRecorder()
 	clusterRequestHandler(c).ServeHTTP(resp, req)
 
@@ -290,6 +297,7 @@ func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 
 func TestDesktopDynamicProxyPreservesRequestCredential(t *testing.T) {
 	var authorization string
+
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization = r.Header.Get("Authorization")
 		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
@@ -319,6 +327,7 @@ func TestDesktopDynamicProxyPreservesRequestCredential(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/desktop/version", nil)
 	req = mux.SetURLVars(req, map[string]string{"clusterName": "desktop", "api": "/version"})
 	req.Header.Set("Authorization", "Bearer desktop-token")
+
 	resp := httptest.NewRecorder()
 	clusterRequestHandler(c).ServeHTTP(resp, req)
 

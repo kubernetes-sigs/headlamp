@@ -124,11 +124,11 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 	return key, nil
 }
 
-//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
 func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string, *kubeconfig.Context, error) {
 	return resolveStatelessRequestContextForOwner(r, kubeConfig, r.Header.Get("X-HEADLAMP-USER-ID"))
 }
 
+//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
 func resolveStatelessRequestContextForOwner(
 	r *http.Request, kubeConfig, ownerID string,
 ) (string, *kubeconfig.Context, error) {
@@ -343,22 +343,26 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	// Local desktop mode preserves the client-provided routing hint. Shared mode
 	// derives the key from a server-validated trusted-cluster identity instead.
 	if r.Header.Get("Upgrade") == "websocket" {
-		if c.UseInCluster {
-			processWebSocketProtocolHeader(r)
-
-			ownerID, err := c.dynamicOwnerID(r, clusterName)
-			if err == nil {
-				contextKey = statelessContextKey(clusterName, ownerID)
-			} else {
-				// The request may target an ordinary trusted connection, not a
-				// cached stateless connection. Falling back to that source is
-				// safe because the authenticated routing key was not selected.
-				contextKey = clusterName
-			}
-		} else {
-			contextKey = websocketConnContextKey(r, clusterName)
-		}
+		contextKey = c.websocketContextKey(r, clusterName)
 	}
 
 	return contextKey, nil
+}
+
+func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string) string {
+	if !c.UseInCluster {
+		return websocketConnContextKey(r, clusterName)
+	}
+
+	processWebSocketProtocolHeader(r)
+
+	ownerID, err := c.dynamicOwnerID(r, clusterName)
+	if err != nil {
+		// The request may target an ordinary trusted connection, not a
+		// cached stateless connection. Falling back to that source is safe
+		// because the authenticated routing key was not selected.
+		return clusterName
+	}
+
+	return statelessContextKey(clusterName, ownerID)
 }

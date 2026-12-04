@@ -121,6 +121,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, upload)
+
 			if test.inCluster {
 				require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 				return
@@ -687,6 +688,7 @@ func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 	_ = response.Body.Close()
 	require.Equal(t, http.StatusUnauthorized, response.StatusCode,
 		"a shared Headlamp login token must not be forwarded to a dynamic destination")
+
 	select {
 	case leaked := <-seen:
 		t.Fatalf("shared Headlamp credential reached dynamic upstream: %q", leaked)

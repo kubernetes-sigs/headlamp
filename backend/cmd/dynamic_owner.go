@@ -70,11 +70,13 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 		ctx, &authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{})
 	if err != nil {
 		status := ""
-		if apierrors.IsUnauthorized(err) {
+
+		switch {
+		case apierrors.IsUnauthorized(err):
 			status = "invalid credential"
-		} else if apierrors.IsForbidden(err) {
+		case apierrors.IsForbidden(err):
 			status = "credential is not allowed to authenticate"
-		} else {
+		default:
 			status = "authentication review failed"
 		}
 
