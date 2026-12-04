@@ -17,6 +17,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type Pod from '../../lib/k8s/pod';
+import type { PodMetrics } from '../../lib/k8s/PodMetrics';
 import {
   filterPod,
   getMaxContainerCpuLimitPercent,
@@ -621,5 +622,59 @@ describe('makePodStatusLabel container indicators', () => {
     expect(
       renderIndicatorColor(podWithTerminatedContainer({ reason: 'Completed', exitCode: 0 }))
     ).toEqual(['green']);
+  });
+});
+
+describe('PodListRenderer missing PodMetrics/containers guards', () => {
+  it('does not throw when PodMetrics omits containers', () => {
+    const pod = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      spec: { containers: [{ name: 'app' }] },
+      status: { phase: 'Running' },
+    } as unknown as Pod;
+    const metric = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      jsonData: {},
+    } as unknown as PodMetrics;
+
+    render(<PodListRenderer pods={[pod]} metrics={[metric]} hideCreateButton />);
+    const cpu = listViewProps.current.columns.find((column: any) => column.id === 'cpu');
+    const memory = listViewProps.current.columns.find((column: any) => column.id === 'memory');
+
+    expect(() => cpu.getValue(pod)).not.toThrow();
+    expect(() => memory.getValue(pod)).not.toThrow();
+    expect(() => cpu.render(pod)).not.toThrow();
+    expect(() => memory.render(pod)).not.toThrow();
+    expect(cpu.sort(pod, pod)).toBe(0);
+    expect(memory.sort(pod, pod)).toBe(0);
+  });
+
+  it('does not throw when container metric omits usage or pod omits spec.containers', () => {
+    const pod = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      spec: {},
+      status: { phase: 'Running' },
+    } as unknown as Pod;
+    const metric = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      jsonData: { containers: [{ name: 'app' }] },
+    } as unknown as PodMetrics;
+
+    render(<PodListRenderer pods={[pod]} metrics={[metric]} hideCreateButton />);
+    const cpu = listViewProps.current.columns.find((column: any) => column.id === 'cpu');
+    const memory = listViewProps.current.columns.find((column: any) => column.id === 'memory');
+
+    expect(() => cpu.getValue(pod)).not.toThrow();
+    expect(() => memory.getValue(pod)).not.toThrow();
+    expect(() => cpu.render(pod)).not.toThrow();
+    expect(() => memory.render(pod)).not.toThrow();
   });
 });
