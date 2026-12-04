@@ -202,6 +202,23 @@ export function beginPreparationOwnedKubeconfigMutation(
   return beginOwnedClusterConnectionKubeconfigMutation(kubeconfig, cluster, true, preparationRunId);
 }
 
+/** Finds a uniquely active preparation represented by an internal refresh. */
+export function getActivePreparationRunForKubeconfig(kubeconfig: string): number | undefined {
+  const matches = new Set<number>();
+  try {
+    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+    for (const context of parsed?.contexts ?? []) {
+      for (const name of kubeconfigContextNames(context).aliases) {
+        const run = activePreparationRuns.get(name);
+        if (run && !run.signal.aborted) matches.add(run.id);
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return matches.size === 1 ? [...matches][0] : undefined;
+}
+
 function beginOwnedClusterConnectionKubeconfigMutation(
   kubeconfig: string,
   cluster: string | undefined,
@@ -336,6 +353,17 @@ export function isActivePreparationOwnedKubeconfig(cluster: string, kubeconfig: 
   return false;
 }
 
+/** Pins every alias of one refreshed context without pinning unrelated contexts. */
+export function beginClusterConnectionContextMutation(kubeconfig: string, cluster: string) {
+  const newlyPinned: string[] = [];
+  for (const alias of kubeconfigContextAliases(kubeconfig, cluster, true)) {
+    if (beginClusterConnectionPreparation(alias)) {
+      newlyPinned.push(alias);
+    }
+  }
+  return newlyPinned;
+}
+
 /** Publishes a connection only after all preparation work has succeeded. */
 export function completeClusterConnectionPreparation(
   cluster: string,
@@ -346,6 +374,23 @@ export function completeClusterConnectionPreparation(
   advanceClusterConnectionRevision(cluster);
   preparingClusters.delete(cluster);
   pendingImportCounts.delete(cluster);
+}
+
+/** Publishes a replacement to every raw or custom alias of the refreshed context. */
+export function completeClusterConnectionContextMutation(
+  previousKubeconfig: string,
+  nextKubeconfig: string,
+  cluster: string
+) {
+  const aliases = kubeconfigContextAliases(previousKubeconfig, cluster, true);
+  for (const alias of kubeconfigContextAliases(nextKubeconfig, cluster, true)) aliases.add(alias);
+  if (aliases.size === 0) aliases.add(cluster);
+  for (const alias of aliases) {
+    completeClusterConnectionPreparation(alias, {
+      stored: true,
+      kubeconfig: nextKubeconfig,
+    });
+  }
 }
 
 /** Keeps the previous prepared connection after replacement preparation fails. */

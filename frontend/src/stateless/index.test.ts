@@ -20,6 +20,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
 import {
+  beginClusterConnectionPreparation,
+  beginClusterPreparationRun,
+  completeClusterConnectionPreparation,
+  getCompletedClusterConnection,
+  getPreparedClusterConnection,
+  releaseClusterConnectionPreparation,
+  resetPreparedClusterConnections,
+} from '../lib/preparedClusterConnection';
+import { hasClusterPreOpenHooks } from '../plugin/clusterPreOpen';
+import {
   setConfig,
   setStatelessClustersUnavailable,
   setStatelessConfig,
@@ -42,6 +52,11 @@ vi.mock('../lib/k8s/api/v1/clusterRequests', async importOriginal => {
   const actual = (await importOriginal()) as any;
   return { ...actual, request: vi.fn() };
 });
+
+vi.mock('../plugin/clusterPreOpen', () => ({
+  hasClusterPreOpenHooks: vi.fn(() => false),
+  runClusterPreOpenHooks: vi.fn(),
+}));
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 
 async function failNextDatabaseOpen() {
@@ -65,7 +80,10 @@ describe('IndexedDB failures', () => {
     await new Promise<void>((resolve, reject) => {
       const opening = indexedDB.open('kubeconfigs', 1);
       opening.onupgradeneeded = () => {
-        opening.result.createObjectStore('kubeconfigStore', { keyPath: 'id', autoIncrement: true });
+        opening.result.createObjectStore('kubeconfigStore', {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
       };
       opening.onerror = () => reject(opening.error);
       opening.onsuccess = () => {
@@ -79,6 +97,38 @@ describe('IndexedDB failures', () => {
         transaction.onabort = () => reject(transaction.error);
       };
     });
+  });
+
+  it('rejects an aborted add transaction without publishing its prepared snapshot', async () => {
+    const original = btoa('apiVersion: v1\nkind: Config\ncontexts: []');
+    const replacement = btoa(
+      'apiVersion: v1\nkind: Config\ncontexts:\n- name: cluster-a\n  context: {}'
+    );
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: original });
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi
+      .spyOn(IDBDatabase.prototype, 'transaction')
+      .mockImplementation(function (this: IDBDatabase, ...args) {
+        const tx = transaction.apply(this, args);
+        if (args[1] === 'readwrite') {
+          const objectStore = tx.objectStore('kubeconfigStore');
+          const add = objectStore.add.bind(objectStore);
+          vi.spyOn(objectStore, 'add').mockImplementation(value => {
+            const request = add(value);
+            request.addEventListener('success', () => tx.abort());
+            return request;
+          });
+        }
+        return tx;
+      });
+    try {
+      await expect(storeStatelessClusterKubeconfig(replacement)).rejects.toBeDefined();
+      expect(getCompletedClusterConnection('cluster-a')?.kubeconfig).toBe(original);
+    } finally {
+      spy.mockRestore();
+    }
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original]);
   });
 
   it.each([
@@ -103,6 +153,47 @@ describe('IndexedDB failures', () => {
     await expect(storeStatelessClusterKubeconfig('document')).rejects.toBe(error);
   });
 
+  it('rolls back preparation markers when an import cannot open storage', async () => {
+    const kubeconfig = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: active
+  context: {}
+`);
+    completeClusterConnectionPreparation('active', {
+      stored: false,
+      kubeconfig: null,
+    });
+    await failNextDatabaseOpen();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(storeStatelessClusterKubeconfig(kubeconfig)).rejects.toMatchObject({
+      name: 'VersionError',
+    });
+    expect(getPreparedClusterConnection('active')).toBeUndefined();
+    logged.mockRestore();
+  });
+
+  it('rolls back preparation markers when transaction setup throws', async () => {
+    const kubeconfig = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: active
+  context: {}
+`);
+    const error = new Error('transaction unavailable');
+    completeClusterConnectionPreparation('active', {
+      stored: false,
+      kubeconfig: null,
+    });
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(storeStatelessClusterKubeconfig(kubeconfig)).rejects.toBe(error);
+    expect(getPreparedClusterConnection('active')).toBeUndefined();
+  });
+
   it('rejects an aborted read transaction and allows a subsequent read', async () => {
     await getStatelessClusterKubeConfigs();
     const transaction = IDBDatabase.prototype.transaction;
@@ -118,6 +209,35 @@ describe('IndexedDB failures', () => {
     expect(logged).toHaveBeenCalledWith(expect.any(Error));
     abort.mockRestore();
     await expect(getStatelessClusterKubeConfigs()).resolves.toEqual(expect.any(Array));
+  });
+
+  it('rejects a transaction aborted after the final cursor event', async () => {
+    const cursorRequest: { onsuccess?: (event: Event) => void } = {};
+    const transaction = {
+      error: null,
+      objectStore: () => ({ openCursor: () => cursorRequest }),
+    } as unknown as IDBTransaction;
+    const close = vi.fn();
+    const openRequest = {} as IDBOpenDBRequest;
+    const open = vi.spyOn(indexedDB, 'open').mockReturnValue(openRequest);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const result = getStatelessClusterKubeConfigs();
+      openRequest.onsuccess?.({
+        target: { result: { close, transaction: () => transaction } },
+      } as unknown as Event);
+      cursorRequest.onsuccess?.({
+        target: { result: null },
+      } as unknown as Event);
+      transaction.onabort?.(new Event('abort'));
+
+      await expect(result).rejects.toThrow('Failed to read IndexedDB');
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      open.mockRestore();
+      error.mockRestore();
+    }
   });
 
   it('rejects a failed transaction start instead of stalling a read', async () => {
@@ -149,12 +269,51 @@ describe('IndexedDB failures', () => {
       await expect(enqueueConfigOperation(async () => 'released')).resolves.toBe('released');
     }
   );
+
+  it('rejects when reading the IndexedDB cursor fails', async () => {
+    const cursorRequest: {
+      onsuccess?: (event: Event) => void;
+      onerror?: (event: Event) => void;
+    } = {};
+    const openRequest: {
+      onupgradeneeded?: (event: any) => void;
+      onsuccess?: (event: any) => void;
+      onerror?: (event: Event) => void;
+    } = {};
+    const openSpy = vi.spyOn(indexedDB, 'open').mockReturnValue(openRequest as IDBOpenDBRequest);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const cursorError = new DOMException('Cursor failed', 'UnknownError');
+
+    try {
+      const result = getStatelessClusterKubeConfigs();
+      openRequest.onsuccess?.({
+        target: {
+          result: {
+            close: vi.fn(),
+            transaction: () => ({
+              objectStore: () => ({ openCursor: () => cursorRequest }),
+            }),
+          },
+        },
+      });
+      cursorRequest.onerror?.({
+        target: { error: cursorError },
+      } as unknown as Event);
+
+      await expect(result).rejects.toBe(cursorError);
+    } finally {
+      errorSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
 });
 
 describe('findAndReplaceKubeconfig', () => {
   beforeEach(() => {
     // Clear any existing data
     localStorage.clear();
+    resetPreparedClusterConnections();
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   });
 
   afterEach(async () => {
@@ -181,6 +340,306 @@ describe('findAndReplaceKubeconfig', () => {
       };
       request.onerror = () => resolve();
     });
+  });
+
+  it('rejects stale explicit preparation before storage and aborts an active transaction', async () => {
+    const kubeconfig = btoa('contexts:\n- name: active\n  context: {}');
+    const controller = new AbortController();
+    const run = beginClusterPreparationRun('active', controller.signal);
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi
+      .spyOn(IDBDatabase.prototype, 'transaction')
+      .mockImplementation(function (this: IDBDatabase, ...args) {
+        const tx = transaction.apply(this, args);
+        if (args[1] === 'readwrite') {
+          const objectStore = tx.objectStore('kubeconfigStore');
+          const add = objectStore.add.bind(objectStore);
+          vi.spyOn(objectStore, 'add').mockImplementation(value => {
+            const request = add(value);
+            request.addEventListener('success', () => controller.abort());
+            return request;
+          });
+        }
+        return tx;
+      });
+    try {
+      await expect(
+        storeStatelessClusterKubeconfig(kubeconfig, undefined, true, run.id)
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([]);
+      await expect(
+        storeStatelessClusterKubeconfig(kubeconfig, undefined, true, run.id)
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      spy.mockRestore();
+      run.release();
+    }
+  });
+
+  it('releases connection pins when replacement storage fails', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: cluster-a
+  context:
+    cluster: cluster-a
+    user: cluster-a
+`);
+    const replacement = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: cluster-a
+  context:
+    cluster: replacement
+    user: replacement
+`);
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('cluster-a', {
+      stored: true,
+      kubeconfig: original,
+    });
+    const transaction = IDBDatabase.prototype.transaction;
+    const failure = new Error('replacement storage failed');
+    const transactionSpy = vi
+      .spyOn(IDBDatabase.prototype, 'transaction')
+      .mockImplementation(function (this: IDBDatabase, ...args) {
+        if (args[1] === 'readwrite') {
+          throw failure;
+        }
+        return transaction.apply(this, args);
+      });
+
+    try {
+      await expect(findAndReplaceKubeconfig('cluster-a', replacement)).rejects.toBe(failure);
+      expect(beginClusterConnectionPreparation('cluster-a')).toBe(true);
+      releaseClusterConnectionPreparation('cluster-a');
+    } finally {
+      transactionSpy.mockRestore();
+    }
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original]);
+  });
+
+  it('uses the last stored document for an overlapping custom alias', async () => {
+    const first = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: first
+  context:
+    cluster: first
+    user: first
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    const last = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: last
+  context:
+    cluster: last
+    user: last
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    await storeStatelessClusterKubeconfig(first);
+    await storeStatelessClusterKubeconfig(last);
+
+    await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(last);
+  });
+
+  it('renames the last stored document for an overlapping custom alias', async () => {
+    const first = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: first
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    const last = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: last
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    await storeStatelessClusterKubeconfig(first);
+    await storeStatelessClusterKubeconfig(last);
+
+    await updateStatelessClusterKubeconfig(last, 'renamed', 'cluster-a');
+
+    await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(first);
+    await expect(findKubeconfigByClusterName('renamed')).resolves.not.toBeNull();
+  });
+
+  it('mutates the effective old name instead of a newer raw-name collision', async () => {
+    const old = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context: {}
+`);
+    const newer = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: renamed
+`);
+    await storeStatelessClusterKubeconfig(old);
+    await storeStatelessClusterKubeconfig(newer);
+
+    await expect(findKubeconfigByClusterName('prod')).resolves.toBe(old);
+    await updateStatelessClusterKubeconfig(old, 'old-renamed', 'prod');
+
+    await expect(findKubeconfigByClusterName('renamed')).resolves.toBe(newer);
+    await expect(findKubeconfigByClusterName('old-renamed')).resolves.not.toBeNull();
+  });
+
+  it('replaces the effective stored context instead of a newer raw-name collision', async () => {
+    const old = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context: {}
+`);
+    const newer = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: renamed
+`);
+    const refreshed = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context:
+    cluster: refreshed
+`);
+    await storeStatelessClusterKubeconfig(old);
+    await storeStatelessClusterKubeconfig(newer);
+
+    await findAndReplaceKubeconfig('prod', refreshed, true);
+
+    expect(await getStatelessClusterKubeConfigs()).toEqual([newer, refreshed]);
+    expect(await findKubeconfigByClusterName('renamed')).toBe(newer);
+    expect(await findKubeconfigByClusterName('prod')).toBe(refreshed);
+  });
+
+  it('deletes the last stored document for an overlapping custom alias', async () => {
+    const first = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: first
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    const last = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: last
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: cluster-a
+`);
+    await storeStatelessClusterKubeconfig(first);
+    await storeStatelessClusterKubeconfig(last);
+
+    await deleteClusterKubeconfig('cluster-a');
+
+    await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(first);
+  });
+
+  it('deletes the effective old name without touching a newer custom name', async () => {
+    const old = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context: {}
+`);
+    const newer = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: prod
+  context:
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: renamed
+`);
+    await storeStatelessClusterKubeconfig(old);
+    await storeStatelessClusterKubeconfig(newer);
+
+    await deleteClusterKubeconfig('prod');
+
+    await expect(findKubeconfigByClusterName('prod')).resolves.toBeNull();
+    await expect(findKubeconfigByClusterName('renamed')).resolves.toBe(newer);
+  });
+
+  it('resolves an exact incoming raw/effective pair before a newer display alias collision', async () => {
+    const document = (raw: string, custom: string, token: string) =>
+      btoa(
+        JSON.stringify({
+          contexts: [
+            {
+              name: raw,
+              context: {
+                user: raw,
+                extensions: [{ name: 'headlamp_info', extension: { customName: custom } }],
+              },
+            },
+          ],
+          users: [{ name: raw, user: { token } }],
+        })
+      );
+    const original = document('raw', 'Display', 'old');
+    const collision = document('another', 'raw', 'other');
+    const refreshed = document('raw', 'Display', 'new');
+    await storeStatelessClusterKubeconfig(original);
+    await storeStatelessClusterKubeconfig(collision);
+    await findAndReplaceKubeconfig('raw', refreshed);
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([collision, refreshed]);
+  });
+
+  it('rejects an ambiguous raw display alias instead of replacing the unrelated document', async () => {
+    const document = (raw: string, custom: string) =>
+      btoa(
+        JSON.stringify({
+          contexts: [
+            {
+              name: raw,
+              context: {
+                extensions: [{ name: 'headlamp_info', extension: { customName: custom } }],
+              },
+            },
+          ],
+        })
+      );
+    const collision = document('another', 'raw');
+    const replacement = document('raw', 'Display');
+    await storeStatelessClusterKubeconfig(collision);
+    await expect(findAndReplaceKubeconfig('raw', replacement, true)).rejects.toThrow('Ambiguous');
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([collision]);
   });
 
   it('should store first kubeconfig and verify it exists', async () => {
@@ -338,6 +797,288 @@ extensions:
     expect(configs).toHaveLength(2);
     expect(configs).toContain(replacementKubeconfig);
     expect(configs).toContain(kubeconfig2);
+  });
+
+  it('publishes refreshed Backstage credentials for an open no-hook connection', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster: {}
+users:
+- name: backstage
+  user:
+    token: old
+`);
+    const refreshed = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster: {}
+users:
+- name: backstage
+  user:
+    token: refreshed
+`);
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('backstage', {
+      stored: true,
+      kubeconfig: original,
+    });
+
+    await findAndReplaceKubeconfig('backstage', refreshed);
+
+    beginClusterConnectionPreparation('backstage');
+    expect(getPreparedClusterConnection('backstage')).toEqual({
+      stored: true,
+      kubeconfig: refreshed,
+    });
+  });
+
+  it('publishes credential-only Backstage refreshes without rerunning registered hooks', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster:
+    server: https://backstage.example
+users:
+- name: backstage
+  user:
+    token: old
+`);
+    const refreshed = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster:
+    server: https://backstage.example
+users:
+- name: backstage
+  user:
+    token: refreshed
+`);
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('backstage', {
+      stored: true,
+      kubeconfig: original,
+    });
+
+    await findAndReplaceKubeconfig('backstage', refreshed);
+
+    beginClusterConnectionPreparation('backstage');
+    expect(getPreparedClusterConnection('backstage')).toEqual({
+      stored: true,
+      kubeconfig: refreshed,
+    });
+  });
+
+  it('publishes refreshed credentials to every alias without releasing unrelated contexts', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage-raw
+  context:
+    cluster: backstage
+    user: backstage
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: Backstage
+- name: unrelated
+  context:
+    cluster: unrelated
+    user: unrelated
+clusters:
+- name: backstage
+  cluster: {}
+- name: unrelated
+  cluster: {}
+users:
+- name: backstage
+  user:
+    token: old
+- name: unrelated
+  user:
+    token: unchanged
+`);
+    const refreshed = btoa(atob(original).replace('token: old', 'token: refreshed'));
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('backstage-raw', {
+      stored: true,
+      kubeconfig: original,
+    });
+    completeClusterConnectionPreparation('Backstage', {
+      stored: true,
+      kubeconfig: original,
+    });
+    completeClusterConnectionPreparation('unrelated', {
+      stored: true,
+      kubeconfig: original,
+    });
+
+    await findAndReplaceKubeconfig('backstage-raw', refreshed);
+
+    beginClusterConnectionPreparation('Backstage');
+    expect(getPreparedClusterConnection('Backstage')).toEqual({
+      stored: true,
+      kubeconfig: refreshed,
+    });
+    beginClusterConnectionPreparation('backstage-raw');
+    expect(getPreparedClusterConnection('backstage-raw')).toEqual({
+      stored: true,
+      kubeconfig: original,
+    });
+    beginClusterConnectionPreparation('unrelated');
+    expect(getPreparedClusterConnection('unrelated')).toEqual({
+      stored: true,
+      kubeconfig: original,
+    });
+  });
+
+  it('keeps non-credential Backstage replacements isolated until hooks prepare them', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster:
+    server: https://old.example
+users:
+- name: backstage
+  user:
+    token: old
+`);
+    const replacement = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: backstage
+  context:
+    cluster: backstage
+    user: backstage
+clusters:
+- name: backstage
+  cluster:
+    server: https://replacement.example
+users:
+- name: backstage
+  user:
+    token: replacement
+`);
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('backstage', {
+      stored: true,
+      kubeconfig: original,
+    });
+
+    await findAndReplaceKubeconfig('backstage', replacement);
+
+    beginClusterConnectionPreparation('backstage');
+    expect(getPreparedClusterConnection('backstage')).toEqual({
+      stored: true,
+      kubeconfig: original,
+    });
+  });
+
+  it('pins only the refreshed context from a multi-context replacement', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: cluster-a
+  context:
+    cluster: cluster-a
+    user: cluster-a
+- name: cluster-b
+  context:
+    cluster: cluster-b
+    user: cluster-b
+clusters:
+- name: cluster-a
+  cluster:
+    server: https://a-old.example
+- name: cluster-b
+  cluster:
+    server: https://b.example
+users:
+- name: cluster-a
+  user:
+    token: a
+- name: cluster-b
+  user:
+    token: b
+`);
+    const replacement = btoa(
+      atob(original).replace('https://a-old.example', 'https://a-new.example')
+    );
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    await storeStatelessClusterKubeconfig(original);
+    completeClusterConnectionPreparation('cluster-a', {
+      stored: true,
+      kubeconfig: original,
+    });
+    completeClusterConnectionPreparation('cluster-b', {
+      stored: true,
+      kubeconfig: original,
+    });
+
+    await findAndReplaceKubeconfig('cluster-a', replacement);
+
+    expect(getPreparedClusterConnection('cluster-a')).toEqual({
+      stored: true,
+      kubeconfig: original,
+    });
+    expect(getPreparedClusterConnection('cluster-b')).toBeUndefined();
+  });
+
+  it('removes the old document when refreshing by a custom context raw name', async () => {
+    const original = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: raw-context
+  context:
+    cluster: raw-context
+    user: raw-context
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: Display Context
+users:
+- name: raw-context
+  user:
+    token: original
+`);
+    const refreshed = btoa(atob(original).replace('token: original', 'token: refreshed'));
+    await storeStatelessClusterKubeconfig(original);
+
+    await findAndReplaceKubeconfig('raw-context', refreshed);
+
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([refreshed]);
   });
 
   it('should create new kubeconfig when create=true', async () => {

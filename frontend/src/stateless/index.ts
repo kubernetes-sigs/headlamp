@@ -21,6 +21,17 @@ import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
 import {
+  beginClusterConnectionContextMutation,
+  beginClusterConnectionKubeconfigMutation,
+  beginPreparationOwnedKubeconfigMutation,
+  completeClusterConnectionContextMutation,
+  completeClusterConnectionPreparation,
+  getActivePreparationRunForKubeconfig,
+  isCredentialOnlyKubeconfigReplacement,
+  releaseClusterConnectionPreparation,
+} from '../lib/preparedClusterConnection';
+import { hasClusterPreOpenHooks } from '../plugin/clusterPreOpen';
+import {
   ConfigState,
   setStatelessClustersUnavailable,
   setStatelessConfig,
@@ -28,7 +39,10 @@ import {
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
-import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
+import {
+  findKubeconfigByClusterName,
+  findKubeconfigByContextIdentity,
+} from './findKubeconfigByClusterName';
 import { findMatchingContexts } from './findMatchingContexts';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
@@ -172,8 +186,40 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
  * @throws Error if IndexedDB is not supported.
  * @throws Error if the kubeconfig is invalid.
  */
-export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+export function storeStatelessClusterKubeconfig(
+  kubeconfig: string,
+  cluster?: string,
+  preparationOwned = false,
+  preparationRunId?: number
+): Promise<number | undefined> {
+  let mutation: ReturnType<typeof beginPreparationOwnedKubeconfigMutation>;
+  try {
+    mutation = preparationOwned
+      ? beginPreparationOwnedKubeconfigMutation(kubeconfig, cluster, preparationRunId)
+      : beginClusterConnectionKubeconfigMutation(kubeconfig, cluster);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  let transaction: IDBTransaction | undefined;
+  let stopListening = () => {};
+  const operation = new Promise<number | undefined>((resolve, reject) => {
+    const onAbort = () => {
+      try {
+        mutation.assertActive();
+      } catch (error) {
+        try {
+          transaction?.abort();
+        } catch {
+          // The transaction may already have settled.
+        }
+        reject(error);
+      }
+    };
+    if (mutation.signal) {
+      mutation.signal.addEventListener('abort', onAbort, { once: true });
+      stopListening = () => mutation.signal?.removeEventListener('abort', onAbort);
+      if (mutation.signal.aborted) onAbort();
+    }
     const request = indexedDB.open('kubeconfigs', 1) as any;
 
     // The onupgradeneeded event is fired when the database is created for the first time.
@@ -189,26 +235,44 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
       const db = event.target ? event.target.result : null;
 
       if (db) {
-        const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
-        const store = transaction.objectStore('kubeconfigStore');
+        try {
+          mutation.assertActive();
+          transaction = db.transaction(['kubeconfigStore'], 'readwrite');
+          const activeTransaction = transaction;
+          const store = activeTransaction.objectStore('kubeconfigStore');
 
-        const newItem = { kubeconfig: kubeconfig };
-        const addRequest = store.add(newItem);
+          const newItem = { kubeconfig: kubeconfig };
+          const addRequest = store.add(newItem);
+          activeTransaction.oncomplete = () => {
+            db.close();
+            try {
+              mutation.assertActive();
+              console.debug('Kubeconfig added to IndexedDB');
+              resolve(typeof addRequest.result === 'number' ? addRequest.result : undefined);
+            } catch (error) {
+              reject(error);
+            }
+          };
+          activeTransaction.onabort = () => {
+            db.close();
+            reject(activeTransaction.error ?? new Error('Kubeconfig transaction aborted'));
+          };
+          activeTransaction.onerror = () => {
+            db.close();
+            reject(activeTransaction.error ?? new Error('Kubeconfig transaction failed'));
+          };
 
-        // The onsuccess event is fired when the request has succeeded.
-        // This is where you handle the results of the request.
-        addRequest.onsuccess = function requestSuccess() {
-          console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
-        };
-
-        // The onerror event is fired when the request has failed.
-        // This is where you handle the error.
-        addRequest.onerror = function requestError(event: Event) {
-          const errorEvent = event as DatabaseErrorEvent;
-          console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
-          reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
-        };
+          // The onerror event is fired when the request has failed.
+          // This is where you handle the error.
+          addRequest.onerror = function requestError(event: Event) {
+            const errorEvent = event as DatabaseErrorEvent;
+            console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
+            reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
+          };
+        } catch (error) {
+          db.close();
+          reject(error);
+        }
       } else {
         console.error('Failed to open IndexedDB');
         reject('Failed to open IndexedDB');
@@ -219,6 +283,29 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
     // This is where you handle errors.
     request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
   });
+  return operation.finally(stopListening).then(
+    id => {
+      try {
+        const committedClusters = mutation.commit();
+        if (!hasClusterPreOpenHooks()) {
+          for (const committedCluster of committedClusters) {
+            completeClusterConnectionPreparation(committedCluster, {
+              stored: true,
+              kubeconfig,
+            });
+          }
+        }
+        return id;
+      } catch (error) {
+        mutation.rollback();
+        throw error;
+      }
+    },
+    error => {
+      mutation.rollback();
+      throw error;
+    }
+  );
 }
 
 /**
@@ -239,46 +326,50 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
      * Once the database is opened, it creates a transaction and an object store.
      * It returns all the kubeconfigs from the object store.
      * */
-    request.onsuccess = function handleDatabaseSuccess() {
-      const db = request.result;
+    request.onsuccess = function handleDatabaseSuccess(event: Event) {
+      const db = (event.target as IDBOpenDBRequest)?.result;
 
       if (db) {
-        let transaction: IDBTransaction;
+        const fail = (error: unknown) => {
+          db.close();
+          console.error(error);
+          reject(error);
+        };
         try {
-          transaction = db.transaction(['kubeconfigStore'], 'readonly');
+          const transaction = db.transaction(['kubeconfigStore'], 'readonly');
+          const kubeconfigs: string[] = [];
+          transaction.oncomplete = () => {
+            db.close();
+            resolve(kubeconfigs);
+          };
+          transaction.onerror = () => fail(transaction.error);
+          transaction.onabort = () => fail(new Error('Failed to read IndexedDB'));
+          const store = transaction.objectStore('kubeconfigStore');
+
+          const cursorRequest = store.openCursor();
+          cursorRequest.onsuccess = function storeSuccess(event: Event) {
+            try {
+              const successEvent = event as CursorSuccessEvent;
+              const cursor = successEvent.target.result;
+              if (cursor) {
+                kubeconfigs.push(cursor.value.kubeconfig);
+                cursor.continue();
+              }
+            } catch (error) {
+              fail(error);
+            }
+          };
+          cursorRequest.onerror = (event: Event) => {
+            const error = (event as DatabaseErrorEvent).target?.error;
+            if (error?.name === 'AbortError' || transaction.error?.name === 'AbortError') {
+              fail(new Error('Failed to read IndexedDB'));
+            } else {
+              handleDataBaseError(event as DatabaseErrorEvent, fail);
+            }
+          };
         } catch (error) {
-          db.close();
-          console.error(error);
-          reject(error);
-          return;
+          fail(error);
         }
-        const store = transaction.objectStore('kubeconfigStore');
-
-        const kubeconfigs: string[] = [];
-        transaction.oncomplete = () => {
-          db.close();
-          resolve(kubeconfigs);
-        };
-        transaction.onabort = () => {
-          db.close();
-          const error = transaction.error ?? new Error('Failed to read IndexedDB');
-          console.error(error);
-          reject(error);
-        };
-
-        /** The onsuccess event is fired when the request has succeeded.
-         * This is where you handle the results of the request.
-         * The result is the cursor. It is used to iterate through the object store.
-         * The cursor is null when there are no more objects to iterate through.
-         * */
-        store.openCursor().onsuccess = function storeSuccess(event: Event) {
-          const successEvent = event as CursorSuccessEvent;
-          const cursor = successEvent.target.result;
-          if (cursor) {
-            kubeconfigs.push(cursor.value.kubeconfig);
-            cursor.continue();
-          }
-        };
       } else {
         reject('Failed to open IndexedDB');
       }
@@ -305,29 +396,61 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
 export async function findAndReplaceKubeconfig(
   clusterName: string,
   kubeconfig: string,
-  create: boolean = false
+  create: boolean = false,
+  preparationRunId?: number
 ): Promise<void> {
+  let newlyPinnedAliases: string[] = [];
   try {
-    // First try to find the existing kubeconfig
-    const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
+    const runId = preparationRunId ?? getActivePreparationRunForKubeconfig(kubeconfig);
+    const { kubeconfig: existingKubeconfig, identity } = await findKubeconfigByContextIdentity(
+      clusterName,
+      kubeconfig
+    );
 
     if (existingKubeconfig) {
-      // If found, delete the old one
-      // Note: If deletion fails, we continue with storing the new kubeconfig
-      // to ensure the new configuration is applied
+      newlyPinnedAliases = beginClusterConnectionContextMutation(
+        existingKubeconfig,
+        identity?.effective ?? clusterName
+      );
+      const mutation = beginPreparationOwnedKubeconfigMutation(kubeconfig, clusterName, runId);
       try {
-        await deleteClusterKubeconfig(clusterName);
-      } catch (deleteError) {
-        console.warn(
-          `Failed to delete existing kubeconfig for cluster ${clusterName}, but continuing with replacement:`,
-          deleteError
+        const previous = await deleteClusterKubeconfig(
+          clusterName,
+          undefined,
+          true,
+          existingKubeconfig,
+          identity,
+          {
+            kubeconfig,
+            assertActive: mutation.assertActive,
+            signal: mutation.signal,
+          }
         );
+        const committedClusters = mutation.commit();
+        if (!hasClusterPreOpenHooks()) {
+          for (const committedCluster of committedClusters) {
+            completeClusterConnectionPreparation(committedCluster, { stored: true, kubeconfig });
+          }
+        }
+      } catch (error) {
+        mutation.rollback();
+        throw error;
       }
-      // Store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
+      if (
+        !hasClusterPreOpenHooks() ||
+        isCredentialOnlyKubeconfigReplacement(existingKubeconfig, kubeconfig)
+      ) {
+        completeClusterConnectionContextMutation(existingKubeconfig, kubeconfig, clusterName);
+      }
     } else if (create) {
       // If not found and create is true, store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
+      await storeStatelessClusterKubeconfig(kubeconfig, clusterName, true, runId);
+      if (!hasClusterPreOpenHooks()) {
+        completeClusterConnectionPreparation(clusterName, {
+          stored: true,
+          kubeconfig,
+        });
+      }
     } else {
       // If not found and create is false, throw error
       throw new Error(
@@ -335,6 +458,7 @@ export async function findAndReplaceKubeconfig(
       );
     }
   } catch (error) {
+    newlyPinnedAliases.forEach(releaseClusterConnectionPreparation);
     console.error('Error in findAndReplaceKubeconfig:', error);
     throw error;
   }

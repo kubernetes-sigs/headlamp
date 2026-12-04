@@ -1689,6 +1689,7 @@ describe('apiProxy', () => {
             });
             if (failed) throw new Error('storage failed');
             await realStore(value);
+            return undefined;
           });
           const parsed = nock(baseUrl)
             .post('/parseKubeConfig', { kubeconfigs: [kubeconfig] })
