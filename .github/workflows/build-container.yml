@@ -98,14 +98,38 @@ jobs:
       uses: helm/kind-action@0025e74a8c7512023d06dc019c617aa3cf561fde # v1.0.0
       with:
         install_only: true
+        version: v0.33.0
+    - name: Install compatible kubectl
+      run: |
+        kubectl_version=v1.38.0-beta.0
+        curl --fail --location --silent --show-error \
+          "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl" \
+          --output /tmp/kubectl
+        curl --fail --location --silent --show-error \
+          "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl.sha256" \
+          --output /tmp/kubectl.sha256
+        echo "$(cat /tmp/kubectl.sha256)  /tmp/kubectl" | sha256sum --check
+        install -m 0755 /tmp/kubectl "$(command -v kubectl)"
     - name: Start kind clusters in the background
       # The clusters boot while the images are restored or built; "Wait for kind clusters"
       # joins them. They are created one after the other because kind does not support
       # writing the same kubeconfig concurrently.
       run: |
+        cat > /tmp/headlamp-kind-prerelease.yaml <<'EOF'
+        kind: Cluster
+        apiVersion: kind.x-k8s.io/v1alpha4
+        featureGates:
+          ContainerStopSignals: true
+        EOF
         nohup bash -c '
-          kind create cluster --name test --wait 60s &&
-          kind create cluster --name test2 --wait 60s
+          kind build node-image --type=release v1.38.0-beta.0 \
+            --image kindest/node:headlamp-v1.38.0-beta.0 &&
+          kind create cluster --name test --wait 120s \
+            --image kindest/node:headlamp-v1.38.0-beta.0 \
+            --config /tmp/headlamp-kind-prerelease.yaml &&
+          kind create cluster --name test2 --wait 120s \
+            --image kindest/node:headlamp-v1.38.0-beta.0 \
+            --config /tmp/headlamp-kind-prerelease.yaml
           echo $? > /tmp/kind-clusters.status
         ' > /tmp/kind-clusters.log 2>&1 &
     - name: Restore image-cache Folder
@@ -220,11 +244,51 @@ jobs:
     - name: Run e2e tests
       run: |
         kubectl config use-context test
+        kubectl version -o json | jq -e '.serverVersion.gitVersion | startswith("v1.38.0-beta.0")'
         kubectl get services --all-namespaces
         kubectl get deployments -n kube-system
+        kubectl create namespace kubernetes-prerelease
+        kubectl apply -f - <<'EOF'
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: prerelease-resources
+          namespace: kubernetes-prerelease
+        spec:
+          os:
+            name: linux
+          resources:
+            requests: {cpu: 250m, memory: 128Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          containers:
+            - name: main
+              image: registry.k8s.io/pause:3.10
+              lifecycle:
+                stopSignal: SIGUSR1
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: prerelease-plain
+          namespace: kubernetes-prerelease
+        spec:
+          containers:
+            - name: main
+              image: registry.k8s.io/pause:3.10
+        EOF
         echo "----------------------------------Opening the service----------------------------------"
         echo "${HEADLAMP_TEST_URL}"
-        curl -fL --connect-timeout 5 --max-time 30 "${HEADLAMP_TEST_URL}" | grep -q "Headlamp: Kubernetes Web UI"
+        for attempt in {1..60}; do
+          if curl -fsSL --connect-timeout 5 --max-time 30 "${HEADLAMP_TEST_URL}" |
+            grep -q "Headlamp: Kubernetes Web UI"; then
+            break
+          fi
+          if [ "${attempt}" -eq 60 ]; then
+            echo "Headlamp service did not become ready at ${HEADLAMP_TEST_URL}"
+            exit 1
+          fi
+          sleep 2
+        done
         echo "---------------------------------Certificate handling---------------------------------"
         # The Multi-Cluster Setup step already resolved the node address and NodePort.
         AUTHORITY="${HEADLAMP_TEST_URL#http://}"
@@ -249,6 +313,7 @@ jobs:
         npm ci
         npm run test:unit:coverage
         npx playwright install --with-deps chromium
+        export HEADLAMP_K8S_PRERELEASE_E2E=true
         npx playwright test
         exit_code=$?
         if [ $exit_code -ne 0 ]; then
