@@ -957,7 +957,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "Target",
-  "more…": "lainnya…",
+  "{{count}} more…_other": "{{count}} lainnya…",
   "Default": "Default",
   "(default host)": "",
   "Host": "Host",

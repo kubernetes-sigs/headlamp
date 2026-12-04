@@ -957,7 +957,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "대상",
-  "more…": "더 보기…",
+  "{{count}} more…_other": "{{count}} 더 보기…",
   "Default": "기본값",
   "(default host)": "",
   "Host": "호스트",
