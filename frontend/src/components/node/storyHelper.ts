@@ -92,6 +92,23 @@ export const NODE_DETAILED_DATA: KubeNode = {
 };
 
 /**
+ * {@link NODE_DETAILED_DATA} with the runtime handlers a containerd node reports: the
+ * default (unnamed) handler and runc, which support both features, and a gVisor handler
+ * that supports neither.
+ */
+export const NODE_WITH_RUNTIME_HANDLERS: KubeNode = {
+  ...NODE_DETAILED_DATA,
+  status: {
+    ...NODE_DETAILED_DATA.status,
+    runtimeHandlers: [
+      { name: '', features: { recursiveReadOnlyMounts: true, userNamespaces: true } },
+      { name: 'runc', features: { recursiveReadOnlyMounts: true, userNamespaces: true } },
+      { name: 'runsc', features: { recursiveReadOnlyMounts: false, userNamespaces: false } },
+    ],
+  },
+};
+
+/**
  * Node metrics matching {@link NODE_DETAILED_DATA}: usage is half of the node's
  * capacity, so the interactive Storybook view renders ~50% CPU/memory usage.
  *

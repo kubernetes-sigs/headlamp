@@ -203,6 +203,7 @@
   "Debug Node": "Depurar\u00a0Nó",
   "Debug node is not supported in this OS: {{ nodeOS }}": "A depuração de\u00a0nós não tem suporte neste sistema operacional: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Segundos",
   "State": "Estado",
   "Host IP": "IP do Host",

@@ -203,6 +203,7 @@
   "Debug Node": "Отладочный узел",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Узел отладки не поддерживается в этой ОС: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Оболочка: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Секунды",
   "State": "Состояние",
   "Host IP": "IP-адрес хоста",

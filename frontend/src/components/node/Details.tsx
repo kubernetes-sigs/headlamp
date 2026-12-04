@@ -58,6 +58,7 @@ import AuthVisible from '../common/Resource/AuthVisible';
 import { SectionBox } from '../common/SectionBox';
 import { NameValueTable } from '../common/SimpleTable';
 import { NodeShellAction } from './NodeShellAction';
+import RuntimeHandlersSection from './RuntimeHandlersSection';
 import { isNodeCordoned, isNodeDrained, NodeTaintsLabel } from './utils';
 
 function NodeConditionsLabel(props: { node: Node; pods?: Pod[] | null; podsLoaded?: boolean }) {
@@ -410,6 +411,16 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
               id: 'headlamp.node-system-info',
               section: <SystemInfoSection node={item} />,
             },
+            // Only nodes that report runtime handlers get the section, so other nodes do
+            // not get an empty grid cell.
+            ...(item.status?.runtimeHandlers?.length
+              ? [
+                  {
+                    id: 'headlamp.node-runtime-handlers',
+                    section: <RuntimeHandlersSection node={item} />,
+                  },
+                ]
+              : []),
             {
               id: 'headlamp.node-conditions',
               section: <ConditionsSection resource={item} />,
