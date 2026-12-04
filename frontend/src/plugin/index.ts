@@ -53,6 +53,7 @@ import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
 import store from '../redux/stores/store';
 import { PluginSettingsAPI } from '../settings/pluginSettings';
 import * as stateless from '../stateless/index';
+import { withClusterPreOpenPlugin } from './clusterPreOpen';
 import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
 import {
   createPluginRunCommand,
@@ -72,10 +73,69 @@ import { changePluginLanguage, initializePluginI18n } from './pluginI18n';
 import { getPluginTranslation, useTranslation } from './pluginI18n';
 import { PluginInfo } from './pluginsSlice';
 import Registry, * as registryToExport from './registry';
-import { getInfoForRunningPlugins, identifyPackages, runPlugin, runPluginProps } from './runPlugin';
+import { getInfoForRunningPlugins, identifyPackages, runPlugin } from './runPlugin';
 import { createPluginSecureStorage, getPluginSecureStorageNamespace } from './secureStorage';
 
-window.pluginLib = {
+const pluginInitializationFailures = new WeakMap<object, string>();
+const pluginRegistrationOwners = new Map<string, { plugin: Plugin; packageName: string }>();
+let registeringPackage: string | undefined;
+const registerPlugin = Headlamp.registerPlugin;
+
+function registerPluginWithOwner(pluginId: string, plugin: Plugin) {
+  if (registeringPackage !== undefined) {
+    pluginRegistrationOwners.set(pluginId, { plugin, packageName: registeringPackage });
+  } else {
+    pluginRegistrationOwners.delete(pluginId);
+  }
+  registerPlugin(pluginId, plugin);
+}
+
+Headlamp.registerPlugin = registerPluginWithOwner;
+window.registerPlugin = registerPluginWithOwner;
+
+function withPluginRegistrationOwner<T>(packageName: string | undefined, action: () => T): T {
+  const previous = registeringPackage;
+  registeringPackage = packageName;
+  try {
+    // An async initializer can overlap with another package's initializer. Only
+    // synchronous registration can safely use the current package as its owner.
+    return action();
+  } finally {
+    registeringPackage = previous;
+  }
+}
+
+function withPluginInitializationOwner<T>(packageName: string | undefined, action: () => T): T {
+  return withPluginRegistrationOwner(packageName, () => {
+    if (packageName === undefined) return action();
+
+    // The hook owner must not remain active across an async initializer either.
+    let result!: T;
+    withClusterPreOpenPlugin(packageName, () => {
+      result = action();
+    });
+    return result;
+  });
+}
+
+function recordPluginInitializationFailure(error: unknown, pluginName: string): unknown {
+  if ((typeof error === 'object' && error !== null) || typeof error === 'function') {
+    pluginInitializationFailures.set(error as object, pluginName);
+    return error;
+  }
+  const failure = new Error(String(error));
+  pluginInitializationFailures.set(failure, pluginName);
+  return failure;
+}
+
+/** Returns the plugin package whose initialization produced error, when known. */
+export function getPluginInitializationFailure(error: unknown): string | undefined {
+  return (typeof error === 'object' && error !== null) || typeof error === 'function'
+    ? pluginInitializationFailures.get(error as object)
+    : undefined;
+}
+
+const pluginLib = {
   ApiProxy,
   ReactMonacoEditor: {
     ...ReactMonacoEditor,
@@ -123,6 +183,18 @@ window.pluginLib = {
   stateless,
   Settings: PluginSettingsAPI,
 };
+Object.defineProperty(pluginLib, 'registerClusterProviderPreOpen', {
+  configurable: false,
+  enumerable: true,
+  value: registryToExport.registerClusterProviderPreOpen,
+  writable: false,
+});
+Object.defineProperty(window, 'pluginLib', {
+  configurable: false,
+  enumerable: true,
+  value: pluginLib,
+  writable: false,
+});
 
 // backwards compat.
 window.pluginLib.MuiCore = window.pluginLib.MuiMaterial;
@@ -199,21 +271,27 @@ export function isPluginDevelopmentMode(
 
 /**
  * Load external, then local plugins. Then initialize() them in order with a Registry.
+ * Downloaded bundles must use their captured registration owner, not their arbitrary registration ID.
  */
-export async function initializePlugins() {
-  // Initialize every plugin in the order they were loaded.
-  return new Promise(resolve => {
-    for (const pluginName of Object.keys(window.plugins)) {
-      const plugin = window.plugins[pluginName];
-      try {
-        // @todo: what should happen if this fails?
-        plugin.initialize(new Registry());
-      } catch (e) {
-        console.error(`Plugin initialize() error in ${pluginName}:`, e);
-      }
+export async function initializePlugins(trustRegistrationIds = true) {
+  const errors: unknown[] = [];
+  for (const pluginName of Object.keys(window.plugins)) {
+    const plugin = window.plugins[pluginName];
+    const registration = pluginRegistrationOwners.get(pluginName);
+    const packageName =
+      registration && registration.plugin === plugin
+        ? registration.packageName
+        : trustRegistrationIds
+        ? pluginName
+        : undefined;
+    try {
+      await withPluginInitializationOwner(packageName, () => plugin.initialize(new Registry()));
+    } catch (e) {
+      console.error(`Plugin initialize() error in ${pluginName}:`, e);
+      errors.push(packageName ? recordPluginInitializationFailure(e, packageName) : e);
     }
-    resolve(undefined);
-  });
+  }
+  if (errors.length > 0) throw errors[0];
 }
 
 /**
@@ -421,26 +499,6 @@ export function updateSettingsPackages(
   });
 }
 
-/**
- * Runs a plugin with the given info.
- *
- * This is not a closure, so it doens't have access to the variables
- *  in the scope of the function that called it.
- */
-function runPluginInner(info: runPluginProps) {
-  // We avoid destructuring here in case that is overridden by a plugin.
-  const source = info[0];
-  const packageName = info[1];
-  const packageVersion = info[2];
-  const handleError = info[3];
-  const PrivateFunction = info[4];
-  const args = info[5];
-  const values = info[6];
-  const privateRunPlugin = info[7];
-
-  privateRunPlugin(source, packageName, packageVersion, handleError, PrivateFunction, args, values);
-}
-
 const PLUGIN_LOADING_ERROR = HeadlampEventType.PLUGIN_LOADING_ERROR;
 const consoleError = console.error;
 const storeDispatch = store.dispatch;
@@ -515,10 +573,10 @@ async function fetchWithRetry<T>(
 
 /**
  * Get the list of plugins,
- *   download all the plugin source,
  *   download all the plugin package.json files,
  *   apply priority-based filtering (dev > user > shipped),
  *   filter incompatible plugins and respect enable/disable settings,
+ *   download only selected plugin sources,
  *   execute only the highest priority enabled version of each plugin,
  *   initialize() plugins that register.
  *
@@ -551,28 +609,41 @@ export async function fetchAndExecutePlugins(
     response => response.json(),
     deadline
   );
-  const pluginMetadataList = await filterDisabledDevelopmentPlugins(discoveredPluginMetadata);
+  const availablePluginMetadata = await filterDisabledDevelopmentPlugins(discoveredPluginMetadata);
+  const disabledPluginSettings = isElectron()
+    ? settingsPackages.filter(
+        plugin =>
+          plugin.isEnabled === false &&
+          availablePluginMetadata.some(
+            metadata => metadata.name === plugin.folderName && metadata.type === plugin.type
+          )
+      )
+    : [];
+  const pluginMetadataList = availablePluginMetadata.filter(
+    metadata =>
+      !disabledPluginSettings.some(
+        plugin => plugin.folderName === metadata.name && plugin.type === metadata.type
+      )
+  );
   const dormantDevelopmentPluginSettings = getDormantDevelopmentPluginSettings(
     discoveredPluginMetadata,
-    pluginMetadataList,
+    availablePluginMetadata,
     settingsPackages
   );
+  const dormantPluginSettings = [
+    ...dormantDevelopmentPluginSettings,
+    ...disabledPluginSettings.map(plugin => {
+      const availablePlugin = { ...plugin };
+      delete availablePlugin.isDevelopmentModeBlocked;
+      return { ...availablePlugin, isLoaded: false, overriddenBy: undefined };
+    }),
+  ];
 
-  // Extract paths for fetching plugin files
+  // Read metadata first so disabled, incompatible, and overridden plugins never
+  // make a required source request.
   const pluginPaths = pluginMetadataList.map(metadata => metadata.path);
 
-  const sourcesPromise = Promise.all(
-    pluginPaths.map(path =>
-      fetchPluginResource(
-        `${getAppUrl()}${path}/main.js`,
-        headers,
-        response => response.text(),
-        remainingStartupTime(deadline)
-      )
-    )
-  );
-
-  const packageInfosPromise = await Promise.all<PluginInfo>(
+  const packageInfosPromise = Promise.all<PluginInfo>(
     pluginPaths.map((path, index) =>
       fetchPluginResource(
         `${getAppUrl()}${path}/package.json`,
@@ -611,7 +682,6 @@ export async function fetchAndExecutePlugins(
     )
   );
 
-  const sources = await sourcesPromise;
   const packageInfos = await packageInfosPromise;
   const permissionSecrets = await beforePluginStartupDeadline(permissionSecretsPromise, deadline);
   const commandPermissionSecrets = Object.fromEntries(
@@ -631,7 +701,7 @@ export async function fetchAndExecutePlugins(
   updatedSettingsPackages = applyPluginPriority(updatedSettingsPackages);
 
   // Notify settings of changes
-  onSettingsChange([...updatedSettingsPackages, ...dormantDevelopmentPluginSettings]);
+  onSettingsChange([...updatedSettingsPackages, ...dormantPluginSettings]);
 
   // Can set this to a semver version range like '>=0.8.0-alpha.3'.
   // '' means all versions.
@@ -660,7 +730,7 @@ export async function fetchAndExecutePlugins(
   }
 
   // Update settings with compatibility info
-  onSettingsChange([...updatedSettingsPackages, ...dormantDevelopmentPluginSettings]);
+  onSettingsChange([...updatedSettingsPackages, ...dormantPluginSettings]);
 
   // Filter to only execute plugins that should be loaded
   // A plugin is executed if:
@@ -691,7 +761,21 @@ export async function fetchAndExecutePlugins(
     packageInfos.findIndex(p => p.name === plugin.name && p.type === plugin.type)
   );
 
-  const sourcesToExecute = indicesToExecute.map(index => sources[index]);
+  const sourcesToExecute = await Promise.all(
+    indicesToExecute.map(index =>
+      fetchPluginResource(
+        `${getAppUrl()}${pluginPaths[index]}/main.js`,
+        headers,
+        response => {
+          if (!response.ok) return Promise.reject(response);
+          return response.text();
+        },
+        remainingStartupTime(deadline)
+      ).catch(error => {
+        throw recordPluginInitializationFailure(error, packageInfos[index].name);
+      })
+    )
+  );
   const pluginPathsToExecute = indicesToExecute.map(index => pluginPaths[index]);
   const packageInfosToExecute = indicesToExecute.map(index => packageInfos[index]);
   const secureStorageBridge = window?.desktopApi?.secureStorage;
@@ -733,24 +817,24 @@ export async function fetchAndExecutePlugins(
   );
   const consoleError = console.error;
 
-  const pluginsLoaded = updatedSettingsPackages
-    .filter(plugin => plugin.isLoaded)
-    .map(plugin => ({
-      name: plugin.name,
-      version: plugin.version,
-      isEnabled: plugin.isEnabled,
-      type: plugin.type,
-    }));
-
+  const executionErrors: unknown[] = [];
+  const failedPackages = new Set<string>();
+  const recordExecutionFailure = (error: unknown, packageName: string) => {
+    failedPackages.add(packageName);
+    executionErrors.push(recordPluginInitializationFailure(error, packageName));
+  };
   const infoForRunningPlugins = sourcesToExecute
     .map((source, index) => {
-      return getInfoForRunningPlugins({
+      const info = getInfoForRunningPlugins({
         source,
         pluginPath: pluginPathsToExecute[index],
         packageName: packageInfosToExecute[index].name,
         packageVersion: packageInfosToExecute[index].version || '',
         permissionSecrets: commandPermissionSecrets,
-        handleError: handlePluginRunError,
+        handleError: (error, packageName, packageVersion) => {
+          recordExecutionFailure(error, packageName);
+          handlePluginRunError(error, packageName, packageVersion);
+        },
         getAllowedPermissions: (pluginName, pluginPath, secrets): Record<string, number> => {
           const secretsToReturn: Record<string, number> = {};
           const isPackage = identifyPackages(pluginPath, pluginName, isDevelopmentMode);
@@ -843,6 +927,14 @@ export async function fetchAndExecutePlugins(
         internalRunPlugin,
         consoleError,
       });
+      if (!info) {
+        const packageName = packageInfosToExecute[index].name;
+        recordExecutionFailure(
+          new Error(`Failed to initialize plugin ${packageName}`),
+          packageName
+        );
+      }
+      return info;
     })
     .filter(info => info !== undefined);
 
@@ -856,12 +948,25 @@ export async function fetchAndExecutePlugins(
   });
 
   await loadMonacoEditorForPlugins(sourcesToExecute, deadline);
-  infoForRunningPlugins.forEach(runPluginInner);
+  infoForRunningPlugins.forEach(info => {
+    withPluginInitializationOwner(info[1], () =>
+      info[7](info[0], info[1], info[2], info[3], info[4], info[5], info[6])
+    );
+  });
 
   // Initialize plugin i18n after plugins are loaded
   await initializePluginsI18n(packageInfos, pluginPaths, deadline);
 
+  const pluginsLoaded = updatedSettingsPackages
+    .filter(plugin => plugin.isLoaded && plugin.isCompatible && !failedPackages.has(plugin.name))
+    .map(plugin => ({
+      name: plugin.name,
+      version: plugin.version,
+      isEnabled: plugin.isEnabled,
+      type: plugin.type,
+    }));
   await beforePluginStartupDeadline(afterPluginsRun(pluginsLoaded), deadline);
+  if (executionErrors.length > 0) throw executionErrors[0];
 }
 
 /**
@@ -905,7 +1010,7 @@ async function afterPluginsRun(
     isEnabled: boolean | undefined;
   }[]
 ) {
-  await initializePlugins();
+  await initializePlugins(false);
 
   store.dispatch(
     eventAction({

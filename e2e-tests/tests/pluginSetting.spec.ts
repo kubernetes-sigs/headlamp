@@ -143,6 +143,12 @@ test('pod counter plugin should have setting option', async ({ page }) => {
   await headlampPage.clickOnPlugin('headlamp-pod-counter');
   await headlampPage.hasTitleContaining(/Plugin Details/);
   await headlampPage.checkPageContent('Custom Error Message');
+  await expect(page).toHaveURL(
+    /\/settings\/plugins\/(?:@|%40)kinvolk%2Fheadlamp-pod-counter\/(?:development|shipped)$/
+  );
+  await page.reload();
+  await headlampPage.hasTitleContaining(/Plugin Details/);
+  await headlampPage.checkPageContent('Custom Error Message');
   await headlampPage.a11y();
 });
 
@@ -386,6 +392,28 @@ test('cluster Secret settings decode UTF-8 and fall back after the Secret is del
 
     await expect.poll(effectiveValue, { timeout: 30_000 }).toBe(secretMessage);
     await expect.poll(effectiveSource, { timeout: 30_000 }).toBe('cluster');
+
+    const currentSecretResponse = await page.request.get(secretURL, { headers });
+    const currentSecret = await currentSecretResponse.json();
+    const malformedResponse = await page.request.put(secretURL, {
+      headers,
+      data: {
+        apiVersion: 'v1',
+        kind: 'Secret',
+        metadata: {
+          name: secretName,
+          namespace: 'default',
+          resourceVersion: currentSecret.metadata.resourceVersion,
+        },
+        type: 'Opaque',
+        data: { 'settings.json': Buffer.from([0xc3, 0x28]).toString('base64') },
+      },
+    });
+    expect(malformedResponse.status(), await malformedResponse.text()).toBe(200);
+
+    await page.reload();
+    await expect.poll(effectiveValue, { timeout: 30_000 }).toBe('Administrator fallback');
+    await expect.poll(effectiveSource, { timeout: 30_000 }).toBe('default');
 
     const deleteResponse = await page.request.delete(secretURL, { headers });
     expect([200, 202]).toContain(deleteResponse.status());
