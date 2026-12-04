@@ -21,8 +21,12 @@ import {
   establishDynamicOwnerSession,
   requiresDynamicOwnerSession,
 } from '../../../../stateless/dynamicOwnerSession';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  rememberClusterConnectionCapability,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
@@ -141,17 +145,25 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
   }
 
   // Set stateless kubeconfig if exists
-  const kubeconfig = await findKubeconfigByClusterName(init.cluster);
-  if (kubeconfig !== null) {
+  const kubeconfig = await resolveClusterRequestKubeconfig(init.cluster);
+  const identityGeneration = getClusterIdentityGeneration(init.cluster);
+  if (kubeconfig !== null && identityGeneration === getClusterIdentityGeneration(init.cluster)) {
     const userID = getUserIdFromLocalStorage();
     init.headers.set('KUBECONFIG', kubeconfig);
     init.headers.set('X-HEADLAMP-USER-ID', userID);
   }
 
-  const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
+  const urlParts = init.cluster ? ['clusters', encodeURIComponent(init.cluster), url] : [url];
 
   try {
     const response = await backendFetch(makeUrl(urlParts), init);
+    if (kubeconfig !== null && identityGeneration === getClusterIdentityGeneration(init.cluster)) {
+      rememberClusterConnectionCapability(
+        init.cluster,
+        kubeconfig,
+        response.headers.get('X-Headlamp-Connection-Capability')
+      );
+    }
 
     return response;
   } catch (e) {

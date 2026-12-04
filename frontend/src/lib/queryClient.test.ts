@@ -22,7 +22,12 @@ import { getAppUrl } from '../helpers/getAppUrl';
 import store from '../redux/stores/store';
 import { logout, setToken } from './auth';
 import { encodeClusterPath } from './oidcLogout';
-import { invalidateClusterUserInfo, queryClient, shouldRetryQuery } from './queryClient';
+import {
+  invalidateClusterUserInfo,
+  queryClient,
+  resetAccessibleNamespaces,
+  shouldRetryQuery,
+} from './queryClient';
 
 describe('queryClient', () => {
   it('keeps the existing query defaults', () => {
@@ -180,5 +185,133 @@ describe('credential auth cache lifecycle', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(setToken('sample', 'bad-write')).rejects.toMatchObject({ status: 500 });
     expect(queryClient.getQueryData(key)).toBe('current-authenticated');
+  });
+
+  it('cancels an in-flight preparation when the cluster identity changes', async () => {
+    let preparationSignal: AbortSignal | undefined;
+    const preparation = queryClient.fetchQuery({
+      queryKey: ['clusterPreOpen', 'cluster-a', true, 0, 0],
+      queryFn: ({ signal }) =>
+        new Promise<void>(() => {
+          preparationSignal = signal;
+        }),
+    });
+    await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+
+    resetAccessibleNamespaces('cluster-a');
+
+    await expect(preparation).rejects.toMatchObject({ message: 'CancelledError' });
+    expect(preparationSignal?.aborted).toBe(true);
+  });
+
+  it('preserves an active pre-open query for a preparation-owned credential write', async () => {
+    let preparationSignal: AbortSignal | undefined;
+    const preparation = queryClient.fetchQuery({
+      queryKey: ['clusterPreOpen', 'cluster-a', true, 0, 0],
+      queryFn: ({ signal }) =>
+        new Promise<void>(() => {
+          preparationSignal = signal;
+        }),
+    });
+    queryClient.setQueryData(['clusterMe', 'cluster-a'], { name: 'stale' });
+    await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+
+    resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true });
+
+    expect(preparationSignal?.aborted).toBe(false);
+    expect(queryClient.getQueryState(['clusterMe', 'cluster-a'])).toBeUndefined();
+    await queryClient.cancelQueries({ queryKey: ['clusterPreOpen', 'cluster-a'] });
+    await expect(preparation).rejects.toBeDefined();
+  });
+
+  it('preserves the settings owner that is running a preparation-owned credential write', async () => {
+    let settingsSignal: AbortSignal | undefined;
+    const settings = queryClient.fetchQuery({
+      queryKey: ['cluster-defined-settings', 'cluster-a'],
+      queryFn: ({ signal }) =>
+        new Promise<void>(() => {
+          settingsSignal = signal;
+        }),
+    });
+    await vi.waitFor(() => expect(settingsSignal).toBeDefined());
+
+    resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true });
+
+    expect(settingsSignal?.aborted).toBe(false);
+    await queryClient.cancelQueries({ queryKey: ['cluster-defined-settings', 'cluster-a'] });
+    await expect(settings).rejects.toBeDefined();
+  });
+
+  it('preserves preparation-owned identity refreshes received from another tab', async () => {
+    const channels: Array<{
+      onmessage: ((event: MessageEvent) => void) | null;
+      postMessage: ReturnType<typeof vi.fn>;
+    }> = [];
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        postMessage = vi.fn();
+
+        constructor() {
+          channels.push(this);
+        }
+      }
+    );
+    vi.resetModules();
+
+    try {
+      const secondTab = await import('./queryClient');
+      let preparationSignal: AbortSignal | undefined;
+      const preparation = secondTab.queryClient.fetchQuery({
+        queryKey: ['clusterPreOpen', 'cluster-a', true, 0, 0],
+        queryFn: ({ signal }) =>
+          new Promise<void>(() => {
+            preparationSignal = signal;
+          }),
+      });
+      await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+      secondTab.queryClient.setQueryData(['cluster-defined-settings', 'cluster-a'], {
+        stale: true,
+      });
+      secondTab.queryClient.setQueryData(
+        ['clusterPreOpen', 'cluster-a', true, 0, 0, 'completed'],
+        true
+      );
+
+      channels[0].onmessage?.(
+        new MessageEvent('message', {
+          data: { cluster: 'cluster-a', preserveActivePreOpen: true },
+        })
+      );
+
+      expect(preparationSignal?.aborted).toBe(false);
+      expect(
+        secondTab.queryClient.getQueryState(['cluster-defined-settings', 'cluster-a'])
+      ).toBeUndefined();
+      expect(
+        secondTab.queryClient.getQueryState([
+          'clusterPreOpen',
+          'cluster-a',
+          true,
+          0,
+          0,
+          'completed',
+        ])
+      ).toBeUndefined();
+      secondTab.resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true });
+      expect(channels[0].postMessage).toHaveBeenCalledWith({
+        cluster: 'cluster-a',
+        preserveActivePreOpen: true,
+      });
+
+      await secondTab.queryClient.cancelQueries({
+        queryKey: ['clusterPreOpen', 'cluster-a'],
+      });
+      await expect(preparation).rejects.toBeDefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

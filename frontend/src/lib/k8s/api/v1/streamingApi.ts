@@ -17,11 +17,18 @@
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import {
+  ClusterPreparationPendingError,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from '../v2/connectionCapability';
 import { clusterRequest } from './clusterRequests';
 import { CLUSTERS_PREFIX } from './constants';
 import { asQuery, combinePath } from './formatUrl';
@@ -459,20 +466,24 @@ export async function connectStreamWithParams<T>(
   let fullPath = path;
   let url = '';
   if (cluster) {
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeURIComponent(cluster)}`, path);
+    let kubeconfig: string | null = null;
     try {
-      const kubeconfig = await findKubeconfigByClusterName(cluster);
-
-      if (kubeconfig !== null) {
-        protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
-      }
-
-      url = combinePath(getBaseWsUrl(), fullPath);
+      kubeconfig = await resolveClusterRequestKubeconfig(cluster);
     } catch (error) {
+      if (error instanceof ClusterPreparationPendingError) throw error;
       console.error('Error while finding kubeconfig:', error);
-      // If we can't find the kubeconfig, we'll just use the base URL.
-      url = combinePath(getBaseWsUrl(), fullPath);
     }
+    if (kubeconfig !== null) {
+      const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+      if (capability) {
+        protocols.push(`base64url.headlamp.connection.authorization.k8s.io.${capability}`);
+      }
+      protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
+    } else {
+      protocols.push(BACKEND_CONNECTION_PROTOCOL);
+    }
+    url = combinePath(getBaseWsUrl(), fullPath);
   }
 
   let socket: WebSocket | null = null;

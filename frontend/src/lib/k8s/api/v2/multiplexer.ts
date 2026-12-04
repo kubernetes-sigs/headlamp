@@ -20,6 +20,11 @@ import {
   getHeadlampWebSocketProtocol,
 } from '../../../../helpers/getHeadlampAPIHeaders';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { resolveClusterRequestKubeconfig } from '../../../preparedClusterConnection';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from './connectionCapability';
 import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
 
@@ -43,6 +48,19 @@ let allMultiplexerCredentialVersion = 0;
 
 function multiplexerCredentialVersion(cluster: string): string {
   return `${allMultiplexerCredentialVersion}:${multiplexerCredentialVersions.get(cluster) ?? 0}`;
+}
+
+async function multiplexerSubscriptionUserID(
+  cluster: string,
+  sharedConnection: boolean
+): Promise<string> {
+  const kubeconfig = await resolveClusterRequestKubeconfig(cluster);
+  if (kubeconfig !== null) {
+    const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+    if (capability) return capability;
+  }
+  if (sharedConnection) return BACKEND_CONNECTION_PROTOCOL;
+  return getUserIdFromLocalStorage() || '';
 }
 
 /**
@@ -337,6 +355,29 @@ const createWebSocketManager = (
     });
   },
 
+  async refreshSubscriptionUserIDs(): Promise<void> {
+    const clusters = [
+      ...new Set([...this.activeSubscriptions.values()].map(value => value.clusterId)),
+    ];
+    const userIDs = new Map(
+      await Promise.all(
+        clusters.map(
+          async cluster =>
+            [
+              cluster,
+              await multiplexerSubscriptionUserID(
+                cluster,
+                multiplexerCookieBootstraps.has(cluster)
+              ),
+            ] as const
+        )
+      )
+    );
+    for (const subscription of this.activeSubscriptions.values()) {
+      subscription.userId = userIDs.get(subscription.clusterId) ?? subscription.userId;
+    }
+  },
+
   requestWatchSnapshot(
     key: string,
     subscription: { clusterId: string; path: string; query: string; needsSnapshot?: boolean }
@@ -380,6 +421,7 @@ const createWebSocketManager = (
     options: { retryWatch?: boolean; onReady?: () => void } = {}
   ): Promise<() => void> {
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    const userId = await multiplexerSubscriptionUserID(clusterId, usesCookie);
     const authGeneration = multiplexerAuthGenerations.get(clusterId) ?? 0;
     const handshakeAuthGeneration =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
@@ -405,15 +447,41 @@ const createWebSocketManager = (
       this.reconnectForCredentials(clusterId);
     }
     const key = this.createKey(clusterId, path, query);
-    const subscription = this.activeSubscriptions.get(key) ?? {
+    const existing = this.activeSubscriptions.get(key);
+    const subscription = existing ?? {
       clusterId,
       path,
       query,
-      userId: getUserIdFromLocalStorage() || '',
+      userId,
       generation: ++this.subscriptionSequence,
       missedUpdate: false,
       readyListeners: new Set<() => void>(),
     };
+    if (
+      existing &&
+      existing.userId !== userId &&
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+    ) {
+      this.socketMultiplexer.send(
+        JSON.stringify({
+          clusterId,
+          path,
+          query,
+          userId: existing.userId,
+          type: 'CLOSE',
+        })
+      );
+      this.connectedRoutes.delete(key);
+      this.completedPaths.delete(key);
+      this.pendingWatchRequests.delete(key);
+      if (this.inFlightWatchRequest?.key === key) {
+        if (this.watchRequestTimeout) clearTimeout(this.watchRequestTimeout);
+        this.watchRequestTimeout = null;
+        this.inFlightWatchRequest = null;
+      }
+      existing.generation = ++this.subscriptionSequence;
+    }
+    subscription.userId = userId;
     const pendingUnsubscribe = this.pendingUnsubscribes.get(key);
     if (pendingUnsubscribe) {
       clearTimeout(pendingUnsubscribe);
@@ -719,6 +787,7 @@ const createWebSocketManager = (
         await refreshMultiplexerAuth(
           [...this.activeSubscriptions.values()].map(subscription => subscription.clusterId)
         );
+        await this.refreshSubscriptionUserIDs();
         await this.connect();
       } catch (error) {
         this.connecting = false;

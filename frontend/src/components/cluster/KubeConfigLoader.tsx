@@ -35,9 +35,17 @@ import { useHistory } from 'react-router-dom';
 import { encodeBase64 } from '../../helpers/base64';
 import { useClustersConf } from '../../lib/k8s';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
+import {
+  getAcceptedStoredKubeconfigs,
+  rememberImportedStoredKubeconfig,
+} from '../../lib/preparedClusterConnection';
 import { setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import { mergeStatelessConfigState } from '../../stateless';
+import {
+  fingerprintStatelessConfig,
+  fingerprintStatelessConnections,
+} from '../../stateless/configFingerprint';
 import { DialogTitle } from '../common/Dialog';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Loader from '../common/Loader';
@@ -486,14 +494,35 @@ function KubeConfigLoader() {
     if (state === Step.ConfigureClusters) {
       function loadClusters() {
         const selectedClusterConfig = configWithSelectedClusters(fileContent, selectedClusters);
-        setCluster({ kubeconfig: encodeBase64(yaml.dump(selectedClusterConfig)) })
-          .then(parsedConfig => {
+        const kubeconfig = encodeBase64(yaml.dump(selectedClusterConfig));
+        const importRevision = store.getState().config.statelessConfigRevision ?? 0;
+        const previousImportCount = getAcceptedStoredKubeconfigs(importRevision).filter(
+          accepted => accepted === kubeconfig
+        ).length;
+        setCluster({ kubeconfig })
+          .then(async parsedConfig => {
             if (parsedConfig?.clusters?.length > 0) {
-              const currentStatelessClusters = store.getState().config.statelessClusters;
+              const currentConfig = store.getState().config;
+              const currentRevision = currentConfig.statelessConfigRevision ?? 0;
+              const currentSnapshot = getAcceptedStoredKubeconfigs(currentRevision);
+              const currentImportCount = currentSnapshot.filter(
+                accepted => accepted === kubeconfig
+              ).length;
+              const snapshot =
+                currentImportCount > previousImportCount
+                  ? currentSnapshot
+                  : rememberImportedStoredKubeconfig(
+                      currentRevision,
+                      currentRevision + 1,
+                      kubeconfig
+                    );
               dispatch(
-                setStatelessConfig(
-                  mergeStatelessConfigState(currentStatelessClusters, parsedConfig)
-                )
+                setStatelessConfig({
+                  ...mergeStatelessConfigState(currentConfig.statelessClusters, parsedConfig),
+                  statelessConfigLoaded: currentConfig.statelessConfigLoaded ?? false,
+                  statelessConfigFingerprint: fingerprintStatelessConfig(snapshot),
+                  statelessConfigConnectionFingerprint: fingerprintStatelessConnections(snapshot),
+                })
               );
             }
             setState(Step.Success);

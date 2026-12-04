@@ -23,6 +23,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -1874,6 +1875,8 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 				"X-Headlamp-Multiplexer-Reconnect",
 				"X-Headlamp-Dynamic-Owner-Retry",
 				"X-Headlamp-Auth-Changed",
+				"X-Headlamp-Identity-Unchanged",
+				"X-Headlamp-Connection-Capability",
 				dynamicOwnerSessionHeader,
 				dynamicOwnerSessionExpiresHeader,
 			}),
@@ -4617,6 +4620,20 @@ func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) 
 	// Validate cluster name is provided
 	if cluster == "" {
 		http.Error(w, "Cluster name is required", http.StatusBadRequest)
+		return
+	}
+
+	previousToken, previousTokenErr := auth.GetTokenFromCookie(r, cluster)
+	if req.Token != "" && previousTokenErr == nil &&
+		subtle.ConstantTimeCompare([]byte(previousToken), []byte(req.Token)) == 1 {
+		if err := auth.SetTokenCookie(w, r, cluster, req.Token, c.BaseURL, c.SessionTTL); err != nil {
+			http.Error(w, "Authentication token exceeds cookie storage limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+
+		w.Header().Set("X-Headlamp-Identity-Unchanged", "1")
+		w.WriteHeader(http.StatusOK)
+
 		return
 	}
 

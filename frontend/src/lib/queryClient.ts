@@ -86,6 +86,7 @@ const identityQueryPrefixes = new Set([
   'authVisible',
   'clusterMe',
   'cluster-defined-settings',
+  'clusterPreOpen',
   'clusterVersion',
   'clusterWideList',
   'clustersServing',
@@ -107,9 +108,15 @@ const clusterQueryFields = new Map<string, (queryKey: readonly unknown[]) => rea
   ['auth', key => key.slice(1, 2)],
   ['authVisible', key => key.slice(8, 9)],
   ['clusterMe', key => key.slice(1, 2)],
+  ['clusterPreOpen', key => key.slice(1, 2)],
   [
     'cluster-defined-settings',
-    key => (Array.isArray(key[2]) ? key.slice(2, 3).flat() : key.slice(2, 3)),
+    key =>
+      typeof key[1] === 'string'
+        ? key.slice(1, 2)
+        : Array.isArray(key[2])
+        ? key.slice(2, 3).flat()
+        : key.slice(2, 3),
   ],
   ['clusterVersion', key => key.slice(1, 2)],
   ['clusterWideList', key => key.slice(1, 2)],
@@ -200,7 +207,10 @@ export function registerIdentityQueryClient(client: QueryClient) {
   identityQueryClientRefs.add(clientRef);
 }
 
-function resetAccessibleNamespacesLocally(cluster?: string) {
+function resetAccessibleNamespacesLocally(
+  cluster?: string,
+  { preserveActivePreOpen = false }: { preserveActivePreOpen?: boolean } = {}
+) {
   if (cluster) {
     clusterIdentityGenerations.set(cluster, (clusterIdentityGenerations.get(cluster) ?? 0) + 1);
   } else {
@@ -223,8 +233,14 @@ function resetAccessibleNamespacesLocally(cluster?: string) {
       )
     );
   }
-  const predicate = (query: { queryKey: readonly unknown[] }) =>
-    isIdentityQuery(query.queryKey, cluster);
+  const predicate = (query: { queryKey: readonly unknown[]; state: { fetchStatus: string } }) =>
+    isIdentityQuery(query.queryKey, cluster) &&
+    !(
+      preserveActivePreOpen &&
+      (query.queryKey[0] === 'clusterPreOpen' ||
+        query.queryKey[0] === 'cluster-defined-settings') &&
+      query.state.fetchStatus === 'fetching'
+    );
   for (const clientRef of identityQueryClientRefs) {
     const client = clientRef.deref();
     if (!client) {
@@ -269,7 +285,9 @@ if (identityResetChannel) {
       dispatchCredentialsChanged(validCluster);
       return;
     }
-    resetAccessibleNamespacesLocally(validCluster);
+    resetAccessibleNamespacesLocally(validCluster, {
+      preserveActivePreOpen: event.data?.preserveActivePreOpen === true,
+    });
   };
 }
 
@@ -293,8 +311,14 @@ export function notifyTokenRefreshed(cluster?: string) {
  *
  * @param cluster - The cluster whose identity changed, or undefined for all.
  */
-export function resetAccessibleNamespaces(cluster?: string) {
-  const result = resetAccessibleNamespacesLocally(cluster);
-  identityResetChannel?.postMessage({ cluster });
+export function resetAccessibleNamespaces(
+  cluster?: string,
+  options?: { preserveActivePreOpen?: boolean }
+) {
+  const result = resetAccessibleNamespacesLocally(cluster, options);
+  identityResetChannel?.postMessage({
+    cluster,
+    preserveActivePreOpen: options?.preserveActivePreOpen === true,
+  });
   return result;
 }

@@ -334,6 +334,7 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 
 			auth.SetMultiplexerOwnerCookie(
 				w, r, clusterName, connectionID, c.BaseURL, c.SessionTTL)
+			w.Header().Set("X-Headlamp-Connection-Capability", connectionID)
 		} else if auth.GetMultiplexerOwnerCookie(r, clusterName) != "" {
 			reconnectRequired = true
 

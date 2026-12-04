@@ -645,6 +645,84 @@ func TestWebSocketKubeconfigPreservesResolvedConnectionKey(t *testing.T) {
 	assert.True(t, context.SharedDynamicCluster)
 }
 
+func TestWebSocketExplicitConnectionCapabilityPrecedesSharedCookie(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster: true, KubeConfigStore: store,
+		},
+	}}
+
+	const clusterName = "shared"
+
+	cookieCapability := "connection-" + strings.Repeat("a", 64)
+	explicitCapability := "connection-" + strings.Repeat("b", 64)
+
+	for capability, server := range map[string]string{
+		cookieCapability:   "https://cookie.example",
+		explicitCapability: "https://accepted.example",
+	} {
+		key := statelessContextKey(clusterName, capability)
+		require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+			Name:                 key,
+			Source:               kubeconfig.DynamicCluster,
+			SharedDynamicCluster: true,
+			Internal:             true,
+			Cluster:              &api.Cluster{Server: server},
+		}, key, time.Minute))
+	}
+
+	cookieRecorder := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(
+		cookieRecorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
+		clusterName, cookieCapability, "", 60)
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	request = mux.SetURLVars(request, map[string]string{"clusterName": clusterName})
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set(
+		"Sec-Websocket-Protocol",
+		"base64url.headlamp.connection.authorization.k8s.io."+explicitCapability)
+
+	for _, cookie := range cookieRecorder.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	key, err := c.getContextKeyForRequest(request)
+	require.NoError(t, err)
+	require.Equal(t, statelessContextKey(clusterName, explicitCapability), key)
+	selected, err := store.GetContext(key)
+	require.NoError(t, err)
+	assert.Equal(t, "https://accepted.example", selected.Cluster.Server)
+
+	assertWebSocketRejectsLegacyOwnerCookie(t, c, cookieRecorder, clusterName)
+}
+
+func assertWebSocketRejectsLegacyOwnerCookie(
+	t *testing.T,
+	c *HeadlampConfig,
+	cookieRecorder *httptest.ResponseRecorder,
+	clusterName string,
+) {
+	t.Helper()
+
+	legacyRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	legacyRequest = mux.SetURLVars(legacyRequest, map[string]string{"clusterName": clusterName})
+	legacyRequest.Header.Set("Upgrade", "websocket")
+	legacyRequest.Header.Set(
+		"Sec-Websocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io.local-owner")
+
+	for _, cookie := range cookieRecorder.Result().Cookies() {
+		legacyRequest.AddCookie(cookie)
+	}
+
+	_, err := c.getContextKeyForRequest(legacyRequest)
+	require.ErrorIs(t, err, errWebSocketConnectionCapabilityRequired)
+}
+
 func TestEvictedWebSocketCapabilityDoesNotFallbackToGlobalContext(t *testing.T) {
 	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{

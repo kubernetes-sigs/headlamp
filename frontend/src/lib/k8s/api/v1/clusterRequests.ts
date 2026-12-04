@@ -26,10 +26,14 @@ import {
   establishDynamicOwnerSession,
   requiresDynamicOwnerSession,
 } from '../../../../stateless/dynamicOwnerSession';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
+import {
+  rememberClusterConnectionCapability,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
@@ -207,15 +211,17 @@ export async function clusterRequest(
 
   let fullPath = path;
   let statelessRequest = false;
+  let statelessKubeconfig: string | null = null;
   if (cluster) {
-    const kubeconfig = await findKubeconfigByClusterName(cluster);
+    const kubeconfig = await resolveClusterRequestKubeconfig(cluster);
     if (kubeconfig !== null) {
+      statelessKubeconfig = kubeconfig;
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;
       statelessRequest = true;
     }
 
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeURIComponent(cluster)}`, path);
   }
 
   const controller = new AbortController();
@@ -256,6 +262,7 @@ export async function clusterRequest(
     requestData.headers = addBackstageAuthHeaders(requestData.headers);
   }
   let response: Response | undefined;
+  let requestIdentityGeneration = cluster ? getClusterIdentityGeneration(cluster) : '';
   let caughtError: unknown;
   let requestError: Error | undefined;
 
@@ -269,6 +276,7 @@ export async function clusterRequest(
       requiresDynamicOwnerSession(response) &&
       (await establishDynamicOwnerSession())
     ) {
+      requestIdentityGeneration = cluster ? getClusterIdentityGeneration(cluster) : '';
       response = await fetch(url, requestData);
     }
   } catch (err) {
@@ -304,6 +312,17 @@ export async function clusterRequest(
 
   if (cluster && response.headers.get('X-Headlamp-Auth-Changed') === '1') {
     notifyTokenRefreshed(cluster);
+  }
+  if (
+    cluster &&
+    statelessKubeconfig !== null &&
+    requestIdentityGeneration === getClusterIdentityGeneration(cluster)
+  ) {
+    rememberClusterConnectionCapability(
+      cluster,
+      statelessKubeconfig,
+      response.headers.get('X-Headlamp-Connection-Capability')
+    );
   }
 
   // The backend signals through this header that it wants a reload.

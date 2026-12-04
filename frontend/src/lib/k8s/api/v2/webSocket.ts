@@ -17,9 +17,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import {
+  ClusterPreparationPendingError,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from './connectionCapability';
 import { makeUrl } from './makeUrl';
 
 /**
@@ -156,17 +163,23 @@ export async function openWebSocket<T>(
   }
 
   if (cluster) {
-    path.unshift('clusters', cluster);
+    path.unshift('clusters', encodeURIComponent(cluster));
 
+    let kubeconfig: string | null = null;
     try {
-      const kubeconfig = await findKubeconfigByClusterName(cluster);
-
-      if (kubeconfig !== null) {
-        const userID = getUserIdFromLocalStorage();
-        protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
-      }
+      kubeconfig = await resolveClusterRequestKubeconfig(cluster);
     } catch (error) {
+      if (error instanceof ClusterPreparationPendingError) throw error;
       console.error('Error while finding kubeconfig:', error);
+    }
+    if (kubeconfig !== null) {
+      const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+      if (capability) {
+        protocols.push(`base64url.headlamp.connection.authorization.k8s.io.${capability}`);
+      }
+      protocols.push(`base64url.headlamp.authorization.k8s.io.${getUserIdFromLocalStorage()}`);
+    } else {
+      protocols.push(BACKEND_CONNECTION_PROTOCOL);
     }
   }
 

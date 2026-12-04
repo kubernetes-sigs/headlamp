@@ -130,19 +130,44 @@ describe('fetchSource', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null when clusterFetch rejects or fails', async () => {
+  it('propagates read failures rather than treating them as absent settings', async () => {
     vi.mocked(clusterFetch).mockRejectedValueOnce(new Error('Forbidden'));
 
-    const result = await fetchSource(clusterName, {
-      name: 'forbidden-settings',
-      type: 'Secret',
-    });
-
-    expect(result).toBeNull();
+    await expect(
+      fetchSource(clusterName, {
+        name: 'forbidden-settings',
+        type: 'Secret',
+      })
+    ).rejects.toThrow('Forbidden');
   });
 });
 
 describe('fetchAllClusterSettings', () => {
+  it('ignores inherited source properties for browser context names', async () => {
+    vi.mocked(clusterFetch).mockClear();
+
+    await expect(fetchAllClusterSettings({}, ['constructor', 'toString'])).resolves.toEqual({
+      settings: {},
+      completeClusters: [],
+    });
+    expect(clusterFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps wildcard settings for a __proto__ cluster as an own key', async () => {
+    vi.mocked(clusterFetch).mockResolvedValueOnce(
+      Response.json({ data: { 'settings.json': JSON.stringify({ retained: true }) } })
+    );
+
+    const result = await fetchAllClusterSettings(
+      { '*': [{ name: 'settings', type: 'ConfigMap' }] },
+      ['__proto__']
+    );
+
+    expect(Object.hasOwn(result.settings, '__proto__')).toBe(true);
+    expect(result.settings.__proto__).toEqual({ retained: true });
+    expect(result.completeClusters).toEqual(['__proto__']);
+  });
+
   it('continues past authoritative missing sources while retaining later settings', async () => {
     vi.mocked(clusterFetch)
       .mockRejectedValueOnce(new ApiError('not found', { status: 404 }))

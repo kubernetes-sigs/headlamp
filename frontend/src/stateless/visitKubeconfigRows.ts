@@ -17,7 +17,8 @@
 /** Visits rows synchronously and resolves only after the transaction commits. */
 export function visitKubeconfigRows<T>(
   mode: IDBTransactionMode,
-  visit: (cursor: IDBCursorWithValue | null) => { value: T } | undefined
+  visit: (cursor: IDBCursorWithValue | null) => { value: T } | undefined,
+  direction: IDBCursorDirection = 'next'
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open('kubeconfigs', 1);
@@ -65,7 +66,9 @@ export function visitKubeconfigRows<T>(
         transaction.abort();
       };
       try {
-        const cursorRequest = transaction.objectStore('kubeconfigStore').openCursor();
+        const cursorRequest = transaction
+          .objectStore('kubeconfigStore')
+          .openCursor(undefined, direction);
         cursorRequest.onsuccess = () => {
           try {
             const cursor = cursorRequest.result;

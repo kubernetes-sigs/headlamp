@@ -20,11 +20,24 @@ import WS from 'vitest-websocket-mock';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  beginClusterConnectionPreparation,
+  completeClusterConnectionPreparation,
+  failClusterConnectionPreparation,
+  getClusterConnectionCapability,
+  rememberClusterConnectionCapability,
+  resetPreparedClusterConnections,
+} from '../../../preparedClusterConnection';
+import { ensureClusterConnectionCapability } from './connectionCapability';
 import { openWebSocket, resetWebSocketsForTesting, useWebSockets } from './webSocket';
 import { BASE_WS_URL } from './webSocket';
 
 vi.mock('../../../cluster', () => ({
   getCluster: vi.fn(() => ''),
+}));
+vi.mock('./connectionCapability', () => ({
+  BACKEND_CONNECTION_PROTOCOL: 'headlamp.backend.connection.k8s.io',
+  ensureClusterConnectionCapability: vi.fn(),
 }));
 
 vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
@@ -64,6 +77,10 @@ function captureLegacySockets() {
 describe('useWebSockets', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetPreparedClusterConnections();
+    vi.mocked(ensureClusterConnectionCapability).mockImplementation(async (cluster, kubeconfig) =>
+      getClusterConnectionCapability(cluster, kubeconfig)
+    );
   });
 
   describe('openWebSocket protocols', () => {
@@ -138,7 +155,7 @@ describe('useWebSockets', () => {
         return socket;
       });
       vi.stubGlobal('WebSocket', WebSocketMock);
-      (findKubeconfigByClusterName as Mock).mockResolvedValue({});
+      (findKubeconfigByClusterName as Mock).mockResolvedValue('mock-kubeconfig');
       (getUserIdFromLocalStorage as Mock).mockReturnValue('stateless-user');
       setBackendToken(testCase.token);
 
@@ -160,6 +177,55 @@ describe('useWebSockets', () => {
       );
     });
 
+    it('bootstraps a capability before dialing an accepted connection', async () => {
+      const WebSocketMock = vi.fn(function () {
+        return { addEventListener: vi.fn(), binaryType: '' };
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      (findKubeconfigByClusterName as Mock).mockResolvedValue('accepted-kubeconfig');
+      (getUserIdFromLocalStorage as Mock).mockReturnValue('stateless-user');
+      vi.mocked(ensureClusterConnectionCapability).mockResolvedValue(
+        `connection-${'b'.repeat(64)}`
+      );
+
+      await openWebSocket('/api/v1/pods', {
+        cluster: 'test-cluster',
+        type: 'binary',
+        onMessage: vi.fn(),
+      });
+
+      expect(WebSocketMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.arrayContaining([
+          `base64url.headlamp.connection.authorization.k8s.io.connection-${'b'.repeat(64)}`,
+          'base64url.headlamp.authorization.k8s.io.stateless-user',
+        ])
+      );
+      expect(ensureClusterConnectionCapability).toHaveBeenCalledWith(
+        'test-cluster',
+        'accepted-kubeconfig'
+      );
+    });
+
+    it.each(['%41', '50%off'])('encodes the WebSocket cluster path segment %s', async cluster => {
+      const WebSocketMock = vi.fn(function () {
+        return { addEventListener: vi.fn(), binaryType: '' };
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+
+      await openWebSocket('/api/v1/pods', {
+        cluster,
+        type: 'binary',
+        onMessage: vi.fn(),
+      });
+
+      expect(WebSocketMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/clusters/${encodeURIComponent(cluster)}/api/v1/pods`),
+        expect.any(Array)
+      );
+    });
+
     it('uses default protocols without a cluster', async () => {
       const listeners: Record<string, EventListener> = {};
       const socket = {
@@ -171,6 +237,7 @@ describe('useWebSockets', () => {
       const WebSocketMock = vi.fn(function () {
         return socket;
       });
+
       vi.stubGlobal('WebSocket', WebSocketMock);
       const onMessage = vi.fn();
 
@@ -184,6 +251,64 @@ describe('useWebSockets', () => {
         'base64.binary.k8s.io',
       ]);
       expect(onMessage).toHaveBeenCalledWith('binary-data');
+    });
+
+    it.each(['pending', 'failed'])(
+      'keeps v2 stored WebSocket provenance while replacement is %s',
+      async state => {
+        const socket = { addEventListener: vi.fn(), binaryType: '' };
+        const WebSocketMock = vi.fn(function () {
+          return socket;
+        });
+        vi.stubGlobal('WebSocket', WebSocketMock);
+        completeClusterConnectionPreparation('test-cluster', {
+          stored: true,
+          kubeconfig: 'prepared-kubeconfig',
+        });
+        rememberClusterConnectionCapability(
+          'test-cluster',
+          'prepared-kubeconfig',
+          `connection-${'d'.repeat(64)}`
+        );
+        beginClusterConnectionPreparation('test-cluster');
+        if (state === 'failed') failClusterConnectionPreparation('test-cluster');
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+        vi.mocked(getUserIdFromLocalStorage).mockReturnValue('prepared-user');
+
+        await openWebSocket('/api/v1/pods', {
+          cluster: 'test-cluster',
+          type: 'binary',
+          onMessage: vi.fn(),
+        });
+
+        expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+        expect(WebSocketMock).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.arrayContaining([
+            'base64url.headlamp.authorization.k8s.io.prepared-user',
+            `base64url.headlamp.connection.authorization.k8s.io.connection-${'d'.repeat(64)}`,
+          ])
+        );
+      }
+    );
+
+    it('does not open a backend WebSocket before replacement preparation succeeds', async () => {
+      const WebSocketMock = vi.fn();
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      completeClusterConnectionPreparation('test-cluster', {
+        stored: false,
+        kubeconfig: null,
+      });
+      beginClusterConnectionPreparation('test-cluster');
+
+      await expect(
+        openWebSocket('/api/v1/pods', {
+          cluster: 'test-cluster',
+          type: 'binary',
+          onMessage: vi.fn(),
+        })
+      ).rejects.toThrow('Cluster test-cluster is still being prepared.');
+      expect(WebSocketMock).not.toHaveBeenCalled();
     });
   });
 

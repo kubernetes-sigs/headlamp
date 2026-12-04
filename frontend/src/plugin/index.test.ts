@@ -19,6 +19,7 @@ import {
   beforePluginStartupDeadline,
   fetchAndExecutePlugins,
   initializePlugins,
+  isPluginDevelopmentMode,
   loadMonacoEditorForPlugins,
   permissionSecretsFromApp,
 } from './index';
@@ -118,6 +119,20 @@ describe('private GitHub OAuth loader injection', () => {
   );
 });
 
+describe('isPluginDevelopmentMode', () => {
+  it('uses Electron development mode for a production renderer build', () => {
+    expect(isPluginDevelopmentMode(true, 'production')).toBe(true);
+  });
+
+  it('does not trust renderer development mode in a packaged Electron host', () => {
+    expect(isPluginDevelopmentMode(false, 'development')).toBe(false);
+  });
+
+  it('uses renderer development mode outside Electron', () => {
+    expect(isPluginDevelopmentMode(undefined, 'development')).toBe(true);
+  });
+});
+
 describe('beforePluginStartupDeadline', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -208,8 +223,83 @@ describe('plugin initialization', () => {
 
   afterEach(() => {
     window.plugins = originalPlugins;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('rejects discovery failure instead of treating it as a successful zero-plugin load', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('desktopApi', undefined);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 503 })));
+    window.plugins = {};
+    const onSettingsChange = vi.fn();
+    const rejection = expect(fetchAndExecutePlugins([], onSettingsChange, vi.fn())).rejects.toThrow(
+      'HTTP error: 503'
+    );
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejection;
+    expect(onSettingsChange).not.toHaveBeenCalled();
+  });
+
+  it.each(['source download', 'execution', 'initialization'])(
+    'rejects an actual %s failure before a provider can register a hook',
+    async failure => {
+      vi.stubGlobal('desktopApi', undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+          const url = String(input);
+          if (url.endsWith('/plugins')) {
+            return new Response(
+              JSON.stringify([
+                { path: 'plugins/example', name: 'example', type: 'user', source: 'user' },
+              ])
+            );
+          }
+          if (url.endsWith('/main.js')) {
+            if (failure === 'source download') return new Response('', { status: 503 });
+            return new Response(failure === 'execution' ? 'throw new Error("module failed")' : '');
+          }
+          if (url.endsWith('/package.json')) {
+            return new Response(
+              JSON.stringify({
+                name: 'example',
+                version: '1.0.0',
+                devDependencies: { '@kinvolk/headlamp-plugin': '0.13.0' },
+              })
+            );
+          }
+          throw new Error(`Unexpected plugin request: ${url}`);
+        })
+      );
+      window.plugins =
+        failure === 'initialization'
+          ? {
+              example: {
+                initialize: () => {
+                  throw new Error('module failed');
+                },
+              },
+            }
+          : {};
+      const result = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+      if (failure === 'source download') {
+        await expect(result).rejects.toMatchObject({ status: 503 });
+      } else {
+        await expect(result).rejects.toThrow('module failed');
+      }
+    }
+  );
+
+  it('allows a successful empty discovery without any registered modules', async () => {
+    vi.stubGlobal('desktopApi', undefined);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('[]')));
+    window.plugins = {};
+    await expect(fetchAndExecutePlugins([], vi.fn(), vi.fn())).resolves.toBeUndefined();
   });
 
   it('rejects failed plugin metadata downloads without publishing incomplete settings', async () => {
@@ -236,9 +326,118 @@ describe('plugin initialization', () => {
       fetchAndExecutePlugins([], onSettingsChange, onIncompatible)
     ).rejects.toMatchObject({ status: 503 });
 
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(onSettingsChange).not.toHaveBeenCalled();
     expect(onIncompatible).not.toHaveBeenCalled();
+  });
+
+  it('does not require sources for disabled, incompatible, or lower-priority plugins', async () => {
+    vi.stubGlobal('process', {
+      type: 'renderer',
+      env: process.env,
+      versions: process.versions,
+    });
+    vi.stubGlobal('desktopApi', undefined);
+    const metadata = [
+      { path: 'plugins/disabled', name: 'disabled', type: 'user', source: 'user' },
+      { path: 'plugins/incompatible', name: 'incompatible', type: 'user', source: 'user' },
+      { path: 'plugins/duplicate', name: 'duplicate', type: 'shipped', source: 'shipped' },
+      { path: 'user-plugins/duplicate', name: 'duplicate', type: 'user', source: 'user' },
+    ];
+    const fetchedSources: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+        const url = String(input);
+        if (url.endsWith('/plugins')) return Response.json(metadata);
+        if (url.endsWith('/main.js')) {
+          fetchedSources.push(url);
+          return url.includes('user-plugins/duplicate')
+            ? new Response('')
+            : new Response('', { status: 404 });
+        }
+        if (url.endsWith('/package.json')) {
+          const name = metadata.find(item => url.endsWith(`${item.path}/package.json`))!.name;
+          const incompatible = name === 'incompatible';
+          return Response.json({
+            name,
+            version: '1.0.0',
+            devDependencies: {
+              '@kinvolk/headlamp-plugin': incompatible ? '0.1.0' : '0.30.0',
+            },
+          });
+        }
+        throw new Error(`Unexpected plugin request: ${url}`);
+      })
+    );
+    window.plugins = {};
+    await fetchAndExecutePlugins(
+      [
+        {
+          name: 'disabled',
+          description: '',
+          homepage: '',
+          type: 'user',
+          source: 'user',
+          isEnabled: false,
+        },
+      ],
+      vi.fn(),
+      vi.fn()
+    );
+
+    expect(fetchedSources).toEqual([expect.stringContaining('user-plugins/duplicate/main.js')]);
+  });
+
+  it('does not read a corrupt manifest for an identified disabled desktop plugin', async () => {
+    vi.stubGlobal('process', {
+      type: 'renderer',
+      env: process.env,
+      versions: process.versions,
+    });
+    const disabled = {
+      path: 'plugins/disabled',
+      name: 'disabled-folder',
+      type: 'user',
+      source: 'user',
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+      const url = String(input);
+      if (url.endsWith('/plugins')) return Response.json([disabled]);
+      throw new SyntaxError(`Corrupt manifest request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('desktopApi', undefined);
+    window.plugins = {};
+    const onSettingsChange = vi.fn();
+
+    await expect(
+      fetchAndExecutePlugins(
+        [
+          {
+            name: 'disabled-package',
+            folderName: 'disabled-folder',
+            description: '',
+            homepage: '',
+            type: 'user',
+            source: 'user',
+            isEnabled: false,
+          },
+        ],
+        onSettingsChange,
+        vi.fn()
+      )
+    ).resolves.toBeUndefined();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onSettingsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        name: 'disabled-package',
+        folderName: 'disabled-folder',
+        isEnabled: false,
+        isLoaded: false,
+      }),
+    ]);
   });
 
   it.each([
@@ -289,6 +488,60 @@ describe('plugin initialization', () => {
     }
   );
 
+  it.each([
+    ['development', 'development', 'function'],
+    ['shipped', 'shipped', 'function'],
+    ['user', 'development', 'undefined'],
+    ['user', 'shipped', 'undefined'],
+  ] as const)(
+    'grants proxy arguments only for matching %s/%s metadata',
+    async (type, source, expected) => {
+      const callbacks = new Map<string, (value: Record<string, unknown>) => void>();
+      vi.stubGlobal('desktopApi', {
+        platform: 'darwin',
+        isDevelopment: true,
+        startClusterProxy: vi.fn(),
+        getDevelopmentPluginsEnabled: async () => true,
+        receive: (channel: string, callback: (value: Record<string, unknown>) => void) =>
+          callbacks.set(channel, callback),
+        send: () =>
+          callbacks.get('plugin-permission-secrets')?.({
+            startClusterProxy: '0123456789abcdef0123456789abcdef',
+          }),
+      });
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubGlobal('__proxyCapabilityKind', 'not-run');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+          const url = String(input);
+          if (url.endsWith('/plugins')) {
+            return new Response(
+              JSON.stringify([{ path: 'plugins/aks-desktop', name: 'aks-desktop', type, source }])
+            );
+          }
+          if (url.endsWith('/main.js')) {
+            return new Response('globalThis.__proxyCapabilityKind = typeof startClusterProxy;');
+          }
+          if (url.endsWith('/package.json')) {
+            return new Response(
+              JSON.stringify({
+                name: 'aks-desktop',
+                version: '1.0.0',
+                type: 'development',
+                devDependencies: { '@kinvolk/headlamp-plugin': '0.13.0' },
+              })
+            );
+          }
+          throw new Error(`Unexpected plugin request: ${url}`);
+        })
+      );
+      window.plugins = {};
+      await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+      expect(Reflect.get(globalThis, '__proxyCapabilityKind')).toBe(expected);
+    }
+  );
+
   it('gives each plugin a registry and continues after one plugin fails', async () => {
     const error = new Error('initialization failed');
     const broken = vi.fn(() => {
@@ -298,7 +551,7 @@ describe('plugin initialization', () => {
     const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
     window.plugins = { broken: { initialize: broken }, healthy: { initialize: healthy } };
 
-    await initializePlugins();
+    await expect(initializePlugins()).rejects.toBe(error);
 
     expect(broken).toHaveBeenCalledWith(expect.any(Registry));
     expect(healthy).toHaveBeenCalledWith(expect.any(Registry));

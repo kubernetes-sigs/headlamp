@@ -20,16 +20,33 @@ import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
-import { KubeconfigObject } from '../lib/k8s/kubeconfig';
+import {
+  beginClusterConnectionContextMutation,
+  beginClusterConnectionKubeconfigMutation,
+  beginPreparationOwnedKubeconfigMutation,
+  completeClusterConnectionContextMutation,
+  completeClusterConnectionPreparation,
+  completedConnectionNeedsReplacement,
+  findStoredKubeconfigInSnapshot,
+  getAcceptedStoredKubeconfigs,
+  isActivePreparationOwnedKubeconfig,
+  isCredentialOnlyKubeconfigReplacement,
+  reconcileCompletedKubeconfigImports,
+  rememberAcceptedStoredKubeconfigs,
+} from '../lib/preparedClusterConnection';
+import { hasClusterPreOpenHooks } from '../plugin/clusterPreOpen';
 import {
   ConfigState,
   setStatelessClustersUnavailable,
   setStatelessConfig,
+  setStatelessConfigError,
 } from '../redux/configSlice';
 import store from '../redux/stores/store';
+import { fingerprintStatelessConfig, fingerprintStatelessConnections } from './configFingerprint';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
+import { findMatchingContexts } from './findMatchingContexts';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
@@ -172,8 +189,15 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
  * @throws Error if IndexedDB is not supported.
  * @throws Error if the kubeconfig is invalid.
  */
-export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+export function storeStatelessClusterKubeconfig(
+  kubeconfig: string,
+  cluster?: string,
+  preparationOwned = false
+): Promise<void> {
+  const mutation = preparationOwned
+    ? beginPreparationOwnedKubeconfigMutation(kubeconfig, cluster)
+    : beginClusterConnectionKubeconfigMutation(kubeconfig, cluster);
+  const operation = new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('kubeconfigs', 1) as any;
 
     // The onupgradeneeded event is fired when the database is created for the first time.
@@ -189,26 +213,31 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
       const db = event.target ? event.target.result : null;
 
       if (db) {
-        const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
-        const store = transaction.objectStore('kubeconfigStore');
+        try {
+          const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
+          const store = transaction.objectStore('kubeconfigStore');
 
-        const newItem = { kubeconfig: kubeconfig };
-        const addRequest = store.add(newItem);
+          const newItem = { kubeconfig: kubeconfig };
+          const addRequest = store.add(newItem);
 
-        // The onsuccess event is fired when the request has succeeded.
-        // This is where you handle the results of the request.
-        addRequest.onsuccess = function requestSuccess() {
-          console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
-        };
+          // The onsuccess event is fired when the request has succeeded.
+          // This is where you handle the results of the request.
+          addRequest.onsuccess = function requestSuccess() {
+            console.debug('Kubeconfig added to IndexedDB');
+            resolve(); // Resolve the promise when the kubeconfig is successfully added
+          };
 
-        // The onerror event is fired when the request has failed.
-        // This is where you handle the error.
-        addRequest.onerror = function requestError(event: Event) {
-          const errorEvent = event as DatabaseErrorEvent;
-          console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
-          reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
-        };
+          // The onerror event is fired when the request has failed.
+          // This is where you handle the error.
+          addRequest.onerror = function requestError(event: Event) {
+            const errorEvent = event as DatabaseErrorEvent;
+            console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
+            reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
+          };
+        } catch (error) {
+          db.close();
+          reject(error);
+        }
       } else {
         console.error('Failed to open IndexedDB');
         reject('Failed to open IndexedDB');
@@ -219,6 +248,23 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
     // This is where you handle errors.
     request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
   });
+  return operation.then(
+    () => {
+      const committedClusters = mutation.commit();
+      if (!hasClusterPreOpenHooks()) {
+        for (const committedCluster of committedClusters) {
+          completeClusterConnectionPreparation(committedCluster, {
+            stored: true,
+            kubeconfig,
+          });
+        }
+      }
+    },
+    error => {
+      mutation.rollback();
+      throw error;
+    }
+  );
 }
 
 /**
@@ -239,46 +285,49 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
      * Once the database is opened, it creates a transaction and an object store.
      * It returns all the kubeconfigs from the object store.
      * */
-    request.onsuccess = function handleDatabaseSuccess() {
-      const db = request.result;
+    request.onsuccess = function handleDatabaseSuccess(event: Event) {
+      const db = (event.target as IDBOpenDBRequest)?.result;
 
       if (db) {
-        let transaction: IDBTransaction;
+        const fail = (error: unknown) => {
+          db.close();
+          console.error(error);
+          reject(error);
+        };
         try {
-          transaction = db.transaction(['kubeconfigStore'], 'readonly');
+          const transaction = db.transaction(['kubeconfigStore'], 'readonly');
+          transaction.oncomplete = () => db.close();
+          transaction.onerror = () => fail(transaction.error);
+          transaction.onabort = () => fail(new Error('Failed to read IndexedDB'));
+          const store = transaction.objectStore('kubeconfigStore');
+          const kubeconfigs: string[] = [];
+
+          const cursorRequest = store.openCursor();
+          cursorRequest.onsuccess = function storeSuccess(event: Event) {
+            try {
+              const successEvent = event as CursorSuccessEvent;
+              const cursor = successEvent.target.result;
+              if (cursor) {
+                kubeconfigs.push(cursor.value.kubeconfig);
+                cursor.continue();
+              } else {
+                resolve(kubeconfigs);
+              }
+            } catch (error) {
+              fail(error);
+            }
+          };
+          cursorRequest.onerror = (event: Event) => {
+            const error = (event as DatabaseErrorEvent).target?.error;
+            if (error?.name === 'AbortError' || transaction.error?.name === 'AbortError') {
+              fail(new Error('Failed to read IndexedDB'));
+            } else {
+              handleDataBaseError(event as DatabaseErrorEvent, fail);
+            }
+          };
         } catch (error) {
-          db.close();
-          console.error(error);
-          reject(error);
-          return;
+          fail(error);
         }
-        const store = transaction.objectStore('kubeconfigStore');
-
-        const kubeconfigs: string[] = [];
-        transaction.oncomplete = () => {
-          db.close();
-          resolve(kubeconfigs);
-        };
-        transaction.onabort = () => {
-          db.close();
-          const error = transaction.error ?? new Error('Failed to read IndexedDB');
-          console.error(error);
-          reject(error);
-        };
-
-        /** The onsuccess event is fired when the request has succeeded.
-         * This is where you handle the results of the request.
-         * The result is the cursor. It is used to iterate through the object store.
-         * The cursor is null when there are no more objects to iterate through.
-         * */
-        store.openCursor().onsuccess = function storeSuccess(event: Event) {
-          const successEvent = event as CursorSuccessEvent;
-          const cursor = successEvent.target.result;
-          if (cursor) {
-            kubeconfigs.push(cursor.value.kubeconfig);
-            cursor.continue();
-          }
-        };
       } else {
         reject('Failed to open IndexedDB');
       }
@@ -288,49 +337,6 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
     // This is where you handle errors.
     request.onerror = event => handleDataBaseError(event as DatabaseErrorEvent, reject);
   });
-}
-
-/**
- * Finds the kubeconfig and context with the matching cluster name or custom name in headlamp_info.
- * @param clusterID The ID for a cluster, composed of the kubeconfig path and cluster name
- * @param clusterName The name of the cluster to find.
- * @param parsedKubeconfig The parsed kubeconfig object.
- * @returns An object containing the matching kubeconfig and context.
- */
-export function findMatchingContexts(
-  clusterName: string,
-  parsedKubeconfig: KubeconfigObject,
-  clusterID?: string
-) {
-  let matchingContext;
-  let matchingKubeconfig;
-
-  // Note: currently clusterID is being used for non dynamic clusters only
-  if (clusterID) {
-    // Find source for the kubeconfig
-    const source = parsedKubeconfig.contexts.find(
-      context => context.context.clusterID === clusterID
-    )?.context.source;
-
-    // Find the context with the matching clusterID
-    if (source === 'kubeconfig') {
-      matchingKubeconfig = parsedKubeconfig.contexts.find(
-        context => context.context.clusterID === clusterID
-      );
-    }
-  } else {
-    // Find the context with the matching cluster name or custom name in headlamp_info
-    matchingContext = parsedKubeconfig.contexts.find(
-      context =>
-        context.name === clusterName ||
-        context.context.extensions?.find(extension => extension.name === 'headlamp_info')?.extension
-          .customName === clusterName
-    );
-
-    matchingKubeconfig = parsedKubeconfig.contexts.find(context => context.name === clusterName);
-  }
-
-  return { matchingKubeconfig, matchingContext };
 }
 
 /**
@@ -352,14 +358,15 @@ export async function findAndReplaceKubeconfig(
 ): Promise<void> {
   try {
     // First try to find the existing kubeconfig
-    const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
+    const existingKubeconfig = await findKubeconfigByClusterName(clusterName, undefined, true);
 
     if (existingKubeconfig) {
+      beginClusterConnectionContextMutation(existingKubeconfig, clusterName);
       // If found, delete the old one
       // Note: If deletion fails, we continue with storing the new kubeconfig
       // to ensure the new configuration is applied
       try {
-        await deleteClusterKubeconfig(clusterName);
+        await deleteClusterKubeconfig(clusterName, undefined, true);
       } catch (deleteError) {
         console.warn(
           `Failed to delete existing kubeconfig for cluster ${clusterName}, but continuing with replacement:`,
@@ -367,10 +374,22 @@ export async function findAndReplaceKubeconfig(
         );
       }
       // Store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
+      await storeStatelessClusterKubeconfig(kubeconfig, clusterName, true);
+      if (
+        !hasClusterPreOpenHooks() ||
+        isCredentialOnlyKubeconfigReplacement(existingKubeconfig, kubeconfig)
+      ) {
+        completeClusterConnectionContextMutation(existingKubeconfig, kubeconfig, clusterName);
+      }
     } else if (create) {
       // If not found and create is true, store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
+      await storeStatelessClusterKubeconfig(kubeconfig, clusterName, true);
+      if (!hasClusterPreOpenHooks()) {
+        completeClusterConnectionPreparation(clusterName, {
+          stored: true,
+          kubeconfig,
+        });
+      }
     } else {
       // If not found and create is false, throw error
       throw new Error(
@@ -431,114 +450,173 @@ export function isEqualClusterConfigs(
   });
 }
 
-let pendingStatelessRefresh: Promise<void> | undefined;
-// Browser-stored kubeconfigs the store's stateless clusters were last loaded from, or undefined
-// before a successful load
-let loadedStatelessInputs: unknown[] | undefined;
-
-/**
- * Whether the browser-stored kubeconfigs are still the ones the stateless clusters were last
- * loaded from. A store that cannot be read counts as changed.
- */
-async function statelessInputsUnchanged(): Promise<boolean> {
-  if (loadedStatelessInputs === undefined) return false;
-  try {
-    return _.isEqual((await getStatelessClusterKubeConfigs()) ?? [], loadedStatelessInputs);
-  } catch {
-    return false;
-  }
-}
+// Explicit replacement loads supersede older results; polling joins the current load.
+let latestStatelessConfigLoad = 0;
+let pendingStatelessConfigLoad: Promise<void> | undefined;
 
 /**
  * Parses the cluster config from the backend and updates the redux store
  * if the present stored config is different from the fetched one.
+ * Periodic callers coalesce so a slow load can settle without an unbounded queue.
+ * Explicit callers (including Retry) replace an in-flight load by default.
  */
-export function fetchStatelessClusterKubeConfigs(dispatch: any): Promise<void> {
-  if (!pendingStatelessRefresh) {
-    pendingStatelessRefresh = enqueueConfigOperation(() =>
-      refreshStatelessClusterKubeConfigs(dispatch)
-    )
-      .then(loaded => {
-        if (loaded && store.getState().config.statelessClustersUnavailable) {
-          dispatch(setStatelessClustersUnavailable(false));
-        }
-      })
-      .catch(async (err: Error) => {
-        console.error('Error getting config:', err);
-        // Finish the initial load without these clusters rather than block the app on it, but
-        // record that they are unknown: projects may have namespaces in them.
-        if (store.getState().config.statelessClusters === null) {
-          loadedStatelessInputs = undefined;
-          dispatch(setStatelessConfig({ statelessClusters: {} }));
-          dispatch(setStatelessClustersUnavailable(true));
-          return;
-        }
-        // Clusters loaded earlier stay shown, but once the stored kubeconfigs changed (e.g. a
-        // newly imported one) they are no longer the whole inventory, so project operations
-        // that need every cluster stay blocked until a load succeeds.
-        if (
-          !store.getState().config.statelessClustersUnavailable &&
-          !(await statelessInputsUnchanged())
-        ) {
-          dispatch(setStatelessClustersUnavailable(true));
-        }
-      })
-      .finally(() => {
-        pendingStatelessRefresh = undefined;
-      });
-  }
-  return pendingStatelessRefresh;
+export function fetchStatelessClusterKubeConfigs(
+  dispatch: any,
+  { coalesce = false }: { coalesce?: boolean } = {}
+): Promise<void> {
+  if (coalesce && pendingStatelessConfigLoad) return pendingStatelessConfigLoad;
+  const load = ++latestStatelessConfigLoad;
+  const operation = () => loadStatelessClusterKubeConfigs(dispatch, load);
+  const pending = (coalesce ? enqueueConfigOperation(operation) : operation())
+    .catch((error: unknown) => {
+      console.error('Error getting config:', error);
+    })
+    .finally(() => {
+      if (pendingStatelessConfigLoad === pending) pendingStatelessConfigLoad = undefined;
+    });
+  pendingStatelessConfigLoad = pending;
+  return pending;
 }
 
-/**
- * Loads the browser-stored clusters into the store.
- *
- * @returns Whether the stored clusters are now loaded; false when a newer change to them made
- *          this result stale.
- */
-async function refreshStatelessClusterKubeConfigs(dispatch: any): Promise<boolean> {
-  const config = await getStatelessClusterKubeConfigs();
+async function loadStatelessClusterKubeConfigs(dispatch: any, load: number) {
+  try {
+    const config = await getStatelessClusterKubeConfigs();
+    if (load !== latestStatelessConfigLoad) return;
 
-  if (!config || config.length === 0) {
-    const statelessClusters = store.getState().config.statelessClusters;
-    // Null means not loaded yet, so an empty result is recorded too.
-    if (statelessClusters === null || Object.keys(statelessClusters).length > 0) {
-      dispatch(setStatelessConfig({ statelessClusters: {} }));
+    if (!config || config.length === 0) {
+      const fingerprint = fingerprintStatelessConfig(config ?? []);
+      const connectionFingerprint = fingerprintStatelessConnections(config ?? []);
+      const acceptedConfig = await getStatelessClusterKubeConfigs();
+      if (load !== latestStatelessConfigLoad || !_.isEqual(config, acceptedConfig)) return;
+      const statelessClusters = store.getState().config.statelessClusters;
+      const currentConfig = store.getState().config;
+      const nextRevision =
+        currentConfig.statelessConfigConnectionFingerprint !== connectionFingerprint
+          ? (currentConfig.statelessConfigRevision ?? 0) + 1
+          : currentConfig.statelessConfigRevision ?? 0;
+      rememberAcceptedStoredKubeconfigs(nextRevision, acceptedConfig);
+      if (
+        statelessClusters === null ||
+        Object.keys(statelessClusters).length > 0 ||
+        store.getState().config.statelessConfigFingerprint !== fingerprint ||
+        !store.getState().config.statelessConfigLoaded
+      ) {
+        dispatch(
+          setStatelessConfig({
+            statelessClusters: {},
+            statelessConfigFingerprint: fingerprint,
+            statelessConfigConnectionFingerprint: connectionFingerprint,
+          })
+        );
+      }
+      if (store.getState().config.statelessConfigError) {
+        dispatch(setStatelessConfigError(null));
+      }
+      if (store.getState().config.statelessClustersUnavailable) {
+        dispatch(setStatelessClustersUnavailable(false));
+      }
+      return;
     }
-    loadedStatelessInputs = config ?? [];
-    return true;
-  }
 
-  const headers = addBackstageAuthHeaders(JSON_HEADERS);
-  const clusterReq = {
-    kubeconfigs: config,
-  };
+    const headers = addBackstageAuthHeaders(JSON_HEADERS);
+    const clusterReq = {
+      kubeconfigs: config,
+    };
 
-  return request(
-    '/parseKubeConfig',
-    {
-      method: 'POST',
-      body: JSON.stringify(clusterReq),
-      headers: {
-        ...headers,
-        ...getHeadlampAPIHeaders(),
+    const parsed = (await request(
+      '/parseKubeConfig',
+      {
+        method: 'POST',
+        body: JSON.stringify(clusterReq),
+        headers: {
+          ...headers,
+          ...getHeadlampAPIHeaders(),
+        },
       },
-    },
-    false,
-    false
-  ).then(async (parsed: ParsedConfig) => {
-    if (!_.isEqual(config, await getStatelessClusterKubeConfigs())) {
-      return false;
-    }
+      false,
+      false
+    )) as ParsedConfig;
+    const acceptedConfig = await getStatelessClusterKubeConfigs();
+    if (load !== latestStatelessConfigLoad || !_.isEqual(config, acceptedConfig)) return;
+    const fingerprint = fingerprintStatelessConfig(acceptedConfig);
+    const connectionFingerprint = fingerprintStatelessConnections(acceptedConfig);
+    const finalConfig = await getStatelessClusterKubeConfigs();
+    if (load !== latestStatelessConfigLoad || !_.isEqual(acceptedConfig, finalConfig)) return;
     const nextState = toStatelessConfigState(parsed);
     const statelessClusters = store.getState().config.statelessClusters;
-
-    if (isEqualClusterConfigs(statelessClusters, nextState.statelessClusters)) {
-      dispatch(setStatelessConfig(nextState));
+    const currentConfig = store.getState().config;
+    const externalCredentialRefresh =
+      hasClusterPreOpenHooks() &&
+      currentConfig.statelessConfigFingerprint !== fingerprint &&
+      currentConfig.statelessConfigConnectionFingerprint === connectionFingerprint &&
+      Object.keys(nextState.statelessClusters).some(cluster => {
+        const kubeconfig = findStoredKubeconfigInSnapshot(cluster, finalConfig);
+        return !!kubeconfig && completedConnectionNeedsReplacement(cluster, kubeconfig);
+      });
+    const snapshotChanged =
+      currentConfig.statelessConfigFingerprint !== fingerprint ||
+      currentConfig.statelessConfigConnectionFingerprint !== connectionFingerprint;
+    const preparationOwnedUpdate =
+      snapshotChanged &&
+      Object.keys(nextState.statelessClusters).some(cluster => {
+        const kubeconfig = findStoredKubeconfigInSnapshot(cluster, finalConfig);
+        return !!kubeconfig && isActivePreparationOwnedKubeconfig(cluster, kubeconfig);
+      });
+    const previousSnapshot = preparationOwnedUpdate
+      ? getAcceptedStoredKubeconfigs(currentConfig.statelessConfigRevision ?? 0)
+      : [];
+    const unrelatedConnectionUpdate =
+      preparationOwnedUpdate &&
+      Object.keys(nextState.statelessClusters).some(cluster => {
+        const previousKubeconfig = findStoredKubeconfigInSnapshot(cluster, previousSnapshot);
+        const kubeconfig = findStoredKubeconfigInSnapshot(cluster, finalConfig);
+        return (
+          kubeconfig !== previousKubeconfig &&
+          !!kubeconfig &&
+          !isActivePreparationOwnedKubeconfig(cluster, kubeconfig)
+        );
+      });
+    const preservePreparationRevision = preparationOwnedUpdate && !unrelatedConnectionUpdate;
+    const nextRevision =
+      !preservePreparationRevision &&
+      (currentConfig.statelessConfigConnectionFingerprint !== connectionFingerprint ||
+        externalCredentialRefresh)
+        ? (currentConfig.statelessConfigRevision ?? 0) + 1
+        : currentConfig.statelessConfigRevision ?? 0;
+    rememberAcceptedStoredKubeconfigs(nextRevision, finalConfig);
+    reconcileCompletedKubeconfigImports();
+    if (
+      isEqualClusterConfigs(statelessClusters, nextState.statelessClusters) ||
+      store.getState().config.statelessConfigFingerprint !== fingerprint ||
+      !store.getState().config.statelessConfigLoaded
+    ) {
+      dispatch(
+        setStatelessConfig({
+          ...nextState,
+          statelessConfigFingerprint: fingerprint,
+          statelessConfigConnectionFingerprint: connectionFingerprint,
+          advanceStatelessConfigRevision: externalCredentialRefresh && !preservePreparationRevision,
+          preserveStatelessConfigRevision: preservePreparationRevision,
+        })
+      );
     }
-    loadedStatelessInputs = config;
-    return true;
-  });
+    if (store.getState().config.statelessConfigError) {
+      dispatch(setStatelessConfigError(null));
+    }
+    if (store.getState().config.statelessClustersUnavailable) {
+      dispatch(setStatelessClustersUnavailable(false));
+    }
+  } catch (error) {
+    if (load !== latestStatelessConfigLoad) return;
+    console.error('Error getting stateless config:', error);
+    dispatch(
+      setStatelessConfigError(
+        error instanceof Error && error.message ? error.message : 'Error getting stateless config'
+      )
+    );
+    dispatch(setStatelessClustersUnavailable(true));
+    throw error;
+  }
 }
 
 const exportFunctions = {
@@ -553,5 +631,7 @@ const exportFunctions = {
   // @deprecated - use isEqualClusterConfigs instead
   processClusterComparison: isEqualClusterConfigs,
 };
+
+export { findMatchingContexts };
 
 export default exportFunctions;

@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { findMatchingContexts } from './findMatchingContexts';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -33,21 +33,28 @@ export function findKubeconfigByClusterName(
   /** The name of the cluster to find */
   clusterName: string,
   /** The ID for a cluster, composed of the kubeconfig path and cluster name */
-  clusterID?: string
+  clusterID?: string,
+  /** Whether raw kubeconfig context names may be used for mutation-only refreshes. */
+  includeRawAliases = false
 ): Promise<string | null> {
-  return visitKubeconfigRows<string | null>('readonly', cursor => {
-    if (!cursor) {
-      return { value: null };
-    }
-    const kubeconfig = cursor.value.kubeconfig;
-    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(
-      clusterName,
-      parsed,
-      clusterID
-    );
-    if (matchingKubeconfig || matchingContext) {
-      return { value: kubeconfig };
-    }
-  });
+  return visitKubeconfigRows<string | null>(
+    'readonly',
+    cursor => {
+      if (!cursor) {
+        return { value: null };
+      }
+      const kubeconfig = cursor.value.kubeconfig;
+      const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+      const { matchingKubeconfig, matchingContext } = findMatchingContexts(
+        clusterName,
+        parsed,
+        clusterID,
+        includeRawAliases
+      );
+      if (matchingKubeconfig || matchingContext) {
+        return { value: kubeconfig };
+      }
+    },
+    'prev'
+  );
 }

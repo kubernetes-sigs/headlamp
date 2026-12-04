@@ -21,6 +21,10 @@ import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import {
+  rememberClusterConnectionCapability,
+  resetPreparedClusterConnections,
+} from '../../../preparedClusterConnection';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import {
   createWebSocketManagerForTesting,
@@ -62,7 +66,7 @@ vi.mock('./makeUrl', () => ({
 }));
 
 const clusterName = 'test-cluster';
-const userId = 'test-user';
+const userId = 'headlamp.backend.connection.k8s.io';
 const mockClusterFetch = vi.fn();
 
 async function receiveAckedWatch(server: WS) {
@@ -87,6 +91,7 @@ describe('WebSocket Multiplexer', () => {
   beforeEach(() => {
     vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     vi.clearAllMocks();
+    resetPreparedClusterConnections();
     mockClusterFetch.mockResolvedValue({
       headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
     });
@@ -95,7 +100,7 @@ describe('WebSocket Multiplexer', () => {
     onError = vi.fn();
     (getCluster as ReturnType<typeof vi.fn>).mockReturnValue(clusterName);
     (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue(userId);
-    (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(null);
 
     // Mock console.error for all tests
     originalConsoleError = console.error;
@@ -213,6 +218,118 @@ describe('WebSocket Multiplexer', () => {
       await receiveAckedWatch(mockServer);
 
       expect(WebSocketManager.socketMultiplexer).not.toBe(initial);
+    });
+
+    it('keeps a multiplexed watch bound to its accepted capability after a cookie replacement', async () => {
+      const capability = `connection-${'a'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, capability);
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+        retryWatch: true,
+      });
+      const initial = await receiveAckedWatch(mockServer);
+      expect(initial.userId).toBe(capability);
+      const nextCapability = `connection-${'c'.repeat(64)}`;
+      mockClusterFetch.mockImplementationOnce(async () => {
+        rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+        return {
+          headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+        };
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', {
+          detail: { cluster: clusterName },
+        })
+      );
+      const reconnected = await receiveAckedWatch(mockServer);
+
+      expect(reconnected.userId).toBe(nextCapability);
+      expect(WebSocketManager.socketMultiplexer).not.toBeNull();
+    });
+
+    it('bootstraps a capability before watching a newly accepted replacement', async () => {
+      const capability = `connection-${'b'.repeat(64)}`;
+      const replacementKubeconfig = 'replacement-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        replacementKubeconfig
+      );
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+        })
+        .mockImplementationOnce(async () => {
+          rememberClusterConnectionCapability(clusterName, replacementKubeconfig, capability);
+          return {
+            headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+          };
+        });
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
+      const request = await receiveAckedWatch(mockServer);
+
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+      expect(request.userId).toBe(capability);
+    });
+
+    it('closes the old upstream route before replacing a connected capability', async () => {
+      const firstCapability = `connection-${'a'.repeat(64)}`;
+      const nextCapability = `connection-${'b'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
+      const nextListener = vi.fn();
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
+      await receiveAckedWatch(mockServer);
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', nextListener, onError);
+      const close = JSON.parse((await mockServer.nextMessage) as string);
+      const request = await receiveAckedWatch(mockServer);
+
+      expect(close).toMatchObject({
+        type: 'CLOSE',
+        userId: firstCapability,
+      });
+      expect(request).toMatchObject({
+        type: 'REQUEST',
+        userId: nextCapability,
+      });
+    });
+
+    it('replaces an in-flight request before the old capability is acknowledged', async () => {
+      const firstCapability = `connection-${'d'.repeat(64)}`;
+      const nextCapability = `connection-${'e'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+        retryWatch: true,
+      });
+      const initial = JSON.parse((await mockServer.nextMessage) as string);
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', vi.fn(), onError, {
+        retryWatch: true,
+      });
+      const close = JSON.parse((await mockServer.nextMessage) as string);
+      const replacement = await receiveAckedWatch(mockServer);
+
+      expect(initial.userId).toBe(firstCapability);
+      expect(close).toMatchObject({
+        type: 'CLOSE',
+        userId: firstCapability,
+      });
+      expect(replacement.userId).toBe(nextCapability);
+      expect(replacement.requestId).not.toBe(initial.requestId);
     });
 
     it('shares reconnect generations with every active manager', async () => {

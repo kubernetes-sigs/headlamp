@@ -18,14 +18,31 @@ import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as yaml from 'js-yaml';
 import { decodeBase64 } from '../../helpers/base64';
+import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../lib/themes';
+import { setStatelessConfig } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
+import {
+  fingerprintStatelessConfig,
+  fingerprintStatelessConnections,
+} from '../../stateless/configFingerprint';
 import { TestContext } from '../../test';
 import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader';
 
 vi.mock('../../lib/k8s/api/v1/clusterApi', async importOriginal => ({
   ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterApi')>()),
   setCluster: vi.fn(),
+}));
+
+const { mockGetAccepted, mockRememberImported } = vi.hoisted(() => ({
+  mockGetAccepted: vi.fn(),
+  mockRememberImported: vi.fn(),
+}));
+vi.mock('../../lib/preparedClusterConnection', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/preparedClusterConnection')>()),
+  getAcceptedStoredKubeconfigs: mockGetAccepted,
+  rememberImportedStoredKubeconfig: mockRememberImported,
 }));
 
 function config(name: string) {
@@ -72,6 +89,10 @@ describe('KubeConfigLoader', () => {
   beforeEach(() => {
     vi.mocked(setCluster).mockReset();
     vi.mocked(setCluster).mockResolvedValue({ clusters: [] });
+    mockGetAccepted.mockReset();
+    mockGetAccepted.mockReturnValue([]);
+    mockRememberImported.mockReset();
+    mockRememberImported.mockImplementation((_previous, _next, kubeconfig) => [kubeconfig]);
   });
 
   afterEach(() => {
@@ -100,6 +121,85 @@ describe('KubeConfigLoader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('Clusters successfully set up!');
     expect(submittedConfig()).toMatchObject(config('second'));
+  });
+
+  it('publishes an imported kubeconfig snapshot before exposing the new cluster', async () => {
+    const { input } = renderLoader();
+    await importFiles(input, [file('imported.yaml', config('imported'))]);
+    vi.mocked(setCluster).mockImplementation(async () => ({
+      clusters: [{ name: 'imported', auth_type: '' }],
+    }));
+    const previousRevision = store.getState().config.statelessConfigRevision ?? 0;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Clusters successfully set up!');
+
+    const submittedKubeconfig = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+    expect(submittedKubeconfig).toBeDefined();
+    expect(mockRememberImported).toHaveBeenCalledWith(
+      previousRevision,
+      previousRevision + 1,
+      submittedKubeconfig
+    );
+    expect(store.getState().config.statelessConfigRevision).toBe(previousRevision + 1);
+    expect(store.getState().config.statelessConfigFingerprint).toBe(
+      fingerprintStatelessConfig([submittedKubeconfig!])
+    );
+    expect(store.getState().config.statelessConfigConnectionFingerprint).toBe(
+      fingerprintStatelessConnections([submittedKubeconfig!])
+    );
+  });
+
+  it('keeps initial discovery gated when an import publishes a partial map', async () => {
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: null,
+        statelessConfigLoaded: false,
+      })
+    );
+    const { input } = renderLoader();
+    await importFiles(input, [file('partial.yaml', config('partial'))]);
+    vi.mocked(setCluster).mockResolvedValue({
+      clusters: [{ name: 'partial', auth_type: '' }],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Clusters successfully set up!');
+
+    const state = store.getState().config;
+    expect(state.statelessClusters).toHaveProperty('partial');
+    expect(state.statelessConfigLoaded).toBe(false);
+    expect(
+      clusterConfigReadiness(
+        { backend: { name: 'backend' } as any },
+        { ...state, isDynamicClusterEnabled: true }
+      ).ready
+    ).toBe(false);
+  });
+
+  it('does not append an import that a periodic load already accepted', async () => {
+    const { input } = renderLoader();
+    await importFiles(input, [file('accepted.yaml', config('accepted'))]);
+    let resolveImport!: (value: { clusters: { name: string; auth_type: string }[] }) => void;
+    vi.mocked(setCluster).mockReturnValueOnce(
+      new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
+    const submittedKubeconfig = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+    expect(submittedKubeconfig).toBeDefined();
+    mockGetAccepted.mockReturnValue([submittedKubeconfig]);
+    resolveImport({ clusters: [{ name: 'accepted', auth_type: '' }] });
+    await screen.findByText('Clusters successfully set up!');
+
+    expect(mockRememberImported).not.toHaveBeenCalled();
+    expect(store.getState().config.statelessConfigFingerprint).toBe(
+      fingerprintStatelessConfig([submittedKubeconfig!])
+    );
+    expect(store.getState().config.statelessConfigConnectionFingerprint).toBe(
+      fingerprintStatelessConnections([submittedKubeconfig!])
+    );
   });
 
   it('accepts multiple files via drag and drop', async () => {
