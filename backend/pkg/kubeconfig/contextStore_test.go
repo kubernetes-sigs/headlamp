@@ -17,6 +17,8 @@ limitations under the License.
 package kubeconfig_test
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,6 +109,94 @@ func TestContextStoreConditionalUpdate(t *testing.T) {
 	require.ErrorIs(t, store.UpdateContextIfCurrent(replacement, original.Copy()), cache.ErrNotFound)
 	_, err = store.GetContext("test")
 	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestContextStoreAddContextsIfAbsent(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:   "protected",
+		Source: kubeconfig.InCluster,
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	err := store.AddContextsIfAbsent([]*kubeconfig.Context{
+		{Name: "new", Source: kubeconfig.DynamicCluster},
+		{Name: "protected", Source: kubeconfig.DynamicCluster},
+	})
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	_, err = store.GetContext("new")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	current, err := store.GetContext("protected")
+	require.NoError(t, err)
+	require.Same(t, trusted, current)
+}
+
+func TestContextStoreConcurrentCollision(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	first := &kubeconfig.Context{Name: "shared", ClusterID: "first"}
+	second := &kubeconfig.Context{Name: "shared", ClusterID: "second"}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+
+	var wg sync.WaitGroup
+	for _, candidate := range []*kubeconfig.Context{first, second} {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+			<-start
+			results <- store.AddContextsIfAbsent([]*kubeconfig.Context{candidate})
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(results)
+
+	successes := 0
+	collisions := 0
+
+	for err := range results {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, kubeconfig.ErrContextExists):
+			collisions++
+		default:
+			t.Fatalf("unexpected insertion error: %v", err)
+		}
+	}
+
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, collisions)
+
+	stored, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Contains(t, []string{"first", "second"}, stored.ClusterID)
+}
+
+func TestContextStoreMoveRejectsProtectedDestination(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	source := &kubeconfig.Context{Name: "source", Source: kubeconfig.DynamicCluster}
+	protected := &kubeconfig.Context{Name: "protected", Source: kubeconfig.InCluster}
+	require.NoError(t, store.AddContext(source))
+	require.NoError(t, store.AddContext(protected))
+
+	updated := source.Copy()
+	updated.Name = "protected"
+	err := store.MoveContextIfCurrent("source", source, updated)
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	storedSource, err := store.GetContext("source")
+	require.NoError(t, err)
+	require.Same(t, source, storedSource)
+
+	storedProtected, err := store.GetContext("protected")
+	require.NoError(t, err)
+	require.Same(t, protected, storedProtected)
 }
 
 func TestContextStoreListeners(t *testing.T) {

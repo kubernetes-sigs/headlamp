@@ -3441,14 +3441,14 @@ func (c *HeadlampConfig) updateCustomContextToCache(
 	updated.KubeContext = context.DeepCopy()
 	updated.KubeConfigContextName = contextName
 
-	if err := c.KubeConfigStore.AddContext(updated); err != nil {
-		return []error{err}
-	}
-
-	if exists && updated.Name != clusterName {
-		if err := c.KubeConfigStore.RemoveContext(clusterName); err != nil {
+	if exists {
+		if err := c.KubeConfigStore.MoveContextIfCurrent(
+			clusterName, original, updated,
+		); err != nil {
 			return []error{err}
 		}
+	} else if err := c.KubeConfigStore.AddContextsIfAbsent([]*kubeconfig.Context{updated}); err != nil {
+		return []error{err}
 	}
 
 	return nil
@@ -3573,6 +3573,8 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 		status := http.StatusInternalServerError
 		if errors.Is(err, duplicateName) {
 			status = http.StatusBadRequest
+		} else if errors.Is(err, kubeconfig.ErrContextExists) {
+			status = http.StatusConflict
 		}
 
 		c.handleError(w, ctx, span, err, "failed to rename kubeconfig context", status)
