@@ -94,6 +94,18 @@ function isLoggableWorkload(
   );
 }
 
+/** Returns the names of the containers that the pod runs. */
+function podContainerNames(pod: Pod | undefined): string[] {
+  return pod?.spec?.containers?.map(container => container.name) ?? [];
+}
+
+/** Returns whether the pod's container has been restarted, so it has previous logs. */
+function hasRestarted(pod: Pod | undefined, containerName: string): boolean {
+  return !!pod?.status?.containerStatuses?.some(
+    (status: KubeContainerStatus) => status.name === containerName && status.restartCount > 0
+  );
+}
+
 // Styled component for consistent padding in form controls
 const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
   margin: 0,
@@ -279,27 +291,19 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Get containers for the selected pod
+  // Get containers for the selected pod, or for any of the pods: a job set's replicated
+  // jobs, or a leader worker set's leader and workers, can run different containers.
   const containers = React.useMemo(() => {
-    if (!pods.length) return [];
-    if (selectedPodIndex === 'all')
-      return pods[0]?.spec?.containers?.map(container => container.name) || [];
-    const selectedPod = pods[selectedPodIndex as number];
-    return selectedPod?.spec?.containers?.map(container => container.name) || [];
+    if (selectedPodIndex === 'all') {
+      return [...new Set(pods.flatMap(podContainerNames))];
+    }
+    return podContainerNames(pods[selectedPodIndex]);
   }, [pods, selectedPodIndex]);
 
-  // Check if a container has been restarted
-  function hasContainerRestarted(podName: string | undefined, containerName: string) {
-    if (!podName) return false;
-    const pod = pods.find(p => p.getName() === podName);
-    const cont = pod?.status?.containerStatuses?.find(
-      (c: KubeContainerStatus) => c.name === containerName
-    );
-    if (!cont) {
-      return false;
-    }
-
-    return cont.restartCount > 0;
+  // Check if a container has been restarted in the selected pod, or in any pod with All Pods
+  function hasContainerRestarted(containerName: string) {
+    const selectedPods = selectedPodIndex === 'all' ? pods : [pods[selectedPodIndex]];
+    return selectedPods.some(pod => hasRestarted(pod, containerName));
   }
 
   // Handler for reconnecting to logs stream
@@ -353,7 +357,9 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
       const cleanups: Array<() => void> = [];
 
-      pods.forEach(pod => {
+      // A pod without the container would only fail to stream it.
+      const podsWithContainer = pods.filter(pod => podContainerNames(pod).includes(container));
+      podsWithContainer.forEach(pod => {
         const cleanup = pod.getLogs(
           container,
           ({ logs: newLogs }: { logs: string[]; hasJsonLogs?: boolean }) => {
@@ -548,7 +554,14 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
           id={`${selectLabelId}-pod`}
           value={selectedPodIndex}
           onChange={event => {
-            setSelectedPodIndex(event.target.value as number | 'all');
+            const podIndex = event.target.value as number | 'all';
+            setSelectedPodIndex(podIndex);
+            if (podIndex !== 'all') {
+              const podContainers = podContainerNames(pods[podIndex]);
+              if (podContainers.length > 0 && !podContainers.includes(selectedContainer)) {
+                setSelectedContainer(podContainers[0]);
+              }
+            }
             clearLogs();
           }}
           label={t('translation|Select Pod')}
@@ -580,10 +593,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
           {containers.map(container => (
             <MenuItem key={container} value={container}>
               {container}
-              {hasContainerRestarted(
-                pods[selectedPodIndex === 'all' ? 0 : selectedPodIndex]?.getName(),
-                container
-              ) && ` (${t('translation|Restarted')})`}
+              {hasContainerRestarted(container) && ` (${t('translation|Restarted')})`}
             </MenuItem>
           ))}
         </Select>
@@ -660,12 +670,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       {/* Show previous logs switch */}
       <LightTooltip
         title={
-          hasContainerRestarted(
-            selectedPodIndex === 'all'
-              ? pods[0]?.getName()
-              : pods[selectedPodIndex as number]?.getName(),
-            selectedContainer
-          )
+          hasContainerRestarted(selectedContainer)
             ? t('translation|Show logs for previous instances of this container.')
             : t(
                 'translation|You can only select this option for containers that have been restarted.'
@@ -674,14 +679,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       >
         <PaddedFormControlLabel
           label={t('translation|Show previous')}
-          disabled={
-            !hasContainerRestarted(
-              selectedPodIndex === 'all'
-                ? pods[0]?.getName()
-                : pods[selectedPodIndex as number]?.getName(),
-              selectedContainer
-            )
-          }
+          disabled={!hasContainerRestarted(selectedContainer)}
           control={
             <Switch
               size="small"

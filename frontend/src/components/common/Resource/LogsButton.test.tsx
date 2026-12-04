@@ -429,6 +429,95 @@ describe('LogsButton', () => {
     expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
+  describe('with pods that run different containers', () => {
+    // A leader worker set's leader and worker pods, like a job set's replicated jobs,
+    // can run different containers.
+    const leaderPod = {
+      ...mockPodData,
+      metadata: { name: 'leader', namespace: 'default', uid: 'leader' },
+      spec: { containers: [{ name: 'leader', image: 'busybox' }] },
+    };
+    const workerPod = {
+      ...mockPodData,
+      metadata: { name: 'worker', namespace: 'default', uid: 'worker' },
+      spec: { containers: [{ name: 'worker', image: 'busybox' }] },
+    };
+    let streams: Array<[string, string]>;
+    let previousStreams: Array<[string, string]>;
+
+    async function openLogs(pods: object[] = [leaderPod, workerPod]) {
+      mockClusterFetch.mockResolvedValue({ json: async () => ({ items: pods }) });
+      streams = [];
+      previousStreams = [];
+      Pod.prototype.getLogs = vi.fn(function (
+        this: Pod,
+        container: string,
+        _onLogs: unknown,
+        options: { showPrevious?: boolean }
+      ) {
+        (options.showPrevious ? previousStreams : streams).push([this.getName(), container]);
+        return () => {};
+      }) as any;
+
+      render(
+        <TestContext>
+          <LogsButton
+            item={
+              new LeaderWorkerSet({
+                kind: 'LeaderWorkerSet',
+                metadata: { name: 'serving', namespace: 'default', uid: 'lws-123' },
+                spec: {},
+                status: {},
+              } as any)
+            }
+          />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByLabelText('Show logs'));
+      render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+      await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+    }
+
+    it('streams all pods only from those that run the selected container', async () => {
+      await openLogs();
+
+      expect(streams).toEqual([['leader', 'leader']]);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker' }));
+
+      await waitFor(() => expect(streams).toContainEqual(['worker', 'worker']));
+      expect(streams).not.toContainEqual(['leader', 'worker']);
+    });
+
+    it('offers the previous logs of a container that a pod other than the first restarted', async () => {
+      const restartedWorkerPod = {
+        ...workerPod,
+        metadata: { name: 'restarted-worker', namespace: 'default', uid: 'restarted-worker' },
+        status: { phase: 'Running', containerStatuses: [{ name: 'worker', restartCount: 1 }] },
+      };
+      await openLogs([leaderPod, workerPod, restartedWorkerPod]);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker (Restarted)' }));
+      const previousSwitch = await screen.findByRole('checkbox', { name: 'Show previous' });
+      expect(previousSwitch).toBeEnabled();
+      fireEvent.click(previousSwitch);
+
+      await waitFor(() => expect(previousStreams).toContainEqual(['restarted-worker', 'worker']));
+    });
+
+    it("switches to the selected pod's container when it lacks the selected one", async () => {
+      await openLogs();
+      streams.length = 0;
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker' }));
+
+      await waitFor(() => expect(streams).toEqual([['worker', 'worker']]));
+    });
+  });
+
   it('launches activity with correct metadata on click', () => {
     render(
       <TestContext>
