@@ -1275,6 +1275,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Node Affinity": "",
   "Controlled Resources": "கண்ட்ரோல்ட் ரிசோர்ஸ்கள்",
   "Controlled Values": "கண்ட்ரோல்ட் வேல்யூகள்",
   "Min Allowed": "மின் அனுமதிக்கப்பட்டது",

@@ -1275,6 +1275,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Node Affinity": "",
   "Controlled Resources": "Denetimli Kaynaklar",
   "Controlled Values": "Denetimli Değerler",
   "Min Allowed": "İzin Verilen Minimum",

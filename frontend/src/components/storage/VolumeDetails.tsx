@@ -14,12 +14,16 @@
  * limitations under the License.
  */
 
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { matchExpressionSimplifier } from '../../lib/k8s';
 import PersistentVolume, { KubeClaimRef } from '../../lib/k8s/persistentVolume';
+import type { NodeSelectorRequirement, NodeSelectorTerm } from '../../lib/k8s/resourceClaim';
 import Link from '../common/Link';
-import { DetailsGrid } from '../common/Resource';
+import { DetailsGrid, metadataStyles } from '../common/Resource';
 import { StatusLabelByPhase } from './utils';
 
 export function makePVStatusLabel(item: PersistentVolume) {
@@ -44,6 +48,46 @@ function renderClaimRef(claimRef: KubeClaimRef, cluster?: string): ReactNode {
     return `${claimRef.namespace ? `${claimRef.namespace}/` : ''}${claimRef.name}`;
   }
   return '';
+}
+
+// Node selectors spell the numeric operators Gt and Lt, while label selectors
+// spell them GreaterThan and LessThan.
+const NODE_SELECTOR_OPERATORS: Record<string, string> = { Gt: 'GreaterThan', Lt: 'LessThan' };
+
+function nodeSelectorRequirements(requirements: NodeSelectorRequirement[] = []): string[] {
+  return (
+    matchExpressionSimplifier(
+      requirements.map(requirement => ({
+        key: requirement.key,
+        operator: NODE_SELECTOR_OPERATORS[requirement.operator] ?? requirement.operator,
+        values: requirement.values ?? [],
+      }))
+    ) || []
+  );
+}
+
+function NodeSelectorTerms(props: { terms: NodeSelectorTerm[] }) {
+  // A node qualifies if it matches any term, and every requirement in that term.
+  return (
+    <Stack spacing={1}>
+      {props.terms.map((term, index) => (
+        <div key={index}>
+          {[
+            ...nodeSelectorRequirements(term.matchExpressions),
+            ...nodeSelectorRequirements(term.matchFields),
+          ].map(requirement => (
+            <Typography
+              key={requirement}
+              display="inline-block"
+              sx={theme => ({ ...metadataStyles(theme), whiteSpace: 'normal' })}
+            >
+              {requirement}
+            </Typography>
+          ))}
+        </div>
+      ))}
+    </Stack>
+  );
 }
 
 export default function VolumeDetails(props: { name?: string; cluster?: string }) {
@@ -102,6 +146,34 @@ export default function VolumeDetails(props: { name?: string; cluster?: string }
               ''
             ),
             hide: !spec?.storageClassName,
+          },
+          {
+            name: t('translation|Volume Attributes Class'),
+            value: spec?.volumeAttributesClassName ? (
+              <Link
+                routeName="volumeAttributesClass"
+                params={{ name: spec.volumeAttributesClassName }}
+                activeCluster={item.cluster}
+                tooltip
+              >
+                {spec.volumeAttributesClassName}
+              </Link>
+            ) : (
+              ''
+            ),
+            hide: !spec?.volumeAttributesClassName,
+          },
+          {
+            name: t('Mount Options'),
+            value: spec?.mountOptions?.join(', '),
+            hide: !spec?.mountOptions?.length,
+          },
+          {
+            name: t('translation|Node Affinity'),
+            value: (
+              <NodeSelectorTerms terms={spec?.nodeAffinity?.required?.nodeSelectorTerms ?? []} />
+            ),
+            hide: !spec?.nodeAffinity?.required?.nodeSelectorTerms?.length,
           },
           {
             name: t('Claim'),
