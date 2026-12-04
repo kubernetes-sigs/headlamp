@@ -17,6 +17,7 @@
 import Box from '@mui/material/Box';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { KubeMetrics } from '../../lib/k8s/cluster';
 import Node from '../../lib/k8s/node';
 import { getResourceMetrics } from '../../lib/util';
 import { HoverInfoLabel, StatusLabel } from '../common/Label';
@@ -53,6 +54,18 @@ export default function NodeList() {
   const { t } = useTranslation(['glossary', 'translation']);
 
   const noMetrics = metricsError?.status === 404;
+  const metricsByName = useMemo(() => {
+    const index = new Map<string, KubeMetrics[]>();
+    for (const sample of nodeMetrics ?? []) {
+      const name = sample.metadata.name;
+      // Preserve the first matching sample, as getResourceMetrics does.
+      if (!index.has(name)) {
+        index.set(name, [sample]);
+      }
+    }
+    return index;
+  }, [nodeMetrics]);
+  const metricsForNode = (node: Node) => metricsByName.get(node.getName()) ?? [];
 
   const hasNodePools = useMemo(() => {
     if (!items || items.length === 0) return false;
@@ -78,13 +91,13 @@ export default function NodeList() {
             gridTemplate: 'min-content',
             disableFiltering: true,
             getValue: node => {
-              const [used] = getResourceMetrics(node, nodeMetrics || [], 'cpu');
+              const [used] = getResourceMetrics(node, metricsForNode(node), 'cpu');
               return used;
             },
             render: node => (
               <UsageBarChart
                 node={node}
-                nodeMetrics={nodeMetrics}
+                nodeMetrics={metricsForNode(node)}
                 resourceType="cpu"
                 noMetrics={noMetrics}
               />
@@ -95,13 +108,13 @@ export default function NodeList() {
             label: t('Memory'),
             disableFiltering: true,
             getValue: node => {
-              const [used] = getResourceMetrics(node, nodeMetrics || [], 'memory');
+              const [used] = getResourceMetrics(node, metricsForNode(node), 'memory');
               return used;
             },
             render: node => (
               <UsageBarChart
                 node={node}
-                nodeMetrics={nodeMetrics}
+                nodeMetrics={metricsForNode(node)}
                 resourceType="memory"
                 noMetrics={noMetrics}
               />
