@@ -345,7 +345,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
                 {t('glossary|Containers')}
               </MenuItem>
             )}
-            {item?.spec?.containers.map(({ name }) => (
+            {item?.spec?.containers?.map(({ name }) => (
               <MenuItem value={name} key={name}>
                 {name}
               </MenuItem>
