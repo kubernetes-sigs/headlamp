@@ -58,16 +58,25 @@ func TestInClusterDynamicMutationsAreDisabled(t *testing.T) {
 	}{
 		{http.MethodPost, "/cluster", nil, nil, `{"name":"new","server":"https://new.example"}`},
 		{http.MethodDelete, "/cluster/protected", nil, map[string]string{"name": "protected"}, ""},
-		{http.MethodPut, "/cluster/protected", nil, map[string]string{"name": "protected"},
-			`{"source":"kubeconfig","newClusterName":"renamed"}`},
-		{http.MethodPut, "/cluster/protected/tags", nil, map[string]string{"name": "protected"},
-			`{"tags":{"team":"red"}}`},
+		{
+			method: http.MethodPut,
+			path:   "/cluster/protected",
+			vars:   map[string]string{"name": "protected"},
+			body:   `{"source":"kubeconfig","newClusterName":"renamed"}`,
+		},
+		{
+			method: http.MethodPut,
+			path:   "/cluster/protected/tags",
+			vars:   map[string]string{"name": "protected"},
+			body:   `{"tags":{"team":"red"}}`,
+		},
 	}
 
 	for i := range handlers {
 		tc := handlers[i]
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			c := newDynamicSecurityConfig(true)
+
 			switch i {
 			case 0:
 				tc.handler = c.addCluster
@@ -95,6 +104,7 @@ func TestInClusterDynamicMutationsAreDisabled(t *testing.T) {
 
 func TestDesktopDynamicManagementStillRequiresBackendToken(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
 	c := newDynamicSecurityConfig(false)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster",
@@ -106,6 +116,7 @@ func TestDesktopDynamicManagementStillRequiresBackendToken(t *testing.T) {
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster",
 		strings.NewReader(`{"name":"desktop","server":"https://desktop.example"}`))
 	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
 	resp = httptest.NewRecorder()
 	c.addCluster(resp, req)
 	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
@@ -127,6 +138,7 @@ func TestDynamicClusterCannotOverwriteProtectedContext(t *testing.T) {
 	c.addCluster(resp, req)
 
 	require.Equal(t, http.StatusConflict, resp.Code)
+
 	stored, err := c.KubeConfigStore.GetContext("main")
 	require.NoError(t, err)
 	require.Same(t, protected, stored)

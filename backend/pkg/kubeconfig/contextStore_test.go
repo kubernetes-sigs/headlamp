@@ -147,7 +147,9 @@ func TestContextStoreConcurrentCollision(t *testing.T) {
 
 		go func() {
 			defer wg.Done()
+
 			<-start
+
 			results <- store.AddContextsIfAbsent([]*kubeconfig.Context{candidate})
 		}()
 	}
@@ -182,6 +184,7 @@ func TestContextStoreMoveRejectsProtectedDestination(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 	source := &kubeconfig.Context{Name: "source", Source: kubeconfig.DynamicCluster}
 	protected := &kubeconfig.Context{Name: "protected", Source: kubeconfig.InCluster}
+
 	require.NoError(t, store.AddContext(source))
 	require.NoError(t, store.AddContext(protected))
 

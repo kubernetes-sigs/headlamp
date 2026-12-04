@@ -1260,6 +1260,7 @@ func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
 
 			store := kubeconfig.NewContextStore()
 			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, source, nil))
+
 			if source == kubeconfig.DynamicCluster {
 				contexts, err := store.GetContexts()
 				require.NoError(t, err)

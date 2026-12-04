@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package networkpolicy
+package networkpolicy_test
 
 import (
 	"context"
@@ -22,12 +22,13 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
-	policy := Policy{}
+	policy := networkpolicy.Policy{}
 
 	for _, address := range []string{
 		"127.0.0.1",
@@ -49,9 +50,10 @@ func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
 }
 
 func TestPolicyOperatorAllowances(t *testing.T) {
-	allowed, err := ParseAllowedNetworks("10.0.0.0/8, 100.64.0.4,fd00::/8")
+	allowed, err := networkpolicy.ParseAllowedNetworks("10.0.0.0/8, 100.64.0.4,fd00::/8")
 	require.NoError(t, err)
-	policy := Policy{Allowed: allowed}
+
+	policy := networkpolicy.Policy{Allowed: allowed}
 
 	assert.True(t, policy.Allows(netip.MustParseAddr("10.20.30.40")))
 	assert.True(t, policy.Allows(netip.MustParseAddr("100.64.0.4")))
@@ -60,7 +62,7 @@ func TestPolicyOperatorAllowances(t *testing.T) {
 }
 
 func TestPolicyRejectsMixedResolvedAnswers(t *testing.T) {
-	policy := Policy{
+	policy := networkpolicy.Policy{
 		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
 			return []netip.Addr{
 				netip.MustParseAddr("8.8.8.8"),
@@ -75,7 +77,8 @@ func TestPolicyRejectsMixedResolvedAnswers(t *testing.T) {
 
 func TestPolicyDialsResolvedAddressNotHostname(t *testing.T) {
 	var dialed string
-	policy := Policy{
+
+	policy := networkpolicy.Policy{
 		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("8.8.4.4")}, nil
 		},
@@ -91,6 +94,6 @@ func TestPolicyDialsResolvedAddressNotHostname(t *testing.T) {
 }
 
 func TestParseAllowedNetworksRejectsInvalidCIDR(t *testing.T) {
-	_, err := ParseAllowedNetworks("10.0.0.0/8,not-a-network")
+	_, err := networkpolicy.ParseAllowedNetworks("10.0.0.0/8,not-a-network")
 	require.ErrorContains(t, err, "invalid allowed network")
 }

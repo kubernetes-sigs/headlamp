@@ -139,7 +139,7 @@ func TestDynamicContextDestinationPolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, restConfig.Dial)
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 

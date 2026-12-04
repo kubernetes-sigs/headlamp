@@ -144,14 +144,15 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 		auth.PreserveSessionExpiry(r, k.Name)
 	}
 
-	if c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster {
+	switch {
+	case c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster:
 		// Dynamic destinations are selected by the caller (and, in shared
 		// mode, scoped by an independently authenticated owner). Never attach
 		// the trusted Headlamp login credential to that untrusted authority.
 		clearRequestAuthorization(r)
-	} else if c.shouldUseUnsafeServiceAccountTokenForContext(k) {
+	case c.shouldUseUnsafeServiceAccountTokenForContext(k):
 		clearRequestAuthorization(r)
-	} else {
+	default:
 		c.setNormalizedRequestToken(r, cluster, k)
 	}
 

@@ -981,7 +981,9 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 		}
 
 		updated := stored.Copy()
+
 		updated.DynamicClusterAllowedNetworks = allowed
+
 		if err := config.KubeConfigStore.UpdateContextIfCurrent(stored, updated); err != nil {
 			logger.Log(logger.LevelError, nil, err, "applying dynamic cluster destination policy")
 		}
@@ -2736,6 +2738,7 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 			}
 
 			c.handleError(w, ctx, span, err, "failed to get context key", status)
+
 			return
 		}
 
@@ -3237,7 +3240,9 @@ func (c *HeadlampConfig) handleSetupErrors(setupErrors []error,
 		}
 
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "setup_context_error"))
+
 		status := http.StatusBadRequest
+
 		for _, setupErr := range setupErrors {
 			if errors.Is(setupErr, kubeconfig.ErrContextExists) {
 				status = http.StatusConflict
@@ -3346,6 +3351,7 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 // addContextsToStore adds the contexts to the store.
 func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setupErrors []error) []error {
 	contextPointers := make([]*kubeconfig.Context, len(contexts))
+
 	allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
 	if err != nil {
 		return append(setupErrors, err)
