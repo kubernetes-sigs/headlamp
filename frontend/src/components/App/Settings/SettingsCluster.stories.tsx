@@ -143,6 +143,37 @@ export const WithSavedSettings: StoryFn = () => {
   );
 };
 
+export const NamespacePreparationPending: StoryFn = () => {
+  setupLocalStorage(mockClusterName, { allowedNamespacesSelector: 'team=frontend' });
+  return (
+    <TestContext
+      store={getMockStore(mockClusters, {
+        isDynamicClusterEnabled: true,
+        statelessClusters: null,
+      })}
+      urlSearchParams={{ c: mockClusterName }}
+    >
+      <SettingsCluster />
+    </TestContext>
+  );
+};
+
+export const NamespacePreparationFailed: StoryFn = () => {
+  setupLocalStorage(mockClusterName, { allowedNamespacesSelector: 'team=frontend' });
+  return (
+    <TestContext
+      store={getMockStore(mockClusters, {
+        isDynamicClusterEnabled: true,
+        statelessClusters: null,
+        statelessConfigError: 'Stored kubeconfig could not be loaded. Retry to prepare namespaces.',
+      })}
+      urlSearchParams={{ c: mockClusterName }}
+    >
+      <SettingsCluster />
+    </TestContext>
+  );
+};
+
 /**
  * No clusters configured — shows empty state message.
  */
