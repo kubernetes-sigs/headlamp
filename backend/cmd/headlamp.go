@@ -1919,7 +1919,15 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 	}
 
 	if supplied := r.Header.Get("KUBECONFIG"); supplied != "" && c.EnableDynamicClusters {
-		key, kContext, err := resolveStatelessRequestContext(r, supplied)
+		ownerID, err := c.statelessRequestOwner(r, supplied)
+		if err != nil {
+			logger.Log(logger.LevelWarn, nil, err, "authenticating portforward owner")
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+
+			return
+		}
+
+		key, kContext, err := resolveStatelessRequestContextForOwner(r, supplied, ownerID)
 		if err != nil {
 			logger.Log(logger.LevelWarn, nil, err, "resolving portforward request kubeconfig")
 			http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
@@ -1934,6 +1942,7 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		}
 
 		kContext.DynamicClusterAllowedNetworks = allowed
+		kContext.OwnerID = ownerID
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
@@ -2015,6 +2024,11 @@ func (c *HeadlampConfig) requestTokenForContext(
 	clusterName string,
 	kContext *kubeconfig.Context,
 ) string {
+	if c != nil && c.HeadlampConfig != nil && c.UseInCluster &&
+		kContext != nil && kContext.Source == kubeconfig.DynamicCluster {
+		return ""
+	}
+
 	if c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
 		return ""
 	}
@@ -2031,7 +2045,14 @@ func (c *HeadlampConfig) requestTokenForContext(
 	return token
 }
 
-func applyRequestTokenToContext(r *http.Request, clusterName string, context *kubeconfig.Context) {
+func (c *HeadlampConfig) applyRequestTokenToContext(
+	r *http.Request, clusterName string, context *kubeconfig.Context,
+) {
+	if c != nil && c.HeadlampConfig != nil && c.UseInCluster &&
+		context != nil && context.Source == kubeconfig.DynamicCluster {
+		return
+	}
+
 	// Only promote a cookie token when the request does not already provide Authorization.
 	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
 		auth.SetTokenFromCookie(r, clusterName)
@@ -2517,7 +2538,7 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 	if unsafeUseServiceAccountToken {
 		clearRequestAuthorization(r)
 	} else {
-		applyRequestTokenToContext(r, clusterName, context)
+		c.applyRequestTokenToContext(r, clusterName, context)
 	}
 
 	handler(context.ClientConfig(), w, r)
@@ -2709,7 +2730,12 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
-			c.handleError(w, ctx, span, err, "failed to get context key", http.StatusBadRequest)
+			status := http.StatusBadRequest
+			if errors.Is(err, errDynamicOwnerAuthentication) {
+				status = http.StatusUnauthorized
+			}
+
+			c.handleError(w, ctx, span, err, "failed to get context key", status)
 			return
 		}
 
@@ -2908,6 +2934,10 @@ func (c *HeadlampConfig) handleClusterRequests(router *mux.Router) {
 }
 
 func (c *HeadlampConfig) getClusters() []Cluster {
+	return c.getClustersForOwner("")
+}
+
+func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 	clusters := []Cluster{}
 
 	contexts, err := c.KubeConfigStore.GetContexts()
@@ -2919,7 +2949,9 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 
 	for _, context := range contexts {
 		if c.UseInCluster && context.Source == kubeconfig.DynamicCluster {
-			continue
+			if !context.Internal || ownerID == "" || context.OwnerID != ownerID {
+				continue
+			}
 		}
 
 		if context.Error != "" {
@@ -2931,8 +2963,9 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 			continue
 		}
 
-		// Dynamic clusters should not be visible to other users.
-		if context.Internal {
+		// Internal stateless clusters are visible only through the authenticated
+		// owner branch above.
+		if context.Internal && !c.UseInCluster {
 			continue
 		}
 
@@ -3054,7 +3087,7 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 
 	cc := clientConfig{
 		ClusterSources:            clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources),
-		Clusters:                  c.getClusters(),
+		Clusters:                  c.getClustersForOwner(c.dynamicOwnerIDBestEffort(r)),
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,
 		AllowKubeconfigChanges:    c.AllowKubeconfigChanges,

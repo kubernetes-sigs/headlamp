@@ -51,7 +51,11 @@ Headlamp has two primary deployment models with different trust boundaries:
   server-discovered bootstrap connections and does not publish global dynamic
   destinations. Stateless kubeconfig state is scoped to its authenticated
   caller. Client-supplied identity headers are routing hints only and are not
-  accepted as proof of identity.
+  accepted as proof of identity. Headlamp validates the request bearer token
+  against a trusted Kubernetes connection with a `SelfSubjectReview`, hashes
+  the returned identity for cache isolation, and rejects anonymous or invalid
+  identities. That login token is not forwarded to a dynamic upstream; a
+  kubeconfig's own embedded connection credentials remain connection-bound.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token

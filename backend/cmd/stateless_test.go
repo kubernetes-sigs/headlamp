@@ -327,19 +327,15 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 
 			configuredClusters := c.getClusters()
 
-			var cluster *Cluster
-
-			// Get cluster we created
-			for i, val := range configuredClusters {
-				if val.Name == tc.name {
-					cluster = &configuredClusters[i]
-					break
-				}
+			for _, cluster := range configuredClusters {
+				assert.NotEqual(t, tc.name, cluster.Name,
+					"stateless connections must not become global configuration")
 			}
 
-			// Assert the response as needed
-			assert.NotNil(t, cluster)
-			assert.Equal(t, tc.name, cluster.Name)
+			stored, err := kubeConfigStore.GetContext(statelessContextKey(tc.name, tc.userID))
+			require.NoError(t, err)
+			assert.True(t, stored.Internal)
+			assert.Equal(t, kubeconfig.DynamicCluster, stored.Source)
 		})
 	}
 }

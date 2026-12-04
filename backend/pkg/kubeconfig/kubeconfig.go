@@ -176,6 +176,8 @@ type Context struct {
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
 	// DynamicClusterAllowedNetworks is server configuration, never wire input.
 	DynamicClusterAllowedNetworks []netip.Prefix `json:"-"`
+	// OwnerID scopes stateless dynamic state to a server-validated user.
+	OwnerID string `json:"-"`
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -229,6 +231,7 @@ func (c *Context) Copy() *Context {
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
 		DynamicClusterAllowedNetworks: append([]netip.Prefix(nil),
 			c.DynamicClusterAllowedNetworks...),
+		OwnerID: c.OwnerID,
 	}
 }
 
@@ -2063,6 +2066,8 @@ func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 		_ignoreFunc = AllowAllKubeContext
 	}
 
+	dynamicContexts := []*Context{}
+
 	for _, kubeConfigContext := range kubeConfigContexts {
 		if _ignoreFunc(kubeConfigContext) {
 			continue
@@ -2070,8 +2075,19 @@ func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 
 		kubeConfigContext := kubeConfigContext
 
+		if source == DynamicCluster {
+			dynamicContexts = append(dynamicContexts, &kubeConfigContext)
+			continue
+		}
+
 		err := kubeConfigStore.AddContext(&kubeConfigContext)
 		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if source == DynamicCluster {
+		if err := kubeConfigStore.AddContextsIfAbsent(dynamicContexts); err != nil {
 			errs = append(errs, err)
 		}
 	}
