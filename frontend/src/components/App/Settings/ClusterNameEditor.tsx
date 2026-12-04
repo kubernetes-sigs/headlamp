@@ -243,7 +243,12 @@ export function ClusterNameEditor({
                   </Box>
                 ),
                 onKeyDown: event => {
-                  if (event.key === 'Enter' && isValidCurrentName) {
+                  if (
+                    event.key === 'Enter' &&
+                    newClusterName &&
+                    isValidCurrentName &&
+                    !customNameInUse
+                  ) {
                     handleUpdateClusterName(source);
                   }
                 },
