@@ -124,7 +124,14 @@ describe('ServiceDetails', () => {
       getExternalAddresses: () => '',
     };
 
-    expect(() => props.extraInfo(service)).not.toThrow();
-    expect(() => props.extraSections(service)).not.toThrow();
+    const extraInfo = props.extraInfo(service);
+    const selectorRow = extraInfo.find((row: any) => row.name === 'Selector');
+    expect(selectorRow).toBeDefined();
+    expect(selectorRow.value).toBeNull();
+
+    const sections = props.extraSections(service);
+    const portsSection = sections.find((s: any) => s.id === 'headlamp.service-ports');
+    expect(portsSection).toBeDefined();
+    expect(() => render(<TestContext>{portsSection.section}</TestContext>)).not.toThrow();
   });
 });
