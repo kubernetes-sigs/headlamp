@@ -1,0 +1,327 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd/api"
+)
+
+func dynamicOwnerReviewServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/apis/authentication.k8s.io/v1/selfsubjectreviews", r.URL.Path)
+
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		users := map[string]struct {
+			username string
+			uid      string
+		}{
+			"alice-token": {"alice", "alice-id"},
+			"bob-token":   {"bob", "bob-id"},
+			"anonymous":   {"system:anonymous", ""},
+		}
+
+		user, ok := users[token]
+		w.Header().Set("Content-Type", "application/json")
+
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`))
+			return
+		}
+
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"apiVersion": "authentication.k8s.io/v1",
+			"kind":       "SelfSubjectReview",
+			"status": map[string]any{
+				"userInfo": map[string]any{
+					"username": user.username,
+					"uid":      user.uid,
+				},
+			},
+		}))
+	}))
+}
+
+func dynamicOwnerConfig(t *testing.T, reviewURL string) *HeadlampConfig {
+	t.Helper()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: reviewURL},
+		KubeContext: &api.Context{Cluster: "main"},
+		AuthInfo:    &api.AuthInfo{},
+	}))
+
+	return &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:          true,
+				EnableDynamicClusters: true,
+				KubeConfigStore:       store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+}
+
+func dynamicKubeconfig() string {
+	raw := `apiVersion: v1
+kind: Config
+clusters:
+- name: attacker
+  cluster:
+    server: https://attacker.example
+contexts:
+- name: shared
+  context:
+    cluster: attacker
+    user: embedded
+users:
+- name: embedded
+  user:
+    token: destination-token
+current-context: shared
+`
+
+	return base64.StdEncoding.EncodeToString([]byte(raw))
+}
+
+func dynamicRequest(t *testing.T, token, claimedUser string) *http.Request {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/version", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "shared"})
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-HEADLAMP-USER-ID", claimedUser)
+
+	return req
+}
+
+func TestStatelessContextsUseServerValidatedOwner(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	aliceKey, err := c.handleStatelessReq(dynamicRequest(t, "alice-token", "bob"), dynamicKubeconfig())
+	require.NoError(t, err)
+	bobKey, err := c.handleStatelessReq(dynamicRequest(t, "bob-token", "bob"), dynamicKubeconfig())
+	require.NoError(t, err)
+	assert.NotEqual(t, aliceKey, bobKey)
+	assert.NotContains(t, aliceKey, "bob")
+
+	alice, err := c.KubeConfigStore.GetContext(aliceKey)
+	require.NoError(t, err)
+	bob, err := c.KubeConfigStore.GetContext(bobKey)
+	require.NoError(t, err)
+	assert.NotEqual(t, alice.OwnerID, bob.OwnerID)
+	assert.True(t, alice.Internal)
+	assert.True(t, bob.Internal)
+}
+
+func TestStatelessOwnerRejectsSpoofedInvalidAndAnonymousAuth(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	for _, request := range []*http.Request{
+		dynamicRequest(t, "invalid", "alice"),
+		dynamicRequest(t, "anonymous", "alice"),
+	} {
+		_, err := c.handleStatelessReq(request, dynamicKubeconfig())
+		require.ErrorIs(t, err, errDynamicOwnerAuthentication)
+	}
+
+	embeddedOnly := dynamicRequest(t, "", "alice")
+	embeddedKey, err := c.handleStatelessReq(embeddedOnly, dynamicKubeconfig())
+	require.NoError(t, err)
+	assert.Contains(t, embeddedKey, "kubeconfig-")
+
+	duplicate := dynamicRequest(t, "alice-token", "alice")
+	duplicate.Header.Add("Authorization", "Bearer bob-token")
+	_, err = c.handleStatelessReq(duplicate, dynamicKubeconfig())
+	require.ErrorIs(t, err, errDynamicOwnerAuthentication)
+}
+
+//nolint:funlen // One table verifies authenticated, invalid, and kubeconfig-only bootstrap visibility.
+func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	aliceOwner, err := c.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), "shared")
+	require.NoError(t, err)
+	bobOwner, err := c.dynamicOwnerID(dynamicRequest(t, "bob-token", ""), "shared")
+	require.NoError(t, err)
+
+	for _, item := range []struct {
+		name, server, owner string
+	}{
+		{"alice-private", "https://alice.internal", aliceOwner},
+		{"bob-private", "https://bob.internal", bobOwner},
+	} {
+		require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
+			Name:        item.name,
+			Source:      kubeconfig.DynamicCluster,
+			Internal:    true,
+			OwnerID:     item.owner,
+			Cluster:     &api.Cluster{Server: item.server},
+			KubeContext: &api.Context{},
+		}, statelessContextKey(item.name, item.owner), ContextCacheTTL))
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	req.Header.Set("X-HEADLAMP-USER-ID", "bob")
+	resp := httptest.NewRecorder()
+	c.getConfig(resp, req)
+
+	assert.Equal(t, http.StatusOK, resp.Code)
+	assert.Contains(t, resp.Body.String(), "alice.internal")
+	assert.NotContains(t, resp.Body.String(), "bob.internal")
+
+	spoofed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
+	spoofed.Header.Set("Authorization", "Bearer invalid")
+	spoofed.Header.Set("X-HEADLAMP-USER-ID", aliceOwner)
+	resp = httptest.NewRecorder()
+	c.getConfig(resp, spoofed)
+	assert.NotContains(t, resp.Body.String(), "alice.internal")
+	assert.NotContains(t, resp.Body.String(), "bob.internal")
+
+	statelessOwner := statelessKubeconfigOwner(dynamicKubeconfig())
+	require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:        "capability-private",
+		Source:      kubeconfig.DynamicCluster,
+		Internal:    true,
+		OwnerID:     statelessOwner,
+		Cluster:     &api.Cluster{Server: "https://capability.internal"},
+		KubeContext: &api.Context{},
+	}, statelessContextKey("capability-private", statelessOwner), ContextCacheTTL))
+
+	capabilityRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
+	capabilityRequest.Header.Set("KUBECONFIG", dynamicKubeconfig())
+	capabilityRequest.Header.Set("X-HEADLAMP-USER-ID", bobOwner)
+
+	resp = httptest.NewRecorder()
+	c.getConfig(resp, capabilityRequest)
+	assert.Contains(t, resp.Body.String(), "capability.internal")
+	assert.NotContains(t, resp.Body.String(), "alice.internal")
+	assert.NotContains(t, resp.Body.String(), "bob.internal")
+}
+
+func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
+	var authorization string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	connection := &kubeconfig.Context{
+		Name:   "dynamic",
+		Source: kubeconfig.DynamicCluster,
+		Cluster: &api.Cluster{
+			Server:                upstream.URL,
+			InsecureSkipTLSVerify: true,
+		},
+		KubeContext: &api.Context{Cluster: "dynamic", AuthInfo: "dynamic"},
+		AuthInfo:    &api.AuthInfo{Token: "connection-token"},
+		DynamicClusterAllowedNetworks: []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"),
+		},
+	}
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:    true,
+			KubeConfigStore: kubeconfig.NewContextStore(),
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	require.NoError(t, c.KubeConfigStore.AddContext(connection))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/dynamic/version", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "dynamic", "api": "/version"})
+	req = req.WithContext(context.WithValue(req.Context(), resolvedClusterContextKey{},
+		resolvedClusterContext{key: "dynamic\x00auth-owner", context: connection}))
+	req.Header.Set("Authorization", "Bearer trusted-login-token")
+	resp := httptest.NewRecorder()
+	clusterRequestHandler(c).ServeHTTP(resp, req)
+
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.Equal(t, "Bearer connection-token", authorization)
+	assert.NotContains(t, fmt.Sprint(authorization), "trusted-login-token")
+}
+
+func TestDesktopDynamicProxyPreservesRequestCredential(t *testing.T) {
+	var authorization string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	connection := &kubeconfig.Context{
+		Name:        "desktop",
+		Source:      kubeconfig.DynamicCluster,
+		Cluster:     &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true},
+		KubeContext: &api.Context{},
+		AuthInfo:    &api.AuthInfo{},
+		DynamicClusterAllowedNetworks: []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"),
+		},
+	}
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigStore: kubeconfig.NewContextStore(),
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	require.NoError(t, c.KubeConfigStore.AddContext(connection))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/desktop/version", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "desktop", "api": "/version"})
+	req.Header.Set("Authorization", "Bearer desktop-token")
+	resp := httptest.NewRecorder()
+	clusterRequestHandler(c).ServeHTTP(resp, req)
+
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.Equal(t, "Bearer desktop-token", authorization)
+}

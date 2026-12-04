@@ -1609,7 +1609,7 @@ func TestOIDCLogoutAndTokenHelpers(t *testing.T) {
 		kCtx := &kubeconfig.Context{Name: "c1", AuthInfo: &api.AuthInfo{}}
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", "Bearer my-tok")
-		applyRequestTokenToContext(req, "c1", kCtx)
+		(&HeadlampConfig{}).applyRequestTokenToContext(req, "c1", kCtx)
 		assert.Equal(t, "my-tok", kCtx.AuthInfo.Token)
 	})
 
