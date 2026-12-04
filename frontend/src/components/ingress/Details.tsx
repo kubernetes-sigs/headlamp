@@ -191,7 +191,7 @@ export default function IngressDetails(props: {
   function getPorts(item: Ingress) {
     const ports: string[] = [];
     item.getRules().forEach(rule => {
-      rule.http?.paths.forEach(path => {
+      rule.http?.paths?.forEach(path => {
         if (!!path.backend.service) {
           const portNumber =
             path.backend.service.port.number ?? path.backend.service.port.name ?? '';
@@ -294,7 +294,7 @@ export default function IngressDetails(props: {
                   {
                     label: t('translation|Path'),
                     getter: (data: IngressRule) =>
-                      data.http?.paths.map(({ path, pathType }, index) => (
+                      data.http?.paths?.map(({ path, pathType }, index) => (
                         // A rule may list the same path more than once (e.g. once per
                         // pathType), so the path alone is not a unique key.
                         <LinkStringFormat
@@ -310,7 +310,7 @@ export default function IngressDetails(props: {
                     label: t('Backends'),
                     getter: (data: IngressRule) => (
                       <BackendFormat
-                        backend={data.http?.paths.map(({ backend }) => backend) ?? []}
+                        backend={data.http?.paths?.map(({ backend }) => backend) ?? []}
                       />
                     ),
                   },
