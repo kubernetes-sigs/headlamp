@@ -227,6 +227,7 @@
   "Request": "Kérés",
   "Limit": "Korlát",
   "Readiness Gates": "Készenléti kapuk",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Podkimaradási költségkeret",
   "Port Forwarding": "Porttovábbítás",
   "PriorityClass": "PriorityClass",

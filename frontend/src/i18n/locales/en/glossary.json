@@ -227,6 +227,7 @@
   "Request": "Request",
   "Limit": "Limit",
   "Readiness Gates": "Readiness Gates",
+  "Topology Spread Constraints": "Topology Spread Constraints",
   "Pod Disruption Budget": "Pod Disruption Budget",
   "Port Forwarding": "Port Forwarding",
   "PriorityClass": "PriorityClass",

@@ -227,6 +227,7 @@
   "Request": "Permintaan",
   "Limit": "Batas",
   "Readiness Gates": "Gerbang Kesiapan",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Anggaran Gangguan Pod",
   "Port Forwarding": "Penerusan Port",
   "PriorityClass": "PriorityClass",

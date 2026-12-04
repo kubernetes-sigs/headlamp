@@ -227,6 +227,7 @@
   "Request": "درخواست",
   "Limit": "حد",
   "Readiness Gates": "ریڈینس گیٹس",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "پوڈ ڈسٹرپشن بجٹ",
   "Port Forwarding": "پورٹ فارورڈنگ",
   "PriorityClass": "پرائرٹی کلاس",

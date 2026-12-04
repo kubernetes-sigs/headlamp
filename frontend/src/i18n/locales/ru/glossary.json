@@ -227,6 +227,7 @@
   "Request": "Запрос",
   "Limit": "Лимит",
   "Readiness Gates": "Ворота готовности",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "PodDisruptionBudget",
   "Port Forwarding": "Переадресация портов",
   "PriorityClass": "Приоритетный класс",
