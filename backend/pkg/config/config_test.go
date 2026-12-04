@@ -514,6 +514,16 @@ var parseFlagTests = []parseFlagTest{
 		},
 	},
 	{
+		name: "dynamic_cluster_allowed_networks",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-networks=10.0.0.0/8,fd00::/8",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "10.0.0.0/8,fd00::/8", conf.DynamicClusterAllowedNetworks)
+		},
+	},
+	{
 		name: "oidc_skip_tls_verify_flag",
 		args: []string{"go run ./cmd", "--oidc-skip-tls-verify"},
 		verify: func(t *testing.T, conf *config.Config) {
@@ -1530,6 +1540,14 @@ func TestValidateLogLevel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateDynamicClusterAllowedNetworks(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-networks=10.0.0.0/99",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-networks")
 }
 
 func TestValidateTLSPaths(t *testing.T) {

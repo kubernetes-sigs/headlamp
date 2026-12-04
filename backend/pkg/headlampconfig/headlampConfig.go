@@ -80,32 +80,33 @@ type HeadlampConfig struct {
 }
 
 type HeadlampCFG struct {
-	AppName                string
-	UseInCluster           bool
-	InClusterContextName   string
-	ListenAddr             string
-	CacheEnabled           bool
-	CacheMaxClientsets     int
-	DevMode                bool
-	Insecure               bool
-	EnableHelm             bool
-	EnableDynamicClusters  bool
-	AllowKubeconfigChanges bool
-	WatchPluginsChanges    bool
-	Port                   uint
-	KubeConfigPath         string
-	KubeConfigDir          string
-	SkippedKubeContexts    string
-	StaticDir              string
-	PluginDir              string
-	UserPluginDir          string
-	StaticPluginDir        string
-	KubeConfigStore        kubeconfig.ContextStore
-	Telemetry              *telemetry.Telemetry
-	Metrics                *telemetry.Metrics
-	BaseURL                string
-	ProxyURLs              []string
-	BackstageOrigin        string
+	AppName                       string
+	UseInCluster                  bool
+	InClusterContextName          string
+	ListenAddr                    string
+	CacheEnabled                  bool
+	CacheMaxClientsets            int
+	DevMode                       bool
+	Insecure                      bool
+	EnableHelm                    bool
+	EnableDynamicClusters         bool
+	DynamicClusterAllowedNetworks string
+	AllowKubeconfigChanges        bool
+	WatchPluginsChanges           bool
+	Port                          uint
+	KubeConfigPath                string
+	KubeConfigDir                 string
+	SkippedKubeContexts           string
+	StaticDir                     string
+	PluginDir                     string
+	UserPluginDir                 string
+	StaticPluginDir               string
+	KubeConfigStore               kubeconfig.ContextStore
+	Telemetry                     *telemetry.Telemetry
+	Metrics                       *telemetry.Metrics
+	BaseURL                       string
+	ProxyURLs                     []string
+	BackstageOrigin               string
 
 	TLSCertPath                  string
 	TLSKeyPath                   string

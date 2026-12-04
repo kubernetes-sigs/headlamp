@@ -1,0 +1,96 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package networkpolicy
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
+	policy := Policy{}
+
+	for _, address := range []string{
+		"127.0.0.1",
+		"10.0.0.4",
+		"169.254.169.254",
+		"192.168.1.4",
+		"0.0.0.0",
+		"::1",
+		"fd00::1",
+		"fe80::1",
+	} {
+		t.Run(address, func(t *testing.T) {
+			assert.False(t, policy.Allows(netip.MustParseAddr(address)))
+		})
+	}
+
+	assert.True(t, policy.Allows(netip.MustParseAddr("8.8.8.8")))
+	assert.True(t, policy.Allows(netip.MustParseAddr("2001:4860:4860::8888")))
+}
+
+func TestPolicyOperatorAllowances(t *testing.T) {
+	allowed, err := ParseAllowedNetworks("10.0.0.0/8, 100.64.0.4,fd00::/8")
+	require.NoError(t, err)
+	policy := Policy{Allowed: allowed}
+
+	assert.True(t, policy.Allows(netip.MustParseAddr("10.20.30.40")))
+	assert.True(t, policy.Allows(netip.MustParseAddr("100.64.0.4")))
+	assert.True(t, policy.Allows(netip.MustParseAddr("fd01::12")))
+	assert.False(t, policy.Allows(netip.MustParseAddr("100.64.0.5")))
+}
+
+func TestPolicyRejectsMixedResolvedAnswers(t *testing.T) {
+	policy := Policy{
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{
+				netip.MustParseAddr("8.8.8.8"),
+				netip.MustParseAddr("127.0.0.1"),
+			}, nil
+		},
+	}
+
+	_, err := policy.Resolve(t.Context(), "tcp", "attacker.example:6443")
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+}
+
+func TestPolicyDialsResolvedAddressNotHostname(t *testing.T) {
+	var dialed string
+	policy := Policy{
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("8.8.4.4")}, nil
+		},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed = address
+			return nil, assert.AnError
+		},
+	}
+
+	_, err := policy.DialContext(t.Context(), "tcp", "attacker.example:6443")
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, "8.8.4.4:6443", dialed)
+}
+
+func TestParseAllowedNetworksRejectsInvalidCIDR(t *testing.T) {
+	_, err := ParseAllowedNetworks("10.0.0.0/8,not-a-network")
+	require.ErrorContains(t, err, "invalid allowed network")
+}

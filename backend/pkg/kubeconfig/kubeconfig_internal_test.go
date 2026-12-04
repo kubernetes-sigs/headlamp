@@ -19,6 +19,12 @@ package kubeconfig
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,6 +109,43 @@ func TestRequiresUserAuthenticationAndMakeTransport(t *testing.T) {
 	rt, err := makeTransportFor(&rest.Config{Host: "https://k8s.example.com"})
 	require.NoError(t, err)
 	assert.NotNil(t, rt)
+}
+
+func TestDynamicContextDestinationPolicy(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(upstream.Close)
+
+	connection := &Context{
+		Name:        "dynamic",
+		Source:      DynamicCluster,
+		Cluster:     &api.Cluster{Server: upstream.URL},
+		KubeContext: &api.Context{},
+	}
+
+	restConfig, err := connection.RESTConfig()
+	require.NoError(t, err)
+	_, err = restConfig.Dial(t.Context(), "tcp", "127.0.0.1:1")
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+	proxyURL, err := restConfig.Proxy(&http.Request{URL: &url.URL{Host: "attacker.example"}})
+	require.NoError(t, err)
+	assert.Nil(t, proxyURL, "dynamic contexts must not use ambient or kubeconfig proxies")
+
+	connection.DynamicClusterAllowedNetworks = []netip.Prefix{
+		netip.MustParsePrefix("127.0.0.0/8"),
+	}
+	restConfig, err = connection.RESTConfig()
+	require.NoError(t, err)
+	require.NotNil(t, restConfig.Dial)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	conn, err := restConfig.Dial(t.Context(), "tcp", listener.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
 }
 
 func TestInClusterHelpersAndProcessContext(t *testing.T) {

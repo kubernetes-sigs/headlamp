@@ -35,6 +35,7 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -69,29 +70,30 @@ type Config struct {
 	// NoBrowser disables automatically opening the default browser when running
 	// a locally embedded Headlamp binary (non in-cluster with spa.UseEmbeddedFiles == true).
 	// It has no effect in in-cluster mode or when running without embedded frontend.
-	NoBrowser                  bool   `koanf:"no-browser"`
-	CacheEnabled               bool   `koanf:"cache-enabled"`
-	CacheMaxClientsets         int    `koanf:"cache-max-clientsets"`
-	CacheMaxClientsetsExplicit bool   `koanf:"-"`
-	EnableHelm                 bool   `koanf:"enable-helm"`
-	EnableDynamicClusters      bool   `koanf:"enable-dynamic-clusters"`
-	AllowKubeconfigChanges     bool   `koanf:"allow-kubeconfig-changes"`
-	ListenAddr                 string `koanf:"listen-addr"`
-	WatchPluginsChanges        bool   `koanf:"watch-plugins-changes"`
-	Port                       uint   `koanf:"port"`
-	KubeConfigPath             string `koanf:"kubeconfig"`
-	KubeConfigDir              string `koanf:"kubeconfig-dir"`
-	SkippedKubeContexts        string `koanf:"skipped-kube-contexts"`
-	StaticDir                  string `koanf:"html-static-dir"`
-	PluginsDir                 string `koanf:"plugins-dir"`
-	UserPluginsDir             string `koanf:"user-plugins-dir"`
-	BaseURL                    string `koanf:"base-url"`
-	SessionTTL                 int    `koanf:"session-ttl"`
-	PodDebugImage              string `koanf:"pod-debug-image"`
-	NodeShellImage             string `koanf:"node-shell-image"`
-	NodeShellNamespace         string `koanf:"node-shell-namespace"`
-	ProxyURLs                  string `koanf:"proxy-urls"`
-	BackstageOrigin            string `koanf:"backstage-origin"`
+	NoBrowser                     bool   `koanf:"no-browser"`
+	CacheEnabled                  bool   `koanf:"cache-enabled"`
+	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
+	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
+	EnableHelm                    bool   `koanf:"enable-helm"`
+	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
+	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"`
+	AllowKubeconfigChanges        bool   `koanf:"allow-kubeconfig-changes"`
+	ListenAddr                    string `koanf:"listen-addr"`
+	WatchPluginsChanges           bool   `koanf:"watch-plugins-changes"`
+	Port                          uint   `koanf:"port"`
+	KubeConfigPath                string `koanf:"kubeconfig"`
+	KubeConfigDir                 string `koanf:"kubeconfig-dir"`
+	SkippedKubeContexts           string `koanf:"skipped-kube-contexts"`
+	StaticDir                     string `koanf:"html-static-dir"`
+	PluginsDir                    string `koanf:"plugins-dir"`
+	UserPluginsDir                string `koanf:"user-plugins-dir"`
+	BaseURL                       string `koanf:"base-url"`
+	SessionTTL                    int    `koanf:"session-ttl"`
+	PodDebugImage                 string `koanf:"pod-debug-image"`
+	NodeShellImage                string `koanf:"node-shell-image"`
+	NodeShellNamespace            string `koanf:"node-shell-namespace"`
+	ProxyURLs                     string `koanf:"proxy-urls"`
+	BackstageOrigin               string `koanf:"backstage-origin"`
 
 	ClusterInventoryProviderFile string `koanf:"cluster-inventory-provider-file"`
 
@@ -278,6 +280,10 @@ func (c *Config) Validate() error {
 
 	if err := c.validateDiscoverySources(); err != nil {
 		return err
+	}
+
+	if _, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks); err != nil {
+		return fmt.Errorf("dynamic-cluster-allowed-networks: %w", err)
 	}
 
 	return nil
@@ -804,6 +810,8 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.Bool("insecure-ssl", false, "Accept/Ignore all server SSL certificates")
 	f.String("log-level", "info", "Set backend log verbosity. Options: debug, info (default), warn, error")
 	f.Bool("enable-dynamic-clusters", false, "Enable dynamic clusters, which stores stateless clusters in the frontend.")
+	f.String("dynamic-cluster-allowed-networks", "",
+		"Comma-separated CIDRs or IPs that dynamic cluster upstreams may resolve to in addition to public IPs")
 	f.Bool("allow-kubeconfig-changes", false,
 		"Allow Headlamp to make changes to the known kubeconfigs when needed. "+
 			"E.g. to remove a cluster via the UI. May not be recommendable when Headlamp is deployed as a service.")

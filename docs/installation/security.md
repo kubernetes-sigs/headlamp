@@ -81,6 +81,16 @@ Headlamp has two primary deployment models with different trust boundaries:
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
   loopback, link-local/metadata, or cluster-internal services.
+- **Dynamic cluster destination policy:** Connections supplied through
+  `-enable-dynamic-clusters` may dial only public unicast addresses by
+  default. Loopback, private, link-local, metadata, carrier-grade NAT, and
+  special-use destinations are rejected at connection time after DNS
+  resolution. For a legitimate private Kubernetes API, set
+  `-dynamic-cluster-allowed-networks` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_NETWORKS`) to narrow comma-separated
+  CIDRs or individual IP addresses. Prefer the smallest possible prefixes;
+  each resolved IP is checked and the validated IP, not the hostname, is
+  dialed to prevent DNS rebinding.
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from registered repositories, but does not
