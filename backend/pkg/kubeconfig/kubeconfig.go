@@ -29,6 +29,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ import (
 	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/pkg/apis/clientauthentication"
 	rest "k8s.io/client-go/rest"
@@ -172,6 +174,8 @@ type Context struct {
 	ClusterID string `json:"clusterID"`
 	// ClusterInventory stores metadata copied from a Cluster Inventory ClusterProfile.
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
+	// DynamicClusterAllowedNetworks is server configuration, never wire input.
+	DynamicClusterAllowedNetworks []netip.Prefix `json:"-"`
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -223,6 +227,8 @@ func (c *Context) Copy() *Context {
 		KubeConfigContextName: c.KubeConfigContextName,
 		ClusterID:             c.ClusterID,
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
+		DynamicClusterAllowedNetworks: append([]netip.Prefix(nil),
+			c.DynamicClusterAllowedNetworks...),
 	}
 }
 
@@ -608,7 +614,22 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 		return nil, errors.New("clientConfig is nil")
 	}
 
-	return clientConfig.ClientConfig()
+	config, err := clientConfig.ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	if c.Source == DynamicCluster {
+		config.Dial = networkpolicy.Policy{
+			Allowed: c.DynamicClusterAllowedNetworks,
+		}.DialContext
+		// A forward proxy resolves the request target on Headlamp's behalf, so
+		// Dial cannot validate the eventual dynamic destination. Direct dialing
+		// also avoids ambient HTTP(S)_PROXY settings creating a policy bypass.
+		config.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	}
+
+	return config, nil
 }
 
 // useOwnTransport gives the proxy of a KubeConfig context a transport of its

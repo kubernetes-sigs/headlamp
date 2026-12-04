@@ -60,6 +60,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
@@ -960,6 +961,30 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"kubeconfig": path}, err,
 			"loading the kubeconfig of dynamically added clusters")
+	}
+
+	allowed, err := networkpolicy.ParseAllowedNetworks(config.DynamicClusterAllowedNetworks)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "parsing dynamic cluster network allowances")
+		return
+	}
+
+	contexts, err := config.KubeConfigStore.GetContexts()
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "loading stored dynamic clusters")
+		return
+	}
+
+	for _, stored := range contexts {
+		if stored.Source != kubeconfig.DynamicCluster {
+			continue
+		}
+
+		updated := stored.Copy()
+		updated.DynamicClusterAllowedNetworks = allowed
+		if err := config.KubeConfigStore.UpdateContextIfCurrent(stored, updated); err != nil {
+			logger.Log(logger.LevelError, nil, err, "applying dynamic cluster destination policy")
+		}
 	}
 }
 
@@ -1902,6 +1927,13 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 			return
 		}
 
+		allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
+		if err != nil {
+			http.Error(w, "invalid dynamic cluster destination policy", http.StatusInternalServerError)
+			return
+		}
+
+		kContext.DynamicClusterAllowedNetworks = allowed
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
@@ -3281,9 +3313,14 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 // addContextsToStore adds the contexts to the store.
 func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setupErrors []error) []error {
 	contextPointers := make([]*kubeconfig.Context, len(contexts))
+	allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
+	if err != nil {
+		return append(setupErrors, err)
+	}
 
 	for i := range contexts {
 		contexts[i].Source = kubeconfig.DynamicCluster
+		contexts[i].DynamicClusterAllowedNetworks = allowed
 		contextPointers[i] = &contexts[i]
 	}
 

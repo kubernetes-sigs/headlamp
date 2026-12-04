@@ -227,6 +227,7 @@ spec:
         imagePullPolicy: Never
         args:
         - "-enable-dynamic-clusters"
+        - "-dynamic-cluster-allowed-networks=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
         - "-in-cluster"
         - "-in-cluster-context-name=main"
         - "-enable-cluster-inventory"

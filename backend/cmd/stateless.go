@@ -26,6 +26,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -102,6 +103,13 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 	if err != nil {
 		return "", err
 	}
+
+	allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
+	if err != nil {
+		return "", err
+	}
+
+	context.DynamicClusterAllowedNetworks = allowed
 
 	if err := c.setKeyInCache(key, *context); err != nil {
 		return "", err
