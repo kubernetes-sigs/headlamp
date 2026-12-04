@@ -24,6 +24,7 @@ import Workload from '../../lib/k8s/schedulingWorkload';
 import { DetailsGrid } from '../common/Resource';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
+import TemplateResourceClaimsSection from './TemplateResourceClaimsSection';
 
 /** The pod group templates a Workload is made of. */
 function PodGroupTemplatesSection({ templates }: { templates: PodGroupTemplate[] }) {
@@ -100,6 +101,21 @@ function flattenCompositeTemplates(
     { template, depth },
     ...flattenCompositeTemplates(template.compositePodGroupTemplates ?? [], depth + 1),
   ]);
+}
+
+/**
+ * Every pod group template of a Workload: the top-level ones and the ones inside its
+ * composite templates, at every level. Any of them can give its groups resource claims.
+ * @param workload - The Workload.
+ * @returns The templates, top-level ones first, then the nested ones depth first.
+ */
+function allPodGroupTemplates(workload: Workload): PodGroupTemplate[] {
+  return [
+    ...workload.podGroupTemplates,
+    ...flattenCompositeTemplates(workload.compositePodGroupTemplates).flatMap(
+      ({ template }) => template.podGroupTemplates ?? []
+    ),
+  ];
 }
 
 /** The composite pod group templates a Workload is made of, when it has any. */
@@ -205,14 +221,22 @@ export default function SchedulingWorkloadDetails(props: {
           },
         ]
       }
-      extraSections={item =>
-        item && [
+      extraSections={item => {
+        if (!item) {
+          return [];
+        }
+        const templates = allPodGroupTemplates(item);
+        return [
           <PodGroupTemplatesSection templates={item.podGroupTemplates} />,
+          // Only Workloads with claims get the section, so others keep their layout.
+          ...(templates.some(template => template.resourceClaims?.length)
+            ? [<TemplateResourceClaimsSection templates={templates} workload={item} />]
+            : []),
           ...(item.compositePodGroupTemplates.length > 0
             ? [<CompositePodGroupTemplatesSection templates={item.compositePodGroupTemplates} />]
             : []),
-        ]
-      }
+        ];
+      }}
     />
   );
 }

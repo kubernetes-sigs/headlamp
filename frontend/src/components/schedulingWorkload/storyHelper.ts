@@ -39,6 +39,10 @@ export const SCHEDULING_WORKLOAD_DUMMY_DATA: KubeSchedulingWorkload[] = [
           priorityClassName: 'high-priority',
           priority: 1000,
           preemptionPolicy: 'PreemptLowerPriority',
+          resourceClaims: [
+            { name: 'shared-gpus', resourceClaimTemplateName: 'gang-gpus' },
+            { name: 'dataset-cache', resourceClaimName: 'training-dataset-cache' },
+          ],
         },
         {
           name: 'launcher',
@@ -67,7 +71,12 @@ export const SCHEDULING_WORKLOAD_DUMMY_DATA: KubeSchedulingWorkload[] = [
               schedulingPolicy: { basic: {} },
               disruptionMode: { single: {} },
               podGroupTemplates: [
-                { name: 'decode-workers', schedulingPolicy: { gang: { minCount: 2 } } },
+                {
+                  name: 'decode-workers',
+                  schedulingPolicy: { gang: { minCount: 2 } },
+                  // A template nested in composites can have claims too.
+                  resourceClaims: [{ name: 'kv-cache', resourceClaimTemplateName: 'decode-gpus' }],
+                },
               ],
             },
           ],
