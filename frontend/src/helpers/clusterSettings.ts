@@ -114,10 +114,18 @@ export function loadClusterSettings(clusterName: string): ClusterSettings {
  * Returns the cluster settings exactly as stored in local storage.
  *
  * @param clusterName - The name of the cluster.
- * @returns The stored JSON string, or null when there is none.
+ * @returns The stored JSON string, or null when there is none or storage can't be read.
  */
 export function loadRawClusterSettings(clusterName: string): string | null {
-  return clusterName ? localStorage.getItem(`cluster_settings.${clusterName}`) : null;
+  if (!clusterName) {
+    return null;
+  }
+  try {
+    return localStorage.getItem(`cluster_settings.${clusterName}`);
+  } catch (error) {
+    console.warn(`Failed to read cluster_settings.${clusterName}, falling back to {}:`, error);
+    return null;
+  }
 }
 
 /**
