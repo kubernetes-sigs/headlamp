@@ -109,6 +109,59 @@ export {};
   ]);
 });
 
+test('plugin consumers infer the public cluster pre-open hook and context from the SDK', () => {
+  const directory = path.join(__dirname, 'test', 'fixtures');
+  const sdk = path.join(__dirname, 'lib', 'index.d.ts');
+  const entry = fs.existsSync(sdk) ? sdk : path.join(__dirname, 'src', 'index.ts');
+  const dependencyPaths = [path.join(__dirname, 'node_modules', '*')];
+  if (!fs.existsSync(path.join(__dirname, 'node_modules'))) {
+    dependencyPaths.push(path.join(__dirname, '..', '..', 'frontend', 'node_modules', '*'));
+  }
+  const options = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+    jsx: ts.JsxEmit.ReactJSX,
+    resolveJsonModule: true,
+    esModuleInterop: true,
+    allowSyntheticDefaultImports: true,
+    types: [],
+    baseUrl: __dirname,
+    paths: { '@kinvolk/headlamp-plugin/lib': [entry], '*': dependencyPaths },
+  };
+  const host = ts.createCompilerHost(options);
+  if (entry !== sdk) {
+    // The SDK build copies frontend sources alongside its public entry point.
+    const publicEntry = path.join(__dirname, 'src', 'index.ts');
+    host.resolveModuleNames = (moduleNames, containingFile) =>
+      moduleNames.map(moduleName => {
+        const name =
+          path.resolve(containingFile) === publicEntry && moduleName.startsWith('./')
+            ? path.resolve(__dirname, '..', '..', 'frontend', 'src', moduleName)
+            : moduleName;
+        return ts.resolveModuleName(name, containingFile, options, host).resolvedModule;
+      });
+  }
+  const fixtureFile = path.join(directory, 'cluster-pre-open.ts');
+  const program = ts.createProgram([fixtureFile], options, host);
+  // Source-only builds can traverse frontend ambient declarations that the SDK build supplies.
+  const diagnostics = ts
+    .getPreEmitDiagnostics(program)
+    .filter(
+      diagnostic => !diagnostic.file || path.resolve(diagnostic.file.fileName) === fixtureFile
+    );
+  assert.equal(
+    diagnostics.length,
+    0,
+    diagnostics
+      .map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+      .join('\n')
+  );
+});
+
 test('default upgrades retain the full template overrides', () => {
   assert.deepEqual(getUpgradeOverrides({}, templateOverrides), {
     typescript: '5.6.2',
