@@ -627,7 +627,7 @@ func TestDynamicClusters(t *testing.T) {
 	tests := []struct {
 		name                string
 		clusters            []ClusterReq
-		expectedState       int
+		expectedStates      []int
 		expectedNumClusters int
 	}{
 		{
@@ -649,7 +649,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: caData,
 				},
 			},
-			expectedState:       http.StatusCreated,
+			expectedStates:      []int{http.StatusCreated, http.StatusCreated, http.StatusCreated},
 			expectedNumClusters: 3,
 		},
 		{
@@ -666,7 +666,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: caData,
 				},
 			},
-			expectedState:       http.StatusCreated,
+			expectedStates:      []int{http.StatusCreated, http.StatusConflict},
 			expectedNumClusters: 1,
 		},
 		{
@@ -683,7 +683,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: []byte("abcde"),
 				},
 			},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest, http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 		{
@@ -693,7 +693,7 @@ func TestDynamicClusters(t *testing.T) {
 				Server:                   &newClusterServer,
 				CertificateAuthorityData: []byte("abcde"),
 			}},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 		{
@@ -704,7 +704,7 @@ func TestDynamicClusters(t *testing.T) {
 				InsecureSkipTLSVerify:    true,
 				CertificateAuthorityData: caData,
 			}},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 	}
@@ -731,13 +731,13 @@ func TestDynamicClusters(t *testing.T) {
 
 			var resp *httptest.ResponseRecorder
 
-			for _, clusterReq := range tc.clusters {
+			for i, clusterReq := range tc.clusters {
 				r, err := getResponseFromRestrictedEndpoint(handler, "POST", "/cluster", clusterReq)
 				if err != nil {
 					t.Fatal(err)
 				}
 
-				assert.Equal(t, tc.expectedState, r.Code, r.Body.String())
+				assert.Equal(t, tc.expectedStates[i], r.Code, r.Body.String())
 
 				// Verify if the created cluster matches what we asked to be created
 				if r.Code == http.StatusCreated {
@@ -3593,7 +3593,8 @@ func TestRenameCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert.Equal(t, http.StatusCreated, r.Code)
+	assert.Equal(t, http.StatusConflict, r.Code,
+		"the dynamic import must not replace same-named configured contexts")
 
 	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
 		Name: "minikubetest", KubeContext: &api.Context{}, Cluster: &api.Cluster{Server: "https://global.example.com"},
