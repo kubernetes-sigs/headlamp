@@ -692,6 +692,31 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 		assert.NotEmpty(t, rr.Result().Cookies())
 	})
 
+	t.Run("unchanged token avoids invalidating owner identity", func(t *testing.T) {
+		const token = "same-token"
+
+		initial := httptest.NewRecorder()
+		seed := httptest.NewRequestWithContext(
+			t.Context(), http.MethodPost, "/clusters/dev/set-token", nil)
+		require.NoError(t, auth.SetTokenCookie(initial, seed, "dev", token, "", 60))
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/clusters/dev/set-token",
+			strings.NewReader(`{"token":"same-token"}`))
+
+		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
+
+		for _, cookie := range initial.Result().Cookies() {
+			req.AddCookie(cookie)
+		}
+
+		rr := httptest.NewRecorder()
+
+		cfg.handleSetToken(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "1", rr.Header().Get("X-Headlamp-Identity-Unchanged"))
+		assert.NotEmpty(t, rr.Result().Cookies())
+	})
+
 	t.Run("oversized token returns 413", func(t *testing.T) {
 		huge := strings.Repeat("a", 130000)
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/dev/set-token",

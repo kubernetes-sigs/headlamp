@@ -64,6 +64,10 @@ var (
 	// errStatelessContextLimit reports that the owner or the server holds the
 	// maximum number of shared stateless connections. Handlers map it to 429.
 	errStatelessContextLimit = errors.New("too many stateless cluster connections")
+	// errWebSocketConnectionCapabilityRequired prevents an explicit stored
+	// connection from falling through to another tab's shared owner cookie.
+	errWebSocketConnectionCapabilityRequired = errors.New(
+		"stateless websocket connection capability required")
 )
 
 const (
@@ -518,6 +522,35 @@ const (
 	webSocketServerContextProtocol = "headlamp.server-context.k8s.io"
 )
 
+func websocketConnectionCapability(r *http.Request) (string, bool) {
+	const prefix = "base64url.headlamp.connection.authorization.k8s.io."
+
+	var capability string
+
+	for _, protocol := range strings.Split(r.Header.Get("Sec-Websocket-Protocol"), ",") {
+		candidate, found := strings.CutPrefix(strings.TrimSpace(protocol), prefix)
+		if found {
+			if !isStatelessConnectionCapability(candidate) || (capability != "" && candidate != capability) {
+				return "", true
+			}
+
+			capability = candidate
+		}
+	}
+
+	return capability, false
+}
+
+func websocketBackendConnection(r *http.Request) bool {
+	for _, protocol := range strings.Split(r.Header.Get("Sec-Websocket-Protocol"), ",") {
+		if strings.TrimSpace(protocol) == "headlamp.backend.connection.k8s.io" {
+			return true
+		}
+	}
+
+	return false
+}
+
 // consumeWebSocketRoutingProtocols extracts the Headlamp authorization
 // subprotocol value and whether the client explicitly requested the registered
 // server context, removing every Headlamp routing subprotocol from r so it is
@@ -564,7 +597,9 @@ func consumeWebSocketRoutingProtocols(r *http.Request) (string, bool) {
 			continue
 		}
 
-		if !strings.HasPrefix(protocol, webSocketOwnerProtocolPrefix) {
+		if !strings.HasPrefix(protocol, webSocketOwnerProtocolPrefix) &&
+			!strings.HasPrefix(protocol, "base64url.headlamp.connection.authorization.k8s.io.") &&
+			protocol != "headlamp.backend.connection.k8s.io" {
 			updatedProtocols = append(updatedProtocols, protocol)
 		}
 	}
@@ -665,15 +700,35 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 		return websocketConnContextKey(r, clusterName), nil
 	}
 
-	capability, serverContext := consumeWebSocketRoutingProtocols(r)
+	capability, malformedCapability := websocketConnectionCapability(r)
+	backendConnection := websocketBackendConnection(r)
+
+	ownerCapability, serverContext := consumeWebSocketRoutingProtocols(r)
 	if serverContext {
 		*r = *r.WithContext(context.WithValue(r.Context(), explicitWebSocketRouteKey{}, true))
 
 		return clusterName, nil
 	}
 
-	// The server-issued owner cookie takes precedence over the subprotocol.
-	for _, candidate := range []string{auth.GetMultiplexerOwnerCookie(r, clusterName), capability} {
+	if malformedCapability {
+		return "", errWebSocketConnectionCapabilityRequired
+	}
+
+	if backendConnection {
+		return clusterName, nil
+	}
+
+	if capability == "" && ownerCapability != "" &&
+		!isStatelessConnectionCapability(ownerCapability) {
+		return "", errWebSocketConnectionCapabilityRequired
+	}
+
+	// An explicit connection capability takes precedence over the shared cookie.
+	for _, candidate := range []string{
+		capability,
+		auth.GetMultiplexerOwnerCookie(r, clusterName),
+		ownerCapability,
+	} {
 		if isStatelessConnectionCapability(candidate) {
 			// An explicit capability must not fall back to the global context.
 			*r = *r.WithContext(context.WithValue(
@@ -744,7 +799,65 @@ func isStatelessConnectionCapability(connectionID string) bool {
 func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOwnerResolver {
 	capability := consumeWebSocketOwnerCapability(r)
 	session := captureMultiplexerOwnerSession(r)
+	callerOwnerID := c.cachedMultiplexerOwnerID(r, session)
 
+	return func(clusterName, clientUserID string) (string, error) {
+		if clientUserID == "headlamp.backend.connection.k8s.io" {
+			return "", nil
+		}
+
+		if !c.UseInCluster {
+			return clientUserID, nil
+		}
+
+		if err := validatePublicClusterName(clusterName); err != nil {
+			return "", err
+		}
+
+		// A per-subscription capability is explicit and must not fall back to a
+		// same-name global context when it is stale or invalid.
+		if isStatelessConnectionCapability(clientUserID) {
+			key := statelessContextKey(clusterName, clientUserID)
+
+			selected, err := c.KubeConfigStore.GetContext(key)
+			if err == nil && selected.SharedDynamicCluster {
+				if err := authorizeStatelessCapability(selected, callerOwnerID(clusterName)); err != nil {
+					return "", err
+				}
+
+				return clientUserID, nil
+			}
+
+			return "", errors.New("invalid stateless WebSocket capability")
+		}
+
+		// Server-context frames use an empty routing ID even when the handshake
+		// carries a cookie for a same-name stateless connection.
+		if clientUserID == "" {
+			return "", nil
+		}
+
+		ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
+		if isStatelessConnectionCapability(ownerCookie) {
+			return c.resolveMultiplexerCapability(
+				clusterName, ownerCookie, "expired stateless WebSocket capability", callerOwnerID(clusterName))
+		}
+
+		// Older v1/v2 clients also carry a hash of the kubeconfig in a
+		// subprotocol. It is accepted only after matching an already-cached
+		// complete capability; the arbitrary client routing ID never is.
+		if isStatelessConnectionCapability(capability) {
+			return c.resolveMultiplexerCapability(
+				clusterName, capability, "invalid stateless WebSocket capability", callerOwnerID(clusterName))
+		}
+
+		return "", nil
+	}
+}
+
+func (c *HeadlampConfig) cachedMultiplexerOwnerID(
+	r *http.Request, session multiplexerOwnerSession,
+) func(string) func() (string, error) {
 	var (
 		ownersMu sync.Mutex
 		owners   = map[string]string{}
@@ -774,37 +887,7 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 		}
 	}
 
-	return func(clusterName, clientUserID string) (string, error) {
-		if !c.UseInCluster {
-			return clientUserID, nil
-		}
-
-		if err := validatePublicClusterName(clusterName); err != nil {
-			return "", err
-		}
-
-		// Server-context frames use an empty routing ID even when the handshake
-		// carries a cookie for a same-name stateless connection.
-		if clientUserID == "" {
-			return "", nil
-		}
-
-		ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
-		if isStatelessConnectionCapability(ownerCookie) {
-			return c.resolveMultiplexerCapability(
-				clusterName, ownerCookie, "expired stateless WebSocket capability", callerOwnerID(clusterName))
-		}
-
-		// Older v1/v2 clients also carry a hash of the kubeconfig in a
-		// subprotocol. It is accepted only after matching an already-cached
-		// complete capability; the arbitrary client routing ID never is.
-		if isStatelessConnectionCapability(capability) {
-			return c.resolveMultiplexerCapability(
-				clusterName, capability, "invalid stateless WebSocket capability", callerOwnerID(clusterName))
-		}
-
-		return "", nil
-	}
+	return callerOwnerID
 }
 
 // captureMultiplexerOwnerSession stores the pre-upgrade decision on the
