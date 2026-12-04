@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type Node from '../../lib/k8s/node';
-import { filterNode } from './List';
+import type { KubeMetrics } from '../../lib/k8s/cluster';
+import Node from '../../lib/k8s/node';
+import ResourceListView from '../common/Resource/ResourceListView';
+import NodeList, { filterNode } from './List';
 
 vi.mock('../../lib/k8s', () => ({
   useConnectApi: vi.fn(),
@@ -42,8 +45,59 @@ vi.mock('./UpgradeVisualizationPanel', () => ({
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
-  default: () => null,
+  default: vi.fn(() => null),
 }));
+
+describe('NodeList usage columns', () => {
+  it('avoids scanning every sample for every node in a large list', () => {
+    const count = 900;
+    let nameReads = 0;
+    const metrics = Array.from({ length: count }, (_, i) => ({
+      metadata: {
+        get name() {
+          nameReads++;
+          return `node-${i}`;
+        },
+      },
+      usage: { cpu: '100m', memory: '1Gi' },
+    })) as KubeMetrics[];
+    const makeNode = (name: string) =>
+      ({
+        getName: () => name,
+        status: { capacity: { cpu: '4', memory: '8Gi' } },
+      } as unknown as Node);
+    vi.mocked(Node.useMetrics).mockReturnValueOnce([metrics, null]);
+    const { rerender } = render(<NodeList />);
+    const getUsage = (id: string) => {
+      const columns = vi.mocked(ResourceListView).mock.calls.at(-1)?.[0].columns;
+      const column = columns?.find(column => typeof column !== 'string' && column.id === id);
+      if (
+        !column ||
+        typeof column === 'string' ||
+        !('getValue' in column) ||
+        typeof column.getValue !== 'function'
+      ) {
+        throw new Error(`Missing ${id} column accessor`);
+      }
+      return column.getValue;
+    };
+    const cpu = getUsage('cpu');
+    const memory = getUsage('memory');
+    const sampled = Array.from({ length: count }, (_, i) => makeNode(`node-${i}`));
+    expect(sampled.map(cpu)).toEqual(Array(count).fill(100_000_000));
+    expect(sampled.map(memory)).toEqual(Array(count).fill(1024 ** 3));
+    expect(cpu(makeNode('missing'))).toBe(0);
+    expect(memory(makeNode('missing'))).toBe(0);
+    expect(nameReads).toBeLessThanOrEqual(4 * count);
+
+    vi.mocked(Node.useMetrics).mockReturnValueOnce([
+      [{ ...metrics[0], usage: { cpu: '200m', memory: '2Gi' } }, ...metrics],
+      null,
+    ]);
+    rerender(<NodeList />);
+    expect(getUsage('cpu')(sampled[0])).toBe(200_000_000);
+  });
+});
 
 describe('filterNode', () => {
   const readySchedulableNode = {
