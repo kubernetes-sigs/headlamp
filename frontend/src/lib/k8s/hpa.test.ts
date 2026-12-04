@@ -161,16 +161,25 @@ describe('HPA class', () => {
       status: {
         ...mockHpaData.status,
         currentMetrics: [
-          { type: 'External', external: { current: { value: '15' }, metric: {} as any } },
+          {
+            type: 'External',
+            external: { current: { value: '15' }, metric: { name: 'queue_messages' } as any },
+          },
           {
             type: 'Object',
             object: {
               current: { averageValue: '5k' },
-              metric: {} as any,
+              metric: { name: 'requests_per_second' } as any,
               desiredObject: {} as any,
             },
           },
-          { type: 'Pods', pods: { current: { averageUtilization: 42 }, metric: {} as any } },
+          {
+            type: 'Pods',
+            pods: {
+              current: { averageUtilization: 42 },
+              metric: { name: 'packets_per_second' } as any,
+            },
+          },
           { type: 'Resource', resource: { name: 'memory', current: {} } },
           {
             type: 'ContainerResource',
@@ -358,5 +367,232 @@ describe('HPA class', () => {
       spec: { ...mockHpaData.spec, scaleTargetRef: undefined as any },
     } as any);
     expect(hpaNoRef.referenceObject).toBeNull();
+  });
+  it('pairs status entries by metric identity, not by array position', () => {
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'Resource',
+            resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 80 } },
+          },
+          {
+            type: 'Resource',
+            resource: { name: 'memory', target: { type: 'Utilization', averageUtilization: 70 } },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        // the controller reports memory first, and cpu is the second entry
+        currentMetrics: [
+          { type: 'Resource', resource: { name: 'memory', current: { averageUtilization: 25 } } },
+          { type: 'Resource', resource: { name: 'cpu', current: { averageUtilization: 10 } } },
+        ],
+      },
+    } as any);
+
+    const metrics = hpa.metrics(mockT);
+
+    expect(metrics.map(metric => [metric.name, metric.shortValue])).toEqual([
+      ['cpu', '10% /80%'],
+      ['memory', '25% /70%'],
+    ]);
+  });
+
+  it('reports a metric the controller has not published yet as unknown', () => {
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'Resource',
+            resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 80 } },
+          },
+          {
+            type: 'Resource',
+            resource: { name: 'memory', target: { type: 'Utilization', averageUtilization: 70 } },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        // only cpu is ready, but it is the second spec metric
+        currentMetrics: [
+          { type: 'Resource', resource: { name: 'cpu', current: { averageUtilization: 10 } } },
+        ],
+      },
+    } as any);
+
+    const metrics = hpa.metrics(mockT);
+
+    expect(metrics.map(metric => [metric.name, metric.shortValue])).toEqual([
+      ['cpu', '10% /80%'],
+      ['memory', '<unknown>/70%'],
+    ]);
+  });
+
+  it('keeps containerResource metrics apart by container name', () => {
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'api',
+              name: 'cpu',
+              target: { type: 'Utilization', averageUtilization: 80 },
+            },
+          },
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'worker',
+              name: 'cpu',
+              target: { type: 'Utilization', averageUtilization: 60 },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'worker',
+              name: 'cpu',
+              current: { averageUtilization: 30 },
+            },
+          },
+          {
+            type: 'ContainerResource',
+            containerResource: {
+              container: 'api',
+              name: 'cpu',
+              current: { averageUtilization: 20 },
+            },
+          },
+        ],
+      },
+    } as any);
+
+    const metrics = hpa.metrics(mockT);
+
+    expect(metrics.map(metric => [metric.definition, metric.shortValue])).toEqual([
+      ['resource cpu of container api on pods', '20%/80%'],
+      ['resource cpu of container worker on pods', '30%/60%'],
+    ]);
+  });
+
+  it('keeps external metrics apart by label selector', () => {
+    const selector = (queue: string) => ({ matchLabels: { queue }, matchExpressions: [] });
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'External',
+            external: {
+              metric: { name: 'queue_depth', selector: selector('orders') },
+              target: { type: 'Value', value: '10' },
+            },
+          },
+          {
+            type: 'External',
+            external: {
+              metric: { name: 'queue_depth', selector: selector('emails') },
+              target: { type: 'Value', value: '100' },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'External',
+            external: {
+              metric: { name: 'queue_depth', selector: selector('orders') },
+              current: { value: '5' },
+            },
+          },
+          {
+            type: 'External',
+            external: {
+              metric: { name: 'queue_depth', selector: selector('emails') },
+              current: { value: '50' },
+            },
+          },
+        ],
+      },
+    } as any);
+
+    const metrics = hpa.metrics(mockT);
+
+    expect(metrics.map(metric => metric.shortValue)).toEqual(['5/10', '50/100']);
+  });
+
+  it('keeps object metrics apart by described object', () => {
+    const described = (name: string) => ({ apiVersion: 'v1', kind: 'Service', name });
+    const metric = {
+      name: 'requests_per_second',
+      selector: { matchLabels: {}, matchExpressions: [] },
+    };
+    const hpa = new HPA({
+      ...mockHpaData,
+      spec: {
+        ...mockHpaData.spec,
+        metrics: [
+          {
+            type: 'Object',
+            object: {
+              metric,
+              describedObject: described('api'),
+              target: { type: 'Value', value: '10' },
+            },
+          },
+          {
+            type: 'Object',
+            object: {
+              metric,
+              describedObject: described('worker'),
+              target: { type: 'Value', value: '100' },
+            },
+          },
+        ],
+      },
+      status: {
+        ...mockHpaData.status,
+        currentMetrics: [
+          {
+            type: 'Object',
+            object: {
+              metric,
+              describedObject: described('api'),
+              current: { value: '5' },
+            },
+          },
+          {
+            type: 'Object',
+            object: {
+              metric,
+              describedObject: described('worker'),
+              current: { value: '50' },
+            },
+          },
+        ],
+      },
+    } as any);
+
+    const metrics = hpa.metrics(mockT);
+
+    expect(metrics.map(metric => metric.shortValue)).toEqual(['5/10', '50/100']);
   });
 });
