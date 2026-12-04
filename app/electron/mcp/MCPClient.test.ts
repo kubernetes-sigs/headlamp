@@ -179,6 +179,10 @@ describe('MCPClient', () => {
   });
 
   it('waits for first-use initialization and closes its client during cleanup', async () => {
+    let markDiscoveryStarted!: () => void;
+    const discoveryStarted = new Promise<void>(resolve => {
+      markDiscoveryStarted = resolve;
+    });
     let resolveTools!: (tools: Array<{ name: string }>) => void;
     const tools = new Promise<Array<{ name: string }>>(resolve => {
       resolveTools = resolve;
@@ -186,13 +190,16 @@ describe('MCPClient', () => {
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn(() => tools),
+        getTools: () => {
+          markDiscoveryStarted();
+          return tools;
+        },
         close,
       };
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -205,17 +212,21 @@ describe('MCPClient', () => {
     await client.initialize();
 
     const initialization = client.initializeClient();
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
+    await discoveryStarted;
     let cleanupFinished = false;
     const cleanup = client.cleanup().then(() => {
       cleanupFinished = true;
     });
     await Promise.resolve();
 
-    expect(cleanupFinished).toBe(false);
-    resolveTools([{ name: 'tool' }]);
-    await Promise.all([initialization, cleanup]);
+    try {
+      expect(cleanupFinished).toBe(false);
+    } finally {
+      resolveTools([{ name: 'tool' }]);
+      await Promise.all([initialization, cleanup]);
+    }
 
+    expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
     expect(client.client).toBeNull();
     expect(client.clientTools).toEqual([]);
@@ -230,7 +241,7 @@ describe('MCPClient', () => {
     }));
     // Mock MultiServerMCPClient just in case, it should not be constructed
     const MultiServerMCPClientMock = vi.fn();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
 
@@ -252,7 +263,7 @@ describe('MCPClient', () => {
     }));
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', adapterFactory);
+    vi.doMock('./MCPAdapter', adapterFactory);
     vi.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
       hasClusterDependentServers: vi.fn().mockReturnValue(false),
@@ -279,7 +290,7 @@ describe('MCPClient', () => {
     const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: { url: 'http://x' } });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -318,7 +329,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -365,7 +376,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -414,7 +425,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -465,7 +476,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -509,7 +520,7 @@ describe('MCPClient', () => {
     const saveMCPSettings = vi.fn();
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', adapterFactory);
+    vi.doMock('./MCPAdapter', adapterFactory);
     vi.doMock('./MCPSettings', () => ({
       loadMCPSettings: vi.fn().mockReturnValue({ enabled: false, servers: [] }),
       saveMCPSettings,
@@ -578,7 +589,7 @@ describe('MCPClient', () => {
     const saveMCPSettings = vi.fn();
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -656,7 +667,7 @@ describe('MCPClient', () => {
       });
 
       vi.resetModules();
-      vi.doMock('@langchain/mcp-adapters', () => ({
+      vi.doMock('./MCPAdapter', () => ({
         MultiServerMCPClient: MultiServerMCPClientMock,
       }));
       vi.doMock('./MCPSettings', () => ({
@@ -695,7 +706,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     // make servers exist, but indicate no cluster-dependent servers
@@ -728,7 +739,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -768,7 +779,7 @@ describe('MCPClient', () => {
 
     vi.resetModules();
     vi.doUnmock('./MCPSettings');
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     fs.writeFileSync(
@@ -815,7 +826,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     vi.doMock('./MCPSettings', () => ({
@@ -845,7 +856,7 @@ describe('MCPClient', () => {
     });
 
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: {} });
@@ -887,7 +898,7 @@ describe('MCPClient', () => {
 
     // Ensure module cache is cleared so our doMock is respected when importing the MCPClient module
     vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: {} });
@@ -1002,7 +1013,7 @@ describe('MCPClient#mcpExecuteTool', () => {
     }));
 
     // Ensure initialize can construct a client with getTools/close methods
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    vi.doMock('./MCPAdapter', () => ({
       MultiServerMCPClient: vi.fn().mockImplementation(function () {
         return {
           getTools: vi.fn().mockResolvedValue([]),
