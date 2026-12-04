@@ -35,10 +35,8 @@ export function NetworkPolicyList() {
           gridTemplate: 'auto',
           label: t('translation|Type'),
           getValue: networkpolicy => {
-            const isIngressAvailable =
-              networkpolicy.jsonData.spec.ingress && networkpolicy.jsonData.spec.ingress.length > 0;
-            const isEgressAvailable =
-              networkpolicy.jsonData.spec.egress && networkpolicy.jsonData.spec.egress.length > 0;
+            const isIngressAvailable = Boolean(networkpolicy.jsonData?.spec?.ingress?.length);
+            const isEgressAvailable = Boolean(networkpolicy.jsonData?.spec?.egress?.length);
             return isIngressAvailable && isEgressAvailable
               ? 'Ingress and Egress'
               : isIngressAvailable
@@ -53,7 +51,7 @@ export function NetworkPolicyList() {
           gridTemplate: 'auto',
           label: t('Pod Selector'),
           getValue: networkpolicy => {
-            const podSelector = networkpolicy.jsonData.spec.podSelector || {};
+            const podSelector = networkpolicy.jsonData?.spec?.podSelector || {};
             const { matchLabels, matchExpressions } = podSelector;
             const labels = matchLabelsSimplifier(matchLabels, true);
             const expressions = matchExpressionSimplifier(matchExpressions);
@@ -64,7 +62,7 @@ export function NetworkPolicyList() {
             return parts.join(', ');
           },
           render: networkpolicy => {
-            const podSelector = networkpolicy.jsonData.spec.podSelector || {};
+            const podSelector = networkpolicy.jsonData?.spec?.podSelector || {};
             const { matchLabels, matchExpressions } = podSelector;
             if (!matchLabels && !matchExpressions) {
               return null;
