@@ -1008,6 +1008,7 @@
   "Exclude": "Exclude",
   "Operations": "Operations",
   "Match Conditions": "Match Conditions",
+  "Variables": "Variables",
   "N/A": "N/A",
   "Policy Name": "Policy Name",
   "Param Ref": "Param Ref",

@@ -196,3 +196,74 @@ Error.parameters = {
     },
   },
 };
+
+// A policy that only mutates pods labelled for injection in namespaces that
+// opt in, and computes the sidecar image once as a variable.
+const POLICY_WITH_VARIABLES_AND_SELECTORS = {
+  ...MUTATING_ADMISSION_POLICY,
+  spec: {
+    ...MUTATING_ADMISSION_POLICY.spec,
+    matchConstraints: {
+      ...MUTATING_ADMISSION_POLICY.spec.matchConstraints,
+      matchPolicy: 'Equivalent',
+      namespaceSelector: {
+        matchLabels: { 'sidecar-injection': 'enabled' },
+      },
+      objectSelector: {
+        matchExpressions: [
+          { key: 'sidecar.example.com/inject', operator: 'NotIn', values: ['false'] },
+        ],
+      },
+    },
+    variables: [
+      {
+        name: 'image',
+        expression: "params.data.?image.orValue('registry.example.com/proxy:1.0')",
+      },
+      {
+        name: 'hasSidecar',
+        expression: "object.spec.containers.exists(c, c.name == 'proxy')",
+      },
+    ],
+  },
+};
+
+export const WithVariablesAndSelectors = Template.bind({});
+WithVariablesAndSelectors.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1/mutatingadmissionpolicies/label-pods`,
+          () => HttpResponse.json(POLICY_WITH_VARIABLES_AND_SELECTORS)
+        ),
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1beta1/mutatingadmissionpolicies/label-pods`,
+          () => HttpResponse.json(POLICY_WITH_VARIABLES_AND_SELECTORS)
+        ),
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1alpha1/mutatingadmissionpolicies/label-pods`,
+          () => HttpResponse.json(POLICY_WITH_VARIABLES_AND_SELECTORS)
+        ),
+        http.get(`${API_BASE}/apis/admissionregistration.k8s.io/v1/mutatingadmissionpolicies`, () =>
+          HttpResponse.error()
+        ),
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1beta1/mutatingadmissionpolicies`,
+          () => HttpResponse.error()
+        ),
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1alpha1/mutatingadmissionpolicies`,
+          () => HttpResponse.error()
+        ),
+        http.get(`${API_BASE}/api/v1/events`, () =>
+          HttpResponse.json({
+            kind: 'EventList',
+            items: [],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
