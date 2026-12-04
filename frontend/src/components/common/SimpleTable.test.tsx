@@ -16,6 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useHistory, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext, TestContextProps } from '../../test';
@@ -248,6 +249,71 @@ describe('SimpleTable', () => {
 
     const table = screen.getByRole('table');
     expect(within(table).getByRole('cell')).toHaveTextContent('second');
+  });
+
+  it('keeps URL-backed page state in sync with navigation', async () => {
+    function Navigation() {
+      const history = useHistory();
+      const location = useLocation();
+      return (
+        <>
+          <output data-testid="table-url">{location.search}</output>
+          <button onClick={() => history.push('?values.p=2')}>Visit page 2</button>
+          <button onClick={() => history.goBack()}>Go back</button>
+        </>
+      );
+    }
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <Navigation />
+          <SimpleTable
+            columns={columns}
+            data={[{ value: 'first' }, { value: 'second' }]}
+            reflectInURL="values"
+            rowsPerPage={[1]}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(getBodyCellText()).toEqual(['first']);
+    fireEvent.click(screen.getByRole('button', { name: 'Visit page 2' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['second']));
+    expect(screen.getByTestId('table-url')).toHaveTextContent('values.p=2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first']));
+  });
+
+  it('moves to a valid page when filtering shrinks the result', async () => {
+    const data = [{ value: 'first' }, { value: 'second' }, { value: 'third' }];
+    const { rerender } = renderTable({
+      columns,
+      data,
+      page: 2,
+      rowsPerPage: [1],
+      showPagination: true,
+    });
+    expect(getBodyCellText()).toEqual(['third']);
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SimpleTable
+            columns={columns}
+            data={data}
+            page={2}
+            rowsPerPage={[1]}
+            filterFunction={row => row.value === 'first'}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first']));
   });
 
   describe('default sorting with nullish values (regression tests)', () => {
