@@ -567,6 +567,10 @@
       "Workload": [Function],
     },
     "certificateSigningRequest": {
+      "DEFAULT_APPROVE_MESSAGE": "This CSR was approved by Headlamp",
+      "DEFAULT_APPROVE_REASON": "HeadlampApprove",
+      "DEFAULT_DENY_MESSAGE": "This CSR was denied by Headlamp",
+      "DEFAULT_DENY_REASON": "HeadlampDeny",
       "default": [Function],
     },
     "cluster": {

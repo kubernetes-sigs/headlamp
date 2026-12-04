@@ -26,6 +26,7 @@ const deniedCSR = CSR_DUMMY_DATA[2];
 
 const collectionUrl = `${API_BASE}/apis/certificates.k8s.io/v1/certificatesigningrequests`;
 const detailsUrl = (name: string) => `${collectionUrl}/${name}`;
+const approvalUrl = (name: string) => `${detailsUrl(name)}/approval`;
 
 /** The details view also watches the collection for the object it shows. */
 const collectionWatch = http.get(collectionUrl, () => HttpResponse.error());
@@ -57,6 +58,10 @@ const handlersFor = (csr: (typeof CSR_DUMMY_DATA)[number]) => ({
     handlers: {
       story: [
         http.get(detailsUrl(csr.metadata.name), () => HttpResponse.json(csr)),
+        http.put(approvalUrl(csr.metadata.name), async ({ request }) => {
+          const body = await request.json();
+          return HttpResponse.json(body);
+        }),
         collectionWatch,
         emptyEvents,
       ],
