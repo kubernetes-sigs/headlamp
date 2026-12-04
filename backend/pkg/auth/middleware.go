@@ -152,7 +152,8 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			authorizationBeforeRefresh := r.Header.Get("Authorization")
-			RefreshAndSetToken(RefreshAndSetTokenParams{
+
+			refreshAttempted, delivery := refreshTokenIfNeeded(RefreshAndSetTokenParams{
 				Ctx:                       ctx,
 				OIDCAuthConfig:            oidcAuthConfig,
 				Cache:                     config.Cache,
@@ -167,15 +168,52 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				OIDCValidatorIdpIssuerURL: config.OidcValidatorIdpIssuerURL,
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
-			})
+			}, true)
+			if !refreshAttempted {
+				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
+
+				status = "token_valid"
+			}
 
 			authorizationAfterRefresh := r.Header.Get("Authorization")
-			if authorizationAfterRefresh != "" && authorizationAfterRefresh != authorizationBeforeRefresh {
+			if authorizationAfterRefresh != "" &&
+				authorizationAfterRefresh != authorizationBeforeRefresh {
 				MarkOIDCRefreshedRequest(r)
 			}
 
-			next.ServeHTTP(w, r)
+			serveWithRefreshDelivery(ctx, w, r, next, delivery)
 		})
+	}
+}
+
+func serveWithRefreshDelivery(
+	ctx context.Context,
+	w http.ResponseWriter,
+	r *http.Request,
+	next http.Handler,
+	delivery *cookieDelivery,
+) {
+	if delivery == nil {
+		next.ServeHTTP(w, r)
+
+		return
+	}
+
+	refreshWriter := &refreshResponseWriter{
+		ResponseWriter: w,
+		delivery:       delivery,
+		ctx:            ctx,
+	}
+	defer func() {
+		if !refreshWriter.hijacked {
+			delivery.finish(false)
+		}
+	}()
+
+	next.ServeHTTP(refreshWriter, r)
+
+	if !refreshWriter.hijacked && !delivery.finished.Load() {
+		_ = refreshWriter.FlushError()
 	}
 }
 

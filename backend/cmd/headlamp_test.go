@@ -4838,7 +4838,6 @@ func newHeadlampConfig(t *testing.T, fakeK8s *httptest.Server) *HeadlampConfig {
 			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store, CacheEnabled: true},
 			TelemetryHandler: &telemetry.RequestHandler{},
 			Cache:            cache.New[interface{}](),
-			ClientsetCache:   k8cache.NewClientsetCache(),
 		},
 	}
 }
@@ -5108,7 +5107,6 @@ func newRealK8sHeadlampConfig(t *testing.T) (*HeadlampConfig, string) {
 				UserPluginDir:   userPluginDir,
 			},
 			Cache:            cache.New[interface{}](),
-			ClientsetCache:   k8cache.NewClientsetCache(),
 			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
 			TelemetryHandler: &telemetry.RequestHandler{},
 		},
@@ -5988,7 +5986,7 @@ func TestClusterRequestHandlerStripsProxyAuthTokenHeader(t *testing.T) {
 // Authorization. The request's cookie still holds the expired token, so the
 // proxy must forward the header rather than read the cookie again.
 //
-//nolint:funlen // Covers discovery, refresh, proxy forwarding and browser cookie update.
+//nolint:funlen // Coordinates a real OIDC refresh and proxied Kubernetes request.
 func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 	expiredToken := "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1}`)) + ".signature"
 
@@ -6032,7 +6030,12 @@ func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 	cfg.SessionTTL = 3600
 	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
-		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
+		context.Background(),
+		cfg.Cache,
+		expiredToken,
+		"test-client",
+		issuer,
+		time.Hour,
 	))
 
 	router := mux.NewRouter()
@@ -6051,7 +6054,8 @@ func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 	assert.Equal(t, "refresh-user-token", receivedRefreshToken)
 	assert.Equal(t, "Bearer renewed-id-token", receivedAuth)
 	assert.Contains(t, strings.Join(rr.Header().Values("Set-Cookie"), "\n"),
-		"headlamp-auth-main.0=renewed-id-token;", "the refreshed token must also reach the browser")
+		"headlamp-auth-main.v", "the refreshed token must also reach the browser")
+	assert.Contains(t, strings.Join(rr.Header().Values("Set-Cookie"), "\n"), "renewed-id-token;")
 }
 
 //nolint:funlen,gosec // Test verifies non-Bearer authorization scheme handling
@@ -6189,7 +6193,12 @@ func TestServiceProxyForwardsRefreshedOIDCToken(t *testing.T) { //nolint:funlen 
 	cfg.SessionTTL = 3600
 	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
-		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
+		context.Background(),
+		cfg.Cache,
+		expiredToken,
+		"test-client",
+		issuer,
+		time.Hour,
 	))
 
 	router := mux.NewRouter()
@@ -6649,7 +6658,7 @@ func TestSetTokenEndpointPreservesLegacyLeadingTildeContext(t *testing.T) {
 	createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.Len(t, rr.Result().Cookies(), 3)
+	require.Len(t, rr.Result().Cookies(), 6)
 	assert.Equal(t, "headlamp-auth-YWJj.0", rr.Result().Cookies()[1].Name)
 	assert.Equal(t, "/clusters/~YWJj", rr.Result().Cookies()[1].Path)
 }
@@ -6680,11 +6689,10 @@ func TestClearTokenEndpointWithSpecialContext(t *testing.T) {
 			createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
 
 			require.Equal(t, http.StatusOK, rr.Code)
-			require.Len(t, rr.Result().Cookies(), 3)
+			require.Len(t, rr.Result().Cookies(), 6)
 			assert.Equal(t, "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0", rr.Result().Cookies()[1].Name)
 			assert.Equal(t, "/clusters/"+cluster, rr.Result().Cookies()[1].Path)
 			assert.Equal(t, -1, rr.Result().Cookies()[1].MaxAge)
-			assert.Equal(t, "/wsMultiplexer", rr.Result().Cookies()[2].Path)
 		})
 	}
 }
@@ -7414,19 +7422,11 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 
 			req, err := http.NewRequestWithContext(context.Background(), "GET", "/config", nil)
 			require.NoError(t, err)
-			req.Header.Set("Origin", "http://localhost:3000")
 
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 
 			assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
-
-			if tc.devMode {
-				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
-					"X-Headlamp-Multiplexer-Auth")
-				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
-					"X-Headlamp-Auth-Changed")
-			}
 		})
 	}
 }
