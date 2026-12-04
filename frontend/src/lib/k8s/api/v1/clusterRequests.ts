@@ -286,7 +286,11 @@ export async function clusterRequest(
     return Promise.reject(error);
   }
 
-  if (cluster && response.headers.get('X-Headlamp-Auth-Changed') === '1') {
+  const authChanged = response.headers.get('X-Headlamp-Auth-Changed');
+  if (authChanged === 'all') {
+    // A token shared by several clusters (OIDC token broadcast) was refreshed.
+    notifyTokenRefreshed();
+  } else if (cluster && authChanged === '1') {
     notifyTokenRefreshed(cluster);
   }
 
