@@ -75,6 +75,8 @@ import { filterUserOwnedPids } from './ownedProcesses';
 import { PluginManagerEventListeners } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
+import { killAllProxies } from './proxies';
+import { createBeforeQuitHandler } from './quitCleanup';
 import {
   applyCommandEnvironment,
   environmentOverrides,
@@ -1732,27 +1734,35 @@ function startElectron() {
     }
   });
 
-  app.once('before-quit', async () => {
-    isQuitting = true;
-    // Persist any zoom change still waiting on the debounced save.
-    flushZoomFactorSave();
-    cleanupGitHubOAuth();
-    cleanupHeadlampTray();
-    hasTray = false;
-    i18n.off('languageChanged');
-    if (mainWindow) {
-      mainWindow.removeAllListeners('close');
-    }
-
-    if (mcpClient) {
-      try {
-        await mcpClient.cleanup();
-        mcpClient = null;
-      } catch (err) {
-        console.error('Failed to clean up mcpClient:', err);
+  const beforeQuit = createBeforeQuitHandler(
+    async () => {
+      isQuitting = true;
+      // Persist any zoom change still waiting on the debounced save.
+      flushZoomFactorSave();
+      cleanupGitHubOAuth();
+      cleanupHeadlampTray();
+      hasTray = false;
+      i18n.off('languageChanged');
+      if (mainWindow) {
+        mainWindow.removeAllListeners('close');
       }
-    }
-  });
+
+      const cleanupMcp = async () => {
+        if (!mcpClient) {
+          return;
+        }
+        try {
+          await mcpClient.cleanup();
+          mcpClient = null;
+        } catch (err) {
+          console.error('Failed to clean up mcpClient:', err);
+        }
+      };
+      await Promise.all([killAllProxies(), cleanupMcp()]);
+    },
+    () => app.quit()
+  );
+  app.on('before-quit', beforeQuit);
 }
 
 if (!isRunningScript) {
