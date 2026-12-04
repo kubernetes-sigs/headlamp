@@ -676,6 +676,14 @@ func TestRemoveContextWithSharedCluster(t *testing.T) {
 //
 //nolint:funlen // Covers the full retarget -> reconcile -> watch flow.
 func TestReAddMissingFilesFollowsRetargetedCredentialSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// fsnotify v1.10.1 watches the parent directory and matches
+		// notified filenames against registered filenames without resolving symlinks.
+		// As a result, watching a symlink does not detect writes to its target.
+		// See https://github.com/fsnotify/fsnotify/blob/v1.10.1/backend_windows.go.
+		t.Skip("fsnotify does not report writes to symlink targets on Windows")
+	}
+
 	tempDir := t.TempDir()
 
 	oldTarget := filepath.Join(tempDir, "token-1")
@@ -1986,6 +1994,12 @@ func TestLoadAndWatchFilesWatchesCredentialFilesOfStartupReload(t *testing.T) {
 // changing a credential file's permissions, which fires only a Chmod event,
 // reloads the contexts, so a file that becomes readable again is used.
 func TestLoadAndWatchFilesReloadsWhenCredentialFilePermissionsChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// fsnotify v1.10.1 does not support Chmod events on Windows.
+		// See https://github.com/fsnotify/fsnotify/blob/v1.10.1/README.md.
+		t.Skip("fsnotify does not support Chmod events on Windows")
+	}
+
 	tempDir := t.TempDir()
 	tokenPath := filepath.Join(tempDir, "token")
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token-1"), 0o600))
