@@ -37,7 +37,9 @@ import { KubeContainerStatus } from '../../../lib/k8s/cluster';
 import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
 import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
+import LeaderWorkerSet, { LEADER_WORKER_SET_NAME_LABEL } from '../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
 import StatefulSet from '../../../lib/k8s/statefulSet';
@@ -71,20 +73,24 @@ export const LOGGABLE_WORKLOAD_KINDS: ReadonlySet<string> = new Set([
   'DaemonSet',
   'StatefulSet',
   'Job',
+  'JobSet',
+  'LeaderWorkerSet',
 ]);
 
 // Kind + apiGroup check via KubeObject.isClassOf — cross-bundle safe, unlike
 // instanceof, which breaks when plugins ship their own class definitions.
 function isLoggableWorkload(
   item: KubeObject | null
-): item is Deployment | ReplicaSet | DaemonSet | StatefulSet | Job {
+): item is Deployment | ReplicaSet | DaemonSet | StatefulSet | Job | JobSet | LeaderWorkerSet {
   return (
     !!item &&
     (Deployment.isClassOf(item) ||
       ReplicaSet.isClassOf(item) ||
       DaemonSet.isClassOf(item) ||
       StatefulSet.isClassOf(item) ||
-      Job.isClassOf(item))
+      Job.isClassOf(item) ||
+      JobSet.isClassOf(item) ||
+      LeaderWorkerSet.isClassOf(item))
   );
 }
 
@@ -173,10 +179,18 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   async function getRelatedPods(): Promise<Pod[]> {
     if (isLoggableWorkload(item)) {
       try {
-        const labelSelector =
-          Job.isClassOf(item) && !item.spec.selector
-            ? `batch.kubernetes.io/job-name=${item.metadata.name}`
-            : labelSelectorToQuery(item.spec.selector);
+        let labelSelector: string;
+        // Job sets and leader worker sets have no pod selector, but their controllers
+        // label every pod with the set's name.
+        if (JobSet.isClassOf(item)) {
+          labelSelector = `jobset.sigs.k8s.io/jobset-name=${item.metadata.name}`;
+        } else if (LeaderWorkerSet.isClassOf(item)) {
+          labelSelector = `${LEADER_WORKER_SET_NAME_LABEL}=${item.metadata.name}`;
+        } else if (Job.isClassOf(item) && !item.spec.selector) {
+          labelSelector = `batch.kubernetes.io/job-name=${item.metadata.name}`;
+        } else {
+          labelSelector = labelSelectorToQuery(item.spec.selector);
+        }
 
         if (!labelSelector) {
           throw new Error(

@@ -19,6 +19,8 @@ import React from 'react';
 import { labelSelectorToQuery } from '../../../lib/k8s';
 import Deployment from '../../../lib/k8s/deployment';
 import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../lib/k8s/pod';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { TestContext } from '../../../test';
@@ -125,6 +127,24 @@ vi.mock('../../../lib/k8s/job', () => {
     static kind = 'Job';
   }
   return { default: Job, __esModule: true };
+});
+
+vi.mock('../../../lib/k8s/jobSet', () => {
+  class JobSet extends MockKubeObject {
+    static kind = 'JobSet';
+  }
+  return { default: JobSet, __esModule: true };
+});
+
+vi.mock('../../../lib/k8s/leaderWorkerSet', () => {
+  class LeaderWorkerSet extends MockKubeObject {
+    static kind = 'LeaderWorkerSet';
+  }
+  return {
+    default: LeaderWorkerSet,
+    LEADER_WORKER_SET_NAME_LABEL: 'leaderworkerset.sigs.k8s.io/name',
+    __esModule: true,
+  };
 });
 
 // launchWorkloadLogs calls i18next's t() directly (outside any React tree), so
@@ -372,6 +392,40 @@ describe('LogsButton', () => {
       ).toBe(true);
     });
 
+    expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+  });
+
+  // Neither kind has a pod selector, so their pods are found by the label their
+  // controllers set to the set's name.
+  it.each([
+    ['JobSet', JobSet, 'jobset.sigs.k8s.io/jobset-name=training'],
+    ['LeaderWorkerSet', LeaderWorkerSet, 'leaderworkerset.sigs.k8s.io/name=training'],
+  ])('lists the pods of a %s by its name label', async (kind, WorkloadClass, labelSelector) => {
+    mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
+
+    render(
+      <TestContext>
+        <LogsButton
+          item={
+            new WorkloadClass({
+              kind,
+              metadata: { name: 'training', namespace: 'default', uid: `${kind}-123` },
+              spec: {},
+              status: {},
+            } as any)
+          }
+        />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByLabelText('Show logs'));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+
+    await waitFor(() => {
+      expect(mockClusterFetch).toHaveBeenCalledWith(
+        expect.stringContaining(`labelSelector=${encodeURIComponent(labelSelector)}`),
+        expect.anything()
+      );
+    });
     expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
