@@ -239,7 +239,9 @@ describe('useGetAllSources', () => {
       [V1BETA1]: ['beta'],
       [V1ALPHA2]: ['older'],
     });
-    const useList = vi.spyOn(PodGroup, 'useList').mockReturnValue([null] as any);
+    const useList = vi
+      .spyOn(PodGroup, 'useList')
+      .mockReturnValue({ items: null, isLoading: true } as any);
 
     const { result: sources } = renderHook(() => useGetAllSources());
     const podGroupSource = findLeaf(sources.current, 'scheduling.k8s.io/PodGroup')!;
@@ -274,7 +276,9 @@ describe('useGetAllSources', () => {
     vi.mocked(useSelectedClusters).mockReturnValue(['gang', 'composite']);
     vi.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['gang', 'composite'] });
     vi.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['composite'] });
-    const useList = vi.spyOn(CompositePodGroup, 'useList').mockReturnValue([null] as any);
+    const useList = vi
+      .spyOn(CompositePodGroup, 'useList')
+      .mockReturnValue({ items: null, isLoading: true } as any);
 
     const { result: sources } = renderHook(() => useGetAllSources());
     const compositeSource = findLeaf(sources.current, 'scheduling.k8s.io/CompositePodGroup')!;

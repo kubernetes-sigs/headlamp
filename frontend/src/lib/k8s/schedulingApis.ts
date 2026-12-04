@@ -141,6 +141,44 @@ export function useSchedulingApisEnabled(): boolean {
   return useSchedulingApiClusters().length > 0;
 }
 
+const servedClasses = new Map<string, KubeObjectClass>();
+
+/**
+ * The class narrowed to the declared versions that some cluster serves it under.
+ *
+ * A list probes the declared versions of the class on each of its clusters by reading
+ * their collections. The served versions are already known here, so only those are left
+ * to probe, and none at all when every cluster serves the same one.
+ * @param resourceClass - The class to narrow.
+ * @param servedVersions - The versions the clusters serve the resource under.
+ * @returns The class itself when every declared version is served, otherwise a subclass
+ * that declares only the served ones, the same one on every call.
+ */
+function withServedVersions(
+  resourceClass: KubeObjectClass,
+  servedVersions: string[]
+): KubeObjectClass {
+  const { apiVersion } = resourceClass;
+  const declared = Array.isArray(apiVersion) ? apiVersion : [apiVersion];
+  const served = declared.filter(version => servedVersions.includes(version));
+  if (served.length === 0 || served.length === declared.length) {
+    return resourceClass;
+  }
+
+  const key = `${resourceClass.kind}:${served.join(',')}`;
+  let narrowed = servedClasses.get(key);
+  if (!narrowed) {
+    narrowed = class extends (resourceClass as any) {
+      static apiVersion = served.length === 1 ? served[0] : served;
+      // The endpoint is cached on the class, and statics are inherited, so the cache of
+      // the declared class has to be shadowed for this one to build its own.
+      static _internalApiEndpoint = undefined;
+    } as unknown as KubeObjectClass;
+    servedClasses.set(key, narrowed);
+  }
+  return narrowed;
+}
+
 /**
  * Lists a resource from the clusters that serve it.
  *
@@ -156,7 +194,11 @@ export function useListPerVersion(
   clustersByVersion: ClustersByVersion,
   namespace?: string[]
 ): KubeObject[] | null {
+  const listedClass = withServedVersions(resourceClass, Object.keys(clustersByVersion));
   const clusters = useMemo(() => Object.values(clustersByVersion).flat(), [clustersByVersion]);
-  const [items] = resourceClass.useList({ namespace, clusters });
-  return clusters.length > 0 ? items : NO_ITEMS;
+  const { items, isLoading } = listedClass.useList({ namespace, clusters });
+  if (clusters.length === 0) {
+    return NO_ITEMS;
+  }
+  return isLoading ? null : items;
 }

@@ -139,8 +139,13 @@ describe('useSchedulingApisEnabled', () => {
 });
 
 describe('useListPerVersion', () => {
+  const declaredVersions = (useList: { mock: { contexts: any[] } }) =>
+    useList.mock.contexts.map(context => context.apiVersion);
+
   it('lists every serving cluster in one list, whatever version each serves', () => {
-    const useList = vi.spyOn(PodGroup, 'useList').mockReturnValue([[]] as any);
+    const useList = vi
+      .spyOn(PodGroup, 'useList')
+      .mockReturnValue({ items: [], isLoading: false } as any);
 
     renderHook(() =>
       useListPerVersion(PodGroup, { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] }, ['default'])
@@ -149,27 +154,49 @@ describe('useListPerVersion', () => {
     expect(useList.mock.calls.map(call => call[0])).toEqual([
       { namespace: ['default'], clusters: ['beta', 'older'] },
     ]);
+    expect(declaredVersions(useList)).toEqual([[V1BETA1, V1ALPHA2]]);
+  });
+
+  it('declares only the served version when every cluster serves the same one', () => {
+    const useList = vi
+      .spyOn(PodGroup, 'useList')
+      .mockReturnValue({ items: [], isLoading: false } as any);
+
+    renderHook(() => useListPerVersion(PodGroup, { [V1BETA1]: ['beta', 'other'] }));
+
+    expect(declaredVersions(useList)).toEqual([V1BETA1]);
   });
 
   it('is null while the list is loading, then holds its items', () => {
     const beta = { metadata: { uid: 'beta' } };
     const older = { metadata: { uid: 'older' } };
-    let items: unknown[] | null = null;
-    vi.spyOn(PodGroup, 'useList').mockImplementation(() => [items] as any);
+    let list: { items: unknown[] | null; isLoading: boolean } = { items: null, isLoading: true };
+    vi.spyOn(PodGroup, 'useList').mockImplementation(() => list as any);
     const clustersByVersion = { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] };
 
     const { result, rerender } = renderHook(() => useListPerVersion(PodGroup, clustersByVersion));
 
     expect(result.current).toBeNull();
 
-    items = [beta, older];
+    list = { items: [beta, older], isLoading: false };
     rerender();
 
     expect(result.current).toEqual([beta, older]);
   });
 
+  it('stays null while one cluster has its items and another is still loading', () => {
+    const beta = { metadata: { uid: 'beta' } };
+    vi.spyOn(PodGroup, 'useList').mockReturnValue({ items: [beta], isLoading: true } as any);
+
+    const { result } = renderHook(() =>
+      useListPerVersion(PodGroup, { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] })
+    );
+
+    expect(result.current).toBeNull();
+  });
+
   it('is empty, not loading, while no cluster serves the resource', () => {
-    vi.spyOn(PodGroup, 'useList').mockReturnValue([null] as any);
+    vi.spyOn(PodGroup, 'useList').mockReturnValue({ items: null, isLoading: true } as any);
 
     const { result } = renderHook(() => useListPerVersion(PodGroup, {}));
 
