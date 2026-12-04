@@ -89,6 +89,10 @@ func validateClusterTags(tags map[string]string) error {
 
 // updateClusterTags only writes to a context already loaded by this server.
 func (c *HeadlampConfig) updateClusterTags(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	var body struct {
 		Tags             map[string]string `json:"tags"`
 		ClusterID        string            `json:"clusterID"`

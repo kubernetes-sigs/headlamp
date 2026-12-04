@@ -938,6 +938,13 @@ func loadKubeConfigClusters(config *HeadlampConfig, path string, skipFunc func(k
 // loadDynamicClusters loads clusters that Headlamp itself persists when clusters are added at
 // runtime. That file will only exist once such a cluster has been added, so a missing file is normal.
 func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kubeconfig.Context) bool) {
+	// Shared in-cluster deployments use stateless, caller-owned kubeconfigs.
+	// Loading the desktop persistence file here would make its destinations
+	// globally addressable and visible across users.
+	if config.UseInCluster {
+		return
+	}
+
 	if path == "" {
 		return
 	}
@@ -1939,6 +1946,10 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 
 	kContext, err := c.KubeConfigStore.GetContext(contextKey)
 	if err == nil {
+		if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+			return contextKey, nil, cache.ErrNotFound
+		}
+
 		return contextKey, kContext, nil
 	}
 
@@ -1948,6 +1959,10 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 		errors.Is(err, cache.ErrNotFound) {
 		kContext, fallbackErr := c.KubeConfigStore.GetContext(clusterName)
 		if fallbackErr == nil {
+			if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+				return contextKey, nil, cache.ErrNotFound
+			}
+
 			return clusterName, kContext, nil
 		}
 	}
@@ -2871,6 +2886,10 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 	}
 
 	for _, context := range contexts {
+		if c.UseInCluster && context.Source == kubeconfig.DynamicCluster {
+			continue
+		}
+
 		if context.Error != "" {
 			clusters = append(clusters, Cluster{
 				Name:  context.Name,
@@ -3030,6 +3049,10 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 //
 //nolint:funlen // Handler validates cluster configs, updates store, and manages kubeconfig
 func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 
@@ -3086,6 +3109,19 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if clusterReq.KubeConfig != nil {
+		if _, err := c.writeKubeConfig(*clusterReq.KubeConfig); err != nil {
+			for i := range contexts {
+				_, _ = c.KubeConfigStore.ReplaceContext(contexts[i].Name, &contexts[i], nil)
+			}
+
+			c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
+			http.Error(w, "setting up contexts from kubeconfig", http.StatusInternalServerError)
+
+			return
+		}
+	}
+
 	if c.Telemetry != nil {
 		span.SetAttributes(attribute.Int("contexts.added", len(contexts)))
 		span.SetStatus(codes.Ok, "Cluster added successfully")
@@ -3136,7 +3172,15 @@ func (c *HeadlampConfig) handleSetupErrors(setupErrors []error,
 		}
 
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "setup_context_error"))
-		http.Error(w, "setting up contexts from kubeconfig", http.StatusBadRequest)
+		status := http.StatusBadRequest
+		for _, setupErr := range setupErrors {
+			if errors.Is(setupErr, kubeconfig.ErrContextExists) {
+				status = http.StatusConflict
+				break
+			}
+		}
+
+		http.Error(w, "setting up contexts from kubeconfig", status)
 
 		return setupErrors
 	}
@@ -3162,12 +3206,12 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
 	if len(contextLoadErrors) == 0 {
-		configPath, err := c.writeKubeConfig(*clusterReq.KubeConfig)
+		configDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 		} else {
 			for i := range contexts {
-				contexts[i].KubeConfigPath = configPath
+				contexts[i].KubeConfigPath = filepath.Join(configDir, "config")
 			}
 		}
 	}
@@ -3236,11 +3280,15 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 
 // addContextsToStore adds the contexts to the store.
 func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setupErrors []error) []error {
+	contextPointers := make([]*kubeconfig.Context, len(contexts))
+
 	for i := range contexts {
 		contexts[i].Source = kubeconfig.DynamicCluster
-		if err := c.KubeConfigStore.AddContext(&contexts[i]); err != nil {
-			setupErrors = append(setupErrors, err)
-		}
+		contextPointers[i] = &contexts[i]
+	}
+
+	if err := c.KubeConfigStore.AddContextsIfAbsent(contextPointers); err != nil {
+		setupErrors = append(setupErrors, err)
 	}
 
 	return setupErrors
@@ -3248,6 +3296,10 @@ func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setup
 
 // deleteCluster deletes the cluster from the store and updates the kubeconfig file.
 func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 
@@ -3486,6 +3538,10 @@ func (c *HeadlampConfig) getPathAndLoadKubeconfig(source, clusterName string) (s
 
 // Handler for renaming a cluster.
 func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 	clusterName := mux.Vars(r)["name"]
@@ -3707,6 +3763,7 @@ func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 	if !c.EnableDynamicClusters {
 		return
 	}
+
 	// Get stateless cluster
 	r.Handle("/parseKubeConfig", c.authenticatedHandler(
 		http.HandlerFunc(c.parseKubeConfig))).Methods("POST")
@@ -3723,6 +3780,20 @@ func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 
 	r.Handle("/cluster/{name}/tags",
 		c.authenticatedHandler(http.HandlerFunc(c.updateClusterTags))).Methods("PUT")
+}
+
+// rejectInClusterDynamicMutation limits global dynamic-cluster management to
+// the single-user desktop deployment. In-cluster callers should use the
+// per-request stateless kubeconfig flow instead.
+func (c *HeadlampConfig) rejectInClusterDynamicMutation(w http.ResponseWriter) bool {
+	if !c.UseInCluster {
+		return false
+	}
+
+	http.Error(w, "global dynamic cluster mutations are disabled in-cluster",
+		http.StatusForbidden)
+
+	return true
 }
 
 func (c *HeadlampConfig) drainContextKey(r *http.Request, cluster string) (string, error) {
