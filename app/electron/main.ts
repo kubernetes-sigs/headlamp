@@ -75,7 +75,12 @@ import { filterUserOwnedPids } from './ownedProcesses';
 import { PluginManagerEventListeners } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
-import { environmentOverrides, runScript, setupRunCmdHandlers } from './runCmd';
+import {
+  applyCommandEnvironment,
+  environmentOverrides,
+  runScript,
+  setupRunCmdHandlers,
+} from './runCmd';
 import { pluginConfigDirName } from './runtimeProductIdentity';
 import { isTrustedDocumentUrl, setupSecureStorageHandlers } from './secureStorage';
 import { areDevelopmentPluginsEnabled, loadSettings, SETTINGS_PATH } from './settings';
@@ -391,7 +396,14 @@ export async function getShellEnvironment(): Promise<NodeJS.ProcessEnv> {
         return {};
       });
   }
-  return { ...process.env, ...(await shellEnvironmentPromise) };
+  const resourcesDirectory = isDev
+    ? path.resolve(__dirname, '../resources')
+    : process.resourcesPath;
+  return applyCommandEnvironment(
+    { ...process.env, ...(await shellEnvironmentPromise) },
+    appBuildManifest,
+    resourcesDirectory
+  );
 }
 
 /**
@@ -1623,13 +1635,13 @@ function startElectron() {
 
     // Also add bundled plugin bin directories to PATH
     const bundledPlugins = path.join(process.resourcesPath, '.plugins');
-    const bundledPluginBinDirs = getPluginBinDirectories(bundledPlugins);
+    const bundledPluginBinDirs = getPluginBinDirectories(bundledPlugins, 'bundled');
     if (bundledPluginBinDirs.length > 0) {
       addToPath(bundledPluginBinDirs, 'bundled plugin');
     }
 
     // Add the installed plugins as well
-    const userPluginBinDirs = getPluginBinDirectories(defaultUserPluginsDir());
+    const userPluginBinDirs = getPluginBinDirectories(defaultUserPluginsDir(), 'user');
     if (userPluginBinDirs.length > 0) {
       addToPath(userPluginBinDirs, 'userPluginBinDirs plugin');
     }

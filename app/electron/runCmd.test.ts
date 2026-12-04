@@ -15,6 +15,7 @@
  */
 
 import crypto from 'crypto';
+import type { BrowserWindow } from 'electron';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
@@ -90,6 +91,7 @@ vi.mock('./main', () => ({
 
 import {
   addRunCmdConsent,
+  applyCommandEnvironment,
   checkCommandConsent,
   checkPermissionSecret,
   createProductCommandCapabilities,
@@ -605,6 +607,35 @@ it('uses desktop defaults for system command environment filtering', () => {
   });
 });
 
+it('normalizes duplicate case-insensitive PATH keys before filtering', () => {
+  expect(
+    systemCommandEnvironment(
+      {
+        Path: '/windows/system32',
+        PATH: ['/plugins/user/attacker/bin', '/usr/local/bin'].join(path.delimiter),
+      },
+      {
+        development: '/plugins/development',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    )
+  ).toEqual({ PATH: '/usr/local/bin' });
+});
+
+it('preserves an explicitly empty system command PATH', () => {
+  expect(
+    systemCommandEnvironment(
+      { PATH: '', HOME: '/home/test' },
+      {
+        development: '/plugins/development',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    )
+  ).toEqual({ PATH: '', HOME: '/home/test' });
+});
+
 describe('checkPermissionSecret', () => {
   const baseCommandData = {
     id: '1',
@@ -825,6 +856,25 @@ describe('validateCommandData', () => {
     ).toBe(false);
   });
 
+  it('rejects spawn options when a command capability is provided', () => {
+    const commandData = {
+      id: 'test-id',
+      command: 'examplectl',
+      args: [],
+      permissionSecrets: {},
+      capability: 'a'.repeat(64),
+    };
+
+    expect(validateCommandData({ ...commandData, options: { cwd: '/tmp' } })[0]).toBe(false);
+    expect(
+      validateCommandData({
+        ...commandData,
+        options: Object.create(null) as Record<string, never>,
+      })[0]
+    ).toBe(false);
+    expect(validateCommandData({ ...commandData, options: {} })[0]).toBe(true);
+  });
+
   it('returns false if permissionSecrets is not an object', () => {
     expect(
       validateCommandData({
@@ -997,6 +1047,68 @@ describe('handleRunCommand', () => {
     consoleError.mockRestore();
   });
 
+  it('removes plugin directories from legacy command PATH lookup', async () => {
+    getShellEnvironmentMock.mockResolvedValueOnce({
+      PATH: ['/plugins/user/attacker/bin', '/usr/local/bin', '/plugins/default/tool/bin'].join(
+        path.delimiter
+      ),
+    });
+
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'legacy-command-id',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: {},
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { id: 1 } as any,
+      { 'runCmd-gh': 99 },
+      new Map(),
+      undefined,
+      {
+        development: '/plugins/default',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    );
+
+    expect(spawnMock).toHaveBeenCalledWith(
+      'gh',
+      ['auth', 'token'],
+      expect.objectContaining({ env: { PATH: '/usr/local/bin' } })
+    );
+  });
+
+  it.each([
+    ['filtered empty', { PATH: '/plugins/user/attacker/bin' }],
+    ['missing', { HOME: '/home/test' }],
+  ])('rejects a bare legacy command with %s PATH', async (_name, environment) => {
+    getShellEnvironmentMock.mockResolvedValueOnce(environment);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'empty-path',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: { cwd: '/plugins/user/attacker' },
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { id: 1 } as BrowserWindow,
+      { 'runCmd-gh': 99 }
+    );
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(sentMessages).toContainEqual([
+      'command-stderr',
+      'empty-path',
+      'The command executable search path is missing or empty.',
+    ]);
+    expect(sentMessages).toContainEqual(['command-exit', 'empty-path', -1]);
+    consoleError.mockRestore();
+  });
+
   it('reports exit only after stdout and stderr close', async () => {
     const eventData = {
       id: 'test-id',
@@ -1097,9 +1209,8 @@ describe('handleRunCommand', () => {
     consoleError.mockRestore();
   });
 
-  it('falls back to process.env when shell environment resolution fails', async () => {
-    getShellEnvironmentMock.mockRejectedValue(new Error('shell unavailable'));
-    vi.stubEnv('HEADLAMP_TEST_ENV', 'current');
+  it('rejects commands when the app-owned command environment is unavailable', async () => {
+    getShellEnvironmentMock.mockRejectedValue(new Error('App-owned command environment failed'));
     const eventData = {
       id: 'test-id',
       command: 'gh',
@@ -1111,13 +1222,8 @@ describe('handleRunCommand', () => {
     await expect(
       handleRunCommand(fakeEvent, eventData, { id: 1 } as any, { 'runCmd-gh': 99 })
     ).resolves.toBeUndefined();
-    expect(spawnMock).toHaveBeenCalledWith(
-      'gh',
-      ['auth', 'token'],
-      expect.objectContaining({
-        env: expect.objectContaining({ HEADLAMP_TEST_ENV: 'current' }),
-      })
-    );
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(sentMessages).toContainEqual(['command-exit', 'test-id', -1]);
   });
 
   it('hides the console window of the spawned command', async () => {
@@ -1435,101 +1541,105 @@ describe('handleRunCommand', () => {
     fs.rmSync(userRoot, { recursive: true, force: true });
   });
 
-  it('runs a confined development-inventory executable without an installation receipt', async () => {
-    const developmentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-bin-'));
-    const executable = path.join(developmentRoot, 'minikube', 'bin', 'minikube');
-    fs.mkdirSync(path.dirname(executable), { recursive: true });
-    fs.writeFileSync(executable, 'development');
-    const capability = 'a'.repeat(64);
-    fakeEvent.sender.id = 7;
-    try {
-      await handleRunCommand(
-        fakeEvent,
-        {
-          id: 'development-bin-id',
-          command: 'minikube',
-          args: ['start'],
-          options: {},
-          permissionSecrets: {},
-          capability,
-        },
-        { id: 1 } as any,
-        {},
-        new Map([
-          [
+  it.each([{}, { PATH: '' }])(
+    'runs a confined development executable with an unavailable PATH (%j)',
+    async environment => {
+      const developmentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-bin-'));
+      const executable = path.join(developmentRoot, 'minikube', 'bin', 'minikube');
+      fs.mkdirSync(path.dirname(executable), { recursive: true });
+      fs.writeFileSync(executable, 'development');
+      const capability = 'a'.repeat(64);
+      fakeEvent.sender.id = 7;
+      getShellEnvironmentMock.mockResolvedValueOnce(environment);
+      try {
+        await handleRunCommand(
+          fakeEvent,
+          {
+            id: 'development-bin-id',
+            command: 'minikube',
+            args: ['start'],
+            options: {},
+            permissionSecrets: {},
             capability,
-            {
-              bundleName: 'minikube',
-              packageName: '@headlamp-k8s/minikube',
-              source: 'development' as const,
-              grants: [
-                {
-                  tool: 'minikube',
-                  executable: { source: 'plugin', path: 'bin/minikube' },
-                  args: ['start'],
-                },
-              ],
-              webContentsId: 7,
-            },
-          ],
-        ]),
-        undefined,
-        {
-          development: developmentRoot,
-          user: '/plugins/user',
-          shipped: '/plugins/shipped',
-        }
-      );
+          },
+          { id: 1 } as any,
+          {},
+          new Map([
+            [
+              capability,
+              {
+                bundleName: 'minikube',
+                packageName: '@headlamp-k8s/minikube',
+                source: 'development' as const,
+                grants: [
+                  {
+                    tool: 'minikube',
+                    executable: { source: 'plugin', path: 'bin/minikube' },
+                    args: ['start'],
+                  },
+                ],
+                webContentsId: 7,
+              },
+            ],
+          ]),
+          undefined,
+          {
+            development: developmentRoot,
+            user: '/plugins/user',
+            shipped: '/plugins/shipped',
+          }
+        );
 
-      expect(spawnMock).toHaveBeenCalledWith(
-        fs.realpathSync(executable),
-        ['start'],
-        expect.objectContaining({ shell: false })
-      );
-      expect(preparePluginExecutableMock).not.toHaveBeenCalled();
+        expect(spawnMock).toHaveBeenCalledWith(
+          fs.realpathSync(executable),
+          ['start'],
+          expect.objectContaining({ shell: false })
+        );
+        expect(preparePluginExecutableMock).not.toHaveBeenCalled();
 
-      await handleRunCommand(
-        fakeEvent,
-        {
-          id: 'packaged-bin-id',
-          command: 'minikube',
-          args: ['start'],
-          options: {},
-          permissionSecrets: {},
-          capability,
-        },
-        { id: 1 } as any,
-        {},
-        new Map([
-          [
+        await handleRunCommand(
+          fakeEvent,
+          {
+            id: 'packaged-bin-id',
+            command: 'minikube',
+            args: ['start'],
+            options: {},
+            permissionSecrets: {},
             capability,
-            {
-              bundleName: 'minikube',
-              packageName: '@headlamp-k8s/minikube',
-              source: 'development' as const,
-              grants: [
-                {
-                  tool: 'minikube',
-                  executable: { source: 'plugin', path: 'bin/minikube' },
-                  args: ['start'],
-                },
-              ],
-              webContentsId: 7,
-            },
-          ],
-        ]),
-        undefined,
-        {
-          development: developmentRoot,
-          user: '/plugins/user',
-          shipped: '/plugins/shipped',
-        }
-      );
-      expect(preparePluginExecutableMock).not.toHaveBeenCalled();
-    } finally {
-      fs.rmSync(developmentRoot, { recursive: true, force: true });
+          },
+          { id: 1 } as any,
+          {},
+          new Map([
+            [
+              capability,
+              {
+                bundleName: 'minikube',
+                packageName: '@headlamp-k8s/minikube',
+                source: 'development' as const,
+                grants: [
+                  {
+                    tool: 'minikube',
+                    executable: { source: 'plugin', path: 'bin/minikube' },
+                    args: ['start'],
+                  },
+                ],
+                webContentsId: 7,
+              },
+            ],
+          ]),
+          undefined,
+          {
+            development: developmentRoot,
+            user: '/plugins/user',
+            shipped: '/plugins/shipped',
+          }
+        );
+        expect(preparePluginExecutableMock).not.toHaveBeenCalled();
+      } finally {
+        fs.rmSync(developmentRoot, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it('resolves a product script from its authorized plugin inventory', async () => {
     const userRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-script-'));
@@ -3089,6 +3199,79 @@ describe('GitHub OAuth command-capability grant', () => {
       }
     }
   );
+});
+
+describe('app-owned command environment', () => {
+  it('uses a resource callback after shell setup without mutating its input', () => {
+    const directory = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'command environment-'))
+    );
+    try {
+      fs.writeFileSync(
+        path.join(directory, 'environment.cjs'),
+        'exports.configureEnvironment = (env, manifest, root) => { env.PATH = root + ":" + env.PATH; return env; };'
+      );
+      const environment = { PATH: '/shell', HOME: '/home' };
+      expect(
+        applyCommandEnvironment(environment, { commandEnvironment: 'environment.cjs' }, directory)
+      ).toEqual({ PATH: `${directory}:/shell`, HOME: '/home' });
+      expect(environment.PATH).toBe('/shell');
+      fs.writeFileSync(
+        path.join(directory, 'null-prototype.cjs'),
+        'exports.configureEnvironment = env => Object.assign(Object.create(null), env);'
+      );
+      expect(
+        applyCommandEnvironment(
+          environment,
+          { commandEnvironment: 'null-prototype.cjs' },
+          directory
+        )
+      ).toEqual(environment);
+      expect(applyCommandEnvironment(environment, {}, '/absent')).toEqual(environment);
+      for (const modulePath of [
+        '../outside.cjs',
+        '/tmp/outside.cjs',
+        'C:\\outside.cjs',
+        'file.js',
+      ]) {
+        expect(() =>
+          applyCommandEnvironment(environment, { commandEnvironment: modulePath }, directory)
+        ).toThrow();
+      }
+      fs.mkdirSync(path.join(directory, '.plugins'));
+      fs.copyFileSync(
+        path.join(directory, 'environment.cjs'),
+        path.join(directory, '.plugins', 'plugin.cjs')
+      );
+      expect(() =>
+        applyCommandEnvironment(
+          environment,
+          { commandEnvironment: '.plugins/plugin.cjs' },
+          directory
+        )
+      ).toThrow('app-owned resource');
+      for (const [index, source] of [
+        'exports.configureEnvironment = () => { throw new Error("unavailable"); };',
+        'exports.configureEnvironment = () => ({ PATH: 1 });',
+        'exports.configureEnvironment = () => ({ PATH: undefined });',
+        'exports.configureEnvironment = async () => ({});',
+        'exports.configureEnvironment = () => new Date();',
+        'exports.configureEnvironment = () => new (class Environment {})();',
+        'module.exports = {};',
+      ].entries()) {
+        fs.writeFileSync(path.join(directory, `invalid-${index}.cjs`), source);
+        expect(() =>
+          applyCommandEnvironment(
+            environment,
+            { commandEnvironment: `invalid-${index}.cjs` },
+            directory
+          )
+        ).toThrow();
+      }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('command consent', () => {

@@ -36,6 +36,7 @@ import i18n from './i18next.config';
 import { isRunCommandAllowed, RunCommandGrant } from './runCommandPolicy';
 import { isTrustedDocumentUrl } from './secureStorage';
 import { loadSettings, saveSettings, SETTINGS_PATH } from './settings';
+import { sanitizeExecutableEnvironment } from './shellEnv';
 
 /**
  * Data sent from the renderer process when a 'run-command' event is emitted.
@@ -384,6 +385,63 @@ export async function verifyPluginCommandPolicies(
   return verifiedPolicies;
 }
 
+/**
+ * Applies an optional app-owned environment callback, never a renderer/plugin supplied module.
+ *
+ * @param environment - Merged process and login-shell environment; the callback receives a copy.
+ * @param manifest - Trusted application build manifest selecting the optional commandEnvironment module.
+ * @param resourcesDirectory - App resources root used to resolve and confine the callback module.
+ * @returns A copy of the callback's environment, or a copy of the input when no module is configured.
+ * @throws When the module is invalid or outside app-owned resources, the callback throws, or its
+ * return value is not a synchronous environment object.
+ */
+export function applyCommandEnvironment(
+  environment: NodeJS.ProcessEnv,
+  manifest: Record<string, unknown>,
+  resourcesDirectory: string
+): NodeJS.ProcessEnv {
+  const modulePath = manifest.commandEnvironment;
+  if (modulePath === undefined) return { ...environment };
+  if (
+    typeof modulePath !== 'string' ||
+    !modulePath.endsWith('.cjs') ||
+    modulePath.includes('\0') ||
+    path.posix.isAbsolute(modulePath) ||
+    path.win32.isAbsolute(modulePath)
+  ) {
+    throw new Error('commandEnvironment must reference a resource-relative CommonJS module');
+  }
+  const root = fs.realpathSync(resourcesDirectory);
+  const candidate = path.resolve(root, modulePath);
+  if (!isPathWithin(root, candidate)) throw new Error('commandEnvironment escapes resources');
+  const canonical = fs.realpathSync(candidate);
+  if (
+    !isPathWithin(root, canonical) ||
+    !fs.statSync(canonical).isFile() ||
+    isPathWithin(path.join(root, '.plugins'), canonical)
+  ) {
+    throw new Error('commandEnvironment must be an app-owned resource');
+  }
+  const { configureEnvironment } = require(canonical);
+  if (typeof configureEnvironment !== 'function') {
+    throw new Error('commandEnvironment must export configureEnvironment');
+  }
+  const result = configureEnvironment({ ...environment }, manifest, root);
+  const resultPrototype =
+    result && typeof result === 'object' ? Object.getPrototypeOf(result) : undefined;
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    Array.isArray(result) ||
+    (resultPrototype !== Object.prototype && resultPrototype !== null) ||
+    typeof result.then === 'function' ||
+    Object.values(result).some(value => typeof value !== 'string')
+  ) {
+    throw new Error('commandEnvironment must return an environment object synchronously');
+  }
+  return { ...result };
+}
+
 /** Returns only values changed by shell initialization. */
 export function environmentOverrides(
   environment: NodeJS.ProcessEnv,
@@ -528,23 +586,7 @@ export function systemCommandEnvironment(
   environment: NodeJS.ProcessEnv,
   pluginRoots: PluginRoots = defaultPluginRoots()
 ): NodeJS.ProcessEnv {
-  const pathKey = Object.keys(environment).find(key => key.toUpperCase() === 'PATH');
-  if (!pathKey || !environment[pathKey]) {
-    return { ...environment };
-  }
-  const roots = Object.values(pluginRoots);
-  return {
-    ...environment,
-    [pathKey]: environment[pathKey]
-      .split(path.delimiter)
-      .filter(
-        directory =>
-          directory !== '' &&
-          path.isAbsolute(directory) &&
-          !roots.some(root => isPathWithin(root, directory))
-      )
-      .join(path.delimiter),
-  };
+  return sanitizeExecutableEnvironment(environment, Object.values(pluginRoots));
 }
 
 /** Resolved plugin executable and the canonical bundle that owns it. */
@@ -1041,7 +1083,12 @@ export async function handleRunCommand(
     const { getShellEnvironment } = await import('./main');
     shellEnvironment = await getShellEnvironment();
   } catch (error) {
-    console.warn('Failed to get shell environment, using process.env:', error);
+    console.error(
+      'Command environment unavailable',
+      commandFailureContext(spawnFailureReason(error))
+    );
+    sendRejectedExit(-1);
+    return;
   }
 
   // Get the command and args to run. With the correct paths for "scriptjs" commands.
@@ -1179,18 +1226,20 @@ export async function handleRunCommand(
   // env var so that the Headlamp or Electron process runs the script.
   let child: ChildProcessWithoutNullStreams;
   try {
+    const env =
+      commandData.command === 'scriptjs'
+        ? { ...shellEnvironment, HEADLAMP_RUN_SCRIPT: 'true' }
+        : systemCommandEnvironment(shellEnvironment, pluginRoots);
+    if (!env.PATH && !path.isAbsolute(command)) {
+      throw new Error('The command executable search path is missing or empty.');
+    }
     child = spawn(command, args, {
       // Electron has no console on Windows, so each console program it
       // starts would open a new, visible console window.
       windowsHide: true,
       ...commandData.options,
       shell: false,
-      env: {
-        ...(registeredCapability && commandData.command !== 'scriptjs'
-          ? systemCommandEnvironment(shellEnvironment, pluginRoots)
-          : shellEnvironment),
-        ...(commandData.command === 'scriptjs' ? { HEADLAMP_RUN_SCRIPT: 'true' } : {}),
-      },
+      env,
     }) as ChildProcessWithoutNullStreams;
   } catch (error) {
     removePreparedFiles();
