@@ -40,12 +40,18 @@ function GatewayListenerTable(props: {
 
   function makeStatusLabel(condition: KubeCondition) {
     let status: StatusLabelProps['status'] = '';
-    if (condition.type === 'Available') {
-      status = condition.status === 'True' ? 'success' : 'error';
+    if (condition.status === 'True') {
+      status = condition.type === 'Conflicted' ? 'error' : 'success';
+    } else if (condition.status === 'False') {
+      status = condition.type === 'Conflicted' ? 'success' : 'error';
     }
 
     return (
-      <Box display="inline-block" sx={theme => ({ paddingRight: theme.spacing(1) })}>
+      <Box
+        key={condition.type}
+        display="inline-block"
+        sx={theme => ({ paddingRight: theme.spacing(1) })}
+      >
         <StatusLabel status={status}>{condition.type}</StatusLabel>
       </Box>
     );
@@ -137,6 +143,7 @@ export default function GatewayDetails(props: { name?: string; namespace?: strin
                     .getListeners()
                     .map((listener: GatewayListener) => (
                       <GatewayListenerTable
+                        key={listener.name}
                         listener={listener}
                         status={item.getListenerStatusByName(listener.name)}
                       />
