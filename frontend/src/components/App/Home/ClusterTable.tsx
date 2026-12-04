@@ -298,6 +298,8 @@ export interface ClusterTableProps {
   connectedClusterNames?: Set<string>;
   /** Connect to a cluster on demand (adds it to the auto-connect set). */
   onConnectCluster?: (clusterName: string) => void;
+  /** Registers an implicit connection to commit only when navigation succeeds. */
+  onOpenCluster?: (clusterName: string) => void;
 }
 
 /**
@@ -372,6 +374,7 @@ export default function ClusterTable({
   warningLabels,
   connectedClusterNames,
   onConnectCluster,
+  onOpenCluster,
   source,
   sourceViews = EMPTY_SOURCE_VIEWS,
 }: ClusterTableProps) {
@@ -640,15 +643,13 @@ export default function ClusterTable({
             const appearance = getClusterAppearanceFromMeta(original.name);
             return (
               <LightTooltip title={original.name}>
-                {/* Record as recently-used on open so it auto-connects on return.
-                    onClickCapture on the wrapper keeps the Link's native
-                    navigation (and works for keyboard activation) while the Link
-                    would disable navigation if given an onClick. */}
+                {/* Register before the Link navigates, but do not connect until it commits. */}
                 <span
                   onClickCapture={() => {
-                    setRecentCluster(original.name);
-                    if (CONNECT_ON_CLUSTER_LINK) {
-                      onConnectCluster?.(original.name);
+                    if (onOpenCluster) onOpenCluster(original.name);
+                    else {
+                      setRecentCluster(original.name);
+                      if (CONNECT_ON_CLUSTER_LINK) onConnectCluster?.(original.name);
                     }
                   }}
                 >

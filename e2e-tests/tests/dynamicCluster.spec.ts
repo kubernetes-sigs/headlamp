@@ -263,6 +263,34 @@ test('deleting a backend-managed cluster reloads the home page', async ({ page }
   const clusterName = `delete-reload-${testInfo.workerIndex}-${Date.now()}`;
   let clusterDeleted = false;
 
+  await page.addInitScript(() => {
+    const defineProperty = Object.defineProperty;
+    Object.defineProperty = ((
+      target: object,
+      property: PropertyKey,
+      attributes: PropertyDescriptor
+    ) => {
+      const result = defineProperty(target, property, attributes);
+      if (target === window && property === 'pluginLib') {
+        Object.defineProperty = defineProperty;
+        (window as any).pluginLib.registerClusterProviderMenuItem(
+          ({ handleMenuClose }: { handleMenuClose: () => void }) =>
+            (window as any).pluginLib.React.createElement(
+              (window as any).pluginLib.MuiMaterial.MenuItem,
+              {
+                onClick: () => {
+                  (window as any).__pluginClusterAction = true;
+                  handleMenuClose();
+                },
+              },
+              'Plugin cluster action'
+            )
+        );
+      }
+      return result;
+    }) as typeof Object.defineProperty;
+  });
+
   await page.route('**/config', async route => {
     const response = await route.fetch();
     const config = await response.json();
@@ -302,10 +330,15 @@ test('deleting a backend-managed cluster reloads the home page', async ({ page }
   });
 
   await clusterRow.getByRole('button', { name: 'Actions' }).click();
-  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Remove Cluster' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Plugin cluster action' }).click();
+  expect(await page.evaluate(() => (window as any).__pluginClusterAction)).toBe(true);
+  await clusterRow.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Remove Cluster' }).click();
   await Promise.all([
     page.waitForNavigation({ waitUntil: 'load' }),
-    page.getByRole('button', { name: 'Delete' }).click(),
+    page.getByRole('button', { name: 'Remove', exact: true }).click(),
   ]);
 
   expect(await page.evaluate(() => (window as any).__clusterDeletionPageMarker)).toBeUndefined();
