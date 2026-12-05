@@ -33,7 +33,6 @@ import * as net from 'net';
 import { platform } from 'os';
 import path from 'path';
 import url from 'url';
-import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import {
   loadBuildManifest,
@@ -49,6 +48,7 @@ import {
 } from './backendToken';
 import { createCertificateSetup } from './certificates';
 import { setupClusterRegistrationHandler } from './cluster-registration';
+import { kubeconfigFromCommandLine, parseCommandLine } from './commandLine';
 import { setupDevelopmentPluginsHandlers } from './developmentPlugins';
 import { startWindowsVMDetection, waitForWindowsVMDetection } from './hardwareAcceleration';
 import i18n from './i18next.config';
@@ -163,46 +163,9 @@ const startUrl = (
   // convert everything to forward slashes.
   .replace(/\\/g, '/');
 
-const args = yargs(hideBin(process.argv))
-  .command(
-    'list-plugins',
-    'List all static and user-added plugins.',
-    () => {},
-    () => {
-      process.exit(runListPluginsCommand(process.resourcesPath));
-    }
-  )
-  .options({
-    headless: {
-      describe: 'Open Headlamp in the default web browser instead of its app window',
-      type: 'boolean',
-    },
-    'disable-gpu': {
-      describe: 'Disable use of GPU. For people who may have buggy graphics drivers',
-      type: 'boolean',
-    },
-    'watch-plugins-changes': {
-      describe: 'Reloads plugins when there are changes to them or their directory',
-      type: 'boolean',
-    },
-    port: {
-      describe: 'Port for the backend server to listen on',
-      type: 'number',
-      default: 4466,
-    },
-    'remote-debugging-port': {
-      describe:
-        'Enable Chromium remote debugging on the given port (defaults to 9222 if no port is provided)',
-      type: 'number',
-    },
-  })
-  .positional('kubeconfig', {
-    describe:
-      'Path to the kube config file (uses the default kube config location if not specified)',
-    type: 'string',
-  })
-  .help()
-  .parseSync();
+const args = parseCommandLine(hideBin(process.argv), () => {
+  process.exit(runListPluginsCommand(process.resourcesPath));
+});
 
 // Enable Chromium remote debugging only when --remote-debugging-port is explicitly
 // passed (e.g. via the `*:debug` npm scripts). This lets developers attach tooling
@@ -875,8 +838,9 @@ async function startServer(
     '--app-name',
     productMetadata?.backendAppName ?? app.getName(),
   ];
-  if (!!args.kubeconfig) {
-    serverArgs = serverArgs.concat(['--kubeconfig', args.kubeconfig]);
+  const kubeconfig = kubeconfigFromCommandLine(args.kubeconfig, protocolScheme);
+  if (kubeconfig) {
+    serverArgs = serverArgs.concat(['--kubeconfig', kubeconfig]);
   }
 
   let buildManifest: Record<string, any> = {};
