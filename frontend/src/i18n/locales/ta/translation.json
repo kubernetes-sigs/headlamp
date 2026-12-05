@@ -596,6 +596,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} மீண்டும் தொடங்கப்பட்டது.",
   "Failed to restart {{ itemName }}.": "{{ itemName }}-ஐ மீண்டும் தொடங்குவதில் தோல்வி.",
   "Restart": "மீண்டும் தொடங்கு",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "நீங்கள் {{ itemName }}-ஐ மீண்டும் தொடங்க விரும்புகிறீர்களா?",
   "Are you sure you want to restart the following items?": "பின்வரும் ஐட்டங்களை மீண்டும் தொடங்க விரும்புகிறீர்களா?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} ஐட்டங்களை மீண்டும் தொடங்குகிறது...",
