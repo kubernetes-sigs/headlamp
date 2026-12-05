@@ -494,7 +494,7 @@
   "Failed to create {{ kind }} {{ name }}.": "Fallo al crear {{ kind }} {{ name }}.",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Fallo al crear {{ kind }} {{ name }} en {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Error al analizar el código: {{error}}",
-  "Error parsing the code. Please verify it's valid YAML or JSON!": "Error al analizar el código: {{error}}. ¡Por favor verifique que es YAML o JSON válidos!",
+  "Error parsing the code. Please verify it's valid YAML or JSON!": "Error al analizar el código. ¡Por favor verifique que es YAML o JSON válidos!",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",
   "Cancelled dry run for {{ newItemName }}.": "",
