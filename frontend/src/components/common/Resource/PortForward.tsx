@@ -205,10 +205,12 @@ function PortForwardContent(props: PortForwardProps) {
 
   React.useEffect(() => {
     if (!cluster || !shouldRender) {
+      setPortForward(null);
       return;
     }
     let cancelled = false;
     setError(null);
+    setPortForward(null);
 
     listPortForward(cluster)
       .then(result => {
@@ -229,6 +231,7 @@ function PortForwardContent(props: PortForwardProps) {
           }
         });
 
+        let matchingPortForward: PortForwardState | null = null;
         for (const item of serverAndStoragePortForwards) {
           if (
             checkIfPodPortForwarding({
@@ -239,9 +242,10 @@ function PortForwardContent(props: PortForwardProps) {
               numericContainerPort,
             })
           ) {
-            setPortForward(item);
+            matchingPortForward = item;
           }
         }
+        setPortForward(matchingPortForward);
 
         if (!cancelled) {
           localStorage.setItem(
