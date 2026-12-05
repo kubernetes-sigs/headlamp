@@ -90,7 +90,7 @@ type CacheKey struct {
 
 // apiRequestPath returns the Kubernetes API path without any /clusters/{name} prefix.
 func apiRequestPath(u *url.URL) (string, bool) {
-	cleaned := stdpath.Clean("/" + strings.TrimPrefix(u.Path, "/"))
+	cleaned := stdpath.Clean("/" + strings.TrimPrefix(u.EscapedPath(), "/"))
 	parts := strings.Split(strings.TrimRight(cleaned, "/"), "/")
 
 	index := kubernetesAPIPathIndex(parts)
@@ -98,7 +98,17 @@ func apiRequestPath(u *url.URL) (string, bool) {
 		return "", false
 	}
 
-	return "/" + strings.Join(parts[index:], "/"), true
+	decodedParts := make([]string, 0, len(parts)-index)
+	for _, part := range parts[index:] {
+		decoded, err := url.PathUnescape(part)
+		if err != nil || strings.Contains(decoded, "/") {
+			return "", false
+		}
+
+		decodedParts = append(decodedParts, decoded)
+	}
+
+	return "/" + strings.Join(decodedParts, "/"), true
 }
 
 // requestedResource parses the API resource addressed by u.
@@ -152,6 +162,10 @@ func parseCacheKey(key string) (CacheKey, bool) {
 // CacheableRequest excludes requests whose identity or freshness cannot be
 // represented by a shared, watch-invalidated resource response.
 func CacheableRequest(r *http.Request) bool {
+	if strings.HasPrefix(r.URL.EscapedPath(), "/terminal-proxy/") {
+		return false
+	}
+
 	if r.Method != http.MethodGet || (r.Body != nil && r.Body != http.NoBody) {
 		return false
 	}

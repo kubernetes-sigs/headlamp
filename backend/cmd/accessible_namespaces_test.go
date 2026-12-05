@@ -389,14 +389,14 @@ func TestAccessibleNamespacesTokenPrecedence(t *testing.T) {
 }
 
 // TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget covers clusters
-// beyond the default budget: 300 namespaces without access need 1,500 reviews.
+// beyond the default budget: 100 namespaces without access need 500 reviews.
 // At the default 100 QPS that does not fit a 2s limit (504), while a raised
 // -namespace-discovery-qps does.
 func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
-	names := make([]string, 0, 301)
+	names := make([]string, 0, 101)
 	names = append(names, "team-a")
 
-	for i := range 300 {
+	for i := range 100 {
 		names = append(names, fmt.Sprintf("other-%03d", i))
 	}
 

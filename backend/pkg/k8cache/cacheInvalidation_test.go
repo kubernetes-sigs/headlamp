@@ -88,6 +88,34 @@ func TestMutationForwardsOnceWithoutSyntheticGET(t *testing.T) {
 	require.NoError(t, k8cache.HandleNonGETCacheInvalidation(nil, httptest.NewRecorder(), get, nil, "connection"))
 }
 
+func TestEncodedMutationInvalidatesDecodedNamespaceEntries(t *testing.T) {
+	c := cache.New[string]()
+
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	key := testResponseKey(t, "connection", "/api/v1/namespaces/team:blue/pods")
+	require.NoError(t, c.Set(t.Context(), key, "stale"))
+	request := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPatch,
+		"/api/v1/namespaces/team%3Ablue/pods/web",
+		nil,
+	)
+
+	err := k8cache.HandleNonGETCacheInvalidation(
+		c,
+		httptest.NewRecorder(),
+		request,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+		"connection",
+	)
+	require.ErrorIs(t, err, k8cache.ErrHandled)
+	_, err = c.Get(t.Context(), key)
+	require.Error(t, err)
+}
+
 func TestInvalidatesCache(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -162,6 +190,7 @@ func TestCacheableRequest(t *testing.T) {
 		"/api/v1/namespaces/payments/pods/api-1/log?container=app",
 		"/apis/authentication.k8s.io/v1/selfsubjectreviews",
 		"/apis/authorization.k8s.io/v1/selfsubjectrulesreviews", "/api/v1/pods?bad;query",
+		"/terminal-proxy/YzE/api/v1/pods",
 	} {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		require.False(t, k8cache.CacheableRequest(request), path)
@@ -171,6 +200,13 @@ func TestCacheableRequest(t *testing.T) {
 		t.Context(), http.MethodGet, "/api/v1/namespaces/ns/pods?labelSelector=app%3Dweb", nil,
 	)
 	require.True(t, k8cache.CacheableRequest(request))
+
+	ordinaryPath := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet,
+		"/clusters/c1/api/v1/namespaces/terminal-proxy/pods",
+		nil,
+	)
+	require.True(t, k8cache.CacheableRequest(ordinaryPath))
 
 	for _, header := range []string{"Impersonate-User", "Range", "If-None-Match", "Cache-Control"} {
 		request.Header.Set(header, "no-cache")
