@@ -606,6 +606,7 @@
   "Restarted {{ itemName }}.": "Restartována položka {{ itemName }}",
   "Failed to restart {{ itemName }}.": "Nepodařilo se restartovat {{ itemName }}.",
   "Restart": "Restartovat",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Určitě chcete restartovat zařízení {{ itemName }}?",
   "Are you sure you want to restart the following items?": "Opravdu chcete restartovat následující položky?",
   "Restarting {{ itemsLength }} items…": "Restartuje se tento počet položek: {{ itemsLength }}...",

@@ -606,6 +606,7 @@
   "Restarted {{ itemName }}.": "Uruchomiono ponownie {{ itemName }}.",
   "Failed to restart {{ itemName }}.": "Nie można ponownie uruchomić {{ itemName }}.",
   "Restart": "Uruchom ponownie",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "Czy na pewno chcesz ponownie uruchomić {{ itemName }}?",
   "Are you sure you want to restart the following items?": "Czy na pewno chcesz ponownie uruchomić następujące elementy?",
   "Restarting {{ itemsLength }} items…": "Ponowne uruchamianie {{ itemsLength }} elementów...",

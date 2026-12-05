@@ -601,6 +601,7 @@
   "Restarted {{ itemName }}.": "",
   "Failed to restart {{ itemName }}.": "",
   "Restart": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "",
   "Are you sure you want to restart the following items?": "",
   "Restarting {{ itemsLength }} items…": "",
