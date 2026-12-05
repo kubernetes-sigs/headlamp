@@ -63,6 +63,22 @@ describe('useGraphViewState', () => {
     expect(history.length).toBe(initialLength);
   });
 
+  it('returns the same setter across renders when embedded', () => {
+    const { wrapper } = setup('/map');
+    const { result, rerender } = renderHook(
+      () => useGraphViewState<string | undefined>('node', 'a', true),
+      { wrapper }
+    );
+    const firstSetter = result.current[1];
+
+    rerender();
+    expect(result.current[1]).toBe(firstSetter);
+
+    act(() => result.current[1]('b'));
+    expect(result.current[0]).toBe('b');
+    expect(result.current[1]).toBe(firstSetter);
+  });
+
   it('ignores node and group query parameters of the host page when embedded', () => {
     const { wrapper } = setup('/map?node=from-url&group=node');
     const { result } = renderHook(() => useGraphViewState<string | undefined>('node', 'a', true), {
