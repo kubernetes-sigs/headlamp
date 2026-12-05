@@ -44,6 +44,132 @@ export function getCurrentVersion(): string {
   }
 }
 
+const RELEASE_PATHS = [
+  'app/package.json',
+  'app/package-lock.json',
+  'charts/headlamp/Chart.yaml',
+  'charts/headlamp/tests/expected_templates',
+] as const;
+
+export interface GitStatusEntry {
+  indexStatus: string;
+  worktreeStatus: string;
+  path: string;
+  originalPath?: string;
+}
+
+export function isReleaseManagedPath(repoRelativePath: string): boolean {
+  return (
+    repoRelativePath === 'app/package.json' ||
+    repoRelativePath === 'app/package-lock.json' ||
+    repoRelativePath === 'charts/headlamp/Chart.yaml' ||
+    repoRelativePath === 'charts/headlamp/tests/expected_templates' ||
+    repoRelativePath.startsWith('charts/headlamp/tests/expected_templates/')
+  );
+}
+
+export function getGitStatusEntries(repoRoot: string): GitStatusEntry[] {
+  const raw = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall', '--', ...RELEASE_PATHS], {
+    cwd: repoRoot,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const tokens = raw.split('\0');
+  const entries: GitStatusEntry[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) {
+      continue;
+    }
+
+    const indexStatus = token[0];
+    const worktreeStatus = token[1];
+    const entryPath = token.slice(3);
+    const entry: GitStatusEntry = {
+      indexStatus,
+      worktreeStatus,
+      path: entryPath,
+    };
+
+    if (
+      indexStatus === 'R' ||
+      indexStatus === 'C' ||
+      worktreeStatus === 'R' ||
+      worktreeStatus === 'C'
+    ) {
+      const originalPath = tokens[i + 1];
+      if (originalPath) {
+        entry.originalPath = originalPath;
+        i += 1;
+      }
+    }
+
+    entries.push(entry);
+  }
+
+  return entries;
+}
+
+export function getStagedPaths(entries: GitStatusEntry[]): string[] {
+  return entries
+    .filter(entry => entry.indexStatus !== ' ' && entry.indexStatus !== '?')
+    .map(entry => entry.path);
+}
+
+export function assertNoStagedChanges(repoRoot: string): void {
+  for (const operation of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+    const marker = execFileSync('git', ['rev-parse', '--git-path', operation], {
+      cwd: repoRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trimEnd();
+    if (fs.existsSync(path.resolve(repoRoot, marker))) {
+      throw new Error(`A Git ${operation === 'MERGE_HEAD' ? 'merge' : 'operation'} is in progress (${operation}). Finish or abort it before continuing the release.`);
+    }
+  }
+  const stagedPaths = execFileSync('git', ['diff', '--cached', '--ignore-submodules=none', '--name-only', '-z'], {
+    cwd: repoRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).split('\0').filter(Boolean);
+  if (stagedPaths.length > 0) {
+    throw new Error(
+      `Staged changes detected in git index (${stagedPaths.join(', ')}). ` +
+        'Finish handling your staged work (commit or unstage it) and retry.'
+    );
+  }
+}
+
+export function assertCleanReleasePreflight(repoRoot: string): void {
+  assertNoStagedChanges(repoRoot);
+
+  const flagged = execFileSync('git', ['ls-files', '-v', '-z', '--', ...RELEASE_PATHS], {
+    cwd: repoRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).split('\0').filter(entry => entry && (entry[0] === 'S' || /[a-z]/.test(entry[0])));
+  if (flagged.length > 0) {
+    throw new Error(`Release-managed index flags can hide edits (${flagged.map(entry => entry.slice(2)).join(', ')}). Clear assume-unchanged and skip-worktree flags before continuing.`);
+  }
+  const entries = getGitStatusEntries(repoRoot);
+  const conflictingReleasePaths = entries
+    .filter(
+      entry =>
+        isReleaseManagedPath(entry.path) ||
+        (entry.originalPath !== undefined && isReleaseManagedPath(entry.originalPath))
+    )
+    .map(entry => entry.path);
+
+  const ignoredReleasePaths = execFileSync(
+    'git', ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RELEASE_PATHS],
+    { cwd: repoRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }
+  ).split('\0').filter(Boolean);
+  conflictingReleasePaths.push(...ignoredReleasePaths);
+
+  if (conflictingReleasePaths.length > 0) {
+    throw new Error(
+      `Existing changes detected in release-managed paths (${conflictingReleasePaths.join(', ')}). ` +
+        'Finish or back up these changes before starting a release so they are not overwritten or swept into the release commit.'
+    );
+  }
+}
+
 export function commitVersionChange(version: string): void {
   if (!isValidVersion(version)) {
     console.error(`Error: Invalid semantic version format "${version}".`);
@@ -51,18 +177,16 @@ export function commitVersionChange(version: string): void {
   }
 
   const repoRoot = getRepoRoot();
-  const packageJsonPath = path.join(repoRoot, 'app', 'package.json');
-  const packageLockJsonPath = path.join(repoRoot, 'app', 'package-lock.json');
-  const chartYamlPath = path.join(repoRoot, 'charts', 'headlamp', 'Chart.yaml');
-  const expectedTemplatesPath = path.join(repoRoot, 'charts', 'headlamp', 'tests', 'expected_templates');
 
   try {
-    execFileSync(
-      'git',
-      ['add', packageJsonPath, packageLockJsonPath, chartYamlPath, expectedTemplatesPath],
-      { stdio: 'inherit' }
-    );
+    assertNoStagedChanges(repoRoot);
+
+    execFileSync('git', ['add', '--', ...RELEASE_PATHS], {
+      cwd: repoRoot,
+      stdio: 'inherit',
+    });
     execFileSync('git', ['commit', '--signoff', '-m', `releaser: bump version to ${version}`], {
+      cwd: repoRoot,
       stdio: 'inherit',
     });
   } catch (error) {

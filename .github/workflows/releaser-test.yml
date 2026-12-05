@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
