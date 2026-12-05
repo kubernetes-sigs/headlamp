@@ -46,7 +46,7 @@ func TestPortForwardExecCredentialHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-//nolint:funlen // Covers upload, persistence reload, and credential isolation through the production routes.
+//nolint:funlen,gocognit // Covers upload, persistence reload, and credential isolation through production routes.
 func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
 	t.Setenv("HOME", t.TempDir())
@@ -64,8 +64,8 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 		{name: "in-cluster-token-file", inCluster: true, wantStatus: http.StatusUnauthorized},
 		{name: "in-cluster-ca-file", inCluster: true, caFile: true, wantStatus: http.StatusBadRequest},
 		{name: "in-cluster-embedded-credentials", inCluster: true, embedded: true, wantStatus: http.StatusUnauthorized},
-		{name: "desktop-token-file", wantStatus: http.StatusOK},
-		{name: "desktop-ca-file", caFile: true, wantStatus: http.StatusOK},
+		{name: "desktop-token-file", wantStatus: http.StatusBadRequest},
+		{name: "desktop-ca-file", caFile: true, wantStatus: http.StatusBadRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			upstream, seen := portForwardReviewIdentityAPI(t)
@@ -127,6 +127,13 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 				return
 			}
 
+			require.Equal(t, test.wantStatus, response.Code, response.Body.String())
+			require.Empty(t, seen, "unsafe uploaded credentials must be rejected before any request")
+
+			if test.wantStatus == http.StatusBadRequest {
+				return
+			}
+
 			require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 
 			for _, reload := range []bool{false, true} {
@@ -177,7 +184,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 	}
 }
 
-//nolint:funlen // Verifies local credential methods and backend-token rejection through the desktop routes.
+//nolint:funlen,gocognit // Covers local credential methods and backend-token rejection through desktop routes.
 func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
 	t.Setenv("HOME", t.TempDir())
@@ -240,12 +247,14 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 
 	marker := filepath.Join(t.TempDir(), "exec-called")
 	for _, test := range []struct {
-		name   string
-		info   *api.AuthInfo
-		header string
+		name      string
+		info      *api.AuthInfo
+		header    string
+		rejected  bool
+		clusterCA bool
 	}{
-		{name: "token-file", info: &api.AuthInfo{TokenFile: tokenFile}},
-		{name: "client-files", info: &api.AuthInfo{ClientCertificate: caFile, ClientKey: keyFile}},
+		{name: "token-file", info: &api.AuthInfo{TokenFile: tokenFile}, rejected: true},
+		{name: "client-files", info: &api.AuthInfo{ClientCertificate: caFile, ClientKey: keyFile}, rejected: true},
 		{name: "oidc-provider", info: &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{
 			Name: "oidc", Config: map[string]string{
 				"client-id": "test-client-id", "idp-issuer-url": provider.URL(), "id-token": idToken,
@@ -258,8 +267,11 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 				{Name: "HEADLAMP_TEST_PORTFORWARD_EXEC", Value: "1"},
 				{Name: "HEADLAMP_TEST_PORTFORWARD_MARKER", Value: marker},
 			},
-		}}},
-		{name: "ca-file-with-request-token", info: &api.AuthInfo{}, header: "Bearer alice"},
+		}}, rejected: true},
+		{
+			name: "ca-file-with-request-token", info: &api.AuthInfo{},
+			header: "Bearer alice", rejected: true, clusterCA: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sessions := cache.New[interface{}]()
@@ -275,8 +287,19 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 					Cache: sessions,
 				},
 			})
+
+			cluster := &api.Cluster{
+				Server: upstream.URL,
+				CertificateAuthorityData: pem.EncodeToMemory(
+					&pem.Block{Type: "CERTIFICATE", Bytes: clientCertificate}),
+			}
+			if test.clusterCA {
+				cluster.CertificateAuthority = caFile
+				cluster.CertificateAuthorityData = nil
+			}
+
 			data, err := clientcmd.Write(api.Config{
-				Clusters:       map[string]*api.Cluster{"api": {Server: upstream.URL, CertificateAuthority: caFile}},
+				Clusters:       map[string]*api.Cluster{"api": cluster},
 				AuthInfos:      map[string]*api.AuthInfo{"user": test.info},
 				Contexts:       map[string]*api.Context{"shared": {Cluster: "api", AuthInfo: "user"}},
 				CurrentContext: "shared",
@@ -310,6 +333,14 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 				switch {
 				case operation.backendToken != "desktop-token":
 					require.Equal(t, http.StatusForbidden, response.Code)
+					require.Equal(t, before, identityCalls.Load()+permissionCalls.Load())
+
+					if test.name == "exec-provider" {
+						_, err := os.Stat(marker)
+						require.ErrorIs(t, err, os.ErrNotExist)
+					}
+				case test.rejected:
+					require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 					require.Equal(t, before, identityCalls.Load()+permissionCalls.Load())
 
 					if test.name == "exec-provider" {

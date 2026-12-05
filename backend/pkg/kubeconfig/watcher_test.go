@@ -1237,11 +1237,10 @@ func TestMain(m *testing.M) {
 
 // TestProxyPresentsRotatedClientCertificateWithoutReload checks that a proxy
 // keeps client-go's reloading of rotated client certificate files when its
-// context is not reloaded: a dynamic cluster, which the watcher does not
-// reload, or a kubeconfig context whose reload did not happen, for example
-// because the watcher failed to start.
+// kubeconfig context is not reloaded, for example because the watcher failed
+// to start. Dynamic contexts cannot use server-local credential files.
 func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
-	for name, source := range map[string]int{"dynamic": kubeconfig.DynamicCluster, "kubeconfig": kubeconfig.KubeConfig} {
+	for name, source := range map[string]int{"kubeconfig": kubeconfig.KubeConfig} {
 		t.Run(name, func(t *testing.T) {
 			seen := make(chan string, 100)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
