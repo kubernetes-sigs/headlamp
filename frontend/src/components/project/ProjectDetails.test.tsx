@@ -32,6 +32,10 @@ const { MockKubeObject } = vi.hoisted(() => {
     get kind() {
       return this.jsonData?.kind;
     }
+
+    static isClassOf(obj: any) {
+      return obj?.kind === this.kind;
+    }
   }
 
   return { MockKubeObject };
@@ -624,5 +628,32 @@ describe('ProjectDetails Access tab', () => {
     expect(lastResourceTablePropsListHolder.current.every(props => props.noNamespaceFilter)).toBe(
       true
     );
+  });
+});
+
+describe('ProjectDetails overview status', () => {
+  it('shows No Workloads for an empty project', () => {
+    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+
+    renderProjectOverview([]);
+
+    expect(screen.getByText('No Workloads')).toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+  });
+
+  it('shows Unhealthy when a project only has failing workloads', () => {
+    const failedPod = Object.assign(new MockKubeObject({ apiVersion: 'v1', kind: 'Pod' }), {
+      status: { phase: 'Failed', conditions: [] },
+    });
+    vi.mocked(useProjectItems).mockReturnValue({
+      items: [failedPod as any],
+      errors: [],
+      isLoading: false,
+    });
+
+    renderProjectOverview([]);
+
+    expect(screen.getByText('Unhealthy')).toBeInTheDocument();
+    expect(screen.queryByText('No Workloads')).not.toBeInTheDocument();
   });
 });

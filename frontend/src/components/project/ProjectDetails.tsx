@@ -194,7 +194,7 @@ function ProjectOverview({
                         fontSize: 24,
                       }}
                     />
-                    {projectHealth.success === 0
+                    {projectResources.length === 0
                       ? t('No Workloads')
                       : projectHealth.error > 0
                       ? t('Unhealthy')
