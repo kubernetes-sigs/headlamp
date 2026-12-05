@@ -129,3 +129,58 @@ func TestDecodeErrorStatus(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, decodeErrorStatus(&http.MaxBytesError{Limit: 1}))
 	assert.Equal(t, http.StatusBadRequest, decodeErrorStatus(assert.AnError))
 }
+
+func serveRawReleaseBody(t *testing.T, e releaseBodyEndpoint, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	h := &Handler{Cache: cache.New[interface{}]()}
+	cfg := clientcmd.NewDefaultClientConfig(
+		clientcmdapi.Config{},
+		&clientcmd.ConfigOverrides{CurrentContext: "nonexistent"},
+	)
+
+	req := httptest.NewRequestWithContext(context.Background(), e.method, "/helm/release", strings.NewReader(body))
+	rr := httptest.NewRecorder()
+
+	e.serve(h, cfg, rr, req)
+
+	return rr
+}
+
+func TestReleaseRequestsRejectOversizedTrailingWhitespace(t *testing.T) {
+	// A complete JSON value followed by more whitespace than the limit allows
+	// must be rejected, so the limit covers the whole body and not only the
+	// first JSON value.
+	for _, e := range releaseBodyEndpoints() {
+		t.Run(e.name, func(t *testing.T) {
+			body := e.prefix + e.suffix + strings.Repeat(" ", int(maxReleaseRequestBytes))
+
+			rr := serveRawReleaseBody(t, e, body)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+			assert.Contains(t, rr.Body.String(), "request body too large")
+		})
+	}
+}
+
+func TestReleaseRequestsAllowSmallTrailingWhitespace(t *testing.T) {
+	for _, e := range releaseBodyEndpoints() {
+		t.Run(e.name, func(t *testing.T) {
+			rr := serveRawReleaseBody(t, e, e.prefix+e.suffix+"\n \t\n")
+
+			assert.NotEqual(t, http.StatusRequestEntityTooLarge, rr.Code)
+			assert.NotContains(t, rr.Body.String(), "single JSON value")
+		})
+	}
+}
+
+func TestReleaseRequestsRejectTrailingJSONValue(t *testing.T) {
+	for _, e := range releaseBodyEndpoints() {
+		t.Run(e.name, func(t *testing.T) {
+			rr := serveRawReleaseBody(t, e, e.prefix+e.suffix+`{"extra":true}`)
+
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			assert.Contains(t, rr.Body.String(), "request body must contain a single JSON value")
+		})
+	}
+}

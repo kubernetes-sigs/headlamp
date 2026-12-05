@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -68,11 +69,26 @@ const (
 const maxReleaseRequestBytes int64 = 4 * 1024 * 1024
 
 // decodeReleaseRequestBody decodes a JSON request body into dst, reading at
-// most maxReleaseRequestBytes from it.
+// most maxReleaseRequestBytes from it. The body is read through EOF so the
+// limit also covers anything after the JSON value, such as trailing
+// whitespace.
 func decodeReleaseRequestBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxReleaseRequestBytes)
+	decoder := json.NewDecoder(r.Body)
 
-	return json.NewDecoder(r.Body).Decode(dst)
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+
+		return errors.New("request body must contain a single JSON value")
+	}
+
+	return nil
 }
 
 // decodeErrorStatus returns 413 when err is caused by a request body larger
