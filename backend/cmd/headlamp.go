@@ -2505,7 +2505,14 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 
 		plugins.HandlePluginReload(c.Cache, w)
 
-		if err = kContext.ProxyRequest(w, r); err != nil {
+		// The browser's routing ID selects its cached connection, and its kubeconfig holds the
+		// credentials of every stored cluster. The cluster needs neither: the connection already
+		// carries the credentials selected for this request.
+		outgoing := r.Clone(r.Context())
+		outgoing.Header.Del("X-HEADLAMP-USER-ID")
+		outgoing.Header.Del("KUBECONFIG")
+
+		if err = kContext.ProxyRequest(w, outgoing); err != nil {
 			c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "proxy_error"),
 				attribute.String("cluster", contextKey))
 			c.handleError(w, ctx, span, err, "failed to proxy request", http.StatusInternalServerError)
@@ -3573,7 +3580,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctxtProxy, err := c.KubeConfigStore.GetContext(contextKey)
+	_, ctxtProxy, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "Cluster not found", http.StatusNotFound)
 
@@ -3614,13 +3621,31 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 	// The drain can take minutes and runs in the background. drainNode publishes its status before it
 	// returns, so the client's first poll finds one instead of a 404. Starting it before the response is
 	// written also means a request that joins a running drain does not touch that drain's status.
-	c.drainNode(serverCtx, clientset, drainPayload.NodeName, contextKey)
+	c.drainNode(serverCtx, clientset, drainPayload.NodeName, drainTarget(contextKey, ctxtProxy))
 
 	if err = json.NewEncoder(w).Encode(responsePayload); err != nil {
 		c.handleError(w, ctx, span, err, "writing response", http.StatusInternalServerError)
 
 		return
 	}
+}
+
+// drainTarget identifies the cluster a node is drained on. A browser's cluster can
+// move to another server while it keeps its context key.
+func drainTarget(contextKey string, kContext *kubeconfig.Context) string {
+	if kContext == nil || !kContext.Internal || kContext.Cluster == nil {
+		return contextKey
+	}
+
+	target := contextKey + "\x00" + kContext.Cluster.Server
+
+	// An API proxy is where the requests go, whatever the server says. A broken proxy setting
+	// fails the drain itself, so it needs no target of its own.
+	if proxy, err := kContext.APIProxy(); err == nil && proxy != nil {
+		target += "\x00" + proxy.URL
+	}
+
+	return target
 }
 
 // drainCacheKey is the cache key under which the status of draining a node is kept.
@@ -4154,7 +4179,9 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	cacheKey := drainCacheKey(drainPayload.NodeName, contextKey)
+	// Without a context there is no browser's cluster whose server could matter.
+	_, kContext, _ := c.getContextWithWebSocketFallback(r, contextKey)
+	cacheKey := drainCacheKey(drainPayload.NodeName, drainTarget(contextKey, kContext))
 
 	cacheItem, err := c.Cache.Get(ctx, cacheKey)
 	if err != nil {

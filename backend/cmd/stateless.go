@@ -17,17 +17,21 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 const statelessContextKeySep = "\x00"
@@ -83,51 +87,226 @@ func MarshalCustomObject(info runtime.Object, contextName string) (kubeconfig.Cu
 
 // setKeyInCache sets the context in the cache with the given key.
 func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) error {
+	_, err := c.cacheContext(key, context)
+
+	return err
+}
+
+// cacheContext sets the context in the cache with the given key, and returns the
+// context that the key holds afterwards.
+func (c *HeadlampConfig) cacheContext(key string, context kubeconfig.Context) (*kubeconfig.Context, error) {
 	// Concurrent requests for the same key must not both see it missing and each add a context,
 	// as the later add replaces the first context and discards its already set up proxy.
 	c.statelessCacheMu.Lock()
 	defer c.statelessCacheMu.Unlock()
 
 	// check context is present
-	_, err := c.KubeConfigStore.GetContext(key)
-	if err != nil && err.Error() == "key not found" {
+	cached, err := c.KubeConfigStore.GetContext(key)
+	if err != nil && err.Error() != "key not found" {
+		logger.Log(logger.LevelError, map[string]string{"key": key},
+			err, "getting context from cache")
+
+		return nil, err
+	}
+
+	// A kubeconfig sent without a user ID is keyed by its cluster name alone, which one
+	// of the server's own clusters can have. That one is left as it is.
+	if err == nil && !cached.Internal {
+		return cached, nil
+	}
+
+	// A context whose connection settings changed is added again, so that the proxy of the
+	// cached one, with its old server or credentials, is not used any more.
+	if err != nil || !sameConnection(key, cached, &context) {
 		// To ensure stateless clusters are not visible to other users, they are marked as internal clusters.
 		// They are stored in the proxy cache and accessed through the /config endpoint.
 		context.Internal = true
+		fillConnectionDefaults(&context)
+
 		if err = c.KubeConfigStore.AddContextWithKeyAndTTL(&context, key, ContextCacheTTL); err != nil {
 			logger.Log(logger.LevelError, map[string]string{"key": key},
 				err, "adding context to cache")
 
-			return err
+			return nil, err
 		}
-	} else {
-		if err = c.KubeConfigStore.UpdateTTL(key, ContextUpdateCacheTTL); err != nil {
-			logger.Log(logger.LevelError, map[string]string{"key": key},
-				err, "updating context ttl")
 
-			return err
-		}
+		return &context, nil
 	}
 
-	return nil
+	if err = c.KubeConfigStore.UpdateTTL(key, ContextUpdateCacheTTL); err != nil {
+		logger.Log(logger.LevelError, map[string]string{"key": key},
+			err, "updating context ttl")
+
+		return nil, err
+	}
+
+	return cached, nil
+}
+
+// fillConnectionDefaults sets the parts of a context that a kubeconfig may leave out, such as a
+// user, before the context is shared. Context.ClientConfig sets them on first use, and doing that
+// on a cached context would race with the requests that compare it with their own.
+func fillConnectionDefaults(context *kubeconfig.Context) {
+	if context.KubeContext == nil {
+		context.KubeContext = &api.Context{}
+	}
+
+	if context.Cluster == nil {
+		context.Cluster = &api.Cluster{}
+	}
+
+	if context.AuthInfo == nil {
+		context.AuthInfo = &api.AuthInfo{}
+	}
+}
+
+// sameConnection reports whether two contexts connect to the same server in the same way.
+func sameConnection(key string, cached, supplied *kubeconfig.Context) bool {
+	cachedKey, cachedErr := k8cache.ContextCacheKey(key, cached)
+	suppliedKey, suppliedErr := k8cache.ContextCacheKey(key, supplied)
+
+	return cachedErr == nil && suppliedErr == nil && cachedKey == suppliedKey
 }
 
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
-	key, context, err := resolveStatelessRequestContext(r, kubeConfig)
-	if err != nil {
-		return "", err
-	}
+	resolved, err := c.cacheStatelessContext(r, kubeConfig)
 
-	if err := c.setKeyInCache(key, *context); err != nil {
-		return "", err
-	}
-
-	return key, nil
+	return resolved.key, err
 }
 
-//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
+func (c *HeadlampConfig) cacheStatelessContext(
+	r *http.Request,
+	kubeConfig string,
+) (resolvedClusterContext, error) {
+	key, selected, err := resolveStatelessRequestContext(r, kubeConfig)
+	if err != nil {
+		return resolvedClusterContext{}, err
+	}
+
+	cached, err := c.cacheContext(key, *selected)
+	if err != nil {
+		return resolvedClusterContext{}, err
+	}
+
+	return resolvedClusterContext{key: key, context: cached}, nil
+}
+
+// bindStatelessContext attaches to a request that carries its own kubeconfig the
+// connection cached for it. Looking the key up again later could find the one of a
+// concurrent request, whose kubeconfig differs. Other requests are returned as
+// they are, as are those that have a connection attached already, and so is the
+// given request on error.
+func (c *HeadlampConfig) bindStatelessContext(r *http.Request) (*http.Request, error) {
+	if _, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok {
+		return r, nil
+	}
+
+	kubeConfig := r.Header.Get("KUBECONFIG")
+	if kubeConfig == "" || !c.EnableDynamicClusters || r.Header.Get("Upgrade") == "websocket" {
+		return r, nil
+	}
+
+	resolved, err := c.cacheStatelessContext(r, kubeConfig)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "handling stateless request")
+
+		return r, err
+	}
+
+	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), nil
+}
+
+// statelessContextName returns the cluster name a context of a supplied kubeconfig
+// is requested by: its custom name if it has one, else its own.
+func statelessContextName(context kubeconfig.Context) (string, error) {
+	info := context.KubeContext.Extensions["headlamp_info"]
+	if info == nil {
+		return context.Name, nil
+	}
+
+	customObj, err := MarshalCustomObject(info, context.Name)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: context.Name},
+			err, "marshaling custom object")
+
+		return "", err
+	}
+
+	if customObj.CustomName != "" {
+		return customObj.CustomName, nil
+	}
+
+	return context.Name, nil
+}
+
+// isUsableConnection reports whether a context has what is needed to connect: an HTTP or HTTPS
+// server with a host, the user it names and a working API proxy.
+func isUsableConnection(context *kubeconfig.Context) bool {
+	if context.Cluster == nil {
+		return false
+	}
+
+	server, err := url.Parse(context.Cluster.Server)
+	if err != nil || (server.Scheme != httpScheme && server.Scheme != httpsScheme) || server.Host == "" {
+		return false
+	}
+
+	if context.KubeContext != nil && context.KubeContext.AuthInfo != "" && context.AuthInfo == nil {
+		return false
+	}
+
+	_, err = context.APIProxy()
+
+	return err == nil
+}
+
+// refreshStatelessContexts replaces those cached contexts of a user whose
+// connection the kubeconfigs change. A WebSocket sends no kubeconfig, so one
+// opened before the next HTTP request would still use the previous connection.
+// Contexts that are not cached are not added.
+func (c *HeadlampConfig) refreshStatelessContexts(kubeconfigs []string, userID string) {
+	seen := map[string]bool{}
+
+	for _, kubeConfig := range kubeconfigs {
+		contexts, _, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, kubeconfig.DynamicCluster)
+		if err != nil {
+			continue
+		}
+
+		for _, context := range contexts {
+			name, err := statelessContextName(context)
+			if err != nil {
+				continue
+			}
+
+			// The first context of a name is the one requests select.
+			key := statelessContextKey(name, userID)
+			if seen[key] {
+				continue
+			}
+
+			seen[key] = true
+
+			if _, err := c.KubeConfigStore.GetContext(key); err != nil {
+				continue
+			}
+
+			// The browser keeps its stored copy of a context it cannot use, so the cached
+			// connection stays as it is.
+			if !isUsableConnection(&context) {
+				continue
+			}
+
+			if err := c.setKeyInCache(key, context); err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldCluster: name},
+					err, "refreshing cached context")
+			}
+		}
+	}
+}
+
 func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string, *kubeconfig.Context, error) {
 	userID := r.Header.Get("X-HEADLAMP-USER-ID")
 	targetClusterName := mux.Vars(r)["clusterName"]
@@ -162,21 +341,11 @@ func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string,
 	)
 
 	for _, context := range contexts {
-		effectiveContextName := context.Name
-
-		info := context.KubeContext.Extensions["headlamp_info"]
-		if info != nil {
-			customObj, err := MarshalCustomObject(info, context.Name)
-			if err != nil {
-				logger.Log(logger.LevelError, map[string]string{logFieldCluster: context.Name},
-					err, "marshaling custom object")
-
-				return "", nil, err
-			}
-
-			if customObj.CustomName != "" {
-				effectiveContextName = customObj.CustomName
-			}
+		effectiveContextName, err := statelessContextName(context)
+		if err != nil {
+			// A context whose own settings are malformed cannot be the one requested, and must not
+			// fail a request for another context of the same kubeconfig.
+			continue
 		}
 
 		if effectiveContextName != targetClusterName {
@@ -238,6 +407,11 @@ func (c *HeadlampConfig) parseKubeConfig(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "setting up contexts from kubeconfig", http.StatusBadRequest)
 
 		return
+	}
+
+	// Sent by a browser that stored these kubeconfigs just now.
+	if userID := r.Header.Get("X-HEADLAMP-USER-ID"); userID != "" && c.EnableDynamicClusters {
+		c.refreshStatelessContexts(kubeconfigs, userID)
 	}
 
 	clientConfig := clientConfig{

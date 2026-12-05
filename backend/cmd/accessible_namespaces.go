@@ -151,7 +151,7 @@ func (c *HeadlampConfig) handleAccessibleNamespaces(w http.ResponseWriter, r *ht
 		return
 	}
 
-	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	_, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
 		http.Error(w, "cluster not found", http.StatusNotFound)
 		return

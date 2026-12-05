@@ -114,6 +114,11 @@ func (c *HeadlampConfig) resolveRequestContext(
 		return r, kContext
 	}
 
+	r, err := c.bindStatelessContext(r)
+	if err != nil {
+		return r, nil
+	}
+
 	contextKey, err := c.getContextKeyForRequest(r)
 	if err != nil {
 		return r, nil
