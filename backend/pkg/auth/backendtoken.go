@@ -49,6 +49,7 @@ func IsBackendTokenRequired(useInCluster bool) bool {
 // a response or mutating request state.
 func VerifyBackendToken(useInCluster bool, r *http.Request) error {
 	backendTokenEnv := os.Getenv("HEADLAMP_BACKEND_TOKEN")
+
 	if !IsBackendTokenRequired(useInCluster) {
 		return nil
 	}

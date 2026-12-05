@@ -670,7 +670,7 @@ func TestUpdateCustomContextAndLoadKubeconfig(t *testing.T) {
 			},
 		}
 
-		errs := hc.updateCustomContextToCacheFromConfig(&api.Config{}, "old-ctx", "old-ctx", kubeConfigSource)
+		errs := hc.updateCustomContextToCacheFromConfig(&api.Config{}, "old-ctx", "old-ctx")
 		require.NotEmpty(t, errs)
 
 		cfg := &api.Config{
@@ -678,7 +678,7 @@ func TestUpdateCustomContextAndLoadKubeconfig(t *testing.T) {
 			AuthInfos: map[string]*api.AuthInfo{"u1": {Token: "tok"}},
 			Contexts:  map[string]*api.Context{"new-ctx": {Cluster: "c1", AuthInfo: "u1"}},
 		}
-		assert.Empty(t, hc.updateCustomContextToCacheFromConfig(cfg, "new-ctx", "new-ctx", kubeConfigSource))
+		assert.Empty(t, hc.updateCustomContextToCacheFromConfig(cfg, "new-ctx", "new-ctx"))
 
 		_, err := store.GetContext("new-ctx")
 		assert.NoError(t, err)

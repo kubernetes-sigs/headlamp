@@ -80,14 +80,9 @@ const (
 )
 
 func (c *HeadlampConfig) updateCustomContextToCacheFromConfig(
-	config *api.Config, clusterName, contextName, source string,
+	config *api.Config, clusterName, contextName string,
 ) []error {
-	contextSource := c.dynamicClusterSource()
-	if source == kubeConfigSource {
-		contextSource = kubeconfig.KubeConfig
-	}
-
-	contexts, errs := loadCustomContexts(config, contextSource)
+	contexts, errs := loadCustomContexts(config, kubeconfig.KubeConfig)
 	if len(errs) > 0 {
 		return errs
 	}
@@ -583,6 +578,16 @@ func TestServerHandlerRejectsOverlappingKubeConfigPersistencePaths(t *testing.T)
 			assert.Nil(t, handler)
 		})
 	}
+}
+
+func TestCanonicalPathRejectsDanglingSymlinkLoop(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "config")
+	if err := os.Symlink("missing/../config", link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	_, err := canonicalPath(link)
+	require.ErrorContains(t, err, "path alias cycle")
 }
 
 func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
@@ -4055,13 +4060,17 @@ func TestRenameClusterRejectsCrossFileNameCollision(t *testing.T) {
 	require.NoError(t, err)
 
 	c, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
-	original := &kubeconfig.Context{Name: "target-context", KubeConfigPath: persistenceFile,
+	original := &kubeconfig.Context{
+		Name: "target-context", KubeConfigPath: persistenceFile,
 		KubeConfigContextName: "target-context", Source: kubeconfig.DynamicCluster,
-		AuthInfo: &api.AuthInfo{Token: "target-token"}}
+		AuthInfo: &api.AuthInfo{Token: "target-token"},
+	}
 	require.NoError(t, c.KubeConfigStore.AddContext(original))
-	other := &kubeconfig.Context{Name: "shared-name", KubeConfigPath: filepath.Join(t.TempDir(), "config"),
+	other := &kubeconfig.Context{
+		Name: "shared-name", KubeConfigPath: filepath.Join(t.TempDir(), "config"),
 		KubeConfigContextName: "other-context", Source: kubeconfig.KubeConfig,
-		AuthInfo: &api.AuthInfo{Token: "other-token"}}
+		AuthInfo: &api.AuthInfo{Token: "other-token"},
+	}
 	require.NoError(t, c.KubeConfigStore.AddContext(other))
 
 	response := serveDynamicClusterRequest(t, handler, http.MethodPut, "/cluster/target-context",
@@ -4071,9 +4080,11 @@ func TestRenameClusterRejectsCrossFileNameCollision(t *testing.T) {
 	afterDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
 	require.NoError(t, err)
 	assert.Equal(t, beforeDisk, afterDisk)
+
 	storedOther, err := c.KubeConfigStore.GetContext("shared-name")
 	require.NoError(t, err)
 	assert.Same(t, other, storedOther)
+
 	storedOriginal, err := c.KubeConfigStore.GetContext("target-context")
 	require.NoError(t, err)
 	assert.Same(t, original, storedOriginal)
@@ -4095,6 +4106,7 @@ func TestRenameClusterWaitsForOriginFileLock(t *testing.T) {
 	req, err := makeJSONReq(http.MethodPut, "/cluster/target-context",
 		RenameClusterRequest{NewClusterName: "renamed-target", Source: "dynamic_cluster"})
 	require.NoError(t, err)
+
 	response := httptest.NewRecorder()
 	done := make(chan struct{})
 
@@ -4119,7 +4131,9 @@ func TestRenameClusterWaitsForOriginFileLock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("rename did not finish after the origin file lock was released")
 	}
+
 	require.Equal(t, http.StatusCreated, response.Code)
+
 	updated, err := clientcmd.LoadFromFile(persistenceFile)
 	require.NoError(t, err)
 	assert.Contains(t, updated.Contexts, "sibling-context")
@@ -4145,7 +4159,7 @@ func TestRenameClusterCacheFailureRestoresDiskAndCache(t *testing.T) {
 		{
 			name: "read failure after validation",
 			wrap: func(store kubeconfig.ContextStore) kubeconfig.ContextStore {
-				return &failNthGetContextStore{ContextStore: store, failAt: 2}
+				return &failNthGetContextStore{ContextStore: store, failAt: 4}
 			},
 			wantErr: "injected context cache read failure",
 		},

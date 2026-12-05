@@ -232,7 +232,7 @@ func TestClusterTagsRenamePreservesContextIdentity(t *testing.T) {
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
 	}}
-	require.Empty(t, cfg.updateCustomContextToCacheFromConfig(config, "before", "original", "kubeconfig"))
+	require.Empty(t, cfg.updateCustomContextToCacheFromConfig(config, "before", "original"))
 
 	renamed, err := store.GetContext("after")
 	require.NoError(t, err)

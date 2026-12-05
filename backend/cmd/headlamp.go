@@ -617,19 +617,28 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 // canonicalPath resolves aliases in the existing portion of a path while
 // preserving any suffix that has not been created yet.
 func canonicalPath(name string) (string, error) {
+	return canonicalPathWithSeen(name, make(map[string]struct{}))
+}
+
+func canonicalPathWithSeen(name string, seen map[string]struct{}) (string, error) {
 	absolute, err := filepath.Abs(name)
 	if err != nil {
 		return "", fmt.Errorf("getting absolute path for %q: %w", name, err)
 	}
 
 	candidate := filepath.Clean(absolute)
+	if _, ok := seen[candidate]; ok {
+		return "", fmt.Errorf("path alias cycle while resolving %q", name)
+	}
+
+	seen[candidate] = struct{}{}
 
 	var suffix []string
 
 	for {
 		resolved, err := filepath.EvalSymlinks(candidate)
 		if err == nil {
-			return resolveCanonicalSuffix(name, resolved, suffix)
+			return resolveCanonicalSuffix(name, resolved, suffix, seen)
 		}
 
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -646,7 +655,7 @@ func canonicalPath(name string) (string, error) {
 	}
 }
 
-func resolveCanonicalSuffix(name, resolved string, suffix []string) (string, error) {
+func resolveCanonicalSuffix(name, resolved string, suffix []string, seen map[string]struct{}) (string, error) {
 	for i := len(suffix) - 1; i >= 0; i-- {
 		next := filepath.Join(resolved, suffix[i])
 
@@ -674,7 +683,7 @@ func resolveCanonicalSuffix(name, resolved string, suffix []string) (string, err
 			target = filepath.Join(target, suffix[j])
 		}
 
-		return canonicalPath(target)
+		return canonicalPathWithSeen(target, seen)
 	}
 
 	return filepath.Clean(resolved), nil
@@ -3321,6 +3330,7 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 	if len(contextLoadErrors) == 0 {
 		configPath, err := c.writeKubeConfig(*clusterReq.KubeConfig)
 		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "writing dynamic kubeconfig")
 			setupErrors = append(setupErrors, err)
 
 			return nil, setupErrors
@@ -3647,10 +3657,12 @@ func (c *HeadlampConfig) updateCustomContextToCache(
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			return []error{err}
 		}
+
 		if original != nil {
 			if candidate.KubeConfigPath == "" {
 				candidate.KubeConfigPath = original.KubeConfigPath
 			}
+
 			candidate.ClusterID = original.ClusterID
 		}
 
@@ -3835,6 +3847,7 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	}
 
 	entered := false
+
 	err = kubeconfig.WithKubeConfigFileLock(path, func() error {
 		entered = true
 
@@ -3852,6 +3865,31 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	c.getConfig(w, r)
 
 	return nil
+}
+
+func (c *HeadlampConfig) prepareRenameContexts(
+	config *api.Config, contextName string, reqBody RenameClusterRequest,
+) ([]kubeconfig.Context, error) {
+	newClusterName := reqBody.NewClusterName
+	if newClusterName == contextName || newClusterName == kubeconfig.MakeDNSFriendly(contextName) {
+		newClusterName = ""
+	}
+
+	source := c.dynamicClusterSource()
+	if reqBody.Source == kubeConfigSource {
+		source = kubeconfig.KubeConfig
+	}
+
+	if err := setCustomNameExtension(config, contextName, newClusterName); err != nil {
+		return nil, err
+	}
+
+	contexts, errs := loadCustomContexts(config, source)
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
+	return contexts, nil
 }
 
 func (c *HeadlampConfig) handleClusterRenameLocked(w http.ResponseWriter,
@@ -3876,30 +3914,12 @@ func (c *HeadlampConfig) handleClusterRenameLocked(w http.ResponseWriter,
 
 	contextName := findMatchingContextName(config, clusterName)
 
-	// Renaming a cluster to its own context name, or to the DNS-friendly form
-	// shown for it, goes back to the original, so clear the custom name instead
-	// of saving one that matches the original.
-	newClusterName := reqBody.NewClusterName
-	if newClusterName == contextName || newClusterName == kubeconfig.MakeDNSFriendly(contextName) {
-		newClusterName = ""
-	}
+	// Renaming to the original context name clears the custom name.
+	contexts, err := c.prepareRenameContexts(config, contextName, reqBody)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to validate renamed context", http.StatusInternalServerError)
 
-	source := c.dynamicClusterSource()
-	if reqBody.Source == kubeConfigSource {
-		source = kubeconfig.KubeConfig
-	}
-
-	if err := setCustomNameExtension(config, contextName, newClusterName); err != nil {
-		c.handleError(w, ctx, span, err, "failed to set custom extension", http.StatusInternalServerError)
 		return err
-	}
-
-	contexts, errs := loadCustomContexts(config, source)
-	if len(errs) > 0 {
-		validationErr := errors.Join(errs...)
-		c.handleError(w, ctx, span, validationErr, "failed to validate renamed context", http.StatusInternalServerError)
-
-		return validationErr
 	}
 
 	c.renameCacheMu.Lock()
