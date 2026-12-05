@@ -452,7 +452,12 @@ yargs(process.argv.slice(2))
               URL,
               folderName,
               headlampVersion,
-              progressCallback
+              (data) => {
+                if (data.type === "error") {
+                  process.exitCode = 1;
+                }
+                progressCallback(data);
+              }
             );
           } catch (e) {
             console.error(e.message);
@@ -534,6 +539,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : (data) => {
+            if (data.type === "error") {
+              process.exitCode = 1;
+            }
             if (data.type === "error" || data.type === "success") {
               console.error(data.type, ":", data.message);
             }
@@ -575,6 +583,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : (data) => {
+            if (data.type === "error") {
+              process.exitCode = 1;
+            }
             if (data.type === "error" || data.type === "success") {
               console.error(data.type, ":", data.message);
             }

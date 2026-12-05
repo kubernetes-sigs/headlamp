@@ -214,6 +214,36 @@ test('returns failure for missing plugins in quiet mode', () => {
   );
 });
 
+test('returns failure for missing plugins without quiet mode', () => {
+  const installed = path.join(directory, 'installed');
+  fs.mkdirSync(installed);
+  assert.match(
+    run(['update', 'missing', installed], 1).stderr,
+    /Plugin not found/
+  );
+  assert.match(
+    run(['uninstall', 'missing', '--folderName', installed], 1).stderr,
+    /Plugin not found/
+  );
+});
+
+for (const quiet of [false, true]) {
+  test(`single plugin install failure exits nonzero (${quiet ? 'quiet' : 'verbose'})`, () => {
+    const preload = path.join(directory, 'fetch-failure.cjs');
+    fs.writeFileSync(preload,
+      "global.fetch = async () => { throw new Error('Fixture metadata failure'); };\n");
+    const result = spawnSync(process.execPath, [
+      '--require', preload, cli, 'install',
+      'https://artifacthub.io/packages/headlamp/example/example',
+      '--folderName', path.join(directory, 'installed'), ...(quiet ? ['--quiet'] : []),
+    ], { encoding: 'utf8', timeout: 15000 });
+    if (result.error) throw result.error;
+    assert.equal(result.signal, null, result.stderr);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(fs.existsSync(path.join(directory, 'installed', 'example')), false);
+  });
+}
+
 for (const parallel of [false, true]) {
   for (const quiet of [false, true]) {
     test(`bulk failures exit nonzero (${parallel ? 'parallel' : 'sequential'}, ${quiet ? 'quiet' : 'verbose'})`, () => {
