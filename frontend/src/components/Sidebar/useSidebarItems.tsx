@@ -22,6 +22,7 @@ import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { hasConfiguredClusterSources } from '../../helpers/clusterPresentation';
 import { isElectron } from '../../helpers/isElectron';
 import { useClusterPresentation } from '../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
@@ -66,6 +67,7 @@ const sortSidebarItems = (items: SidebarItemProps[]): SidebarItemProps[] => {
 
 export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER) => {
   const clusters = useTypedSelector(state => state.config.clusters) ?? {};
+  const clusterTerminalEnabled = useTypedSelector(state => state.config.clusterTerminalEnabled);
   const settings = useTypedSelector(selectEffectiveSettings);
   const customSidebarEntries = useTypedSelector(state => state.sidebar.entries);
   const customSidebarFilters = useTypedSelector(state => state.sidebar.filters);
@@ -75,6 +77,14 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
     isElectron() || Object.keys(clusters).length !== 1 || hasConfiguredClusterSources(sources);
   const selectedClusters = useSelectedClusters();
   const allClustersConf = useClustersConf();
+  const terminalClusterNames =
+    selectedClusters.length > 0 ? selectedClusters : Object.keys(allClustersConf ?? {});
+  const terminalCluster =
+    terminalClusterNames.length === 1 ? allClustersConf?.[terminalClusterNames[0]] : undefined;
+  const selectedClusterTerminalEnabled =
+    clusterTerminalEnabled === true &&
+    terminalCluster?.terminal_enabled === true &&
+    (!terminalCluster.terminal_requires_desktop || isElectron());
   const { t } = useTranslation();
   const theme = useTheme();
 
@@ -190,7 +200,9 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
         label: shouldShowHomeItem ? t('translation|Home') : t('glossary|Cluster'),
         url: shouldShowHomeItem
           ? '/'
-          : createRouteURL('cluster', { cluster: Object.keys(clusters)[0] }),
+          : createRouteURL('cluster', {
+              cluster: formatClusterPathParam([Object.keys(clusters)[0]]),
+            }),
         divider: !shouldShowHomeItem,
       },
       {
@@ -250,6 +262,14 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
             name: 'advancedSearch',
             label: t('Advanced Search (Beta)'),
           },
+          ...(selectedClusterTerminalEnabled
+            ? [
+                {
+                  name: 'clusterTerminal',
+                  label: t('Terminal'),
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -695,6 +715,8 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
     crdsSidebarEntries,
     gatewayKinds,
     clusterTrustBundlesEnabled,
+    clusterTerminalEnabled,
+    selectedClusterTerminalEnabled,
     devicesEnabled,
     poolStatusEnabled,
     schedulingWorkloadsEnabled,

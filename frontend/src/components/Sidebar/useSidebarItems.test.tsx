@@ -27,6 +27,7 @@ import CRD from '../../lib/k8s/crd';
 import DeviceClass from '../../lib/k8s/deviceClass';
 import { useGatewayL4RouteAvailability } from '../../lib/k8s/gatewayL4RouteAvailability';
 import ResourcePoolStatusRequest from '../../lib/k8s/resourcePoolStatusRequest';
+import { setConfig } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
 import { TestContext } from '../../test';
 import { DefaultSidebars, SidebarEntry } from './sidebarSlice';
@@ -522,6 +523,46 @@ describe('useSidebarItems', () => {
     if (clusterItem?.subtitle && typeof clusterItem.subtitle !== 'string') {
       expect(React.isValidElement(clusterItem.subtitle)).toBe(true);
     }
+  });
+
+  it('shows the terminal only for a connection with a backend terminal capability', () => {
+    const store = mockStore({}, []);
+    vi.mocked(useSelectedClusters).mockReturnValue(['main']);
+    store.dispatch(
+      setConfig({
+        clusters: {
+          main: {
+            name: 'main',
+            auth_type: 'oidc',
+            terminal_enabled: true,
+          },
+        },
+        clusterTerminalEnabled: true,
+      })
+    );
+
+    const { result, rerender } = renderHook(() => useSidebarItems(), {
+      wrapper: wrapper(store),
+    });
+    const clusterItem = result.current.find(item => item.name === 'cluster');
+    expect(clusterItem?.subList?.map(item => item.name)).toContain('clusterTerminal');
+
+    store.dispatch(
+      setConfig({
+        clusters: {
+          main: {
+            name: 'main',
+            auth_type: 'oidc',
+            terminal_enabled: false,
+          },
+        },
+        clusterTerminalEnabled: true,
+      })
+    );
+    rerender();
+
+    const updatedClusterItem = result.current.find(item => item.name === 'cluster');
+    expect(updatedClusterItem?.subList?.map(item => item.name)).not.toContain('clusterTerminal');
   });
 
   it('should apply customHomeSidebarFilters to the HOME sidebar', () => {
