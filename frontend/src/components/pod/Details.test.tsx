@@ -508,6 +508,68 @@ describe('PodDetails Pod Group row', () => {
   });
 });
 
+describe('PodDetails missing status handling', () => {
+  beforeEach(() => {
+    capturedExtraInfo = undefined;
+  });
+
+  function getExtraInfoRows(pod: any) {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    return capturedExtraInfo!(pod);
+  }
+
+  it('renders extraInfo without crashing when pod.status is undefined', () => {
+    const rows = getExtraInfoRows({
+      ...mockPod,
+      status: undefined,
+    });
+
+    expect(rows.find(row => row.name === 'Host IP')?.value).toBe('');
+    expect(rows.find(row => row.name === 'Pod IP')?.value).toBe('');
+    expect(rows.find(row => row.name === 'QoS Class')?.value).toBeUndefined();
+    expect(rows.find(row => row.name === 'Nominated Node')?.hide).toBe(true);
+    expect(rows.find(row => row.name === 'Start Time')?.hide).toBe(true);
+    expect(rows.find(row => row.name === 'Reason')?.hide).toBe(true);
+    expect(rows.find(row => row.name === 'Message')?.hide).toBe(true);
+  });
+
+  it('renders status-derived extraInfo rows when pod.status is populated', () => {
+    const rows = getExtraInfoRows({
+      ...mockPod,
+      status: {
+        ...mockPod.status,
+        hostIPs: [{ ip: '10.0.0.1' }, { ip: 'fd00::1' }],
+        podIPs: [{ ip: '10.0.0.2' }, { ip: 'fd00::2' }],
+        qosClass: 'Guaranteed',
+        nominatedNodeName: 'node-2',
+        reason: 'Scheduled',
+        message: 'Successfully assigned',
+      },
+    });
+
+    expect(rows.find(row => row.name === 'Host IPs')?.value).toBe('10.0.0.1, fd00::1');
+    expect(rows.find(row => row.name === 'Pod IPs')?.value).toBe('10.0.0.2, fd00::2');
+    expect(rows.find(row => row.name === 'QoS Class')?.value).toBe('Guaranteed');
+    expect(rows.find(row => row.name === 'Nominated Node')).toMatchObject({
+      value: 'node-2',
+      hide: false,
+    });
+    expect(rows.find(row => row.name === 'Reason')).toMatchObject({
+      value: 'Scheduled',
+      hide: false,
+    });
+    expect(rows.find(row => row.name === 'Message')).toMatchObject({
+      value: 'Successfully assigned',
+      hide: false,
+    });
+  });
+});
+
 describe('PodDetails volumes section', () => {
   it("passes the pod's cluster so volume links open in that cluster", () => {
     capturedExtraSections = undefined;

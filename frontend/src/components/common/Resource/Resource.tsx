@@ -2048,7 +2048,7 @@ export function ContainersSection(props: { resource: KubeObjectInterface | null 
       [key: string]: ContainerInfoProps['status'];
     } = {};
 
-    ((resource as KubePod).status[statusKind] || []).forEach(containerStatus => {
+    ((resource as KubePod).status?.[statusKind] || []).forEach(containerStatus => {
       const { name, ...status } = containerStatus;
       statuses[name] = { ...status };
     });
