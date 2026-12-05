@@ -24,7 +24,12 @@ import {
   MockInstance,
   vi,
 } from 'vitest';
-import { apiDiscovery, MAX_SUMMARY_KEYS, type PayloadSummary } from './apiDiscovery';
+import {
+  apiDiscovery,
+  discoverClusterApiResources,
+  MAX_SUMMARY_KEYS,
+  type PayloadSummary,
+} from './apiDiscovery';
 import { clusterFetch } from './fetch';
 
 // Reused across tests that need a Response whose body fails to parse as JSON.
@@ -474,10 +479,8 @@ describe('apiDiscovery', () => {
       // Aggregated discovery (one fails)
       .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApi)) // /api aggregated OK
       .mockResolvedValueOnce(mockFetchError('Aggregated /apis failed')) // /apis aggregated fails
-      // Legacy discovery calls (should still be called)
-      .mockResolvedValueOnce(mockJsonResponse(mockLegacyCoreApi))
+      // Legacy /apis discovery calls (only unusable endpoint is retried)
       .mockResolvedValueOnce(mockJsonResponse(mockLegacyApis))
-      .mockResolvedValueOnce(mockJsonResponse(mockLegacyCoreV1Resources))
       .mockResolvedValueOnce(mockJsonResponse(mockLegacyAppsV1Resources))
       .mockResolvedValueOnce(mockJsonResponse(mockLegacyRbacV1Resources))
       .mockResolvedValueOnce(mockJsonResponse(mockLegacyBatchV1Beta1Resources));
@@ -529,15 +532,6 @@ describe('apiDiscovery', () => {
         {
           "apiVersion": "v1/v1",
           "groupName": "v1",
-          "isNamespaced": true,
-          "kind": "Pod",
-          "pluralName": "pods",
-          "singularName": "pod",
-          "version": "v1",
-        },
-        {
-          "apiVersion": "v1",
-          "groupName": undefined,
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
@@ -730,8 +724,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockRejectedValueOnce(networkError) // /api aggregated rejects
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -748,8 +741,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(malformed)) // /api aggregated returns malformed shape
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -780,8 +772,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(bigUnusable)) // /api aggregated unusable (no items)
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -801,8 +792,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(null)) // /api aggregated body is JSON null
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -815,8 +805,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(arrayBody)) // /api aggregated body is a top-level array
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -833,8 +822,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(stringBody)) // /api aggregated body is a string
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -850,8 +838,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(42)) // /api aggregated body is a number
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -936,8 +923,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockRejectedValueOnce(hugeReason) // /api aggregated rejects with a giant non-Error
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -959,8 +945,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonParseFailure(parseError)) // /api aggregated: ok but json() rejects
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -978,8 +963,7 @@ describe('apiDiscovery', () => {
       mockClusterFetch
         .mockResolvedValueOnce(mockJsonResponse(false)) // /api aggregated body is a boolean
         .mockResolvedValueOnce(mockJsonResponse(mockAggregatedApis)) // /apis aggregated OK
-        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api (empty)
-        .mockResolvedValueOnce(mockJsonResponse({ groups: [] })); // legacy /apis (empty)
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })); // legacy /api (empty)
 
       await apiDiscovery(['cluster1']);
 
@@ -991,6 +975,238 @@ describe('apiDiscovery', () => {
         );
       expect(booleanSummaries.length).toBeGreaterThan(0);
       expect(booleanSummaries[0].value).toBe(false);
+    });
+  });
+
+  describe('discoverClusterApiResources', () => {
+    it('enumerates resources from every served version in aggregated discovery', async () => {
+      mockClusterFetch
+        .mockResolvedValueOnce(mockJsonResponse({ items: [] })) // /api aggregated
+        .mockResolvedValueOnce(
+          mockJsonResponse({
+            items: [
+              {
+                metadata: { name: 'example.com' },
+                versions: [
+                  {
+                    version: 'v1',
+                    resources: [
+                      {
+                        resource: 'widgets',
+                        verbs: ['list', 'get'],
+                        responseKind: { kind: 'Widget' },
+                        singularResource: 'widget',
+                        scope: 'Namespaced',
+                      },
+                    ],
+                  },
+                  {
+                    version: 'v1alpha1',
+                    resources: [
+                      {
+                        resource: 'legacywidgets',
+                        verbs: ['list', 'get'],
+                        responseKind: { kind: 'LegacyWidget' },
+                        singularResource: 'legacywidget',
+                        scope: 'Namespaced',
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          })
+        );
+
+      const resources = await discoverClusterApiResources('cluster1');
+
+      expect(resources.map(r => `${r.apiVersion}/${r.pluralName}`)).toEqual([
+        'example.com/v1/widgets',
+        'example.com/v1alpha1/legacywidgets',
+      ]);
+    });
+
+    it('enumerates resources from every served version in legacy discovery', async () => {
+      mockClusterFetch
+        .mockRejectedValueOnce(new Error('agg /api unavailable'))
+        .mockRejectedValueOnce(new Error('agg /apis unavailable'))
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] })) // legacy /api
+        .mockResolvedValueOnce(
+          mockJsonResponse({
+            groups: [
+              {
+                name: 'example.com',
+                preferredVersion: { version: 'v1' },
+                versions: [{ version: 'v1' }, { version: 'v1alpha1' }],
+              },
+            ],
+          })
+        ) // legacy /apis
+        .mockResolvedValueOnce(
+          mockJsonResponse({
+            resources: [{ name: 'widgets', verbs: ['list'], kind: 'Widget', namespaced: true }],
+          })
+        ) // /apis/example.com/v1
+        .mockResolvedValueOnce(
+          mockJsonResponse({
+            resources: [
+              { name: 'legacywidgets', verbs: ['list'], kind: 'LegacyWidget', namespaced: true },
+            ],
+          })
+        ); // /apis/example.com/v1alpha1
+
+      const resources = await discoverClusterApiResources('cluster1');
+
+      expect(resources.map(r => `${r.apiVersion}/${r.pluralName}`)).toEqual([
+        'example.com/v1/widgets',
+        'example.com/v1alpha1/legacywidgets',
+      ]);
+    });
+
+    it('propagates terminal discovery failure when legacy /apis fails', async () => {
+      const apisError = new Error('Discovery /apis failed with 500');
+      mockClusterFetch
+        .mockRejectedValueOnce(new Error('agg /api failed'))
+        .mockRejectedValueOnce(new Error('agg /apis failed'))
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] }))
+        .mockRejectedValueOnce(apisError);
+
+      await expect(discoverClusterApiResources('cluster1')).rejects.toThrow(
+        'Discovery /apis failed with 500'
+      );
+    });
+
+    it('propagates error when all legacy group version fetches fail', async () => {
+      const groupError = new Error('All group fetches failed');
+      mockClusterFetch
+        .mockRejectedValueOnce(new Error('agg /api failed'))
+        .mockRejectedValueOnce(new Error('agg /apis failed'))
+        .mockResolvedValueOnce(mockJsonResponse({ versions: [] }))
+        .mockResolvedValueOnce(
+          mockJsonResponse({
+            groups: [{ name: 'example.com', versions: [{ version: 'v1' }] }],
+          })
+        )
+        .mockRejectedValueOnce(groupError);
+
+      await expect(discoverClusterApiResources('cluster1')).rejects.toThrow(
+        'All group fetches failed'
+      );
+    });
+
+    it('keeps preferredVersion first in legacy discovery even when non-preferred version responds faster', async () => {
+      let resolvePreferred!: (value: Response) => void;
+      const preferredPromise = new Promise<Response>(resolve => {
+        resolvePreferred = resolve;
+      });
+
+      mockClusterFetch.mockImplementation(url => {
+        const urlStr = String(url);
+        if (urlStr === '/apis/example.com/v1') {
+          return preferredPromise;
+        }
+        if (urlStr === '/apis/example.com/v1alpha1') {
+          return Promise.resolve(
+            mockJsonResponse({
+              resources: [{ name: 'widgets', verbs: ['list'], kind: 'Widget', namespaced: true }],
+            })
+          );
+        }
+        if (urlStr === '/api') {
+          return Promise.resolve(mockJsonResponse({ versions: [] }));
+        }
+        if (urlStr === '/apis') {
+          return Promise.resolve(
+            mockJsonResponse({
+              groups: [
+                {
+                  name: 'example.com',
+                  preferredVersion: { version: 'v1' },
+                  versions: [{ version: 'v1alpha1' }, { version: 'v1' }],
+                },
+              ],
+            })
+          );
+        }
+        return Promise.reject(new Error(`aggregated unavailable for ${urlStr}`));
+      });
+
+      const discoveryPromise = discoverClusterApiResources('cluster1');
+      // Let v1alpha1 resolve first while v1 is still pending, then resolve v1.
+      await new Promise(resolve => setTimeout(resolve, 10));
+      resolvePreferred(
+        mockJsonResponse({
+          resources: [{ name: 'widgets', verbs: ['list'], kind: 'Widget', namespaced: true }],
+        })
+      );
+
+      const resources = await discoveryPromise;
+      expect(resources.map(r => `${r.apiVersion}/${r.pluralName}`)).toEqual([
+        'example.com/v1/widgets',
+        'example.com/v1alpha1/widgets',
+      ]);
+    });
+
+    it('preserves aggregated /apis resources when aggregated /api fails and does not refetch legacy /apis', async () => {
+      mockClusterFetch.mockImplementation((url, options) => {
+        const urlStr = String(url);
+        const acceptHeader = (options as any)?.headers?.Accept ?? '';
+        const isAggregated = acceptHeader.includes('apidiscovery.k8s.io');
+
+        if (urlStr === '/api' && isAggregated) {
+          return Promise.reject(new Error('aggregated /api failed'));
+        }
+        if (urlStr === '/apis' && isAggregated) {
+          return Promise.resolve(
+            mockJsonResponse({
+              items: [
+                {
+                  metadata: { name: 'example.com' },
+                  versions: [
+                    {
+                      version: 'v1',
+                      resources: [
+                        {
+                          resource: 'widgets',
+                          responseKind: { kind: 'Widget' },
+                          verbs: ['list', 'get'],
+                          scope: 'Namespaced',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            })
+          );
+        }
+        if (urlStr === '/api' && !isAggregated) {
+          return Promise.resolve(mockJsonResponse({ versions: [] }));
+        }
+        if (urlStr === '/apis' && !isAggregated) {
+          return Promise.reject(new Error('legacy /apis should not be called or fail discovery'));
+        }
+        return Promise.reject(new Error(`unexpected call ${urlStr}`));
+      });
+
+      const resources = await discoverClusterApiResources('cluster1');
+      expect(resources).toEqual([
+        {
+          apiVersion: 'example.com/v1',
+          groupName: 'example.com',
+          version: 'v1',
+          kind: 'Widget',
+          pluralName: 'widgets',
+          singularName: '',
+          isNamespaced: true,
+        },
+      ]);
+
+      const legacyApisCalls = mockClusterFetch.mock.calls.filter(
+        ([url, opts]) =>
+          url === '/apis' && !((opts as any)?.headers?.Accept ?? '').includes('apidiscovery.k8s.io')
+      );
+      expect(legacyApisCalls).toHaveLength(0);
     });
   });
 });
