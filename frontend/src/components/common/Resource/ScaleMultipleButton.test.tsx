@@ -164,13 +164,16 @@ function renderScaleMultipleButton(
     },
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <TestContext>
-        <ScaleMultipleButton items={items} {...props} />
-      </TestContext>
-    </QueryClientProvider>
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <ScaleMultipleButton items={items} {...props} />
+        </TestContext>
+      </QueryClientProvider>
+    ),
+  };
 }
 
 describe('ScaleMultipleButton', () => {
@@ -226,9 +229,14 @@ describe('ScaleMultipleButton', () => {
 
     it('renders nothing when no items are authorized', async () => {
       const dep = createMockResource(Deployment, 'dep-denied', { allowed: false });
-      const { container } = renderScaleMultipleButton([dep]);
+      const { container, queryClient } = renderScaleMultipleButton([dep]);
 
-      await waitFor(() => expect(dep.getAuthorization).toHaveBeenCalled());
+      await waitFor(() => {
+        expect(dep.getAuthorization).toHaveBeenCalled();
+        expect(queryClient.isFetching()).toBe(0);
+        const query = queryClient.getQueryCache().findAll()[0];
+        expect(query?.state.status).toBe('success');
+      });
       expect(container).toBeEmptyDOMElement();
     });
 
@@ -269,9 +277,23 @@ describe('ScaleMultipleButton', () => {
       expect(input.value).toBe('4');
     });
 
-    it('falls back to 0 replicas when spec.replicas is missing or non-numeric', async () => {
+    it('falls back to 0 replicas when spec.replicas is missing', async () => {
       const depNoSpec = createMockResource(Deployment, 'no-spec');
       renderScaleMultipleButton([depNoSpec]);
+
+      fireEvent.click(await screen.findByLabelText('Scale items'));
+
+      const dialog = await screen.findByRole('dialog');
+      const input = within(dialog).getByRole('spinbutton') as HTMLInputElement;
+      expect(input.value).toBe('0');
+      expect(within(dialog).getByLabelText('Decrement')).toBeDisabled();
+    });
+
+    it('falls back to 0 replicas when spec.replicas is non-numeric', async () => {
+      const depInvalidReplicas = createMockResource(Deployment, 'invalid-replicas', {
+        replicas: 'invalid',
+      });
+      renderScaleMultipleButton([depInvalidReplicas]);
 
       fireEvent.click(await screen.findByLabelText('Scale items'));
 
