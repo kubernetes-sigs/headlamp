@@ -286,6 +286,16 @@
                         >
                           environment: production
                         </p>
+                        <p
+                          class="MuiTypography-root MuiTypography-body1 css-1on669h-MuiTypography-root"
+                        >
+                          zone in (us-east-1a,us-east-1b)
+                        </p>
+                        <p
+                          class="MuiTypography-root MuiTypography-body1 css-1on669h-MuiTypography-root"
+                        >
+                          !canary
+                        </p>
                       </div>
                     </div>
                   </dd>

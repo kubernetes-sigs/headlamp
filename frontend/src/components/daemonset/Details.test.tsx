@@ -34,7 +34,7 @@ vi.mock('../common/Resource', () => ({
   },
   ContainersSection: () => null,
   LogsButton: () => null,
-  MetadataDictGrid: () => null,
+  MetadataDictGrid: ({ dict }: any) => <div>{Object.values<string>(dict).join(' | ')}</div>,
   OwnedPodsSection: () => null,
   RevisionHistorySection: () => null,
   RollbackButton: () => null,
@@ -101,6 +101,26 @@ describe('DaemonSetDetails', () => {
     expect(screen.getByText('NoExecute (300s)')).toBeInTheDocument();
     expect(screen.getByText('NoExecute (forever)')).toBeInTheDocument();
     expect(screen.getByText('NoSchedule')).toBeInTheDocument();
+  });
+
+  it('shows matchLabels and matchExpressions together in the Selector row', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-daemonset' }}>
+        <DaemonSetDetails />
+      </TestContext>
+    );
+
+    const info = mockDetailsGrid.mock.calls[0][0].extraInfo({
+      spec: {
+        selector: {
+          matchLabels: { app: 'web' },
+          matchExpressions: [{ key: 'tier', operator: 'NotIn', values: ['canary'] }],
+        },
+      },
+    });
+
+    render(<>{info.find((row: any) => row.name === 'Selector').value}</>);
+    expect(screen.getByText('app: web | tier notin (canary)')).toBeInTheDocument();
   });
 
   it('handles missing updateStrategy, selector, and template.spec in extraInfo', () => {

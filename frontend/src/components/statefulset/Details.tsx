@@ -16,7 +16,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import { StringDict } from '../../lib/k8s/cluster';
+import { matchExpressionSimplifier, matchLabelsSimplifier } from '../../lib/k8s/labelSelector';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import {
   ContainersSection,
@@ -68,10 +68,19 @@ export default function StatefulSetDetails(props: {
           },
           {
             name: t('Selector'),
-            value: item.spec?.selector?.matchLabels ? (
-              <MetadataDictGrid dict={item.spec.selector.matchLabels as StringDict} />
-            ) : null,
-            hide: !item.spec?.selector?.matchLabels,
+            value:
+              item.spec?.selector?.matchLabels || item.spec?.selector?.matchExpressions ? (
+                <MetadataDictGrid
+                  dict={
+                    [
+                      ...matchLabelsSimplifier(item.spec.selector.matchLabels),
+                      ...matchExpressionSimplifier(item.spec.selector.matchExpressions),
+                    ] as { [index: number]: string }
+                  }
+                  showKeys={false}
+                />
+              ) : null,
+            hide: !item.spec?.selector?.matchLabels && !item.spec?.selector?.matchExpressions,
           },
         ]
       }
