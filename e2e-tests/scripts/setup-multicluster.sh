@@ -147,22 +147,28 @@ write_playwright_env() {
   local spoke_token="$2"
   local env_file
   local hub_token
+  local terminal_token
   local -a env_values
 
   hub_token="$(
     kubectl --context="${HUB_CONTEXT}" -n kube-system \
       create token headlamp-admin --duration=24h
   )"
+  terminal_token="$(
+    kubectl --context="${HUB_CONTEXT}" -n kube-system \
+      create token headlamp-terminal-e2e --duration=24h
+  )"
   env_values=(
     "HEADLAMP_TEST_URL=${service_url}"
     "HEADLAMP_TEST_TOKEN=${hub_token}"
+    "HEADLAMP_TERMINAL_TEST_TOKEN=${terminal_token}"
     "HEADLAMP_TEST2_TOKEN=${spoke_token}"
     "HEADLAMP_TEST_BACKEND_TOKEN=headlamp"
     "HEADLAMP_CLUSTER_INVENTORY_E2E=true"
   )
 
   if [[ -n "${GITHUB_ENV:-}" ]]; then
-    printf '::add-mask::%s\n' "${hub_token}" "${spoke_token}"
+    printf '::add-mask::%s\n' "${hub_token}" "${terminal_token}" "${spoke_token}"
     printf '%s\n' "${env_values[@]}" >>"${GITHUB_ENV}"
     log "Playwright environment added to GITHUB_ENV"
     return
@@ -330,8 +336,9 @@ INVENTORY_SPOKE_TOKEN="$(
 )"
 INVENTORY_OIDC_ISSUER_URL="https://${HUB_NODE_IP}:5556/dex"
 INVENTORY_OIDC_CALLBACK_URL="http://${HUB_NODE_IP}:30466/oidc-callback"
+HEADLAMP_TERMINAL_BACKEND_URL="https://${HUB_NODE_IP}:30467"
 export TEST_CA_DATA TEST_SERVER TEST2_CA_DATA TEST2_SERVER
-export INVENTORY_OIDC_ISSUER_URL INVENTORY_OIDC_CALLBACK_URL
+export INVENTORY_OIDC_ISSUER_URL INVENTORY_OIDC_CALLBACK_URL HEADLAMP_TERMINAL_BACKEND_URL
 
 log "Publish a Cluster API workload connection"
 kubectl --context="${HUB_CONTEXT}" apply -f - <<CAPI_CLUSTER
@@ -366,7 +373,7 @@ docker exec -i "${SPOKE_CLUSTER}-control-plane" sh -c \
 
 log "Deploy Headlamp and the inventory-test2 ClusterProfile on ${HUB_CLUSTER}"
 envsubst \
-  '${TEST_CA_DATA} ${TEST_SERVER} ${TEST2_CA_DATA} ${TEST2_SERVER} ${INVENTORY_OIDC_ISSUER_URL} ${INVENTORY_OIDC_CALLBACK_URL}' \
+  '${TEST_CA_DATA} ${TEST_SERVER} ${TEST2_CA_DATA} ${TEST2_SERVER} ${INVENTORY_OIDC_ISSUER_URL} ${INVENTORY_OIDC_CALLBACK_URL} ${HEADLAMP_TERMINAL_BACKEND_URL}' \
   <"${REPO_ROOT}/e2e-tests/kubernetes-headlamp-ci.yaml" |
   kubectl --context="${HUB_CONTEXT}" apply -f -
 
