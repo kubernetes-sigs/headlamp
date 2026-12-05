@@ -160,6 +160,31 @@ describe('ConditionsTable', () => {
     expect(nullUpdateCell).toHaveTextContent('-');
     expect(undefinedUpdateCell).toHaveTextContent('-');
   });
+
+  it('shows a node condition heartbeat as its last update', () => {
+    const resource = {
+      kind: 'Node',
+      metadata,
+      status: {
+        conditions: [
+          {
+            type: 'DrainInProgress',
+            status: 'True',
+            lastHeartbeatTime: '2026-01-02T00:00:00Z',
+          },
+        ],
+      },
+    };
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ConditionsTable resource={resource} />
+        </ThemedContext>
+      </TestContext>
+    );
+    const cell = within(screen.getAllByRole('row')[1]).getAllByRole('cell')[3];
+    expect(cell.querySelector('p')).toHaveAttribute('aria-label', '2026-01-02T00:00:00.000Z');
+  });
 });
 
 function resourceResponse<T extends KubeObject>(
