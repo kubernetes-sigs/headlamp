@@ -61,14 +61,14 @@ describe('SettingsButton', () => {
   });
 
   it('navigates to cluster settings on click', async () => {
-    mockGetCluster.mockReturnValue('my-cluster');
+    mockGetCluster.mockReturnValue('~hl-Lg');
     render(
       <TestContext>
         <SettingsButton />
       </TestContext>
     );
     await userEvent.click(screen.getByRole('button', { name: /settings/i }));
-    expect(mockHistoryPush).toHaveBeenCalledWith('/c/my-cluster/settings/cluster');
+    expect(mockHistoryPush).toHaveBeenCalledWith('/c/~hl-v1-fmhsLUxn/settings/cluster');
   });
 
   it('calls onClickExtra after navigation', async () => {

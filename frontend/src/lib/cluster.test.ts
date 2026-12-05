@@ -14,9 +14,16 @@
  * limitations under the License.
  */
 
+import { createMemoryHistory } from 'history';
 import * as getBaseUrl from '../helpers/getBaseUrl';
 import * as isElectron from '../helpers/isElectron';
-import { getCluster, getClusterGroup, getClusterPrefixedPath } from './cluster';
+import {
+  formatClusterPathParam,
+  getCluster,
+  getClusterGroup,
+  getClusterPrefixedPath,
+  getSelectedClusters,
+} from './cluster';
 
 vi.mock('../helpers/getBaseUrl', () => ({
   getBaseUrl: vi.fn(),
@@ -36,6 +43,98 @@ describe('getClusterGroup', () => {
     window.history.replaceState({}, '', '/c/east+west+central/pods');
     expect(getClusterGroup()).toEqual(['east', 'west', 'central']);
     expect(getCluster()).toBe('east');
+  });
+
+  it('decodes UI route cluster names once and preserves multi-cluster separators', () => {
+    window.history.replaceState({}, '', '/c/prod%20east+west%2Fblue/pods');
+
+    expect(getClusterGroup()).toEqual(['prod east', 'west/blue']);
+    expect(getCluster()).toBe('prod east');
+  });
+
+  it('preserves literal percent escapes from encoded UI routes', () => {
+    window.history.replaceState({}, '', '/c/prod%252Fblue/pods');
+
+    expect(getCluster()).toBe('prod%2Fblue');
+  });
+
+  it('round-trips literal plus signs without treating them as cluster separators', () => {
+    const clusterParam = formatClusterPathParam(['prod+blue', 'west']);
+    window.history.replaceState({}, '', `/c/${clusterParam}/pods`);
+
+    expect(getClusterGroup()).toEqual(['prod+blue', 'west']);
+    expect(getCluster()).toBe('prod+blue');
+  });
+
+  it('round-trips literal reserved-prefix cluster names', () => {
+    const clusterParam = formatClusterPathParam(['~hl-Lg', 'west']);
+    window.history.replaceState({}, '', `/c/${clusterParam}/pods`);
+
+    expect(getClusterGroup()).toEqual(['~hl-Lg', 'west']);
+    expect(getCluster()).toBe('~hl-Lg');
+  });
+
+  it('round-trips dot-only cluster names through opaque chooser routes', () => {
+    const clusterParam = formatClusterPathParam(['.', '..']);
+    window.history.replaceState({}, '', `/c/${clusterParam}/pods`);
+
+    expect(getClusterGroup()).toEqual(['.', '..']);
+    expect(getCluster()).toBe('.');
+  });
+
+  it('does not decode percent signs again from router history paths', () => {
+    const clusterParam = formatClusterPathParam(['prod%2Fblue', 'prod%']);
+    const history = createMemoryHistory({ initialEntries: [`/c/${clusterParam}/pods`] });
+
+    expect(getCluster(history.location.pathname)).toBe('prod%2Fblue');
+    expect(getSelectedClusters([], history.location.pathname)).toEqual(['prod%2Fblue', 'prod%']);
+  });
+
+  it('does not decode percent escapes again from explicit history paths', () => {
+    const history = createMemoryHistory({
+      initialEntries: ['/c/prod%2Bblue+west/pods'],
+    });
+
+    expect(getSelectedClusters([], history.location.pathname)).toEqual(['prod%2Bblue', 'west']);
+    expect(getCluster(history.location.pathname)).toBe('prod%2Bblue');
+  });
+
+  it('preserves literal percent escapes from legacy memory-history URLs', () => {
+    const history = createMemoryHistory({
+      initialEntries: ['/c/prod%252Fblue/pods'],
+    });
+
+    expect(getCluster(history.location.pathname)).toBe('prod%2Fblue');
+    expect(getSelectedClusters([], history.location.pathname)).toEqual(['prod%2Fblue']);
+  });
+
+  it('decodes a direct encoded-plus multi-cluster route once', () => {
+    window.history.replaceState({}, '', '/c/prod%2Bblue+west/pods');
+
+    expect(getClusterGroup()).toEqual(['prod+blue', 'west']);
+    expect(getCluster()).toBe('prod+blue');
+  });
+
+  it('uses the raw browser path when router history preserves reserved escapes', () => {
+    window.history.replaceState({}, '', '/c/team%2Fcluster/pods');
+    const history = createMemoryHistory({
+      initialEntries: [window.location.pathname],
+    });
+
+    expect(history.location.pathname).toBe('/c/team%2Fcluster/pods');
+    expect(getCluster(history.location.pathname)).toBe('team/cluster');
+    expect(getSelectedClusters([], history.location.pathname)).toEqual(['team/cluster']);
+  });
+
+  it('uses the raw browser path to preserve literal percent escapes after history decoding', () => {
+    window.history.replaceState({}, '', '/c/prod%252Fblue/pods');
+    const history = createMemoryHistory({
+      initialEntries: [window.location.pathname],
+    });
+
+    expect(history.location.pathname).toBe('/c/prod%2Fblue/pods');
+    expect(getCluster(history.location.pathname)).toBe('prod%2Fblue');
+    expect(getSelectedClusters([], history.location.pathname)).toEqual(['prod%2Fblue']);
   });
 
   it('retains all clusters with a deployment base URL', () => {

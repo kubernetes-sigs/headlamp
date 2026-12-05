@@ -165,6 +165,38 @@ config:
   # Extra arguments that can be given to the container. See charts/headlamp/README.md for more information.
   extraArgs: []
 
+# In-cluster pod terminal. Provisioning uses the authenticated requester's
+# Kubernetes identity; Headlamp's service account is never copied into the pod.
+clusterTerminal:
+  # -- Enable the in-cluster pod terminal.
+  enabled: false
+  # -- Namespace where short-lived terminal pods are created.
+  namespace: "headlamp-terminals"
+  # -- Create the terminal namespace.
+  createNamespace: true
+  # -- Container image containing the terminal shell, kubectl, and Helm.
+  image: "alpine/k8s:1.31.4"
+  # -- Pod-reachable HTTPS URL for Headlamp. Must retain TLS verification.
+  backendURL: ""
+  # -- Path to a CA bundle mounted in Headlamp for the terminal backend URL.
+  caCertFile: ""
+  # -- Comma-separated trusted terminal issuer URLs for multiple replicas.
+  trustedIssuerURLs: ""
+  # -- Path to a random shared terminal issuer signing key (at least 32 bytes).
+  issuerSigningKeyFile: ""
+  rbac:
+    # -- Create a least-privilege namespaced Role and a single-user RoleBinding for terminal pods.
+    create: false
+    # -- Exact Kubernetes username allowed to create, get, exec, and delete terminal pods.
+    # Use a separate namespace per user to avoid cross-user pod access.
+    user: ""
+  networkPolicy:
+    # -- Restrict terminal pods to DNS and the configured Headlamp backend.
+    create: false
+    # -- TCP ports exposed by the Headlamp backend pods.
+    backendPorts:
+      - 4466
+
 # -- An optional list of environment variables
 # env:
 #   - name: KUBERNETES_SERVICE_HOST

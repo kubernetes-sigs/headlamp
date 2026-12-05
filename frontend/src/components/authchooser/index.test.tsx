@@ -20,6 +20,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCluster } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';
 import { setConfig } from '../../redux/configSlice';
@@ -32,6 +33,30 @@ vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
 }));
 
 vi.mock('../../lib/cluster', () => ({
+  formatClusterPathParam: vi.fn((clusters: string[]) =>
+    clusters
+      .map(cluster => {
+        if (
+          cluster === '.' ||
+          cluster === '..' ||
+          cluster.startsWith('~hl-') ||
+          encodeURIComponent(cluster) !== cluster
+        ) {
+          let binary = '';
+          for (const byte of new TextEncoder().encode(cluster)) {
+            binary += String.fromCharCode(byte);
+          }
+
+          return `~hl-v1-${btoa(binary)
+            .replaceAll('+', '-')
+            .replaceAll('/', '_')
+            .replace(/=+$/, '')}`;
+        }
+
+        return cluster;
+      })
+      .join('+')
+  ),
   getCluster: vi.fn(() => 'test-cluster'),
   getClusterPrefixedPath: vi.fn((path?: string | null) => {
     const base = '/c/test-cluster';
@@ -84,6 +109,7 @@ describe('AuthChooser component', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getCluster).mockReturnValue('test-cluster');
     vi.mocked(useClustersConf).mockImplementation(() => {
       const clusters = store.getState().config.clusters;
       if (!clusters) return clusters;
@@ -170,6 +196,53 @@ describe('AuthChooser component', () => {
     });
 
     expect(sessionStorage.getItem('oidc_return_url')).toBe('/c/test-cluster/workloads');
+  });
+
+  it('URL-encodes cluster names in the OIDC login query', async () => {
+    const error: any = new Error('Unauthorized');
+    error.status = 401;
+    vi.mocked(testAuth).mockRejectedValueOnce(error);
+    vi.mocked(getCluster).mockReturnValue('prod+eu&blue');
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'prod+eu&blue': {
+            name: 'prod+eu&blue',
+            auth_type: 'oidc',
+            meta_data: { auth_type: 'oidc' },
+          } as any,
+        },
+        oidcAutoLogin: true,
+      })
+    );
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter
+              initialEntries={[
+                {
+                  pathname: '/auth',
+                  state: { from: { pathname: '/c/prod%2Beu%26blue/workloads' } },
+                },
+              ]}
+            >
+              <Route path="/auth">
+                <AuthChooser>
+                  <div>Children Content</div>
+                </AuthChooser>
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      const oidcURL = new URL(window.location.href, 'http://localhost');
+      expect(oidcURL.searchParams.get('cluster')).toBe('prod+eu&blue');
+    });
   });
 
   it('redirects to IdP when testAuth fails with 403 Forbidden', async () => {
@@ -606,5 +679,38 @@ describe('AuthChooser component', () => {
     fireEvent.keyDown(backBtn, { key: ' ' });
     fireEvent.keyDown(backBtn, { key: 'Enter', repeat: true });
     expect(handleBackButtonPress).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['prod%2Fblue', '%7Ehl-v1-cHJvZCUyRmJsdWU'],
+    ['~hl-Lg', '%7Ehl-v1-fmhsLUxn'],
+  ])('encodes the %s cluster settings authentication link', (cluster, encoded) => {
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <PureAuthChooser
+                title="Authentication"
+                testingTitle="Getting auth info"
+                testingAuth={false}
+                error={null}
+                oauthUrl="http://localhost/oidc"
+                clusterAuthType="oidc"
+                handleOidcAuth={vi.fn()}
+                handleTokenAuth={vi.fn()}
+                handleTryAgain={vi.fn()}
+                handleBackButtonPress={vi.fn()}
+                clusterName={cluster}
+              />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    expect(
+      screen.getByRole('link', { name: 'translation|Cluster settings' }).getAttribute('href')
+    ).toMatch(new RegExp(`\\?c=${encoded}$`));
   });
 });

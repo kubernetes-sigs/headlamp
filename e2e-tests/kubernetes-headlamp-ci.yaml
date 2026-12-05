@@ -20,9 +20,26 @@ metadata:
 spec:
   type: NodePort
   ports:
-    - port: 80
+    - name: http
+      port: 80
       targetPort: 4466
       nodePort: 30466
+  selector:
+    app.kubernetes.io/name: headlamp
+    app.kubernetes.io/instance: headlamp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp-terminal-tls
+  namespace: kube-system
+spec:
+  type: NodePort
+  ports:
+  - name: terminal-tls
+    port: 4467
+    targetPort: terminal-tls
+    nodePort: 30467
   selector:
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
@@ -183,6 +200,83 @@ spec:
   clusterManager:
     name: headlamp-e2e
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: headlamp-terminal-proxy
+  namespace: kube-system
+data:
+  nginx.conf: |
+    events {}
+    http {
+      server {
+        listen 4467 ssl;
+        ssl_certificate /etc/headlamp-terminal/tls.crt;
+        ssl_certificate_key /etc/headlamp-terminal/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        location / {
+          proxy_pass http://127.0.0.1:4466;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header Connection "";
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: headlamp-terminals
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headlamp-terminal-e2e
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-terminal-e2e-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+- kind: ServiceAccount
+  name: headlamp-terminal-e2e
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: headlamp-terminal-e2e
+  namespace: headlamp-terminals
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [create, get, delete]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: headlamp-terminal-e2e
+  namespace: headlamp-terminals
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: headlamp-terminal-e2e
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: system:serviceaccount:kube-system:headlamp-terminal-e2e
+---
 # Source: headlamp/templates/deployment.yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -239,6 +333,11 @@ spec:
         - "-cluster-inventory-label-selector=!headlamp.dev/ignore"
         - "-cluster-inventory-root-reconcile-interval=2s"
         - "-cluster-inventory-no-crd-cache-ttl=2s"
+        - "-enable-cluster-terminal"
+        - "-cluster-terminal-namespace=headlamp-terminals"
+        - "-cluster-terminal-image=alpine/k8s:1.31.4"
+        - "-cluster-terminal-backend-url=${HEADLAMP_TERMINAL_BACKEND_URL}"
+        - "-cluster-terminal-ca-file=/etc/headlamp-terminal/tls.crt"
         - "-plugins-dir=/build/plugins"
         env:
         - name: KUBECONFIG
@@ -255,6 +354,24 @@ spec:
         - mountPath: /etc/inventory-oidc
           name: inventory-oidc
           readOnly: true
+        - mountPath: /etc/headlamp-terminal
+          name: headlamp-terminal
+          readOnly: true
+      - name: terminal-proxy
+        image: nginx:1.27-alpine
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: terminal-tls
+          containerPort: 4467
+          protocol: TCP
+        volumeMounts:
+        - mountPath: /etc/nginx/nginx.conf
+          name: terminal-proxy
+          subPath: nginx.conf
+          readOnly: true
+        - mountPath: /etc/headlamp-terminal
+          name: headlamp-terminal
+          readOnly: true
       nodeSelector:
         'kubernetes.io/os': linux
       volumes:
@@ -270,6 +387,12 @@ spec:
       - name: inventory-oidc
         secret:
           secretName: headlamp-inventory-oidc-tls
+      - name: headlamp-terminal
+        secret:
+          secretName: headlamp-inventory-oidc-tls
+      - name: terminal-proxy
+        configMap:
+          name: headlamp-terminal-proxy
 ---
 kind: Secret
 apiVersion: v1

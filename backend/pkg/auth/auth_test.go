@@ -123,6 +123,48 @@ var parseClusterAndTokenTests = []struct {
 	cookies     []*http.Cookie
 }{
 	{
+		name:        "escaped slash in terminal proxy path",
+		url:         "/terminal-proxy/dGVhbS9jbHVzdGVy/api/v1/pods",
+		authHeader:  "Bearer slash-token",
+		wantCluster: "team/cluster",
+		wantToken:   "slash-token",
+	},
+	{
+		name:        "literal percent escape is not double-decoded",
+		url:         "/clusters/prod%252Fblue/api",
+		authHeader:  "Bearer literal-token",
+		wantCluster: "prod%2Fblue",
+		wantToken:   "literal-token",
+	},
+	{
+		name:        "opaque dot route",
+		url:         "/clusters/~hl-v1-Lg/api",
+		authHeader:  "Bearer dot-token",
+		wantCluster: ".",
+		wantToken:   "dot-token",
+	},
+	{
+		name:        "legacy reserved prefix route",
+		url:         "/clusters/~hl-Lg/api",
+		authHeader:  "Bearer legacy-token",
+		wantCluster: "~hl-Lg",
+		wantToken:   "legacy-token",
+	},
+	{
+		name:        "literal percent dot route",
+		url:         "/clusters/%252E/api",
+		authHeader:  "Bearer percent-dot-token",
+		wantCluster: "%2E",
+		wantToken:   "percent-dot-token",
+	},
+	{
+		name:        "escaped slash in cluster name",
+		url:         "/clusters/team%2Fcluster/api",
+		authHeader:  "Bearer slash-token",
+		wantCluster: "team/cluster",
+		wantToken:   "slash-token",
+	},
+	{
 		name:        "standard case",
 		url:         "/clusters/test-cluster/api",
 		authHeader:  "Bearer test-token",
@@ -612,6 +654,14 @@ func (f *fakeCache) SetWithTTL(_ context.Context, key string, val interface{}, t
 		ttl time.Duration
 	}{key, val, ttl})
 
+	if f.errOnSetWithTTL == nil {
+		if f.store == nil {
+			f.store = make(map[string]interface{})
+		}
+
+		f.store[key] = val
+	}
+
 	return f.errOnSetWithTTL
 }
 
@@ -1017,7 +1067,7 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, "oidc-token-NEW", fc.setCalls[0].key)
 	assert.Equal(t, refreshNew, fc.setCalls[0].val)
 
-	require.Len(t, fc.setWithTTLCalls, 3)
+	require.Len(t, fc.setWithTTLCalls, 5)
 	assert.Equal(t, "oidc-id-token-NEW", fc.setWithTTLCalls[0].key)
 	assert.Equal(t, "NEW", fc.setWithTTLCalls[0].val)
 	assert.Positive(t, fc.setWithTTLCalls[0].ttl)
@@ -1027,6 +1077,12 @@ func TestRefreshAndCacheNewToken_Success(t *testing.T) {
 	assert.Equal(t, "oidc-token-owner-NEW", fc.setWithTTLCalls[2].key)
 	assert.Equal(t, "cid\x00"+srv.URL, fc.setWithTTLCalls[2].val)
 	assert.Equal(t, time.Hour, fc.setWithTTLCalls[2].ttl)
+	assert.Equal(t, "oidc-current-token-OLD", fc.setWithTTLCalls[3].key)
+	assert.Equal(t, "NEW", fc.setWithTTLCalls[3].val)
+	assert.Equal(t, time.Hour, fc.setWithTTLCalls[3].ttl)
+	assert.Equal(t, "oidc-previous-token-NEW", fc.setWithTTLCalls[4].key)
+	assert.Equal(t, "OLD", fc.setWithTTLCalls[4].val)
+	assert.Equal(t, time.Hour, fc.setWithTTLCalls[4].ttl)
 	assert.Empty(t, fc.deleteCalls)
 	require.Len(t, fc.updateTTLCalls, 2)
 	assert.Equal(t, "oidc-id-token-"+oldToken, fc.updateTTLCalls[0].key)
@@ -1230,6 +1286,7 @@ func TestRefreshAndSetToken_UsesAccessToken(t *testing.T) {
 	assert.Equal(t, "ACCESS_NEW", cookieVal)
 	assert.Equal(t, "Bearer ACCESS_NEW", req.Header.Get("Authorization"))
 	assert.Equal(t, "1", resp.Header.Get("X-Headlamp-Auth-Changed"))
+	assert.Equal(t, "ACCESS_NEW", auth.ResolveCurrentToken(context.Background(), fc, "OLD"))
 
 	idToken, ok := findIDTokenCookie(resp, cluster)
 	require.True(t, ok, "expected refreshed ID token cookie to be set")
@@ -1316,6 +1373,44 @@ func TestRefreshAndSetTokenCoalescesConcurrentCredentialNotifications(t *testing
 	}
 
 	assert.Equal(t, 1, notifications)
+}
+
+func TestRefreshAndSetTokenSuppressCookiesKeepsRequestCredential(t *testing.T) {
+	const (
+		oldToken = "OLD-TERMINAL"
+		cluster  = "terminal"
+	)
+
+	fc := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		require.NoError(t, r.ParseForm())
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+	seedRefreshOwner(fc, oldToken, "cid", srv.URL)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
+	rr := httptest.NewRecorder()
+
+	auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+		Ctx:              context.Background(),
+		OIDCAuthConfig:   &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"},
+		Cache:            fc,
+		Token:            oldToken,
+		Cluster:          cluster,
+		Writer:           rr,
+		Request:          req,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		OIDCIdpIssuerURL: srv.URL,
+		SuppressCookies:  true,
+		SessionTTL:       90,
+	})
+
+	assert.Empty(t, rr.Result().Cookies())
+	assert.Equal(t, "Bearer NEW", req.Header.Get("Authorization"))
+	assert.Equal(t, "NEW", auth.ResolveCurrentToken(context.Background(), fc, oldToken))
 }
 
 //nolint:funlen // The regression test covers the complete refresh and cookie/cache lifecycle.

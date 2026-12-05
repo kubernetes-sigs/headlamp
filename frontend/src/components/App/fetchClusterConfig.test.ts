@@ -52,6 +52,24 @@ it('refreshes parsed admin settings even when the cluster inventory is unchanged
   }
 });
 
+it('refreshes terminal availability when the cluster inventory is unchanged', async () => {
+  store.dispatch(setConfig({ clusters: {}, clusterTerminalEnabled: false }));
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [], clusterTerminalEnabled: true });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config.clusterTerminalEnabled).toBe(true);
+});
+
+it('defaults missing terminal availability to disabled', async () => {
+  store.dispatch(setConfig({ clusters: {}, clusterTerminalEnabled: true }));
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config.clusterTerminalEnabled).toBe(false);
+});
+
 it('orders delayed server polling before saves and coalesces redundant requests', async () => {
   const original: Cluster = {
     name: 'a',

@@ -44,6 +44,12 @@
 {{- $tmpCtx := include "headlamp.tmpVolumeContext" (dict "volumeMounts" .Values.volumeMounts "volumes" .Values.volumes "readOnly" $readOnlyRootFs "mountName" "headlamp-tmp") | fromYaml }}
 {{- $pluginsTmpCtx := include "headlamp.tmpVolumeContext" (dict "volumeMounts" .Values.pluginsManager.volumeMounts "volumes" .Values.volumes "readOnly" $readOnlyRootFsPlugins "mountName" "headlamp-plugins-tmp") | fromYaml }}
 {{- $oidcAutoLogin := "" }}
+{{- $terminalBackendConfigured := ne (trim (.Values.clusterTerminal.backendURL | default "")) "" }}
+{{- $terminalTLSCertConfigured := ne (trim (.Values.config.tlsCertPath | default "")) "" }}
+{{- $terminalTLSKeyConfigured := ne (trim (.Values.config.tlsKeyPath | default "")) "" }}
+{{- $terminalBackendKnown := true }}
+{{- $terminalTLSCertKnown := true }}
+{{- $terminalTLSKeyKnown := true }}
 
 # This block of code is used to extract the values from the env.
 # This is done to check if the values are non-empty and if they are, they are used in the deployment.yaml.
@@ -107,6 +113,7 @@
 {{- end }}
 
 {{- $extraArgs := .Values.config.extraArgs }}
+{{- $terminalArgs := dict }}
 {{- $argumentStates := list }}
 {{- range $extraArgs }}
   {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $environment) | fromJson }}
@@ -162,6 +169,24 @@
         {{- end }}
         {{- $_ := set $oidcArgs $flagName (dict "value" $value "known" $known "hasValue" $hasValue "flagLikeValue" $flagLikeValue) }}
       {{- end }}
+      {{- if regexMatch "^--?(cluster-terminal-backend-url|tls-cert-path|tls-key-path)(=|$)" $arg }}
+        {{- $flag := regexFind "^--?(cluster-terminal-backend-url|tls-cert-path|tls-key-path)" $arg }}
+        {{- $value := "" }}
+        {{- $hasValue := false }}
+        {{- $known := $argument.known }}
+        {{- $flagLikeValue := false }}
+        {{- if contains "=" $arg }}
+          {{- $value = trimPrefix (printf "%s=" $flag) $arg }}
+          {{- $hasValue = true }}
+        {{- else if lt (add1 $index) (len $argumentStates) }}
+          {{- $next := index $argumentStates (add1 $index) }}
+          {{- $value = $next.value }}
+          {{- $known = $next.known }}
+          {{- $hasValue = true }}
+          {{- $flagLikeValue = hasPrefix "-" $value }}
+        {{- end }}
+        {{- $_ := set $terminalArgs $flagName (dict "value" $value "known" $known "hasValue" $hasValue "flagLikeValue" $flagLikeValue) }}
+      {{- end }}
       {{- if has $flagName (list "enable-cluster-inventory" "enable-cluster-api") }}
         {{- $value := "true" }}
         {{- if contains "=" $arg }}
@@ -176,6 +201,50 @@
       {{- $skipNext = and (not (contains "=" $arg)) (not (has $flagName $booleanFlags)) }}
     {{- end }}
   {{- end }}
+{{- end }}
+
+{{- $terminalEnvironment := dict
+    "backend" "HEADLAMP_CONFIG_CLUSTER_TERMINAL_BACKEND_URL"
+    "cert" "HEADLAMP_CONFIG_TLS_CERT_PATH"
+    "key" "HEADLAMP_CONFIG_TLS_KEY_PATH" }}
+{{- range $name, $environmentName := $terminalEnvironment }}
+  {{- if and (not (or (and (eq $name "backend") $terminalBackendConfigured)
+                      (and (eq $name "cert") $terminalTLSCertConfigured)
+                      (and (eq $name "key") $terminalTLSKeyConfigured)))
+              (hasKey $environment $environmentName) }}
+    {{- $state := get $environment $environmentName }}
+    {{- if eq $name "backend" }}
+      {{- $terminalBackendConfigured = and $state.known (ne (trim $state.value) "") }}
+      {{- $terminalBackendKnown = $state.known }}
+    {{- else if eq $name "cert" }}
+      {{- $terminalTLSCertConfigured = and $state.known (ne (trim $state.value) "") }}
+      {{- $terminalTLSCertKnown = $state.known }}
+    {{- else }}
+      {{- $terminalTLSKeyConfigured = and $state.known (ne (trim $state.value) "") }}
+      {{- $terminalTLSKeyKnown = $state.known }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range $name, $option := $terminalArgs }}
+  {{- if not $option.hasValue }}
+    {{- fail (printf "%s requires a value in config.extraArgs" $name) }}
+  {{- end }}
+  {{- if eq $name "cluster-terminal-backend-url" }}
+    {{- $terminalBackendKnown = $option.known }}
+    {{- $terminalBackendConfigured = and $option.known (not $option.flagLikeValue) (ne (trim $option.value) "") }}
+  {{- else if eq $name "tls-cert-path" }}
+    {{- $terminalTLSCertKnown = $option.known }}
+    {{- $terminalTLSCertConfigured = and $option.known (not $option.flagLikeValue) (ne (trim $option.value) "") }}
+  {{- else if eq $name "tls-key-path" }}
+    {{- $terminalTLSKeyKnown = $option.known }}
+    {{- $terminalTLSKeyConfigured = and $option.known (not $option.flagLikeValue) (ne (trim $option.value) "") }}
+  {{- end }}
+{{- end }}
+{{- $terminalConfigKnown := and $terminalBackendKnown $terminalTLSCertKnown $terminalTLSKeyKnown $argumentScanKnown }}
+{{- if and .Values.clusterTerminal.enabled $terminalConfigKnown
+      (not $terminalBackendConfigured)
+      (not (and $terminalTLSCertConfigured $terminalTLSKeyConfigured)) }}
+  {{- fail "clusterTerminal.enabled requires clusterTerminal.backendURL or both config.tlsCertPath and config.tlsKeyPath" }}
 {{- end }}
 
 {{- range $name, $option := $discoveryFlags }}
@@ -242,6 +311,11 @@ metadata:
   {{- end }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if .Values.clusterTerminal.enabled }}
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  {{- end }}
   selector:
     matchLabels:
       {{- include "headlamp.selectorLabels" . | nindent 6 }}
@@ -459,6 +533,23 @@ spec:
             {{- end }}
             {{- with .Values.config.nodeShellNamespace }}
             - "-node-shell-namespace={{ . }}"
+            {{- end }}
+            {{- if .Values.clusterTerminal.enabled }}
+            - "-enable-cluster-terminal"
+            - "-cluster-terminal-namespace={{ .Values.clusterTerminal.namespace }}"
+            - "-cluster-terminal-image={{ .Values.clusterTerminal.image }}"
+            {{- with .Values.clusterTerminal.backendURL }}
+            - "-cluster-terminal-backend-url={{ . }}"
+            {{- end }}
+            {{- with .Values.clusterTerminal.caCertFile }}
+            - "-cluster-terminal-ca-file={{ . }}"
+            {{- end }}
+            {{- with .Values.clusterTerminal.trustedIssuerURLs }}
+            - "-cluster-terminal-trusted-issuer-urls={{ . }}"
+            {{- end }}
+            {{- with .Values.clusterTerminal.issuerSigningKeyFile }}
+            - "-cluster-terminal-issuer-signing-key-file={{ . }}"
+            {{- end }}
             {{- end }}
             {{- if and .Values.config.inCluster .Values.config.unsafeUseServiceAccountToken }}
             - "-unsafe-use-service-account-token"

@@ -57,9 +57,10 @@ export default {
   },
 } as Meta;
 
-type StoryProps = Partial<SidebarState>;
+type StoryProps = Partial<SidebarState> & { clusterTerminalEnabled?: boolean };
 
 const Template: StoryFn<StoryProps> = args => {
+  const { clusterTerminalEnabled, ...sidebarArgs } = args;
   const sidebarStore = configureStore({
     reducer: (
       state = {
@@ -75,6 +76,25 @@ const Template: StoryFn<StoryProps> = args => {
       },
       config: {
         ...CONFIG_INITIAL_STATE,
+        clusterTerminalEnabled: clusterTerminalEnabled ?? false,
+        allClusters: clusterTerminalEnabled
+          ? {
+              main: {
+                name: 'main',
+                auth_type: 'oidc',
+                terminal_enabled: true,
+              },
+            }
+          : CONFIG_INITIAL_STATE.allClusters,
+        clusters: clusterTerminalEnabled
+          ? {
+              main: {
+                name: 'main',
+                auth_type: 'oidc',
+                terminal_enabled: true,
+              },
+            }
+          : CONFIG_INITIAL_STATE.clusters,
       },
       filter: {
         ...FILTER_INITIAL_STATE,
@@ -86,7 +106,7 @@ const Template: StoryFn<StoryProps> = args => {
       sidebar: {
         ...SIDEBAR_INITIAL_STATE,
         isVisible: true,
-        ...args,
+        ...sidebarArgs,
       },
     },
   });
@@ -114,6 +134,15 @@ InClusterSidebarOpen.args = {
 export const InClusterSidebarClosed = Template.bind({});
 InClusterSidebarClosed.args = {
   isSidebarOpen: false,
+  selected: {
+    item: 'cluster',
+    sidebar: DefaultSidebars.IN_CLUSTER,
+  },
+};
+export const InClusterSidebarWithTerminal = Template.bind({});
+InClusterSidebarWithTerminal.args = {
+  clusterTerminalEnabled: true,
+  isSidebarOpen: true,
   selected: {
     item: 'cluster',
     sidebar: DefaultSidebars.IN_CLUSTER,

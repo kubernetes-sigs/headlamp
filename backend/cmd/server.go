@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/terminal"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -84,28 +86,36 @@ func main() {
 // buildHeadlampCFG maps the parsed config into the struct the backend uses.
 func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextStore) *headlampconfig.HeadlampCFG {
 	return &headlampconfig.HeadlampCFG{
-		AppName:                conf.AppName,
-		UseInCluster:           conf.InCluster,
-		InClusterContextName:   conf.InClusterContextName,
-		KubeConfigPath:         conf.KubeConfigPath,
-		KubeConfigDir:          conf.KubeConfigDir,
-		SkippedKubeContexts:    conf.SkippedKubeContexts,
-		ListenAddr:             conf.ListenAddr,
-		CacheEnabled:           conf.CacheEnabled,
-		CacheMaxClientsets:     conf.CacheMaxClientsets,
-		Port:                   conf.Port,
-		DevMode:                conf.DevMode,
-		StaticDir:              conf.StaticDir,
-		Insecure:               conf.InsecureSsl,
-		PluginDir:              conf.PluginsDir,
-		UserPluginDir:          conf.UserPluginsDir,
-		EnableHelm:             conf.EnableHelm,
-		EnableDynamicClusters:  conf.EnableDynamicClusters,
-		DiscoverySources:       conf.DiscoverySources,
-		AllowKubeconfigChanges: conf.AllowKubeconfigChanges,
-		WatchPluginsChanges:    conf.WatchPluginsChanges,
-		KubeConfigStore:        kubeConfigStore,
-		BaseURL:                conf.BaseURL,
+		AppName:                             conf.AppName,
+		UseInCluster:                        conf.InCluster,
+		InClusterContextName:                conf.InClusterContextName,
+		KubeConfigPath:                      conf.KubeConfigPath,
+		KubeConfigDir:                       conf.KubeConfigDir,
+		SkippedKubeContexts:                 conf.SkippedKubeContexts,
+		ListenAddr:                          conf.ListenAddr,
+		CacheEnabled:                        conf.CacheEnabled,
+		CacheMaxClientsets:                  conf.CacheMaxClientsets,
+		Port:                                conf.Port,
+		DevMode:                             conf.DevMode,
+		StaticDir:                           conf.StaticDir,
+		Insecure:                            conf.InsecureSsl,
+		PluginDir:                           conf.PluginsDir,
+		UserPluginDir:                       conf.UserPluginsDir,
+		EnableHelm:                          conf.EnableHelm,
+		EnableClusterTerminal:               conf.EnableClusterTerminal,
+		ClusterTerminalNamespace:            conf.ClusterTerminalNamespace,
+		ClusterTerminalImage:                conf.ClusterTerminalImage,
+		ClusterTerminalBackendURL:           conf.ClusterTerminalBackendURL,
+		ClusterTerminalCACertFile:           conf.ClusterTerminalCACertFile,
+		ClusterTerminalTrustedIssuerURLs:    conf.ClusterTerminalTrustedIssuerURLs,
+		ClusterTerminalIssuerSigningKeyFile: conf.ClusterTerminalIssuerSigningKeyFile,
+		TerminalTokens:                      terminal.NewSessionTokenStore(),
+		EnableDynamicClusters:               conf.EnableDynamicClusters,
+		DiscoverySources:                    conf.DiscoverySources,
+		AllowKubeconfigChanges:              conf.AllowKubeconfigChanges,
+		WatchPluginsChanges:                 conf.WatchPluginsChanges,
+		KubeConfigStore:                     kubeConfigStore,
+		BaseURL:                             conf.BaseURL,
 		ProxyURLs: func() []string {
 			proxyURLs := []string{}
 
@@ -376,17 +386,26 @@ func CacheMiddleWare(c *HeadlampConfig) mux.MiddlewareFunc {
 // URL.Path when needed for cache path matching, key generation, and invalidation.
 // It reports whether the normalized path is a cache-eligible Kubernetes API path.
 func normalizeCacheRequest(r *http.Request, baseURL string) (*http.Request, bool) {
-	cachePath := k8cache.StripBaseURL(r.URL.Path, baseURL)
-	if !k8cache.IsKubernetesAPIPath(cachePath) || k8cache.IsSelfSubjectReviewAPIPath(cachePath) {
+	escapedPath := r.URL.EscapedPath()
+
+	cacheEscapedPath := k8cache.StripBaseURL(escapedPath, baseURL)
+	if !k8cache.IsKubernetesAPIPath(cacheEscapedPath) ||
+		k8cache.IsSelfSubjectReviewAPIPath(cacheEscapedPath) {
 		return nil, false
 	}
 
-	if cachePath == r.URL.Path {
+	if cacheEscapedPath == escapedPath {
 		return r, true
+	}
+
+	cachePath, err := url.PathUnescape(cacheEscapedPath)
+	if err != nil {
+		return nil, false
 	}
 
 	u := *r.URL
 	u.Path = cachePath
+	u.RawPath = cacheEscapedPath
 	clone := r.WithContext(r.Context())
 	clone.URL = &u
 

@@ -134,6 +134,7 @@ import VolumeAttributesClassDetails from '../../components/storage/VolumeAttribu
 import VolumeAttributesClassList from '../../components/storage/VolumeAttributesClassList';
 import PersistentVolumeDetails from '../../components/storage/VolumeDetails';
 import PersistentVolumeList from '../../components/storage/VolumeList';
+import ClusterTerminal from '../../components/terminal/ClusterTerminal';
 import VpaDetails from '../../components/verticalPodAutoscaler/Details';
 import VpaList from '../../components/verticalPodAutoscaler/List';
 import MutatingWebhookConfigurationDetails from '../../components/webhookconfiguration/MutatingWebhookConfigDetails';
@@ -145,6 +146,7 @@ import WorkloadOverview from '../../components/workload/Overview';
 import { isElectron } from '../../helpers/isElectron';
 import LocaleSelect from '../../i18n/LocaleSelect/LocaleSelect';
 import { useCluster } from '..//k8s';
+import { formatClusterPathParam } from '../cluster';
 import DaemonSet from '../k8s/daemonSet';
 import Deployment from '../k8s/deployment';
 import JobSet from '../k8s/jobSet';
@@ -175,7 +177,10 @@ function SettingsClusterRedirect() {
   const history = useHistory();
 
   React.useEffect(() => {
-    history.replace(`/settings/cluster?c=${cluster}`);
+    const search = new URLSearchParams({
+      c: formatClusterPathParam([cluster ?? '']),
+    });
+    history.replace(`/settings/cluster?${search.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1243,6 +1248,13 @@ const defaultRoutes: { [routeName: string]: Route } = {
     sidebar: 'map',
     isFullWidth: true,
     component: () => <LazyGraphView height="100%" />,
+  },
+  clusterTerminal: {
+    path: '/terminal',
+    exact: true,
+    name: 'Terminal',
+    sidebar: 'clusterTerminal',
+    component: () => <ClusterTerminal />,
   },
 };
 

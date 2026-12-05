@@ -101,6 +101,26 @@ func namespaceListerClient() (kubernetes.Interface, error) {
 // carries the user's bearer token and drops every other credential of the
 // context, so requests can never fall back to Headlamp's own identity.
 func userClientForContext(kContext *kubeconfig.Context, token string, qps float64) (kubernetes.Interface, error) {
+	conf, err := userRESTConfigForContext(kContext, token, qps)
+	if err != nil {
+		return nil, err
+	}
+
+	return kubernetes.NewForConfig(conf)
+}
+
+// userRESTConfigForContext builds a config that can authenticate only as the
+// supplied requester. Stored kubeconfig credentials and impersonation settings
+// are deliberately removed.
+func userRESTConfigForContext(
+	kContext *kubeconfig.Context,
+	token string,
+	qps float64,
+) (*rest.Config, error) {
+	if token == "" {
+		return nil, errors.New("requester token is required")
+	}
+
 	base, err := kContext.RESTConfig()
 	if err != nil {
 		return nil, err
@@ -111,7 +131,7 @@ func userClientForContext(kContext *kubeconfig.Context, token string, qps float6
 	conf.QPS = float32(qps)
 	conf.Burst = max(1, int(qps))
 
-	return kubernetes.NewForConfig(conf)
+	return conf, nil
 }
 
 // accessibleNamespacesClients returns the service account client that lists

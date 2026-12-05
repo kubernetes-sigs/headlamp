@@ -26,6 +26,7 @@ import {
   hasConfiguredClusterSources,
 } from '../../../helpers/clusterPresentation';
 import { isElectron } from '../../../helpers/isElectron';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { useEventWarningList } from '../../../lib/k8s/event';
@@ -51,12 +52,13 @@ export default function Home() {
 
   if (!isElectron() && clusters && Object.keys(clusters).length === 1) {
     const cluster = Object.keys(clusters)[0];
+    const clusterRoute = formatClusterPathParam([cluster]);
     const isLogout = new URLSearchParams(location.search).get('logout') === 'true';
     if (isLogout) {
-      history.push(createRouteURL('login', { cluster }) + '?logout=true');
+      history.push(createRouteURL('login', { cluster: clusterRoute }) + '?logout=true');
       return null;
     } else if (!fromAuthChooser && !hasConfiguredClusterSources(sources)) {
-      history.push(createRouteURL('cluster', { cluster }));
+      history.push(createRouteURL('cluster', { cluster: clusterRoute }));
       return null;
     }
   }

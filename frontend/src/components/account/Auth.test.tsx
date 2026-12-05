@@ -150,6 +150,18 @@ describe('PureAuthToken', () => {
     expect(link).toHaveAttribute('target', '_blank');
   });
 
+  it.each([
+    ['prod%2Fblue', '%7Ehl-v1-cHJvZCUyRmJsdWU'],
+    ['~hl-Lg', '%7Ehl-v1-fmhsLUxn'],
+  ])('encodes the %s cluster settings authentication link', (cluster, encoded) => {
+    mockGetCluster.mockReturnValueOnce(cluster);
+    renderPure();
+
+    expect(screen.getByRole('link', { name: 'Cluster settings' }).getAttribute('href')).toMatch(
+      new RegExp(`\\?c=${encoded}$`)
+    );
+  });
+
   it('shows error snackbar when showError is true', () => {
     renderPure({ showError: true });
 

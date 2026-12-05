@@ -652,7 +652,10 @@ export default function ClusterTable({
                     }
                   }}
                 >
-                  <Link routeName="cluster" params={{ cluster: original.name }}>
+                  <Link
+                    routeName="cluster"
+                    params={{ cluster: formatClusterPathParam([original.name]) }}
+                  >
                     <ClusterBadge
                       name={getClusterDisplayName(original)}
                       secondary={getNameSecondary(original)}

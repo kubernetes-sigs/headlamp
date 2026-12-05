@@ -20,6 +20,7 @@ import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { isBackstage } from '../../../../helpers/isBackstage';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { migrateClusterAuthCookie } from '../../../authMigration';
 import { clusterRequest } from './clusterRequests';
 
 vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
@@ -42,6 +43,10 @@ vi.mock('../../../auth', () => ({
   logout: vi.fn(),
 }));
 
+vi.mock('../../../authMigration', () => ({
+  migrateClusterAuthCookie: vi.fn(),
+}));
+
 describe('clusterRequest transports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -51,6 +56,7 @@ describe('clusterRequest transports', () => {
     vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
     vi.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
     vi.mocked(addBackstageAuthHeaders).mockImplementation(headers => headers ?? {});
+    vi.mocked(migrateClusterAuthCookie).mockResolvedValue();
   });
 
   afterEach(() => {
@@ -78,6 +84,18 @@ describe('clusterRequest transports', () => {
     expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
     expect(headers.get('KUBECONFIG')).toBe('encoded-kubeconfig');
     expect(headers.get('X-HEADLAMP-USER-ID')).toBe('desktop-user');
+    expect(migrateClusterAuthCookie).not.toHaveBeenCalled();
+  });
+
+  it('does not migrate cookies for explicitly bearer-authenticated requests', async () => {
+    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+
+    await clusterRequest('/version', {
+      cluster: 'team/cluster',
+      headers: { Authorization: 'Bearer bearer-token' },
+    });
+
+    expect(migrateClusterAuthCookie).not.toHaveBeenCalled();
   });
 
   it('adds the backend token to requests without a cluster', async () => {
@@ -157,6 +175,31 @@ describe('clusterRequest transports', () => {
       status: 408,
       message: expect.stringContaining('Request timed-out'),
     });
+  });
+
+  it('keeps the request timeout active during authentication migration', async () => {
+    vi.useFakeTimers();
+    vi.mocked(migrateClusterAuthCookie).mockImplementation(
+      (_cluster, signal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        })
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = clusterRequest('/version', { cluster: 'team/cluster', timeout: 100 });
+    const expectation = expect(result).rejects.toMatchObject({
+      status: 408,
+      message: 'Request timed-out after 100ms',
+    });
+    await vi.advanceTimersByTimeAsync(100);
+
+    await expectation;
+    expect(fetch).not.toHaveBeenCalled();
+    expect(migrateClusterAuthCookie).toHaveBeenCalledWith(
+      'team/cluster',
+      expect.objectContaining({ aborted: true })
+    );
   });
 
   it('keeps the timeout active while consuming the response body', async () => {

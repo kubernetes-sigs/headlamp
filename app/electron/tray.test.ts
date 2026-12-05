@@ -18,9 +18,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeClusterRouteParam } from '../../frontend/src/lib/clusterRoute';
 import {
+  buildTrayClusterNavigationScript,
   cleanupHeadlampTray,
   createHeadlampTray,
+  encodeTrayClusterRoute,
   getClusterStatuses,
   isTrayIconEnabled,
   resolveTrayIconPath,
@@ -128,6 +131,28 @@ describe('tray icon setting', () => {
     const unwritable = path.join(os.tmpdir(), `tray-test-${Date.now()}`, 'nope', 'settings.json');
     expect(() => setTrayIconEnabled(false, unwritable)).not.toThrow();
     expect(fs.existsSync(unwritable)).toBe(false);
+  });
+});
+
+describe('tray cluster routes', () => {
+  it.each([
+    ['.', '~hl-v1-Lg'],
+    ['..', '~hl-v1-Li4'],
+    ['%2E', '~hl-v1-JTJF'],
+    ['%2E%2E', '~hl-v1-JTJFJTJF'],
+    ['~hl-Lg', '~hl-v1-fmhsLUxn'],
+    ['prod%2Fblue', '~hl-v1-cHJvZCUyRmJsdWU'],
+    ['prod%', '~hl-v1-cHJvZCU'],
+    ['prod:eu', '~hl-v1-cHJvZDpldQ'],
+  ])('encodes %s for the renderer router', (cluster, encoded) => {
+    expect(encodeTrayClusterRoute(cluster)).toBe(encoded);
+    expect(decodeClusterRouteParam(encoded)).toEqual([cluster]);
+  });
+
+  it('serializes the complete renderer hash as a JavaScript string', () => {
+    expect(buildTrayClusterNavigationScript("a'-alert(1)-'b")).toBe(
+      `window.location.hash = "#/c/a'-alert(1)-'b";`
+    );
   });
 });
 

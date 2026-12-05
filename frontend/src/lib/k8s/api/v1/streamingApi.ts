@@ -19,7 +19,9 @@ import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { migrateClusterAuthCookie } from '../../../authMigration';
 import { getCluster } from '../../../cluster';
+import { encodeClusterRoute } from '../../../clusterRoute';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
@@ -351,10 +353,26 @@ export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs)
   }
 
   async function connect() {
+    if (isCancelled) return;
     if (connectCb) connectCb();
     try {
-      connection = await connectStream(url, cb, onFail, isJson, additionalProtocols, cluster);
+      const nextConnection = await connectStream(
+        url,
+        cb,
+        onFail,
+        isJson,
+        additionalProtocols,
+        cluster
+      );
+      if (isCancelled) {
+        nextConnection.close();
+        return;
+      }
+
+      connection = nextConnection;
     } catch (error) {
+      if (isCancelled) return;
+
       console.error('Error connecting stream:', error);
       onFail();
     }
@@ -459,11 +477,13 @@ export async function connectStreamWithParams<T>(
   let fullPath = path;
   let url = '';
   if (cluster) {
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeClusterRoute(cluster)}`, path);
+    let hasStatelessKubeconfig = false;
     try {
       const kubeconfig = await findKubeconfigByClusterName(cluster);
 
       if (kubeconfig !== null) {
+        hasStatelessKubeconfig = true;
         protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
       }
 
@@ -472,6 +492,13 @@ export async function connectStreamWithParams<T>(
       console.error('Error while finding kubeconfig:', error);
       // If we can't find the kubeconfig, we'll just use the base URL.
       url = combinePath(getBaseWsUrl(), fullPath);
+    }
+
+    const hasBearerProtocol = protocols.some(protocol =>
+      protocol.startsWith('base64url.bearer.authorization.k8s.io.')
+    );
+    if (!hasStatelessKubeconfig && !hasBearerProtocol) {
+      await migrateClusterAuthCookie(cluster);
     }
   }
 

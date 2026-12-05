@@ -19,6 +19,7 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { migrateClusterAuthCookie } from '../../../authMigration';
 import { clusterRequest } from './clusterRequests';
 import {
   connectStreamWithParams,
@@ -42,6 +43,10 @@ vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
 
 vi.mock('../../../../helpers/debugVerbose', () => ({
   isDebugVerbose: vi.fn(() => false),
+}));
+
+vi.mock('../../../authMigration', () => ({
+  migrateClusterAuthCookie: vi.fn(() => Promise.resolve()),
 }));
 
 describe('connectStreamWithParams protocols', () => {
@@ -84,6 +89,24 @@ describe('connectStreamWithParams protocols', () => {
         ...(testCase.backendProtocol ? [testCase.backendProtocol] : []),
         'base64url.headlamp.authorization.k8s.io.stateless-user',
       ]
+    );
+  });
+
+  it('encodes the cluster route in streaming URLs', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+    const WebSocketMock = vi.fn(function () {
+      return { addEventListener: vi.fn(), binaryType: '' };
+    });
+    vi.stubGlobal('WebSocket', WebSocketMock);
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+
+    await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+      cluster: 'team/cluster',
+    });
+
+    expect(WebSocketMock).toHaveBeenCalledWith(
+      expect.stringContaining('/clusters/team%2Fcluster/api/v1/pods'),
+      expect.any(Array)
     );
   });
 
@@ -457,5 +480,29 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     handle.cancel();
     expect(replacementSocket.close).toHaveBeenCalled();
     expect(initialSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('closes a stream connection that finishes opening after cancellation', async () => {
+    let finishMigration = () => {};
+    const migration = new Promise<void>(resolve => {
+      finishMigration = resolve;
+    });
+    vi.mocked(migrateClusterAuthCookie).mockReturnValueOnce(migration);
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+    const { sockets } = stubSocketWithListeners();
+
+    const handle = stream('/api/v1/pods', vi.fn(), {
+      cluster: 'team/cluster',
+      reconnectOnFailure: false,
+    });
+    await vi.waitFor(() => expect(migrateClusterAuthCookie).toHaveBeenCalled());
+
+    handle.cancel();
+    finishMigration();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    expect(handle.getSocket()).toBeNull();
   });
 });

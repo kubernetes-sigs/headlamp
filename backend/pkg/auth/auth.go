@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -46,12 +47,15 @@ import (
 )
 
 const (
-	oldTokenTTL          = time.Second * 10 // seconds
-	oidcKeyPrefix        = "oidc-token-"
-	oidcIDTokenKeyPrefix = "oidc-id-token-"    // #nosec G101 -- cache key prefix, not a credential
-	oidcOwnerKeyPrefix   = "oidc-token-owner-" // #nosec G101 -- cache key prefix, not a credential
-	defaultIDTokenTTL    = 24 * time.Hour
-	clusterLogField      = "cluster"
+	oldTokenTTL              = time.Second * 10 // seconds
+	oidcKeyPrefix            = "oidc-token-"
+	oidcIDTokenKeyPrefix     = "oidc-id-token-"        // #nosec G101 -- cache key prefix, not a credential
+	oidcOwnerKeyPrefix       = "oidc-token-owner-"     // #nosec G101 -- cache key prefix, not a credential
+	oidcCurrentTokenPrefix   = "oidc-current-token-"   // #nosec G101 -- cache key prefix, not a credential
+	oidcPreviousTokenPrefix  = "oidc-previous-token-"  // #nosec G101 -- cache key prefix, not a credential
+	oidcRevokedClusterPrefix = "oidc-revoked-cluster-" // #nosec G101 -- cache key prefix, not a credential
+	defaultIDTokenTTL        = 24 * time.Hour
+	clusterLogField          = "cluster"
 )
 
 type oidcRefreshResult struct {
@@ -147,9 +151,23 @@ func DecodeBase64JSON(base64JSON string) (map[string]interface{}, error) {
 // clusterPathRegex matches /clusters/<cluster>/...
 var clusterPathRegex = regexp.MustCompile(`^/clusters/([^/]+)/.*`)
 
+var slashClusterPathRegex = regexp.MustCompile(
+	`^/clusters/(.+?)/(?:wsTerminal|set-token|accessible-namespaces|drain-node(?:-status)?|` +
+		`helm(?:/.*)?|serviceproxy(?:/.*)?|(?:api|apis|version|openapi|healthz|livez|readyz)(?:/.*)?$)`,
+)
+
+var terminalProxyPathRegex = regexp.MustCompile(
+	`^/terminal-proxy/(.+?)/(?:api|apis|version|openapi|healthz|livez|readyz)(?:/.*)?$`,
+)
+
 // bearerTokenRegex matches valid bearer tokens as specified by RFC 6750:
 // https://datatracker.ietf.org/doc/html/rfc6750#section-2.1
 var bearerTokenRegex = regexp.MustCompile(`^[\x21-\x7E]+$`)
+
+// ValidBearerToken reports whether token contains RFC 6750 b64token characters.
+func ValidBearerToken(token string) bool {
+	return bearerTokenRegex.MatchString(token)
+}
 
 // BearerTokenValue returns the raw token from an Authorization header value.
 func BearerTokenValue(token string) string {
@@ -200,9 +218,30 @@ func ParseClusterAndToken(r *http.Request) (string, string) {
 func ParseClusterAndTokenWithBaseURL(r *http.Request, baseURL string) (string, string) {
 	cluster := ""
 
-	matches := clusterPathRegex.FindStringSubmatch(StripBaseURL(r.URL.Path, baseURL))
+	path := StripBaseURL(r.URL.EscapedPath(), baseURL)
+	matches := clusterPathRegex.FindStringSubmatch(path)
+	terminalProxy := false
+
+	if slashMatches := slashClusterPathRegex.FindStringSubmatch(path); len(slashMatches) > 1 {
+		matches = slashMatches
+	}
+
+	if proxyMatches := terminalProxyPathRegex.FindStringSubmatch(path); len(proxyMatches) > 1 {
+		matches = proxyMatches
+		terminalProxy = true
+	}
+
 	if len(matches) > 1 {
-		cluster = matches[1]
+		cluster = decodeClusterRouteSegment(matches[1])
+
+		if terminalProxy {
+			decoded, err := base64.RawURLEncoding.DecodeString(cluster)
+			if err != nil {
+				cluster = ""
+			} else {
+				cluster = string(decoded)
+			}
+		}
 	}
 
 	// Try Authorization header first (for backward compatibility)
@@ -218,11 +257,37 @@ func ParseClusterAndTokenWithBaseURL(r *http.Request, baseURL string) (string, s
 		}
 	}
 
-	if token != "" && !bearerTokenRegex.MatchString(token) {
+	if token != "" && !ValidBearerToken(token) {
 		return cluster, ""
 	}
 
 	return cluster, token
+}
+
+func decodeClusterRouteSegment(segment string) string {
+	decoded, err := url.PathUnescape(segment)
+	if err != nil {
+		return ""
+	}
+
+	return DecodeClusterRouteSegment(decoded)
+}
+
+// DecodeClusterRouteSegment expands an opaque dot-safe cluster route segment.
+func DecodeClusterRouteSegment(segment string) string {
+	const prefix = "~hl-v1-"
+
+	encoded, ok := strings.CutPrefix(segment, prefix)
+	if !ok {
+		return segment
+	}
+
+	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return segment
+	}
+
+	return string(decoded)
 }
 
 // GetExpiryUnixTimeUTC expiration unix time UTC from a token payload map exp field.
@@ -355,6 +420,169 @@ func CacheRefreshedToken(token *oauth2.Token, tokenType string, oldToken string,
 	}
 
 	return nil
+}
+
+// ResolveCurrentToken follows server-side credential rotation mappings so
+// browser cookies and terminal aliases stay on the same authentication session.
+func ResolveCurrentToken(ctx context.Context, tokenCache cache.Cache[interface{}], token string) string {
+	current := token
+	visited := map[string]struct{}{}
+
+	for {
+		if _, ok := visited[current]; ok {
+			return current
+		}
+
+		visited[current] = struct{}{}
+
+		next, err := tokenCache.Get(ctx, oidcCurrentTokenPrefix+current)
+		nextToken, ok := next.(string)
+
+		if err != nil || !ok || nextToken == "" || nextToken == current {
+			return current
+		}
+
+		current = nextToken
+	}
+}
+
+// RevokeTokenLineageForCluster prevents a logged-out cluster from resuming any
+// token in a shared OIDC rotation chain without invalidating other clusters.
+func RevokeTokenLineageForCluster(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	cluster string,
+	tokens ...string,
+) {
+	for _, token := range tokens {
+		if token == "" {
+			continue
+		}
+
+		_ = tokenCache.SetWithTTL(
+			ctx,
+			clusterTokenRevocationKey(cluster, token),
+			true,
+			tokenRevocationTTL(token),
+		)
+	}
+}
+
+func tokenRevocationTTL(token string) time.Duration {
+	parts := strings.SplitN(token, ".", 3)
+	if len(parts) != 3 || parts[1] == "" {
+		return defaultIDTokenTTL
+	}
+
+	payload, err := DecodeBase64JSON(parts[1])
+	if err != nil {
+		return defaultIDTokenTTL
+	}
+
+	expiry, err := GetExpiryUnixTimeUTC(payload)
+	if err != nil {
+		return defaultIDTokenTTL
+	}
+
+	untilExpiry := time.Until(expiry) + time.Minute
+	if untilExpiry > defaultIDTokenTTL {
+		return untilExpiry
+	}
+
+	return defaultIDTokenTTL
+}
+
+// IsTokenLineageRevokedForCluster reports whether a cluster logged out a token lineage.
+func IsTokenLineageRevokedForCluster(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	cluster, token string,
+) bool {
+	if token == "" {
+		return false
+	}
+
+	revoked, err := tokenCache.Get(ctx, clusterTokenRevocationKey(cluster, token))
+	flag, ok := revoked.(bool)
+
+	return err == nil && ok && flag
+}
+
+// AllowTokenLineageForCluster permits an explicit subsequent login with a token
+// whose earlier browser session was revoked.
+func AllowTokenLineageForCluster(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	cluster, token string,
+) {
+	pending := []string{token}
+	visited := make(map[string]struct{})
+
+	for len(pending) > 0 {
+		current := pending[0]
+		pending = pending[1:]
+
+		if current == "" {
+			continue
+		}
+
+		if _, ok := visited[current]; ok {
+			continue
+		}
+
+		visited[current] = struct{}{}
+		_ = tokenCache.Delete(ctx, clusterTokenRevocationKey(cluster, current))
+
+		for _, prefix := range []string{oidcCurrentTokenPrefix, oidcPreviousTokenPrefix} {
+			linked, err := tokenCache.Get(ctx, prefix+current)
+
+			linkedToken, ok := linked.(string)
+			if err == nil && ok {
+				pending = append(pending, linkedToken)
+			}
+		}
+	}
+}
+
+func clusterTokenRevocationKey(cluster, token string) string {
+	tokenHash := sha256.Sum256([]byte(token))
+
+	return oidcRevokedClusterPrefix +
+		base64.RawURLEncoding.EncodeToString([]byte(cluster)) + "-" +
+		base64.RawURLEncoding.EncodeToString(tokenHash[:])
+}
+
+// RevokeCurrentToken removes server-side rotation links for an authentication
+// session while avoiding cycles.
+func RevokeCurrentToken(ctx context.Context, tokenCache cache.Cache[interface{}], token string) {
+	visited := make(map[string]struct{})
+	pending := []string{token}
+
+	for len(pending) > 0 {
+		current := pending[0]
+		pending = pending[1:]
+
+		if current == "" {
+			continue
+		}
+
+		if _, ok := visited[current]; ok {
+			continue
+		}
+
+		visited[current] = struct{}{}
+
+		for _, prefix := range []string{oidcCurrentTokenPrefix, oidcPreviousTokenPrefix} {
+			key := prefix + current
+			linked, err := tokenCache.Get(ctx, key)
+			_ = tokenCache.Delete(ctx, key)
+
+			linkedToken, ok := linked.(string)
+			if err == nil && ok && linkedToken != "" {
+				pending = append(pending, linkedToken)
+			}
+		}
+	}
 }
 
 // GetNewToken uses the provided credentials and fetches the old refresh
@@ -498,6 +726,8 @@ func WithClientTimeout(ctx context.Context, timeout time.Duration) context.Conte
 // controls cancellation and deadlines for all outbound requests during the refresh.
 // validatorIssuerURL overrides the issuer expected by provider discovery when the
 // discovery URL and returned issuer differ.
+//
+//nolint:funlen // Refresh ownership, cache rotation, and lineage updates must remain atomic.
 func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.OidcConfig,
 	cache cache.Cache[interface{}],
 	tokenType, token, issuerURL, validatorIssuerURL string,
@@ -548,7 +778,54 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		}
 	}
 
+	if newAuthToken != "" && newAuthToken != token && sessionTTL > 0 {
+		if err := cache.SetWithTTL(
+			ctx,
+			oidcCurrentTokenPrefix+token,
+			newAuthToken,
+			sessionTTL,
+		); err != nil {
+			return nil, fmt.Errorf("linking refreshed token: %w", err)
+		}
+
+		if err := cache.SetWithTTL(
+			ctx,
+			oidcPreviousTokenPrefix+newAuthToken,
+			token,
+			sessionTTL,
+		); err != nil {
+			return nil, fmt.Errorf("linking previous token: %w", err)
+		}
+	}
+
 	return newToken, nil
+}
+
+// PreviousTokenChain returns credential predecessors for validating metadata
+// created before one or more OIDC rotations.
+func PreviousTokenChain(ctx context.Context, tokenCache cache.Cache[interface{}], token string) []string {
+	chain := []string{token}
+	if token == "" || tokenCache == nil {
+		return chain
+	}
+
+	visited := map[string]struct{}{token: {}}
+
+	for {
+		previous, err := tokenCache.Get(ctx, oidcPreviousTokenPrefix+chain[len(chain)-1])
+		previousToken, ok := previous.(string)
+
+		if err != nil || !ok || previousToken == "" {
+			return chain
+		}
+
+		if _, exists := visited[previousToken]; exists {
+			return chain
+		}
+
+		visited[previousToken] = struct{}{}
+		chain = append(chain, previousToken)
+	}
 }
 
 type MeHandlerOptions struct {
@@ -831,6 +1108,7 @@ type RefreshAndSetTokenParams struct {
 	OIDCValidatorIdpIssuerURL string
 	BaseURL                   string
 	SessionTTL                int
+	SuppressCookies           bool
 }
 
 func setRefreshedIDTokenCookie(
@@ -939,22 +1217,24 @@ func RefreshAndSetToken(params RefreshAndSetTokenParams) {
 		return
 	}
 
-	if err := SetTokenCookie(
-		params.Writer,
-		params.Request,
-		params.Cluster,
-		newTokenString,
-		params.BaseURL,
-		params.SessionTTL,
-	); err != nil {
-		logger.Log(logger.LevelError, map[string]string{clusterLogField: params.Cluster},
-			err, "failed to retain refreshed authentication token")
-		params.TelemetryHandler.RecordError(params.Span, err, "Refreshed token cookie storage failed")
+	if !params.SuppressCookies {
+		if err := SetTokenCookie(
+			params.Writer,
+			params.Request,
+			params.Cluster,
+			newTokenString,
+			params.BaseURL,
+			params.SessionTTL,
+		); err != nil {
+			logger.Log(logger.LevelError, map[string]string{clusterLogField: params.Cluster},
+				err, "failed to retain refreshed authentication token")
+			params.TelemetryHandler.RecordError(params.Span, err, "Refreshed token cookie storage failed")
 
-		return
+			return
+		}
+
+		setRefreshedIDTokenCookie(params, newToken, newTokenString)
 	}
-
-	setRefreshedIDTokenCookie(params, newToken, newTokenString)
 
 	// The current request must use the renewed credential, not only the next browser request.
 	params.Request.Header.Set("Authorization", "Bearer "+newTokenString)

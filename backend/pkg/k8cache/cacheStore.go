@@ -42,8 +42,11 @@ func kubernetesAPIPathIndex(parts []string) int {
 		return 1
 	}
 
-	if len(parts) > 3 && parts[1] == "clusters" && (parts[3] == apiPathSegment || parts[3] == apisPathSegment) {
-		return 3
+	for index := 1; index+2 < len(parts); index++ {
+		isProxiedCluster := parts[index] == "clusters" || parts[index] == "terminal-proxy"
+		if isProxiedCluster && (parts[index+2] == apiPathSegment || parts[index+2] == apisPathSegment) {
+			return index + 2
+		}
 	}
 
 	return -1
