@@ -26,6 +26,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -98,10 +99,25 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
-	key, context, err := resolveStatelessRequestContext(r, kubeConfig)
+	ownerID, err := c.statelessRequestOwner(r, kubeConfig)
 	if err != nil {
 		return "", err
 	}
+
+	key, context, err := resolveStatelessRequestContextForOwner(r, kubeConfig, ownerID)
+	if err != nil {
+		return "", err
+	}
+
+	allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
+	if err != nil {
+		return "", err
+	}
+
+	context.DynamicClusterAllowedNetworks = allowed
+	context.OwnerID = ownerID
+	context.ForwardRequestCredentials = c.mayForwardRequestCredentials(
+		ownerID, context, mux.Vars(r)["clusterName"])
 
 	if err := c.setKeyInCache(key, *context); err != nil {
 		return "", err
@@ -110,9 +126,14 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 	return key, nil
 }
 
-//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
 func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string, *kubeconfig.Context, error) {
-	userID := r.Header.Get("X-HEADLAMP-USER-ID")
+	return resolveStatelessRequestContextForOwner(r, kubeConfig, r.Header.Get("X-HEADLAMP-USER-ID"))
+}
+
+//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
+func resolveStatelessRequestContextForOwner(
+	r *http.Request, kubeConfig, ownerID string,
+) (string, *kubeconfig.Context, error) {
 	targetClusterName := mux.Vars(r)["clusterName"]
 
 	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, kubeconfig.DynamicCluster)
@@ -167,7 +188,7 @@ func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string,
 			continue
 		}
 
-		cacheKey := statelessContextKey(effectiveContextName, userID)
+		cacheKey := statelessContextKey(effectiveContextName, ownerID)
 
 		if selected == nil {
 			contextKey = cacheKey
@@ -321,11 +342,50 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	}
 
 	// This means the connection is from websocket so there won't be kubeconfig header.
-	// We get the value of X-HEADLAMP-USER-ID from the parameter and append it to the cluster name
-	// to get the context key. This is to ensure that the context key is unique for each user.
+	// Local desktop mode preserves the client-provided routing hint. Shared mode
+	// derives the key from a server-validated trusted-cluster identity instead.
 	if r.Header.Get("Upgrade") == "websocket" {
-		contextKey = websocketConnContextKey(r, clusterName)
+		contextKey = c.websocketContextKey(r, clusterName)
 	}
 
 	return contextKey, nil
+}
+
+func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string) string {
+	if !c.UseInCluster {
+		return websocketConnContextKey(r, clusterName)
+	}
+
+	processWebSocketProtocolHeader(r)
+
+	if !c.hasStatelessContext(clusterName) {
+		return clusterName
+	}
+
+	ownerID, err := c.dynamicOwnerID(r, clusterName)
+	if err != nil {
+		// The request may target an ordinary trusted connection, not a
+		// cached stateless connection. Falling back to that source is safe
+		// because the authenticated routing key was not selected.
+		return clusterName
+	}
+
+	return statelessContextKey(clusterName, ownerID)
+}
+
+func (c *HeadlampConfig) hasStatelessContext(clusterName string) bool {
+	contexts, err := c.KubeConfigStore.GetContexts()
+	if err != nil {
+		return false
+	}
+
+	prefix := clusterName + statelessContextKeySep
+	for _, context := range contexts {
+		if context.Internal && context.Source == kubeconfig.DynamicCluster &&
+			strings.HasPrefix(context.Name, prefix) {
+			return true
+		}
+	}
+
+	return false
 }

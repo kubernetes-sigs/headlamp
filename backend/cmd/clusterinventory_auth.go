@@ -116,7 +116,8 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 
 		c.normalizeClusterCredentials(r, clusterName, kContext)
 
-		if kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
+		if (kContext == nil || kContext.Source != kubeconfig.DynamicCluster) &&
+			kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
 			http.Error(w, errUserAuthRequired.Error(), http.StatusUnauthorized)
 			return
 		}
@@ -143,9 +144,16 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 		auth.PreserveSessionExpiry(r, k.Name)
 	}
 
-	if c.shouldUseUnsafeServiceAccountTokenForContext(k) {
+	switch {
+	case c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster &&
+		!k.ForwardRequestCredentials:
+		// Dynamic destinations are selected by the caller (and, in shared
+		// mode, scoped by an independently authenticated owner). Never attach
+		// the trusted Headlamp login credential to that untrusted authority.
 		clearRequestAuthorization(r)
-	} else {
+	case c.shouldUseUnsafeServiceAccountTokenForContext(k):
+		clearRequestAuthorization(r)
+	default:
 		c.setNormalizedRequestToken(r, cluster, k)
 	}
 

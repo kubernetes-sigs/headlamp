@@ -57,7 +57,7 @@ func RequestHandler(
 
 	if !shouldUseUnsafeServiceAccountToken(ctx, unsafeUseServiceAccountToken) {
 		token, err := getAuthToken(r, clusterName)
-		if err != nil {
+		if err != nil && ctx.Source != kubeconfig.DynamicCluster {
 			logger.Log(logger.LevelError, nil, err, "failed to get auth token")
 			w.WriteHeader(http.StatusUnauthorized)
 

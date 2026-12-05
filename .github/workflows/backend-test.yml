@@ -70,7 +70,7 @@ jobs:
           echo "Code coverage: $testcoverage"
           echo "$testcoverage_full"
           echo "cleaning up..."
-          rm ~/.config/Headlamp/kubeconfigs/config
+          rm -f ~/.config/Headlamp/kubeconfigs/config
         shell: bash
 
       - name: Run fuzz tests

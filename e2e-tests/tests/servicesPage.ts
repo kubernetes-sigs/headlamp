@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { AxeBuilder } from '@axe-core/playwright';
-import { expect, Page } from '@playwright/test';
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, Page } from "@playwright/test";
 
 export class ServicesPage {
   constructor(private page: Page) {}
@@ -30,7 +30,7 @@ export class ServicesPage {
     // Click on the "Network" button
     await this.page.click('span:has-text("Network")');
     // Wait for the page to load
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
   }
 
   async clickOnServicesSection() {
@@ -39,14 +39,18 @@ export class ServicesPage {
     // Click on the "Services" section
     await this.page.click('span:has-text("Services")');
     // Wait for the page to load
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
   }
 
   async goToParticularService(serviceName: string) {
-    // Click on the particular service
-    await this.page.click(`a:has-text("${serviceName}")`);
+    // Scope the match to the resource table; the Headlamp sidebar also
+    // contains a link with the app name.
+    await this.page
+      .getByRole("table")
+      .getByRole("link", { name: serviceName, exact: true })
+      .click();
     // Wait for the page to load
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
     // Wait for section to load
     await this.page.waitForSelector('h1:has-text("Service")');
   }

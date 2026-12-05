@@ -627,7 +627,7 @@ func TestDynamicClusters(t *testing.T) {
 	tests := []struct {
 		name                string
 		clusters            []ClusterReq
-		expectedState       int
+		expectedStates      []int
 		expectedNumClusters int
 	}{
 		{
@@ -649,7 +649,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: caData,
 				},
 			},
-			expectedState:       http.StatusCreated,
+			expectedStates:      []int{http.StatusCreated, http.StatusCreated, http.StatusCreated},
 			expectedNumClusters: 3,
 		},
 		{
@@ -666,7 +666,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: caData,
 				},
 			},
-			expectedState:       http.StatusCreated,
+			expectedStates:      []int{http.StatusCreated, http.StatusConflict},
 			expectedNumClusters: 1,
 		},
 		{
@@ -683,7 +683,7 @@ func TestDynamicClusters(t *testing.T) {
 					CertificateAuthorityData: []byte("abcde"),
 				},
 			},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest, http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 		{
@@ -693,7 +693,7 @@ func TestDynamicClusters(t *testing.T) {
 				Server:                   &newClusterServer,
 				CertificateAuthorityData: []byte("abcde"),
 			}},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 		{
@@ -704,7 +704,7 @@ func TestDynamicClusters(t *testing.T) {
 				InsecureSkipTLSVerify:    true,
 				CertificateAuthorityData: caData,
 			}},
-			expectedState:       http.StatusBadRequest,
+			expectedStates:      []int{http.StatusBadRequest},
 			expectedNumClusters: 0,
 		},
 	}
@@ -731,13 +731,13 @@ func TestDynamicClusters(t *testing.T) {
 
 			var resp *httptest.ResponseRecorder
 
-			for _, clusterReq := range tc.clusters {
+			for i, clusterReq := range tc.clusters {
 				r, err := getResponseFromRestrictedEndpoint(handler, "POST", "/cluster", clusterReq)
 				if err != nil {
 					t.Fatal(err)
 				}
 
-				assert.Equal(t, tc.expectedState, r.Code, r.Body.String())
+				assert.Equal(t, tc.expectedStates[i], r.Code, r.Body.String())
 
 				// Verify if the created cluster matches what we asked to be created
 				if r.Code == http.StatusCreated {
@@ -3181,10 +3181,9 @@ func TestPluginLoadingRoutesAllowRequestsWithoutBackendToken(t *testing.T) {
 	}
 }
 
-// TestRestrictedEndpointsBypassedInCluster checks the other half of the gate:
-// when UseInCluster is true it must never fire, since there's no desktop app
-// to hand a token to. A non-empty env var is set to make sure that doesn't
-// accidentally re-enable rejection.
+// TestRestrictedEndpointsBypassedInCluster verifies that non-dynamic routes
+// do not consult the desktop backend token, while global dynamic mutations
+// use the explicit in-cluster deny policy.
 func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "some-token")
 
@@ -3207,13 +3206,14 @@ func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 	handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
 
 	routes := []struct {
-		method string
-		path   string
+		method          string
+		path            string
+		expectForbidden bool
 	}{
-		{http.MethodPost, "/cluster"},
-		{http.MethodDelete, "/cluster/" + minikubeName},
-		{http.MethodDelete, "/plugins/test-plugin"},
-		{http.MethodGet, "/clusters/" + minikubeName + "/helm/releases"},
+		{http.MethodPost, "/cluster", true},
+		{http.MethodDelete, "/cluster/" + minikubeName, true},
+		{http.MethodDelete, "/plugins/test-plugin", false},
+		{http.MethodGet, "/clusters/" + minikubeName + "/helm/releases", false},
 	}
 
 	for _, route := range routes {
@@ -3225,9 +3225,14 @@ func TestRestrictedEndpointsBypassedInCluster(t *testing.T) {
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 
-			assert.NotEqual(t, http.StatusForbidden, rr.Code,
-				"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
-				route.method, route.path)
+			if route.expectForbidden {
+				assert.Equal(t, http.StatusForbidden, rr.Code)
+			} else {
+				assert.NotEqual(t, http.StatusForbidden, rr.Code,
+					"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
+					route.method, route.path)
+			}
+
 			assert.NotEqual(t, http.StatusUnauthorized, rr.Code,
 				"%s %s must not be rejected by the backend-token gate when UseInCluster=true",
 				route.method, route.path)
@@ -3593,7 +3598,8 @@ func TestRenameCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert.Equal(t, http.StatusCreated, r.Code)
+	assert.Equal(t, http.StatusConflict, r.Code,
+		"the dynamic import must not replace same-named configured contexts")
 
 	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
 		Name: "minikubetest", KubeContext: &api.Context{}, Cluster: &api.Cluster{Server: "https://global.example.com"},

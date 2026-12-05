@@ -29,6 +29,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1236,11 +1237,10 @@ func TestMain(m *testing.M) {
 
 // TestProxyPresentsRotatedClientCertificateWithoutReload checks that a proxy
 // keeps client-go's reloading of rotated client certificate files when its
-// context is not reloaded: a dynamic cluster, which the watcher does not
-// reload, or a kubeconfig context whose reload did not happen, for example
-// because the watcher failed to start.
+// kubeconfig context is not reloaded, for example because the watcher failed
+// to start. Dynamic contexts cannot use server-local credential files.
 func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
-	for name, source := range map[string]int{"dynamic": kubeconfig.DynamicCluster, "kubeconfig": kubeconfig.KubeConfig} {
+	for name, source := range map[string]int{"kubeconfig": kubeconfig.KubeConfig} {
 		t.Run(name, func(t *testing.T) {
 			seen := make(chan string, 100)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1259,6 +1259,17 @@ func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
 
 			store := kubeconfig.NewContextStore()
 			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, source, nil))
+
+			if source == kubeconfig.DynamicCluster {
+				contexts, err := store.GetContexts()
+				require.NoError(t, err)
+				require.Len(t, contexts, 1)
+				updated := contexts[0].Copy()
+				updated.DynamicClusterAllowedNetworks = []netip.Prefix{
+					netip.MustParsePrefix("127.0.0.0/8"),
+				}
+				require.NoError(t, store.UpdateContextIfCurrent(contexts[0], updated))
+			}
 
 			proxyThroughContext(t, store)
 			require.Equal(t, "user-1", <-seen)

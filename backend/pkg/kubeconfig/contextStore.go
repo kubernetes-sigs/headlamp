@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -34,7 +35,9 @@ type ContextChangeListener func()
 // ContextStore is an interface for storing and retrieving contexts.
 type ContextStore interface {
 	AddContext(headlampContext *Context) error
+	AddContextsIfAbsent(headlampContexts []*Context) error
 	UpdateContextIfCurrent(expected, updated *Context) error
+	MoveContextIfCurrent(oldName string, expected, updated *Context) error
 	GetContexts() ([]*Context, error)
 	GetContext(name string) (*Context, error)
 	RemoveContext(name string) error
@@ -47,6 +50,10 @@ type ContextStore interface {
 	// is still old, or there is none if old is nil. It reports whether it did.
 	ReplaceContext(name string, old, newContext *Context) (bool, error)
 }
+
+// ErrContextExists reports that an atomic context insertion found an existing
+// context with the requested public name.
+var ErrContextExists = errors.New("context already exists")
 
 type contextStore struct {
 	cache     cache.Cache[*Context]
@@ -123,6 +130,59 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 	return err
 }
 
+// AddContextsIfAbsent atomically adds a batch without replacing any existing
+// context. It is used at trust boundaries where a Get-then-Set sequence could
+// let a later caller replace a protected or differently owned connection.
+func (c *contextStore) AddContextsIfAbsent(headlampContexts []*Context) error {
+	names := make([]string, len(headlampContexts))
+	seen := make(map[string]struct{}, len(headlampContexts))
+
+	for i, headlampContext := range headlampContexts {
+		name, err := storeName(headlampContext)
+		if err != nil {
+			return err
+		}
+
+		if _, exists := seen[name]; exists {
+			return fmt.Errorf("%w: %s", ErrContextExists, name)
+		}
+
+		seen[name] = struct{}{}
+		names[i] = name
+	}
+
+	err := func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+
+		for _, name := range names {
+			_, err := c.cache.Get(context.Background(), name)
+			switch {
+			case err == nil:
+				return fmt.Errorf("%w: %s", ErrContextExists, name)
+			case !errors.Is(err, cache.ErrNotFound):
+				return err
+			}
+		}
+
+		for i, headlampContext := range headlampContexts {
+			headlampContext.Name = names[i]
+			if err := c.cache.Set(context.Background(), names[i], headlampContext); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+
+	c.notifyListeners()
+
+	return nil
+}
+
 // storeName returns the name AddContext stores the context under: the custom
 // name set in its headlamp_info extension, if any, or else its name.
 func storeName(headlampContext *Context) (string, error) {
@@ -163,6 +223,62 @@ func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error 
 	}
 
 	return err
+}
+
+// MoveContextIfCurrent atomically moves a context only if its old value is
+// current and the destination name is absent.
+func (c *contextStore) MoveContextIfCurrent(
+	oldName string, expected, updated *Context,
+) error {
+	newName, err := storeName(updated)
+	if err != nil {
+		return err
+	}
+
+	if oldName == newName {
+		return c.UpdateContextIfCurrent(expected, updated)
+	}
+
+	err = func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+
+		current, err := c.cache.Get(context.Background(), oldName)
+		if err != nil {
+			return err
+		}
+
+		if current != expected {
+			return fmt.Errorf("context %q changed during move", oldName)
+		}
+
+		_, err = c.cache.Get(context.Background(), newName)
+		switch {
+		case err == nil:
+			return fmt.Errorf("%w: %s", ErrContextExists, newName)
+		case !errors.Is(err, cache.ErrNotFound):
+			return err
+		}
+
+		updated.Name = newName
+		if err := c.cache.Set(context.Background(), newName, updated); err != nil {
+			return err
+		}
+
+		if err := c.cache.Delete(context.Background(), oldName); err != nil {
+			_ = c.cache.Delete(context.Background(), newName)
+			return err
+		}
+
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+
+	c.notifyListeners()
+
+	return nil
 }
 
 // GetContexts returns all contexts in the store.
