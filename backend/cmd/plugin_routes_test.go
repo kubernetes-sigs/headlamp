@@ -122,6 +122,9 @@ func TestLocalStaticPluginCacheControl(t *testing.T) {
 
 func TestStartPluginWatchersStopsOnCancel(t *testing.T) {
 	c := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = c.Close() })
+
 	baseline := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithCancel(context.Background())
