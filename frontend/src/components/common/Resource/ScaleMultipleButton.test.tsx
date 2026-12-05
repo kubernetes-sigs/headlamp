@@ -18,51 +18,58 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventStatus } from '../../../redux/headlampEventSlice';
+import { EventStatus, HeadlampEventType } from '../../../redux/headlampEventSlice';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 
-const { MockKubeObject, mockDispatchEvent, mockClusterAction } = vi.hoisted(() => {
-  class MockKubeObject {
-    jsonData: any;
-    static kind = '';
-    static apiGroupName: string | undefined = '';
-    constructor(data: any) {
-      this.jsonData = data;
+const { MockKubeObject, mockDispatchEvent, mockUseEventCallback, mockClusterAction } = vi.hoisted(
+  () => {
+    class MockKubeObject {
+      jsonData: any;
+      static kind = '';
+      static apiGroupName: string | undefined = '';
+      constructor(data: any) {
+        this.jsonData = data;
+      }
+      get kind() {
+        return this.jsonData?.kind ?? (this.constructor as any).kind;
+      }
+      get isScalable() {
+        return this.jsonData?.isScalable ?? true;
+      }
+      get metadata() {
+        return this.jsonData?.metadata ?? {};
+      }
+      get spec() {
+        return this.jsonData?.spec;
+      }
+      get cluster() {
+        return this.jsonData?.cluster ?? 'main';
+      }
+      static isClassOf(maybeInstance: any) {
+        return maybeInstance?.kind === this.kind;
+      }
+      _class() {
+        return this.constructor as any;
+      }
     }
-    get kind() {
-      return this.jsonData?.kind ?? (this.constructor as any).kind;
-    }
-    get isScalable() {
-      return this.jsonData?.isScalable ?? true;
-    }
-    get metadata() {
-      return this.jsonData?.metadata ?? {};
-    }
-    get spec() {
-      return this.jsonData?.spec;
-    }
-    get cluster() {
-      return this.jsonData?.cluster ?? 'main';
-    }
-    static isClassOf(maybeInstance: any) {
-      return maybeInstance?.kind === this.kind;
-    }
-    _class() {
-      return this.constructor as any;
-    }
-  }
 
-  return {
-    MockKubeObject,
-    mockDispatchEvent: vi.fn(),
-    mockClusterAction: vi.fn((fn: () => Promise<any>, options: any) => ({
-      type: 'CLUSTER_ACTION',
-      fn,
-      options,
-    })),
-  };
-});
+    const dispatchEvent = vi.fn();
+    return {
+      MockKubeObject,
+      mockDispatchEvent: dispatchEvent,
+      mockUseEventCallback: vi.fn((...args: any[]) => {
+        void args;
+        return dispatchEvent;
+      }),
+      mockClusterAction: vi.fn((fn: () => Promise<any>, options: any) => ({
+        type: 'CLUSTER_ACTION',
+        fn,
+        options,
+      })),
+    };
+  }
+);
 
 vi.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
 
@@ -101,7 +108,7 @@ vi.mock('../../../redux/headlampEventSlice', async () => {
   >;
   return {
     ...actual,
-    useEventCallback: () => mockDispatchEvent,
+    useEventCallback: (eventType: any) => mockUseEventCallback(eventType),
   };
 });
 
@@ -217,13 +224,23 @@ describe('ScaleMultipleButton', () => {
       expect(c2).toBeEmptyDOMElement();
     });
 
-    it('renders nothing while authorization checks are pending', () => {
+    it('renders nothing while authorization checks are pending', async () => {
+      const depAllowed = createMockResource(Deployment, 'dep-allowed', { allowed: true });
       const pendingPromise = new Promise(() => {});
-      const dep = createMockResource(Deployment, 'dep-pending', {
+      const depPending = createMockResource(Deployment, 'dep-pending', {
         getAuthorization: () => pendingPromise,
       });
 
-      const { container } = renderScaleMultipleButton([dep]);
+      const { container, queryClient, rerender } = renderScaleMultipleButton([depAllowed]);
+      expect(await screen.findByLabelText('Scale items')).toBeInTheDocument();
+
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TestContext>
+            <ScaleMultipleButton items={[depAllowed, depPending]} />
+          </TestContext>
+        </QueryClientProvider>
+      );
       expect(container).toBeEmptyDOMElement();
     });
 
@@ -368,13 +385,13 @@ describe('ScaleMultipleButton', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(afterConfirmMock).toHaveBeenCalledTimes(1);
 
+      expect(mockUseEventCallback).toHaveBeenCalledWith(HeadlampEventType.SCALE_RESOURCES);
       expect(mockDispatchEvent).toHaveBeenCalledWith({
         resources: [dep1, dep2],
         numReplicas: 6,
         status: EventStatus.CONFIRMED,
       });
 
-      expect(mockDispatch).toHaveBeenCalled();
       expect(mockClusterAction).toHaveBeenCalledWith(
         expect.any(Function),
         expect.objectContaining({
@@ -384,6 +401,7 @@ describe('ScaleMultipleButton', () => {
           errorMessage: 'Failed to scale 2 items.',
         })
       );
+      expect(mockDispatch).toHaveBeenCalledWith(mockClusterAction.mock.results[0].value);
 
       const actionFn = mockClusterAction.mock.calls[0][0];
       await actionFn();
