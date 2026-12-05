@@ -29,6 +29,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+//nolint:funlen // The subtests cover each trust and fallback boundary.
 func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 	t.Run("missing auth token returns 401", func(t *testing.T) {
 		store := kubeconfig.NewContextStore()
@@ -66,5 +67,33 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 		rec := httptest.NewRecorder()
 		RequestHandler(store, false, rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+
+	t.Run("resolved untrusted dynamic context returns 403", func(t *testing.T) {
+		store := kubeconfig.NewContextStore()
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:        "c1",
+			Source:      kubeconfig.InCluster,
+			KubeContext: &api.Context{Cluster: "c1"},
+			Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		}))
+
+		resolved := &kubeconfig.Context{
+			Name:                 "c1\x00kubeconfig-owner",
+			Source:               kubeconfig.DynamicCluster,
+			SharedDynamicCluster: true,
+			Internal:             true,
+			Cluster:              &api.Cluster{Server: "https://public.example"},
+		}
+		req := mux.SetURLVars(
+			httptest.NewRequestWithContext(
+				context.Background(), http.MethodGet,
+				"/serviceproxy/default/svc?request=/", nil),
+			map[string]string{"clusterName": "c1", "namespace": "default", "name": "svc"},
+		)
+
+		rec := httptest.NewRecorder()
+		RequestHandlerWithContext(store, resolved, false, rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
 	})
 }

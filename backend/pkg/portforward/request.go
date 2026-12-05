@@ -22,6 +22,9 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+var errMultiplePortForwardCredentials = errors.New(
+	"exactly one authorization credential is required")
+
 func portForwardOwnerKey(contextKey string, cluster *api.Cluster, user authenticationv1.UserInfo) string {
 	authority := fmt.Sprintf("%q:%q:%t:%q:%q:%q", cluster.Server, cluster.TLSServerName,
 		cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority, cluster.CertificateAuthorityData, cluster.ProxyURL)
@@ -33,7 +36,7 @@ func portForwardOwnerKey(contextKey string, cluster *api.Cluster, user authentic
 func requestToken(r *http.Request) (string, error) {
 	if headers, supplied := r.Header["Authorization"]; supplied {
 		if len(headers) != 1 {
-			return "", errors.New("exactly one authorization credential is required")
+			return "", errMultiplePortForwardCredentials
 		}
 
 		token := auth.BearerTokenValue(headers[0])
@@ -198,7 +201,13 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 	token, err := requestToken(r)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+
+		status := http.StatusUnauthorized
+		if errors.Is(err, errMultiplePortForwardCredentials) {
+			status = http.StatusBadRequest
+		}
+
+		http.Error(w, "invalid credentials", status)
 
 		return
 	}

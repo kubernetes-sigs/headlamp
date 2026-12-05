@@ -56,6 +56,13 @@ Headlamp has two primary deployment models with different trust boundaries:
   the returned identity for cache isolation, and rejects anonymous or invalid
   identities. That login token is not forwarded to a dynamic upstream; a
   kubeconfig's own embedded connection credentials remain connection-bound.
+  Browser-delivered kubeconfigs must contain inline tokens, certificates, and
+  CA data; file paths and executable credential plugins are rejected because
+  they otherwise name secrets or programs on the Headlamp host. Shared
+  deployments also reject kubeconfig OIDC providers until their discovery and
+  token transports can share the dynamic destination policy. Operator-loaded
+  trusted kubeconfigs and persisted desktop kubeconfigs retain file-backed and
+  plugin-based credential support.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token

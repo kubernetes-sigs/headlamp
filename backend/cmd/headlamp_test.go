@@ -5579,6 +5579,58 @@ func TestHelmRouteReleaseHandlerTokenExtraction(t *testing.T) {
 		"clientConfig bearer token should be set from cookie in non-OIDC in-cluster deployment")
 }
 
+func TestHelmRouteReleaseHandlerUsesResolvedStatelessContext(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	global := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	require.NoError(t, store.AddContext(global))
+
+	selected := &kubeconfig.Context{
+		Name:                 "shared\x00kubeconfig-owner",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Internal:             true,
+		Cluster:              &api.Cluster{Server: "https://caller.example"},
+		KubeContext:          &api.Context{Cluster: "caller"},
+		AuthInfo:             &api.AuthInfo{Token: "caller-token"},
+	}
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster: true, KubeConfigStore: store,
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/helm/releases", nil)
+	req = req.WithContext(context.WithValue(req.Context(), resolvedClusterContextKey{},
+		resolvedClusterContext{key: selected.Name, context: selected}))
+	recorder := httptest.NewRecorder()
+
+	_, span := otel.Tracer("test").Start(req.Context(), "helm")
+
+	defer span.End()
+
+	config.helmRouteReleaseHandler(
+		req.Context(), span, req, recorder, "shared", "releases", "list",
+		func(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, _ *http.Request) {
+			restConfig, err := clientConfig.ClientConfig()
+			require.NoError(t, err)
+			assert.Equal(t, "https://caller.example", restConfig.Host)
+			assert.Equal(t, "caller-token", restConfig.BearerToken)
+			w.WriteHeader(http.StatusOK)
+		})
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+}
+
 //nolint:funlen // Test verifies Helm release handling with service account token
 func TestHelmRouteReleaseHandlerUsesServiceAccountToken(t *testing.T) {
 	clusterName := "main"

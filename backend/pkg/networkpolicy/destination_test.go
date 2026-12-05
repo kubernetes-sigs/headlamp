@@ -36,6 +36,9 @@ func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
 		"169.254.169.254",
 		"192.168.1.4",
 		"0.0.0.0",
+		"64:ff9b::a9fe:a9fe",
+		"64:ff9b:1::1",
+		"240.1.2.3",
 		"::1",
 		"fd00::1",
 		"fe80::1",
@@ -94,12 +97,12 @@ func TestPolicyDialsResolvedAddressNotHostname(t *testing.T) {
 }
 
 func TestPolicyPreservesScopedIPv6Zone(t *testing.T) {
-	allowed, err := ParseAllowedNetworks("fe80::/10")
+	allowed, err := networkpolicy.ParseAllowedNetworks("fe80::/10")
 	require.NoError(t, err)
 
 	var dialed string
 
-	policy := Policy{
+	policy := networkpolicy.Policy{
 		Allowed: allowed,
 		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
 			dialed = address
@@ -117,6 +120,39 @@ func TestPolicyPreservesScopedIPv6Zone(t *testing.T) {
 	_, err = policy.DialContext(t.Context(), "tcp6", target)
 	require.ErrorIs(t, err, assert.AnError)
 	require.Equal(t, target, dialed)
+}
+
+func TestPolicyFallsBackAcrossValidatedAddresses(t *testing.T) {
+	var dialed []string
+
+	accepted, peer := net.Pipe()
+
+	t.Cleanup(func() {
+		_ = accepted.Close()
+		_ = peer.Close()
+	})
+
+	policy := networkpolicy.Policy{
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{
+				netip.MustParseAddr("8.8.8.8"),
+				netip.MustParseAddr("1.1.1.1"),
+			}, nil
+		},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed = append(dialed, address)
+			if len(dialed) == 1 {
+				return nil, assert.AnError
+			}
+
+			return accepted, nil
+		},
+	}
+
+	conn, err := policy.DialContext(t.Context(), "tcp", "api.example:6443")
+	require.NoError(t, err)
+	require.Same(t, accepted, conn)
+	assert.Equal(t, []string{"8.8.8.8:6443", "1.1.1.1:6443"}, dialed)
 }
 
 func TestParseAllowedNetworksRejectsInvalidCIDR(t *testing.T) {

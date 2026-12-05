@@ -123,6 +123,7 @@ func TestDynamicContextDestinationPolicy(t *testing.T) {
 		Cluster:     &api.Cluster{Server: upstream.URL},
 		KubeContext: &api.Context{},
 	}
+	require.NoError(t, connection.ConfigureSharedDynamic(nil))
 
 	restConfig, err := connection.RESTConfig()
 	require.NoError(t, err)
@@ -132,9 +133,15 @@ func TestDynamicContextDestinationPolicy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, proxyURL, "dynamic contexts must not use ambient or kubeconfig proxies")
 
-	connection.DynamicClusterAllowedNetworks = []netip.Prefix{
+	clientConfig, err := connection.ClientConfig().ClientConfig()
+	require.NoError(t, err)
+	require.NotNil(t, clientConfig.Dial, "the shared ClientConfig boundary must carry the policy")
+	_, err = clientConfig.Dial(t.Context(), "tcp", "127.0.0.1:1")
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+
+	require.NoError(t, connection.ConfigureSharedDynamic([]netip.Prefix{
 		netip.MustParsePrefix("127.0.0.0/8"),
-	}
+	}))
 	restConfig, err = connection.RESTConfig()
 	require.NoError(t, err)
 	require.NotNil(t, restConfig.Dial)

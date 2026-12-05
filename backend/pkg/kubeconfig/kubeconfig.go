@@ -176,6 +176,9 @@ type Context struct {
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
 	// DynamicClusterAllowedNetworks is server configuration, never wire input.
 	DynamicClusterAllowedNetworks []netip.Prefix `json:"-"`
+	// SharedDynamicCluster marks a caller-supplied context in a multi-user
+	// deployment. Desktop persisted dynamic contexts retain local compatibility.
+	SharedDynamicCluster bool `json:"-"`
 	// OwnerID scopes stateless dynamic state to a server-validated user.
 	OwnerID string `json:"-"`
 	// ForwardRequestCredentials is set only when an authenticated owner's
@@ -234,6 +237,7 @@ func (c *Context) Copy() *Context {
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
 		DynamicClusterAllowedNetworks: append([]netip.Prefix(nil),
 			c.DynamicClusterAllowedNetworks...),
+		SharedDynamicCluster:      c.SharedDynamicCluster,
 		OwnerID:                   c.OwnerID,
 		ForwardRequestCredentials: c.ForwardRequestCredentials,
 	}
@@ -475,7 +479,7 @@ type apiProxyClientConfig struct {
 }
 
 func (c *Context) validateDynamicCredentials() error {
-	if c == nil || c.Source != DynamicCluster {
+	if c == nil || c.Source != DynamicCluster || !c.SharedDynamicCluster {
 		return nil
 	}
 
@@ -494,11 +498,25 @@ func (c *Context) validateDynamicCredentials() error {
 		return errors.New("dynamic kubeconfig cannot use server OIDC configuration")
 	}
 
+	if c.AuthInfo != nil && c.AuthInfo.AuthProvider != nil {
+		return errors.New("dynamic kubeconfig cannot use OIDC authentication")
+	}
+
 	if err := validateDynamicAuthProvider(c.AuthInfo); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// ConfigureSharedDynamic restricts a caller-supplied context at the shared
+// deployment boundary and validates all credential sources before it is cached.
+func (c *Context) ConfigureSharedDynamic(allowed []netip.Prefix) error {
+	c.SharedDynamicCluster = true
+
+	c.DynamicClusterAllowedNetworks = append([]netip.Prefix(nil), allowed...)
+
+	return c.validateDynamicCredentials()
 }
 
 func validateDynamicKubeconfig(config *api.Config) error {
@@ -534,8 +552,8 @@ func validateDynamicKubeconfig(config *api.Config) error {
 	return nil
 }
 
-func validateDynamicRESTConfig(source int, config *rest.Config) error {
-	if source != DynamicCluster || config == nil {
+func validateDynamicRESTConfig(shared bool, config *rest.Config) error {
+	if !shared || config == nil {
 		return nil
 	}
 
@@ -612,9 +630,11 @@ func (a *apiProxyClientConfig) ClientConfig() (*rest.Config, error) {
 		return nil, err
 	}
 
-	if err := validateDynamicRESTConfig(a.context.Source, conf); err != nil {
+	if err := validateDynamicRESTConfig(a.context.SharedDynamicCluster, conf); err != nil {
 		return nil, err
 	}
+
+	applyDynamicTransportPolicy(a.context, conf)
 
 	return conf, nil
 }
@@ -760,21 +780,27 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 		return nil, err
 	}
 
-	if err := validateDynamicRESTConfig(c.Source, config); err != nil {
+	if err := validateDynamicRESTConfig(c.SharedDynamicCluster, config); err != nil {
 		return nil, err
 	}
 
-	if c.Source == DynamicCluster {
-		config.Dial = networkpolicy.Policy{
-			Allowed: c.DynamicClusterAllowedNetworks,
-		}.DialContext
-		// A forward proxy resolves the request target on Headlamp's behalf, so
-		// Dial cannot validate the eventual dynamic destination. Direct dialing
-		// also avoids ambient HTTP(S)_PROXY settings creating a policy bypass.
-		config.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
-	}
+	applyDynamicTransportPolicy(c, config)
 
 	return config, nil
+}
+
+func applyDynamicTransportPolicy(context *Context, config *rest.Config) {
+	if context == nil || config == nil || !context.SharedDynamicCluster {
+		return
+	}
+
+	config.Dial = networkpolicy.Policy{
+		Allowed: context.DynamicClusterAllowedNetworks,
+	}.DialContext
+	// A forward proxy resolves the request target on Headlamp's behalf, so
+	// Dial cannot validate the eventual dynamic destination. Direct dialing
+	// also avoids ambient HTTP(S)_PROXY settings creating a policy bypass.
+	config.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 }
 
 // useOwnTransport gives the proxy of a KubeConfig context a transport of its
@@ -864,18 +890,9 @@ func retainLastClientCertificateForTransport(t *http.Transport, certFile, keyFil
 
 // makeTransportFor creates an HTTP transport configuration with special handling for
 // Windows systems to prevent terminal window flashing during exec-based authentication.
-func makeTransportFor(conf *rest.Config, source ...int) (http.RoundTripper, error) {
+func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	if conf == nil {
 		return nil, fmt.Errorf("configuration cannot be nil")
-	}
-
-	contextSource := KubeConfig
-	if len(source) > 0 {
-		contextSource = source[0]
-	}
-
-	if err := validateDynamicRESTConfig(contextSource, conf); err != nil {
-		return nil, err
 	}
 
 	// Use standard transport for non-Windows systems or when ExecProvider is not configured
@@ -1143,7 +1160,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		retainLastClientCertificate(restConf)
 	}
 
-	roundTripper, err := makeTransportFor(restConf, c.Source)
+	roundTripper, err := makeTransportFor(restConf)
 	if err != nil {
 		return fmt.Errorf("build proxy transport: %w", err)
 	}
@@ -1428,7 +1445,10 @@ func processContext(
 		return context, errors.Join(errs...)
 	}
 
-	if source == DynamicCluster {
+	// Browser-delivered kubeconfigs have no trusted filesystem origin. Never
+	// let them execute plugins or name server-local credential files, even in
+	// single-user desktop mode. Persisted desktop files retain file support.
+	if source == DynamicCluster && kubeConfigPath == "" {
 		if err := validateDynamicKubeconfig(singleConfig); err != nil {
 			errs = append(errs, err)
 			context.Error = err.Error()
@@ -2255,8 +2275,12 @@ func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 	}
 
 	if source == DynamicCluster {
-		if err := kubeConfigStore.AddContextsIfAbsent(dynamicContexts); err != nil {
-			errs = append(errs, err)
+		for _, dynamicContext := range dynamicContexts {
+			if err := kubeConfigStore.AddContextsIfAbsent(
+				[]*Context{dynamicContext},
+			); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 

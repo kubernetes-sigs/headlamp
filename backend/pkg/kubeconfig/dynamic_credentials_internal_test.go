@@ -29,7 +29,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
-func TestDynamicKubeconfigRejectsProcessBackedAuthentication(t *testing.T) {
+func TestSharedDynamicKubeconfigRejectsProcessBackedAuthentication(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "exec-ran")
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestDynamicKubeconfigRejectsProcessBackedAuthentication(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "rejected exec authentication ran a process")
 }
 
-func TestDynamicKubeconfigRestrictsAuthenticationProviders(t *testing.T) {
+func TestSharedDynamicKubeconfigRejectsOIDCAuthentication(t *testing.T) {
 	config := dynamicTestKubeconfig()
 	config.AuthInfos["user"].AuthProvider = &api.AuthProviderConfig{
 		Name: "oidc",
@@ -61,22 +61,10 @@ func TestDynamicKubeconfigRestrictsAuthenticationProviders(t *testing.T) {
 		},
 	}
 
-	contexts, loadErrors, err := LoadContextsFromBase64String(
-		encodeKubeconfig(t, config), DynamicCluster)
-	require.NoError(t, err)
-	require.Empty(t, loadErrors)
-	require.Len(t, contexts, 1)
-
-	config.AuthInfos["user"].AuthProvider.Config["idp-certificate-authority"] = "relative/issuer-ca.pem"
-	assertDynamicKubeconfigRejected(t, config, "OIDC CA files")
-
-	config.AuthInfos["user"].AuthProvider = &api.AuthProviderConfig{
-		Name: "process-provider",
-	}
-	assertDynamicKubeconfigRejected(t, config, "inline OIDC authentication")
+	assertDynamicKubeconfigRejected(t, config, "OIDC authentication")
 }
 
-func TestDynamicKubeconfigRejectsFileBackedCredentials(t *testing.T) {
+func TestSharedDynamicKubeconfigRejectsFileBackedCredentials(t *testing.T) {
 	root := t.TempDir()
 	absolute := filepath.Join(root, "local-secret")
 	require.NoError(t, os.WriteFile(absolute, []byte("secret"), 0o600))
@@ -154,6 +142,24 @@ func TestDynamicKubeconfigAllowsInlineCredentials(t *testing.T) {
 	assert.Equal(t, []byte("inline-key"), restConfig.KeyData)
 }
 
+func TestPersistedDesktopDynamicKubeconfigAllowsFileBackedCredentials(t *testing.T) {
+	root := t.TempDir()
+	tokenPath := filepath.Join(root, "token")
+	require.NoError(t, os.WriteFile(tokenPath, []byte("desktop-token"), 0o600))
+
+	config := dynamicTestKubeconfig()
+	config.AuthInfos["user"].TokenFile = tokenPath
+	path := filepath.Join(root, "config")
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	contexts, loadErrors, err := LoadContextsFromFile(path, DynamicCluster)
+	require.NoError(t, err)
+	require.Empty(t, loadErrors)
+	require.Len(t, contexts, 1)
+	assert.False(t, contexts[0].SharedDynamicCluster)
+	assert.Equal(t, tokenPath, contexts[0].AuthInfo.TokenFile)
+}
+
 func TestTrustedKubeconfigAllowsExecAuthentication(t *testing.T) {
 	config := dynamicTestKubeconfig()
 	config.AuthInfos["user"].Exec = &api.ExecConfig{
@@ -173,8 +179,31 @@ func TestTrustedKubeconfigAllowsExecAuthentication(t *testing.T) {
 	assert.Equal(t, "trusted-local-plugin", restConfig.ExecProvider.Command)
 }
 
+func TestModifyConfigFileRollsBackFailedPublication(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	original := api.NewConfig()
+	original.CurrentContext = "before"
+	require.NoError(t, clientcmd.WriteToFile(*original, path))
+
+	err := ModifyConfigFile(
+		path,
+		func(config *api.Config) error {
+			config.CurrentContext = "after"
+			return nil
+		},
+		func(*api.Config) error {
+			return assert.AnError
+		},
+	)
+	require.ErrorIs(t, err, assert.AnError)
+
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "before", persisted.CurrentContext)
+}
+
 //nolint:funlen // Each consumer is exercised against the same post-ingestion mutation.
-func TestDynamicKubeconfigRevalidatesEveryTransportBoundary(t *testing.T) {
+func TestSharedDynamicKubeconfigRevalidatesEveryTransportBoundary(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "exec-ran")
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -186,6 +215,7 @@ func TestDynamicKubeconfigRevalidatesEveryTransportBoundary(t *testing.T) {
 		Cluster:     &api.Cluster{Server: "https://public.example.com"},
 		AuthInfo:    &api.AuthInfo{Token: "inline-token"},
 	}
+	require.NoError(t, connection.ConfigureSharedDynamic(nil))
 	connection.AuthInfo.Exec = &api.ExecConfig{
 		APIVersion: "client.authentication.k8s.io/v1",
 		Command:    executable,
@@ -239,7 +269,7 @@ func TestDynamicKubeconfigRevalidatesEveryTransportBoundary(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "a consumer executed rejected credentials")
 }
 
-func TestDynamicRESTConfigRejectsUnsafeTransportFields(t *testing.T) {
+func TestSharedDynamicRESTConfigRejectsUnsafeTransportFields(t *testing.T) {
 	execProvider := &api.ExecConfig{
 		APIVersion: "client.authentication.k8s.io/v1",
 		Command:    "not-executed",
@@ -289,7 +319,7 @@ func TestDynamicRESTConfigRejectsUnsafeTransportFields(t *testing.T) {
 
 	for _, test := range configs {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := makeTransportFor(test.config, DynamicCluster)
+			err := validateDynamicRESTConfig(true, test.config)
 			require.Error(t, err)
 		})
 	}
@@ -351,7 +381,15 @@ func assertDynamicKubeconfigRejected(t *testing.T, config *api.Config, want stri
 	contexts, loadErrors, err := LoadContextsFromBase64String(
 		encodeKubeconfig(t, config), DynamicCluster)
 	require.NoError(t, err)
-	require.Empty(t, contexts)
-	require.Len(t, loadErrors, 1)
-	assert.ErrorContains(t, loadErrors[0].Error, want)
+
+	if len(loadErrors) != 0 {
+		require.Empty(t, contexts)
+		require.Len(t, loadErrors, 1)
+		assert.ErrorContains(t, loadErrors[0].Error, want)
+
+		return
+	}
+
+	require.Len(t, contexts, 1)
+	assert.ErrorContains(t, contexts[0].ConfigureSharedDynamic(nil), want)
 }

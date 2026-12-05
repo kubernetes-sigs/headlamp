@@ -128,7 +128,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 			}
 
 			require.Equal(t, test.wantStatus, response.Code, response.Body.String())
-			require.Empty(t, seen, "unsafe uploaded credentials must be rejected before any request")
+			require.Empty(t, seen, "upload must not contact the destination before use")
 
 			if test.wantStatus == http.StatusBadRequest {
 				return
@@ -160,7 +160,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 				require.Equal(t, test.wantStatus, response.Code, response.Body.String())
 
 				if test.wantStatus != http.StatusOK {
-					require.Empty(t, seen, "a restricted stored upload must not contact the upstream API")
+					require.Empty(t, seen, "a rejected stored upload must not contact the upstream API")
 				} else {
 					require.Len(t, seen, 1)
 					require.Equal(t, want, <-seen)
@@ -389,8 +389,14 @@ func TestPortForwardUploadedOIDCWithoutCredentialsIsUnauthorized(t *testing.T) {
 
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
-		require.Contains(t, response.Body.String(), "authentication")
+
+		if inCluster {
+			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), "invalid request kubeconfig")
+		} else {
+			require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), "authentication")
+		}
 	}
 }
 
@@ -415,7 +421,7 @@ func TestPortForwardOIDCProxyAuthorizationHeader(t *testing.T) {
 
 				_ = response.Body.Close()
 				if len(values) != 1 {
-					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+					require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 					select {
 					case got := <-seen:
@@ -638,7 +644,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 	require.NoError(t, err)
 
 	_ = response.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 	select {
 	case got := <-seen:

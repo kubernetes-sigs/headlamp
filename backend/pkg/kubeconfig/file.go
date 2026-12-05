@@ -115,6 +115,8 @@ func modifyConfigFile(
 		return err
 	}
 
+	original := config.DeepCopy()
+
 	if err := modify(config); err != nil {
 		return err
 	}
@@ -125,6 +127,11 @@ func modifyConfigFile(
 
 	for _, publish := range committed {
 		if err := publish(config); err != nil {
+			rollbackErr := clientcmd.WriteToFile(*original, path)
+			if rollbackErr != nil {
+				return errors.Join(err, fmt.Errorf("rolling back kubeconfig: %w", rollbackErr))
+			}
+
 			return err
 		}
 	}

@@ -46,6 +46,8 @@ func TestLoadDynamicContextsDoesNotReplaceTrustedContext(t *testing.T) {
 	config := api.NewConfig()
 	config.Clusters["trusted"] = &api.Cluster{Server: "https://replacement.example"}
 	config.Contexts["trusted"] = &api.Context{Cluster: "trusted"}
+	config.Clusters["independent"] = &api.Cluster{Server: "https://independent.example"}
+	config.Contexts["independent"] = &api.Context{Cluster: "independent"}
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 
 	store := kubeconfig.NewContextStore()
@@ -65,6 +67,10 @@ func TestLoadDynamicContextsDoesNotReplaceTrustedContext(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, trusted, stored)
 	assert.Equal(t, "https://trusted.example", stored.Cluster.Server)
+
+	independent, err := store.GetContext("independent")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, independent.Source)
 }
 
 func TestLoadOIDCConfigFromFileAndMemory(t *testing.T) {

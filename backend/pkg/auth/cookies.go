@@ -372,6 +372,38 @@ func setMultiplexerTokenCookieChunks(
 	}
 }
 
+// SetMultiplexerOwnerCookie binds a resolved stateless owner capability to a
+// browser-only multiplexer handshake.
+func SetMultiplexerOwnerCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, ownerID, baseURL string,
+	sessionTTL int,
+) {
+	cookie := &http.Cookie{ //nolint:gosec // HttpOnly and SameSite protect the routing capability.
+		Name:     "headlamp-multiplexer-owner-" + multiplexerCookieCluster(cluster),
+		Value:    ownerID,
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     getMultiplexerCookiePath(baseURL),
+		MaxAge:   sessionTTL,
+	}
+
+	http.SetCookie(w, cookie)
+}
+
+// GetMultiplexerOwnerCookie returns the server-issued owner capability for a
+// cluster, if the browser previously resolved that stateless connection.
+func GetMultiplexerOwnerCookie(r *http.Request, cluster string) string {
+	cookie, err := r.Cookie("headlamp-multiplexer-owner-" + multiplexerCookieCluster(cluster))
+	if err != nil {
+		return ""
+	}
+
+	return cookie.Value
+}
+
 func setAuthTokenExpiryCookie(
 	w http.ResponseWriter,
 	secure bool,

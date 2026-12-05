@@ -1429,7 +1429,13 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	if config.Multiplexer != nil {
 		r.Handle("/wsMultiplexer", config.authenticatedHandler(
 			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				processWebSocketProtocolHeader(r)
 				config.normalizeMultiplexerHandshakeCredentials(r)
+				r = r.WithContext(context.WithValue(
+					r.Context(),
+					multiplexerOwnerResolverKey{},
+					config.multiplexerOwnerResolver(r),
+				))
 				config.Multiplexer.HandleClientWebSocket(w, r)
 			}),
 		))
@@ -1891,8 +1897,24 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
+
+		stripCredentials := false
+		if resolved, ok := authenticated.Context().Value(
+			resolvedClusterContextKey{},
+		).(resolvedClusterContext); ok {
+			stripCredentials = c.UseInCluster && resolved.context != nil &&
+				resolved.context.Source == kubeconfig.DynamicCluster &&
+				resolved.context.SharedDynamicCluster &&
+				!resolved.context.ForwardRequestCredentials
+		}
+
 		authenticated.Header.Del("Authorization")
 		authenticated.Header.Del("Cookie")
+
+		if stripCredentials {
+			next.ServeHTTP(w, authenticated)
+			return
+		}
 
 		if supplied {
 			authenticated.Header["Authorization"] = authorization
@@ -1906,7 +1928,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	})).ServeHTTP(w, request)
 }
 
-//nolint:funlen // Credential normalization and trusted-context resolution share one authorization boundary.
+//nolint:funlen,nestif // Credential normalization and trusted-context resolution share one boundary.
 func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *http.Request) {
 	proxyHeader := strings.TrimSpace(c.ProxyAuthTokenHeader)
 	if c.ProxyAuthEnabled && proxyHeader != "" && !strings.EqualFold(proxyHeader, "Authorization") {
@@ -1925,7 +1947,13 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		ownerID, err := c.statelessRequestOwner(r, supplied)
 		if err != nil {
 			logger.Log(logger.LevelWarn, nil, err, "authenticating portforward owner")
-			http.Error(w, "authentication required", http.StatusUnauthorized)
+
+			status := http.StatusUnauthorized
+			if errors.Is(err, errDynamicOwnerUnavailable) {
+				status = http.StatusServiceUnavailable
+			}
+
+			http.Error(w, "authentication required", status)
 
 			return
 		}
@@ -1944,7 +1972,15 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 			return
 		}
 
-		kContext.DynamicClusterAllowedNetworks = allowed
+		if c.UseInCluster {
+			if err := kContext.ConfigureSharedDynamic(allowed); err != nil {
+				logger.Log(logger.LevelWarn, nil, err, "validating portforward request kubeconfig")
+				http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
+
+				return
+			}
+		}
+
 		kContext.OwnerID = ownerID
 		kContext.ForwardRequestCredentials = c.mayForwardRequestCredentials(
 			ownerID, kContext, mux.Vars(r)["clusterName"])
@@ -2485,7 +2521,15 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 	router.Handle("/clusters/{clusterName}/serviceproxy/{namespace}/{name}",
 		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serviceproxy.RequestHandler(c.KubeConfigStore, c.shouldUseUnsafeServiceAccountToken(), w, r)
+			var resolved *kubeconfig.Context
+			if selected, ok := r.Context().Value(
+				resolvedClusterContextKey{},
+			).(resolvedClusterContext); ok {
+				resolved = selected.context
+			}
+
+			serviceproxy.RequestHandlerWithContext(
+				c.KubeConfigStore, resolved, c.shouldUseUnsafeServiceAccountToken(), w, r)
 		}))).Queries("request", "{request}").
 		Methods("GET")
 }
@@ -2531,24 +2575,34 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	if err != nil {
+	clusterContext, err := c.KubeConfigStore.GetContext(clusterName)
+	if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok {
+		clusterContext = resolved.context
+		err = nil
+	}
+
+	if err != nil || clusterContext == nil {
+		if err == nil {
+			err = errors.New("resolved cluster context is nil")
+		}
+
 		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+
 		return
 	}
 
 	// Create a copy of the context to avoid modifying the cached context
-	context = context.Copy()
+	clusterContext = clusterContext.Copy()
 
-	unsafeUseServiceAccountToken := c.shouldUseUnsafeServiceAccountTokenForContext(context)
+	unsafeUseServiceAccountToken := c.shouldUseUnsafeServiceAccountTokenForContext(clusterContext)
 
 	if unsafeUseServiceAccountToken {
 		clearRequestAuthorization(r)
 	} else {
-		c.applyRequestTokenToContext(r, clusterName, context)
+		c.applyRequestTokenToContext(r, clusterName, clusterContext)
 	}
 
-	handler(context.ClientConfig(), w, r)
+	handler(clusterContext.ClientConfig(), w, r)
 }
 
 func (c *HeadlampConfig) helmRouteRepositoryHandler(
@@ -2738,7 +2792,11 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
 			status := http.StatusBadRequest
-			if errors.Is(err, errDynamicOwnerAuthentication) {
+
+			switch {
+			case errors.Is(err, errDynamicOwnerUnavailable):
+				status = http.StatusServiceUnavailable
+			case errors.Is(err, errDynamicOwnerAuthentication):
 				status = http.StatusUnauthorized
 			}
 
@@ -2964,7 +3022,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 
 		if context.Error != "" {
 			clusters = append(clusters, Cluster{
-				Name:  context.Name,
+				Name:  publicStatelessClusterName(context),
 				Error: context.Error,
 			})
 
@@ -2988,7 +3046,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 		metadata := clusterMetadata(context)
 
 		clusters = append(clusters, Cluster{
-			Name:                    context.Name,
+			Name:                    publicStatelessClusterName(context),
 			Server:                  context.Cluster.Server,
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
@@ -3311,7 +3369,7 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, false)
+	return kubeconfig.LoadContextsFromAPIConfig(conf, true)
 }
 
 // handleLoadErrors handles the load errors.

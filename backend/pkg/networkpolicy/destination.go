@@ -29,13 +29,34 @@ import (
 )
 
 var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/23"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
 }
 
 // Policy validates and dials resolved dynamic-upstream addresses.
@@ -121,9 +142,20 @@ func (p Policy) dial() func(context.Context, string, string) (net.Conn, error) {
 // Resolving and then dialing that IP prevents a DNS rebinding between the
 // policy check and the actual connection.
 func (p Policy) Resolve(ctx context.Context, network, address string) (string, error) {
+	addresses, port, err := p.resolveAll(ctx, network, address)
+	if err != nil {
+		return "", err
+	}
+
+	return net.JoinHostPort(addresses[0].String(), port), nil
+}
+
+func (p Policy) resolveAll(
+	ctx context.Context, network, address string,
+) ([]netip.Addr, string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return "", fmt.Errorf("invalid dynamic upstream address %q: %w", address, err)
+		return nil, "", fmt.Errorf("invalid dynamic upstream address %q: %w", address, err)
 	}
 
 	addresses := []netip.Addr{}
@@ -141,36 +173,48 @@ func (p Policy) Resolve(ctx context.Context, network, address string) (string, e
 
 		addresses, err = p.lookup()(ctx, lookupNetwork, host)
 		if err != nil {
-			return "", fmt.Errorf("resolving dynamic upstream %q: %w", host, err)
+			return nil, "", fmt.Errorf("resolving dynamic upstream %q: %w", host, err)
 		}
 	}
 
 	if len(addresses) == 0 {
-		return "", fmt.Errorf("dynamic upstream %q resolved to no addresses", host)
+		return nil, "", fmt.Errorf("dynamic upstream %q resolved to no addresses", host)
 	}
 
 	// Reject mixed or rotating answers unless every address is permitted.
 	for _, resolved := range addresses {
 		if !p.Allows(resolved) {
-			return "", fmt.Errorf("dynamic upstream %q resolves to disallowed address %s",
+			return nil, "", fmt.Errorf("dynamic upstream %q resolves to disallowed address %s",
 				host, resolved)
 		}
 	}
 
-	return net.JoinHostPort(addresses[0].String(), port), nil
+	return addresses, port, nil
 }
 
 // DialContext validates the resolved target immediately before connecting.
 func (p Policy) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	resolved, err := p.Resolve(ctx, network, address)
+	addresses, port, err := p.resolveAll(ctx, network, address)
 	if err != nil {
 		return nil, err
 	}
 
-	conn, err := p.dial()(ctx, network, resolved)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return nil, err
+	var dialErrors []error
+
+	for _, address := range addresses {
+		resolved := net.JoinHostPort(address.String(), port)
+
+		conn, dialErr := p.dial()(ctx, network, resolved)
+		if dialErr == nil {
+			return conn, nil
+		}
+
+		if errors.Is(dialErr, context.Canceled) || errors.Is(dialErr, context.DeadlineExceeded) {
+			return nil, dialErr
+		}
+
+		dialErrors = append(dialErrors, fmt.Errorf("%s: %w", resolved, dialErr))
 	}
 
-	return conn, err
+	return nil, fmt.Errorf("all validated dynamic upstream addresses failed: %w", errors.Join(dialErrors...))
 }

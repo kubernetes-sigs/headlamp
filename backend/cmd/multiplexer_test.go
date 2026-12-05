@@ -985,7 +985,7 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 
-	err = store.AddContext(&kubeconfig.Context{
+	dynamic := &kubeconfig.Context{
 		Name:        "dynamic",
 		Source:      kubeconfig.DynamicCluster,
 		KubeContext: &api.Context{Cluster: "dynamic", AuthInfo: "user"},
@@ -1001,7 +1001,9 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 				},
 			},
 		},
-	})
+	}
+	dynamic.SharedDynamicCluster = true
+	err = store.AddContext(dynamic)
 	require.NoError(t, err)
 
 	clientConn, clientServer := createTestWebSocketConnection()
@@ -1014,6 +1016,49 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 
 	_, err = os.Stat(marker)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestMultiplexerUsesOnlyConnectionBoundDynamicCredential(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	context := &kubeconfig.Context{
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+	}
+	requestToken := "trusted-login-token"
+
+	token, err := m.clusterConnectionToken(context, &requestToken)
+	require.NoError(t, err)
+	assert.Nil(t, token, "the shared login token must not cross into an untrusted dynamic destination")
+}
+
+func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(upstream.Close)
+
+	context := &kubeconfig.Context{
+		Name:                 "dynamic",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Internal:             true,
+		KubeContext:          &api.Context{Cluster: "dynamic", AuthInfo: "user"},
+		Cluster: &api.Cluster{
+			Server:                upstream.URL,
+			InsecureSkipTLSVerify: true,
+		},
+		AuthInfo: &api.AuthInfo{Token: "connection-token"},
+	}
+	require.NoError(t, context.ConfigureSharedDynamic(nil))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(context))
+	m := NewMultiplexer(store, false)
+	client, server := createTestWebSocketConnection()
+	t.Cleanup(server.Close)
+
+	connection, err := m.establishClusterConnectionContext(
+		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", client, nil)
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+	assert.Nil(t, connection)
 }
 
 func TestMultiplexerDynamicExecHelper(t *testing.T) {

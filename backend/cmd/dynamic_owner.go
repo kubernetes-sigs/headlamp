@@ -17,13 +17,14 @@ limitations under the License.
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -34,11 +35,13 @@ import (
 	authenticationv1 "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 var (
 	errDynamicOwnerAuthentication = errors.New("dynamic cluster owner authentication failed")
 	errDynamicOwnerTokenRequired  = errors.New("dynamic cluster owner credential required")
+	errDynamicOwnerUnavailable    = errors.New("dynamic cluster owner authentication unavailable")
 )
 
 // dynamicOwnerID returns a stable, non-reversible owner key. In shared mode
@@ -49,19 +52,26 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 		return r.Header.Get("X-HEADLAMP-USER-ID"), nil
 	}
 
-	token, err := dynamicOwnerToken(r, clusterName, c)
+	authContext, err := c.trustedAuthenticationContext(clusterName)
+	if err != nil {
+		if !dynamicOwnerHeaderCredential(r, c) {
+			return "", fmt.Errorf("%w: %v", errDynamicOwnerTokenRequired, err)
+		}
+
+		return "", fmt.Errorf("%w: %v", errDynamicOwnerAuthentication, err)
+	}
+
+	token, err := dynamicOwnerToken(r, authContext, c)
 	if err != nil {
 		return "", err
 	}
 
-	authContext, err := c.trustedAuthenticationContext(clusterName)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", errDynamicOwnerAuthentication, err)
-	}
+	reviewContext := authContext.Copy()
+	reviewContext.AuthInfo = &api.AuthInfo{Token: token}
 
-	client, err := authContext.ClientSetWithToken(token)
+	client, err := reviewContext.ClientSetWithToken(token)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", errDynamicOwnerAuthentication, err)
+		return "", fmt.Errorf("%w: %v", errDynamicOwnerUnavailable, err)
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -77,21 +87,37 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 			status = "invalid credential"
 		case apierrors.IsForbidden(err):
 			status = "credential is not allowed to authenticate"
+		case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err),
+			apierrors.IsServiceUnavailable(err), apierrors.IsInternalError(err):
+			return "", fmt.Errorf("%w: %s", errDynamicOwnerUnavailable, err)
 		default:
-			status = "authentication review failed"
+			return "", fmt.Errorf("%w: %s", errDynamicOwnerUnavailable, err)
 		}
 
 		return "", fmt.Errorf("%w: %s", errDynamicOwnerAuthentication, status)
 	}
 
-	user := review.Status.UserInfo
+	return reviewedDynamicOwnerID(authContext, review.Status.UserInfo)
+}
+
+func reviewedDynamicOwnerID(
+	authContext *kubeconfig.Context,
+	user authenticationv1.UserInfo,
+) (string, error) {
 	if user.Username == "" || user.Username == "system:anonymous" {
 		return "", fmt.Errorf("%w: anonymous identity", errDynamicOwnerAuthentication)
 	}
 
 	groups := append([]string(nil), user.Groups...)
 	slices.Sort(groups)
+
+	realm, err := trustedAuthenticationRealm(authContext)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", errDynamicOwnerUnavailable, err)
+	}
+
 	identity := strings.Join([]string{
+		realm,
 		user.Username,
 		user.UID,
 		strings.Join(groups, "\x00"),
@@ -102,7 +128,18 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 	return "auth-" + hex.EncodeToString(digest[:]), nil
 }
 
-func dynamicOwnerToken(r *http.Request, clusterName string, c *HeadlampConfig) (string, error) {
+func dynamicOwnerHeaderCredential(r *http.Request, c *HeadlampConfig) bool {
+	if c.ProxyAuthEnabled && c.ProxyAuthTokenHeader != "" &&
+		strings.TrimSpace(r.Header.Get(c.ProxyAuthTokenHeader)) != "" {
+		return true
+	}
+
+	return strings.TrimSpace(r.Header.Get("Authorization")) != ""
+}
+
+func dynamicOwnerToken(
+	r *http.Request, trusted *kubeconfig.Context, c *HeadlampConfig,
+) (string, error) {
 	if c.ProxyAuthEnabled && c.ProxyAuthTokenHeader != "" {
 		values := r.Header.Values(c.ProxyAuthTokenHeader)
 		if len(values) > 1 {
@@ -123,8 +160,11 @@ func dynamicOwnerToken(r *http.Request, clusterName string, c *HeadlampConfig) (
 		return requestBearerToken(r), nil
 	}
 
-	if clusterName != "" {
-		if token := tokenFromCookie(r, clusterName); token != "" {
+	// A destination-bound stateless cookie is not a hosting-cluster login.
+	// Only the cookie belonging to the trusted authentication context may
+	// establish the principal that owns shared state.
+	if trusted != nil {
+		if token := tokenFromCookie(r, trusted.Name); token != "" {
 			return token, nil
 		}
 	}
@@ -190,22 +230,41 @@ func dynamicConnectionsMatch(dynamic, trusted *kubeconfig.Context) bool {
 		return false
 	}
 
+	dynamicURL, err := dynamic.UpstreamURL()
+	if err != nil {
+		return false
+	}
+
+	trustedURL, err := trusted.UpstreamURL()
+	if err != nil || dynamicURL.String() != trustedURL.String() {
+		return false
+	}
+
 	destination := dynamic.Cluster
 	authority := trusted.Cluster
-	hasExplicitTrust := destination.InsecureSkipTLSVerify ||
+
+	dynamicProxy, err := dynamic.APIProxy()
+	if err != nil {
+		return false
+	}
+
+	hasExplicitTrust := dynamicProxy != nil ||
+		destination.InsecureSkipTLSVerify ||
 		destination.TLSServerName != "" ||
 		destination.CertificateAuthority != "" ||
 		len(destination.CertificateAuthorityData) > 0
 
-	if destination.Server != authority.Server {
+	dynamicTLS, err := connectionTLSIdentity(dynamic, false)
+	if err != nil && hasExplicitTrust {
 		return false
 	}
 
-	if hasExplicitTrust &&
-		(destination.InsecureSkipTLSVerify != authority.InsecureSkipTLSVerify ||
-			destination.TLSServerName != authority.TLSServerName ||
-			destination.CertificateAuthority != authority.CertificateAuthority ||
-			!bytes.Equal(destination.CertificateAuthorityData, authority.CertificateAuthorityData)) {
+	trustedTLS, err := connectionTLSIdentity(trusted, true)
+	if err != nil {
+		return false
+	}
+
+	if hasExplicitTrust && dynamicTLS != trustedTLS {
 		return false
 	}
 
@@ -214,11 +273,100 @@ func dynamicConnectionsMatch(dynamic, trusted *kubeconfig.Context) bool {
 	// identity instead of accepting a looser authority for a replacement.
 	destination.InsecureSkipTLSVerify = authority.InsecureSkipTLSVerify
 	destination.TLSServerName = authority.TLSServerName
-	destination.CertificateAuthority = authority.CertificateAuthority
-	destination.CertificateAuthorityData = append(
-		[]byte(nil), authority.CertificateAuthorityData...)
+	destination.CertificateAuthority = ""
+
+	caData := append([]byte(nil), authority.CertificateAuthorityData...)
+	if authority.CertificateAuthority != "" {
+		caData, err = readTrustedCA(authority.CertificateAuthority)
+		if err != nil {
+			return false
+		}
+	}
+
+	destination.CertificateAuthorityData = caData
 
 	return true
+}
+
+func trustedAuthenticationRealm(context *kubeconfig.Context) (string, error) {
+	upstream, err := context.UpstreamURL()
+	if err != nil {
+		return "", err
+	}
+
+	tlsIdentity, err := connectionTLSIdentity(context, true)
+	if err != nil {
+		return "", err
+	}
+
+	digest := sha256.Sum256([]byte(upstream.String() + "\x00" + tlsIdentity))
+
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func connectionTLSIdentity(context *kubeconfig.Context, allowCAFile bool) (string, error) {
+	if context == nil {
+		return "", errors.New("connection is nil")
+	}
+
+	proxy, err := context.APIProxy()
+	if err != nil {
+		return "", err
+	}
+
+	if proxy != nil {
+		return fmt.Sprintf("proxy\x00%t\x00%s", proxy.SkipTLSVerify, proxy.CACert), nil
+	}
+
+	cluster := context.Cluster
+	if cluster == nil {
+		return "", errors.New("connection cluster is nil")
+	}
+
+	caData := append([]byte(nil), cluster.CertificateAuthorityData...)
+	if cluster.CertificateAuthority != "" {
+		if !allowCAFile {
+			return "", errors.New("caller-supplied CA file is not trusted")
+		}
+
+		caData, err = readTrustedCA(cluster.CertificateAuthority)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return fmt.Sprintf(
+		"cluster\x00%t\x00%s\x00%s",
+		cluster.InsecureSkipTLSVerify,
+		cluster.TLSServerName,
+		hex.EncodeToString(caData),
+	), nil
+}
+
+func readTrustedCA(path string) ([]byte, error) {
+	const maxTrustedCABytes = 1 << 20
+
+	file, err := os.Open(path) //nolint:gosec // Path comes from operator-loaded kubeconfig.
+	if err != nil {
+		return nil, err
+	}
+
+	data, readErr := io.ReadAll(io.LimitReader(file, maxTrustedCABytes+1))
+
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, errors.Join(readErr, closeErr)
+	}
+
+	if closeErr != nil {
+		return nil, closeErr
+	}
+
+	if len(data) > maxTrustedCABytes {
+		return nil, fmt.Errorf("trusted CA file exceeds %d bytes", maxTrustedCABytes)
+	}
+
+	return data, nil
 }
 
 // dynamicOwnerIDBestEffort preserves unauthenticated /config bootstrap while
@@ -226,7 +374,11 @@ func dynamicConnectionsMatch(dynamic, trusted *kubeconfig.Context) bool {
 func (c *HeadlampConfig) dynamicOwnerIDBestEffort(r *http.Request) string {
 	ownerID, err := c.dynamicOwnerID(r, "")
 	if err == nil {
-		return ownerID
+		if ownerID != "" {
+			return ownerID
+		}
+
+		return statelessKubeconfigOwner(r.Header.Get("KUBECONFIG"))
 	}
 
 	if errors.Is(err, errDynamicOwnerTokenRequired) {
@@ -251,7 +403,14 @@ func (c *HeadlampConfig) statelessRequestOwner(
 ) (string, error) {
 	ownerID, err := c.dynamicOwnerID(r, mux.Vars(r)["clusterName"])
 	if err == nil {
-		return ownerID, nil
+		if ownerID != "" {
+			return ownerID, nil
+		}
+
+		ownerID = statelessKubeconfigOwner(kubeconfig)
+		if ownerID != "" {
+			return ownerID, nil
+		}
 	}
 
 	// Without a Headlamp login token, the stateless kubeconfig itself is the
