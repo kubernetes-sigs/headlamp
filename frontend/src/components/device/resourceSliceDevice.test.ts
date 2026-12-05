@@ -38,6 +38,11 @@ describe('formatDeviceAttribute', () => {
     [{ bool: false }, 'false'],
     [{ string: 'LATEST-GPU-MODEL' }, 'LATEST-GPU-MODEL'],
     [{ version: '1.0.0' }, '1.0.0'],
+    [{ ints: [0, 1, 2] }, '[0, 1, 2]'],
+    [{ bools: [true, false] }, '[true, false]'],
+    [{ strings: ['pci0000:00', 'pci0000:01'] }, '["pci0000:00", "pci0000:01"]'],
+    [{ strings: ['x, y', 'a"b', 'c\\d'] }, '["x, y", "a\\"b", "c\\\\d"]'],
+    [{ versions: ['1.0.0', '1.1.0'] }, '["1.0.0", "1.1.0"]'],
     [{}, undefined],
   ] as [DeviceAttribute, string | undefined][])('shows %o as %s', (attribute, text) => {
     expect(formatDeviceAttribute(attribute)).toBe(text);

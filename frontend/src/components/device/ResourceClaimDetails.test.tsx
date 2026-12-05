@@ -20,7 +20,7 @@ import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import Pod from '../../lib/k8s/pod';
-import ResourceClaim from '../../lib/k8s/resourceClaim';
+import ResourceClaim, { type KubeResourceClaim } from '../../lib/k8s/resourceClaim';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ResourceClaimAllocatedDevices from './ResourceClaimAllocatedDevices';
@@ -165,6 +165,66 @@ describe('ResourceClaimAllocatedDevices', () => {
     renderInContext(<ResourceClaimAllocatedDevices claim={trainerClaim} />);
 
     expect(healthLabels()).toEqual(['Unknown', 'Unknown']);
+  });
+
+  it('shows binding and consumed-capacity details for allocated devices', () => {
+    const claim = new ResourceClaim(
+      {
+        apiVersion: 'resource.k8s.io/v1',
+        kind: 'ResourceClaim',
+        metadata: {
+          name: 'gpu',
+          namespace: 'default',
+          uid: 'gpu',
+          creationTimestamp: '2026-01-01T00:00:00Z',
+        },
+        spec: {},
+        status: {
+          allocation: {
+            devices: {
+              results: [
+                {
+                  request: 'gpu',
+                  driver: 'gpu.example.com',
+                  pool: 'worker',
+                  device: 'gpu-0',
+                  bindingConditions: ['driver.example.com/Ready'],
+                  bindingFailureConditions: ['driver.example.com/Failed'],
+                  consumedCapacity: { shares: '10' },
+                  skipNodeOperations: ['NodeUnprepareResources'],
+                },
+              ],
+            },
+          },
+          devices: [
+            {
+              driver: 'gpu.example.com',
+              pool: 'worker',
+              device: 'gpu-0',
+              conditions: [
+                {
+                  type: 'driver.example.com/Ready',
+                  status: 'False',
+                  reason: 'ProbeFailed',
+                  message: 'Device readiness probe failed',
+                },
+              ],
+            },
+          ],
+        },
+      } as KubeResourceClaim,
+      cluster
+    );
+
+    renderInContext(<ResourceClaimAllocatedDevices claim={claim} />);
+
+    expect(screen.getByText('driver.example.com/Ready')).toBeVisible();
+    expect(screen.getByText('driver.example.com/Failed')).toBeVisible();
+    expect(screen.getByText('shares: 10')).toBeVisible();
+    expect(screen.getByText('NodeUnprepareResources')).toBeVisible();
+    expect(screen.getByText(/driver\.example\.com\/Ready: False/)).toHaveTextContent(
+      'ProbeFailed: Device readiness probe failed'
+    );
   });
 });
 
