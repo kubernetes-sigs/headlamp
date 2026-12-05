@@ -215,9 +215,14 @@ func storeName(headlampContext *Context) (string, error) {
 
 // UpdateContextIfCurrent cannot recreate an entry removed or replaced during a save.
 func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error {
+	c.writeMu.Lock()
+
 	err := c.cache.UpdateIf(context.Background(), expected.Name, updated, func(current *Context) bool {
 		return current == expected
 	})
+
+	c.writeMu.Unlock()
+
 	if err == nil {
 		c.notifyListeners()
 	}

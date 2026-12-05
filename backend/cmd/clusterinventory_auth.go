@@ -189,6 +189,7 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 	}
 
 	clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
+	r.Header.Del("KUBECONFIG")
 	r.Header.Del("Cookie")
 }
 

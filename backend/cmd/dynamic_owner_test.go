@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -177,8 +178,10 @@ func TestSameOwnerDifferentKubeconfigsDoNotShareCachedConnection(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.NotEqual(t, firstKey, secondKey)
-	_, err = c.KubeConfigStore.GetContext(firstKey)
-	require.Error(t, err, "a newer connection must not coexist under the same public name")
+	first, err := c.KubeConfigStore.GetContext(firstKey)
+	require.NoError(t, err)
+	assert.Equal(t, "first-token", first.AuthInfo.Token)
+
 	second, err := c.KubeConfigStore.GetContext(secondKey)
 	require.NoError(t, err)
 	assert.Equal(t, "second-token", second.AuthInfo.Token)
@@ -357,6 +360,34 @@ func TestDynamicTrustedCAFileIsEmbeddedInMatchingContext(t *testing.T) {
 	assert.Empty(t, dynamic.Cluster.CertificateAuthority)
 }
 
+func TestDynamicMatchingAPIProxyInheritsProxyTLSIdentity(t *testing.T) {
+	proxyCA := pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: []byte("proxy-ca"),
+	})
+	trusted := &kubeconfig.Context{
+		Cluster: &api.Cluster{Server: "https://cluster.example"},
+		OidcConf: &kubeconfig.OidcConfig{APIProxy: &kubeconfig.APIProxySettings{
+			URL:    "https://proxy.example/gateway",
+			CACert: string(proxyCA),
+		}},
+	}
+	dynamic := &kubeconfig.Context{
+		Source:      kubeconfig.DynamicCluster,
+		Cluster:     &api.Cluster{Server: trusted.OidcConf.APIProxy.URL},
+		KubeContext: &api.Context{Cluster: "dynamic"},
+		AuthInfo:    &api.AuthInfo{Token: "connection-token"},
+	}
+
+	require.True(t, dynamicConnectionsMatch(dynamic, trusted))
+	require.NotNil(t, dynamic.TrustedDynamicAPIProxy)
+	config, err := dynamic.RESTConfig()
+	require.NoError(t, err)
+	assert.Equal(t, trusted.OidcConf.APIProxy.URL, config.Host)
+	assert.False(t, config.Insecure)
+	assert.Equal(t, proxyCA, config.CAData)
+}
+
 func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 	review := dynamicOwnerReviewServer(t)
 	t.Cleanup(review.Close)
@@ -474,6 +505,53 @@ func TestKubeconfigOnlyMultiplexerOwnerUsesServerIssuedCookie(t *testing.T) {
 		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
 	directRequest.AddCookie(clusterOwnerCookie)
 	assert.Contains(t, c.websocketContextKey(directRequest, "shared"), ownerID)
+}
+
+func TestEvictedWebSocketCapabilityDoesNotFallbackToGlobalContext(t *testing.T) {
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster: true, KubeConfigStore: kubeconfig.NewContextStore(),
+		},
+	}}
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://global.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}))
+
+	connectionID := "kubeconfig-" + strings.Repeat("b", 64)
+	key := statelessContextKey("shared", connectionID)
+	require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:                 key,
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Internal:             true,
+		OwnerID:              connectionID,
+		ConnectionID:         connectionID,
+	}, key, time.Minute))
+	require.NoError(t, c.KubeConfigStore.RemoveContext(key))
+
+	recorder := httptest.NewRecorder()
+	tokenRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	auth.SetMultiplexerOwnerCookie(
+		recorder, tokenRequest, "shared", connectionID, "", 60)
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+	request.Header.Set("Upgrade", "websocket")
+
+	for _, cookie := range recorder.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-cluster-owner-") {
+			request.AddCookie(cookie)
+		}
+	}
+
+	contextKey, err := c.getContextKeyForRequest(request)
+	require.NoError(t, err)
+	_, _, err = c.getContextWithWebSocketFallback(request, contextKey)
+	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
 func TestOwnedStatelessConfigUsesPublicClusterName(t *testing.T) {
@@ -686,10 +764,14 @@ func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
 }
 
 func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
-	var authorization string
+	var (
+		authorization       string
+		forwardedKubeconfig string
+	)
 
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization = r.Header.Get("Authorization")
+		forwardedKubeconfig = r.Header.Get("KUBECONFIG")
 		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
 	}))
 	t.Cleanup(upstream.Close)
@@ -724,6 +806,7 @@ func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), resolvedClusterContextKey{},
 		resolvedClusterContext{key: "dynamic\x00auth-owner", context: connection}))
 	req.Header.Set("Authorization", "Bearer trusted-login-token")
+	req.Header.Set("KUBECONFIG", "multi-context-secret")
 
 	resp := httptest.NewRecorder()
 	clusterRequestHandler(c).ServeHTTP(resp, req)
@@ -731,6 +814,7 @@ func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	assert.Equal(t, "Bearer connection-token", authorization)
 	assert.NotContains(t, fmt.Sprint(authorization), "trusted-login-token")
+	assert.Empty(t, forwardedKubeconfig)
 }
 
 func TestDesktopDynamicProxyPreservesRequestCredential(t *testing.T) {

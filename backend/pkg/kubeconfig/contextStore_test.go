@@ -202,6 +202,45 @@ func TestContextStoreMoveRejectsProtectedDestination(t *testing.T) {
 	require.Same(t, protected, storedProtected)
 }
 
+func TestContextStoreSerializesUpdateWithMove(t *testing.T) {
+	for range 100 {
+		store := kubeconfig.NewContextStore()
+		original := &kubeconfig.Context{Name: "source", Source: kubeconfig.DynamicCluster}
+		require.NoError(t, store.AddContext(original))
+
+		updated := original.Copy()
+		updated.ClusterID = "updated"
+		moved := original.Copy()
+		moved.Name = "moved"
+		start := make(chan struct{})
+		results := make(chan error, 2)
+
+		go func() {
+			<-start
+
+			results <- store.UpdateContextIfCurrent(original, updated)
+		}()
+		go func() {
+			<-start
+
+			results <- store.MoveContextIfCurrent("source", original, moved)
+		}()
+
+		close(start)
+
+		successes := 0
+
+		for range 2 {
+			if <-results == nil {
+				successes++
+			}
+		}
+
+		require.Equal(t, 1, successes,
+			"a conditional update and move must not both mutate the same source")
+	}
+}
+
 func TestContextStoreListeners(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 
