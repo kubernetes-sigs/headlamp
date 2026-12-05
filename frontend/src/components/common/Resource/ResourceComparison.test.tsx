@@ -44,6 +44,19 @@ function makeConfigMap(
   } as KubeObjectInterface;
 }
 
+function makeDeployment(uid: string, spec: Record<string, unknown>): KubeObjectInterface {
+  return {
+    apiVersion: 'apps/v1',
+    kind: 'Deployment',
+    metadata: {
+      name: 'web',
+      namespace: 'default',
+      uid,
+    },
+    spec,
+  } as KubeObjectInterface;
+}
+
 function renderComparison(original: KubeObjectInterface, modified: KubeObjectInterface) {
   return render(
     <TestContext>
@@ -106,6 +119,31 @@ describe('ResourceComparison', () => {
     expect(screen.getByText('The objects are identical')).toBeInTheDocument();
     expect(screen.getByText('+0')).toBeInTheDocument();
     expect(screen.getByText('\u22120')).toBeInTheDocument();
+  });
+
+  it('reports symmetric raw YAML differences for omitted zero values and equivalent quantities', () => {
+    const withPausedFalse = makeDeployment('a', {
+      paused: false,
+      template: {
+        spec: { containers: [{ name: 'web', resources: { limits: { memory: '1Gi' } } }] },
+      },
+    });
+    const withoutPausedAndBytes = makeDeployment('b', {
+      template: {
+        spec: { containers: [{ name: 'web', resources: { limits: { memory: '1073741824' } } }] },
+      },
+    });
+
+    const { container } = renderComparison(withPausedFalse, withoutPausedAndBytes);
+
+    expect(screen.getByText('2 fields differ')).toBeInTheDocument();
+    expect(screen.queryByText('The objects are identical')).not.toBeInTheDocument();
+    expect(container.textContent).toContain('paused: false');
+    expect(container.textContent).toContain('memory: 1Gi');
+    expect(container.textContent).toContain("memory: '1073741824'");
+
+    fireEvent.click(screen.getByRole('button', { name: 'Swap sides' }));
+    expect(screen.getByText('2 fields differ')).toBeInTheDocument();
   });
 
   it('shows server-populated fields when asked', () => {

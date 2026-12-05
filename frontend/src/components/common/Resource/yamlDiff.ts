@@ -148,17 +148,20 @@ function diffSequences(a: string[], b: string[], maxD = 1600): RawOp[] {
 
   const aMid = a.slice(prefix, n - suffix);
   const bMid = b.slice(prefix, m - suffix);
-  const midOps = myersCore(aMid, bMid, maxD).map(op => ({
-    type: op.type,
-    oldIndex: op.oldIndex === null ? null : op.oldIndex + prefix,
-    newIndex: op.newIndex === null ? null : op.newIndex + prefix,
-  }));
+  const midOps = myersCore(aMid, bMid, maxD);
 
   const ops: RawOp[] = [];
   for (let i = 0; i < prefix; i++) {
     ops.push({ type: 'context', oldIndex: i, newIndex: i });
   }
-  ops.push(...midOps);
+  for (let i = 0; i < midOps.length; i++) {
+    const op = midOps[i];
+    ops.push({
+      type: op.type,
+      oldIndex: op.oldIndex === null ? null : op.oldIndex + prefix,
+      newIndex: op.newIndex === null ? null : op.newIndex + prefix,
+    });
+  }
   for (let i = 0; i < suffix; i++) {
     ops.push({
       type: 'context',
@@ -756,7 +759,7 @@ export function formatUnifiedPatch(
       out.push(`${prefix}${l.text}`);
     }
   }
-  return out.join('\n');
+  return `${out.join('\n')}\n`;
 }
 
 function classifyYamlScalar(raw: string): YamlTokenType {

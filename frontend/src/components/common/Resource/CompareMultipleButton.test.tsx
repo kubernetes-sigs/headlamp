@@ -21,10 +21,16 @@ import CompareMultipleButton, {
   getComparisonLabel,
 } from './CompareMultipleButton';
 
-const { mockActivityClose, mockActivityLaunch, mockFetchLatestKubeObject } = vi.hoisted(() => ({
-  mockActivityClose: vi.fn(),
-  mockActivityLaunch: vi.fn(),
-  mockFetchLatestKubeObject: vi.fn(),
+const { mockActivityClose, mockActivityLaunch, mockEnqueueSnackbar, mockFetchLatestKubeObject } =
+  vi.hoisted(() => ({
+    mockActivityClose: vi.fn(),
+    mockActivityLaunch: vi.fn(),
+    mockEnqueueSnackbar: vi.fn(),
+    mockFetchLatestKubeObject: vi.fn(),
+  }));
+
+vi.mock('notistack', () => ({
+  useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
 }));
 
 vi.mock('../../activity/Activity', () => ({
@@ -67,10 +73,20 @@ vi.mock('react-i18next', () => ({
 function makeObject(
   name: string,
   cluster: string,
-  { kind = 'Deployment', apiVersion = 'apps/v1', namespace = 'default' as string | null } = {}
+  {
+    kind = 'Deployment',
+    apiVersion = 'apps/v1',
+    namespace = 'default' as string | null,
+    extraJsonData = {} as Record<string, unknown>,
+  } = {}
 ) {
   const metadata = { name, namespace: namespace ?? undefined, uid: `${cluster}-${name}` };
-  return { cluster, kind, metadata, jsonData: { apiVersion, kind, metadata } } as KubeObject;
+  return {
+    cluster,
+    kind,
+    metadata,
+    jsonData: { apiVersion, kind, metadata, ...extraJsonData },
+  } as KubeObject;
 }
 
 describe('canCompareResources', () => {
@@ -126,6 +142,7 @@ describe('CompareMultipleButton', () => {
   beforeEach(() => {
     mockActivityClose.mockReset();
     mockActivityLaunch.mockReset();
+    mockEnqueueSnackbar.mockReset();
     mockFetchLatestKubeObject.mockReset();
   });
 
@@ -185,6 +202,96 @@ describe('CompareMultipleButton', () => {
       original: first.jsonData,
       modified: second.jsonData,
     });
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('compares complete Secret objects even if refreshing fails', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = makeObject('creds', 'staging', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: { token: 'c3RhZ2luZw==' } },
+    });
+    const second = makeObject('creds', 'prod', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: { token: 'cHJvZA==' } },
+    });
+    mockFetchLatestKubeObject.mockRejectedValue(new Error('forbidden'));
+
+    render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByText('Compare'));
+
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it.each([0, 2])(
+    'shows an error and does not launch comparison when fetching a partial Secret row with %i keys fails',
+    async dataCount => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const first = makeObject('creds', 'staging', {
+        kind: 'Secret',
+        apiVersion: 'v1',
+        extraJsonData: { data: {}, dataCount },
+      });
+      const second = makeObject('creds', 'prod', {
+        kind: 'Secret',
+        apiVersion: 'v1',
+        extraJsonData: { data: {}, dataCount },
+      });
+      mockFetchLatestKubeObject.mockRejectedValue(new Error('forbidden'));
+
+      render(<CompareMultipleButton items={[first, second]} />);
+      const btn = screen.getByRole('button', { name: 'Compare' });
+      fireEvent.click(btn);
+
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith('translation|Failed to load resources', {
+          variant: 'error',
+        })
+      );
+      expect(mockActivityLaunch).not.toHaveBeenCalled();
+      expect(btn).not.toBeDisabled();
+      consoleErrorSpy.mockRestore();
+    }
+  );
+
+  it('does not launch comparison if only one partial Secret row fails to fetch', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = makeObject('creds', 'staging', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: {}, dataCount: 1 },
+    });
+    const second = makeObject('creds', 'prod', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: {}, dataCount: 1 },
+    });
+    const fullFirst = makeObject('creds', 'staging', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: { token: 'c3RhZ2luZw==' } },
+    });
+    mockFetchLatestKubeObject.mockImplementation(async (item: KubeObject) => {
+      if (item === first) {
+        return fullFirst;
+      }
+      throw new Error('forbidden');
+    });
+
+    render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('translation|Failed to load resources', {
+        variant: 'error',
+      })
+    );
+    expect(mockActivityLaunch).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
 
@@ -211,7 +318,7 @@ describe('CompareMultipleButton', () => {
     expect(mockActivityLaunch).toHaveBeenCalledTimes(1);
   });
 
-  it('does not launch an Activity if unmounted before fetches finish', async () => {
+  it('does not launch an Activity or snackbar if unmounted before fetches finish', async () => {
     const resolvers: Array<(val: KubeObject) => void> = [];
     const first = makeObject('a', 'staging');
     const second = makeObject('b', 'staging');
@@ -233,6 +340,7 @@ describe('CompareMultipleButton', () => {
     await Promise.resolve();
 
     expect(mockActivityLaunch).not.toHaveBeenCalled();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it('does nothing when fewer than two comparable items are provided', () => {

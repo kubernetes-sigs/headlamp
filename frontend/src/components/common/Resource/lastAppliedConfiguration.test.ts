@@ -1184,6 +1184,7 @@ describe('__proto__ keys', () => {
 
 describe('countAllDifferences', () => {
   const deployment = (spec: Record<string, unknown>) => ({
+    apiVersion: 'apps/v1',
     kind: 'Deployment',
     metadata: { name: 'web' },
     spec,
@@ -1219,5 +1220,37 @@ describe('countAllDifferences', () => {
     const b = deployment({ containers: [{ name: 'app', args: ['--debug'] }] });
     expect(countAllDifferences(a, b)).toBe(1);
     expect(countAllDifferences(b, a)).toBe(1);
+  });
+
+  it('is symmetric for omitted zero values and empty collections on built-in types', () => {
+    const withPausedFalse = deployment({ paused: false });
+    const withoutPaused = deployment({});
+    expect(countAllDifferences(withPausedFalse, withoutPaused)).toBe(1);
+    expect(countAllDifferences(withoutPaused, withPausedFalse)).toBe(1);
+
+    const emptyConfigMap = { apiVersion: 'v1', kind: 'ConfigMap', data: {} };
+    const noDataConfigMap = { apiVersion: 'v1', kind: 'ConfigMap' };
+    expect(countAllDifferences(emptyConfigMap, noDataConfigMap)).toBe(1);
+    expect(countAllDifferences(noDataConfigMap, emptyConfigMap)).toBe(1);
+  });
+
+  it('compares raw quantities and Secret data strings exactly to match YAML diff', () => {
+    const deployWithBinaryMem = deployment({
+      template: {
+        spec: { containers: [{ name: 'app', resources: { limits: { memory: '1Gi' } } }] },
+      },
+    });
+    const deployWithByteMem = deployment({
+      template: {
+        spec: { containers: [{ name: 'app', resources: { limits: { memory: '1073741824' } } }] },
+      },
+    });
+    expect(countAllDifferences(deployWithBinaryMem, deployWithByteMem)).toBe(1);
+    expect(countAllDifferences(deployWithByteMem, deployWithBinaryMem)).toBe(1);
+
+    const wrappedSecret = { apiVersion: 'v1', kind: 'Secret', data: { token: 'YWJj\nZGVm' } };
+    const singleLineSecret = { apiVersion: 'v1', kind: 'Secret', data: { token: 'YWJjZGVm' } };
+    expect(countAllDifferences(wrappedSecret, singleLineSecret)).toBe(1);
+    expect(countAllDifferences(singleLineSecret, wrappedSecret)).toBe(1);
   });
 });

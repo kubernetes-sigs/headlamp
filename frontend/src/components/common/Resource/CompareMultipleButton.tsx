@@ -15,6 +15,7 @@
  */
 
 import { Icon } from '@iconify/react';
+import { useSnackbar } from 'notistack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
@@ -44,7 +45,14 @@ export function getComparisonLabel(item: KubeObject): string {
   return [item.cluster, item.metadata.namespace, item.metadata.name].filter(Boolean).join(' / ');
 }
 
-/** Returns the latest version of the item, or the item itself if it could not be fetched. */
+function isPartialSecretRow(item: KubeObject): boolean {
+  return item.kind === 'Secret' && !!item.jsonData && 'dataCount' in item.jsonData;
+}
+
+/**
+ * Returns the latest version of the item, or the item itself if it could not be fetched and is
+ * already complete. Compact Secret list rows omit `data`, so failing to fetch them throws.
+ */
 async function fetchLatestOrCurrent(item: KubeObject): Promise<KubeObject> {
   try {
     return await fetchLatestKubeObject(item);
@@ -59,6 +67,9 @@ async function fetchLatestOrCurrent(item: KubeObject): Promise<KubeObject> {
       },
       err
     );
+    if (isPartialSecretRow(item)) {
+      throw err;
+    }
     return item;
   }
 }
@@ -74,6 +85,7 @@ export interface CompareMultipleButtonProps {
  */
 export default function CompareMultipleButton({ items, buttonStyle }: CompareMultipleButtonProps) {
   const { t } = useTranslation(['translation']);
+  const { enqueueSnackbar } = useSnackbar();
   const launchRequestRef = useRef(0);
   const mountedRef = useRef(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -122,12 +134,19 @@ export default function CompareMultipleButton({ items, buttonStyle }: CompareMul
           />
         ),
       });
+    } catch {
+      if (!mountedRef.current || requestId !== launchRequestRef.current) {
+        return;
+      }
+      enqueueSnackbar(t('translation|Failed to load resources'), {
+        variant: 'error',
+      });
     } finally {
       if (mountedRef.current && requestId === launchRequestRef.current) {
         setIsLoading(false);
       }
     }
-  }, [items, t]);
+  }, [enqueueSnackbar, items, t]);
 
   return (
     <ActionButton

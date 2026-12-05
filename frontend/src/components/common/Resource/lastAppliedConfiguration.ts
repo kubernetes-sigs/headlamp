@@ -1108,35 +1108,38 @@ function countDifferencesAt(
 }
 
 /**
- * Counts the fields that are only present in `b`, at any depth. These are the differences
- * countDifferences(a, b) leaves out, since it treats `b` as the live object.
+ * Counts the fields that differ between two objects, including the fields only present in one of
+ * them. Unlike countDifferences, neither side is treated as the live object and no API-server
+ * normalization is applied, so the count is symmetric and matches the displayed raw YAML.
  */
-function countFieldsOnlyIn(a: unknown, b: unknown): number {
+export function countAllDifferences(a: unknown, b: unknown): number {
   if (isPlainObject(a) && isPlainObject(b)) {
     const aObj = a as Record<string, unknown>;
-    return Object.entries(b as Record<string, unknown>).reduce(
-      (count, [key, value]) =>
-        count + (hasOwn(aObj, key) ? countFieldsOnlyIn(aObj[key], value) : 1),
-      0
-    );
+    const bObj = b as Record<string, unknown>;
+    let count = 0;
+    for (const [key, value] of Object.entries(aObj)) {
+      if (hasOwn(bObj, key)) {
+        count += countAllDifferences(value, bObj[key]);
+      } else {
+        count += 1;
+      }
+    }
+    for (const key of Object.keys(bObj)) {
+      if (!hasOwn(aObj, key)) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.reduce(
-      (count: number, value, index) =>
-        count + (index < b.length ? countFieldsOnlyIn(value, b[index]) : 0),
-      0
-    );
+    const minLen = Math.min(a.length, b.length);
+    let count = Math.abs(a.length - b.length);
+    for (let i = 0; i < minLen; i++) {
+      count += countAllDifferences(a[i], b[i]);
+    }
+    return count;
   }
 
-  return 0;
-}
-
-/**
- * Counts the fields that differ between two objects, including the fields only present in one of
- * them. Unlike countDifferences, neither side is treated as the live object, so this suits
- * comparing two separate objects, e.g. the same Deployment in two clusters.
- */
-export function countAllDifferences(a: unknown, b: unknown): number {
-  return countDifferences(a, b) + countFieldsOnlyIn(a, b);
+  return isEqual(a, b) ? 0 : 1;
 }

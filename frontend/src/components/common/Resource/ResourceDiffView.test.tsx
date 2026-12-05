@@ -223,6 +223,7 @@ describe('ResourceDiffView', () => {
     expect(writeText.mock.calls[0][0]).toContain('+++ prod / default / web');
     expect(writeText.mock.calls[0][0]).toContain('-  replicas: 2');
     expect(writeText.mock.calls[0][0]).toContain('+  replicas: 5');
+    expect(writeText.mock.calls[0][0].endsWith('\n')).toBe(true);
     expect(screen.getByRole('button', { name: 'Copied!' })).toBeInTheDocument();
   });
 

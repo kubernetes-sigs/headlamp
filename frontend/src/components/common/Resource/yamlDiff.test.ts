@@ -97,6 +97,34 @@ describe('computeLineDiff', () => {
     expect(lines.filter(l => l.type === 'remove')).toHaveLength(2200);
     expect(lines.filter(l => l.type === 'add')).toHaveLength(2200);
   });
+
+  it('handles diffs exceeding the JS argument-spread limit without throwing RangeError', () => {
+    const count = 70000;
+    const a = [
+      'header: 1',
+      ...Array.from({ length: count }, (_, i) => `old-${i}`),
+      'footer: 1',
+    ].join('\n');
+    const b = [
+      'header: 1',
+      ...Array.from({ length: count }, (_, i) => `new-${i}`),
+      'footer: 1',
+    ].join('\n');
+    const lines = computeLineDiff(a, b);
+    expect(lines).toHaveLength(count * 2 + 2);
+    expect(lines[0]).toEqual({
+      type: 'context',
+      text: 'header: 1',
+      oldLineNumber: 1,
+      newLineNumber: 1,
+    });
+    expect(lines[lines.length - 1]).toEqual({
+      type: 'context',
+      text: 'footer: 1',
+      oldLineNumber: count + 2,
+      newLineNumber: count + 2,
+    });
+  });
 });
 
 describe('computeIntraLineDiff', () => {
@@ -272,7 +300,7 @@ describe('tokenizeYamlLine and mergeTokensWithSegments', () => {
 });
 
 describe('formatUnifiedPatch', () => {
-  it('formats a valid unified diff header and hunks', () => {
+  it('formats a valid unified diff header and hunks with a trailing newline', () => {
     const patch = formatUnifiedPatch(
       'kind: ConfigMap\ndata:\n  LOG_LEVEL: info\n',
       'kind: ConfigMap\ndata:\n  LOG_LEVEL: debug\n',
@@ -284,6 +312,8 @@ describe('formatUnifiedPatch', () => {
     expect(patch).toContain('@@ -1,3 +1,3 @@');
     expect(patch).toContain('-  LOG_LEVEL: info');
     expect(patch).toContain('+  LOG_LEVEL: debug');
+    expect(patch.endsWith('\n')).toBe(true);
+    expect(patch.endsWith('\n\n')).toBe(false);
   });
 
   it('returns empty string for identical inputs', () => {
