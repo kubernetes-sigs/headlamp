@@ -51,6 +51,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
+	"github.com/gorilla/websocket"
 	auth "github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
@@ -213,6 +214,7 @@ type clientConfig struct {
 	ClusterSources            []clusterdiscovery.SourceView `json:"clusterSources"`
 	Clusters                  []Cluster                     `json:"clusters"`
 	IsDynamicClusterEnabled   bool                          `json:"isDynamicClusterEnabled"`
+	ClusterTerminalEnabled    bool                          `json:"clusterTerminalEnabled"`
 	NamespaceDiscoveryEnabled bool                          `json:"namespaceDiscoveryEnabled"`
 	AllowKubeconfigChanges    bool                          `json:"allowKubeconfigChanges"`
 	DefaultPodDebugImage      string                        `json:"defaultPodDebugImage"`
@@ -503,7 +505,7 @@ func parseOIDCEndSessionEndpoint(endpoint string) (*url.URL, error) {
 func redirectToOIDCProvider(w http.ResponseWriter, rawURL string) bool {
 	redirectURL, err := url.Parse(rawURL)
 	if err != nil || redirectURL.Host == "" ||
-		(redirectURL.Scheme != "https" && redirectURL.Scheme != "http") ||
+		(redirectURL.Scheme != httpsScheme && redirectURL.Scheme != httpScheme) ||
 		redirectURL.User != nil {
 		return false
 	}
@@ -956,7 +958,7 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 	}
 }
 
-//nolint:gocognit,funlen,gocyclo // Main router setup function wires all endpoints and middleware
+//nolint:gocognit,funlen,gocyclo,wsl_v5 // Main router setup function wires all endpoints and middleware
 func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Handler {
 	if config.ClientsetCache == nil {
 		config.ClientsetCache = k8cache.NewClientsetCache()
@@ -1037,8 +1039,12 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		r = mux.NewRouter()
 	} else {
 		baseRoute := mux.NewRouter()
+		baseRoute.UseEncodedPath()
 		r = baseRoute.PathPrefix(config.BaseURL).Subrouter()
 	}
+	r.UseEncodedPath()
+	r.SkipClean(true)
+	r.Use(decodeEncodedRouteVars)
 
 	if config.Telemetry != nil && config.Metrics != nil {
 		r.Use(telemetry.TracingMiddleware("headlamp-server"))
@@ -1139,6 +1145,12 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			if config.OidcSkipLogout {
 				logger.Log(logger.LevelInfo, map[string]string{logFieldCluster: cluster},
 					nil, "oidc-logout: disabled, clearing cookie and redirecting")
+
+				if err := config.revokeCurrentTokenRotation(r, cluster, requestBearerToken(r)); err != nil {
+					http.Error(w, "failed to revoke terminal sessions", http.StatusBadGateway)
+					return
+				}
+
 				auth.ClearTokenCookieBounded(w, r, cluster, config.BaseURL)
 				auth.ClearIDTokenCookie(w, r, cluster, config.BaseURL)
 				baseURL := strings.TrimRight(config.BaseURL, "/")
@@ -1220,6 +1232,11 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 
 			http.Redirect(w, r, logoutURL.String(), http.StatusFound)
 		}).Methods(http.MethodGet)
+
+	r.Handle("/clusters/{clusterName:.+}/wsTerminal",
+		config.terminalPreflight(
+			config.requireUserAuthentication(http.HandlerFunc(config.handleClusterTerminalWS)),
+		))
 
 	config.handleClusterRequests(r)
 
@@ -1945,7 +1962,8 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 	clusterName := mux.Vars(r)["clusterName"]
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
 		contextKey != clusterName &&
-		errors.Is(err, cache.ErrNotFound) {
+		errors.Is(err, cache.ErrNotFound) &&
+		terminalFallbackSourceAllowed(r) {
 		kContext, fallbackErr := c.KubeConfigStore.GetContext(clusterName)
 		if fallbackErr == nil {
 			return clusterName, kContext, nil
@@ -1953,6 +1971,23 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 	}
 
 	return contextKey, nil, err
+}
+
+func terminalFallbackSourceAllowed(r *http.Request) bool {
+	if !strings.HasSuffix(r.URL.Path, "/wsTerminal") {
+		return true
+	}
+
+	for _, protocol := range websocket.Subprotocols(r) {
+		switch protocol {
+		case "base64url.headlamp.connection.k8s.io.configured":
+			return true
+		case "base64url.headlamp.connection.k8s.io.stateless":
+			return false
+		}
+	}
+
+	return false
 }
 
 func tokenFromCookie(r *http.Request, clusterName string) string {
@@ -2005,6 +2040,8 @@ func applyRequestTokenToContext(r *http.Request, clusterName string, context *ku
 // OIDCTokenRefreshMiddleware is a thin wrapper around auth.NewOIDCTokenRefreshMiddleware.
 // The middleware logic was relocated to the auth package to keep authentication
 // concerns together.
+//
+//nolint:funlen // Wires upstream and terminal-specific token lifecycle hooks.
 func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Handler {
 	config := auth.OIDCTokenRefreshConfig{
 		KubeConfigStore:              c.KubeConfigStore,
@@ -2041,9 +2078,32 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 
 			return kContext, err
 		},
+		ResolveToken: func(token, cluster string) (string, bool) {
+			if c.TerminalTokens == nil {
+				return "", false
+			}
+
+			return c.TerminalTokens.Resolve(token, cluster)
+		},
+		UpdateResolvedToken: func(alias, cluster, token string) bool {
+			return c.TerminalTokens != nil && c.TerminalTokens.Update(alias, cluster, token)
+		},
+		ReplaceResolvedToken: func(previousToken, currentToken, cluster string) {
+			if c.TerminalTokens != nil {
+				c.TerminalTokens.ReplaceCurrentUserToken(previousToken, currentToken, cluster)
+			}
+		},
 	}
 
-	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
+	refreshHandler := auth.NewOIDCTokenRefreshMiddleware(config)(next)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			processWebSocketProtocolHeader(r)
+		}
+
+		refreshHandler.ServeHTTP(w, r)
+	})
 }
 
 // isLoopbackAddr reports whether the given listen address is a loopback address.
@@ -2677,6 +2737,24 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 			return
 		}
 
+		proxyContext := kContext
+		requestPath := auth.StripBaseURL(r.URL.Path, c.BaseURL)
+
+		if strings.HasPrefix(requestPath, "/terminal-proxy/") {
+			proxyContext = kContext.Copy()
+			proxyContext.AuthInfo = &api.AuthInfo{}
+
+			apiProxy, proxyErr := kContext.APIProxy()
+			if proxyErr != nil {
+				c.handleError(w, ctx, span, proxyErr, "failed to read terminal API proxy", http.StatusBadRequest)
+				return
+			}
+
+			if apiProxy != nil {
+				proxyContext.OidcConf = &kubeconfig.OidcConfig{APIProxy: apiProxy}
+			}
+		}
+
 		processWebSocketProtocolHeader(r)
 		c.normalizeClusterCredentials(r, mux.Vars(r)["clusterName"], kContext)
 
@@ -2685,7 +2763,7 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		// the kube-apiserver. The proxy URL's path prefix (if any) is appended
 		// by the reverse-proxy Director; the user's bearer token from the
 		// cookie authenticates against the proxy.
-		clusterURL, err := kContext.UpstreamURL()
+		clusterURL, err := proxyContext.UpstreamURL()
 		if err != nil {
 			c.handleError(w, ctx, span, err, "failed to parse cluster URL", http.StatusNotFound)
 			return
@@ -2715,7 +2793,7 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 
 		plugins.HandlePluginReload(c.Cache, w)
 
-		if err = kContext.ProxyRequest(w, r); err != nil {
+		if err = proxyContext.ProxyRequest(w, r); err != nil {
 			c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "proxy_error"),
 				attribute.String("cluster", contextKey))
 			c.handleError(w, ctx, span, err, "failed to proxy request", http.StatusInternalServerError)
@@ -2735,6 +2813,15 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 // It parses the request and creates a proxy request to the cluster.
 // That proxy is saved in the cache with the context key.
 func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
+	router.Handle(
+		"/clusters/{clusterName:.+}/migrate-auth",
+		http.HandlerFunc(c.handleMigrateAuthCookie),
+	).Methods(http.MethodPost)
+	router.Handle(
+		"/clusters/{clusterName:.+}/has-auth-cookie",
+		http.HandlerFunc(c.handleHasAuthCookie),
+	).Methods(http.MethodGet)
+
 	router.Handle("/clusters/{clusterName}/drain-node",
 		c.authenticatedHandler(http.HandlerFunc(c.handleNodeDrain))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/drain-node-status",
@@ -2743,17 +2830,105 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleMultiplexerAuth))).Methods("POST")
 	router.Handle("/encoded-clusters/{encodedClusterName}/clear-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleClearToken))).Methods("POST")
-	router.Handle("/clusters/{clusterName}/set-token",
+	router.Handle("/clusters/{clusterName:.+}/set-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
 		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
 
 	handler := clusterRequestHandler(c)
+
 	if c.CacheEnabled {
 		handler = CacheMiddleWare(c)(handler)
 	}
 
+	terminalProxyHandler := handler
+
+	router.Handle(
+		"/terminal-proxy/{encodedClusterName}/{api:(?:api|apis|version|openapi|healthz|livez|readyz)(?:/.*)?}",
+		decodeTerminalProxyCluster(c.authenticatedHandler(terminalProxyHandler)),
+	)
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
+}
+
+func (c *HeadlampConfig) handleHasAuthCookie(w http.ResponseWriter, r *http.Request) {
+	cluster := mux.Vars(r)["clusterName"]
+
+	token, err := auth.GetTokenFromCookie(r, cluster)
+	if err != nil || token == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *HeadlampConfig) handleMigrateAuthCookie(w http.ResponseWriter, r *http.Request) {
+	routeCluster := mux.Vars(r)["clusterName"]
+	cluster := routeCluster
+
+	var payload struct {
+		Cluster string `json:"cluster"`
+	}
+
+	_ = json.NewDecoder(r.Body).Decode(&payload)
+	if payload.Cluster != "" {
+		cluster = payload.Cluster
+	}
+
+	decodedClaimedCluster, err := url.PathUnescape(cluster)
+	if err != nil || auth.DecodeClusterRouteSegment(decodedClaimedCluster) != routeCluster {
+		http.Error(w, "invalid cluster authentication migration", http.StatusBadRequest)
+		return
+	}
+
+	token, err := auth.GetTokenFromCookie(r, cluster)
+	if err != nil || token == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	if legacyCookiePathIsAmbiguous(cluster) {
+		http.Error(w, "ambiguous legacy cluster authentication cookie", http.StatusConflict)
+		return
+	}
+
+	if err := auth.SetTokenCookie(w, r, cluster, token, c.BaseURL, c.SessionTTL); err != nil {
+		http.Error(w, "failed to migrate authentication cookie", http.StatusInternalServerError)
+		return
+	}
+
+	auth.ClearLegacyTokenCookieBounded(w, r, cluster, c.BaseURL)
+	w.Header().Set("X-Headlamp-Auth-Migrated", "1")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func legacyCookiePathIsAmbiguous(cluster string) bool {
+	parts := strings.Split(cluster, "/")
+	targetName := auth.SanitizeClusterName(cluster)
+
+	for index := 1; index < len(parts); index++ {
+		if auth.SanitizeClusterName(strings.Join(parts[:index], "/")) == targetName {
+			return true
+		}
+	}
+
+	return false
+}
+
+func decodeTerminalProxyCluster(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encodedCluster := mux.Vars(r)["encodedClusterName"]
+		decodedCluster, err := base64.RawURLEncoding.DecodeString(encodedCluster)
+
+		if err != nil || len(decodedCluster) == 0 {
+			http.Error(w, "invalid terminal proxy cluster", http.StatusBadRequest)
+			return
+		}
+
+		vars := mux.Vars(r)
+		vars["clusterName"] = string(decodedCluster)
+		next.ServeHTTP(w, mux.SetURLVars(r, vars))
+	})
 }
 
 func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {
@@ -2766,6 +2941,11 @@ func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request
 	cluster, err := auth.DecodeClusterFromURL(mux.Vars(r)["encodedClusterName"])
 	if err != nil {
 		http.Error(w, "Invalid cluster name", http.StatusBadRequest)
+		return
+	}
+
+	if err := c.revokeCurrentTokenRotation(r, cluster, requestBearerToken(r)); err != nil {
+		http.Error(w, "failed to revoke terminal sessions", http.StatusBadGateway)
 		return
 	}
 
@@ -2836,15 +3016,16 @@ func processTokenProtocol(r *http.Request, protocol, tokenPrefix string) {
 		return
 	}
 
-	// Try to decode token from base64
-	decodedBytes, err := base64.URLEncoding.DecodeString(token)
-	if err == nil {
-		token = string(decodedBytes)
-	} else {
-		// Account for the possibility of tokens without base64 padding
-		decodedBytes, err := base64.RawStdEncoding.DecodeString(token)
-		if err == nil {
+	decoders := []*base64.Encoding{
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+		base64.RawStdEncoding,
+	}
+	for _, decoder := range decoders {
+		decodedBytes, err := decoder.DecodeString(token)
+		if err == nil && auth.ValidBearerToken(string(decodedBytes)) {
 			token = string(decodedBytes)
+			break
 		}
 	}
 
@@ -2901,6 +3082,8 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
 			UsesServiceAccountToken: c.shouldUseUnsafeServiceAccountTokenForContext(context),
+			TerminalEnabled:         c.isClusterTerminalAvailableForContext(context),
+			TerminalRequiresDesktop: c.EnableClusterTerminal && !c.UseInCluster,
 		})
 	}
 
@@ -3005,6 +3188,7 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 		ClusterSources:            clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources),
 		Clusters:                  c.getClusters(),
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
+		ClusterTerminalEnabled:    c.isClusterTerminalEnabled(),
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,
 		AllowKubeconfigChanges:    c.AllowKubeconfigChanges,
 		DefaultPodDebugImage:      c.PodDebugImage,
@@ -4464,15 +4648,26 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 
 // handleSetToken sets the authentication token in a cookie.
 // If the token is an empty string, the cookie is cleared.
+//
+//nolint:funlen,nestif,wsl_v5 // Logout must validate and revoke every credential before clearing cookies.
 func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) {
 	cluster := mux.Vars(r)["clusterName"]
 
 	var req struct {
-		Token string `json:"token"`
+		Token            string   `json:"token"`
+		SkipCookie       bool     `json:"skipCookie,omitempty"`
+		RevocationTokens []string `json:"revocationTokens,omitempty"`
 	}
 
 	if err := decodeRequestBody(w, r, &req); err != nil {
 		writeDecodeError(w, err, "Invalid JSON")
+		return
+	}
+
+	internalRevocation := r.Header.Get("X-Headlamp-Internal-Terminal-Revoke") == "1"
+	if (len(req.RevocationTokens) > 0 || internalRevocation) &&
+		!c.validTerminalRevocationRequest(r, req.RevocationTokens) {
+		http.Error(w, "invalid terminal revocation signature", http.StatusUnauthorized)
 		return
 	}
 
@@ -4483,12 +4678,53 @@ func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if req.Token == "" {
+		revokedTokens := append([]string(nil), req.RevocationTokens...)
+		revokedTokens = append(revokedTokens, requestBearerToken(r))
+		if len(req.RevocationTokens) == 0 && requestBearerToken(r) == "" {
+			revokedTokens = []string{""}
+		}
+
+		seen := make(map[string]struct{})
+		for _, revokedToken := range revokedTokens {
+			if _, ok := seen[revokedToken]; ok {
+				continue
+			}
+
+			seen[revokedToken] = struct{}{}
+			if internalRevocation {
+				if c.TerminalTokens != nil {
+					c.TerminalTokens.RevokeUserSessions(revokedToken, cluster)
+				}
+
+				auth.RevokeTokenLineageForCluster(r.Context(), c.Cache, cluster, revokedToken)
+
+				continue
+			}
+
+			if err := c.revokeCurrentTokenRotation(r, cluster, revokedToken); err != nil {
+				http.Error(w, "failed to revoke terminal sessions", http.StatusBadGateway)
+				return
+			}
+		}
+
 		auth.ClearTokenCookieBounded(w, r, cluster, c.BaseURL)
 	} else {
-		if err := auth.SetTokenCookie(w, r, cluster, req.Token, c.BaseURL, c.SessionTTL); err != nil {
-			http.Error(w, "Authentication token exceeds cookie storage limit", http.StatusRequestEntityTooLarge)
-			return
+		auth.AllowTokenLineageForCluster(r.Context(), c.Cache, cluster, req.Token)
+
+		if req.SkipCookie {
+			auth.ClearTokenCookieBounded(w, r, cluster, c.BaseURL)
+		} else {
+			if err := auth.SetTokenCookie(w, r, cluster, req.Token, c.BaseURL, c.SessionTTL); err != nil {
+				http.Error(w, "Authentication token exceeds cookie storage limit", http.StatusRequestEntityTooLarge)
+				return
+			}
 		}
+
+		if c.TerminalTokens != nil {
+			c.TerminalTokens.AllowUserSessions(req.Token, cluster)
+		}
+
+		auth.ClearLegacyTokenCookieBounded(w, r, cluster, c.BaseURL)
 	}
 
 	w.WriteHeader(http.StatusOK)

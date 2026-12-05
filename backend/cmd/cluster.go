@@ -29,6 +29,10 @@ type Cluster struct {
 	// UsesServiceAccountToken reports that requests to this cluster are authenticated with
 	// the backend's own service account token, so a user-supplied token is never applied.
 	UsesServiceAccountToken bool `json:"uses_service_account_token,omitempty"`
+	// TerminalEnabled reports that this connection has a compatible terminal capability.
+	TerminalEnabled bool `json:"terminal_enabled,omitempty"`
+	// TerminalRequiresDesktop reports that the local PTY is available only to Electron.
+	TerminalRequiresDesktop bool `json:"terminal_requires_desktop,omitempty"`
 }
 
 type ClusterReq struct {
