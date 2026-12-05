@@ -75,6 +75,10 @@ export interface Cluster {
    * account token, in which case a user-supplied token is never applied.
    */
   uses_service_account_token?: boolean;
+  /** Whether the backend supports opening a terminal for this connection. */
+  terminal_enabled?: boolean;
+  /** Whether the terminal is intentionally limited to the desktop app. */
+  terminal_requires_desktop?: boolean;
   [propName: string]: any;
 }
 

@@ -1,0 +1,13 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-19midj6"
+    >
+      <p
+        class="MuiTypography-root MuiTypography-body1 css-1ezega9-MuiTypography-root"
+      >
+        No cluster selected
+      </p>
+    </div>
+  </div>
+</body>
