@@ -540,6 +540,58 @@ describe('PodListRenderer resource columns', () => {
     expect(memory.sort(small, large)).toBeLessThan(0);
     expect(cpu.sort(small, large)).toBeLessThan(0);
   });
+
+  it('does not crash when PodMetrics omits containers', () => {
+    const pod = makePod('web');
+    const metric = {
+      ...makeMetrics('web', ['40m', '40Mi'], ['60m', '60Mi']),
+      jsonData: {},
+    } as any;
+    const { cpu, memory } = renderColumns([pod], [metric]);
+
+    expect(() => cpu.getValue(pod)).not.toThrow();
+    expect(() => memory.getValue(pod)).not.toThrow();
+    expect(() => cpu.render(pod)).not.toThrow();
+    expect(() => memory.render(pod)).not.toThrow();
+    expect(cpu.sort(pod, pod)).toBe(0);
+    expect(memory.sort(pod, pod)).toBe(0);
+  });
+
+  it('does not crash when a container metric omits usage', () => {
+    const pod = makePod('web');
+    const metric = {
+      ...makeMetrics('web', ['40m', '40Mi'], ['60m', '60Mi']),
+      jsonData: {
+        containers: [{ name: 'app', usage: { cpu: '40m', memory: '40Mi' } }, { name: 'sidecar' }],
+      },
+    } as any;
+    const { cpu, memory } = renderColumns([pod], [metric]);
+
+    expect(() => cpu.getValue(pod)).not.toThrow();
+    expect(() => memory.getValue(pod)).not.toThrow();
+    expect(() => cpu.render(pod)).not.toThrow();
+    expect(() => memory.render(pod)).not.toThrow();
+  });
+
+  it('does not crash when pod.spec.containers is missing', () => {
+    const pod = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      spec: {},
+    } as unknown as Pod;
+    const { cpu, memory } = renderColumns(
+      [pod],
+      [makeMetrics('web', ['40m', '40Mi'], ['60m', '60Mi'])]
+    );
+
+    expect(() => cpu.getValue(pod)).not.toThrow();
+    expect(() => memory.getValue(pod)).not.toThrow();
+    expect(() => cpu.render(pod)).not.toThrow();
+    expect(() => memory.render(pod)).not.toThrow();
+    expect(cpu.getValue(pod)).toContain(':0');
+    expect(memory.getValue(pod)).toContain(':0');
+  });
 });
 
 describe('resourceCellValue', () => {
