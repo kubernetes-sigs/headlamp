@@ -116,6 +116,8 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 
 	context.DynamicClusterAllowedNetworks = allowed
 	context.OwnerID = ownerID
+	context.ForwardRequestCredentials = c.mayForwardRequestCredentials(
+		ownerID, context, mux.Vars(r)["clusterName"])
 
 	if err := c.setKeyInCache(key, *context); err != nil {
 		return "", err
@@ -356,6 +358,10 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 
 	processWebSocketProtocolHeader(r)
 
+	if !c.hasStatelessContext(clusterName) {
+		return clusterName
+	}
+
 	ownerID, err := c.dynamicOwnerID(r, clusterName)
 	if err != nil {
 		// The request may target an ordinary trusted connection, not a
@@ -365,4 +371,21 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 	}
 
 	return statelessContextKey(clusterName, ownerID)
+}
+
+func (c *HeadlampConfig) hasStatelessContext(clusterName string) bool {
+	contexts, err := c.KubeConfigStore.GetContexts()
+	if err != nil {
+		return false
+	}
+
+	prefix := clusterName + statelessContextKeySep
+	for _, context := range contexts {
+		if context.Internal && context.Source == kubeconfig.DynamicCluster &&
+			strings.HasPrefix(context.Name, prefix) {
+			return true
+		}
+	}
+
+	return false
 }

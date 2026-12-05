@@ -28,12 +28,14 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -154,6 +156,106 @@ func TestStatelessContextsUseServerValidatedOwner(t *testing.T) {
 	assert.NotEqual(t, alice.OwnerID, bob.OwnerID)
 	assert.True(t, alice.Internal)
 	assert.True(t, bob.Internal)
+}
+
+func TestStatelessCredentialsRequireMatchingTrustedDestination(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	request := dynamicRequest(t, "alice-token", "forged")
+	request = mux.SetURLVars(request, map[string]string{"clusterName": "main"})
+	ownerID, err := c.dynamicOwnerID(request, "main")
+	require.NoError(t, err)
+
+	trusted, err := c.KubeConfigStore.GetContext("main")
+	require.NoError(t, err)
+
+	matching := trusted.Copy()
+	matching.Source = kubeconfig.DynamicCluster
+	assert.True(t, c.mayForwardRequestCredentials(ownerID, matching, "main"))
+
+	withoutClientTrust := matching.Copy()
+	withoutClientTrust.Cluster.InsecureSkipTLSVerify = false
+	withoutClientTrust.Cluster.TLSServerName = ""
+	withoutClientTrust.Cluster.CertificateAuthority = ""
+	withoutClientTrust.Cluster.CertificateAuthorityData = nil
+	assert.True(t, c.mayForwardRequestCredentials(ownerID, withoutClientTrust, "main"))
+	assert.Equal(t, matching.Cluster.InsecureSkipTLSVerify,
+		withoutClientTrust.Cluster.InsecureSkipTLSVerify)
+
+	replacement := trusted.Copy()
+	replacement.Source = kubeconfig.DynamicCluster
+	replacement.Cluster.Server = "https://replacement.example"
+	assert.False(t, c.mayForwardRequestCredentials(ownerID, replacement, "main"))
+	assert.False(t, c.mayForwardRequestCredentials("kubeconfig-owner", matching, "main"))
+}
+
+//nolint:funlen // End-to-end credential binding requires trusted API, kubeconfig, cookie, and proxy setup.
+func TestStatelessMatchingTrustedDestinationForwardsCookieCredential(t *testing.T) {
+	var proxiedCredential string
+
+	apiServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/authentication.k8s.io/v1/selfsubjectreviews" {
+			require.Equal(t, "Bearer alice-token", r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+				`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+
+			return
+		}
+
+		proxiedCredential = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+	}))
+	t.Cleanup(apiServer.Close)
+
+	trusted := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: apiServer.URL, InsecureSkipTLSVerify: true},
+		KubeContext: &api.Context{Cluster: "shared", AuthInfo: "shared"},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:                  true,
+			EnableDynamicClusters:         true,
+			KubeConfigStore:               kubeconfig.NewContextStore(),
+			DynamicClusterAllowedNetworks: "127.0.0.0/8",
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	require.NoError(t, c.KubeConfigStore.AddContext(trusted))
+
+	config, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"shared": {Server: apiServer.URL, InsecureSkipTLSVerify: true},
+		},
+		Contexts: map[string]*api.Context{
+			"shared": {Cluster: "shared"},
+		},
+		CurrentContext: "shared",
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/version", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "shared", "api": "/version"})
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(config))
+
+	cookieRecorder := httptest.NewRecorder()
+	require.NoError(t, auth.SetTokenCookie(
+		cookieRecorder, req, "shared", "alice-token", "", 60))
+
+	for _, cookie := range cookieRecorder.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+
+	resp := httptest.NewRecorder()
+	clusterRequestHandler(c).ServeHTTP(resp, req)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.Equal(t, "Bearer alice-token", proxiedCredential)
 }
 
 func TestStatelessOwnerRejectsSpoofedInvalidAndAnonymousAuth(t *testing.T) {

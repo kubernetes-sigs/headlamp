@@ -1906,6 +1906,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	})).ServeHTTP(w, request)
 }
 
+//nolint:funlen // Credential normalization and trusted-context resolution share one authorization boundary.
 func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *http.Request) {
 	proxyHeader := strings.TrimSpace(c.ProxyAuthTokenHeader)
 	if c.ProxyAuthEnabled && proxyHeader != "" && !strings.EqualFold(proxyHeader, "Authorization") {
@@ -1945,6 +1946,8 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 
 		kContext.DynamicClusterAllowedNetworks = allowed
 		kContext.OwnerID = ownerID
+		kContext.ForwardRequestCredentials = c.mayForwardRequestCredentials(
+			ownerID, kContext, mux.Vars(r)["clusterName"])
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
@@ -2027,7 +2030,8 @@ func (c *HeadlampConfig) requestTokenForContext(
 	kContext *kubeconfig.Context,
 ) string {
 	if c != nil && c.HeadlampConfig != nil && c.UseInCluster &&
-		kContext != nil && kContext.Source == kubeconfig.DynamicCluster {
+		kContext != nil && kContext.Source == kubeconfig.DynamicCluster &&
+		!kContext.ForwardRequestCredentials {
 		return ""
 	}
 
@@ -2051,7 +2055,8 @@ func (c *HeadlampConfig) applyRequestTokenToContext(
 	r *http.Request, clusterName string, context *kubeconfig.Context,
 ) {
 	if c != nil && c.HeadlampConfig != nil && c.UseInCluster &&
-		context != nil && context.Source == kubeconfig.DynamicCluster {
+		context != nil && context.Source == kubeconfig.DynamicCluster &&
+		!context.ForwardRequestCredentials {
 		return
 	}
 
