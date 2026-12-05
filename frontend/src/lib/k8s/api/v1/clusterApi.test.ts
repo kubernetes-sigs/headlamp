@@ -36,7 +36,7 @@ vi.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
 }));
 
 vi.mock('../../../../stateless', () => ({
-  storeStatelessClusterKubeconfig: vi.fn(),
+  storeStatelessClusterKubeconfig: vi.fn(async (kubeconfig: string) => kubeconfig),
 }));
 
 vi.mock('../../../../stateless/deleteClusterKubeconfig', () => ({
@@ -212,7 +212,27 @@ describe('setCluster', () => {
         body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
         headers: expect.objectContaining({
           'X-HEADLAMP_BACKEND-TOKEN': 'backend-token',
+          // Without it the backend keeps this browser's previous connections.
+          'X-HEADLAMP-USER-ID': 'browser-user',
         }),
+      }),
+      false,
+      false
+    );
+  });
+});
+
+describe('setCluster with a kubeconfig', () => {
+  it('parses the kubeconfig as it was stored', async () => {
+    vi.mocked(request).mockResolvedValue({ clusters: [] });
+    vi.mocked(storeStatelessClusterKubeconfig).mockResolvedValueOnce('stored-kubeconfig');
+
+    await setCluster({ kubeconfig: 'given-kubeconfig' });
+
+    expect(request).toHaveBeenLastCalledWith(
+      '/parseKubeConfig',
+      expect.objectContaining({
+        body: JSON.stringify({ kubeconfigs: ['stored-kubeconfig'] }),
       }),
       false,
       false

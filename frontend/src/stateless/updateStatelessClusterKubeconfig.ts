@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { matchContext } from './kubeconfigContexts';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -29,17 +29,12 @@ export function updateStatelessClusterKubeconfig(
   customName: string,
   clusterName: string
 ): Promise<void> {
-  return visitKubeconfigRows<void>('readwrite', cursor => {
-    if (!cursor) {
-      throw new Error(`Cluster with name ${clusterName} not found`);
-    }
-    const row = cursor.value;
-    const parsed = jsyaml.load(decodeBase64(row.kubeconfig)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(clusterName, parsed);
-    if (!matchingKubeconfig && !matchingContext) {
-      return;
-    }
-    const target = matchingContext ?? matchingKubeconfig!;
+  // Renamed if no later row matches exactly.
+  let inexact: { key: IDBValidKey; row: any; parsed: KubeconfigObject } | undefined;
+  let unreadable: { error: unknown } | undefined;
+
+  const rename = (parsed: KubeconfigObject) => {
+    const target = matchContext(parsed, clusterName)!.context;
     const extensions = target.context.extensions || [];
     const headlampExtensions = extensions.find(ext => ext.name === 'headlamp_info');
     if (!headlampExtensions) {
@@ -48,7 +43,38 @@ export function updateStatelessClusterKubeconfig(
       headlampExtensions.extension = { ...headlampExtensions.extension, customName };
     }
     target.context.extensions = extensions;
-    cursor.update({ ...row, kubeconfig: encodeBase64(jsyaml.dump(parsed)) });
-    return { value: undefined };
+    return encodeBase64(jsyaml.dump(parsed));
+  };
+
+  return visitKubeconfigRows<void>('readwrite', (cursor, store) => {
+    if (!cursor) {
+      if (!inexact) {
+        throw unreadable?.error ?? new Error(`Cluster with name ${clusterName} not found`);
+      }
+      const value = { ...inexact.row, kubeconfig: rename(inexact.parsed) };
+      if (store.keyPath === null) {
+        store.put(value, inexact.key);
+      } else {
+        store.put(value);
+      }
+      return { value: undefined };
+    }
+    const row = cursor.value;
+    let parsed: KubeconfigObject;
+    let match;
+    try {
+      parsed = jsyaml.load(decodeBase64(row.kubeconfig)) as KubeconfigObject;
+      match = matchContext(parsed, clusterName);
+    } catch (error) {
+      unreadable ??= { error };
+      return;
+    }
+    if (match?.exact) {
+      cursor.update({ ...row, kubeconfig: rename(parsed) });
+      return { value: undefined };
+    }
+    if (match) {
+      inexact ??= { key: cursor.primaryKey, row, parsed };
+    }
   });
 }

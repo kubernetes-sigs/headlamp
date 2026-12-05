@@ -27,7 +27,9 @@ import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
+import { replaceOlderContexts } from './kubeconfigContexts';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
+import { editKubeconfigRows } from './visitKubeconfigRows';
 
 /**
  * ParsedConfig is the object that is fetched from the backend.
@@ -162,58 +164,20 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
 }
 
 /**
- * Store the kubeconfig for a stateless cluster in IndexedDB.
+ * Store the kubeconfig for a stateless cluster in IndexedDB, replacing older copies of its
+ * contexts so that they are no longer used. See replaceOlderContexts.
  * @param kubeconfig - The kubeconfig to store.
- * @returns promise that resolves when the kubeconfig is successfully added.
+ * @returns The kubeconfig as stored, which keeps the settings of the copies it replaced.
  * @throws Error if IndexedDB is not supported.
  * @throws Error if the kubeconfig is invalid.
  */
-export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open('kubeconfigs', 1) as any;
-
-    // The onupgradeneeded event is fired when the database is created for the first time.
-    request.onupgradeneeded = handleDatabaseUpgrade;
-
-    /** The onsuccess event is fired when the database is opened.
-     * This event is where you specify the actions to take when the database is opened.
-     * Once the database is opened, it creates a transaction and an object store.
-     * The transaction is used to add the kubeconfig to the object store.
-     * The object store is used to store the kubeconfig.
-     * */
-    request.onsuccess = function handleDatabaseSuccess(event: DatabaseEvent) {
-      const db = event.target ? event.target.result : null;
-
-      if (db) {
-        const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
-        const store = transaction.objectStore('kubeconfigStore');
-
-        const newItem = { kubeconfig: kubeconfig };
-        const addRequest = store.add(newItem);
-
-        // The onsuccess event is fired when the request has succeeded.
-        // This is where you handle the results of the request.
-        addRequest.onsuccess = function requestSuccess() {
-          console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
-        };
-
-        // The onerror event is fired when the request has failed.
-        // This is where you handle the error.
-        addRequest.onerror = function requestError(event: Event) {
-          const errorEvent = event as DatabaseErrorEvent;
-          console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
-          reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
-        };
-      } else {
-        console.error('Failed to open IndexedDB');
-        reject('Failed to open IndexedDB');
-      }
-    };
-
-    // The onerror event is fired when the database is opened.
-    // This is where you handle errors.
-    request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
+export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<string> {
+  return editKubeconfigRows((rows, store) => {
+    const stored = replaceOlderContexts(kubeconfig, rows);
+    // Added in the same transaction as the removals.
+    const addRequest = store.add({ kubeconfig: stored });
+    addRequest.onsuccess = () => console.debug('Kubeconfig added to IndexedDB');
+    return stored;
   });
 }
 

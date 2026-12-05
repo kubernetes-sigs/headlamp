@@ -17,7 +17,7 @@
 /** Visits rows synchronously and resolves only after the transaction commits. */
 export function visitKubeconfigRows<T>(
   mode: IDBTransactionMode,
-  visit: (cursor: IDBCursorWithValue | null) => { value: T } | undefined
+  visit: (cursor: IDBCursorWithValue | null, rows: IDBObjectStore) => { value: T } | undefined
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open('kubeconfigs', 1);
@@ -65,11 +65,12 @@ export function visitKubeconfigRows<T>(
         transaction.abort();
       };
       try {
-        const cursorRequest = transaction.objectStore('kubeconfigStore').openCursor();
+        const rows = transaction.objectStore('kubeconfigStore');
+        const cursorRequest = rows.openCursor();
         cursorRequest.onsuccess = () => {
           try {
             const cursor = cursorRequest.result;
-            result = visit(cursor);
+            result = visit(cursor, rows);
             if (!result && cursor) {
               cursor.continue();
             }
@@ -81,5 +82,34 @@ export function visitKubeconfigRows<T>(
         fail(error);
       }
     };
+  });
+}
+
+/** A stored kubeconfig that can still be changed after every row has been read. */
+export interface KubeconfigRow {
+  value: { kubeconfig: string };
+  update(value: { kubeconfig: string }): unknown;
+  delete(): unknown;
+}
+
+/**
+ * Reads every row, then lets edit change any of them in the same transaction. For changes that
+ * depend on what the other rows hold.
+ */
+export function editKubeconfigRows<T>(
+  edit: (rows: KubeconfigRow[], store: IDBObjectStore) => T
+): Promise<T> {
+  const rows: KubeconfigRow[] = [];
+  return visitKubeconfigRows<T>('readwrite', (cursor, store) => {
+    if (!cursor) {
+      return { value: edit(rows, store) };
+    }
+    const key = cursor.primaryKey;
+    rows.push({
+      value: cursor.value,
+      // A database created without a key path needs the key given separately.
+      update: value => (store.keyPath === null ? store.put(value, key) : store.put(value)),
+      delete: () => store.delete(key),
+    });
   });
 }
