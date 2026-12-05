@@ -135,6 +135,14 @@ export function useTerminalStream(options: TerminalStreamOptions) {
   const muiTheme = useTheme();
   const xtermTheme = useMemo(() => getXtermTheme(muiTheme), [muiTheme]);
 
+  // These are only read when a terminal is created. Keep the latest ones here too, so that a
+  // new options object or a theme change doesn't reconnect (the theme effect below applies a
+  // theme change to the current terminal).
+  const creationOptionsRef = useRef({ detectOS, xtermOptions, xtermTheme });
+  useLayoutEffect(() => {
+    creationOptionsRef.current = { detectOS, xtermOptions, xtermTheme };
+  });
+
   useEffect(() => {
     if (xtermRef.current) {
       xtermRef.current.xterm.options.theme = xtermTheme;
@@ -290,6 +298,7 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       streamRef.current?.cancel();
     }
 
+    const { detectOS, xtermOptions, xtermTheme } = creationOptionsRef.current;
     const isWindows =
       detectOS && ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
 
@@ -375,7 +384,6 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       window.removeEventListener('resize', resizeHandler);
       resizeObserver?.disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, enabled, send, onData, setupTerminal]);
 
   return {
