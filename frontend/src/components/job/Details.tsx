@@ -33,6 +33,7 @@ import {
 import JobSuspendButton from './JobSuspendButton';
 import { jobSuspendKey } from './jobSuspendState';
 import { makeJobStatusLabel } from './List';
+import JobPodFailurePolicySection from './PodFailurePolicySection';
 
 export default function JobDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
@@ -197,6 +198,16 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
                 id: 'headlamp.job-conditions',
                 section: <ConditionsSection resource={item?.jsonData} />,
               },
+              // Only Jobs with a pod failure policy get the section, so other Jobs do not
+              // get an empty grid cell.
+              ...(item.spec?.podFailurePolicy?.rules?.length
+                ? [
+                    {
+                      id: 'headlamp.job-pod-failure-policy',
+                      section: <JobPodFailurePolicySection job={item} />,
+                    },
+                  ]
+                : []),
               {
                 id: 'headlamp.job-owned-pods',
                 section: <OwnedPodsSection resource={item} />,

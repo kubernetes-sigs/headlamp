@@ -135,6 +135,7 @@
   "Backoff Limit Per Index": "인덱스별 백오프 제한",
   "Max Failed Indexes": "최대 실패 인덱스 수",
   "Jobs": "잡",
+  "Pod Failure Policy": "",
   "Job Sets": "잡셋",
   "Checking if JobSet is enabled…": "잡셋 활성화 여부 확인 중…",
   "JobSet is not enabled. <1>Learn More</1>": "잡셋이 활성화되지 않았습니다. <1>자세히 알아보기</1>",
