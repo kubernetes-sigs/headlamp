@@ -22,7 +22,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useParams } from 'react-router-dom';
-import Secret from '../../lib/k8s/secret';
+import Secret, { KubeSecret } from '../../lib/k8s/secret';
 import { clusterAction } from '../../redux/clusterActionSlice';
 import { AppDispatch } from '../../redux/stores/store';
 import EmptyContent from '../common/EmptyContent';
@@ -31,11 +31,11 @@ import { SectionBox } from '../common/SectionBox';
 import { NameValueTable, NameValueTableRow } from '../common/SimpleTable';
 
 interface SecretDataSectionProps {
-  /** The Secret resource whose data fields are displayed and edited. */
-  item: Secret;
+  /** The Secret resource passed by DetailsGrid when rendering a section component. */
+  resource: Secret;
 }
 
-function SecretDataSection({ item }: SecretDataSectionProps) {
+function SecretDataSection({ resource: item }: SecretDataSectionProps) {
   const { t } = useTranslation();
   const dispatch: AppDispatch = useDispatch();
 
@@ -43,26 +43,87 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
     _.cloneDeep(item.data || {})
   );
   const [isDirty, setIsDirty] = React.useState(false);
+  const dataRef = React.useRef<Record<string, string>>(data);
   const lastDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
+  const lastItemDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
+  const lastResourceVersionRef = React.useRef<string | undefined>(item.metadata?.resourceVersion);
+  const pendingSavedDataRef = React.useRef<Record<string, string> | null>(null);
+  const inFlightSavesRef = React.useRef<Map<number, Record<string, string>>>(new Map());
+  const supersededSavesRef = React.useRef<Map<number, Record<string, string>>>(new Map());
+  const saveSeqRef = React.useRef(0);
 
   React.useEffect(() => {
     const newData = _.cloneDeep(item.data || {});
-    if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
+    const newRV = item.metadata?.resourceVersion;
+    const prevRV = lastResourceVersionRef.current;
+
+    // resourceVersion is an opaque string; only treat identical versions with
+    // identical data as unchanged without assuming numeric or lexicographic order.
+    if (newRV && prevRV && newRV === prevRV && _.isEqual(newData, lastItemDataRef.current)) {
+      return;
+    }
+
+    if (newRV) {
+      lastResourceVersionRef.current = newRV;
+    }
+
+    if (_.isEqual(newData, lastItemDataRef.current)) {
+      return;
+    }
+
+    if (pendingSavedDataRef.current !== null && _.isEqual(newData, pendingSavedDataRef.current)) {
+      pendingSavedDataRef.current = null;
+      supersededSavesRef.current.clear();
+      lastItemDataRef.current = _.cloneDeep(newData);
+      if (!isDirty) {
+        dataRef.current = newData;
+        setData(newData);
+        lastDataRef.current = newData;
+      }
+      return;
+    }
+
+    for (const [seq, prev] of inFlightSavesRef.current.entries()) {
+      if (seq < saveSeqRef.current && _.isEqual(newData, prev)) {
+        lastItemDataRef.current = _.cloneDeep(newData);
+        return;
+      }
+    }
+
+    for (const [seq, prev] of supersededSavesRef.current.entries()) {
+      if (_.isEqual(newData, prev)) {
+        supersededSavesRef.current.delete(seq);
+        lastItemDataRef.current = _.cloneDeep(newData);
+        return;
+      }
+    }
+
+    if (!isDirty) {
+      pendingSavedDataRef.current = null;
+      supersededSavesRef.current.clear();
+      dataRef.current = newData;
       setData(newData);
       lastDataRef.current = newData;
+      lastItemDataRef.current = _.cloneDeep(newData);
     }
-  }, [item.data, isDirty]);
+  }, [item, isDirty]);
+
+  const computeIsDirty = (nextData: Record<string, string>) =>
+    !_.isEqual(nextData, lastDataRef.current) || inFlightSavesRef.current.has(saveSeqRef.current);
 
   const handleFieldChange = (key: string, newValue: string) => {
-    setData(prev => {
-      const nextData = { ...prev, [key]: Base64.encode(newValue) };
-      setIsDirty(!_.isEqual(nextData, lastDataRef.current));
-      return nextData;
-    });
+    const nextData = { ...dataRef.current, [key]: Base64.encode(newValue) };
+    dataRef.current = nextData;
+    setData(nextData);
+    setIsDirty(computeIsDirty(nextData));
   };
 
   const handleSave = () => {
-    const updatedSecret = { ...item.jsonData, data };
+    const seq = ++saveSeqRef.current;
+    const savedData = _.cloneDeep(dataRef.current);
+    inFlightSavesRef.current.set(seq, savedData);
+    pendingSavedDataRef.current = savedData;
+    const updatedSecret: KubeSecret = { ...item.jsonData, data: savedData };
     dispatch(
       clusterAction(() => item.update(updatedSecret), {
         startMessage: t('translation|Applying changes to {{ itemName }}…', {
@@ -77,10 +138,33 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
         errorMessage: t('translation|Failed to apply changes to {{ itemName }}.', {
           itemName: item.metadata.name,
         }),
+        onSuccess: () => {
+          inFlightSavesRef.current.delete(seq);
+          if (seq !== saveSeqRef.current) {
+            supersededSavesRef.current.set(seq, savedData);
+            return;
+          }
+          lastDataRef.current = savedData;
+          setIsDirty(!_.isEqual(dataRef.current, savedData));
+        },
+        onError: () => {
+          inFlightSavesRef.current.delete(seq);
+          supersededSavesRef.current.delete(seq);
+          if (seq === saveSeqRef.current) {
+            pendingSavedDataRef.current = null;
+            setIsDirty(computeIsDirty(dataRef.current));
+          }
+        },
+        onCancelled: () => {
+          inFlightSavesRef.current.delete(seq);
+          supersededSavesRef.current.delete(seq);
+          if (seq === saveSeqRef.current) {
+            pendingSavedDataRef.current = null;
+            setIsDirty(computeIsDirty(dataRef.current));
+          }
+        },
       })
     );
-    lastDataRef.current = _.cloneDeep(data);
-    setIsDirty(false);
   };
 
   const mainRows: NameValueTableRow[] = Object.entries(data).map(([key, val]) => ({
@@ -143,7 +227,7 @@ export default function SecretDetails(props: {
         item && [
           {
             id: 'headlamp.secrets-data',
-            section: () => <SecretDataSection item={item} />,
+            section: SecretDataSection,
           },
         ]
       }
