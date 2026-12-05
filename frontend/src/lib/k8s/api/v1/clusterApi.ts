@@ -142,8 +142,7 @@ export async function setCluster(clusterReq: ClusterRequest) {
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
-    await storeStatelessClusterKubeconfig(kubeconfig);
-    return request(
+    const parsedConfig = await request(
       '/parseKubeConfig',
       {
         method: 'POST',
@@ -156,6 +155,9 @@ export async function setCluster(clusterReq: ClusterRequest) {
       false,
       false
     );
+    await storeStatelessClusterKubeconfig(kubeconfig);
+
+    return parsedConfig;
   }
 
   return request(

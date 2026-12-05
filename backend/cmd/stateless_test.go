@@ -1,5 +1,5 @@
 /*
-Copyright 2025 The Kubernetes Authors.
+Copyright 2025 The Kubernetes Authors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -270,6 +270,79 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &config))
 	assert.Greater(t, len(config.Clusters), 0, "expected valid clusters to be returned despite the invalid entry")
+}
+
+//nolint:funlen // Table-driven test verifying JSON error details for different failure modes
+func TestParseKubeConfigReturnsSetupErrorDetailsAsJSON(t *testing.T) {
+	invalidCAKubeconfig := base64.StdEncoding.EncodeToString([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: prod-cluster
+  cluster:
+    server: https://example.invalid
+    certificate-authority-data: "!!!not-base64!!!"
+contexts:
+- name: prod
+  context:
+    cluster: prod-cluster
+    user: prod-user
+users:
+- name: prod-user
+  user:
+    token: test-token
+`))
+
+	tests := []struct {
+		name        string
+		kubeconfigs []string
+		wantContain string
+	}{
+		{
+			name:        "invalid certificate authority data",
+			kubeconfigs: []string{invalidCAKubeconfig},
+			wantContain: "Invalid base64 encoding in certificate-authority-data",
+		},
+		{
+			name:        "invalid base64 payload",
+			kubeconfigs: []string{"not-valid-base64-!!!"},
+			wantContain: "error decoding base64 kubeconfig",
+		},
+		{
+			name:        "deduplicates repeated error lines",
+			kubeconfigs: []string{"not-valid-base64-!!!", "not-valid-base64-!!!"},
+			wantContain: "error decoding base64 kubeconfig",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigStore:       kubeconfig.NewContextStore(),
+					},
+					Cache: cache.New[interface{}](),
+				},
+			}
+			handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
+
+			resp, err := getResponseFromRestrictedEndpoint(handler, http.MethodPost, "/parseKubeConfig", map[string]any{
+				"kubeconfigs": tc.kubeconfigs,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, http.StatusBadRequest, resp.Code)
+			assert.Contains(t, resp.Header().Get("Content-Type"), "application/json")
+
+			var errBody struct {
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &errBody))
+			assert.Contains(t, errBody.Message, tc.wantContain)
+			assert.Equal(t, 1, strings.Count(errBody.Message, tc.wantContain))
+		})
+	}
 }
 
 //nolint:funlen // Test covers setup, request dispatch, and response assertions

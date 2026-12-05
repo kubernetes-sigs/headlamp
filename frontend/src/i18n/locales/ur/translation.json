@@ -334,6 +334,7 @@
   "Finish": "مکمل کریں",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "فہرست میں {{ clusterNames }} نامی دہرایا گیا کلسٹر موجود ہے، براہ کرم context کا نام تبدیل کریں",
   "Error setting up clusters, please load a valid kubeconfig file": "کلسٹرز ترتیب دینے میں خرابی، براہ کرم درست kubeconfig فائل لوڈ کریں",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

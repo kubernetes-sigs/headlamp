@@ -334,6 +334,7 @@
   "Finish": "முடிக்கவும்",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "நகல் க்ளஸ்டர்: பட்டியலில் {{ clusterNames }}. கான்டெக்ஸ்ட் பெயரைத் திருத்தவும்.",
   "Error setting up clusters, please load a valid kubeconfig file": "க்ளஸ்டர்களை அமைப்பதில் பிழை, தயவுசெய்து சரியான கியூப்கான்ஃபிக் கோப்பை ஏற்றவும்",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

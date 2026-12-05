@@ -334,6 +334,7 @@
   "Finish": "Slutför",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "Dubblettkluster: {{ clusterNames }} i listan. Redigera sammanhangsnamnet.",
   "Error setting up clusters, please load a valid kubeconfig file": "Fel vid konfiguration av kluster. Läs in en giltig kubeconfig-fil",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

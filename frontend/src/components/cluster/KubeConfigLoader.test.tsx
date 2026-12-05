@@ -297,6 +297,58 @@ describe('KubeConfigLoader', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('shows backend validation details when cluster setup returns 400', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = Object.assign(
+      new Error(
+        "Bad Request - Error in cluster 'valid': Unable to read certificate authority. Please ensure the CA file exists and is readable."
+      ),
+      { status: 400 }
+    );
+    vi.mocked(setCluster).mockRejectedValueOnce(err);
+    const { input } = renderLoader();
+    await importFiles(input, [file('valid.yaml', config('valid'))]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Error setting up clusters, please load a valid kubeconfig file'
+    );
+    expect(within(alert).getByRole('listitem')).toHaveTextContent(
+      "Error in cluster 'valid': Unable to read certificate authority. Please ensure the CA file exists and is readable."
+    );
+    expect(alert).not.toHaveTextContent('Bad Request -');
+  });
+
+  it('does not blame the kubeconfig file when cluster setup fails due to a server or network error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = Object.assign(new Error('Network error: Failed to fetch'), { status: 502 });
+    vi.mocked(setCluster).mockRejectedValueOnce(err);
+    const { input } = renderLoader();
+    await importFiles(input, [file('valid.yaml', config('valid'))]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Error setting up clusters');
+    expect(alert).not.toHaveTextContent('please load a valid kubeconfig file');
+    expect(within(alert).getByRole('listitem')).toHaveTextContent('Network error: Failed to fetch');
+  });
+
+  it('clears configuration error details when returning to choose another file', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = Object.assign(new Error('Bad Request - Error in cluster: invalid config'), {
+      status: 400,
+    });
+    vi.mocked(setCluster).mockRejectedValueOnce(err);
+    const { input } = renderLoader();
+    await importFiles(input, [file('valid.yaml', config('valid'))]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('listitem')).toHaveTextContent(
+      'Error in cluster: invalid config'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('handles large UTF-8 files and anonymous contexts', async () => {
     const { input } = renderLoader();
     const name = 'développement-日本語';
