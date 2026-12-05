@@ -77,6 +77,31 @@ func lockKubeConfigFile(ctx context.Context, configPath string) (bool, *flock.Fl
 	return locked, fileLock, err
 }
 
+// WithKubeConfigFileLock holds the origin-file lock across a read-modify-write operation.
+func WithKubeConfigFileLock(path string, update func() error) error {
+	return withKubeConfigLocks(path, func() error {
+		lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+		defer cancel()
+
+		locked, fileLock, err := lockKubeConfigFile(lockCtx, path)
+		if err != nil || !locked {
+			if err == nil {
+				err = fmt.Errorf("failed to acquire file lock for %q within %s", path, timeoutForLock)
+			}
+
+			return fmt.Errorf("locking kubeconfig file %q: %w", path, err)
+		}
+
+		defer func() {
+			if unlockErr := fileLock.Unlock(); unlockErr != nil {
+				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
+			}
+		}()
+
+		return update()
+	})
+}
+
 // ModifyConfigFile holds the shared file lock across loading, modifying, writing
 // and publishing the committed kubeconfig to optional callbacks.
 func ModifyConfigFile(

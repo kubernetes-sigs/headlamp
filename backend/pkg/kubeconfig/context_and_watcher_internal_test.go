@@ -148,7 +148,7 @@ func TestInClusterAndSplitHelpers(t *testing.T) {
 				"bad":  {Cluster: "missing", AuthInfo: "u1"},
 			},
 		}
-		ctxs, errs := LoadContextsFromAPIConfig(cfg, true)
+		ctxs, errs := LoadContextsFromAPIConfig(cfg, KubeConfig, true)
 		assert.Len(t, ctxs, 1)
 		assert.Len(t, errs, 1)
 	})

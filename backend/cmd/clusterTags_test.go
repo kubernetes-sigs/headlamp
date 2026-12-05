@@ -223,7 +223,8 @@ func TestClusterTagsRenamePreservesContextIdentity(t *testing.T) {
 	}))
 
 	config := api.NewConfig()
-	config.Contexts["original"] = &api.Context{}
+	config.Clusters["original-cluster"] = &api.Cluster{Server: "https://example.com"}
+	config.Contexts["original"] = &api.Context{Cluster: "original-cluster"}
 	require.NoError(t, updateHeadlampInfo(config.Contexts["original"], map[string]interface{}{
 		"customName": "after", "tags": map[string]string{"env": "prod"},
 	}))
@@ -231,7 +232,7 @@ func TestClusterTagsRenamePreservesContextIdentity(t *testing.T) {
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
 	}}
-	require.Empty(t, cfg.updateCustomContextToCache(config, "before", "original", "kubeconfig"))
+	require.Empty(t, cfg.updateCustomContextToCacheFromConfig(config, "before", "original", "kubeconfig"))
 
 	renamed, err := store.GetContext("after")
 	require.NoError(t, err)
