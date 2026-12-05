@@ -1,0 +1,4 @@
+replicaCount: 2
+clusterTerminal:
+  enabled: true
+  backendURL: https://headlamp.default.svc:4466

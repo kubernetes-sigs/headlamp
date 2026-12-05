@@ -1,0 +1,12 @@
+clusterTerminal:
+  enabled: true
+  namespace: headlamp-terminals
+  createNamespace: true
+  backendURL: https://headlamp.default.svc:4466
+  rbac:
+    create: true
+    user: alice@example.com
+  networkPolicy:
+    create: true
+    backendPorts:
+      - 4466

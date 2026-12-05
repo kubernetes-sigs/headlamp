@@ -152,6 +152,60 @@ $ helm upgrade my-headlamp headlamp/headlamp \
 | config.tlsCertPath | string | `""`                  | Certificate for serving TLS                                               |
 | config.tlsKeyPath  | string | `""`                  | Key for serving TLS                                                       |
 
+### Cluster Terminal
+
+The in-cluster terminal is disabled by default. It provisions Pods only on the
+Headlamp hosting cluster and uses the authenticated requester's bearer token
+for Pod creation, lifecycle requests, and `pods/exec`. Headlamp's
+service-account identity is not used as a confused deputy, and the service-account
+token is never mounted in a terminal Pod. Headlamp verifies the requester's
+identity with a hosting-cluster `SelfSubjectReview` immediately before provisioning.
+The in-cluster terminal therefore requires Kubernetes 1.28 or later, which
+provides the `authentication.k8s.io/v1` `SelfSubjectReview` API.
+Dynamic connections are always unsupported. Remote kubeconfig, Cluster
+Inventory, and Discovered connections are also unavailable as separate terminal
+targets. A non-in-cluster presentation is admitted only when its endpoint and CA
+trust exactly identify the already-trusted in-cluster endpoint; in that case,
+the terminal still uses the verified hosting connection.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| clusterTerminal.enabled | bool | `false` | Enable the in-cluster Pod terminal |
+| clusterTerminal.namespace | string | `"headlamp-terminals"` | Namespace used for terminal Pods |
+| clusterTerminal.createNamespace | bool | `true` | Create the terminal namespace |
+| clusterTerminal.image | string | `"alpine/k8s:1.31.4"` | Terminal image with a shell, kubectl, and Helm |
+| clusterTerminal.backendURL | string | `""` | Pod-reachable HTTPS Headlamp URL |
+| clusterTerminal.caCertFile | string | `""` | Mounted CA file for the terminal backend certificate |
+| clusterTerminal.trustedIssuerURLs | string | `""` | Comma-separated trusted issuer URLs for multi-replica revocation |
+| clusterTerminal.issuerSigningKeyFile | string | `""` | Mounted random shared issuer signing key of at least 32 bytes |
+| clusterTerminal.rbac.create | bool | `false` | Create a least-privilege namespaced Role and single-user RoleBinding |
+| clusterTerminal.rbac.user | string | `""` | Exact Kubernetes username allowed to create/get/exec/delete terminal Pods |
+| clusterTerminal.networkPolicy.create | bool | `false` | Restrict terminal egress to DNS and the Headlamp backend |
+| clusterTerminal.networkPolicy.backendPorts | list | `[4466]` | Headlamp Pod ports reachable by terminals |
+
+The terminal URL must be HTTPS with a valid certificate. Mount
+`clusterTerminal.caCertFile` and `issuerSigningKeyFile` through `volumes` and
+`volumeMounts` when private trust or cross-replica revocation is configured.
+Generate the signing key from a cryptographically secure random source.
+In-cluster terminals currently require `replicaCount: 1`; terminal aliases are
+replica-local, and the chart rejects a larger replica count for this feature.
+When `clusterTerminal.rbac.create` is true, exactly one explicit user must be
+supplied. The generated Role is namespace-scoped and does not bind Headlamp's
+service account or grant Pod list access. Headlamp manages only the Pod it creates.
+Use a separate terminal namespace per user; shared groups or
+multi-user bindings can otherwise exec into peer terminal Pods. A NetworkPolicy
+can additionally prevent every Pod in the terminal namespace from reaching
+arbitrary workloads; its DNS and Headlamp-backend egress selectors are
+intentionally narrow. Chart-created namespaces enforce the restricted Pod
+Security standard. If `createNamespace` is false, the operator must apply
+equivalent Pod Security admission labels to the existing namespace.
+
+The generated NetworkPolicy permits the configured backend ports only on Pods
+selected as Headlamp. A separate ingress controller or other TLS proxy is not
+covered by that selector, so it requires an additional narrowly scoped egress
+rule. A TLS-terminating sidecar in the Headlamp Pod must instead expose its port
+in `networkPolicy.backendPorts` (for example, alongside the default `4466`).
+
 When `config.unsafeUseServiceAccountToken` is enabled, the token file must be
 mounted and readable in the Headlamp container. The default path is provided by
 `automountServiceAccountToken`; custom paths require a matching projected
