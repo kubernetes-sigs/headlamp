@@ -18,6 +18,7 @@ package kubeconfig
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -162,8 +163,11 @@ type Context struct {
 	Source            int                        `json:"source"`
 	OidcConf          *OidcConfig                `json:"oidcConfig"`
 	proxy             *httputil.ReverseProxy     `json:"-"`
-	Internal          bool                       `json:"internal"`
-	Error             string                     `json:"error"`
+	// connectionGeneration is updated with successful proxy setup, including
+	// watcher reloads after credential-file changes. It contains no credentials.
+	connectionGeneration string
+	Internal             bool   `json:"internal"`
+	Error                string `json:"error"`
 	// KubeConfigPath is the file path for the kubeconfig file.
 	KubeConfigPath string `json:"kubeConfigPath"`
 	// KubeConfigContextName is the original on-disk context key, before display-name changes.
@@ -223,6 +227,7 @@ func (c *Context) Copy() *Context {
 		KubeConfigContextName: c.KubeConfigContextName,
 		ClusterID:             c.ClusterID,
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
+		connectionGeneration:  c.ConnectionGeneration(),
 	}
 }
 
@@ -984,6 +989,17 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 	return nil
 }
 
+// ConnectionGeneration returns a stable observation of this loaded connection.
+// The existing credential/config watcher creates a new generation on successful
+// reload. Configuration polling only reads this bounded per-context state; it
+// never loads or fingerprints credential files itself.
+func (c *Context) ConnectionGeneration() string {
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+
+	return c.connectionGeneration
+}
+
 // SetupProxy sets up a reverse proxy for the context.
 //
 // When the context has an API proxy configured, the reverse proxy targets the
@@ -998,6 +1014,9 @@ func (c *Context) SetupProxy() error {
 
 	// A failed setup leaves no proxy behind, so a stale one is never used.
 	c.proxy = proxy
+	if err == nil {
+		c.connectionGeneration = rand.Text()
+	}
 
 	return err
 }
