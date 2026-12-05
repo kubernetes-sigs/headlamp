@@ -175,6 +175,23 @@ Or, add a component to the bottom of a details view with
 - Example plugin: [How To set a Details View Section](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/details-view)
 - API reference: [registerDetailsViewSection](../../api/plugin/registry/functions/registerdetailsviewsection)
 
+### Discovered Clusters
+
+Use [`K8s.useClustersConf()`](../../api/modules/lib_k8s.md#useclustersconf)
+to find the clusters that Headlamp has configured. Clusters discovered from
+Kubernetes resources include `meta_data.discoveryOrigin`. For example, an
+inventory plugin can find ClusterProfile-derived clusters by looking for
+`clusterprofiles` in the `multicluster.x-k8s.io` API group. Pass their
+`Cluster.name` values to resource hooks such as
+`K8s.ResourceClasses.Pod.useList({ clusters })`.
+
+To read the ClusterProfile itself, use a resource hook on the management cluster
+named in `discoveryOrigin.cluster`, in the recorded resource namespace. If the
+name is empty, skip the read. Headlamp could not identify a connection to the
+management cluster, for example because a browser kubeconfig uses its name. Match
+the resource by UID so that a replacement with the same name is distinguished
+from the original. The read uses the management cluster's normal authentication.
+
 ### Dynamic Clusters
 
 Set a cluster dynamically, instead of from a configuration file, with

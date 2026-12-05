@@ -29,7 +29,7 @@ import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
-import { setConfig } from '../../redux/configSlice';
+import { setClusterUseToken } from '../../redux/configSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import { ClusterDialog } from '../cluster/Chooser';
 import { DialogTitle } from '../common/Dialog';
@@ -233,16 +233,8 @@ function AuthChooser({ children }: AuthChooserProps) {
                 setError(null);
               }
 
-              cluster.useToken = useToken;
-              dispatch(setConfig({ clusters: { ...clusters } }));
-              // If we don't require a token, then we just move to the attempted URL or root.
+              dispatch(setClusterUseToken({ cluster, useToken }));
               if (!useToken) {
-                history.replace(from);
-              }
-
-              // If we reach this point, then we know whether or not we need a token. If we don't,
-              // just redirect.
-              if (cluster.useToken === false) {
                 history.replace(from);
               } else if (!clusterAuthType) {
                 // we know that it requires token and also doesn't have oidc configured

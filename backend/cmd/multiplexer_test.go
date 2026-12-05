@@ -261,12 +261,12 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Cluster: &api.Cluster{Server: "https://user.example.com"},
 	}))
 
-	context, err := m.getClusterContextWithFallback(cluster, userID)
+	context, err := m.resolveSubscriptionContext(cluster, userID, "")
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://user.example.com", context.Cluster.Server)
 
-	context, err = m.getClusterContextWithFallback(cluster, "other-user")
+	context, err = m.resolveSubscriptionContext(cluster, "other-user", "")
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://global.example.com", context.Cluster.Server)
@@ -277,7 +277,7 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Name:    statelessContextKey(cluster, userID),
 		Cluster: &api.Cluster{Server: "https://only-user.example.com"},
 	}))
-	context, err = userMultiplexer.getClusterContextWithFallback(cluster, userID)
+	context, err = userMultiplexer.resolveSubscriptionContext(cluster, userID, "")
 	require.NoError(t, err)
 	require.Equal(t, "https://only-user.example.com", context.Cluster.Server)
 }
@@ -961,7 +961,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test successful connection establishment
 	conn, err := m.establishClusterConnectionContext(
-		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"watch=true", "watch=true", "", nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 	assert.Equal(t, "test-cluster", conn.ClusterID)
@@ -971,7 +972,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test with invalid cluster
 	conn, err = m.establishClusterConnectionContext(
-		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), m.createConnectionKey("non-existent", "/api/v1/pods", "test-user", clientConn),
+		"watch=true", "watch=true", "", nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
 }
@@ -1015,11 +1017,8 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	requestToken := "proxy-token"
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
-		"test-cluster",
-		"test-user",
-		"/api/v1/pods",
-		"watch=true", "watch=true",
-		clientConn,
+		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"watch=true", "watch=true", "",
 		&requestToken,
 	)
 	require.NoError(t, err)
@@ -1086,11 +1085,8 @@ func TestEstablishClusterConnectionUsesAPIProxy(t *testing.T) {
 	oidcBearer := "user-oidc"
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
-		"test-cluster",
-		"test-user",
-		"/api/v1/pods",
-		"watch=true", "watch=true",
-		clientConn,
+		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"watch=true", "watch=true", "",
 		&oidcBearer,
 	)
 	require.NoError(t, err)

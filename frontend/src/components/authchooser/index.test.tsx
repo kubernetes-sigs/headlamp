@@ -22,7 +22,7 @@ import { MemoryRouter, Route, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';
-import { setConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import AuthChooser, { PureAuthChooser } from './index';
 
@@ -457,6 +457,78 @@ describe('AuthChooser component', () => {
     });
     expect(vi.mocked(testAuth)).not.toHaveBeenCalled();
   });
+
+  it.each(['loading', 'shadowed'])(
+    'preserves the discovery origin when saving auth while the management route is %s',
+    async state => {
+      const realK8s = await vi.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
+      vi.mocked(useClustersConf).mockImplementation(realK8s.useClustersConf);
+      const previous = store.getState().config;
+      const hub = { name: 'hub', auth_type: '' };
+      const origin = {
+        cluster: hub.name,
+        entryKey: 'member',
+        resource: {
+          apiVersion: 'example.io/v1',
+          plural: 'fleets',
+          namespace: 'default',
+          name: 'fleet',
+          uid: '123',
+        },
+      };
+      const member = {
+        name: 'test-cluster',
+        auth_type: '',
+        meta_data: { discoveryOrigin: origin },
+      };
+      store.dispatch(
+        setConfig({ clusters: { hub, [member.name]: member }, isDynamicClusterEnabled: true })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters:
+            state === 'loading' ? null : { hub: { ...hub, server: 'https://browser.example' } },
+        })
+      );
+      vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+      try {
+        render(
+          <Provider store={store}>
+            <ThemeProvider theme={theme}>
+              <QueryClientProvider client={queryClient}>
+                <MemoryRouter
+                  initialEntries={[{ pathname: '/auth', state: { from: { pathname: '/target' } } }]}
+                >
+                  <Route path="/auth">
+                    <AuthChooser />
+                  </Route>
+                  <Route path="/target">
+                    <CurrentPath />
+                  </Route>
+                </MemoryRouter>
+              </QueryClientProvider>
+            </ThemeProvider>
+          </Provider>
+        );
+        await waitFor(() =>
+          expect(screen.getByTestId('current-route')).toHaveTextContent('/target')
+        );
+        expect(store.getState().config.clusters?.[member.name]).toMatchObject({
+          useToken: false,
+          meta_data: { discoveryOrigin: origin },
+        });
+        expect(store.getState().config.clusters?.hub).toEqual(hub);
+      } finally {
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    }
+  );
 
   it('handles non-OIDC cluster: redirects to from on testAuth success, or token on 401, or error on 504', async () => {
     store.dispatch(

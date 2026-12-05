@@ -20,6 +20,7 @@ import configReducer, {
   defaultTableRowsPerPageOptions,
   initialState,
   setAppSettings,
+  setClusterUseToken,
   setConfig,
   setStatelessConfig,
 } from './configSlice';
@@ -36,6 +37,22 @@ describe('configSlice', () => {
     };
     const nextState = configReducer(initialState, setConfig({ clusters }));
     expect(nextState.clusters).toEqual(clusters);
+  });
+
+  it('stores the auth result on the browser connection that shadows a registered connection', () => {
+    const server = { name: 'shared', server: 'https://server.example', auth_type: '' };
+    const browser = { ...server, server: 'https://browser.example' };
+    const state = {
+      ...initialState,
+      clusters: { shared: server },
+      statelessClusters: { shared: browser },
+    };
+    const result = configReducer(state, setClusterUseToken({ cluster: browser, useToken: true }));
+    expect(result.statelessClusters?.shared.useToken).toBe(true);
+    expect(result.clusters?.shared).toEqual(server);
+    expect(configReducer(result, setClusterUseToken({ cluster: server, useToken: false }))).toBe(
+      result
+    );
   });
 
   it('updates source definitions independently and keeps them on partial config updates', () => {

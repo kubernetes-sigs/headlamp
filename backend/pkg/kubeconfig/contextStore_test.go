@@ -155,6 +155,66 @@ func TestContextStoreListeners(t *testing.T) {
 	require.True(t, afterPanicCalled)
 }
 
+func TestDiscoveryRootsChangedIgnoresInternalAndDiscoveredConnections(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	changes := store.DiscoveryRootsChanged()
+
+	internal := &kubeconfig.Context{Name: "private", Internal: true}
+	discovered := &kubeconfig.Context{Name: "spoke", Discovery: &kubeconfig.DiscoveryOrigin{}}
+	require.NoError(t, store.AddContextWithKeyAndTTL(internal, internal.Name, time.Minute))
+	require.NoError(t, store.AddContext(discovered))
+	require.NoError(t, store.UpdateContextIfCurrent(internal, internal.Copy()))
+	require.NoError(t, store.RemoveContext(internal.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("internal and discovered connections woke root discovery")
+	default:
+	}
+
+	root := &kubeconfig.Context{Name: discovered.Name}
+	replaced, err := store.ReplaceContext(root.Name, discovered, root)
+	require.NoError(t, err)
+	require.True(t, replaced)
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.AddContext(discovered))
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.RemoveContext(discovered.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("removing a discovered connection woke root discovery")
+	default:
+	}
+}
+
+func TestRemovingExpiredRootStillWakesDiscovery(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	root := &kubeconfig.Context{Name: "seed"}
+	require.NoError(t, store.AddContext(root))
+
+	changes := store.DiscoveryRootsChanged()
+	require.NoError(t, store.UpdateTTL(root.Name, -time.Second))
+	_, err := store.GetContext(root.Name)
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	require.NoError(t, store.RemoveContext(root.Name))
+	requireRootChange(t, changes)
+}
+
+func requireRootChange(t *testing.T, changes <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-changes:
+	default:
+		t.Fatal("store root change was not signalled")
+	}
+}
+
 func TestContextStoreGetContextKeys(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 

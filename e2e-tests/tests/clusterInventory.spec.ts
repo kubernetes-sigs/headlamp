@@ -20,7 +20,24 @@ const backendToken = process.env.HEADLAMP_TEST_BACKEND_TOKEN || 'headlamp';
 const shouldRun = process.env.HEADLAMP_CLUSTER_INVENTORY_E2E === 'true';
 const requestOptions = { headers: { 'X-HEADLAMP_BACKEND-TOKEN': backendToken } };
 
-for (const source of ['cluster_inventory', 'cluster_api']) {
+const discoverySources = [
+  {
+    source: 'cluster_inventory',
+    apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+    plural: 'clusterprofiles',
+    name: 'inventory-test2',
+    entryKey: 'headlamp-e2e',
+  },
+  {
+    source: 'cluster_api',
+    apiVersion: 'cluster.x-k8s.io/v1beta2',
+    plural: 'clusters',
+    name: 'capi-test2',
+    entryKey: 'default',
+  },
+];
+
+for (const { source, apiVersion, plural, name, entryKey } of discoverySources) {
   test.describe(`Discovery ${source}`, () => {
     test.skip(!shouldRun, 'Set HEADLAMP_CLUSTER_INVENTORY_E2E=true to run Cluster Inventory E2E');
 
@@ -37,7 +54,7 @@ for (const source of ['cluster_inventory', 'cluster_api']) {
         expect.arrayContaining([expect.objectContaining({ id: source, configured: true })])
       );
       expect(clusters[0].meta_data.presentation).toMatchObject({
-        displayName: source === 'cluster_inventory' ? 'inventory-test2' : 'capi-test2',
+        displayName: name,
         fields: { namespace: 'kube-system', root: 'in-cluster' },
       });
       const origin =
@@ -46,18 +63,23 @@ for (const source of ['cluster_inventory', 'cluster_api']) {
           : clusters[0].meta_data.clusterAPI.cluster;
       expect(origin).toMatchObject({
         namespace: 'kube-system',
-        name: source === 'cluster_inventory' ? 'inventory-test2' : 'capi-test2',
+        name,
       });
       return encodeURIComponent(clusters[0].name);
     }
 
-    async function signIn(page: import('@playwright/test').Page, cluster: string, email: string) {
+    async function signIn(
+      page: import('@playwright/test').Page,
+      cluster: string,
+      email: string,
+      landingPath: '/config' | '/'
+    ) {
       await page.goto(`/oidc?cluster=${cluster}`);
       await page.locator('input[name="login"]').fill(email);
       await page.locator('input[name="password"]').fill('headlamp-e2e-password');
       await page.getByRole('button', { name: /login/i }).click();
       await page.waitForURL(url => url.pathname === '/auth' || url.pathname.startsWith('/c/'));
-      await page.goto('/');
+      await page.goto(landingPath);
     }
 
     test('discovers OIDC clusters and rejects requests without a user credential', async ({
@@ -73,7 +95,8 @@ for (const source of ['cluster_inventory', 'cluster_api']) {
 
     test('uses the signed-in users RBAC for HTTP and WebSocket access', async ({ page }) => {
       const cluster = await inventoryCluster(page.request);
-      await signIn(page, cluster, 'headlamp-e2e@example.com');
+      // Use a same-origin API document for the raw WebSocket, without loading UI plugins.
+      await signIn(page, cluster, 'headlamp-e2e@example.com', '/config');
       const path = `/clusters/${cluster}/api/v1/namespaces/inventory-demo/pods`;
       const response = await page.request.get(path, requestOptions);
       expect(response.status()).toBe(200);
@@ -109,9 +132,62 @@ for (const source of ['cluster_inventory', 'cluster_api']) {
       expect(JSON.parse(event).type).toBe('ADDED');
     });
 
+    test('a plugin finds the connection by discovery origin and lists its Pods', async ({
+      page,
+      request,
+    }) => {
+      const namespace = 'kube-system';
+      const response = await request.get(
+        `/clusters/main/apis/${apiVersion}/namespaces/${namespace}/${plural}/${name}`,
+        {
+          headers: {
+            ...requestOptions.headers,
+            Authorization: `Bearer ${process.env.HEADLAMP_TEST_TOKEN}`,
+          },
+        }
+      );
+      expect(response.status()).toBe(200);
+      const { metadata } = await response.json();
+      expect(metadata.uid).toMatch(/\S/);
+
+      const cluster = await inventoryCluster(request);
+      await signIn(page, cluster, 'headlamp-e2e@example.com', '/');
+      await page.waitForFunction(() => 'pluginLib' in window);
+      await page.evaluate(
+        discoveryOrigin => {
+          const { K8s, Lodash, React, registerAppBarAction } = (window as any).pluginLib;
+          registerAppBarAction(function DiscoveredPods() {
+            const connection = Lodash.find(K8s.useClustersConf(), {
+              meta_data: { discoveryOrigin },
+            });
+            const { items } = K8s.ResourceClasses.Pod.useList({
+              clusters: connection ? [connection.name] : [],
+              namespace: 'inventory-demo',
+            });
+            return React.createElement(
+              'output',
+              { 'aria-label': 'Discovered Pods' },
+              connection
+                ? items?.map((pod: { getName(): string }) => pod.getName()).join(', ')
+                : `No connection for ${discoveryOrigin.resource.name} (${discoveryOrigin.resource.uid})`
+            );
+          });
+        },
+        {
+          cluster: 'main',
+          resource: { apiVersion, plural, namespace, name, uid: metadata.uid },
+          entryKey,
+        }
+      );
+
+      await expect(page.getByRole('status', { name: 'Discovered Pods' })).toHaveText(
+        /^inventory-demo-/
+      );
+    });
+
     test('denies a different OIDC user without the reader role', async ({ page }) => {
       const cluster = await inventoryCluster(page.request);
-      await signIn(page, cluster, 'forbidden-e2e@example.com');
+      await signIn(page, cluster, 'forbidden-e2e@example.com', '/config');
       const response = await page.request.get(
         `/clusters/${cluster}/api/v1/namespaces/inventory-demo/pods`,
         requestOptions

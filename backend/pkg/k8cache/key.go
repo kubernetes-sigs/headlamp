@@ -13,7 +13,6 @@
 package k8cache
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,60 +22,12 @@ import (
 	"strings"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 // ContextCacheKey binds cached responses, authorization clients and watchers to
 // the same connection settings, while preserving stateless users' store keys.
 func ContextCacheKey(contextKey string, k *kubeconfig.Context) (string, error) {
-	if contextKey == "" || k == nil {
-		return "", fmt.Errorf("context key and context are required for caching")
-	}
-
-	var cluster api.Cluster
-	if k.Cluster != nil {
-		cluster = *k.Cluster
-	}
-
-	var authInfo api.AuthInfo
-
-	var execDetails struct {
-		Config                  runtime.Object
-		StdinUnavailable        bool
-		StdinUnavailableMessage string
-		PluginPolicy            api.PluginPolicy
-	}
-
-	if k.AuthInfo != nil {
-		authInfo = *k.AuthInfo
-		if authInfo.Exec != nil {
-			execDetails.Config = authInfo.Exec.Config
-			execDetails.StdinUnavailable = authInfo.Exec.StdinUnavailable
-			execDetails.StdinUnavailableMessage = authInfo.Exec.StdinUnavailableMessage
-			execDetails.PluginPolicy = authInfo.Exec.PluginPolicy
-		}
-	}
-
-	namespace := ""
-	if k.KubeContext != nil {
-		namespace = k.KubeContext.Namespace
-	}
-
-	connection, err := json.Marshal(struct {
-		Cluster   api.Cluster
-		AuthInfo  api.AuthInfo
-		Source    int
-		Namespace string
-		// These exec settings are excluded from AuthInfo's JSON.
-		ExecDetails any
-	}{cluster, authInfo, k.Source, namespace, execDetails})
-	if err != nil {
-		// Serialization errors may contain credential values supplied by an exec plugin.
-		return "", fmt.Errorf("could not identify connection settings for caching")
-	}
-
-	return fmt.Sprintf("%s\x00%x", contextKey, sha256.Sum256(connection)), nil
+	return k.ConnectionKey(contextKey)
 }
 
 // CacheKey identifies a representation of an API request within one connection.

@@ -41,6 +41,8 @@ type ContextStore interface {
 	AddContextWithKeyAndTTL(headlampContext *Context, key string, ttl time.Duration) error
 	UpdateTTL(key string, ttl time.Duration) error
 	AddListener(listener ContextChangeListener)
+	// DiscoveryRootsChanged closes when a possible discovery root is added, replaced or removed.
+	DiscoveryRootsChanged() <-chan struct{}
 	GetContextKeys() ([]string, error)
 	// ReplaceContext stores newContext under name, or removes the context stored
 	// under name if newContext is nil, but only if the context stored under name
@@ -54,7 +56,9 @@ type contextStore struct {
 	mu        sync.RWMutex
 	// writeMu serializes changes to the stored contexts, so that ReplaceContext
 	// checks and changes them atomically.
-	writeMu sync.Mutex
+	writeMu      sync.Mutex
+	rootNames    map[string]struct{}
+	rootsChanged chan struct{}
 }
 
 // NewContextStore creates a new ContextStore.
@@ -62,10 +66,19 @@ func NewContextStore() ContextStore {
 	c := cache.New[*Context]()
 
 	cs := &contextStore{
-		cache: c,
+		cache:     c,
+		rootNames: make(map[string]struct{}),
 	}
 
-	c.SetOnEvicted(func(key string, value *Context) {
+	c.SetOnEvicted(func(key string, _ *Context) {
+		cs.writeMu.Lock()
+		// Eviction callbacks run after the cache releases its lock. Leave a
+		// replacement that was stored under the same key to its own notification.
+		if _, err := c.Get(context.Background(), key); errors.Is(err, cache.ErrNotFound) {
+			cs.recordDiscoveryRoot(key, nil)
+		}
+		cs.writeMu.Unlock()
+
 		cs.notifyListeners()
 	})
 
@@ -81,6 +94,35 @@ func (c *contextStore) AddListener(listener ContextChangeListener) {
 	defer c.mu.Unlock()
 
 	c.listeners = append(c.listeners, listener)
+}
+
+func (c *contextStore) DiscoveryRootsChanged() <-chan struct{} {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	if c.rootsChanged == nil {
+		c.rootsChanged = make(chan struct{})
+	}
+
+	return c.rootsChanged
+}
+
+// recordDiscoveryRoot runs under writeMu after a successful mutation. Remember
+// eligible keys so an overwrite or removal notifies even if Get can no longer
+// return the old context (for example, after its TTL elapsed).
+func (c *contextStore) recordDiscoveryRoot(key string, current *Context) {
+	if current.IsDiscoveryRoot() {
+		c.rootNames[key] = struct{}{}
+	} else if _, wasRoot := c.rootNames[key]; wasRoot {
+		delete(c.rootNames, key)
+	} else {
+		return
+	}
+
+	if c.rootsChanged != nil {
+		close(c.rootsChanged)
+		c.rootsChanged = nil
+	}
 }
 
 func (c *contextStore) notifyListeners() {
@@ -109,18 +151,7 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 		return err
 	}
 
-	// Keep the stored context identifier consistent with the cache key.
-	headlampContext.Name = name
-
-	c.writeMu.Lock()
-	err = c.cache.Set(context.Background(), name, headlampContext)
-	c.writeMu.Unlock()
-
-	if err == nil {
-		c.notifyListeners()
-	}
-
-	return err
+	return c.AddContextWithKeyAndTTL(headlampContext, name, 0)
 }
 
 // storeName returns the name AddContext stores the context under: the custom
@@ -155,9 +186,16 @@ func storeName(headlampContext *Context) (string, error) {
 
 // UpdateContextIfCurrent cannot recreate an entry removed or replaced during a save.
 func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error {
+	c.writeMu.Lock()
+
 	err := c.cache.UpdateIf(context.Background(), expected.Name, updated, func(current *Context) bool {
 		return current == expected
 	})
+	if err == nil {
+		c.recordDiscoveryRoot(expected.Name, updated)
+	}
+	c.writeMu.Unlock()
+
 	if err == nil {
 		c.notifyListeners()
 	}
@@ -219,7 +257,11 @@ func (c *contextStore) GetContext(name string) (*Context, error) {
 // RemoveContext removes a context from the store.
 func (c *contextStore) RemoveContext(name string) error {
 	c.writeMu.Lock()
+
 	err := c.cache.Delete(context.Background(), name)
+	if err == nil {
+		c.recordDiscoveryRoot(name, nil)
+	}
 	c.writeMu.Unlock()
 
 	if err == nil {
@@ -235,7 +277,11 @@ func (c *contextStore) AddContextWithKeyAndTTL(headlampContext *Context, key str
 	headlampContext.Name = key
 
 	c.writeMu.Lock()
+
 	err := c.cache.SetWithTTL(context.Background(), key, headlampContext, ttl)
+	if err == nil {
+		c.recordDiscoveryRoot(key, headlampContext)
+	}
 	c.writeMu.Unlock()
 
 	if err == nil {
@@ -272,6 +318,9 @@ func (c *contextStore) ReplaceContext(name string, old, newContext *Context) (bo
 		}
 	}
 
+	if err == nil {
+		c.recordDiscoveryRoot(name, newContext)
+	}
 	c.writeMu.Unlock()
 
 	if err != nil {

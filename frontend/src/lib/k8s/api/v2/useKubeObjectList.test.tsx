@@ -49,6 +49,7 @@ vi.mock('./webSocket', () => ({
 vi.mock('./multiplexer', () => ({
   WebSocketManager: {
     subscribe: (...args: any[]) => mockSubscribe(...args),
+    resumeWatchAfterSnapshot: vi.fn(),
   },
 }));
 

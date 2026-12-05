@@ -39,6 +39,50 @@ import { Cluster, LabelSelector } from './cluster';
 import { KubeObjectClass } from './KubeObject';
 import Namespace from './namespace';
 
+it('exposes the management connection only once browser routes are known and its name is available', () => {
+  const hub: Cluster = { name: 'management', auth_type: '' };
+  const origin = {
+    cluster: hub.name,
+    resource: {
+      apiVersion: 'test/v1',
+      plural: 'profiles',
+      namespace: 'ns',
+      name: 'member',
+      uid: '123',
+    },
+    entryKey: 'access',
+  };
+  const member: Cluster = { name: 'member', auth_type: '', meta_data: { discoveryOrigin: origin } };
+  const store = configureStore({ reducer: { config: configReducer } });
+  store.dispatch(
+    setConfig({ clusters: { management: hub, member }, isDynamicClusterEnabled: true })
+  );
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(Provider, { store, children });
+  const { result } = renderHook(useClustersConf, { wrapper });
+  const currentOrigin = () => result.current?.member.meta_data?.discoveryOrigin;
+
+  expect(currentOrigin()).toEqual({ ...origin, cluster: '' });
+  act(() => {
+    store.dispatch(setStatelessConfig({ statelessClusters: { other: { ...hub, name: 'other' } } }));
+  });
+  expect(currentOrigin()).toEqual(origin);
+  act(() => {
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: { management: { ...hub, server: 'https://browser.example' } },
+      })
+    );
+  });
+  expect(result.current?.management.server).toBe('https://browser.example');
+  expect(currentOrigin()).toEqual({ ...origin, cluster: '' });
+  expect(store.getState().config.clusters?.member.meta_data?.discoveryOrigin).toEqual(origin);
+  act(() => {
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+  });
+  expect(currentOrigin()).toEqual(origin);
+});
+
 it('refreshes Home and Settings tags after a context save with unchanged names', async () => {
   const { useClusterTagStorage } = await import(
     '../../components/App/Settings/useClusterTagStorage'

@@ -28,6 +28,12 @@ Re-exports [Cluster](../interfaces/lib_k8s_cluster.Cluster.md)
 
 ___
 
+### ClusterDiscoveryOrigin
+
+Re-exports [ClusterDiscoveryOrigin](../interfaces/lib_k8s_cluster.ClusterDiscoveryOrigin.md)
+
+___
+
 ### BaseCondition
 
 Re-exports [BaseCondition](../interfaces/lib_k8s_cluster.BaseCondition.md)

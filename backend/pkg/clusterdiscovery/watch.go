@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 )
 
 // newRootState creates the watches of a root for each of its namespaces without starting
@@ -41,7 +42,10 @@ func (r *Runner) newRootState(
 ) (*rootState, bool) {
 	rootCtx, cancel := context.WithCancel(ctx)
 
-	state := &rootState{rootID: rootID, serverURL: serverURL, fingerprint: fingerprint, ctx: rootCtx, cancel: cancel}
+	state := &rootState{
+		rootID: rootID, serverURL: serverURL, fingerprint: fingerprint, clusterKey: root.clusterKey,
+		ctx: rootCtx, cancel: cancel,
+	}
 	for _, namespace := range root.namespaces {
 		watch, ok := r.newRootWatch(state, namespace, root.restConfig)
 		if !ok {
@@ -83,12 +87,23 @@ func (r *Runner) newRootWatch(state *rootState, namespace string, config *rest.C
 	for _, resource := range resources {
 		if resource.Resource == r.source.Descriptor().Resource {
 			watch.informer = resource.Informer
+			watch.pendingVerification = resource.pendingVerification
 		}
 	}
 
 	if watch.informer == nil {
 		return rootWatch{}, false
 	}
+
+	watch.owners = workqueue.NewTyped[types.NamespacedName]()
+	if watch.pendingVerification != nil {
+		watch.verifications = workqueue.NewTypedRateLimitingQueue(
+			workqueue.DefaultTypedControllerRateLimiter[types.NamespacedName](),
+		)
+		context.AfterFunc(state.ctx, watch.verifications.ShutDown)
+	}
+
+	context.AfterFunc(state.ctx, watch.owners.ShutDown)
 
 	for _, resource := range resources {
 		if err := r.addResourceHandlers(state, watch, resource); err != nil {
@@ -99,49 +114,104 @@ func (r *Runner) newRootWatch(state *rootState, namespace string, config *rest.C
 	return watch, true
 }
 
-// handleChange rebuilds the owners affected by a changed object, or prunes an owner that
-// was deleted. Events are ignored until the watch has synchronized and once the root is
-// no longer current.
+// handleChange queues keys. The worker always reads the current owner, including
+// when an earlier delete event now refers to an object that has been recreated.
 func (r *Runner) handleChange(
-	state *rootState,
-	watch rootWatch,
-	resource schema.GroupVersionResource,
-	obj interface{},
-	deleted bool,
+	state *rootState, watch rootWatch, resource schema.GroupVersionResource, obj interface{},
 ) {
-	r.mutationMu.Lock()
-	defer r.mutationMu.Unlock()
-
-	if state.ctx.Err() != nil || !r.isCurrentRoot(state) || !watch.hasSynced() {
+	if state.ctx.Err() != nil {
 		return
 	}
 
 	for _, owner := range r.source.OwnersForChange(resource, obj) {
-		if deleted && resource == r.source.Descriptor().Resource {
-			r.pruneOwner(state, makeOwnerKey(state.rootID, owner.Namespace+"/"+owner.Name))
-			continue
-		}
-
-		r.reconcileOwner(state, watch, owner)
+		watch.owners.Add(owner)
 	}
 }
 
-// reconcileObject reconciles the owner that obj itself represents.
-func (r *Runner) reconcileObject(state *rootState, watch rootWatch, obj interface{}) {
-	for _, owner := range objectOwner(obj) {
-		r.reconcileOwner(state, watch, owner)
+// syncCachedOwner immediately publishes or withdraws cache-only results. Pending
+// metadata cannot keep a previous owner incarnation or discovery root routable.
+func (r *Runner) syncCachedOwner(state *rootState, watch rootWatch, owner types.NamespacedName) {
+	r.mutationMu.Lock()
+	defer r.mutationMu.Unlock()
+
+	if state.ctx.Err() != nil || !r.isCurrentRoot(state) {
+		return
 	}
+
+	var snapshot Snapshot = watch
+	if watch.pendingVerification != nil {
+		observed := observedSnapshot{live: watch, objects: make(map[resourceKey]interface{})}
+
+		check := watch.pendingVerification(owner, observed)
+		if !observed.current() {
+			return
+		}
+
+		if check != nil {
+			key := makeOwnerKey(state.rootID, owner.String())
+			cluster := cachedOwner(observed, r.source.Descriptor().Resource, owner)
+			r.mu.Lock()
+			previous := r.owners[key]
+			r.mu.Unlock()
+
+			if cluster == nil || !r.ownerMatchesSelector(cluster) || previous.uid != cluster.GetUID() ||
+				previous.rootFingerprint != state.fingerprint {
+				r.pruneOwner(state, key)
+			}
+
+			watch.verifications.Add(owner)
+
+			return
+		}
+
+		snapshot = observed
+	}
+
+	r.reconcileOwner(state, watch, owner, snapshot)
+}
+
+// verifyOwner reads metadata outside the publication lock. A successful check
+// wakes the cache worker, which publishes only the current inputs.
+func (r *Runner) verifyOwner(state *rootState, watch rootWatch, owner types.NamespacedName) error {
+	observed := observedSnapshot{live: watch, objects: make(map[resourceKey]interface{})}
+
+	r.mutationMu.Lock()
+	check := watch.pendingVerification(owner, observed)
+	r.mutationMu.Unlock()
+
+	if check == nil || state.ctx.Err() != nil {
+		return nil
+	}
+
+	confirmed, err := check(state.ctx)
+	if err != nil {
+		return err
+	}
+
+	if confirmed {
+		watch.owners.Add(owner)
+		return nil
+	}
+
+	r.mutationMu.Lock()
+	defer r.mutationMu.Unlock()
+
+	if state.ctx.Err() == nil && r.isCurrentRoot(state) && observed.current() {
+		r.pruneOwner(state, makeOwnerKey(state.rootID, owner.String()))
+	}
+
+	return nil
 }
 
 // reconcileOwner publishes the connections the source builds for one owner and removes
 // those it no longer returns. An owner that is missing or excluded by the label
 // selector, or whose build fails, loses all of its connections.
-func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.NamespacedName) {
+func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.NamespacedName, snapshot Snapshot) {
 	key := makeOwnerKey(state.rootID, owner.Namespace+"/"+owner.Name)
-	obj, exists := watch.Get(r.source.Descriptor().Resource, owner)
+	resource := r.source.Descriptor().Resource
 
-	accessor, ok := obj.(metav1.Object)
-	if !exists || !ok || !r.ownerMatchesSelector(accessor) {
+	accessor := cachedOwner(snapshot, resource, owner)
+	if accessor == nil || !r.ownerMatchesSelector(accessor) {
 		r.pruneOwner(state, key)
 		return
 	}
@@ -150,17 +220,17 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 		return
 	}
 
-	generated, err := r.source.Build(state.rootID, owner, watch)
+	uid := accessor.GetUID()
+	generated, err := r.source.Build(state.rootID, owner, snapshot)
+
+	// The informer cache may advance during Build. Leave a deleted or replaced owner
+	// to its next event so the connection names match the data that produced them.
+	if current := cachedOwner(watch, resource, owner); current == nil || current.GetUID() != uid {
+		return
+	}
+
 	if err != nil {
-		logger.Log(
-			logger.LevelWarn,
-			map[string]string{
-				"discoverySource": r.source.Descriptor().ID,
-				"owner":           key,
-			},
-			err,
-			"discovery: could not build connection",
-		)
+		r.logOwnerError(key, err, "discovery: could not build connection")
 		r.pruneOwner(state, key)
 
 		return
@@ -168,20 +238,17 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 
 	names := make([]string, 0, len(generated))
 	for _, entry := range generated {
+		entry.Name = nameWithOwnerUID(entry.Name, uid)
+
 		context, err := r.loadGenerated(state.rootID, owner, entry)
 		if err != nil {
-			logger.Log(
-				logger.LevelWarn,
-				map[string]string{
-					"discoverySource": r.source.Descriptor().ID,
-					"owner":           key,
-				},
-				err,
-				"discovery: ignored invalid connection",
-			)
+			r.logOwnerError(key, err, "discovery: ignored invalid connection")
 
 			continue
 		}
+
+		context.Discovery.ClusterKey = state.clusterKey
+		context.Discovery.ResourceUID = string(uid)
 
 		if err = r.store.AddContext(context); err != nil {
 			logger.Log(logger.LevelWarn, map[string]string{"owner": key}, err, "discovery: failed to store connection")
@@ -190,17 +257,26 @@ func (r *Runner) reconcileOwner(state *rootState, watch rootWatch, owner types.N
 		names = append(names, context.Name)
 	}
 
-	r.removeContexts(r.recordSyncedOwner(state, key, names))
+	r.removeContexts(r.recordSyncedOwner(state, key, uid, names))
 }
 
-// handleOwnerDelete removes the connections of the owner that a deleted object represents.
-func (r *Runner) handleOwnerDelete(state *rootState, obj interface{}) {
-	r.mutationMu.Lock()
-	defer r.mutationMu.Unlock()
+func (r *Runner) logOwnerError(key string, err error, message string) {
+	logger.Log(logger.LevelWarn, map[string]string{
+		"discoverySource": r.source.Descriptor().ID,
+		"owner":           key,
+	}, err, message)
+}
 
-	for _, owner := range objectOwner(obj) {
-		r.pruneOwner(state, makeOwnerKey(state.rootID, owner.Namespace+"/"+owner.Name))
+// cachedOwner reads the metadata of the owner currently at a cache key.
+func cachedOwner(snapshot Snapshot, resource schema.GroupVersionResource, owner types.NamespacedName) metav1.Object {
+	obj, exists := snapshot.Get(resource, owner)
+	if !exists {
+		return nil
 	}
+
+	accessor, _ := obj.(metav1.Object)
+
+	return accessor
 }
 
 // ownerMatchesSelector reports whether an owner passes the configured label selector.
@@ -260,9 +336,9 @@ func (r *Runner) addResourceHandlers(state *rootState, watch rootWatch, resource
 	gvr := resource.Resource
 
 	_, err := resource.Informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj interface{}) { r.handleChange(state, watch, gvr, obj, false) },
-		UpdateFunc: func(_, obj interface{}) { r.handleChange(state, watch, gvr, obj, false) },
-		DeleteFunc: func(obj interface{}) { r.handleChange(state, watch, gvr, obj, true) },
+		AddFunc:    func(obj interface{}) { r.handleChange(state, watch, gvr, obj) },
+		UpdateFunc: func(_, obj interface{}) { r.handleChange(state, watch, gvr, obj) },
+		DeleteFunc: func(obj interface{}) { r.handleChange(state, watch, gvr, obj) },
 	})
 	if err != nil {
 		return err
