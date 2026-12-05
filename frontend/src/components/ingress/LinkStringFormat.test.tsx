@@ -41,6 +41,32 @@ function makeIngress(spec: KubeIngress['spec']) {
 const backend = { service: { name: 'test', port: { number: 80 } } };
 
 describe('LinkStringFormat', () => {
+  it('renders a wildcard host as text, not as a link', () => {
+    const item = makeIngress({
+      rules: [
+        { host: '*.example.com', http: { paths: [{ path: '/', pathType: 'Prefix', backend }] } },
+      ] as any,
+    });
+
+    render(<LinkStringFormat url="*.example.com" item={item} />);
+
+    expect(screen.getByText('*.example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('renders the path of a wildcard host as text, not as a link', () => {
+    const item = makeIngress({
+      rules: [
+        { host: '*.example.com', http: { paths: [{ path: '/api', pathType: 'Prefix', backend }] } },
+      ] as any,
+    });
+
+    render(<LinkStringFormat url="*.example.com" item={item} urlPath="/api" pathType="Prefix" />);
+
+    expect(screen.getByText('/api')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('renders the host without crashing when a rule carries no http block', () => {
     // spec.rules[].http is optional in networking.k8s.io/v1, so a rule may hold
     // only a host. The pathType lookup must not walk into an undefined http.

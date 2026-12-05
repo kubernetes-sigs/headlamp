@@ -60,14 +60,16 @@ export function LinkStringFormat({ url, item, urlPath, pathType }: LinkStringFor
    * Renders the "host" field as we intentionally do not supply a path.
    * If the url is set to * or undefined/empty, and the optional path is not used, print url
    */
-  if ((url === '*' || !url) && !urlPath) {
+  const hasNoLinkableHost = !url || url === '*' || url.startsWith('*.');
+
+  if (hasNoLinkableHost && !urlPath) {
     return <Typography>{url || ''}</Typography>;
   }
 
   /**
    * Renders the "path" field as we intentionally supply both a path and url.
    */
-  if ((url === '*' || !url) && urlPath) {
+  if (hasNoLinkableHost && urlPath) {
     return <Typography>{urlPath}</Typography>;
   } else {
     /*
