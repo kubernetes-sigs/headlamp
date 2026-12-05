@@ -60,6 +60,32 @@ const (
 	logFieldChart       = "chart"
 )
 
+// maxReleaseRequestBytes bounds the JSON body of the install, upgrade and
+// rollback requests. The body carries the base64 encoded chart values, so the
+// limit is well above what a release can store (a release is kept in a Secret
+// or ConfigMap, which Kubernetes limits to 1 MiB) and still rejects oversized
+// bodies instead of reading them fully into memory.
+const maxReleaseRequestBytes int64 = 4 * 1024 * 1024
+
+// decodeReleaseRequestBody decodes a JSON request body into dst, reading at
+// most maxReleaseRequestBytes from it.
+func decodeReleaseRequestBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxReleaseRequestBytes)
+
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
+// decodeErrorStatus returns 413 when err is caused by a request body larger
+// than the limit, and 400 for any other decoding or validation failure.
+func decodeErrorStatus(err error) int {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+
+	return http.StatusBadRequest
+}
+
 // Operation names used as the value of the "request" log field.
 const (
 	opGetRelease        = "get_release"
@@ -495,10 +521,10 @@ func (req *RollbackReleaseRequest) Validate() error {
 	return validate.Struct(req)
 }
 
-func decodeRollbackReleaseRequest(r *http.Request) (RollbackReleaseRequest, error) {
+func decodeRollbackReleaseRequest(w http.ResponseWriter, r *http.Request) (RollbackReleaseRequest, error) {
 	var req RollbackReleaseRequest
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeReleaseRequestBody(w, r, &req); err != nil {
 		return req, err
 	}
 
@@ -507,10 +533,10 @@ func decodeRollbackReleaseRequest(r *http.Request) (RollbackReleaseRequest, erro
 
 func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
 	// Parse request and validate
-	req, err := decodeRollbackReleaseRequest(r)
+	req, err := decodeRollbackReleaseRequest(w, r)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "validating request for rollback")
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), decodeErrorStatus(err))
 
 		return
 	}
@@ -624,10 +650,10 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 	// parse request
 	var req InstallRequest
 
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := decodeReleaseRequestBody(w, r, &req)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "parsing request for install")
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), decodeErrorStatus(err))
 
 		return
 	}
@@ -837,9 +863,9 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 	// Parse request and validate
 	var req UpgradeReleaseRequest
 
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := decodeReleaseRequestBody(w, r, &req)
 	if err != nil {
-		handleError(w, req.Name, err, "parsing request for upgrade release", http.StatusBadRequest)
+		handleError(w, req.Name, err, "parsing request for upgrade release", decodeErrorStatus(err))
 		return
 	}
 
