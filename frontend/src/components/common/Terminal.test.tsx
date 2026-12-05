@@ -465,6 +465,158 @@ describe('Terminal', () => {
       expect(writeSpy).toHaveBeenCalledWith('line1\r\nline2\r\n');
     });
 
+    it('decodes a multibyte character split across two messages', async () => {
+      let capturedOnData!: (d: ArrayBuffer) => void;
+      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const execSpy = vi.fn(async () => ({ cancel: () => {}, getSocket: () => null }));
+      const attachSpy = vi.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
+        capturedOnData = onData;
+        return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
+      });
+      const pod = createMockPod(execSpy, attachSpy);
+
+      render(
+        <TestContext>
+          <Terminal item={pod as any} open noDialog isAttach onClose={() => {}} />
+        </TestContext>
+      );
+
+      await act(() => new Promise(res => process.nextTick(res)));
+
+      act(() => {
+        capturedOnData(buildMessage(1, 'ready'));
+      });
+      writeSpy.mockClear();
+
+      // "€" is E2 82 AC in UTF-8; the stdout stream splits it after the second byte.
+      act(() => {
+        capturedOnData(new Uint8Array([1, 0xe2, 0x82]).buffer);
+        capturedOnData(new Uint8Array([1, 0xac]).buffer);
+      });
+
+      const written = writeSpy.mock.calls.map(call => call[0]).join('');
+      expect(written).toBe('€');
+    });
+
+    it('writes a cut-off character when the output ends, on failure and on successful exit', async () => {
+      let capturedOnData!: (d: ArrayBuffer) => void;
+      let capturedFailCb: (() => void) | undefined;
+      const onClose = vi.fn();
+      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const pod = {
+        ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
+        exec: async (_c: string, onData: (d: ArrayBuffer) => void, opts: any) => {
+          capturedOnData = onData;
+          capturedFailCb = opts.failCb;
+          return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
+        },
+      };
+      const replacement = String.fromCharCode(0xfffd);
+      const written = () => writeSpy.mock.calls.map(call => call[0]).join('');
+
+      render(
+        <TestContext>
+          <Terminal item={pod as any} open onClose={onClose} />
+        </TestContext>
+      );
+      await act(() => new Promise(res => process.nextTick(res)));
+
+      // stdout ends with the first two bytes of "€", then the exit status arrives
+      act(() => {
+        capturedOnData(buildMessage(1, 'ready'));
+        capturedOnData(new Uint8Array([1, 0xe2, 0x82]).buffer);
+        capturedOnData(buildMessage(3, JSON.stringify({ metadata: {}, status: 'Success' })));
+      });
+      expect(written()).toContain(replacement);
+      expect(onClose).toHaveBeenCalled();
+
+      // the same when the connection fails
+      writeSpy.mockClear();
+      act(() => {
+        capturedOnData(new Uint8Array([2, 0xe2, 0x82]).buffer);
+        capturedFailCb?.();
+      });
+      expect(written()).toContain(replacement);
+
+      // and for the server error channel of the next connection
+      await act(() => new Promise(res => process.nextTick(res)));
+      writeSpy.mockClear();
+      act(() => {
+        capturedOnData(new Uint8Array([3, 0xe2, 0x82]).buffer);
+        capturedFailCb?.();
+      });
+      expect(written()).toContain(replacement);
+    });
+
+    it('ignores a replaced connection, so it cannot touch the new one', async () => {
+      const connections: { onData: (d: ArrayBuffer) => void; failCb: () => void }[] = [];
+      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const pod = {
+        ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
+        exec: async (_c: string, onData: (d: ArrayBuffer) => void, opts: any) => {
+          connections.push({ onData, failCb: opts.failCb });
+          return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
+        },
+      };
+
+      render(
+        <TestContext>
+          <Terminal item={pod as any} open onClose={() => {}} />
+        </TestContext>
+      );
+      await act(() => new Promise(res => process.nextTick(res)));
+
+      // the first shell fails, so a second connection replaces the first one
+      act(() => connections[0].failCb());
+      await act(() => new Promise(res => process.nextTick(res)));
+      expect(connections).toHaveLength(2);
+      writeSpy.mockClear();
+
+      // the replaced connection still delivers output and fails late
+      act(() => {
+        connections[1].onData(new Uint8Array([1, 0xe2, 0x82]).buffer);
+        connections[0].onData(buildMessage(1, 'stale'));
+        connections[0].failCb();
+        connections[1].onData(new Uint8Array([1, 0xac]).buffer);
+      });
+      await act(() => new Promise(res => process.nextTick(res)));
+
+      expect(writeSpy.mock.calls.map(call => call[0]).join('')).toBe('€');
+      expect(connections).toHaveLength(2);
+    });
+
+    it('does not add the attach notice when the first message holds only part of a character', async () => {
+      let capturedOnData!: (d: ArrayBuffer) => void;
+      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const attachSpy = vi.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
+        capturedOnData = onData;
+        return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
+      });
+      const pod = createMockPod(
+        async () => ({ cancel: () => {}, getSocket: () => null }),
+        attachSpy
+      );
+
+      render(
+        <TestContext>
+          <Terminal item={pod as any} open noDialog isAttach onClose={() => {}} />
+        </TestContext>
+      );
+      await act(() => new Promise(res => process.nextTick(res)));
+      writeSpy.mockClear();
+
+      act(() => {
+        capturedOnData(new Uint8Array([1, 0xe2, 0x82]).buffer);
+        capturedOnData(new Uint8Array([1, 0xac]).buffer);
+      });
+
+      expect(writeSpy.mock.calls.map(call => call[0]).join('')).toBe('€');
+    });
+
     it('closes and cancels on successful exit error, and falls back through shells on failure', async () => {
       const onClose = vi.fn();
       const cancel = vi.fn();
