@@ -276,6 +276,62 @@ describe('ConditionList', () => {
         backgroundColor: successBg,
       });
     });
+
+    it.each([
+      'MemoryPressure',
+      'DiskPressure',
+      'PIDPressure',
+      'NetworkUnavailable',
+      'ReplicaFailure',
+    ])(
+      'colors negative-polarity condition %s with status="True" as error and "False" as success',
+      type => {
+        const conditions: KubeCondition[] = [
+          createMockCondition({ type, status: 'True', reason: 'SomethingWrong' }),
+          createMockCondition({ type: type.toLowerCase(), status: 'False', reason: 'AllGood' }),
+        ];
+
+        renderConditionList(conditions);
+
+        const labels = screen.getAllByText(new RegExp(type, 'i'));
+        expect(labels).toHaveLength(2);
+
+        const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
+        const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
+
+        // True is an error for negative-polarity conditions
+        expect(labels[0]).toHaveStyle({ backgroundColor: errorBg });
+        // False (case-insensitive) is success
+        expect(labels[1]).toHaveStyle({ backgroundColor: successBg });
+      }
+    );
+
+    it('does not invert the polarity of unrelated conditions that merely contain a negative type name', () => {
+      const conditions: KubeCondition[] = [
+        createMockWorkloadCondition({
+          type: 'CustomMemoryPressure',
+          status: 'True',
+          reason: 'CustomTrue',
+        }),
+        createMockWorkloadCondition({
+          type: 'CustomMemoryPressure',
+          status: 'False',
+          reason: 'CustomFalse',
+        }),
+      ];
+
+      renderConditionList(conditions);
+
+      const labels = screen.getAllByText('CustomMemoryPressure');
+      expect(labels).toHaveLength(2);
+
+      const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
+      const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
+
+      // Default positive rule still applies: True -> success, False -> error
+      expect(labels[0]).toHaveStyle({ backgroundColor: successBg });
+      expect(labels[1]).toHaveStyle({ backgroundColor: errorBg });
+    });
   });
 
   describe('Cell formatters and fallback handling', () => {
