@@ -69,6 +69,22 @@ describe('CreateServiceForm', () => {
       );
       expect((getByLabelText('External IPs') as HTMLInputElement).value).toBe('10.0.0.1, 10.0.0.2');
     });
+
+    it('adopts externalIPs replaced from outside, including after typing', () => {
+      const { getByLabelText, rerender } = render(
+        <CreateServiceForm resource={{ spec: { externalIPs: ['10.0.0.1'] } }} onChange={() => {}} />
+      );
+      const input = getByLabelText('External IPs') as HTMLInputElement;
+
+      rerender(
+        <CreateServiceForm resource={{ spec: { externalIPs: ['10.0.0.9'] } }} onChange={() => {}} />
+      );
+      expect(input.value).toBe('10.0.0.9');
+
+      fireEvent.change(input, { target: { value: '10.0.0.9, 10.0.0.10' } });
+      rerender(<CreateServiceForm resource={{ spec: {} }} onChange={() => {}} />);
+      expect(input.value).toBe('');
+    });
   });
 
   describe('Target Port field', () => {

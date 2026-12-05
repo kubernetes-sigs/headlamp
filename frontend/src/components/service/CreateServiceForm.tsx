@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RecursivePartial } from '../../lib/k8s/api/v1/factories';
 import type { KubeService } from '../../lib/k8s/service';
@@ -36,6 +36,7 @@ export interface CreateServiceFormProps {
 }
 
 const EMPTY_SERVICE_DRAFT: ServiceDraft = {};
+const NO_IPS: string[] = [];
 
 function parseExternalIPs(raw: string): string[] {
   return raw
@@ -53,20 +54,25 @@ interface ExternalIPsFieldProps {
 // Hold the raw text locally so the user can type commas/spaces without the
 // join/split round-trip in the parent stripping the separator mid-edit.
 function ExternalIPsField({ value, onChange, label }: ExternalIPsFieldProps) {
-  const incoming = Array.isArray(value) ? (value as string[]) : [];
+  const incoming = Array.isArray(value) ? (value as string[]) : NO_IPS;
   const [raw, setRaw] = useState<string>(() => incoming.join(', '));
+  /** Last list sent to onChange, so the echo of our own edit isn't treated as
+   *  an external update (which would overwrite the text mid-typing). */
+  const [lastEmitted, setLastEmitted] = useState<string[]>(incoming);
 
-  // Adopt external updates (e.g. resource reset) only when the incoming array
-  // isn't already what our buffer would produce.
-  useEffect(() => {
-    const parsed = parseExternalIPs(raw);
-    const sameLength = parsed.length === incoming.length;
-    const sameContents = sameLength && parsed.every((ip, i) => ip === incoming[i]);
+  const [prevIncoming, setPrevIncoming] = useState<string[]>(incoming);
+
+  // Adopt external updates (e.g. resource reset) while rendering, instead of in an
+  // effect, so the field never shows the stale text for a frame.
+  if (incoming !== prevIncoming) {
+    setPrevIncoming(incoming);
+    const sameContents =
+      lastEmitted.length === incoming.length && lastEmitted.every((ip, i) => ip === incoming[i]);
     if (!sameContents) {
+      setLastEmitted(incoming);
       setRaw(incoming.join(', '));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }
 
   return (
     <FormTextField
@@ -74,8 +80,10 @@ function ExternalIPsField({ value, onChange, label }: ExternalIPsFieldProps) {
       placeholder="192.0.2.1, 192.0.2.2"
       onChange={event => {
         const next = event.target.value;
+        const ips = parseExternalIPs(next);
+        setLastEmitted(ips);
         setRaw(next);
-        onChange(parseExternalIPs(next));
+        onChange(ips);
       }}
       inputProps={{ 'aria-label': label }}
     />
