@@ -32,6 +32,10 @@ const { MockKubeObject } = vi.hoisted(() => {
     get kind() {
       return this.jsonData?.kind;
     }
+
+    static isClassOf(obj: any) {
+      return obj?.kind === this.kind;
+    }
   }
 
   return { MockKubeObject };
@@ -842,6 +846,26 @@ describe('ProjectDetails overview status', () => {
 
     await screen.findByRole('tab', { name: /Overview/ });
     expect(screen.queryByText(/\d+ (Healthy|Warning|Unhealthy)/)).not.toBeInTheDocument();
+  });
+
+  it('shows "No Workloads" for an empty project', async () => {
+    renderContent();
+
+    expect(await screen.findByText('No Workloads')).toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+  });
+
+  it('shows "Unhealthy" when a project only has failing workloads', async () => {
+    vi.mocked(useProjectItems).mockReturnValue({
+      items: [resource('Pod', 'failed-pod', 'error')],
+      errors: [],
+      isLoading: false,
+    });
+
+    renderContent();
+
+    expect(await screen.findByText('Unhealthy')).toBeInTheDocument();
+    expect(screen.queryByText('No Workloads')).not.toBeInTheDocument();
   });
 
   it('shows "Healthy" when every resource is healthy', async () => {
