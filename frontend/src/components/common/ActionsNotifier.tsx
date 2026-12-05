@@ -71,19 +71,25 @@ function PureActionsNotifier({ dispatch, clusterActions }: PureActionsNotifierPr
     }
 
     const prevKey = snackbarRefs.current[clusterAction.id];
+    const prevRunningKey = snackbarRefs.current[`${clusterAction.id}-running`];
     const uniqueKey = `${clusterAction.key || clusterAction.id}-${Date.now()}`;
 
     if (prevKey && prevKey !== uniqueKey) {
       closeSnackbar(prevKey);
     }
+    if (prevRunningKey && prevRunningKey !== uniqueKey && clusterAction.state !== 'running') {
+      closeSnackbar(prevRunningKey);
+    }
 
     if (clusterAction.message) {
-      // Check for success or error states
+      // Check for success, error, or in-flight running states
       const refKey =
         clusterAction.state === 'complete'
           ? `${clusterAction.id}-complete`
           : clusterAction.state === 'error'
           ? `${clusterAction.id}-error`
+          : clusterAction.state === 'running'
+          ? `${clusterAction.id}-running`
           : clusterAction.id;
 
       if (!snackbarRefs.current[refKey]) {
