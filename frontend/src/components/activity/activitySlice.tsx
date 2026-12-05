@@ -34,6 +34,15 @@ export const activitySlice = createSlice({
   initialState,
   reducers: {
     launchActivity(state, action: PayloadAction<Activity>) {
+      // A details panel opened on top of another remembers it, so Back in the
+      // new panel can return to it. history ends with the topmost visible one.
+      const previousId =
+        action.payload.kind === 'details' && !state.activities[action.payload.id]
+          ? [...state.history]
+              .reverse()
+              .find(id => id !== action.payload.id && state.activities[id]?.kind === 'details')
+          : undefined;
+
       // Add to history
       if (!action.payload.minimized) {
         state.history = state.history.filter(it => it !== action.payload.id);
@@ -49,8 +58,13 @@ export const activitySlice = createSlice({
       });
 
       if (!state.activities[action.payload.id]) {
-        // New activity, add it to the state
-        state.activities[action.payload.id] = action.payload;
+        // New activity, add it to the state. Copy it so the caller's object is not changed.
+        const newActivity = { ...action.payload };
+        // A temporary panel was just closed above, so only keep one that is still open.
+        if (!newActivity.previousId && previousId && state.activities[previousId]) {
+          newActivity.previousId = previousId;
+        }
+        state.activities[newActivity.id] = newActivity;
       } else {
         // Existing activity, un-minimize it.
         state.activities[action.payload.id].minimized = false;
@@ -89,6 +103,12 @@ export const activitySlice = createSlice({
       state.history = state.history.filter(it => it !== action.payload);
       // Remove from state
       delete state.activities[action.payload];
+      // Forget it as a previous panel, so a later activity with the same ID is not one.
+      Object.values(state.activities).forEach(activity => {
+        if (activity.previousId === action.payload) {
+          delete activity.previousId;
+        }
+      });
     },
     update(state, action: PayloadAction<Partial<Activity> & { id: string }>) {
       // Ignore updates for activities that no longer exist — e.g. a content
