@@ -19,6 +19,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router-dom';
 import { useClusterPresentation } from '../../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import ClusterBadge from '../../Sidebar/ClusterBadge';
 
 export interface ClusterSelectorProps {
@@ -38,7 +39,10 @@ const ClusterSelector: React.FC<ClusterSelectorProps> = ({ currentCluster = '', 
         labelId="settings--cluster-selector"
         value={currentCluster}
         onChange={event => {
-          history.replace(`/settings/cluster?c=${encodeURIComponent(event.target.value)}`);
+          const search = new URLSearchParams({
+            c: formatClusterPathParam([event.target.value]),
+          });
+          history.replace(`/settings/cluster?${search.toString()}`);
         }}
         label={t('glossary|Cluster')}
         autoWidth

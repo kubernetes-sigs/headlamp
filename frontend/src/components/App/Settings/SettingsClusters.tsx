@@ -15,6 +15,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf } from '../../../lib/k8s';
 import Link from '../../common/Link';
 import SectionBox from '../../common/SectionBox';
@@ -31,7 +32,10 @@ export default function SettingsClusters() {
           {
             label: t('translation|Name'),
             getter: cluster => (
-              <Link routeName="settingsCluster" params={{ cluster: cluster.name }}>
+              <Link
+                routeName="settingsCluster"
+                params={{ cluster: formatClusterPathParam([cluster.name]) }}
+              >
                 {cluster.name}
               </Link>
             ),

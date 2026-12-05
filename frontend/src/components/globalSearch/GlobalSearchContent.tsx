@@ -43,6 +43,8 @@ import {
   getCombinedAllowedNamespaces,
   subscribeDiscoveredNamespaces,
 } from '../../helpers/clusterSettings';
+import { isElectron } from '../../helpers/isElectron';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import ConfigMap from '../../lib/k8s/configMap';
 import CronJob from '../../lib/k8s/cronJob';
@@ -230,6 +232,13 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
   const [query, setQuery] = useState(defaultValue ?? '');
   const clusters = useClustersConf() ?? {};
   const selectedClusters = useSelectedClusters();
+  const clusterTerminalEnabled = useTypedSelector(state => state.config.clusterTerminalEnabled);
+  const terminalCapability =
+    selectedClusters.length === 1 ? clusters[selectedClusters[0]] : undefined;
+  const terminalAvailable =
+    clusterTerminalEnabled === true &&
+    terminalCapability?.terminal_enabled === true &&
+    (!terminalCapability.terminal_requires_desktop || isElectron());
   const drawerEnabled = useTypedSelector(state => state?.drawerMode?.isDetailDrawerEnabled);
   const drawerLocation = useTypedSelector(
     state => state?.drawerMode?.detailsDrawerLocation ?? 'split-right'
@@ -308,6 +317,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
           : createRouteURL(item.kind, {
               name: item.metadata.name,
               namespace: item.metadata.namespace,
+              cluster: formatClusterPathParam(selectedClusters, item.cluster),
             });
 
         if (drawerEnabled) {
@@ -326,7 +336,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         }
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [resources, isMap, location.search, drawerLocation]
+    [resources, isMap, location.search, drawerLocation, selectedClusters]
   );
 
   // Cluster items
@@ -340,7 +350,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         onClick: () =>
           history.push({
             pathname: generatePath(getClusterPrefixedPath(), {
-              cluster: cluster,
+              cluster: formatClusterPathParam([cluster]),
             }),
           }),
       })),
@@ -355,11 +365,13 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
   const filteredRoutes = Object.entries(storeRoutes)
     .concat(defaultRoutes)
     .filter(
-      ([, route]) =>
+      ([key, route]) =>
         !(
           routeFilters.length > 0 &&
           routeFilters.filter(f => f(route)).length !== routeFilters.length
-        ) && !route.disabled
+        ) &&
+        !route.disabled &&
+        (key !== 'clusterTerminal' || terminalAvailable)
     );
   const routes: SearchResult[] = useMemo(
     () =>
@@ -382,7 +394,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
           },
         })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.pathname, history, selectedClusters]
+    [location.pathname, history, selectedClusters, terminalAvailable]
   );
 
   // Themes

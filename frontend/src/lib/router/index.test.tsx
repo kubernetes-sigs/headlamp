@@ -108,5 +108,22 @@ describe('lib/router/index', () => {
       expect(mockHistoryReplace).toHaveBeenCalledWith('/settings/cluster?c=');
       expect(mockHistoryReplace).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      ['prod+blue&west', '%7Ehl-v1-cHJvZCtibHVlJndlc3Q'],
+      ['prod%2Fblue', '%7Ehl-v1-cHJvZCUyRmJsdWU'],
+      ['~hl-Lg', '%7Ehl-v1-fmhsLUxn'],
+    ])('opaque-encodes %s in the cluster settings redirect', (cluster, encoded) => {
+      mockUseCluster.mockReturnValue(cluster);
+      const SettingsClusterRedirect = getDefaultRoutes().settingsCluster.component;
+
+      render(
+        <TestContext>
+          <SettingsClusterRedirect />
+        </TestContext>
+      );
+
+      expect(mockHistoryReplace).toHaveBeenCalledWith(`/settings/cluster?c=${encoded}`);
+    });
   });
 });

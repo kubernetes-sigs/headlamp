@@ -20,6 +20,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
@@ -109,17 +110,28 @@ vi.mock('./PodDebugSettings', () => ({ default: () => null }));
 
 function renderSettings(
   settings: Record<string, unknown> = {},
-  options: { queryCluster?: string | null; dark?: boolean } = {}
+  options: { queryCluster?: string | null; dark?: boolean; locationProbe?: boolean } = {}
 ) {
-  const { queryCluster = clusterName, dark = false } = options;
+  const { queryCluster = clusterName, dark = false, locationProbe = false } = options;
   localStorage.setItem(`cluster_settings.${clusterName}`, JSON.stringify(settings));
   return render(
     <TestContext urlSearchParams={queryCluster === null ? undefined : { c: queryCluster }}>
       <ThemeProvider theme={dark ? darkTheme : theme}>
-        <SettingsCluster />
+        {locationProbe ? (
+          <>
+            <SettingsCluster />
+            <LocationSearch />
+          </>
+        ) : (
+          <SettingsCluster />
+        )}
       </ThemeProvider>
     </TestContext>
   );
+}
+
+function LocationSearch() {
+  return <output data-testid="location-search">{useLocation().search}</output>;
 }
 
 describe('SettingsCluster appearance controls', () => {
@@ -563,6 +575,105 @@ describe('SettingsCluster states and namespaces', () => {
     mockState.activeCluster = null;
     renderSettings({}, { queryCluster: 'missing-cluster', dark: true });
     expect(screen.getByText(/Cluster missing-cluster does not exist/i)).toBeInTheDocument();
+  });
+
+  it('decodes an opaque cluster selection from the settings route', () => {
+    mockState.clustersConf['~hl-Lg'] = {
+      name: '~hl-Lg',
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+
+    renderSettings({}, { queryCluster: '~hl-v1-fmhsLUxn' });
+
+    expect(screen.queryByText(/does not exist/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Appearance Accent color Choose Color' })
+    ).toBeInTheDocument();
+  });
+
+  it.each(['prod%2Fblue', '~hl-Lg'])('preserves a legacy raw %s cluster selection', cluster => {
+    mockState.clustersConf[cluster] = {
+      name: cluster,
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+
+    renderSettings({}, { queryCluster: cluster });
+
+    expect(screen.queryByText(/does not exist/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Appearance Accent color Choose Color' })
+    ).toBeInTheDocument();
+  });
+
+  it('prefers an exact legacy cluster name over a decoded collision', () => {
+    mockState.clustersConf['prod%2Fblue'] = {
+      name: 'prod%2Fblue',
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+    mockState.clustersConf['prod/blue'] = {
+      name: 'prod/blue',
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+
+    renderSettings({}, { queryCluster: 'prod%2Fblue' });
+
+    expect(screen.getByRole('combobox', { name: 'Cluster' })).toHaveTextContent('prod%2Fblue');
+  });
+
+  it.each([
+    ['~hl-v1-Lg', '.'],
+    ['~hl-v1-cHJvZCUyRmJsdWU', 'prod%2Fblue'],
+  ])('prefers canonical encoded %s over a colliding literal name', (routeParam, cluster) => {
+    mockState.clustersConf[cluster] = {
+      name: cluster,
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+    mockState.clustersConf[routeParam] = {
+      name: routeParam,
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+
+    renderSettings({}, { queryCluster: routeParam });
+
+    expect(screen.queryByText(/does not exist/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Appearance Accent color Choose Color' })
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['prod%2Fblue', '%7Ehl-v1-cHJvZCUyRmJsdWU'],
+    ['~hl-Lg', '%7Ehl-v1-fmhsLUxn'],
+  ])('encodes %s in the default settings redirect', async (cluster, encoded) => {
+    mockState.clustersConf = {
+      [cluster]: {
+        name: cluster,
+        meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+      },
+    };
+
+    renderSettings({}, { queryCluster: null, locationProbe: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(`?c=${encoded}`)
+    );
+  });
+
+  it.each([
+    ['prod%2Fblue', '%7Ehl-v1-cHJvZCUyRmJsdWU'],
+    ['~hl-Lg', '%7Ehl-v1-fmhsLUxn'],
+  ])('encodes %s when selecting it in settings', async (cluster, encoded) => {
+    mockState.clustersConf[cluster] = {
+      name: cluster,
+      meta_data: { namespace: 'default', source: 'kubeconfig', canRename: true },
+    };
+    renderSettings({}, { locationProbe: true });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Cluster' }));
+    await userEvent.click(await screen.findByRole('option', { name: cluster }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(`?c=${encoded}`)
+    );
   });
 
   it('validates and stores the default namespace', async () => {

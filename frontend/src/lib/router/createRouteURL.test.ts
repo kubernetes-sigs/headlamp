@@ -15,6 +15,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatClusterPathParam } from '../cluster';
 import { createRouteURL } from './createRouteURL';
 
 vi.mock('./getRoute', () => ({
@@ -24,6 +25,9 @@ vi.mock('./getRoute', () => ({
     }
     if (name === 'pluginSimpleRoute') {
       return { path: '/plugin', useClusterURL: false };
+    }
+    if (name === 'settingsCluster') {
+      return { path: '/settings/cluster', useClusterURL: true };
     }
     return undefined;
   }),
@@ -58,6 +62,30 @@ describe('createRouteURL', () => {
 
   it('returns the URL as-is for non-parameterized routes', () => {
     expect(createRouteURL('pluginSimpleRoute')).toBe('/plugin');
+  });
+
+  it('decodes formatted cluster routes before building settings query parameters', () => {
+    const url = createRouteURL('settingsCluster', {
+      cluster: formatClusterPathParam(['prod+blue&west', 'west']),
+    });
+
+    expect(url).toBe('/settings/cluster?c=%7Ehl-v1-cHJvZCtibHVlJndlc3Q');
+  });
+
+  it('uses the first formatted cluster when opening settings', () => {
+    const url = createRouteURL('settingsCluster', {
+      cluster: formatClusterPathParam(['.', 'west']),
+    });
+
+    expect(url).toBe('/settings/cluster?c=%7Ehl-v1-Lg');
+  });
+
+  it('uses the decoded current cluster for sidebar settings navigation', () => {
+    window.history.replaceState({}, '', '/c/~hl-v1-cHJvZCtibHVlJndlc3Q+west/pods');
+
+    expect(createRouteURL('settingsCluster')).toBe(
+      '/settings/cluster?c=%7Ehl-v1-cHJvZCtibHVlJndlc3Q'
+    );
   });
 
   it('returns an empty string instead of throwing when required params are missing (#4863)', () => {

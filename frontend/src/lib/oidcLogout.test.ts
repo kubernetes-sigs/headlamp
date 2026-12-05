@@ -30,13 +30,16 @@
  * limitations under the License.
  */
 
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getAppUrl } from '../helpers/getAppUrl';
+import { migrateClusterAuthCookie } from './authMigration';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { redirectToOIDCLogout } from './oidcLogout';
 
 vi.mock('../helpers/getAppUrl', () => ({ getAppUrl: vi.fn() }));
+vi.mock('./authMigration', () => ({ migrateClusterAuthCookie: vi.fn() }));
 vi.mock('./k8s/api/v2/fetch', () => ({ backendFetch: vi.fn() }));
+beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
 it('uses trusted desktop IPC rather than navigating the file renderer', async () => {
@@ -44,7 +47,41 @@ it('uses trusted desktop IPC rather than navigating the file renderer', async ()
   vi.stubGlobal('desktopApi', { oidcLogout });
   await redirectToOIDCLogout('team/cluster');
   expect(oidcLogout).toHaveBeenCalledWith('team/cluster');
+  expect(backendFetch).toHaveBeenCalledWith(
+    '/clusters/team%2Fcluster/set-token',
+    expect.objectContaining({ body: JSON.stringify({ token: null }) })
+  );
+  expect(migrateClusterAuthCookie).toHaveBeenCalledWith('team/cluster');
+});
+
+it('does not invoke desktop IPC when session revocation fails', async () => {
+  const oidcLogout = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('desktopApi', { oidcLogout });
+  vi.mocked(backendFetch).mockResolvedValueOnce({ ok: false } as Response);
+
+  await expect(redirectToOIDCLogout('main')).rejects.toThrow('Failed to revoke cluster session');
+  expect(oidcLogout).not.toHaveBeenCalled();
+});
+
+it('does not navigate when session revocation fails in the browser', async () => {
+  vi.stubGlobal('desktopApi', undefined);
+  vi.stubGlobal('location', { href: '' });
+  vi.mocked(backendFetch).mockResolvedValueOnce({ ok: false } as Response);
+
+  await expect(redirectToOIDCLogout('main')).rejects.toThrow('Failed to revoke cluster session');
+  expect(backendFetch).toHaveBeenCalledTimes(1);
+  expect(window.location.href).toBe('');
+});
+
+it('skips migration and token revocation for an already-revoked session', async () => {
+  const oidcLogout = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('desktopApi', { oidcLogout });
+
+  await redirectToOIDCLogout('main', true);
+
+  expect(migrateClusterAuthCookie).not.toHaveBeenCalled();
   expect(backendFetch).not.toHaveBeenCalled();
+  expect(oidcLogout).toHaveBeenCalledWith('main');
 });
 
 it('resolves a backend-relative transition against the application backend origin', async () => {

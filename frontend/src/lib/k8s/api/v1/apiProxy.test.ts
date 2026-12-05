@@ -25,7 +25,6 @@ import WS from 'vitest-websocket-mock';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import * as cluster from '../../../cluster';
-import { encodeClusterPath } from '../../../oidcLogout';
 import * as apiProxy from '../../apiProxy';
 
 const baseApiUrl = getAppUrl();
@@ -189,7 +188,7 @@ describe('apiProxy', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       nock(baseApiUrl).get(`/clusters/${clusterName}${testPath}`).reply(401, errorResponse401);
       const logoutRequest = nock(baseApiUrl)
-        .post(`/encoded-clusters/${encodeClusterPath(clusterName)}/clear-token`)
+        .post(`/clusters/${encodeURIComponent(clusterName)}/set-token`, { token: null })
         .reply(200);
 
       await expect(
@@ -210,7 +209,7 @@ describe('apiProxy', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       nock(baseApiUrl).get(testPath).reply(401, errorResponse401);
       const logoutRequest = nock(baseApiUrl)
-        .post(/\/encoded-clusters\/.*\/clear-token/)
+        .post(/\/clusters\/.*\/set-token/, { token: null })
         .reply(200);
 
       await expect(

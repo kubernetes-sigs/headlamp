@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { generatePath, useHistory, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
-import { getCluster, getClusterPrefixedPath } from '../../lib/cluster';
+import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/queryClient';
 import { createRouteURL } from '../../lib/router/createRouteURL';
@@ -249,7 +249,7 @@ function AuthChooser({ children }: AuthChooserProps) {
                 // so let's redirect to token page
                 history.replace({
                   pathname: generatePath(getClusterPrefixedPath('token'), {
-                    cluster: clusterName as string,
+                    cluster: formatClusterPathParam([clusterName as string]),
                   }),
                 });
               }
@@ -258,7 +258,7 @@ function AuthChooser({ children }: AuthChooserProps) {
       } else if (cluster.useToken) {
         history.replace({
           pathname: generatePath(getClusterPrefixedPath('token'), {
-            cluster: clusterName as string,
+            cluster: formatClusterPathParam([clusterName as string]),
           }),
         });
       }
@@ -275,6 +275,12 @@ function AuthChooser({ children }: AuthChooserProps) {
     };
   }, []);
 
+  const oauthParams = new URLSearchParams({
+    dt: String(Date()),
+    cluster: getCluster() ?? '',
+    popup: 'true',
+  });
+
   return (
     <PureAuthChooser
       clusterName={clusterName}
@@ -290,7 +296,7 @@ function AuthChooser({ children }: AuthChooserProps) {
           : t('Authentication')
       }
       error={error}
-      oauthUrl={`${getAppUrl()}oidc?dt=${Date()}&cluster=${getCluster()}&popup=true`}
+      oauthUrl={`${getAppUrl()}oidc?${oauthParams.toString()}`}
       clusterAuthType={clusterAuthType}
       oidcTokenRejected={oidcTokenRejected}
       handleTryAgain={runTestAuthAgain}
@@ -327,7 +333,7 @@ function AuthChooser({ children }: AuthChooserProps) {
         }
         history.push({
           pathname: generatePath(getRoutePath(tokenRoute), {
-            cluster: clusterName as string,
+            cluster: formatClusterPathParam([clusterName as string]),
           }),
         });
       }}
@@ -415,7 +421,10 @@ export function PureAuthChooser({
                 <ColorButton onClick={handleTokenAuth}>{t('Use A Token')}</ColorButton>
               </Box>
               <Box m={2} textAlign="center">
-                <Link routeName="settingsClusterHomeContext" search={{ c: clusterName }}>
+                <Link
+                  routeName="settingsClusterHomeContext"
+                  search={{ c: formatClusterPathParam([clusterName]) }}
+                >
                   {t('translation|Cluster settings')}
                 </Link>
               </Box>
@@ -433,7 +442,10 @@ export function PureAuthChooser({
                         errorMessage: error!.message,
                       })}
                 </Empty>
-                <Link routeName="settingsClusterHomeContext" search={{ c: clusterName }}>
+                <Link
+                  routeName="settingsClusterHomeContext"
+                  search={{ c: formatClusterPathParam([clusterName]) }}
+                >
                   {t('translation|Cluster settings')}
                 </Link>
               </Box>

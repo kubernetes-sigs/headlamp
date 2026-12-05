@@ -16,7 +16,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router-dom';
-import { getCluster } from '../../../lib/cluster';
+import { formatClusterPathParam, getCluster } from '../../../lib/cluster';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import ActionButton from '../../common/ActionButton';
 
@@ -26,7 +26,7 @@ export function navigateToClusterSettings(
   history: ReturnType<typeof useHistory>,
   onClickExtra?: () => void
 ) {
-  history.push(createRouteURL('settingsCluster', { cluster }));
+  history.push(createRouteURL('settingsCluster', { cluster: formatClusterPathParam([cluster]) }));
   onClickExtra?.();
 }
 

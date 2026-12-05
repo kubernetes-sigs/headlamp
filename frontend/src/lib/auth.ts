@@ -21,9 +21,15 @@
 import { Base64 } from 'js-base64';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import store from '../redux/stores/store';
+import {
+  invalidateClusterAuthMigration,
+  migrateClusterAuthCookie,
+  withClusterAuthLock,
+} from './authMigration';
+import { encodeClusterRoute } from './clusterRoute';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { canLogoutFromProvider } from './k8s/clusterAuthType';
-import { encodeClusterPath, redirectToOIDCLogout } from './oidcLogout';
+import { redirectToOIDCLogout } from './oidcLogout';
 import { queryClient, resetAccessibleNamespaces } from './queryClient';
 
 /**
@@ -89,9 +95,7 @@ export function hasToken(cluster: string) {
  */
 async function setCookieToken(cluster: string, token: string | null) {
   try {
-    const endpoint = token
-      ? `/clusters/${encodeURIComponent(cluster)}/set-token`
-      : `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`;
+    const endpoint = `/clusters/${encodeClusterRoute(cluster)}/set-token`;
     const response = await backendFetch(endpoint, {
       method: 'POST',
       headers: {
@@ -120,24 +124,82 @@ async function setCookieToken(cluster: string, token: string | null) {
  * @throws {Error} When cluster name is invalid or backend request fails
  */
 export function setToken(cluster: string, token: string | null) {
+  invalidateClusterAuthMigration(cluster, true);
   const setTokenMethodToUse = store.getState().ui.functionsToOverride.setToken;
+  const currentToken = token === null ? getToken(cluster) : undefined;
+  const migration =
+    token === null && !currentToken ? migrateClusterAuthCookie(cluster) : Promise.resolve();
   if (setTokenMethodToUse) {
-    return Promise.resolve(setTokenMethodToUse(cluster, token)).then(result => {
-      resetAccessibleNamespaces(cluster);
-      return result;
-    });
+    return migration.then(() =>
+      withClusterAuthLock(cluster, async () => {
+        const tokenToRevoke = token === null ? getToken(cluster) : undefined;
+        if (token === null) {
+          await revokeBackendSession(cluster, tokenToRevoke);
+        } else {
+          await restoreBackendSession(cluster, token);
+        }
+
+        const result = await setTokenMethodToUse(cluster, token);
+        resetAccessibleNamespaces(cluster);
+        return result;
+      })
+    );
   }
 
-  return setCookieToken(cluster, token).then(result => {
-    // Accessible namespaces depend on the user's identity, so drop them on any token change.
-    resetAccessibleNamespaces(cluster);
-    if (token) {
-      queryClient.invalidateQueries({ queryKey: ['clusterMe', cluster], exact: true });
-    } else {
-      queryClient.removeQueries({ queryKey: ['clusterMe', cluster], exact: true });
+  async function revokeBackendSession(cluster: string, token?: string): Promise<void> {
+    const response = await backendFetch(`/clusters/${encodeClusterRoute(cluster)}/set-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...getHeadlampAPIHeaders(),
+      },
+      body: JSON.stringify({ token: null }),
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to revoke backend terminal session');
     }
-    return result;
-  });
+  }
+
+  async function restoreBackendSession(cluster: string, token: string): Promise<void> {
+    const response = await backendFetch(`/clusters/${encodeClusterRoute(cluster)}/set-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getHeadlampAPIHeaders(),
+      },
+      body: JSON.stringify({ token, skipCookie: true }),
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to restore backend terminal session');
+    }
+  }
+
+  return migration.then(() =>
+    withClusterAuthLock(cluster, async () => {
+      if (token === null) {
+        const tokenToRevoke = getToken(cluster);
+        if (tokenToRevoke) {
+          await revokeBackendSession(cluster, tokenToRevoke);
+        } else {
+          await setCookieToken(cluster, token);
+        }
+      } else {
+        await setCookieToken(cluster, token);
+      }
+
+      resetAccessibleNamespaces(cluster);
+      if (token) {
+        queryClient.invalidateQueries({ queryKey: ['clusterMe', cluster], exact: true });
+      } else {
+        queryClient.removeQueries({ queryKey: ['clusterMe', cluster], exact: true });
+      }
+
+      return true;
+    })
+  );
 }
 
 /**
@@ -161,16 +223,14 @@ export async function logout(cluster: string, skipRedirect = false): Promise<voi
     try {
       await setToken(cluster, null);
     } catch (error) {
-      if (skipRedirect) {
-        throw error;
-      }
+      throw error;
     }
 
     if (skipRedirect) {
       return;
     }
 
-    await redirectToOIDCLogout(cluster);
+    await redirectToOIDCLogout(cluster, true);
     return;
   }
 
@@ -190,15 +250,14 @@ export async function deleteTokens(): Promise<void[]> {
   const oidcClusterToRedirect = clusters.find(canLogoutFromProvider);
   const results = await Promise.allSettled(clusters.map(cluster => logout(cluster, true)));
 
-  if (oidcClusterToRedirect) {
-    await redirectToOIDCLogout(oidcClusterToRedirect);
-  }
+  const failures = results.flatMap(result => (result.status === 'rejected' ? [result.reason] : []));
 
-  const failures = results.flatMap((result, index) =>
-    result.status === 'rejected' && clusters[index] !== oidcClusterToRedirect ? [result.reason] : []
-  );
   if (failures.length > 0) {
     throw new AggregateError(failures, 'Failed to clear one or more cluster tokens');
+  }
+
+  if (oidcClusterToRedirect) {
+    await redirectToOIDCLogout(oidcClusterToRedirect, true);
   }
 
   return results.map(() => undefined);

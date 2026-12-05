@@ -16,6 +16,7 @@
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useSelectedClusters } from '../../lib/k8s';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import Role from '../../lib/k8s/role';
@@ -81,7 +82,7 @@ export default function RoleList({ namespaces }: { namespaces?: string[] }) {
               params={{
                 namespace: item.metadata.namespace || '',
                 name: item.metadata.name,
-                cluster: item.cluster,
+                cluster: formatClusterPathParam(clusters, item.cluster),
               }}
             >
               {item.metadata.name}

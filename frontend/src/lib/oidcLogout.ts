@@ -17,6 +17,8 @@
 import { Base64 } from 'js-base64';
 import { getAppUrl } from '../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
+import { migrateClusterAuthCookie } from './authMigration';
+import { encodeClusterRoute } from './clusterRoute';
 import { backendFetch } from './k8s/api/v2/fetch';
 
 export function encodeClusterPath(cluster: string): string {
@@ -27,9 +29,32 @@ export function encodeClusterPath(cluster: string): string {
  * Requests an OIDC logout transition URL through the authenticated backend and navigates to it.
  *
  * @param cluster - The OIDC cluster whose provider session should be ended.
+ * @param sessionAlreadyRevoked - Whether the cluster-scoped token endpoint already ran.
  * @throws {Error} When the backend request fails or returns an invalid redirect URL.
  */
-export async function redirectToOIDCLogout(cluster: string): Promise<void> {
+export async function redirectToOIDCLogout(
+  cluster: string,
+  sessionAlreadyRevoked = false
+): Promise<void> {
+  if (!sessionAlreadyRevoked) {
+    await migrateClusterAuthCookie(cluster);
+
+    const revokeResponse = await backendFetch(
+      `/clusters/${encodeClusterRoute(cluster)}/set-token`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getHeadlampAPIHeaders(),
+        },
+        body: JSON.stringify({ token: null }),
+      }
+    );
+    if (revokeResponse?.ok === false) {
+      throw new Error(`Failed to revoke cluster session`);
+    }
+  }
+
   if (window.desktopApi?.oidcLogout) {
     await window.desktopApi.oidcLogout(cluster);
     return;

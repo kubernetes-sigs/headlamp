@@ -16,7 +16,8 @@
 
 import { generatePath } from 'react-router';
 import type { AppStore } from '../../redux/stores/store';
-import { getClusterPathParam } from '../cluster';
+import { formatClusterPathParam, getCluster, getClusterPathParam } from '../cluster';
+import { decodeClusterRouteParam } from '../clusterRoute';
 import { getRoute } from './getRoute';
 import { getRoutePath } from './getRoutePath';
 import { getRouteUseClusterURL } from './getRouteUseClusterURL';
@@ -95,7 +96,14 @@ export function createRouteURL(routeName?: string, params: RouteURLProps = {}) {
 
   // @todo: Remove this hack once we support redirection in routes
   if (routeName === 'settingsCluster') {
-    return `/settings/cluster?c=${fullParams.cluster}`;
+    const settingsCluster =
+      params.cluster === undefined
+        ? getCluster() ?? ''
+        : decodeClusterRouteParam(String(params.cluster))?.[0] ?? '';
+    const search = new URLSearchParams({
+      c: formatClusterPathParam([settingsCluster]),
+    });
+    return `/settings/cluster?${search.toString()}`;
   }
 
   const url = getRoutePath(route);

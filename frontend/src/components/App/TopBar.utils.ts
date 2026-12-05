@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { formatClusterPathParam, getSelectedClusters } from '../../lib/cluster';
 
 /**
  * Handles the logic for updating the URL after a user logs out from a cluster.
@@ -32,10 +33,10 @@ export function handleLogoutPathUpdate(
     const clusterSegmentMatch = currentPath.match(/\/c\/([^/]+)(\/|$)/);
     if (clusterSegmentMatch) {
       const currentClusterParam = clusterSegmentMatch[1];
-      const clustersInPath = currentClusterParam.split('+');
+      const clustersInPath = getSelectedClusters([], currentPath);
       const remainingClustersInPath = clustersInPath.filter(c => c !== clusterToLogout);
       if (remainingClustersInPath.length > 0) {
-        const newClusterParam = remainingClustersInPath.join('+');
+        const newClusterParam = formatClusterPathParam(remainingClustersInPath);
         const newPath = currentPath.replace(`/c/${currentClusterParam}`, `/c/${newClusterParam}`);
         historyPush(newPath);
         return;
