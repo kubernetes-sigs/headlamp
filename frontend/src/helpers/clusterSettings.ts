@@ -107,8 +107,37 @@ export function loadClusterSettings(clusterName: string): ClusterSettings {
   if (!clusterName) {
     return {};
   }
+  return parseClusterSettings(clusterName, loadRawClusterSettings(clusterName));
+}
+
+/**
+ * Returns the cluster settings exactly as stored in local storage.
+ *
+ * @param clusterName - The name of the cluster.
+ * @returns The stored JSON string, or null when there is none or storage can't be read.
+ */
+export function loadRawClusterSettings(clusterName: string): string | null {
+  if (!clusterName) {
+    return null;
+  }
   try {
-    const raw = localStorage.getItem(`cluster_settings.${clusterName}`) || '{}';
+    return localStorage.getItem(`cluster_settings.${clusterName}`);
+  } catch (error) {
+    console.warn(`Failed to read cluster_settings.${clusterName}, falling back to {}:`, error);
+    return null;
+  }
+}
+
+/**
+ * Parses cluster settings as stored by {@link storeClusterSettings}.
+ *
+ * @param clusterName - The name of the cluster, used in warnings.
+ * @param stored - The stored JSON string, or null when there is none.
+ * @returns {ClusterSettings} - The cluster settings, or {} when they can't be parsed.
+ */
+export function parseClusterSettings(clusterName: string, stored: string | null): ClusterSettings {
+  try {
+    const raw = stored || '{}';
     const parsed: unknown = JSON.parse(raw);
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       console.warn(`cluster_settings.${clusterName} is not an object, falling back to {}.`);
