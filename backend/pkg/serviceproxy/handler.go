@@ -37,6 +37,27 @@ func RequestHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
+	requestHandler(kubeConfigStore.GetContext, unsafeUseServiceAccountToken, w, r)
+}
+
+// RequestHandlerForContext is RequestHandler for a context already looked up,
+// so a caller that checked it proxies through exactly that context.
+func RequestHandlerForContext(
+	kContext *kubeconfig.Context,
+	unsafeUseServiceAccountToken bool,
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	requestHandler(func(string) (*kubeconfig.Context, error) { return kContext, nil },
+		unsafeUseServiceAccountToken, w, r)
+}
+
+func requestHandler(
+	getContext func(clusterName string) (*kubeconfig.Context, error),
+	unsafeUseServiceAccountToken bool,
+	w http.ResponseWriter,
+	r *http.Request,
+) {
 	clusterName, namespace, name, requestURI := parseInfoFromRequest(r)
 
 	// Must run before anything writes to w: changing the header map after
@@ -45,7 +66,7 @@ func RequestHandler(
 	setResponseSecurityHeaders(w)
 
 	// Get the context
-	ctx, err := kubeConfigStore.GetContext(clusterName)
+	ctx, err := getContext(clusterName)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "failed to get context")
 		w.WriteHeader(http.StatusNotFound)

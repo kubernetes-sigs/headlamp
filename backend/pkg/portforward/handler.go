@@ -29,11 +29,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -320,6 +322,11 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 
 	token := ""
 
+	var (
+		tokenSource func(context.Context) (string, error)
+		lastSTSErr  atomic.Pointer[auth.STSError]
+	)
+
 	if !unsafeUseServiceAccountToken || !kContext.UsesInClusterServiceAccountToken() {
 		var err error
 
@@ -330,6 +337,12 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 
 			return
 		}
+
+		// The forward keeps running after the request, possibly for longer
+		// than a token such as an STS-exchanged one lasts.
+		if tokenSource = requestTokenSource(r.Context()); tokenSource != nil {
+			tokenSource = recordSTSErrors(tokenSource, &lastSTSErr)
+		}
 	}
 
 	if token != "" {
@@ -337,9 +350,24 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		kContext.AuthInfo = &api.AuthInfo{Token: token}
 	}
 
-	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName)
+	err := startPortForward(kContext, cache, p, token, tokenSource, cacheKey, requestClusterName)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
+
+		// The token source can exchange the token again while the forward
+		// starts. Like the request's own exchange, an STS failure gets its
+		// status and a generic message. client-go reports a failed dial as
+		// text, so the token source's own record is checked too.
+		var stsErr *auth.STSError
+		if !errors.As(err, &stsErr) {
+			stsErr = lastSTSErr.Load()
+		}
+
+		if stsErr != nil {
+			http.Error(w, "STS token exchange failed", auth.GetSTSErrorStatusCode(stsErr))
+
+			return
+		}
 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 
@@ -353,6 +381,26 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		http.Error(w, "failed to write json payload to response write "+err.Error(), http.StatusInternalServerError)
 
 		return
+	}
+}
+
+// recordSTSErrors wraps tokenSource so that last holds the STS error of its latest
+// call, or nil when that call didn't fail with one.
+func recordSTSErrors(
+	tokenSource func(context.Context) (string, error),
+	last *atomic.Pointer[auth.STSError],
+) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		token, err := tokenSource(ctx)
+
+		// stsErr stays nil unless err is an STS error.
+		var stsErr *auth.STSError
+
+		_ = errors.As(err, &stsErr)
+
+		last.Store(stsErr)
+
+		return token, err
 	}
 }
 
@@ -394,9 +442,30 @@ func checkPortForwardPermission(clientset *kubernetes.Clientset, namespace, podN
 }
 
 // getKubeClientAndConfig prepares Kubernetes clientset and REST config.
-// It takes a kubeconfig context and an optional bearer token.
+// It takes a kubeconfig context and an optional bearer token. When tokenSource
+// is set, it supplies the token instead and is called for every request,
+// because the pod monitor and reconnects outlive a short-lived token such as
+// an STS-exchanged one.
 // It returns the configured clientset, REST config, or an error if setup fails.
-func getKubeClientAndConfig(kContext *kubeconfig.Context, token string) (*kubernetes.Clientset, *rest.Config, error) {
+func getKubeClientAndConfig(
+	kContext *kubeconfig.Context,
+	token string,
+	tokenSource func(context.Context) (string, error),
+) (*kubernetes.Clientset, *rest.Config, error) {
+	if tokenSource != nil {
+		rConf, err := kContext.RESTConfigWithTokenSource(tokenSource)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to get REST config: %w", err)
+		}
+
+		clientset, err := kubernetes.NewForConfig(rConf)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to create clientset: %w", err)
+		}
+
+		return clientset, rConf, nil
+	}
+
 	clientset, err := kContext.ClientSetWithToken(token)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create clientset: %w", err)
@@ -915,9 +984,10 @@ func runAndMonitorPortForward(
 // startPortForward starts a port forward. This is the internal function that was refactored.
 // It sets up Kubernetes clients, initializes the port forwarder, and manages its lifecycle.
 func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
-	p portForwardRequest, token string, clusterName string, requestClusterName string,
+	p portForwardRequest, token string, tokenSource func(context.Context) (string, error),
+	clusterName string, requestClusterName string,
 ) error {
-	clientset, rConf, err := getKubeClientAndConfig(kContext, token)
+	clientset, rConf, err := getKubeClientAndConfig(kContext, token, tokenSource)
 	if err != nil {
 		return fmt.Errorf("failed to setup Kubernetes client/config: %w", err)
 	}

@@ -67,7 +67,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -6121,6 +6123,91 @@ func TestClusterRequestHandler_NonBearerAuthSchemeHandling(t *testing.T) {
 	})
 }
 
+// TestClusterRequestHandlerKeepsAuthorizationProxyTokenHeader checks that a
+// proxy token header named Authorization doesn't remove the token Headlamp
+// forwards in that same header, and that a Bearer prefix on the proxy's
+// token isn't doubled.
+func TestClusterRequestHandlerKeepsAuthorizationProxyTokenHeader(t *testing.T) { //nolint:funlen // API integration.
+	const backendToken = "test-backend-token"
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
+
+	var receivedAuth string
+
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"kind":"PodList","items":[]}`))
+	}))
+	t.Cleanup(kubeAPI.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: "main",
+		Cluster: &api.Cluster{
+			Server:                kubeAPI.URL,
+			InsecureSkipTLSVerify: true,
+		},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	tests := []struct {
+		name          string
+		proxyAuth     bool
+		authorization string
+		cookie        string
+		want          string
+	}{
+		{name: "cookie", cookie: "cookie-token", want: "Bearer cookie-token"},
+		{name: "proxy token", proxyAuth: true, authorization: "proxy-token", want: "Bearer proxy-token"},
+		{name: "proxy bearer token", proxyAuth: true, authorization: "Bearer proxy-token", want: "Bearer proxy-token"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						KubeConfigStore: kubeConfigStore,
+					},
+					ProxyAuthEnabled:     tc.proxyAuth,
+					ProxyAuthTokenHeader: "authorization",
+					Cache:                cache.New[interface{}](),
+					TelemetryConfig:      GetDefaultTestTelemetryConfig(),
+					TelemetryHandler:     &telemetry.RequestHandler{},
+				},
+			}
+
+			router := mux.NewRouter()
+			handleClusterAPI(c, router)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/main/api/v1/pods", nil)
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{
+					Name:     "headlamp-auth-main.0",
+					Value:    tc.cookie,
+					HttpOnly: true,
+					Secure:   true,
+					SameSite: http.SameSiteStrictMode,
+				})
+			}
+
+			receivedAuth = ""
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusOK, rr.Code)
+			assert.Equal(t, tc.want, receivedAuth)
+		})
+	}
+}
+
 // The service proxy must also forward the token that the refresh middleware put
 // in Authorization, rather than the expired one still in the request cookie.
 func TestServiceProxyForwardsRefreshedOIDCToken(t *testing.T) { //nolint:funlen // real provider/API integration.
@@ -7570,4 +7657,2137 @@ func TestClusterMetadataSeparatesResourceAndContextNamespaces(t *testing.T) {
 	require.Equal(t, "inventory-team", presentation.Fields["namespace"])
 	require.Equal(t, "workload", presentation.DisplayName)
 	require.Equal(t, connection.Name, c.getClusters()[0].Name)
+}
+
+func TestClusterRequestHandlerOidcSts(t *testing.T) { //nolint:funlen // STS integration.
+	// The response and clientset caches are global and keyed by cluster, so use
+	// a fresh response cache and a cluster name no other test or run has used.
+	oldCache := k8sResponseCache
+	k8sResponseCache = cache.New[string]()
+
+	t.Cleanup(func() { k8sResponseCache = oldCache })
+
+	cluster := fmt.Sprintf("sts-cluster-%d", time.Now().UnixNano())
+
+	// Mock STS/OIDC Issuer Server
+	var stsRequestCount int
+
+	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.URL.Path == "/token" {
+			stsRequestCount++
+
+			if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+
+			// Validate request parameters
+			err := r.ParseForm()
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+
+			if r.Form.Get("grant_type") != "urn:ietf:params:oauth:grant-type:token-exchange" ||
+				r.Form.Get("subject_token") != "subject-token-123" ||
+				r.Form.Get("audience") != "sts-audience-value" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+
+			// The STS credentials must be used, never the login client's.
+			if user, pass, ok := r.BasicAuth(); !ok || user != "sts-client" || pass != "sts-secret" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token": "exchanged-sts-token-456"}`))
+
+			return
+		}
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(stsServer.Close)
+
+	// Mock Kubernetes API. With caching enabled, the cache's background
+	// watcher sends its own unauthenticated requests here, so only the test's
+	// pod list request is recorded, and atomically.
+	var (
+		receivedAuth atomic.Value
+		ssarAuth     atomic.Value
+	)
+
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews") {
+			ssarAuth.Store(r.Header.Get("Authorization"))
+
+			_, _ = w.Write([]byte(`{"kind":"SelfSubjectAccessReview",` +
+				`"apiVersion":"authorization.k8s.io/v1","status":{"allowed":true}}`))
+
+			return
+		}
+
+		if r.URL.Query().Get("watch") != "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		if r.URL.Path == "/api/v1/pods" && r.URL.RawQuery == "" {
+			receivedAuth.Store(r.Header.Get("Authorization"))
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"kind":"PodList","items":[]}`))
+	}))
+	t.Cleanup(kubeAPI.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:      cluster,
+		ClusterID: "kubeconfig+" + cluster,
+		Cluster: &api.Cluster{
+			Server:                kubeAPI.URL,
+			InsecureSkipTLSVerify: true,
+		},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:    false,
+				KubeConfigStore: kubeConfigStore,
+			},
+			OidcClientID:        "login-client",
+			OidcClientSecret:    "login-secret",
+			OidcStsEnabled:      true,
+			OidcStsIssuerURL:    stsServer.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  fmt.Sprintf("%s=sts-audience-value", cluster),
+			Cache:               cache.New[interface{}](),
+			TelemetryConfig:     GetDefaultTestTelemetryConfig(),
+			TelemetryHandler:    &telemetry.RequestHandler{},
+		},
+	}
+
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	// Test 1: Successful STS Exchange and request proxying
+	{
+		auth.ResetSTSCache()
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.AddCookie(&http.Cookie{
+			Name:     fmt.Sprintf("headlamp-auth-%s.0", cluster),
+			Value:    "subject-token-123",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "Bearer exchanged-sts-token-456", receivedAuth.Load())
+		assert.Equal(t, 1, stsRequestCount)
+	}
+
+	// Test 2: STS Exchange failure returns 401 Unauthorized
+	{
+		auth.ResetSTSCache()
+
+		receivedAuth.Store("")
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.AddCookie(&http.Cookie{
+			Name:     fmt.Sprintf("headlamp-auth-%s.0", cluster),
+			Value:    "invalid-token",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusUnauthorized, rr.Code)
+		assert.Empty(t, receivedAuth.Load()) // Kube API shouldn't have been called
+	}
+
+	// Test 3: STS Exchange with Authorization header (regression test for Authorization header bearer token)
+	{
+		auth.ResetSTSCache()
+
+		receivedAuth.Store("")
+
+		stsRequestCount = 0
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.Header.Set("Authorization", "Bearer subject-token-123")
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "Bearer exchanged-sts-token-456", receivedAuth.Load())
+		assert.Equal(t, 1, stsRequestCount)
+	}
+
+	// Test 4: Upstream discovery/STS server failure returns 502 (not 401)
+	{
+		receivedAuth.Store("")
+
+		cBad := &HeadlampConfig{
+			HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					UseInCluster:    false,
+					KubeConfigStore: kubeConfigStore,
+				},
+				OidcStsEnabled:     true,
+				OidcStsIssuerURL:   "http://127.0.0.1:1", // unreachable
+				OidcStsAudienceMap: fmt.Sprintf("%s=sts-audience-value", cluster),
+				Cache:              cache.New[interface{}](),
+				TelemetryConfig:    GetDefaultTestTelemetryConfig(),
+				TelemetryHandler:   &telemetry.RequestHandler{},
+			},
+		}
+		routerBad := mux.NewRouter()
+		handleClusterAPI(cBad, routerBad)
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.Header.Set("Authorization", "Bearer subject-token-123")
+
+		rr := httptest.NewRecorder()
+		routerBad.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusBadGateway, rr.Code)
+		assert.Empty(t, receivedAuth.Load())
+	}
+
+	// Test 5: Authorization header (any scheme case) wins over a stale cookie
+	{
+		auth.ResetSTSCache()
+
+		receivedAuth.Store("")
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.AddCookie(&http.Cookie{
+			Name:     fmt.Sprintf("headlamp-auth-%s.0", cluster),
+			Value:    "stale-token",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+		req.Header.Set("Authorization", "bearer subject-token-123")
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "Bearer exchanged-sts-token-456", receivedAuth.Load())
+	}
+
+	// Test 6: With caching enabled, the cache's SSAR uses the exchanged token
+	{
+		auth.ResetSTSCache()
+
+		receivedAuth.Store("")
+
+		cCached := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{}}
+		*cCached.HeadlampConfig = *c.HeadlampConfig
+		cCached.HeadlampCFG = &headlampconfig.HeadlampCFG{KubeConfigStore: kubeConfigStore, CacheEnabled: true}
+
+		routerCached := mux.NewRouter()
+		handleClusterAPI(cCached, routerCached)
+
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			fmt.Sprintf("/clusters/%s/api/v1/pods", cluster),
+			nil,
+		)
+		req.AddCookie(&http.Cookie{
+			Name:     fmt.Sprintf("headlamp-auth-%s.0", cluster),
+			Value:    "subject-token-123",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		rr := httptest.NewRecorder()
+		routerCached.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "Bearer exchanged-sts-token-456", ssarAuth.Load())
+		assert.Equal(t, "Bearer exchanged-sts-token-456", receivedAuth.Load())
+	}
+}
+
+// TestExchangeSTSTokenReusesConnections checks that exchanges share one HTTP
+// client, configured once from the OIDC TLS settings, so they reuse their
+// connections to the STS.
+func TestExchangeSTSTokenReusesConnections(t *testing.T) {
+	var newConnections atomic.Int32
+
+	sts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "https://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		// Without expires_in nothing is cached, so every call exchanges.
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	sts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConnections.Add(1)
+		}
+	}
+	sts.StartTLS()
+	t.Cleanup(sts.Close)
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "sts-cluster=sts-audience",
+		OidcCACert:          string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: sts.Certificate().Raw})),
+	}}
+
+	auth.ResetSTSCache()
+
+	for range 3 {
+		token, err := c.exchangeSTSToken(context.Background(), serverContext, "sts-cluster", "sts-cluster", "subject-token")
+		require.NoError(t, err)
+		assert.Equal(t, "exchanged-token", token)
+	}
+
+	assert.Equal(t, int32(1), newConnections.Load(), "exchanges should reuse one connection")
+}
+
+// TestHelmReleaseRoutesRenewSTSToken checks that Helm release actions, which
+// can outlast one exchanged token, exchange the caller's token again for their
+// requests instead of keeping the token the request came in with.
+func TestHelmReleaseRoutesRenewSTSToken(t *testing.T) { //nolint:funlen // STS and API integration.
+	var exchanges atomic.Int32
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.FormValue("subject_token") != "subject-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		// Without expires_in nothing is cached, so every call exchanges.
+		_, _ = fmt.Fprintf(w, `{"access_token": "exchanged-%d"}`, exchanges.Add(1))
+	}))
+	t.Cleanup(sts.Close)
+
+	requests := make(chan string, 8)
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Header.Get("Authorization")
+	}))
+	t.Cleanup(kubeAPI.Close)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "sts-helm", Source: kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: kubeAPI.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		TelemetryHandler:    &telemetry.RequestHandler{},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "sts-helm=sts-helm-audience",
+	}}
+
+	auth.ResetSTSCache()
+
+	handler := c.stsTokenMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.helmRouteReleaseHandler(r.Context(), trace.SpanFromContext(r.Context()), r, w,
+			"sts-helm", "/releases/install", "InstallRelease",
+			func(clientConfig clientcmd.ClientConfig, _ http.ResponseWriter, _ *http.Request) {
+				restConfig, err := clientConfig.ClientConfig()
+				require.NoError(t, err)
+
+				httpClient, err := rest.HTTPClientFor(restConfig)
+				require.NoError(t, err)
+
+				for range 2 {
+					req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, kubeAPI.URL+"/api", nil)
+					require.NoError(t, err)
+
+					resp, err := httpClient.Do(req)
+					require.NoError(t, err)
+					require.NoError(t, resp.Body.Close())
+				}
+			})
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/clusters/sts-helm/helm/release/install", nil)
+	req.Header.Set("Authorization", "Bearer subject-token")
+	req = withResolvedContext(t, store, mux.SetURLVars(req, map[string]string{"clusterName": "sts-helm"}))
+
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	first, second := <-requests, <-requests
+	assert.True(t, strings.HasPrefix(first, "Bearer exchanged-"), first)
+	assert.True(t, strings.HasPrefix(second, "Bearer exchanged-"), second)
+	assert.NotEqual(t, first, second, "each request should get a newly exchanged token")
+}
+
+// TestSTSTokenSourceRenewsExchangedToken checks the token source a handler,
+// such as Helm's, gets behind stsTokenMiddleware: it exchanges the caller's
+// token again on every call, so work that outlives the request keeps working
+// after the first exchanged token expires.
+func TestSTSTokenSourceRenewsExchangedToken(t *testing.T) { //nolint:funlen // STS integration.
+	var exchanges atomic.Int32
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.FormValue("subject_token") != "subject-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		_, _ = fmt.Fprintf(w, `{"access_token": "exchanged-%d", "expires_in": 3600}`, exchanges.Add(1))
+	}))
+	t.Cleanup(sts.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: "sts-pf", Source: kubeconfig.KubeConfig, Cluster: &api.Cluster{Server: "https://127.0.0.1:1"},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: kubeConfigStore},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "sts-pf=sts-pf-audience",
+	}}
+
+	var (
+		forwarded   string
+		tokenSource func(context.Context) (string, error)
+	)
+
+	serve := func(subjectToken string) *httptest.ResponseRecorder {
+		forwarded, tokenSource = "", nil
+
+		handler := c.stsTokenMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			forwarded = r.Header.Get("Authorization")
+			tokenSource = c.requestSTSTokenSource(r)
+		}))
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+			"/clusters/sts-pf/helm/release/install", nil)
+		req.Header.Set("Authorization", "Bearer "+subjectToken)
+
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, withResolvedContext(t, kubeConfigStore,
+			mux.SetURLVars(req, map[string]string{"clusterName": "sts-pf"})))
+
+		return rr
+	}
+
+	auth.ResetSTSCache()
+
+	serve("subject-token")
+	assert.Equal(t, "Bearer exchanged-1", forwarded)
+	require.NotNil(t, tokenSource)
+
+	token, err := tokenSource(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "exchanged-1", token, "the middleware's exchange is cached")
+
+	// Once the exchanged token expires, the original subject token is exchanged again.
+	auth.ResetSTSCache()
+
+	token, err = tokenSource(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "exchanged-2", token)
+
+	rr := serve("rejected-token")
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Nil(t, tokenSource, "a rejected token should fail the request")
+
+	c.OidcStsEnabled = false
+
+	serve("subject-token")
+	assert.Equal(t, "Bearer subject-token", forwarded)
+	assert.Nil(t, tokenSource)
+}
+
+// TestRoutesWithOwnClientsExchangeSTSToken checks that port-forward and
+// namespace discovery requests exchange their token before using it, so a
+// token the STS rejects fails the request instead of reaching the cluster.
+func TestRoutesWithOwnClientsExchangeSTSToken(t *testing.T) {
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(sts.Close)
+
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name: "main", Source: kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+		AuthInfo: &api.AuthInfo{},
+	})
+	cfg.OidcStsEnabled = true
+	cfg.OidcStsIssuerURL = sts.URL
+	cfg.OidcStsClientID = "sts-client"
+	cfg.OidcStsClientSecret = "sts-secret"
+	cfg.OidcStsAudienceMap = "main=main-audience"
+
+	cfg.EnableNamespaceDiscovery = true
+	handler := createHeadlampHandler(newTestHandlerCtx(t), cfg)
+
+	// These routes send the user's token to the cluster with clients of their own.
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodPost, "/clusters/main/portforward", `{"namespace":"default","pod":"web","targetPort":"80"}`},
+		{http.MethodGet, "/clusters/main/accessible-namespaces", ""},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			auth.ResetSTSCache()
+
+			req := httptest.NewRequestWithContext(context.Background(), route.method, route.path,
+				strings.NewReader(route.body))
+			req.Header.Set("Authorization", "Bearer rejected-token")
+
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusUnauthorized, rr.Code)
+			assert.Contains(t, rr.Body.String(), "STS token exchange failed")
+		})
+	}
+}
+
+// TestSTSWithAuthorizationProxyTokenHeader checks a proxy that passes the
+// token in Authorization, with or without a Bearer prefix: the STS gets the
+// bare token, and the cluster gets exactly the exchanged one, both from the
+// API proxy and from the service proxy behind stsTokenMiddleware.
+func TestSTSWithAuthorizationProxyTokenHeader(t *testing.T) { //nolint:funlen // STS and API integration.
+	oldCache := k8sResponseCache
+	k8sResponseCache = cache.New[string]()
+
+	t.Cleanup(func() { k8sResponseCache = oldCache })
+
+	var subjectTokens sync.Map
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		subjectTokens.Store(r.FormValue("subject_token"), true)
+
+		if r.FormValue("subject_token") != "raw-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	received := make(chan string, 16)
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews") {
+			_, _ = w.Write([]byte(`{"kind":"SelfSubjectAccessReview",` +
+				`"apiVersion":"authorization.k8s.io/v1","status":{"allowed":true}}`))
+
+			return
+		}
+
+		if r.URL.RawQuery == "" &&
+			(r.URL.Path == "/api/v1/pods" || r.URL.Path == "/api/v1/namespaces/default/services/svc") {
+			received <- r.Header.Get("Authorization")
+		}
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(kubeAPI.Close)
+
+	cluster := fmt.Sprintf("sts-authz-%d", time.Now().UnixNano())
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     cluster,
+		Cluster:  &api.Cluster{Server: kubeAPI.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:          &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		ProxyAuthEnabled:     true,
+		ProxyAuthTokenHeader: "Authorization",
+		OidcStsEnabled:       true,
+		OidcStsIssuerURL:     sts.URL,
+		OidcStsClientID:      "sts-client",
+		OidcStsClientSecret:  "sts-secret",
+		OidcStsAudienceMap:   cluster + "=sts-audience",
+		Cache:                cache.New[interface{}](),
+		TelemetryConfig:      GetDefaultTestTelemetryConfig(),
+		TelemetryHandler:     &telemetry.RequestHandler{},
+	}}
+
+	router := mux.NewRouter()
+	handleClusterServiceProxy(c, router)
+	handleClusterAPI(c, router)
+
+	for _, path := range []string{"/api/v1/pods", "/serviceproxy/default/svc?request=/"} {
+		for _, authorization := range []string{"raw-token", "Bearer raw-token"} {
+			t.Run(path+" "+authorization, func(t *testing.T) {
+				auth.ResetSTSCache()
+				subjectTokens.Clear()
+
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+					"/clusters/"+cluster+path, nil)
+				req.Header.Set("Authorization", authorization)
+
+				router.ServeHTTP(httptest.NewRecorder(), req)
+
+				var subjects []string
+
+				subjectTokens.Range(func(k, _ any) bool {
+					subjects = append(subjects, k.(string))
+					return true
+				})
+
+				assert.Equal(t, []string{"raw-token"}, subjects)
+
+				select {
+				case got := <-received:
+					assert.Equal(t, "Bearer exchanged-token", got)
+				default:
+					t.Fatal("the cluster got no request")
+				}
+			})
+		}
+	}
+}
+
+// TestSTSDoesNotExchangeForUploadedKubeconfigs checks that a request whose
+// kubeconfig, supplied by the caller, has a context named like a configured
+// cluster doesn't get a token exchanged for that cluster's audience: the
+// kubeconfig names its own API server, which would receive the token.
+func TestSTSDoesNotExchangeForUploadedKubeconfigs(t *testing.T) { //nolint:funlen // STS and API integration.
+	var stsCalls atomic.Int32
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stsCalls.Add(1)
+
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	received := make(chan string, 16)
+	callerServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("Authorization")
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(callerServer.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: "https://main.example"},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				EnableDynamicClusters: true,
+				KubeConfigStore:       kubeConfigStore,
+			},
+			Cache:               cache.New[interface{}](),
+			OidcStsEnabled:      true,
+			OidcStsIssuerURL:    sts.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  "main=sts-audience",
+		},
+	}
+
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	shadowingMain := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: main
+  cluster:
+    server: %s
+    insecure-skip-tls-verify: true
+contexts:
+- name: main
+  context:
+    cluster: main
+    user: caller
+users:
+- name: caller
+  user: {}
+`, callerServer.URL)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/api/v1/namespaces", nil)
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString([]byte(shadowingMain)))
+	req.Header.Set("X-HEADLAMP-USER-ID", "user-a")
+	req.Header.Set("Authorization", "Bearer subject-token")
+
+	router.ServeHTTP(httptest.NewRecorder(), req)
+
+	select {
+	case got := <-received:
+		assert.NotEqual(t, "Bearer exchanged-token", got, "the caller's API server got a token for main's audience")
+	default:
+		t.Fatal("the caller's kubeconfig wasn't used")
+	}
+
+	assert.Zero(t, stsCalls.Load(), "a token was exchanged for the caller's API server")
+}
+
+// TestMultiplexerDoesNotExchangeForUploadedKubeconfigs checks that the
+// multiplexer exchanges a token only for a context Headlamp loaded, not for one
+// from a kubeconfig the caller supplied, which names its own API server.
+func TestMultiplexerDoesNotExchangeForUploadedKubeconfigs(t *testing.T) {
+	var stsCalls atomic.Int32
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stsCalls.Add(1)
+
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "main=sts-audience",
+	}}
+
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	m.exchangeToken = c.exchangeSTSToken
+	cookie, subject := "cookie-token", "subject-token"
+	dynamicContext := &kubeconfig.Context{Source: kubeconfig.DynamicCluster}
+
+	token, err := m.clusterConnectionToken(t.Context(), "main", dynamicContext, "main", &cookie, &subject)
+	require.NoError(t, err)
+	assert.Equal(t, "cookie-token", *token)
+	assert.Zero(t, stsCalls.Load(), "a token was exchanged for the caller's API server")
+
+	token, err = m.clusterConnectionToken(t.Context(), "main", serverContext, "main", &cookie, &subject)
+	require.NoError(t, err)
+	assert.Equal(t, "exchanged-token", *token)
+}
+
+// TestSTSReadsClientAssertionFromConfiguredPath checks that without a client
+// secret, the exchange authenticates with the token at
+// -oidc-sts-service-account-token-path, so the pod's default service account
+// token stays available for calls to its own cluster.
+func TestSTSReadsClientAssertionFromConfiguredPath(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenPath, []byte("sts-audience-token\n"), 0o600))
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.FormValue("client_assertion") != "sts-audience-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:                    &headlampconfig.HeadlampCFG{},
+		OidcStsEnabled:                 true,
+		OidcStsIssuerURL:               sts.URL,
+		OidcStsAudienceMap:             "main=sts-audience",
+		OidcStsServiceAccountTokenPath: tokenPath,
+	}}
+
+	token, err := c.exchangeSTSToken(context.Background(), serverContext, "main", "main", "subject-token")
+	require.NoError(t, err)
+	assert.Equal(t, "exchanged-token", token)
+}
+
+// serverContext is a context Headlamp loaded, for which tokens are exchanged.
+var serverContext = &kubeconfig.Context{Name: "main", Source: kubeconfig.KubeConfig}
+
+// withResolvedContext returns req with the context stored under its route's
+// cluster name resolved, as requireUserAuthentication does before STS runs.
+func withResolvedContext(t *testing.T, store kubeconfig.ContextStore, req *http.Request) *http.Request {
+	t.Helper()
+
+	key := mux.Vars(req)["clusterName"]
+
+	kContext, err := store.GetContext(key)
+	require.NoError(t, err)
+
+	resolved := resolvedClusterContext{key: key, context: kContext}
+
+	return req.WithContext(context.WithValue(req.Context(), resolvedClusterContextKey{}, resolved))
+}
+
+// recordingTLSServer returns a TLS API server that records the Authorization
+// header of every request.
+func recordingTLSServer(t *testing.T) (*httptest.Server, chan string) {
+	t.Helper()
+
+	received := make(chan string, 64)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("Authorization")
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+
+	return server, received
+}
+
+// exchangingSTSServer returns an STS that exchanges any token for
+// "exchanged-token", counting the exchanges.
+func exchangingSTSServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+
+	var exchanges atomic.Int32
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		exchanges.Add(1)
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	return sts, &exchanges
+}
+
+// receivedTokens returns the Authorization headers a recordingTLSServer got.
+func receivedTokens(received chan string) []string {
+	var tokens []string
+
+	for {
+		select {
+		case got := <-received:
+			tokens = append(tokens, got)
+		default:
+			return tokens
+		}
+	}
+}
+
+// TestSTSDoesNotExchangeForUnresolvedRequestToUploadedContext checks that a
+// request whose context doesn't resolve is only exchanged when the context the
+// handler then forwards it to was loaded by Headlamp, not added by a user.
+func TestSTSDoesNotExchangeForUnresolvedRequestToUploadedContext(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	userServer, received := recordingTLSServer(t)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "main",
+		Source:   kubeconfig.DynamicCluster,
+		Cluster:  &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				EnableDynamicClusters: true,
+				KubeConfigStore:       kubeConfigStore,
+			},
+			Cache:               cache.New[interface{}](),
+			OidcStsEnabled:      true,
+			OidcStsIssuerURL:    sts.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  "main=sts-audience",
+		},
+	}
+
+	router := mux.NewRouter()
+	handleClusterServiceProxy(c, router)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/serviceproxy/default/web?request=/", nil)
+	req.Header.Set("KUBECONFIG", "not-a-kubeconfig")
+	req.Header.Set("Authorization", "Bearer subject-token")
+
+	router.ServeHTTP(httptest.NewRecorder(), req)
+
+	tokens := receivedTokens(received)
+	assert.NotEmpty(t, tokens, "the request didn't reach the context's server")
+	assert.NotContains(t, tokens, "Bearer exchanged-token", "a server Headlamp didn't load got an exchanged token")
+	assert.Contains(t, tokens, "Bearer subject-token")
+	assert.Zero(t, exchanges.Load(), "a token was exchanged for a context Headlamp didn't load")
+}
+
+// TestMultiplexerExchangesOnlyForTheContextOfItsCluster checks that the
+// multiplexer exchanges a token for a cluster's audience only when it connects
+// to the context stored under that cluster's name, not to one its fallback
+// lookup finds under another name.
+func TestMultiplexerExchangesOnlyForTheContextOfItsCluster(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	otherServer, received := recordingTLSServer(t)
+	prodServer, prodReceived := recordingTLSServer(t)
+	stagingServer, stagingReceived := recordingTLSServer(t)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "prod",
+		Source:   kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: prodServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "staging",
+		Source:   kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: stagingServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     statelessContextKey("prod", "user-a"),
+		Source:   kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: otherServer.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: kubeConfigStore},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "prod=prod-audience,staging=staging-audience",
+	}}
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	m := NewMultiplexer(kubeConfigStore, false)
+	m.exchangeToken = c.exchangeSTSToken
+	cookie, subject := "cookie-token", "subject-token"
+
+	_, _ = m.establishClusterConnectionContext(
+		t.Context(), "prod", "user-a", "/api/v1/pods", "watch=true", "watch=true", nil, &cookie, &subject)
+
+	select {
+	case got := <-received:
+		assert.Equal(t, "Bearer cookie-token", got)
+	default:
+		t.Fatal("the multiplexer didn't connect to the user's stateless context")
+	}
+
+	assert.Empty(t, receivedTokens(prodReceived), "the cluster's own context was preferred to the user's")
+	assert.Zero(t, exchanges.Load(), "a token was exchanged for a user's stateless context")
+
+	// The context stored under the cluster's own name gets the exchanged token.
+	_, _ = m.establishClusterConnectionContext(
+		t.Context(), "staging", "user-a", "/api/v1/pods", "watch=true", "watch=true", nil, &cookie, &subject)
+
+	assert.Contains(t, receivedTokens(stagingReceived), "Bearer exchanged-token")
+}
+
+// TestMultiplexerLeavesUnexchangedDialsAsWithoutSTS checks that a multiplexed
+// connection whose token isn't exchanged is dialed with the token it would get
+// without STS, while one that is exchanged gets the exchanged token.
+func TestMultiplexerLeavesUnexchangedDialsAsWithoutSTS(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	userServer, userReceived := recordingTLSServer(t)
+	stagingServer, stagingReceived := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	dial := func(stsEnabled bool, cluster string) {
+		store := kubeconfig.NewContextStore()
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:     "main",
+			Source:   kubeconfig.DynamicCluster,
+			Cluster:  &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		}))
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:     "staging",
+			Source:   kubeconfig.KubeConfig,
+			Cluster:  &api.Cluster{Server: stagingServer.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		}))
+
+		// #nosec G101 -- header name, not a credential.
+		c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG:          &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+			ProxyAuthEnabled:     true,
+			ProxyAuthTokenHeader: "X-Forwarded-Access-Token",
+		}}
+
+		m := NewMultiplexer(store, false)
+		c.configureSTS(&config.Config{
+			OidcStsEnabled:      stsEnabled,
+			OidcStsIssuerURL:    sts.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  "main=main-audience,staging=staging-audience",
+		}, m)
+
+		handshake := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/wsMultiplexer", nil)
+		handshake.Header.Set("X-Forwarded-Access-Token", "proxy-user-token")
+		c.normalizeMultiplexerHandshakeCredentials(handshake)
+
+		clientConn, clientServer := createTestWebSocketConnection()
+		defer clientServer.Close()
+
+		msg := Message{Type: "REQUEST", ClusterID: cluster, Path: "/api/v1/pods", Query: "watch=true", UserID: "u"}
+		m.processClientMessage(handshake, clientConn, msg)
+		m.closeConnection(m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query))
+	}
+
+	dial(false, "main")
+
+	withoutSTS := receivedTokens(userReceived)
+	require.Equal(t, []string{"Bearer proxy-user-token"}, withoutSTS, "the multiplexer didn't dial with the proxy's token")
+
+	dial(true, "main")
+	assert.Equal(t, withoutSTS, receivedTokens(userReceived))
+	assert.Zero(t, exchanges.Load(), "a token was exchanged for the caller's API server")
+
+	dial(true, "staging")
+	assert.Equal(t, []string{"Bearer exchanged-token"}, receivedTokens(stagingReceived))
+}
+
+// TestWebSocketProtocolTokenOnlyForUpgradesWithoutSTS checks that without STS,
+// the WebSocket bearer subprotocol only authenticates WebSocket upgrades on
+// routes other than the cluster proxy, which reads it itself.
+func TestWebSocketProtocolTokenOnlyForUpgradesWithoutSTS(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+		AuthInfo: &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+	}}
+
+	var forwarded []string
+
+	router := mux.NewRouter()
+	router.Handle("/clusters/{clusterName}/test", c.requireUserAuthentication(http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) {
+			forwarded = append(forwarded, r.Header.Get("Authorization"))
+		})))
+
+	serve := func(upgrade bool) int {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/main/test", nil)
+		req.Header.Set("Sec-WebSocket-Protocol",
+			"base64url.bearer.authorization.k8s.io."+base64.RawURLEncoding.EncodeToString([]byte("protocol-token")))
+
+		if upgrade {
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+		}
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		return rr.Code
+	}
+
+	assert.Equal(t, http.StatusUnauthorized, serve(false))
+	assert.Empty(t, forwarded, "a request without Upgrade was authenticated with the subprotocol token")
+
+	assert.Equal(t, http.StatusOK, serve(true))
+	assert.Equal(t, []string{"Bearer protocol-token"}, forwarded)
+}
+
+// TestSTSDoesNotExchangeForContextStoredUnderAnotherName checks that a token is
+// exchanged for the route's cluster only when the context the request resolved
+// to is stored under that cluster's name.
+func TestSTSDoesNotExchangeForContextStoredUnderAnotherName(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: kubeconfig.NewContextStore()},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "main=sts-audience",
+	}}
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	var forwarded string
+
+	handler := c.stsTokenMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		forwarded = r.Header.Get("Authorization")
+	}))
+
+	resolved := resolvedClusterContext{key: statelessContextKey("main", "user-a"), context: serverContext}
+	req := httptest.NewRequestWithContext(
+		context.WithValue(context.Background(), resolvedClusterContextKey{}, resolved),
+		http.MethodGet, "/clusters/main/api/v1/namespaces", nil)
+	req.Header.Set("Authorization", "Bearer subject-token")
+
+	handler.ServeHTTP(httptest.NewRecorder(), mux.SetURLVars(req, map[string]string{"clusterName": "main"}))
+
+	assert.Equal(t, "Bearer subject-token", forwarded)
+	assert.Zero(t, exchanges.Load(), "a token was exchanged for a context stored under another name")
+}
+
+// TestSTSLeavesUnexchangedRequestsAsWithoutSTS checks that a request whose
+// context can't be resolved, here for a malformed KUBECONFIG header, is handled
+// as it would be without STS, whichever context the route's name has.
+func TestSTSLeavesUnexchangedRequestsAsWithoutSTS(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	for name, source := range map[string]int{
+		"added by a user":    kubeconfig.DynamicCluster,
+		"loaded by Headlamp": kubeconfig.KubeConfig,
+	} {
+		t.Run(name, func(t *testing.T) {
+			status := func(stsEnabled bool) int {
+				kubeConfigStore := kubeconfig.NewContextStore()
+				require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+					Name:     "main",
+					Source:   source,
+					Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+					AuthInfo: &api.AuthInfo{},
+				}))
+
+				c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigStore:       kubeConfigStore,
+					},
+					Cache:               cache.New[interface{}](),
+					OidcStsEnabled:      stsEnabled,
+					OidcStsIssuerURL:    sts.URL,
+					OidcStsClientID:     "sts-client",
+					OidcStsClientSecret: "sts-secret",
+					OidcStsAudienceMap:  "main=sts-audience",
+				}}
+
+				router := mux.NewRouter()
+				handleClusterAPI(c, router)
+
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+					"/clusters/main/api/v1/namespaces", nil)
+				req.Header.Set("KUBECONFIG", "not-a-kubeconfig")
+				req.Header.Set("Authorization", "Bearer subject-token")
+
+				rr := httptest.NewRecorder()
+				router.ServeHTTP(rr, req)
+
+				return rr.Code
+			}
+
+			auth.ResetSTSCache()
+			exchanges.Store(0)
+
+			assert.Equal(t, http.StatusBadRequest, status(false))
+			assert.Equal(t, http.StatusBadRequest, status(true))
+			assert.Empty(t, receivedTokens(received), "the request reached the cluster")
+			assert.Zero(t, exchanges.Load(), "a token was exchanged")
+		})
+	}
+}
+
+// TestSTSLeavesProtocolTokensOfUnexchangedRequests checks that the WebSocket
+// bearer subprotocol of a request whose token isn't exchanged is used as it
+// would be without STS: not at all by the service proxy, and after the cluster
+// cookie by the cluster proxy.
+func TestSTSLeavesProtocolTokensOfUnexchangedRequests(t *testing.T) { //nolint:funlen // STS and API integration.
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	serve := func(stsEnabled bool, path string, cookie bool) (int, []string) {
+		kubeConfigStore := kubeconfig.NewContextStore()
+		require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+			Name:     "main",
+			Source:   kubeconfig.DynamicCluster,
+			Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		}))
+
+		c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: kubeConfigStore},
+			Cache:               cache.New[interface{}](),
+			OidcStsEnabled:      stsEnabled,
+			OidcStsIssuerURL:    sts.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  "main=sts-audience",
+			TelemetryConfig:     GetDefaultTestTelemetryConfig(),
+			TelemetryHandler:    &telemetry.RequestHandler{},
+		}}
+
+		router := mux.NewRouter()
+		handleClusterServiceProxy(c, router)
+		handleClusterAPI(c, router)
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		req.Header.Set("Sec-WebSocket-Protocol",
+			"base64url.bearer.authorization.k8s.io."+base64.RawURLEncoding.EncodeToString([]byte("protocol-token")))
+
+		if cookie {
+			req.AddCookie(&http.Cookie{
+				Name: "headlamp-auth-main.0", Value: "cookie-token",
+				HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+			})
+		}
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+
+		return rr.Code, receivedTokens(received)
+	}
+
+	status, forwarded := serve(false, "/clusters/main/serviceproxy/default/web?request=/", false)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Empty(t, forwarded)
+
+	status, forwarded = serve(true, "/clusters/main/serviceproxy/default/web?request=/", false)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Empty(t, forwarded, "the service proxy forwarded the protocol token")
+
+	_, forwarded = serve(false, "/clusters/main/api/v1/pods", true)
+	assert.Equal(t, []string{"Bearer cookie-token"}, forwarded)
+
+	_, forwarded = serve(true, "/clusters/main/api/v1/pods", true)
+	assert.Equal(t, []string{"Bearer cookie-token"}, forwarded, "the protocol token took precedence over the cookie")
+
+	assert.Zero(t, exchanges.Load(), "a token was exchanged")
+}
+
+// changingContextStore returns first for the first lookup of "main", and later
+// for every lookup after it, to tell which lookup a handler acts on.
+type changingContextStore struct {
+	kubeconfig.ContextStore
+	first, later *kubeconfig.Context
+	lookups      atomic.Int32
+}
+
+func (s *changingContextStore) GetContext(name string) (*kubeconfig.Context, error) {
+	if name != "main" {
+		return s.ContextStore.GetContext(name)
+	}
+
+	if s.lookups.Add(1) == 1 {
+		return s.first, nil
+	}
+
+	return s.later, nil
+}
+
+// TestPortForwardExchangesForTheContextItDials checks that port-forward decides
+// whether to exchange the token for the same context it connects to.
+func TestPortForwardExchangesForTheContextItDials(t *testing.T) {
+	sts, _ := exchangingSTSServer(t)
+	headlampServer, headlampReceived := recordingTLSServer(t)
+	userServer, userReceived := recordingTLSServer(t)
+
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name: "other", Source: kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+		AuthInfo: &api.AuthInfo{},
+	})
+	cfg.KubeConfigStore = &changingContextStore{
+		ContextStore: cfg.KubeConfigStore,
+		first: &kubeconfig.Context{
+			Name: "main", Source: kubeconfig.KubeConfig,
+			Cluster:  &api.Cluster{Server: headlampServer.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		},
+		later: &kubeconfig.Context{
+			Name: "main", Source: kubeconfig.DynamicCluster,
+			Cluster:  &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		},
+	}
+	cfg.OidcStsEnabled = true
+	cfg.OidcStsIssuerURL = sts.URL
+	cfg.OidcStsClientID = "sts-client"
+	cfg.OidcStsClientSecret = "sts-secret"
+	cfg.OidcStsAudienceMap = "main=main-audience"
+
+	handler := createHeadlampHandler(newTestHandlerCtx(t), cfg)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/main/portforward",
+		strings.NewReader(`{"namespace":"default","pod":"web","targetPort":"80"}`))
+	req.Header.Set("Authorization", "Bearer subject-token")
+
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	assert.Contains(t, receivedTokens(headlampReceived), "Bearer exchanged-token",
+		"the port-forward didn't connect to the context it exchanged the token for")
+	assert.NotContains(t, receivedTokens(userReceived), "Bearer exchanged-token",
+		"a server Headlamp didn't load got an exchanged token")
+}
+
+// stsTestConfig returns a config with STS set up for "main", or not, whose
+// store has kContext.
+func stsTestConfig(t *testing.T, stsURL string, stsEnabled bool, kContext *kubeconfig.Context) *HeadlampConfig {
+	t.Helper()
+
+	cfg := newDrainAuthConfig(t, kContext)
+	cfg.OidcStsEnabled = stsEnabled
+	cfg.OidcStsIssuerURL = stsURL
+	cfg.OidcStsClientID = "sts-client"
+	cfg.OidcStsClientSecret = "sts-secret"
+	cfg.OidcStsAudienceMap = "main=main-audience"
+
+	return cfg
+}
+
+// TestHelmUsesTheContextTheTokenWasExchangedFor checks that Helm connects
+// through the context the request's token was exchanged for, not the one it
+// would look up again.
+func TestHelmUsesTheContextTheTokenWasExchangedFor(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "main", Source: kubeconfig.DynamicCluster,
+		Cluster: &api.Cluster{Server: "https://user.example"}, AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		TelemetryHandler: &telemetry.RequestHandler{},
+		OidcStsEnabled:   true,
+	}}
+
+	exchangedFor := resolvedClusterContext{key: "main", context: &kubeconfig.Context{
+		Name: "main", Source: kubeconfig.KubeConfig,
+		Cluster: &api.Cluster{Server: "https://headlamp.example"}, AuthInfo: &api.AuthInfo{},
+	}}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/main/helm/releases/list", nil)
+	ctx := context.WithValue(req.Context(), resolvedClusterContextKey{}, exchangedFor)
+	req = mux.SetURLVars(req.WithContext(context.WithValue(ctx, stsSubjectTokenKey{}, "subject-token")),
+		map[string]string{"clusterName": "main"})
+	req.Header.Set("Authorization", "Bearer exchanged-token")
+
+	var host string
+
+	c.helmRouteReleaseHandler(req.Context(), trace.SpanFromContext(req.Context()), req, httptest.NewRecorder(),
+		"main", "/releases/list", "ListRelease",
+		func(clientConfig clientcmd.ClientConfig, _ http.ResponseWriter, _ *http.Request) {
+			restConfig, err := clientConfig.ClientConfig()
+			require.NoError(t, err)
+
+			host = restConfig.Host
+		})
+
+	assert.Equal(t, "https://headlamp.example", host)
+}
+
+// TestNamespaceDiscoveryUsesTheContextTheTokenWasExchangedFor checks that
+// namespace discovery checks access through the context the request's token
+// was exchanged for, not the one it would look up again.
+func TestNamespaceDiscoveryUsesTheContextTheTokenWasExchangedFor(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "main", Source: kubeconfig.InCluster,
+		Cluster: &api.Cluster{Server: "https://user.example"}, AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigStore: store, UseInCluster: true, EnableNamespaceDiscovery: true,
+		},
+		OidcStsEnabled: true,
+	}}
+
+	exchangedFor := resolvedClusterContext{key: "main", context: &kubeconfig.Context{
+		Name: "main", Source: kubeconfig.InCluster,
+		Cluster: &api.Cluster{Server: "https://headlamp.example"}, AuthInfo: &api.AuthInfo{},
+	}}
+
+	var used *kubeconfig.Context
+
+	original := newUserClient
+	newUserClient = func(kContext *kubeconfig.Context, _ string, _ func(context.Context) (string, error),
+		_ float64,
+	) (kubernetes.Interface, error) {
+		used = kContext
+
+		return nil, errors.New("not needed")
+	}
+
+	t.Cleanup(func() { newUserClient = original })
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/accessible-namespaces", nil)
+	ctx := context.WithValue(req.Context(), resolvedClusterContextKey{}, exchangedFor)
+	req = mux.SetURLVars(req.WithContext(context.WithValue(ctx, stsSubjectTokenKey{}, "subject-token")),
+		map[string]string{"clusterName": "main"})
+	req.Header.Set("Authorization", "Bearer exchanged-token")
+
+	c.handleAccessibleNamespaces(httptest.NewRecorder(), req)
+
+	assert.Same(t, exchangedFor.context, used)
+}
+
+// TestSTSHandlersForwardToTheContextTheTokenWasExchangedFor checks that the
+// service proxy forwards an exchanged token through the context it was
+// exchanged for, not one it looks up again.
+func TestSTSHandlersForwardToTheContextTheTokenWasExchangedFor(t *testing.T) {
+	sts, _ := exchangingSTSServer(t)
+
+	for _, path := range []string{
+		"/clusters/main/serviceproxy/default/web?request=/",
+	} {
+		t.Run(path, func(t *testing.T) {
+			headlampServer, headlampReceived := recordingTLSServer(t)
+			userServer, userReceived := recordingTLSServer(t)
+
+			cfg := stsTestConfig(t, sts.URL, true, &kubeconfig.Context{
+				Name: "other", Source: kubeconfig.KubeConfig,
+				Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+				AuthInfo: &api.AuthInfo{},
+			})
+			cfg.KubeConfigStore = &changingContextStore{
+				ContextStore: cfg.KubeConfigStore,
+				first: &kubeconfig.Context{
+					Name: "main", Source: kubeconfig.KubeConfig,
+					Cluster:  &api.Cluster{Server: headlampServer.URL, InsecureSkipTLSVerify: true},
+					AuthInfo: &api.AuthInfo{},
+				},
+				later: &kubeconfig.Context{
+					Name: "main", Source: kubeconfig.DynamicCluster,
+					Cluster:  &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+					AuthInfo: &api.AuthInfo{},
+				},
+			}
+
+			auth.ResetSTSCache()
+			t.Cleanup(auth.ResetSTSCache)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer subject-token")
+
+			createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(httptest.NewRecorder(), req)
+
+			assert.Contains(t, receivedTokens(headlampReceived), "Bearer exchanged-token",
+				"the handler didn't forward to the context the token was exchanged for")
+			assert.NotContains(t, receivedTokens(userReceived), "Bearer exchanged-token",
+				"a server Headlamp didn't load got an exchanged token")
+		})
+	}
+}
+
+// TestSTSLeavesUnexchangedPortForwardsAsWithoutSTS checks that a port-forward
+// whose token isn't exchanged, here with a Basic Authorization header, is
+// handled as it would be without STS.
+func TestSTSLeavesUnexchangedPortForwardsAsWithoutSTS(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	portForward := func(stsEnabled bool) (int, []string) {
+		cfg := stsTestConfig(t, sts.URL, stsEnabled, &kubeconfig.Context{
+			Name: "main", Source: kubeconfig.DynamicCluster,
+			Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		})
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/main/portforward",
+			strings.NewReader(`{"namespace":"default","pod":"web","targetPort":"80"}`))
+		req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+
+		rr := httptest.NewRecorder()
+		createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
+
+		return rr.Code, receivedTokens(received)
+	}
+
+	wantStatus, wantForwarded := portForward(false)
+	status, forwarded := portForward(true)
+
+	assert.Equal(t, wantStatus, status)
+	assert.Equal(t, wantForwarded, forwarded)
+	assert.Zero(t, exchanges.Load(), "a token was exchanged")
+}
+
+// TestSTSLeavesUnexchangedDrainsAsWithoutSTS checks that a drain on the route
+// without a cluster name, whose token isn't exchanged, sends the token it would
+// without STS, not the auth proxy's.
+func TestSTSLeavesUnexchangedDrainsAsWithoutSTS(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	drain := func(stsEnabled bool) []string {
+		cfg := stsTestConfig(t, sts.URL, stsEnabled, &kubeconfig.Context{
+			Name: "main", Source: kubeconfig.DynamicCluster,
+			Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		})
+		cfg.ProxyAuthEnabled = true
+		cfg.ProxyAuthTokenHeader = "X-Forwarded-Access-Token" // #nosec G101 -- header name, not a credential.
+
+		req, err := makeDrainJSONReq("/drain-node", map[string]string{"cluster": "main", "nodeName": "test-node"})
+		require.NoError(t, err)
+		req.Header.Set("X-Forwarded-Access-Token", "proxy-user-token")
+		req.Header.Set("Authorization", "Bearer user-token")
+
+		createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(httptest.NewRecorder(), req)
+
+		var tokens []string
+
+		require.Eventually(t, func() bool {
+			tokens = append(tokens, receivedTokens(received)...)
+
+			return len(tokens) > 0
+		}, 5*time.Second, 10*time.Millisecond, "the drain never reached the cluster")
+
+		return tokens[:1]
+	}
+
+	assert.Equal(t, drain(false), drain(true))
+	assert.Zero(t, exchanges.Load(), "a token was exchanged")
+}
+
+// TestMultiplexerNeverDialsOtherSchemesAsTheUsersToken checks that a watch whose
+// handshake carries an Authorization header of another scheme, such as Basic, and
+// no cluster cookie isn't dialed with it as a bearer token to a context its token
+// would be exchanged for, as the HTTP routes remove it too.
+func TestMultiplexerNeverDialsOtherSchemesAsTheUsersToken(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	for name, authInfo := range map[string]*api.AuthInfo{
+		"requires user authentication": {AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+		"has its own credentials":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := stsTestConfig(t, sts.URL, true, &kubeconfig.Context{
+				Name: "main", Source: kubeconfig.KubeConfig,
+				Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+				AuthInfo: authInfo,
+			})
+			m := NewMultiplexer(cfg.KubeConfigStore, false)
+			cfg.configureSTS(&config.Config{
+				OidcStsEnabled:      true,
+				OidcStsIssuerURL:    sts.URL,
+				OidcStsClientID:     "sts-client",
+				OidcStsClientSecret: "sts-secret",
+				OidcStsAudienceMap:  "main=main-audience",
+			}, m)
+
+			handshake := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/wsMultiplexer", nil)
+			handshake.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+			cfg.normalizeMultiplexerHandshakeCredentials(handshake)
+
+			clientConn, clientServer := createTestWebSocketConnection()
+			defer clientServer.Close()
+
+			msg := Message{Type: "REQUEST", ClusterID: "main", Path: "/api/v1/pods", Query: "watch=true", UserID: "u"}
+			m.processClientMessage(handshake, clientConn, msg)
+			m.closeConnection(m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query))
+
+			assert.Zero(t, exchanges.Load(), "a credential of another scheme was sent to the STS")
+
+			for _, got := range receivedTokens(received) {
+				assert.NotContains(t, got, "Basic", "a credential of another scheme was sent as a bearer token")
+			}
+		})
+	}
+}
+
+// TestSTSNeverExchangesOtherSchemes checks that with the auth proxy's token
+// read from the Authorization header, a credential of another scheme, such as
+// Basic, is refused instead of sent to the STS, on every route that exchanges,
+// while a bearer token is still exchanged.
+func TestSTSNeverExchangesOtherSchemes(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+	server, received := recordingTLSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	newConfig := func() *HeadlampConfig {
+		cfg := stsTestConfig(t, sts.URL, true, &kubeconfig.Context{
+			Name: "main", Source: kubeconfig.KubeConfig,
+			Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{},
+		})
+		cfg.ProxyAuthEnabled = true
+		cfg.ProxyAuthTokenHeader = "Authorization"
+
+		return cfg
+	}
+
+	serve := func(method, path, body, authorization string) int {
+		req := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", authorization)
+
+		rr := httptest.NewRecorder()
+		createHeadlampHandler(newTestHandlerCtx(t), newConfig()).ServeHTTP(rr, req)
+
+		return rr.Code
+	}
+
+	const basic = "Basic dXNlcjpwYXNz"
+
+	assert.Equal(t, http.StatusUnauthorized, serve(http.MethodGet, "/clusters/main/api/v1/pods", "", basic))
+	assert.Equal(t, http.StatusUnauthorized, serve(http.MethodPost, "/clusters/main/drain-node",
+		`{"cluster":"main","nodeName":"test-node"}`, basic))
+
+	cfg := newConfig()
+	m := NewMultiplexer(cfg.KubeConfigStore, false)
+	cfg.configureSTS(&config.Config{
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "main=main-audience",
+	}, m)
+
+	handshake := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/wsMultiplexer", nil)
+	handshake.Header.Set("Authorization", basic)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := Message{Type: "REQUEST", ClusterID: "main", Path: "/api/v1/pods", Query: "watch=true", UserID: "u"}
+	m.processClientMessage(handshake, clientConn, msg)
+	m.closeConnection(m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query))
+
+	assert.Zero(t, exchanges.Load(), "a credential of another scheme was sent to the STS")
+	assert.Empty(t, receivedTokens(received), "a request reached the cluster")
+
+	serve(http.MethodGet, "/clusters/main/api/v1/pods", "", "Bearer user-token")
+	assert.Equal(t, []string{"Bearer exchanged-token"}, receivedTokens(received))
+}
+
+// TestSTSRefusalOfOtherSchemesCarriesStatus checks that refusing a credential
+// of another scheme puts the 401 in the error message. The multiplexer only
+// sends clients the message, which they read the status from to stop retrying.
+func TestSTSRefusalOfOtherSchemesCarriesStatus(t *testing.T) {
+	sts, exchanges := exchangingSTSServer(t)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	cfg := stsTestConfig(t, sts.URL, true, &kubeconfig.Context{
+		Name: "main", Source: kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+		AuthInfo: &api.AuthInfo{},
+	})
+
+	mainContext, err := cfg.KubeConfigStore.GetContext("main")
+	require.NoError(t, err)
+
+	_, err = cfg.exchangeSTSToken(context.Background(), mainContext, "main", "main", "Basic dXNlcjpwYXNz")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "401")
+	assert.Zero(t, exchanges.Load(), "a credential of another scheme was sent to the STS")
+}
+
+// otherClusterKubeconfig is a kubeconfig without the "main" cluster.
+const otherClusterKubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: other
+  cluster:
+    server: https://other.example
+contexts:
+- name: other
+  context:
+    cluster: other
+    user: other
+users:
+- name: other
+  user: {}
+`
+
+// TestSTSDoesNotExchangeTokenOfUnresolvedContexts checks that the token of a
+// request whose context can't be resolved isn't exchanged, even when the
+// handler then uses a context Headlamp loaded, so it's forwarded as it would be
+// without STS.
+func TestSTSDoesNotExchangeTokenOfUnresolvedContexts(t *testing.T) { //nolint:funlen // STS and API integration.
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.FormValue("subject_token") != "subject-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	received := make(chan string, 16)
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("Authorization")
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(kubeAPI.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: kubeAPI.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				EnableDynamicClusters: true,
+				KubeConfigStore:       kubeConfigStore,
+			},
+			Cache:               cache.New[interface{}](),
+			OidcStsEnabled:      true,
+			OidcStsIssuerURL:    sts.URL,
+			OidcStsClientID:     "sts-client",
+			OidcStsClientSecret: "sts-secret",
+			OidcStsAudienceMap:  "main=sts-audience",
+		},
+	}
+
+	router := mux.NewRouter()
+	handleClusterServiceProxy(c, router)
+
+	otherCluster := base64.StdEncoding.EncodeToString([]byte(otherClusterKubeconfig))
+
+	for name, kubeConfig := range map[string]string{
+		"malformed KUBECONFIG header":           "not-a-kubeconfig",
+		"KUBECONFIG header without the cluster": otherCluster,
+	} {
+		t.Run(name, func(t *testing.T) {
+			auth.ResetSTSCache()
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+				"/clusters/main/serviceproxy/default/web?request=/", nil)
+			req.Header.Set("KUBECONFIG", kubeConfig)
+			req.Header.Set("Authorization", "Bearer subject-token")
+
+			router.ServeHTTP(httptest.NewRecorder(), req)
+
+			select {
+			case got := <-received:
+				assert.Equal(t, "Bearer subject-token", got)
+			default:
+				t.Fatal("the cluster got no request")
+			}
+		})
+	}
+}
+
+// TestSTSExchangesWebSocketProtocolToken checks that a token sent in the
+// WebSocket bearer subprotocol is exchanged like any other, as the cluster
+// proxy forwards it on any request, with or without an Upgrade header, and that
+// a WebSocket request with the user ID subprotocol still reaches the user's
+// stateless cluster, with the token unexchanged, as it would without STS.
+func TestSTSExchangesWebSocketProtocolToken(t *testing.T) { //nolint:funlen // STS and API integration.
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		if r.FormValue("subject_token") != "protocol-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		_, _ = fmt.Fprint(w, `{"access_token": "exchanged-token"}`)
+	}))
+	t.Cleanup(sts.Close)
+
+	received := make(chan string, 16)
+	newCluster := func(name string) *httptest.Server {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			received <- name + ": " + r.Header.Get("Authorization")
+
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(server.Close)
+
+		return server
+	}
+
+	shared, stateless := newCluster("shared"), newCluster("stateless")
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: shared.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}))
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: stateless.URL, InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{},
+	}, statelessContextKey("main", "user-1"), time.Minute))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:         &headlampconfig.HeadlampCFG{KubeConfigStore: store, EnableDynamicClusters: true},
+		OidcStsEnabled:      true,
+		OidcStsIssuerURL:    sts.URL,
+		OidcStsClientID:     "sts-client",
+		OidcStsClientSecret: "sts-secret",
+		OidcStsAudienceMap:  "main=sts-audience",
+		Cache:               cache.New[interface{}](),
+		TelemetryConfig:     GetDefaultTestTelemetryConfig(),
+		TelemetryHandler:    &telemetry.RequestHandler{},
+	}}
+
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	protocolToken := "base64url.bearer.authorization.k8s.io." +
+		base64.RawURLEncoding.EncodeToString([]byte("protocol-token"))
+
+	tests := []struct {
+		name, authorization, protocols string
+		upgrade                        bool
+		want                           string
+	}{
+		{name: "without Upgrade", protocols: protocolToken, want: "shared: Bearer exchanged-token"},
+		{
+			// The protocol token is only used without an Authorization header,
+			// and STS drops the Basic one, so no credential is forwarded.
+			name: "without Upgrade, with Basic Authorization", authorization: "Basic dXNlcjpwYXNz",
+			protocols: protocolToken, want: "shared: ",
+		},
+		{name: "WebSocket", upgrade: true, protocols: protocolToken, want: "shared: Bearer exchanged-token"},
+		{
+			// The token is only exchanged for the context stored under the
+			// route's cluster name.
+			name: "WebSocket to a stateless cluster", upgrade: true,
+			protocols: protocolToken + ", base64url.headlamp.authorization.k8s.io.user-1",
+			want:      "stateless: Bearer protocol-token",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			auth.ResetSTSCache()
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/main/api/v1/pods", nil)
+			req.Header.Set("Sec-WebSocket-Protocol", tc.protocols)
+
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+
+			if tc.upgrade {
+				req.Header.Set("Connection", "Upgrade")
+				req.Header.Set("Upgrade", "websocket")
+			}
+
+			router.ServeHTTP(httptest.NewRecorder(), req)
+
+			select {
+			case got := <-received:
+				assert.Equal(t, tc.want, got)
+			default:
+				t.Fatal("the cluster got no request")
+			}
+		})
+	}
+}
+
+// TestClusterRequestTokenIgnoresNonBearerAuthorization checks that only a
+// Bearer Authorization header takes precedence over the cluster cookie in the
+// token STS exchanges. Other schemes, such as Basic from an authenticating
+// proxy, are not the user's Kubernetes token and must not be sent as one.
+func TestClusterRequestTokenIgnoresNonBearerAuthorization(t *testing.T) {
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{HeadlampCFG: &headlampconfig.HeadlampCFG{}}}
+
+	newRequest := func(authorization string) *http.Request {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/main/api/v1/pods", nil)
+		req.Header.Set("Authorization", authorization)
+		req.AddCookie(&http.Cookie{
+			Name:     "headlamp-auth-main.0",
+			Value:    "cookie-token",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		return req
+	}
+
+	assert.Equal(t, "cookie-token", c.clusterRequestToken(newRequest("Basic dXNlcjpwYXNz"), "main", nil))
+	assert.Equal(t, "cookie-token", c.clusterRequestToken(newRequest("raw-token"), "main", nil))
+	assert.Equal(t, "header-token", c.clusterRequestToken(newRequest("Bearer header-token"), "main", nil))
+}
+
+// TestSTSOptionsUsesPrimaryIssuerForBlankOverride checks that a blank STS
+// issuer, which validation accepts when the primary issuer is set, falls back
+// to the primary issuer instead of breaking every exchange.
+func TestSTSOptionsUsesPrimaryIssuerForBlankOverride(t *testing.T) {
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:        &headlampconfig.HeadlampCFG{},
+		OidcStsIssuerURL:   "  ",
+		OidcIdpIssuerURL:   "https://idp.example",
+		OidcStsAudienceMap: "main=main-audience",
+	}}
+
+	opts := cfg.stsOptions()
+	assert.Equal(t, "https://idp.example", opts.IssuerURL)
+	assert.Equal(t, map[string]string{"main": "main-audience"}, opts.AudienceMap)
+}
+
+// TestExchangeSTSTokenHidesErrorDetails checks that STS failures reach clients
+// as a generic message with the error's status. The details, such as the STS
+// URL, are only logged.
+func TestExchangeSTSTokenHidesErrorDetails(t *testing.T) {
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]string{"token_endpoint": "http://" + r.Host + "/token"}))
+			return
+		}
+
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_target","error_description":"secret-detail"}`))
+	}))
+	t.Cleanup(sts.Close)
+
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name:     "main",
+		Cluster:  &api.Cluster{Server: "https://main.example"},
+		AuthInfo: &api.AuthInfo{},
+	})
+	cfg.UseInCluster = false
+	cfg.OidcStsEnabled = true
+	cfg.OidcStsIssuerURL = sts.URL
+	cfg.OidcStsClientID = "sts-client"
+	cfg.OidcStsClientSecret = "sts-secret"
+	cfg.OidcStsAudienceMap = "main=main-audience"
+
+	auth.ResetSTSCache()
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/clusters/main/drain-node", strings.NewReader(`{"cluster":"main","nodeName":"test-node"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer user-token")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusBadGateway, rr.Code)
+	assert.Equal(t, "STS token exchange failed (HTTP 502 Bad Gateway)\n", rr.Body.String())
+
+	_, err := cfg.exchangeSTSToken(context.Background(), serverContext, "main", "main", "user-token")
+	require.Error(t, err)
+	// The multiplexer sends the message to the client, which tells an
+	// authentication failure by the status in it.
+	assert.Equal(t, "STS token exchange failed (HTTP 502 Bad Gateway)", err.Error())
+	assert.Equal(t, http.StatusBadGateway, auth.GetSTSErrorStatusCode(err))
+}
+
+// TestExchangeSTSTokenReturnsCallerCancellation checks that a caller whose own
+// context ends gets that error back, not the generic STS error, so it can tell
+// it apart, as node drains do.
+func TestExchangeSTSTokenReturnsCallerCancellation(t *testing.T) {
+	release := make(chan struct{})
+	sts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+
+	t.Cleanup(func() {
+		close(release)
+		sts.Close()
+	})
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:        &headlampconfig.HeadlampCFG{},
+		OidcStsEnabled:     true,
+		OidcStsIssuerURL:   sts.URL,
+		OidcStsClientID:    "sts-client",
+		OidcStsAudienceMap: "main=main-audience",
+	}}
+
+	auth.ResetSTSCache()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := c.exchangeSTSToken(ctx, serverContext, "main", "main", "user-token")
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestSTSDropsUnselectedAuthorization checks that, with STS enabled, an
+// Authorization header that isn't a token to exchange, such as Basic from an
+// authenticating proxy, doesn't stay on the request. Helm, the service proxy
+// and the API proxy would otherwise send it to the cluster unexchanged, as
+// "Bearer Basic ...". Without STS the header is left as it is.
+func TestSTSDropsUnselectedAuthorization(t *testing.T) {
+	for _, authorization := range []string{"Basic dXNlcjpwYXNz", "raw-token"} {
+		for _, stsEnabled := range []bool{true, false} {
+			kubeConfigStore := kubeconfig.NewContextStore()
+			require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+				Name: "main", Source: kubeconfig.KubeConfig, Cluster: &api.Cluster{Server: "https://127.0.0.1:1"},
+			}))
+
+			c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG:    &headlampconfig.HeadlampCFG{KubeConfigStore: kubeConfigStore},
+				OidcStsEnabled: stsEnabled,
+			}}
+
+			var forwarded string
+
+			handler := c.stsTokenMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				forwarded = r.Header.Get("Authorization")
+			}))
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+				"/clusters/main/serviceproxy/default/web?request=/", nil)
+			req.Header.Set("Authorization", authorization)
+
+			handler.ServeHTTP(httptest.NewRecorder(), withResolvedContext(t, kubeConfigStore,
+				mux.SetURLVars(req, map[string]string{"clusterName": "main"})))
+
+			if stsEnabled {
+				assert.Empty(t, forwarded, "with STS: "+authorization)
+			} else {
+				assert.Equal(t, authorization, forwarded, "without STS: "+authorization)
+			}
+		}
+	}
 }

@@ -217,13 +217,13 @@ func TestInventoryMultiplexerRejectsMissingCredentialsOnReusedConnection(t *test
 	m.connections[key] = &Connection{}
 
 	for _, token := range []*string{nil, new(string)} {
-		_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, token)
+		_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, token, nil)
 		require.ErrorContains(t, err, "user authentication is required")
 	}
 
 	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "inventory", Source: kubeconfig.KubeConfig}))
 
-	_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, nil)
+	_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, nil, nil)
 	require.NoError(t, err)
 }
 

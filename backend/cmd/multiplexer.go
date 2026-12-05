@@ -137,6 +137,12 @@ type Connection struct {
 	usesServiceAccountToken bool
 	// Authentication token.
 	Token *string
+	// SubjectToken is the caller's STS subject token, which a dial exchanges
+	// and uses instead of Token when it exchanges a token for the cluster.
+	SubjectToken *string
+	// exchangesToken is true when Token is the STS subject token, which each
+	// dial exchanges, rather than the token sent to the cluster.
+	exchangesToken bool
 	// closeOnce is used to ensure the connection is closed only once.
 	closeOnce sync.Once
 	// reconnecting and dialCancel are guarded by mu.
@@ -203,6 +209,13 @@ type Multiplexer struct {
 	saTokenMu sync.RWMutex
 	// heartbeatInterval is HeartbeatInterval; tests shorten it.
 	heartbeatInterval time.Duration
+	// exchangeToken, when set, exchanges the request token for a cluster-scoped
+	// STS token before connecting to the cluster.
+	exchangeToken func(ctx context.Context, clusterContext *kubeconfig.Context, contextKey, clusterName, token string,
+	) (string, error)
+	// subjectToken, when set, selects the STS subject token from the handshake
+	// request the same way cluster requests do, including the proxy-auth header.
+	subjectToken func(r *http.Request, clusterName string) string
 }
 
 // errDialIncomplete is what waiters get if the dial they wait on never finished, e.g. it panicked.
@@ -473,6 +486,15 @@ func (c *Connection) writeStatusContext(ctx context.Context) error {
 	return client.conn.WriteJSON(statusMsg)
 }
 
+// credentials returns the caller's token and STS subject token the connection
+// was opened with.
+func (c *Connection) credentials() (token, subjectToken *string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return c.Token, c.SubjectToken
+}
+
 // safeClose safely closes the connection and its resources.
 func (c *Connection) safeClose() {
 	if c.closeTransport() {
@@ -525,9 +547,9 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, path, query, dialQuery string,
 	clientConn *WSConnLock,
-	token *string,
+	token, subjectToken *string,
 ) (*Connection, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	clusterContext, contextKey, err := m.getClusterContextWithFallback(clusterID, userID)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
 		return nil, err
@@ -538,7 +560,7 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		return nil, fmt.Errorf("getting REST config: %w", err)
 	}
 
-	authToken, err := m.clusterConnectionToken(clusterContext, token)
+	authToken, err := m.clusterConnectionToken(ctx, clusterID, clusterContext, contextKey, token, subjectToken)
 	if err != nil {
 		return nil, err
 	}
@@ -550,10 +572,9 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		}
 	}
 
-	connection := m.createConnection(clusterID, userID, path, query, clientConn, authToken)
-	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
-		connection.usesServiceAccountToken = true
-	}
+	connection := m.createConnection(clusterID, userID, path, query, clientConn, nil)
+	serviceAccount, exchanges := m.connectionCredentials(clusterID, clusterContext, contextKey)
+	setConnectionCredentials(connection, serviceAccount, exchanges, authToken, subjectToken)
 
 	wsURL := createWebSocketURL(config.Host, path, dialQuery)
 
@@ -660,10 +681,36 @@ func (m *Multiplexer) startConnectionContext(
 	return nil
 }
 
+// connectionCredentials reports how a connection to clusterContext, stored under
+// contextKey, authenticates: with the service account token, or else with the
+// user's token exchanged, or neither.
+func (m *Multiplexer) connectionCredentials(
+	clusterID string,
+	clusterContext *kubeconfig.Context,
+	contextKey string,
+) (serviceAccount, exchanges bool) {
+	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
+		return true, false
+	}
+
+	return false, m.exchanges(clusterID, clusterContext, contextKey)
+}
+
+// setConnectionCredentials sets the tokens connection keeps for reuse and
+// reconnects, as connectionCredentials decided: token, the one it is dialed with,
+// or, when the dial exchanges the user's token, the subject token. An exchanged
+// token is only used for dialing, so a reconnect exchanges the subject token again.
+func setConnectionCredentials(connection *Connection, serviceAccount, exchanges bool, token, subjectToken *string) {
+	connection.Token = userToken(exchanges, token, subjectToken)
+	connection.SubjectToken = subjectToken
+	connection.usesServiceAccountToken = serviceAccount
+	connection.exchangesToken = exchanges
+}
+
 // getClusterConfigWithFallback attempts to get the cluster config,
 // falling back to a combined key for stateless clusters.
 func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*rest.Config, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	clusterContext, _, err := m.getClusterContextWithFallback(clusterID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -676,33 +723,54 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 	return config, nil
 }
 
-func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
+// getClusterContextWithFallback returns the context of clusterID, preferring the
+// user's stateless context, and the key it is stored under.
+func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, string, error) {
 	if userID != "" {
-		clusterContext, err := m.getClusterContext(statelessContextKey(clusterID, userID))
+		key := statelessContextKey(clusterID, userID)
+
+		clusterContext, err := m.getClusterContext(key)
 		if err == nil {
-			return clusterContext, nil
+			return clusterContext, key, nil
 		}
 	}
 
 	clusterContext, err := m.getClusterContext(clusterID)
 	if err != nil {
-		return nil, fmt.Errorf("getting cluster config: %w", err)
+		return nil, "", fmt.Errorf("getting cluster config: %w", err)
 	}
 
-	return clusterContext, nil
+	return clusterContext, clusterID, nil
 }
 
+// clusterConnectionToken returns the token to connect with to clusterContext,
+// stored under contextKey. That is subjectToken, exchanged, when a token is
+// exchanged for the cluster, and requestToken otherwise, as without STS.
 func (m *Multiplexer) clusterConnectionToken(
+	ctx context.Context,
+	clusterID string,
 	clusterContext *kubeconfig.Context,
-	requestToken *string,
+	contextKey string,
+	requestToken, subjectToken *string,
 ) (*string, error) {
-	if clusterContext.RequiresUserAuthentication() &&
-		(requestToken == nil || strings.TrimSpace(*requestToken) == "") {
+	exchange := m.exchanges(clusterID, clusterContext, contextKey)
+	requestToken = userToken(exchange, requestToken, subjectToken)
+
+	if clusterContext.RequiresUserAuthentication() && isBlankToken(requestToken) {
 		return nil, errUserAuthRequired
 	}
 
 	if !m.unsafeUseServiceAccountToken || !clusterContext.UsesInClusterServiceAccountToken() {
-		return requestToken, nil
+		if !exchange || isBlankToken(requestToken) {
+			return requestToken, nil
+		}
+
+		token, err := m.exchangeToken(ctx, clusterContext, contextKey, clusterID, *requestToken)
+		if err != nil {
+			return nil, err
+		}
+
+		return &token, nil
 	}
 
 	token, err := m.readServiceAccountToken(clusterContext.AuthInfo.TokenFile)
@@ -941,9 +1009,7 @@ func (m *Multiplexer) handleHeartbeatTick(
 	}
 
 	newConn, err := m.reconnect(conn, conn.Query, errors.New("upstream heartbeat or watch failed"))
-	if errors.Is(err, errWatchExpired) {
-		m.endExpiredWatch(conn)
-
+	if m.endUnrecoverableWatch(conn, err) {
 		return nil, true
 	}
 
@@ -1018,12 +1084,10 @@ func (m *Multiplexer) reconnectContext(
 		dialQuery = resumeWatchQuery(query, resourceVersion)
 	}
 
-	conn.mu.RLock()
-	token := conn.Token
-	conn.mu.RUnlock()
+	token, subjectToken := conn.credentials()
 
 	newConn, err := m.establishClusterConnectionContext(
-		ctx, conn.ClusterID, conn.UserID, conn.Path, query, dialQuery, key.client, token,
+		ctx, conn.ClusterID, conn.UserID, conn.Path, query, dialQuery, key.client, token, subjectToken,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -1391,12 +1455,13 @@ func (m *Multiplexer) processClientMessage(
 		}
 	}
 
-	var tokenPtr *string
-	if token != "" {
-		tokenPtr = &token
+	var subjectToken string
+	if m.subjectToken != nil {
+		subjectToken = m.subjectToken(r, msg.ClusterID)
 	}
 
-	conn, err := m.getOrCreateConnectionContext(r.Context(), msg, lockClientConn, tokenPtr)
+	conn, err := m.getOrCreateConnectionContext(
+		r.Context(), msg, lockClientConn, nonEmptyToken(token), nonEmptyToken(subjectToken))
 	if err != nil {
 		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
 			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
@@ -1473,11 +1538,11 @@ func (m *Multiplexer) readClientMessage(clientConn *websocket.Conn) (Message, bo
 // getOrCreateConnection gets an existing connection or creates a new one if it doesn't exist.
 // Reusing a socket requires the same credentials as its upstream handshake.
 func (m *Multiplexer) getOrCreateConnection(msg Message, clientConn *WSConnLock, token *string) (*Connection, error) {
-	return m.getOrCreateConnectionContext(context.Background(), msg, clientConn, token)
+	return m.getOrCreateConnectionContext(context.Background(), msg, clientConn, token, nil)
 }
 
 func (m *Multiplexer) validateConnectionRequest(msg Message, token *string) error {
-	if token == nil || strings.TrimSpace(*token) == "" {
+	if isBlankToken(token) {
 		clusterContext, err := m.kubeConfigStore.GetContext(msg.ClusterID)
 		if err == nil && clusterContext.RequiresUserAuthentication() {
 			return errUserAuthRequired
@@ -1492,9 +1557,12 @@ func (m *Multiplexer) validateConnectionRequest(msg Message, token *string) erro
 }
 
 func (m *Multiplexer) getOrCreateConnectionContext(
-	ctx context.Context, msg Message, clientConn *WSConnLock, token *string,
+	ctx context.Context, msg Message, clientConn *WSConnLock, token, subjectToken *string,
 ) (*Connection, error) {
-	if err := m.validateConnectionRequest(msg, token); err != nil {
+	// The user's token is decided on the context the dial connects to, as it is
+	// for the connection setConnectionCredentials sets up.
+	serviceAccount, exchange := m.dialCredentials(msg)
+	if err := m.validateConnectionRequest(msg, userToken(exchange, token, subjectToken)); err != nil {
 		return nil, err
 	}
 
@@ -1509,7 +1577,7 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 
 	conn := m.connections[connKey]
 	if call := m.inFlight[connKey]; call != nil && conn != nil {
-		if err := m.refreshConnectionToken(conn, token); err != nil {
+		if err := m.refreshConnectionToken(conn, token, subjectToken); err != nil {
 			m.mutex.Unlock()
 
 			return nil, err
@@ -1524,7 +1592,7 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 	if conn != nil {
 		m.mutex.Unlock()
 
-		if err := m.refreshConnectionToken(conn, token); err != nil {
+		if err := m.refreshConnectionToken(conn, token, subjectToken); err != nil {
 			return nil, err
 		}
 
@@ -1540,7 +1608,8 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 	}
 
 	// Reserve initial dials so CLOSE can invalidate a subscription before its handshake finishes.
-	previous := m.createConnection(msg.ClusterID, msg.UserID, msg.Path, msg.Query, clientConn, token)
+	previous := m.createConnection(msg.ClusterID, msg.UserID, msg.Path, msg.Query, clientConn, nil)
+	setConnectionCredentials(previous, serviceAccount, exchange, token, subjectToken)
 	ctx, previous.dialCancel = context.WithCancel(ctx)
 	previous.reconnecting = true
 	m.connections[connKey] = previous
@@ -1566,7 +1635,7 @@ func (m *Multiplexer) dialInitialConnection(
 
 	conn, err := m.establishClusterConnectionContext(
 		ctx, previous.ClusterID, previous.UserID, previous.Path,
-		previous.Query, previous.Query, connKey.client, previous.Token)
+		previous.Query, previous.Query, connKey.client, previous.Token, previous.SubjectToken)
 	if err != nil {
 		call.err = err
 
@@ -1590,7 +1659,7 @@ func (m *Multiplexer) dialInitialConnection(
 	return conn, nil
 }
 
-func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken *string) error {
+func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken, subjectToken *string) error {
 	conn.mu.RLock()
 	defer conn.mu.RUnlock()
 
@@ -1598,20 +1667,61 @@ func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken *str
 		return nil
 	}
 
-	var current, requested string
-	if conn.Token != nil {
-		current = *conn.Token
-	}
-
-	if requestToken != nil {
-		requested = *requestToken
-	}
-
-	if current != requested {
+	if tokenValue(conn.Token) != tokenValue(userToken(conn.exchangesToken, requestToken, subjectToken)) {
 		return fmt.Errorf("connection credentials changed; open a new subscription")
 	}
 
 	return nil
+}
+
+// exchanges reports whether a connection to clusterContext, stored under
+// contextKey, is dialed with the user's token exchanged for clusterID's audience.
+func (m *Multiplexer) exchanges(clusterID string, clusterContext *kubeconfig.Context, contextKey string) bool {
+	return m.exchangeToken != nil && stsExchangeAllowed(clusterContext, contextKey, clusterID)
+}
+
+// dialCredentials reports how a dial for msg authenticates, as connectionCredentials
+// does, on the context it connects to.
+func (m *Multiplexer) dialCredentials(msg Message) (serviceAccount, exchanges bool) {
+	clusterContext, contextKey, err := m.getClusterContextWithFallback(msg.ClusterID, msg.UserID)
+	if err != nil {
+		return false, false
+	}
+
+	return m.connectionCredentials(msg.ClusterID, clusterContext, contextKey)
+}
+
+// userToken returns the user's token for a connection: the STS subject token when
+// the connection exchanges it, even if there is none, and token otherwise. Another
+// credential in token, such as Basic, never stands in for the subject token.
+func userToken(exchanges bool, token, subjectToken *string) *string {
+	if exchanges {
+		return subjectToken
+	}
+
+	return token
+}
+
+func isBlankToken(token *string) bool {
+	return token == nil || strings.TrimSpace(*token) == ""
+}
+
+// tokenValue returns *token, or "" if token is nil.
+func tokenValue(token *string) string {
+	if token == nil {
+		return ""
+	}
+
+	return *token
+}
+
+// nonEmptyToken returns a pointer to token, or nil if it is empty.
+func nonEmptyToken(token string) *string {
+	if token == "" {
+		return nil
+	}
+
+	return &token
 }
 
 // sendClientError sends an error message to the client WebSocket connection.
@@ -1963,6 +2073,35 @@ func (m *Multiplexer) endExpiredWatch(conn *Connection) {
 	}
 
 	m.removeRegisteredConnection(conn)
+}
+
+// endUnrecoverableWatch ends conn when its reconnect failed in a way retrying
+// can't fix, and reports whether it did. An expired watch asks its client to
+// list again. A token the STS rejected is reported to the client as an error,
+// the sanitized one exchangeSTSToken returns, rather than retried for good.
+func (m *Multiplexer) endUnrecoverableWatch(conn *Connection, err error) bool {
+	if errors.Is(err, errWatchExpired) {
+		m.endExpiredWatch(conn)
+
+		return true
+	}
+
+	stsErr := (*auth.STSError)(nil)
+	if !errors.As(err, &stsErr) || stsErr.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+
+	conn.mu.RLock()
+	client := conn.Client
+	conn.mu.RUnlock()
+
+	if client != nil {
+		m.sendClientErrorContext(context.Background(), client, conn.ClusterID, conn.Path, conn.Query, conn.UserID, stsErr)
+	}
+
+	m.removeRegisteredConnection(conn)
+
+	return true
 }
 
 // sendIfNewResourceVersion checks the version of a resource from an incoming message
