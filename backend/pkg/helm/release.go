@@ -22,11 +22,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/schema"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"github.com/rs/zerolog"
@@ -38,10 +44,9 @@ import (
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/repo"
 	"helm.sh/helm/v3/pkg/storage/driver"
-	authv1 "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
@@ -51,7 +56,26 @@ const (
 	success    = "success"
 	failed     = "failed"
 	processing = "processing"
+	// Match Helm's normal total HTTP timeout while keeping the request bounded.
+	defaultChartDownloadTimeout   = 120 * time.Second
+	chartDownloadSlotWaitTimeout  = 30 * time.Second
+	maxChartDownloadsPerOwner     = 2
+	chartDownloadOwnerStripeCount = 64
 )
+
+var (
+	errChartDownloadSlotTimeout = errors.New("timed out waiting for chart download slot")
+	chartDownloadOwnerSlots     = newChartDownloadOwnerSlots()
+)
+
+func newChartDownloadOwnerSlots() [chartDownloadOwnerStripeCount]chan struct{} {
+	var slots [chartDownloadOwnerStripeCount]chan struct{}
+	for index := range slots {
+		slots[index] = make(chan struct{}, maxChartDownloadsPerOwner)
+	}
+
+	return slots
+}
 
 // Structured-log field names that recur across many log sites in the helm package.
 const (
@@ -406,6 +430,8 @@ func decodeUninstallReleaseRequest(r *http.Request) (UninstallReleaseRequest, er
 	return req, req.Validate()
 }
 
+// UninstallRelease validates the request and asynchronously uninstalls an
+// authorized release, publishing status only in this handler's owner/namespace.
 func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
 	// Parse request
 	req, err := decodeUninstallReleaseRequest(r)
@@ -437,7 +463,7 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
-	err = h.setReleaseStatus("uninstall", req.Name, processing, nil)
+	err = h.setReleaseStatusForNamespace("uninstall", req.Namespace, req.Name, processing, nil)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease, logFieldReleaseName: req.Name},
 			err, "setting status")
@@ -446,7 +472,10 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
+	releaseWorker := h.RetainUser()
 	go func(h *Handler) {
+		defer releaseWorker()
+
 		h.uninstallRelease(req, actionConfig)
 	}(h)
 
@@ -481,7 +510,7 @@ func (h *Handler) uninstallRelease(req UninstallReleaseRequest, actionConfig *ac
 		status = failed
 	}
 
-	h.setReleaseStatusSilent("uninstall", req.Name, status, err)
+	h.setReleaseStatusSilentForNamespace("uninstall", req.Namespace, req.Name, status, err)
 }
 
 type RollbackReleaseRequest struct {
@@ -535,7 +564,7 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
-	err = h.setReleaseStatus("rollback", req.Name, processing, nil)
+	err = h.setReleaseStatusForNamespace("rollback", req.Namespace, req.Name, processing, nil)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "setting status")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -543,7 +572,10 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
+	releaseWorker := h.RetainUser()
 	go func(h *Handler) {
+		defer releaseWorker()
+
 		h.rollbackRelease(req, actionConfig)
 	}(h)
 
@@ -577,7 +609,7 @@ func (h *Handler) rollbackRelease(req RollbackReleaseRequest, actionConfig *acti
 		status = failed
 	}
 
-	h.setReleaseStatusSilent("rollback", req.Name, status, err)
+	h.setReleaseStatusSilentForNamespace("rollback", req.Namespace, req.Name, status, err)
 }
 
 type CommonInstallUpdateRequest struct {
@@ -656,7 +688,7 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	err = h.setReleaseStatus("install", req.Name, processing, nil)
+	err = h.setReleaseStatusForNamespace("install", req.Namespace, req.Name, processing, nil)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "setting status")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -664,7 +696,10 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
+	releaseWorker := h.RetainUser()
 	go func(h *Handler) {
+		defer releaseWorker()
+
 		h.installRelease(req, actionConfig)
 	}(h)
 
@@ -680,24 +715,118 @@ func (h *Handler) getChart(
 	dependencyUpdate bool,
 	settings *cli.EnvSettings,
 ) (*chart.Chart, error) {
-	// locate chart
-	chartPath, err := chartPathOptions.LocateChart(reqChart, settings)
+	return h.getChartForNamespace(actionName, "", reqChart, reqName, chartPathOptions, dependencyUpdate, settings)
+}
+
+// getChartForNamespace loads a chart from an isolated repository snapshot.
+// Snapshot or dependency errors are recorded in the request's action/namespace
+// status, and the caller receives the error for accepted-worker handling.
+func (h *Handler) getChartForNamespace(
+	actionName, namespace, reqChart, reqName string,
+	chartPathOptions action.ChartPathOptions,
+	dependencyUpdate bool,
+	settings *cli.EnvSettings,
+) (*chart.Chart, error) {
+	releaseOwnerSlot, err := acquireChartDownloadOwnerSlot(
+		h.chartDownloadOwnerID,
+		chartDownloadSlotWaitTimeout,
+	)
 	if err != nil {
-		h.logActionState(zlog.Error(), err, actionName, reqChart, reqName, failed, "locating chart")
+		h.logActionState(
+			zlog.Error(),
+			err,
+			actionName,
+			namespace,
+			reqChart,
+			reqName,
+			failed,
+			"waiting for chart download slot",
+		)
+
+		return nil, err
+	}
+	defer releaseOwnerSlot()
+
+	snapshotSettings, cleanup, err := snapshotRepositorySettings(settings)
+	if err != nil {
+		h.logActionState(
+			zlog.Error(),
+			err,
+			actionName,
+			namespace,
+			reqChart,
+			reqName,
+			failed,
+			"snapshotting repository state",
+		)
+
+		return nil, err
+	}
+	defer cleanup()
+
+	return h.loadChart(
+		actionName,
+		namespace,
+		reqChart,
+		reqName,
+		chartPathOptions,
+		dependencyUpdate,
+		snapshotSettings,
+	)
+}
+
+func acquireChartDownloadOwnerSlot(ownerID string, wait time.Duration) (func(), error) {
+	if ownerID == "" {
+		ownerID = "shared"
+	}
+
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(ownerID))
+	slot := chartDownloadOwnerSlots[sum.Sum32()%uint32(len(chartDownloadOwnerSlots))]
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	select {
+	case slot <- struct{}{}:
+	case <-timer.C:
+		return nil, errChartDownloadSlotTimeout
+	}
+
+	return func() { <-slot }, nil
+}
+
+// loadChart locates and loads a chart from an already-isolated snapshot.
+func (h *Handler) loadChart(
+	actionName, namespace, reqChart, reqName string,
+	chartPathOptions action.ChartPathOptions,
+	dependencyUpdate bool,
+	settings *cli.EnvSettings,
+) (*chart.Chart, error) {
+	// locate chart
+	chartPath, err := locateChartWithTimeout(
+		chartPathOptions,
+		reqChart,
+		settings,
+		defaultChartDownloadTimeout,
+	)
+	if err != nil {
+		h.logActionState(zlog.Error(), err, actionName, namespace, reqChart, reqName, failed, "locating chart")
 		return nil, err
 	}
 
 	// load chart
 	chart, err := loader.Load(chartPath)
 	if err != nil {
-		h.logActionState(zlog.Error(), err, actionName, reqChart, reqName, failed, "loading chart")
+		h.logActionState(zlog.Error(), err, actionName, namespace, reqChart, reqName, failed, "loading chart")
 		return nil, err
 	}
 
 	// chart is installable only if it is of type application or empty
 	if chart.Metadata.Type != "" && chart.Metadata.Type != "application" {
 		typeErr := fmt.Errorf("chart type %q is not installable", chart.Metadata.Type)
-		h.logActionState(zlog.Error(), typeErr, actionName, reqChart, reqName, failed, "chart is not installable")
+		h.logActionState(zlog.Error(), typeErr, actionName, namespace, reqChart, reqName,
+			failed, "chart is not installable")
 
 		return nil, typeErr
 	}
@@ -710,14 +839,16 @@ func (h *Handler) getChart(
 				ChartPath:        chartPath,
 				Keyring:          chartPathOptions.Keyring,
 				SkipUpdate:       false,
-				Getters:          getter.All(settings),
+				Getters:          getter.All(settings, getter.WithTimeout(defaultChartDownloadTimeout)),
 				RepositoryConfig: settings.RepositoryConfig,
 				RepositoryCache:  settings.RepositoryCache,
 			}
 
 			err = manager.Update()
 			if err != nil {
-				h.logActionState(zlog.Error(), err, actionName, reqChart, reqName, failed, "updating dependencies")
+				h.logActionState(zlog.Error(), err, actionName, namespace, reqChart, reqName,
+					failed, "updating dependencies")
+
 				return nil, err
 			}
 		}
@@ -726,12 +857,160 @@ func (h *Handler) getChart(
 	return chart, nil
 }
 
+// locateChartWithTimeout preserves Helm's repository and verification behavior
+// while bounding every HTTP chart and provenance request. Local chart paths use
+// Helm directly because they perform no network download.
+func locateChartWithTimeout(
+	options action.ChartPathOptions,
+	name string,
+	settings *cli.EnvSettings,
+	timeout time.Duration,
+) (string, error) {
+	name = strings.TrimSpace(name)
+	if _, err := os.Stat(name); err == nil ||
+		filepath.IsAbs(name) ||
+		strings.HasPrefix(name, ".") {
+		return options.LocateChart(name, settings)
+	}
+
+	providers := getter.All(settings, getter.WithTimeout(timeout))
+	download := newChartDownloader(options, settings, providers, timeout)
+
+	if options.Verify {
+		download.Verify = downloader.VerifyAlways
+	}
+
+	name, err := resolveChartDownloadReference(options, name, providers, &download)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode); err != nil {
+		return "", err
+	}
+
+	filename, _, err := download.DownloadTo(
+		name,
+		strings.TrimSpace(options.Version),
+		settings.RepositoryCache,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Abs(filename)
+}
+
+func newChartDownloader(
+	options action.ChartPathOptions,
+	settings *cli.EnvSettings,
+	providers getter.Providers,
+	timeout time.Duration,
+) downloader.ChartDownloader {
+	return downloader.ChartDownloader{
+		Out:     os.Stdout,
+		Keyring: options.Keyring,
+		Getters: providers,
+		Options: []getter.Option{
+			getter.WithTimeout(timeout),
+			getter.WithPassCredentialsAll(options.PassCredentialsAll),
+			getter.WithTLSClientConfig(options.CertFile, options.KeyFile, options.CaFile),
+			getter.WithInsecureSkipVerifyTLS(options.InsecureSkipTLSverify),
+			getter.WithPlainHTTP(options.PlainHTTP),
+			getter.WithBasicAuth(options.Username, options.Password),
+		},
+		RepositoryConfig: settings.RepositoryConfig,
+		RepositoryCache:  settings.RepositoryCache,
+	}
+}
+
+func resolveChartDownloadReference(
+	options action.ChartPathOptions,
+	name string,
+	providers getter.Providers,
+	download *downloader.ChartDownloader,
+) (string, error) {
+	if options.RepoURL == "" {
+		download.Options = append(
+			download.Options,
+			getter.WithBasicAuth(options.Username, options.Password),
+		)
+
+		return name, nil
+	}
+
+	chartURL, err := repo.FindChartInAuthAndTLSAndPassRepoURL(
+		options.RepoURL,
+		options.Username,
+		options.Password,
+		name,
+		strings.TrimSpace(options.Version),
+		options.CertFile,
+		options.KeyFile,
+		options.CaFile,
+		options.InsecureSkipTLSverify,
+		options.PassCredentialsAll,
+		providers,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	passCredentials, err := chartDownloadCredentialsAreAllowed(options, chartURL)
+	if err != nil {
+		return "", err
+	}
+
+	if !passCredentials {
+		download.Options = append(download.Options, getter.WithBasicAuth("", ""))
+
+		return chartURL, nil
+	}
+
+	download.Options = append(
+		download.Options,
+		getter.WithBasicAuth(options.Username, options.Password),
+	)
+
+	return chartURL, nil
+}
+
+func chartDownloadCredentialsAreAllowed(
+	options action.ChartPathOptions,
+	chartURL string,
+) (bool, error) {
+	repositoryURL, err := url.Parse(options.RepoURL)
+	if err != nil {
+		return false, err
+	}
+
+	chartTarget, err := url.Parse(chartURL)
+	if err != nil {
+		return false, err
+	}
+
+	return options.PassCredentialsAll ||
+		(repositoryURL.Scheme == chartTarget.Scheme && repositoryURL.Host == chartTarget.Host), nil
+}
+
 // verifyUserTimeout bounds the whoami request, so an unreachable API server
 // fails the install instead of blocking it.
 var verifyUserTimeout = 10 * time.Second
 
-// Verify the user has minimal privileges by performing a whoami check.
-// This prevents spurious downloads by ensuring basic authentication before proceeding.
+var errUnauthorizedUser = auth.ErrUnauthorizedUser
+
+// VerifyUserWithClient performs a SelfSubjectReview whoami check using cs and
+// returns the authenticated username, rejecting empty and system:anonymous users.
+func VerifyUserWithClient(ctx context.Context, cs kubernetes.Interface) (string, error) {
+	reviewCtx, cancel := context.WithTimeout(ctx, verifyUserTimeout)
+	defer cancel()
+
+	return auth.VerifyUserWithClient(reviewCtx, cs)
+}
+
+// VerifyUser performs a Kubernetes whoami check before a chart fetch. It returns
+// false for invalid, anonymous, denied, or unavailable identity results; callers
+// must not treat a false result as authorization for any release operation.
 func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 	restConfig, err := actionConfig.RESTClientGetter.ToRESTConfig()
 	if err != nil {
@@ -751,22 +1030,18 @@ func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), verifyUserTimeout)
+	reviewCtx, cancel := context.WithTimeout(context.Background(), verifyUserTimeout)
 	defer cancel()
 
-	review, err := cs.AuthenticationV1().SelfSubjectReviews().Create(ctx,
-		&authv1.SelfSubjectReview{}, metav1.CreateOptions{})
-	if err != nil {
-		logger.Log(logger.LevelError,
-			map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
-			err, "checking user identity")
-
-		return false
-	}
-
-	if user := review.Status.UserInfo.Username; user == "" || user == "system:anonymous" {
-		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
-			errors.New("insufficient privileges"), "user is not authorized to perform this operation")
+	if _, err := auth.VerifyUserWithClient(reviewCtx, cs); err != nil {
+		if errors.Is(err, errUnauthorizedUser) {
+			logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
+				errors.New("insufficient privileges"), "user is not authorized to perform this operation")
+		} else {
+			logger.Log(logger.LevelError,
+				map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
+				err, "checking user identity")
+		}
 
 		return false
 	}
@@ -786,7 +1061,7 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 		return
 	}
 
-	chart, err := h.getChart("install", req.Chart, req.Name,
+	chart, err := h.getChartForNamespace("install", req.Namespace, req.Chart, req.Name,
 		installClient.ChartPathOptions, req.DependencyUpdate, h.EnvSettings)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
@@ -799,7 +1074,7 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
 			err, "decoding values")
-		h.setReleaseStatusSilent("install", req.Name, failed, err)
+		h.setReleaseStatusSilentForNamespace("install", req.Namespace, req.Name, failed, err)
 
 		return
 	}
@@ -808,7 +1083,7 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 	if err = yaml.Unmarshal(decodedBytes, &values); err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
 			err, "unmarshalling values")
-		h.setReleaseStatusSilent("install", req.Name, failed, err)
+		h.setReleaseStatusSilentForNamespace("install", req.Namespace, req.Name, failed, err)
 
 		return
 	}
@@ -816,12 +1091,12 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 	if _, err = installClient.Run(chart, values); err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
 			err, "installing chart")
-		h.setReleaseStatusSilent("install", req.Name, failed, err)
+		h.setReleaseStatusSilentForNamespace("install", req.Namespace, req.Name, failed, err)
 
 		return
 	}
 
-	h.setReleaseStatusSilent("install", req.Name, success, nil)
+	h.setReleaseStatusSilentForNamespace("install", req.Namespace, req.Name, success, nil)
 }
 
 type UpgradeReleaseRequest struct {
@@ -872,22 +1147,28 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	err = h.setReleaseStatus("upgrade", req.Name, processing, nil)
+	err = h.setReleaseStatusForNamespace("upgrade", req.Namespace, req.Name, processing, nil)
 	if err != nil {
 		handleError(w, req.Name, err, "setting status", http.StatusInternalServerError)
 		return
 	}
 
+	releaseWorker := h.RetainUser()
 	go func(h *Handler) {
+		defer releaseWorker()
+
 		h.upgradeRelease(req, actionConfig)
 	}(h)
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "upgrade request accepted")
 }
 
+// logActionState records one owner/namespace-scoped action transition and logs
+// chart/action metadata alongside the supplied terminal error.
 func (h *Handler) logActionState(zlog *zerolog.Event,
 	err error,
 	action string,
+	namespace string,
 	chart string,
 	releaseName string,
 	status string,
@@ -903,7 +1184,22 @@ func (h *Handler) logActionState(zlog *zerolog.Event,
 		Str("status", status).
 		Msg(message)
 
-	h.setReleaseStatusSilent(action, releaseName, status, err)
+	h.setReleaseStatusSilentForNamespace(action, namespace, releaseName, status, err)
+}
+
+// decodeReleaseValues decodes the API's base64 YAML values payload.
+func decodeReleaseValues(encoded string) (map[string]interface{}, error) {
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+
+	values := make(map[string]interface{})
+	if err := yaml.Unmarshal(decoded, &values); err != nil {
+		return nil, err
+	}
+
+	return values, nil
 }
 
 func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action.Configuration) {
@@ -918,6 +1214,7 @@ func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action
 			zlog.Error(),
 			errors.New("insufficient privileges"),
 			"upgrade",
+			req.Namespace,
 			req.Chart,
 			req.Name,
 			failed,
@@ -927,7 +1224,10 @@ func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action
 		return
 	}
 
-	chart, err := h.getChart("upgrade", req.Chart, req.Name, upgradeClient.ChartPathOptions, true, h.EnvSettings)
+	chart, err := h.getChartForNamespace(
+		"upgrade", req.Namespace, req.Chart, req.Name,
+		upgradeClient.ChartPathOptions, true, h.EnvSettings,
+	)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
 			err, "getting chart")
@@ -935,35 +1235,42 @@ func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action
 		return
 	}
 
-	values := make(map[string]interface{})
-
-	valuesStr, err := base64.StdEncoding.DecodeString(req.Values)
+	values, err := decodeReleaseValues(req.Values)
 	if err != nil {
-		h.logActionState(zlog.Error(), err, "upgrade", req.Chart, req.Name, failed, "values decoding failed")
-		return
-	}
+		h.logActionState(
+			zlog.Error(),
+			err,
+			"upgrade",
+			req.Namespace,
+			req.Chart,
+			req.Name,
+			failed,
+			"values un-marshalling failed",
+		)
 
-	err = yaml.Unmarshal(valuesStr, &values)
-	if err != nil {
-		h.logActionState(zlog.Error(), err, "upgrade", req.Chart, req.Name, failed, "values un-marshalling failed")
 		return
 	}
 
 	// Upgrade chart
 	_, err = upgradeClient.Run(req.Name, chart, values)
 	if err != nil {
-		h.logActionState(zlog.Error(), err, "upgrade", req.Chart, req.Name, failed, "chart upgrade failed")
+		h.logActionState(zlog.Error(), err, "upgrade", req.Namespace, req.Chart, req.Name, failed, "chart upgrade failed")
 		return
 	}
 
-	h.logActionState(zlog.Info(), nil, "upgrade", req.Chart, req.Name, success, "chart upgradeable is successful")
+	h.logActionState(zlog.Info(), nil, "upgrade", req.Namespace, req.Chart, req.Name, success,
+		"chart upgradeable is successful")
 }
 
+// ActionStatusRequest identifies one release action. Namespace may be omitted
+// only when the caller's owner scope has a single unambiguous matching namespace.
 type ActionStatusRequest struct {
-	Name   string `json:"name" validate:"required"`
-	Action string `json:"action" validate:"required"`
+	Name      string `json:"name" validate:"required"`
+	Action    string `json:"action" validate:"required"`
+	Namespace string `json:"namespace"`
 }
 
+// Validate rejects malformed action names and missing ownership dimensions.
 func (a *ActionStatusRequest) Validate() error {
 	validate := validator.New()
 
@@ -980,6 +1287,20 @@ func (a *ActionStatusRequest) Validate() error {
 	}
 
 	return nil
+}
+
+// GetActionStatus reads only status owned by this handler's verified
+// user/authority scope. A missing namespace uses the compatibility alias only
+// when exactly one matching namespace exists; ambiguous or missing status is
+// never resolved from another owner.
+func (h *Handler) actionStatusNamespaceForRequest(
+	request ActionStatusRequest,
+) (string, error) {
+	if request.Namespace != "" {
+		return request.Namespace, nil
+	}
+
+	return h.actionStatusNamespace(request.Action, request.Name)
 }
 
 func (h *Handler) GetActionStatus(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
@@ -1001,7 +1322,13 @@ func (h *Handler) GetActionStatus(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
-	stat, err := h.getReleaseStatus(request.Action, request.Name)
+	namespace, err := h.actionStatusNamespaceForRequest(request)
+	if err != nil {
+		http.Error(w, "namespace is required for this action status", http.StatusBadRequest)
+		return
+	}
+
+	stat, err := h.getReleaseStatusForNamespace(request.Action, namespace, request.Name)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "getting status")
 		http.Error(w, err.Error(), http.StatusInternalServerError)

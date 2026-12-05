@@ -308,7 +308,7 @@ func TestGetAndHistoryReleaseWithMockK8s(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, recUninst.Code)
 
 	require.Eventually(t, func() bool {
-		st, err := h.getReleaseStatus("uninstall", "my-rel")
+		st, err := h.getReleaseStatusForNamespace("uninstall", "default", "my-rel")
 		return err == nil && st.Status == success
 	}, 2*time.Second, 20*time.Millisecond)
 }

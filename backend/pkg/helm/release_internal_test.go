@@ -38,6 +38,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/helmpath"
 	kubefake "helm.sh/helm/v3/pkg/kube/fake"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
@@ -85,15 +86,11 @@ func TestGetActionStatus_NilErr(t *testing.T) {
 		Cache: cache.New[interface{}](),
 	}
 
-	// Set a failed status in the cache with a nil Err pointer
-	statusVal := stat{
-		Status: "failed",
-		Err:    nil,
-	}
-	err := h.Cache.Set(context.Background(), "helm_install_test-release", statusVal)
-	require.NoError(t, err)
+	require.NoError(t, h.setReleaseStatusForNamespace(
+		"install", "default", "test-release", "failed", nil,
+	))
 
-	url := "/clusters/minikube/helm/releases/status?action=install&name=test-release"
+	url := "/clusters/minikube/helm/releases/status?action=install&name=test-release&namespace=default"
 	req, err := http.NewRequestWithContext(context.Background(), "GET", url, nil)
 	require.NoError(t, err)
 
@@ -107,6 +104,18 @@ func TestGetActionStatus_NilErr(t *testing.T) {
 
 	// The response should indicate "unknown error"
 	assert.Contains(t, rr.Body.String(), "action failed with error: unknown error")
+
+	legacyReq, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/minikube/helm/releases/status?action=install&name=test-release",
+		nil,
+	)
+	require.NoError(t, err)
+
+	legacyRR := httptest.NewRecorder()
+	h.GetActionStatus(nil, legacyRR, legacyReq)
+	assert.Equal(t, http.StatusAccepted, legacyRR.Code)
 }
 
 func TestGetActionStatusErrors(t *testing.T) {
@@ -119,31 +128,37 @@ func TestGetActionStatusErrors(t *testing.T) {
 	}{
 		{
 			name:       "unknown query parameter",
-			query:      "action=install&name=test-release&unexpected=value",
+			query:      "action=install&name=test-release&namespace=default&unexpected=value",
 			wantStatus: http.StatusBadRequest,
 			wantError:  `invalid path "unexpected"`,
 		},
 		{
 			name:       "missing release name",
-			query:      "action=install",
+			query:      "action=install&namespace=default",
 			wantStatus: http.StatusBadRequest,
 			wantError:  "'Name' failed on the 'required' tag",
 		},
 		{
 			name:       "missing action",
-			query:      "name=test-release",
+			query:      "name=test-release&namespace=default",
 			wantStatus: http.StatusBadRequest,
 			wantError:  "'Action' failed on the 'required' tag",
 		},
 		{
+			name:       "missing namespace",
+			query:      "action=install&name=test-release",
+			wantStatus: http.StatusBadRequest,
+			wantError:  "namespace is required for this action status",
+		},
+		{
 			name:       "unsupported action",
-			query:      "action=delete&name=test-release",
+			query:      "action=delete&name=test-release&namespace=default",
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid action",
 		},
 		{
 			name:       "missing cached status",
-			query:      "action=install&name=missing-release",
+			query:      "action=install&name=missing-release&namespace=default",
 			wantStatus: http.StatusInternalServerError,
 			wantError:  "key not found",
 		},
@@ -184,14 +199,109 @@ func TestGetChart_InvalidType(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, "chart type \"library\" is not installable", err.Error())
 
-	// Verify that the failed status was logged to the cache
-	statusVal, err := h.Cache.Get(context.Background(), "helm_install_test-release")
+	// Verify that the failed status was logged to the scoped cache.
+	statusVal, err := h.getReleaseStatus("install", "test-release")
 	require.NoError(t, err)
 
-	statusMap := statusVal.(stat)
-	assert.Equal(t, "failed", statusMap.Status)
-	assert.NotNil(t, statusMap.Err)
-	assert.Contains(t, *statusMap.Err, "chart type \"library\" is not installable")
+	assert.Equal(t, "failed", statusVal.Status)
+	assert.NotNil(t, statusVal.Err)
+	assert.Contains(t, *statusVal.Err, "chart type \"library\" is not installable")
+}
+
+func TestLocateChartTimesOutSlowDownloads(t *testing.T) {
+	released := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/demo-1.0.0.tgz", r.URL.Path)
+
+		_, err := w.Write([]byte("partial"))
+		require.NoError(t, err)
+		w.(http.Flusher).Flush()
+		<-released
+	}))
+
+	t.Cleanup(func() {
+		close(released)
+		server.Close()
+	})
+
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{Name: "slow", URL: server.URL})
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile("slow")),
+		[]byte(
+			"apiVersion: v1\nentries:\n  demo:\n    - apiVersion: v2\n"+
+				"      name: demo\n      version: 1.0.0\n"+
+				"      urls: [demo-1.0.0.tgz]\n",
+		),
+		privateRepositoryFileMode,
+	))
+
+	started := time.Now()
+	_, err := locateChartWithTimeout(
+		action.ChartPathOptions{Version: "1.0.0"},
+		"slow/demo",
+		settings,
+		50*time.Millisecond,
+	)
+	require.Error(t, err)
+	assert.Less(t, time.Since(started), time.Second)
+}
+
+func TestChartDownloadOwnerSlotsBoundOneIdentity(t *testing.T) {
+	previousSlots := chartDownloadOwnerSlots
+	chartDownloadOwnerSlots = newChartDownloadOwnerSlots()
+
+	t.Cleanup(func() { chartDownloadOwnerSlots = previousSlots })
+
+	first, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+
+	second, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+
+	third, err := acquireChartDownloadOwnerSlot("alice", 50*time.Millisecond)
+	require.ErrorIs(t, err, errChartDownloadSlotTimeout)
+	assert.Nil(t, third)
+
+	first()
+
+	replacement, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+	replacement()
+	second()
+}
+
+func TestGetChartSnapshotFailurePublishesScopedFailure(t *testing.T) {
+	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(parentFile, []byte("x"), 0o600))
+
+	settings := cli.New()
+	settings.RepositoryConfig = filepath.Join(parentFile, "repositories.yaml")
+	settings.RepositoryCache = filepath.Join(parentFile, "cache")
+	h := &Handler{Cache: cache.New[interface{}](), EnvSettings: settings}
+	require.NoError(t, h.setReleaseStatusForNamespace(
+		"install", "team-a", "release", processing, nil,
+	))
+
+	_, err := h.getChartForNamespace(
+		"install",
+		"team-a",
+		"repo/chart",
+		"release",
+		action.ChartPathOptions{},
+		false,
+		settings,
+	)
+	require.Error(t, err)
+
+	status, err := h.getReleaseStatusForNamespace("install", "team-a", "release")
+	require.NoError(t, err)
+	assert.Equal(t, failed, status.Status)
+	require.NotNil(t, status.Err)
 }
 
 func TestReleaseExists(t *testing.T) {
@@ -950,7 +1060,7 @@ func TestUninstallReleaseHandler(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
 	require.Eventually(t, func() bool {
-		st, err := h.getReleaseStatus("uninstall", "my-release")
+		st, err := h.getReleaseStatusForNamespace("uninstall", "default", "my-release")
 		return err == nil && st.Status == success
 	}, 2*time.Second, 20*time.Millisecond)
 
@@ -986,7 +1096,7 @@ func TestRollbackReleaseHandler(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
 	require.Eventually(t, func() bool {
-		st, err := h.getReleaseStatus("rollback", "my-release")
+		st, err := h.getReleaseStatusForNamespace("rollback", "default", "my-release")
 		return err == nil && st.Status == success
 	}, 2*time.Second, 20*time.Millisecond)
 
@@ -1007,12 +1117,12 @@ func TestReleaseWorkerFailures(t *testing.T) {
 	require.NoError(t, err)
 
 	h.uninstallRelease(UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg)
-	st, err := h.getReleaseStatus("uninstall", "missing")
+	st, err := h.getReleaseStatusForNamespace("uninstall", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.rollbackRelease(RollbackReleaseRequest{Name: "missing", Namespace: "default", Revision: 1}, cfg)
-	st, err = h.getReleaseStatus("rollback", "missing")
+	st, err = h.getReleaseStatusForNamespace("rollback", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 }
@@ -1060,7 +1170,7 @@ func TestInstallAndUpgradeReleaseFlows(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
 	require.Eventually(t, func() bool {
-		st, err := h.getReleaseStatus("install", "demo-new")
+		st, err := h.getReleaseStatusForNamespace("install", "default", "demo-new")
 		return err == nil && st.Status == success
 	}, 2*time.Second, 20*time.Millisecond)
 
@@ -1078,7 +1188,7 @@ func TestInstallAndUpgradeReleaseFlows(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, upRR.Code)
 
 	require.Eventually(t, func() bool {
-		st, err := h.getReleaseStatus("upgrade", "demo-rel")
+		st, err := h.getReleaseStatusForNamespace("upgrade", "default", "demo-rel")
 		return err == nil && st.Status == success
 	}, 2*time.Second, 20*time.Millisecond)
 
@@ -1120,17 +1230,21 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 				Chart: "myrepo/demo", Version: "1.0.0", Values: tc.values,
 			}
 
-			require.NoError(t, h.setReleaseStatus("install", "bad-val", "", nil))
+			require.NoError(t, h.setReleaseStatusForNamespace(
+				"install", common.Namespace, "bad-val", "", nil,
+			))
 			h.installRelease(InstallRequest{CommonInstallUpdateRequest: common}, cfg)
-			st, err := h.getReleaseStatus("install", "bad-val")
+			st, err := h.getReleaseStatusForNamespace("install", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
 			require.NotNil(t, st.Err)
 			assert.Contains(t, *st.Err, tc.errSubstr)
 
-			require.NoError(t, h.setReleaseStatus("upgrade", "bad-val", "", nil))
+			require.NoError(t, h.setReleaseStatusForNamespace(
+				"upgrade", common.Namespace, "bad-val", "", nil,
+			))
 			h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
-			st, err = h.getReleaseStatus("upgrade", "bad-val")
+			st, err = h.getReleaseStatusForNamespace("upgrade", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
 			require.NotNil(t, st.Err)
@@ -1208,6 +1322,7 @@ func TestReleaseHandlers_UpgradeErrors(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 }
 
+//nolint:funlen // Exercises related config and asynchronous status error paths.
 func TestReleaseHandlers_ConfigAndStatusErrors(t *testing.T) {
 	badClientCfg := clientcmd.NewDefaultClientConfig(api.Config{}, nil)
 	h := newTestChartRepoHandler(t)
@@ -1250,19 +1365,23 @@ func TestReleaseHandlers_ConfigAndStatusErrors(t *testing.T) {
 	})
 
 	t.Run("get_action_status_success_and_failed_with_err", func(t *testing.T) {
-		require.NoError(t, h.setReleaseStatus("install", "ok-rel", success, nil))
+		require.NoError(t, h.setReleaseStatusForNamespace(
+			"install", "default", "ok-rel", success, nil,
+		))
 
 		rr := httptest.NewRecorder()
 		h.GetActionStatus(nil, rr, httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/helm/releases/status?action=install&name=ok-rel", nil))
+			"/helm/releases/status?action=install&name=ok-rel&namespace=default", nil))
 		require.Equal(t, http.StatusAccepted, rr.Code)
 		assert.Contains(t, rr.Body.String(), "action completed successfully")
 
-		require.NoError(t, h.setReleaseStatus("install", "fail-rel", failed, errors.New("boom")))
+		require.NoError(t, h.setReleaseStatusForNamespace(
+			"install", "default", "fail-rel", failed, errors.New("boom"),
+		))
 
 		rr = httptest.NewRecorder()
 		h.GetActionStatus(nil, rr, httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/helm/releases/status?action=install&name=fail-rel", nil))
+			"/helm/releases/status?action=install&name=fail-rel&namespace=default", nil))
 		require.Equal(t, http.StatusAccepted, rr.Code)
 		assert.Contains(t, rr.Body.String(), "action failed with error: boom")
 	})
@@ -1308,7 +1427,7 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "anon-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, anonCfg)
-	_, err = h.getReleaseStatus("install", "anon-rel")
+	_, err = h.getReleaseStatusForNamespace("install", "default", "anon-rel")
 	require.Error(t, err)
 
 	rel := &release.Release{
@@ -1328,28 +1447,28 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-chart-rel", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
 	}}, cfg)
-	st, err := h.getReleaseStatus("install", "bad-chart-rel")
+	st, err := h.getReleaseStatusForNamespace("install", "default", "bad-chart-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "existing-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, cfg)
-	st, err = h.getReleaseStatus("install", "existing-rel")
+	st, err = h.getReleaseStatusForNamespace("install", "default", "existing-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-up-chart", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
 	}}, cfg)
-	st, err = h.getReleaseStatus("upgrade", "bad-up-chart")
+	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "bad-up-chart")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "not-installed", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, cfg)
-	st, err = h.getReleaseStatus("upgrade", "not-installed")
+	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "not-installed")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 }
@@ -1387,10 +1506,12 @@ func TestUpgradeRelease_UnauthorizedUser_DoesNotFetchChart(t *testing.T) {
 		},
 	}
 
-	require.NoError(t, h.setReleaseStatus("upgrade", req.Name, processing, nil))
+	require.NoError(t, h.setReleaseStatusForNamespace(
+		"upgrade", req.Namespace, req.Name, processing, nil,
+	))
 	h.upgradeRelease(req, actionConfig)
 
-	status, err := h.getReleaseStatus("upgrade", req.Name)
+	status, err := h.getReleaseStatusForNamespace("upgrade", req.Namespace, req.Name)
 	require.NoError(t, err)
 	assert.Equal(t, failed, status.Status)
 	require.NotNil(t, status.Err)
