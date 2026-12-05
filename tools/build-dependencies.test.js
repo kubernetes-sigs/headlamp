@@ -117,6 +117,10 @@ function fixture(t) {
     path.join(root, "tools/build-backend.go"),
     path.join(directory, "tools/build-backend.go")
   );
+  fs.copyFileSync(
+    path.join(root, "backend/cmd/versioninfo.json"),
+    path.join(directory, "backend/cmd/versioninfo.json")
+  );
   fs.writeFileSync(
     path.join(directory, "app/scripts/setup-plugins.ts"),
     `
