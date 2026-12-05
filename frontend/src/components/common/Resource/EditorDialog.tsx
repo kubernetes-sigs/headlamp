@@ -434,7 +434,8 @@ export default function EditorDialog(props: EditorDialogProps) {
         } else {
           helperArr = parsedCode;
         }
-        res.obj = helperArr;
+        // Drop null entries, as the YAML path does for empty documents.
+        res.obj = helperArr.filter(obj => !!obj);
         return res;
       } catch (e) {
         res.error = new Error((e as Error).message || t('Invalid JSON'));

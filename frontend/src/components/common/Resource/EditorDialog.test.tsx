@@ -890,6 +890,22 @@ describe('EditorDialog', () => {
     }
   );
 
+  it('shows an error instead of applying when the JSON array holds only null', () => {
+    const onClose = vi.fn();
+    renderEditorDialog({ onClose });
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: '[null]' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    expect(
+      screen.getByText("Error parsing the code. Please verify it's valid YAML or JSON!")
+    ).toBeInTheDocument();
+    expect(mockClusterAction).not.toHaveBeenCalled();
+    expect(mockDispatchCreateEvent).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('shows an apply error and reopens the dialog', async () => {
     const setOpen = vi.fn();
     mockApply.mockRejectedValueOnce(new Error('API unavailable'));
