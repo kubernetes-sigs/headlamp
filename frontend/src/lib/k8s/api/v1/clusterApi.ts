@@ -27,6 +27,7 @@ import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfi
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster, getSelectedClusters } from '../../../cluster';
 import type { Cluster } from '../../cluster';
+import { ApiError } from '../v2/ApiError';
 import type { ClusterRequest } from './clusterRequests';
 import { clusterRequest, post, request } from './clusterRequests';
 import { JSON_HEADERS } from './constants';
@@ -130,11 +131,23 @@ export async function testClusterHealth(cluster?: string) {
 
   const healthChecks = clusterNames.map(clusterName => {
     return clusterRequest('/healthz', { isJSON: false, cluster: clusterName }).catch(error => {
-      throw new Error(`Cluster ${clusterName} is not healthy: ${error.message}`);
+      throw new ApiError(`Cluster ${clusterName} is not healthy: ${error.message}`, {
+        status: error?.status,
+        cluster: clusterName,
+      });
     });
   });
 
-  return Promise.all(healthChecks);
+  // Wait for every cluster, so a fast 401 or 403 from one does not hide an outage of another.
+  const results = await Promise.allSettled(healthChecks);
+  const failures = results
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map(result => result.reason as ApiError);
+  if (failures.length > 0) {
+    throw failures.find(error => ![401, 403].includes(error.status ?? 0)) ?? failures[0];
+  }
+
+  return results.map(result => (result as PromiseFulfilledResult<unknown>).value);
 }
 
 export async function setCluster(clusterReq: ClusterRequest) {
