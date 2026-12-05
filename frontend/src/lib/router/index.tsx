@@ -721,7 +721,7 @@ const defaultRoutes: { [routeName: string]: Route } = {
     exact: true,
     name: 'Roles',
     sidebar: 'roles',
-    component: () => <RoleList />,
+    component: () => <RoleList defaultTab="clusterroles" />,
   },
   roleBindings: {
     path: '/rolebindings',
@@ -748,7 +748,7 @@ const defaultRoutes: { [routeName: string]: Route } = {
     path: '/clusterrolebindings',
     exact: true,
     sidebar: 'roleBindings',
-    component: () => <RoleBindingList />,
+    component: () => <RoleBindingList defaultTab="clusterrolebindings" />,
   },
   secrets: {
     path: '/secrets',
