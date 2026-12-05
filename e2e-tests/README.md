@@ -90,10 +90,21 @@ kubectl config delete-context test2 2>/dev/null || true
 rm -f e2e-tests/.env
 ```
 
+The setup enables the same-cluster terminal with a deliberately limited
+service-account identity. Run its end-to-end coverage with:
+
+```bash
+cd e2e-tests
+npx playwright test tests/clusterTerminal.spec.ts --project=chromium
+cd ..
+```
+
 CI reaches the Service on its NodePort, at
-`http://<node InternalIP>:<nodePort>`. That address is reachable from the host
-on Linux, but not on every platform; if it is not reachable on yours, any means
-of exposing the Service will do, as long as `HEADLAMP_TEST_URL` points at it.
+`http://<node InternalIP>:<nodePort>`. A separate TLS sidecar port carries
+terminal Pod traffic to the same Headlamp process. That address is reachable
+from the host on Linux, but not on every platform; if it is not reachable on
+yours, any means of exposing the Service will do, as long as `HEADLAMP_TEST_URL`
+points at it.
 
 `HEADLAMP_TEST_URL` defaults to `http://localhost:3000` if unset
 (`playwright.config.ts`), so an unset variable shows up as connection errors

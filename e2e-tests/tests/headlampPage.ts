@@ -15,15 +15,14 @@
  */
 
 /// <reference types="node" />
-import { expect, Page } from '@playwright/test';
-import { createHash } from 'node:crypto';
-import { runA11yScan } from './a11yHelper';
+import { expect, Page } from "@playwright/test";
+import { runA11yScan } from "./a11yHelper";
 
 export class HeadlampPage {
   private testURL: string;
 
   constructor(private page: Page) {
-    this.testURL = process.env.HEADLAMP_TEST_URL || '/';
+    this.testURL = process.env.HEADLAMP_TEST_URL || "/";
   }
 
   async a11y() {
@@ -35,10 +34,10 @@ export class HeadlampPage {
 
     // Check to see if already authenticated
     if (await this.page.isVisible('button:has-text("Authenticate")')) {
-      this.hasToken(token || '');
+      this.hasToken(token || "");
 
       // Fill in the token
-      await this.page.locator('#token').fill(token || '');
+      await this.page.locator("#token").fill(token || "");
 
       // Click on the "Authenticate" button and wait for navigation
       await Promise.all([
@@ -56,12 +55,12 @@ export class HeadlampPage {
    * multi-cluster login/logout tests and the Helm test, which call authenticate() directly.
    */
   async navigateToCluster(name: string, token?: string) {
-    const authHeading = this.page.getByRole('heading', {
+    const authHeading = this.page.getByRole("heading", {
       level: 1,
-      name: 'Authentication',
+      name: "Authentication",
     });
-    const overviewHeading = this.page.getByRole('heading', {
-      name: 'Overview',
+    const overviewHeading = this.page.getByRole("heading", {
+      name: "Overview",
     });
 
     if (!token) {
@@ -80,93 +79,37 @@ export class HeadlampPage {
     await this.page.goto(`${this.testURL}/c/${name}`);
 
     await expect(authHeading.or(overviewHeading).first()).toBeVisible();
-    await expect(authHeading, `the auth cookie for cluster "${name}" was rejected`).toBeHidden();
+    await expect(
+      authHeading,
+      `the auth cookie for cluster "${name}" was rejected`,
+    ).toBeHidden();
   }
 
   /**
-   * Stores a token the same way the backend does after a successful login (see
-   * backend/pkg/auth/cookies.go): the cookie name uses the sanitized cluster name, the path uses
-   * the raw one, and long tokens are split across numbered cookies.
+   * Stores a token through the backend login endpoint so revocation generations are reset
+   * consistently between isolated browser contexts that reuse the same service-account token.
    */
   async setAuthCookie(cluster: string, token: string) {
-    const testURL = new URL(process.env.HEADLAMP_TEST_URL || 'http://localhost:3000');
-    const basePath = testURL.pathname.replace(/\/+$/, '');
-    const cookieCluster = cluster.replace(/[^a-zA-Z0-9\-_]/g, '').slice(0, 50);
-    const multiplexerCluster = createHash('sha256').update(cluster).digest('base64url');
-    const chunks = token.match(/[\s\S]{1,3800}/g) ?? [];
-    let expires: number | undefined;
-    try {
-      const payload = token.split('.')[1];
-      const parsed = payload
-        ? JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-        : undefined;
-      if (typeof parsed?.exp === 'number') expires = parsed.exp;
-    } catch {
-      // Opaque fixture tokens have no JWT expiry; the route will require reauthentication.
-    }
-    const oldCookies = await this.page.context().cookies();
-    const clusterCookiePath = `${basePath}/clusters/${cluster}`;
-    const multiplexerCookiePath = `${basePath}/wsMultiplexer`;
+    const testURL = new URL(
+      process.env.HEADLAMP_TEST_URL || "http://localhost:3000",
+    );
+    const basePath = testURL.pathname.replace(/\/+$/, "");
+    const response = await this.page.request.post(
+      `${testURL.origin}${basePath}/clusters/${encodeURIComponent(cluster)}/set-token`,
+      {
+        data: { token },
+        headers: {
+          "X-HEADLAMP_BACKEND-TOKEN":
+            process.env.HEADLAMP_TEST_BACKEND_TOKEN ?? "",
+        },
+      },
+    );
 
-    for (const cookie of oldCookies) {
-      if (
-        cookie.domain === testURL.hostname &&
-        cookie.path === clusterCookiePath &&
-        (cookie.name.startsWith(`headlamp-auth-${cookieCluster}.`) ||
-          cookie.name === `headlamp-auth-expiry-${cookieCluster}`)
-      ) {
-        await this.page.context().clearCookies({
-          name: cookie.name,
-          domain: cookie.domain,
-          path: cookie.path,
-        });
-      } else if (
-        cookie.domain === testURL.hostname &&
-        cookie.path === multiplexerCookiePath &&
-        cookie.name.startsWith(`headlamp-multiplexer-auth-${multiplexerCluster}.`)
-      ) {
-        await this.page.context().clearCookies({
-          name: cookie.name,
-          domain: cookie.domain,
-          path: cookie.path,
-        });
-      }
+    if (!response.ok()) {
+      throw new Error(
+        `Failed to set the authentication cookie for cluster "${cluster}": ${response.status()}`,
+      );
     }
-
-    await this.page.context().addCookies([
-      ...chunks.map((value, index) => ({
-        name: `headlamp-auth-${cookieCluster}.${index}`,
-        value,
-        domain: testURL.hostname,
-        path: `${basePath}/clusters/${cluster}`,
-        httpOnly: true,
-        secure: testURL.protocol === 'https:',
-        sameSite: 'Strict' as const,
-      })),
-      ...(expires
-        ? [
-            {
-              name: `headlamp-auth-expiry-${cookieCluster}`,
-              value: String(expires),
-              domain: testURL.hostname,
-              path: `${basePath}/clusters/${cluster}`,
-              expires,
-              httpOnly: true,
-              secure: testURL.protocol === 'https:',
-              sameSite: 'Strict' as const,
-            },
-          ]
-        : []),
-      ...chunks.map((value, index) => ({
-        name: `headlamp-multiplexer-auth-${multiplexerCluster}.${index}`,
-        value,
-        domain: testURL.hostname,
-        path: `${basePath}/wsMultiplexer`,
-        httpOnly: true,
-        secure: testURL.protocol === 'https:',
-        sameSite: 'Strict' as const,
-      })),
-    ]);
   }
 
   async hasURLContaining(pattern: RegExp) {
@@ -178,17 +121,17 @@ export class HeadlampPage {
   }
 
   async hasToken(token: string) {
-    expect(token).not.toBe('');
+    expect(token).not.toBe("");
   }
 
   async hasNetworkTab() {
     const networkTab = this.page.locator('span:has-text("Network")').first();
-    expect(await networkTab.textContent()).toBe('Network');
+    expect(await networkTab.textContent()).toBe("Network");
   }
 
   async hasSecurityTab() {
     const securityTab = this.page.locator('span:has-text("Security")').first();
-    expect(await securityTab.textContent()).toBe('Security');
+    expect(await securityTab.textContent()).toBe("Security");
   }
 
   async hasGlobalSearch() {
@@ -214,9 +157,9 @@ export class HeadlampPage {
 
   async navigateTopage(path: string, title?: RegExp) {
     await this.page.goto(`${this.testURL}${path}`, {
-      waitUntil: 'networkidle',
+      waitUntil: "networkidle",
     });
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
     if (title) {
       await this.hasTitleContaining(title);
     }
@@ -228,10 +171,13 @@ export class HeadlampPage {
 
     // Wait for the logout option to be visible and click on it
     // Use .first() instead of a text match to avoid locale-dependent failures on non-English runs
-    const logoutMenuItem = this.page.locator('#primary-user-menu').getByRole('menuitem').first();
-    await logoutMenuItem.waitFor({ state: 'visible' });
+    const logoutMenuItem = this.page
+      .locator("#primary-user-menu")
+      .getByRole("menuitem")
+      .first();
+    await logoutMenuItem.waitFor({ state: "visible" });
     await logoutMenuItem.click();
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
 
     // Expects the URL to contain c/test/token
     // await this.hasURLContaining(/.*token/);
@@ -239,11 +185,11 @@ export class HeadlampPage {
 
   async tableHasHeaders(tableSelector: string, expectedHeaders: string[]) {
     // Get all table headers
-    const headers = await this.page.$$eval(`${tableSelector} th`, ths =>
-      ths.map(th => {
+    const headers = await this.page.$$eval(`${tableSelector} th`, (ths) =>
+      ths.map((th) => {
         if (th && th.textContent) {
           // Table header also contains a number, displayed during multi-sorting, so we remove it
-          return th.textContent.trim().replace('0', '');
+          return th.textContent.trim().replace("0", "");
         }
       }),
     );
@@ -257,12 +203,12 @@ export class HeadlampPage {
   }
 
   async tableContains(text: string | RegExp, options?: { timeout?: number }) {
-    await expect(this.page.locator('table')).toContainText(text, options);
+    await expect(this.page.locator("table")).toContainText(text, options);
   }
 
   async clickOnPlugin(pluginName: string) {
     await this.page.click(`a:has-text("${pluginName}")`);
-    await this.page.waitForLoadState('load');
+    await this.page.waitForLoadState("load");
   }
 
   async checkRows() {
@@ -270,8 +216,8 @@ export class HeadlampPage {
     const rowsDisplayed1 = await this.getRowsDisplayed();
 
     // Click on the next page button
-    const nextPageButton = this.page.getByRole('button', {
-      name: 'Go to next page',
+    const nextPageButton = this.page.getByRole("button", {
+      name: "Go to next page",
     });
     await nextPageButton.click();
 
