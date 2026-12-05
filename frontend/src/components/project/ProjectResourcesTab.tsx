@@ -41,6 +41,16 @@ import { getStatus, KubeObjectStatus } from '../resourceMap/nodes/KubeObjectStat
 import { getResourcesHealth } from './projectUtils';
 import { ResourceCategoriesList } from './ResourceCategoriesList';
 
+/**
+ * Health text for a resource whose kind has no text of its own below, or that is not
+ * unhealthy by it, so that the text matches the status icon next to it.
+ */
+const STATUS_HEALTH_TEXT: Record<KubeObjectStatus, string> = {
+  success: 'Healthy',
+  warning: 'Degraded',
+  error: 'Failed',
+};
+
 export const useResourceCategoriesList = (resources: KubeObject[]) => {
   return React.useMemo(() => {
     const groups = new Map<
@@ -167,14 +177,14 @@ export function ProjectResourcesTab({
             if (phase === 'Failed' || phase === 'CrashLoopBackOff') return 'Failed';
             if (phase === 'Pending' || !ready) return 'Pending';
           }
-          return 'Healthy';
+          return STATUS_HEALTH_TEXT[getStatus(resource)];
         },
         header: t('Health'),
         Cell: ({ row }) => {
           const resource = row.original;
           const kind = resource.kind;
-          let healthText = 'Healthy';
           const status = getStatus(resource);
+          let healthText = STATUS_HEALTH_TEXT[status];
 
           if (kind === 'Deployment') {
             const deployment = resource as Deployment;
