@@ -21,7 +21,11 @@ import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { ConfigState, setStatelessConfig } from '../redux/configSlice';
+import {
+  ConfigState,
+  setStatelessClustersUnavailable,
+  setStatelessConfig,
+} from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
@@ -438,8 +442,19 @@ export function fetchStatelessClusterKubeConfigs(dispatch: any): Promise<void> {
     pendingStatelessRefresh = enqueueConfigOperation(() =>
       refreshStatelessClusterKubeConfigs(dispatch)
     )
+      .then(loaded => {
+        if (loaded && store.getState().config.statelessClustersUnavailable) {
+          dispatch(setStatelessClustersUnavailable(false));
+        }
+      })
       .catch((err: Error) => {
         console.error('Error getting config:', err);
+        // Finish the initial load without these clusters rather than block the app on it, but
+        // record that they are unknown: projects may have namespaces in them.
+        if (store.getState().config.statelessClusters === null) {
+          dispatch(setStatelessConfig({ statelessClusters: {} }));
+          dispatch(setStatelessClustersUnavailable(true));
+        }
       })
       .finally(() => {
         pendingStatelessRefresh = undefined;
@@ -448,15 +463,22 @@ export function fetchStatelessClusterKubeConfigs(dispatch: any): Promise<void> {
   return pendingStatelessRefresh;
 }
 
-async function refreshStatelessClusterKubeConfigs(dispatch: any) {
+/**
+ * Loads the browser-stored clusters into the store.
+ *
+ * @returns Whether the stored clusters are now loaded; false when a newer change to them made
+ *          this result stale.
+ */
+async function refreshStatelessClusterKubeConfigs(dispatch: any): Promise<boolean> {
   const config = await getStatelessClusterKubeConfigs();
 
   if (!config || config.length === 0) {
     const statelessClusters = store.getState().config.statelessClusters;
-    if (statelessClusters && Object.keys(statelessClusters).length > 0) {
+    // Null means not loaded yet, so an empty result is recorded too.
+    if (statelessClusters === null || Object.keys(statelessClusters).length > 0) {
       dispatch(setStatelessConfig({ statelessClusters: {} }));
     }
-    return;
+    return true;
   }
 
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
@@ -478,7 +500,7 @@ async function refreshStatelessClusterKubeConfigs(dispatch: any) {
     false
   ).then(async (parsed: ParsedConfig) => {
     if (!_.isEqual(config, await getStatelessClusterKubeConfigs())) {
-      return;
+      return false;
     }
     const nextState = toStatelessConfigState(parsed);
     const statelessClusters = store.getState().config.statelessClusters;
@@ -486,6 +508,7 @@ async function refreshStatelessClusterKubeConfigs(dispatch: any) {
     if (isEqualClusterConfigs(statelessClusters, nextState.statelessClusters)) {
       dispatch(setStatelessConfig(nextState));
     }
+    return true;
   });
 }
 

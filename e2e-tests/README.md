@@ -165,6 +165,16 @@ From `e2e-tests/`, with `HEADLAMP_TEST_URL` pointing at that instance, run:
 npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "legacy namespace API"
 ```
 
+The `manually configured namespaces` tests in the same file restrict cluster `test` to
+`allowedNamespaces` and answer each per-name namespace GET with a readable
+namespace, a 403 or a 404. They cover the Namespaces page, editing a namespace,
+the Projects view, project deletion, the new-project dialog and the Resource Map
+when some configured namespaces cannot be read. They use the same interception and run the same way:
+
+```bash
+npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "manually configured namespaces"
+```
+
 ### Multiplexer protocol against a real backend and cluster
 
 `backend/e2e/multiplexer_test.go` starts the actual Headlamp backend executable

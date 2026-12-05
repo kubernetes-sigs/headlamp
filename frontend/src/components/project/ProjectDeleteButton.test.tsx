@@ -69,6 +69,7 @@ type RenderButtonOptions = {
     isFetching?: boolean;
     isError?: boolean;
     isSuccess?: boolean;
+    isPartial?: boolean;
   };
 };
 
@@ -247,6 +248,15 @@ describe('ProjectDeleteButton', () => {
         namespaceDiscoveryComplete: false,
       },
     });
+
+    expect(namespace.getAuthorization).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeInTheDocument();
+  });
+
+  it('hides the action when some project namespaces could not be read', () => {
+    const namespace = makeNamespace('ns1', { update: true, delete: true });
+
+    renderButton([namespace], { listState: { isPartial: true } });
 
     expect(namespace.getAuthorization).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeInTheDocument();

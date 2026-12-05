@@ -784,3 +784,307 @@ test('a selector refresh preserves routed page state', async ({ page }) => {
     releaseSelector();
   }
 });
+
+/** A manually configured namespace: readable with these labels, or failing with a status code. */
+type AllowedNamespaceFixture = { labels?: Record<string, string> } | { status: 403 | 404 };
+
+function kubeStatus(code: number, name: string) {
+  const reason = code === 403 ? 'Forbidden' : 'NotFound';
+  return {
+    apiVersion: 'v1',
+    kind: 'Status',
+    metadata: {},
+    status: 'Failure',
+    message: `namespaces "${name}" ${code === 403 ? 'is forbidden' : 'not found'}`,
+    reason,
+    code,
+  };
+}
+
+/**
+ * Restricts cluster `test` to manually configured namespaces and serves each one's per-name
+ * GET from `namespaces`, so a namespace can be readable, forbidden or missing. Any other
+ * cluster in `clusters` is unrestricted and empty.
+ */
+async function mockAllowedNamespaces(
+  page: Page,
+  namespaces: Record<string, AllowedNamespaceFixture>,
+  { clusters = ['test'], pods = {} }: { clusters?: string[]; pods?: Record<string, object[]> } = {}
+) {
+  await page.addInitScript(allowedNamespaces => {
+    localStorage.setItem('cluster_settings.test', JSON.stringify({ allowedNamespaces }));
+  }, Object.keys(namespaces));
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/config', route =>
+    route.fulfill({
+      json: {
+        clusters: clusters.map(name => ({ name, auth_type: '', useToken: false })),
+      },
+    })
+  );
+  await page.route('**/plugins', route => route.fulfill({ json: [] }));
+  await page.route('**/clusters/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const [cluster, ...clusterPathParts] = url.pathname.split('/clusters/')[1].split('/');
+    const clusterPath = `/${clusterPathParts.join('/')}`;
+
+    if (clusterPath === '/api') {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              metadata: {},
+              versions: [
+                {
+                  version: 'v1',
+                  resources: [
+                    {
+                      resource: 'namespaces',
+                      verbs: ['get', 'list', 'patch'],
+                      responseKind: { kind: 'Namespace' },
+                      scope: 'Cluster',
+                    },
+                    {
+                      resource: 'pods',
+                      verbs: ['list'],
+                      responseKind: { kind: 'Pod' },
+                      scope: 'Namespaced',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      return;
+    }
+
+    if (clusterPath === '/apis') {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+
+    if (clusterPath.endsWith('/selfsubjectaccessreviews')) {
+      await route.fulfill({
+        json: {
+          apiVersion: 'authorization.k8s.io/v1',
+          kind: 'SelfSubjectAccessReview',
+          status: { allowed: true },
+        },
+      });
+      return;
+    }
+
+    const namespaceName = clusterPath.match(/^\/api\/v1\/namespaces\/([^/]+)$/)?.[1];
+    if (cluster === 'test' && namespaceName) {
+      const fixture = namespaces[namespaceName];
+      if (!fixture || 'status' in fixture) {
+        const code = fixture && 'status' in fixture ? fixture.status : 404;
+        await route.fulfill({ status: code, json: kubeStatus(code, namespaceName) });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          apiVersion: 'v1',
+          kind: 'Namespace',
+          metadata: {
+            name: namespaceName,
+            uid: `${namespaceName}-uid`,
+            resourceVersion: '1',
+            creationTimestamp: '2026-01-01T00:00:00Z',
+            labels: fixture.labels,
+          },
+          status: { phase: 'Active' },
+        },
+      });
+      return;
+    }
+
+    const podsNamespace = clusterPath.match(/^\/api\/v1\/namespaces\/([^/]+)\/pods$/)?.[1];
+    await route.fulfill({
+      json: {
+        apiVersion: 'v1',
+        kind: podsNamespace ? 'PodList' : 'List',
+        metadata: { resourceVersion: '1' },
+        items: (podsNamespace && pods[podsNamespace]) || [],
+      },
+    });
+  });
+}
+
+test.describe('manually configured namespaces', () => {
+  const projectLabel = { 'headlamp.dev/project-id': 'apple' };
+
+  test('the Namespaces page keeps readable rows when a configured namespace is forbidden', async ({
+    page,
+  }) => {
+    await mockAllowedNamespaces(page, {
+      'ns-alpha': { labels: projectLabel },
+      'ns-gamma': { status: 403 },
+    });
+
+    await page.goto('/c/test/namespaces');
+
+    await expect(page.getByRole('row', { name: /ns-alpha/ })).toContainText('Active');
+    // A forbidden namespace stays listed by name with its unknown state.
+    await expect(page.getByRole('row', { name: /ns-gamma/ })).toContainText('Unknown');
+    await expect(page.getByText('Resource not found')).toHaveCount(0);
+  });
+
+  test('a forbidden namespace cannot be edited from its name-only row', async ({ page }) => {
+    await mockAllowedNamespaces(page, {
+      'ns-alpha': { labels: projectLabel },
+      'ns-gamma': { status: 403 },
+    });
+
+    await page.goto('/c/test/namespaces');
+    const row = page.getByRole('row', { name: /ns-gamma/ });
+    await expect(row).toContainText('Unknown');
+    await row.getByRole('button', { name: /actions/i }).click();
+
+    // Editing re-reads the namespace; it is still forbidden, and the row has none of its
+    // real labels, so saving an editor opened from it would overwrite them.
+    const refetch = page.waitForRequest(request =>
+      request.url().endsWith('/clusters/test/api/v1/namespaces/ns-gamma')
+    );
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+    await refetch;
+
+    await expect(page.getByRole('alert').filter({ hasText: /403/ })).toBeVisible();
+    await expect(page.getByText('Edit: ns-gamma')).toHaveCount(0);
+  });
+
+  test('a namespace that cannot be found fails the Namespaces page', async ({ page }) => {
+    await mockAllowedNamespaces(page, {
+      'ns-alpha': { labels: projectLabel },
+      'ns-missing': { status: 404 },
+    });
+
+    await page.goto('/c/test/namespaces');
+
+    // Only a forbidden namespace can be shown by name; a 404 fails the query after retries.
+    await expect(page.getByText('Resource not found')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('row', { name: /ns-alpha/ })).toHaveCount(0);
+  });
+
+  test('the Projects view lists only namespaces carrying the project label', async ({ page }) => {
+    await mockAllowedNamespaces(
+      page,
+      { 'ns-alpha': { labels: projectLabel }, 'ns-beta': {}, 'ns-gamma': { status: 403 } },
+      { clusters: ['test', 'test2'] }
+    );
+
+    await page.goto('/');
+    await page.getByRole('tab', { name: 'Projects' }).click();
+
+    const projectRows = page.getByRole('main').locator('table tbody tr');
+    await expect(projectRows).toHaveCount(1);
+    await expect(projectRows.first()).toContainText('apple');
+    await expect(projectRows.first()).toContainText('ns-alpha');
+    await expect(projectRows.first()).not.toContainText('ns-beta');
+  });
+
+  test('project deletion is offered only when every project namespace could be read', async ({
+    page,
+  }) => {
+    await mockAllowedNamespaces(page, { 'ns-alpha': { labels: projectLabel }, 'ns-beta': {} });
+
+    await page.goto('/project/apple');
+
+    await expect(page.getByRole('button', { name: 'Delete project' })).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
+  test('project deletion is hidden when a configured namespace is forbidden', async ({ page }) => {
+    const namespaceRequests = new Set<string>();
+    page.on('requestfinished', request => {
+      const name = new URL(request.url()).pathname.match(/\/api\/v1\/namespaces\/([^/]+)$/)?.[1];
+      if (name) {
+        namespaceRequests.add(name);
+      }
+    });
+    // The forbidden namespace may also belong to the project, so deleting the visible
+    // members alone could leave it behind.
+    await mockAllowedNamespaces(page, {
+      'ns-alpha': { labels: projectLabel },
+      'ns-gamma': { status: 403 },
+    });
+
+    await page.goto('/project/apple');
+
+    await expect(page).toHaveTitle(/Project Details/);
+    await expect.poll(() => [...namespaceRequests].sort()).toEqual(['ns-alpha', 'ns-gamma']);
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('button', { name: 'Delete project' })).toHaveCount(0);
+  });
+
+  test('a new project cannot claim a namespace whose labels cannot be read', async ({ page }) => {
+    await mockAllowedNamespaces(
+      page,
+      { 'ns-alpha': { labels: projectLabel }, 'ns-beta': {}, 'ns-delta': { status: 403 } },
+      { clusters: ['test', 'test2'] }
+    );
+
+    await page.goto('/');
+    await page.getByRole('tab', { name: 'Projects' }).click();
+    await page.getByRole('button', { name: 'Create Project' }).click();
+    await page.getByText('New Project', { exact: true }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Create new project' });
+    await dialog.getByRole('textbox', { name: 'Project Name' }).fill('cherry');
+    await dialog.getByRole('combobox', { name: 'Clusters' }).click();
+    await page.getByRole('option', { name: 'test', exact: true }).click();
+    await dialog.getByRole('heading', { name: 'Create new project' }).click();
+
+    const namespaceInput = dialog.getByRole('combobox', { name: 'Namespace' });
+    await namespaceInput.click();
+    await expect(page.getByRole('option', { name: 'ns-delta' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    await expect(page.getByRole('option', { name: 'ns-beta' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+
+    await namespaceInput.fill('ns-delta');
+    await namespaceInput.press('Enter');
+
+    await expect(
+      dialog.getByText(
+        "You don't have permission to check whether this namespace already belongs to a project"
+      )
+    ).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeDisabled();
+  });
+
+  test('the Resource Map groups resources in a forbidden namespace without failing', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    const readyPod = (namespace: string) => ({
+      ...panelPod(namespace),
+      status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }] },
+    });
+    await mockAllowedNamespaces(
+      page,
+      { 'ns-alpha': { labels: projectLabel }, 'ns-gamma': { status: 403 } },
+      { pods: { 'ns-alpha': [readyPod('ns-alpha')], 'ns-gamma': [readyPod('ns-gamma')] } }
+    );
+
+    await page.goto('/c/test/map?group=namespace');
+
+    // Both groups stay visible: nothing is selected, so the map is not scoped to the
+    // namespace that has no uid.
+    await expect(page.getByRole('button', { name: 'Namespace ns-gamma' })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByRole('button', { name: 'Namespace ns-alpha' })).toBeVisible();
+    await expect(page.getByText('Error loading Map')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+});

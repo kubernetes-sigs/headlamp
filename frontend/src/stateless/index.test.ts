@@ -18,7 +18,7 @@ import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cluster } from '../lib/k8s/cluster';
-import { setStatelessConfig } from '../redux/configSlice';
+import { setStatelessClustersUnavailable, setStatelessConfig } from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
@@ -450,11 +450,13 @@ describe('fetchStatelessClusterKubeConfigs', () => {
   beforeEach(async () => {
     await clearIndexedDB();
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessClustersUnavailable(false));
   });
 
   afterEach(async () => {
     await clearIndexedDB();
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessClustersUnavailable(false));
   });
 
   it('dispatches setStatelessConfig({}) when IndexedDB is empty and stale state exists', async () => {
@@ -473,13 +475,20 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     expect(dispatch).toHaveBeenCalledWith(setStatelessConfig({ statelessClusters: {} }));
   });
 
-  it('does not dispatch when IndexedDB is empty and state is already clear', async () => {
-    // statelessClusters is null in the store (already clean)
+  it('records an empty IndexedDB as loaded once', async () => {
+    // statelessClusters is null in the store: not loaded yet
     expect(store.getState().config.statelessClusters).toBeNull();
 
-    const dispatch = vi.fn();
+    const dispatch = vi.fn((action: ReturnType<typeof setStatelessConfig>) =>
+      store.dispatch(action)
+    );
     await fetchStatelessClusterKubeConfigs(dispatch);
 
+    expect(dispatch).toHaveBeenCalledWith(setStatelessConfig({ statelessClusters: {} }));
+    expect(store.getState().config.statelessClusters).toEqual({});
+
+    dispatch.mockClear();
+    await fetchStatelessClusterKubeConfigs(dispatch);
     expect(dispatch).not.toHaveBeenCalled();
   });
 });
@@ -593,12 +602,14 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
   beforeEach(async () => {
     await clearIndexedDB();
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessClustersUnavailable(false));
     vi.clearAllMocks();
   });
 
   afterEach(async () => {
     await clearIndexedDB();
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessClustersUnavailable(false));
   });
 
   it('dispatches update when cluster names change even if count is the same', async () => {
@@ -698,6 +709,38 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
       vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
       await fetchStatelessClusterKubeConfigs(dispatch);
       expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('finishes the initial load without browser clusters when it fails', async () => {
+    await storeStatelessClusterKubeconfig('dummy-kubeconfig');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(request).mockRejectedValue(new Error('parse unavailable'));
+    const dispatch = vi.fn((action: ReturnType<typeof setStatelessConfig>) =>
+      store.dispatch(action)
+    );
+    try {
+      await fetchStatelessClusterKubeConfigs(dispatch);
+      expect(store.getState().config.statelessClusters).toEqual({});
+      // Projects may have namespaces in the clusters that could not be loaded
+      expect(store.getState().config.statelessClustersUnavailable).toBe(true);
+
+      // A later success makes them known again.
+      vi.mocked(request).mockResolvedValueOnce({ clusters: [{ name: 'alpha', meta_data: {} }] });
+      await fetchStatelessClusterKubeConfigs(dispatch);
+      expect(store.getState().config.statelessClustersUnavailable).toBe(false);
+      expect(Object.keys(store.getState().config.statelessClusters ?? {})).toEqual(['alpha']);
+
+      // A later failure keeps clusters that were loaded before it.
+      const loaded = { alpha: { name: 'alpha', meta_data: {} } as any };
+      store.dispatch(setStatelessConfig({ statelessClusters: loaded }));
+      dispatch.mockClear();
+      await fetchStatelessClusterKubeConfigs(dispatch);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(store.getState().config.statelessClusters).toEqual(loaded);
+      expect(store.getState().config.statelessClustersUnavailable).toBe(false);
     } finally {
       logged.mockRestore();
     }

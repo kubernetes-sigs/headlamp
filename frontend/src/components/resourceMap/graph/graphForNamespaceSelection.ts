@@ -15,6 +15,7 @@
  */
 
 import type Namespace from '../../../lib/k8s/namespace';
+import { getNamespaceGroupId } from './graphGrouping';
 import type { GraphEdge, GraphNode } from './graphModel';
 import { getGraphForSelectedNamespace } from './graphSimplification';
 
@@ -27,8 +28,15 @@ export function getGraphForNamespaceSelection(
   namespaces: Namespace[],
   selectedNodeId?: string
 ) {
-  const namespaceName = namespaces.find(namespace => namespace.metadata.uid === selectedNodeId)
-    ?.metadata.name;
+  // A namespace the user cannot get is a placeholder without a uid, so its group keeps the
+  // synthetic id. An empty selection matches nothing.
+  const namespaceName = selectedNodeId
+    ? namespaces.find(namespace =>
+        namespace.metadata.uid
+          ? namespace.metadata.uid === selectedNodeId
+          : getNamespaceGroupId(namespace.metadata.name) === selectedNodeId
+      )?.metadata.name
+    : undefined;
 
   return getGraphForSelectedNamespace(filteredGraph, simplifiedGraph, namespaceName);
 }

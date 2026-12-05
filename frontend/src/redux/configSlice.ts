@@ -39,6 +39,11 @@ export interface ConfigState {
   statelessClusters: {
     [clusterName: string]: Cluster;
   } | null;
+  /**
+   * Whether the browser-stored clusters could not be loaded at all. `statelessClusters` is
+   * then empty so the app can proceed, but projects may have namespaces in those clusters.
+   */
+  statelessClustersUnavailable?: boolean;
 
   /**
    * All Clusters is a map of cluster names to cluster objects.
@@ -316,6 +321,14 @@ const configSlice = createSlice({
       state.statelessClusters = action.payload.statelessClusters;
     },
     /**
+     * Records whether the browser-stored clusters could not be loaded at all.
+     * @param state - The current state.
+     * @param action - The payload action containing whether they are unavailable.
+     */
+    setStatelessClustersUnavailable(state, action: PayloadAction<boolean>) {
+      state.statelessClustersUnavailable = action.payload;
+    },
+    /**
      * Save the settings. To both the store, and localStorage.
      * @param state - The current state.
      * @param action - The payload action containing the settings.
@@ -330,6 +343,7 @@ const configSlice = createSlice({
   },
 });
 
-export const { setConfig, setAppSettings, setStatelessConfig } = configSlice.actions;
+export const { setConfig, setAppSettings, setStatelessConfig, setStatelessClustersUnavailable } =
+  configSlice.actions;
 
 export default configSlice.reducer;

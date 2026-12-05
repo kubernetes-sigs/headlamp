@@ -101,6 +101,7 @@ export function ProjectDeleteButton({ project, buttonStyle }: ProjectDeleteButto
     !namespaceList.isLoading &&
     !namespaceList.isFetching &&
     !namespaceList.isError &&
+    !namespaceList.isPartial &&
     hasEveryExpectedNamespace;
 
   const updateAuthorization = useAllNamespacesAuthorized(

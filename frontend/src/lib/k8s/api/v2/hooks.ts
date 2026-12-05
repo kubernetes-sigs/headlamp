@@ -97,6 +97,12 @@ export interface QueryListResponse<DataType, ItemType, ErrorType>
   loadMore?: () => Promise<void>;
   /** Every request represented by this combined result produced a snapshot. */
   hasCompleteSnapshot?: boolean;
+  /**
+   * Some objects in scope could not be read, so `items` may omit them or contain
+   * unverified placeholders. Unlike errors this does not affect loading or display
+   * state; check it before acting on the whole set (e.g. deleting everything listed).
+   */
+  isPartial?: boolean;
 }
 
 export const kubeObjectQueryKey = ({
