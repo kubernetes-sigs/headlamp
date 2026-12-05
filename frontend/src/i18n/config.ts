@@ -166,12 +166,6 @@ i18next
     // nonExplicitSupportedLngs: true,
     interpolation: {
       escapeValue: false, // not needed for react as it escapes by default
-      format: function (value, format, lng) {
-        // https://www.i18next.com/translation-function/formatting
-        if (format === 'number') return new Intl.NumberFormat(lng).format(value);
-        if (format === 'date') return new Intl.DateTimeFormat(lng).format(value);
-        return value;
-      },
     },
     returnEmptyString: false,
     // https://react.i18next.com/latest/i18next-instance
@@ -182,5 +176,9 @@ i18next
     nsSeparator: '|',
     keySeparator: false,
   });
+
+i18next.services.formatter?.add('date', (value, lng) =>
+  new Intl.DateTimeFormat(lng).format(value as Date | number)
+);
 
 export default i18next;
