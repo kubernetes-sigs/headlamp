@@ -617,42 +617,99 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 // canonicalPath resolves aliases in the existing portion of a path while
 // preserving any suffix that has not been created yet.
 func canonicalPath(name string) (string, error) {
-	return canonicalPathWithSeen(name, make(map[string]struct{}))
+	resolved, components, err := canonicalPathStart(name)
+	if err != nil {
+		return "", err
+	}
+
+	return resolveCanonicalComponents(name, resolved, components)
 }
 
-func canonicalPathWithSeen(name string, seen map[string]struct{}) (string, error) {
+func canonicalPathStart(name string) (string, []string, error) {
+	volume := filepath.VolumeName(name)
+	if filepath.IsAbs(name) {
+		return volume + string(os.PathSeparator), splitPathComponents(name[len(volume):]), nil
+	}
+
+	baseName := "."
+	if volume != "" {
+		baseName = volume + "."
+	}
+
+	resolved, err := canonicalWorkingPath(baseName)
+	if err != nil {
+		return "", nil, fmt.Errorf("getting absolute path for %q: %w", name, err)
+	}
+
+	if len(name) > 0 && os.IsPathSeparator(name[0]) {
+		resolved = filepath.VolumeName(resolved) + string(os.PathSeparator)
+	}
+
+	return resolved, splitPathComponents(name[len(volume):]), nil
+}
+
+func canonicalWorkingPath(name string) (string, error) {
 	absolute, err := filepath.Abs(name)
 	if err != nil {
-		return "", fmt.Errorf("getting absolute path for %q: %w", name, err)
+		return "", err
 	}
 
-	candidate := filepath.Clean(absolute)
-
-	var suffix []string
-
-	for {
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err == nil {
-			return resolveCanonicalSuffix(name, resolved, suffix, seen)
-		}
-
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("resolving path %q: %w", name, err)
-		}
-
-		parent := filepath.Dir(candidate)
-		if parent == candidate {
-			return "", fmt.Errorf("resolving path %q: %w", name, err)
-		}
-
-		suffix = append(suffix, filepath.Base(candidate))
-		candidate = parent
-	}
+	return filepath.EvalSymlinks(absolute)
 }
 
-func resolveCanonicalSuffix(name, resolved string, suffix []string, seen map[string]struct{}) (string, error) {
-	for i := len(suffix) - 1; i >= 0; i-- {
-		next := filepath.Join(resolved, suffix[i])
+func splitPathComponents(name string) []string {
+	return strings.FieldsFunc(name, func(r rune) bool {
+		return r <= 0xff && os.IsPathSeparator(uint8(r))
+	})
+}
+
+type canonicalPathStep struct {
+	component      string
+	completedAlias string
+}
+
+func canonicalPathSteps(components []string) []canonicalPathStep {
+	steps := make([]canonicalPathStep, 0, len(components))
+	for _, component := range components {
+		steps = append(steps, canonicalPathStep{component: component})
+	}
+
+	return steps
+}
+
+func prependAliasTarget(
+	targetComponents []string, alias string, remaining []canonicalPathStep,
+) []canonicalPathStep {
+	steps := make([]canonicalPathStep, 0, len(targetComponents)+1+len(remaining))
+	steps = append(steps, canonicalPathSteps(targetComponents)...)
+	steps = append(steps, canonicalPathStep{completedAlias: alias})
+
+	return append(steps, remaining...)
+}
+
+func resolveCanonicalComponents(name, resolved string, components []string) (string, error) {
+	steps := canonicalPathSteps(components)
+	activeAliases := make(map[string]struct{})
+
+	for len(steps) > 0 {
+		step := steps[0]
+		steps = steps[1:]
+		if step.completedAlias != "" {
+			delete(activeAliases, step.completedAlias)
+
+			continue
+		}
+
+		switch step.component {
+		case ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+
+			continue
+		}
+
+		next := filepath.Join(resolved, step.component)
 
 		info, err := os.Lstat(next)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -667,29 +724,50 @@ func resolveCanonicalSuffix(name, resolved string, suffix []string, seen map[str
 
 		alias := filepath.Clean(next)
 
-		if _, ok := seen[alias]; ok {
+		if _, ok := activeAliases[alias]; ok {
 			return "", fmt.Errorf("path alias cycle while resolving %q", name)
 		}
 
-		seen[alias] = struct{}{}
+		activeAliases[alias] = struct{}{}
 
 		target, err := os.Readlink(next)
 		if err != nil {
 			return "", fmt.Errorf("reading path alias %q: %w", name, err)
 		}
 
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(resolved, target)
+		resolved, targetComponents, err := canonicalAliasTargetStart(resolved, target)
+		if err != nil {
+			return "", fmt.Errorf("resolving path alias %q: %w", name, err)
 		}
 
-		for j := i - 1; j >= 0; j-- {
-			target = filepath.Join(target, suffix[j])
-		}
-
-		return canonicalPathWithSeen(target, seen)
+		steps = prependAliasTarget(targetComponents, alias, steps)
 	}
 
 	return filepath.Clean(resolved), nil
+}
+
+func canonicalAliasTargetStart(parent, target string) (string, []string, error) {
+	volume := filepath.VolumeName(target)
+	if filepath.IsAbs(target) {
+		return volume + string(os.PathSeparator), splitPathComponents(target[len(volume):]), nil
+	}
+
+	if len(target) > 0 && os.IsPathSeparator(target[0]) {
+		root := filepath.VolumeName(parent) + string(os.PathSeparator)
+
+		return root, splitPathComponents(target), nil
+	}
+
+	if volume != "" {
+		resolved, err := canonicalWorkingPath(volume + ".")
+		if err != nil {
+			return "", nil, err
+		}
+
+		return resolved, splitPathComponents(target[len(volume):]), nil
+	}
+
+	return parent, splitPathComponents(target), nil
 }
 
 func pathOverlapsPersistenceDir(name, persistenceDir string) (bool, error) {

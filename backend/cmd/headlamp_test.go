@@ -495,6 +495,30 @@ func TestCreateHeadlampHandlerLoadsDynamicClustersFromKubeConfigDir(t *testing.T
 	assert.Equal(t, kubeConfigFile, loadedContext.KubeConfigPath)
 }
 
+func nestedPersistenceAliasPath(t *testing.T, persistenceDir string, throughAlias bool) string {
+	t.Helper()
+
+	trustedDir := t.TempDir()
+	persistenceSubdir := filepath.Join(persistenceDir, "subdir")
+	require.NoError(t, os.Mkdir(persistenceSubdir, 0o700))
+
+	if err := os.Symlink(persistenceSubdir, filepath.Join(trustedDir, "pivot")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	relativeTarget := strings.Join([]string{"pivot", "..", "config"}, string(os.PathSeparator))
+	if !throughAlias {
+		return trustedDir + string(os.PathSeparator) + relativeTarget
+	}
+
+	aliasFile := filepath.Join(trustedDir, "pending")
+	if err := os.Symlink(relativeTarget, aliasFile); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	return aliasFile
+}
+
 //nolint:funlen // Table covers lexical, symlink, and hard-link aliases.
 func TestServerHandlerRejectsOverlappingKubeConfigPersistencePaths(t *testing.T) {
 	tests := []struct {
@@ -527,6 +551,18 @@ func TestServerHandlerRejectsOverlappingKubeConfigPersistencePaths(t *testing.T)
 				}
 
 				return aliasFile
+			},
+		},
+		{
+			name: "configured dangling alias traverses parent after directory symlink",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, true)
+			},
+		},
+		{
+			name: "configured path traverses parent after directory symlink",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, false)
 			},
 		},
 		{
@@ -602,10 +638,23 @@ func TestCanonicalPathRejectsDanglingSymlinkLoop(t *testing.T) {
 	}
 }
 
-func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
-	persistenceDir := t.TempDir()
-	persistenceFile := filepath.Join(persistenceDir, "config")
+func TestCanonicalPathAllowsFiniteAliasRepeat(t *testing.T) {
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "target")
+	require.NoError(t, os.Mkdir(targetDir, 0o700))
 
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(targetDir, alias); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	configuredPath := strings.Join([]string{alias, "..", "alias", "config"}, string(os.PathSeparator))
+	canonical, err := canonicalPath(configuredPath)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(targetDir, "config"), canonical)
+}
+
+func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
 	config := api.NewConfig()
 	config.Clusters["dynamic-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
 	config.AuthInfos["dynamic-user"] = &api.AuthInfo{Token: "dynamic-token"}
@@ -617,21 +666,51 @@ func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
 	data, err := clientcmd.Write(*config)
 	require.NoError(t, err)
 
-	c := &HeadlampConfig{
-		HeadlampConfig: &headlampconfig.HeadlampConfig{
-			HeadlampCFG: &headlampconfig.HeadlampCFG{
-				EnableDynamicClusters: true,
-				KubeConfigPath:        persistenceFile,
-				KubeConfigDir:         persistenceDir,
+	tests := []struct {
+		name           string
+		kubeConfigPath func(t *testing.T, persistenceDir string) string
+	}{
+		{
+			name: "direct persistence file",
+			kubeConfigPath: func(_ *testing.T, persistenceDir string) string {
+				return filepath.Join(persistenceDir, "config")
+			},
+		},
+		{
+			name: "nested dangling alias",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, true)
+			},
+		},
+		{
+			name: "direct parent traversal after directory alias",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, false)
 			},
 		},
 	}
 
-	_, err = c.writeKubeConfig(base64.StdEncoding.EncodeToString(data))
-	require.ErrorContains(t, err, "dynamic cluster persistence directory")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			persistenceDir := t.TempDir()
+			persistenceFile := filepath.Join(persistenceDir, "config")
+			c := &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigPath:        test.kubeConfigPath(t, persistenceDir),
+						KubeConfigDir:         persistenceDir,
+					},
+				},
+			}
 
-	_, statErr := os.Stat(persistenceFile)
-	assert.ErrorIs(t, statErr, os.ErrNotExist)
+			_, err = c.writeKubeConfig(base64.StdEncoding.EncodeToString(data))
+			require.ErrorContains(t, err, "dynamic cluster persistence directory")
+
+			_, statErr := os.Stat(persistenceFile)
+			assert.ErrorIs(t, statErr, os.ErrNotExist)
+		})
+	}
 }
 
 func getResponse(handler http.Handler, method, url string, body interface{}) (*httptest.ResponseRecorder, error) {
