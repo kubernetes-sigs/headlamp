@@ -29,7 +29,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -68,6 +67,9 @@ const (
 	PluginTypeShipped     = "shipped"
 )
 
+// watchWalkHook is an optional test hook invoked at the start of each subfolder walk.
+var watchWalkHook func()
+
 // Watch watches the given path for changes and sends the events to the notify channel.
 // It runs until the provided context is cancelled.
 func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ...chan<- struct{}) {
@@ -79,20 +81,20 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	}
 
 	watchCtx, cancelWatch := context.WithCancel(ctx)
-
-	var wg sync.WaitGroup
+	scanDone := make(chan struct{})
 
 	defer func() {
 		cancelWatch()
-		wg.Wait()
+
+		drainDone := drainWatcherUntil(watcher, scanDone)
+		<-scanDone
+		<-drainDone
 
 		_ = watcher.Close()
 	}()
 
-	wg.Add(1)
-
 	go func() {
-		defer wg.Done()
+		defer close(scanDone)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Log(logger.LevelError, nil,
@@ -110,6 +112,31 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	}()
 
 	runWatchLoop(watchCtx, watcher, notify)
+}
+
+func drainWatcherUntil(watcher *fsnotify.Watcher, stop <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for {
+			select {
+			case <-stop:
+				return
+			case _, ok := <-watcher.Events:
+				if !ok {
+					return
+				}
+			case _, ok := <-watcher.Errors:
+				if !ok {
+					return
+				}
+			}
+		}
+	}()
+
+	return done
 }
 
 func runWatchLoop(ctx context.Context, watcher *fsnotify.Watcher, notify chan<- string) {
@@ -151,47 +178,8 @@ func periodicallyWatchSubfolders(
 	interval time.Duration,
 	ready chan<- struct{},
 ) {
-	walk := func() {
-		// Walk the path and add any new directories to the watcher.
-		_ = filepath.WalkDir(dirPath, func(entryPath string, d fs.DirEntry, err error) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-
-			if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
-				err := watcher.Add(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "adding path to watcher")
-
-					return err
-				}
-				// when a folder is added, send events for all the files in the folder
-				entries, err := os.ReadDir(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "reading dir")
-
-					return err
-				}
-
-				for _, entry := range entries {
-					select {
-					case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
-			}
-
-			return nil
-		})
-	}
-
 	// Initial walk
-	walk()
+	watchSubfoldersOnce(ctx, watcher, notify, dirPath)
 
 	notifyReady(ready)
 
@@ -203,9 +191,57 @@ func periodicallyWatchSubfolders(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			walk()
+			watchSubfoldersOnce(ctx, watcher, notify, dirPath)
 		}
 	}
+}
+
+func watchSubfoldersOnce(
+	ctx context.Context,
+	watcher *fsnotify.Watcher,
+	notify chan<- string,
+	dirPath string,
+) {
+	if watchWalkHook != nil {
+		watchWalkHook()
+	}
+
+	// Walk the path and add any new directories to the watcher.
+	_ = filepath.WalkDir(dirPath, func(entryPath string, d fs.DirEntry, err error) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
+			err := watcher.Add(entryPath)
+			if err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
+					err, "adding path to watcher")
+
+				return err
+			}
+			// when a folder is added, send events for all the files in the folder
+			entries, err := os.ReadDir(entryPath)
+			if err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
+					err, "reading dir")
+
+				return err
+			}
+
+			for _, entry := range entries {
+				select {
+				case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
+
+		return nil
+	})
 }
 
 func notifyReady(ready chan<- struct{}) {

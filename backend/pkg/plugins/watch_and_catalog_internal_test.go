@@ -18,11 +18,12 @@ package plugins
 
 import (
 	"context"
-	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,28 +173,61 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 
 func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 	rootDir := t.TempDir()
-	for i := range 30 {
-		require.NoError(t, os.MkdirAll(filepath.Join(rootDir, fmt.Sprintf("plugin-%02d", i)), 0o750))
-	}
-
 	baseline := runtime.NumGoroutine()
 
-	for range 5 {
-		ctx, cancel := context.WithCancel(context.Background())
-		notify := make(chan string, 100)
-		done := make(chan struct{})
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
 
-		go func() {
-			Watch(ctx, rootDir, notify)
-			close(done)
-		}()
+	var once sync.Once
 
-		// Cancel immediately so Watch exits while walk() is in flight.
-		cancel()
-		<-done
+	var scanFinished atomic.Bool
 
-		// Immediately after Watch returns, no watcher goroutine may still be running.
-		assert.LessOrEqual(t, runtime.NumGoroutine(), baseline,
-			"Watch returned before its internal goroutines exited")
+	watchWalkHook = func() {
+		once.Do(func() { close(scanStarted) })
+		<-releaseScan
+		scanFinished.Store(true)
 	}
+
+	t.Cleanup(func() { watchWalkHook = nil })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	notify := make(chan string, 10)
+	done := make(chan struct{})
+
+	go func() {
+		Watch(ctx, rootDir, notify)
+		close(done)
+	}()
+
+	select {
+	case <-scanStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for subfolder scan to start")
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+		t.Fatal("Watch returned before active subfolder scan completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseScan)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Watch to return after scan unblocked")
+	}
+
+	assert.True(t, scanFinished.Load(), "scanner did not finish before Watch returned")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	assert.LessOrEqual(t, runtime.NumGoroutine(), baseline,
+		"watcher goroutines remained after Watch returned")
 }
