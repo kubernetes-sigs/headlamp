@@ -438,6 +438,7 @@ func TestParseWithEnv(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Table enumerates every invalid startup combination.
 func TestParseErrors(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -468,6 +469,17 @@ func TestParseErrors(t *testing.T) {
 			args: []string{
 				"go run ./cmd",
 				"--in-cluster",
+				"--service-account-token-path=/custom/token/path",
+			},
+			errorContains: "--service-account-token-path requires --unsafe-use-service-account-token",
+		},
+		{
+			name: "cluster_terminal_does_not_enable_service_account_token_path",
+			args: []string{
+				"go run ./cmd",
+				"--in-cluster",
+				"--enable-cluster-terminal",
+				"--cluster-terminal-backend-url=https://headlamp.example",
 				"--service-account-token-path=/custom/token/path",
 			},
 			errorContains: "--service-account-token-path requires --unsafe-use-service-account-token",
