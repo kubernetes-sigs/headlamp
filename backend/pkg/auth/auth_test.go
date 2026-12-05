@@ -2089,12 +2089,14 @@ func TestRefreshAndCacheNewToken_BindingSecurity(t *testing.T) {
 
 	t.Run("rejects missing, malformed, and legacy unbound cache entries", func(t *testing.T) {
 		for _, tc := range []struct {
-			name    string
-			setupFn func(c cache.Cache[interface{}])
+			name              string
+			setupFn           func(c cache.Cache[interface{}])
+			expectedErrSubstr string
 		}{
 			{
-				name:    "missing binding",
-				setupFn: func(_ cache.Cache[interface{}]) {},
+				name:              "missing binding",
+				setupFn:           func(_ cache.Cache[interface{}]) {},
+				expectedErrSubstr: "getting refresh token binding",
 			},
 			{
 				name: "malformed binding",
@@ -2102,12 +2104,14 @@ func TestRefreshAndCacheNewToken_BindingSecurity(t *testing.T) {
 					require.NoError(t, c.Set(context.Background(), "oidc-token-"+oldToken, refreshToken))
 					require.NoError(t, c.Set(context.Background(), "oidc-token-binding-"+oldToken, "not-a-binding"))
 				},
+				expectedErrSubstr: "invalid refresh token binding",
 			},
 			{
 				name: "legacy unbound refresh token",
 				setupFn: func(c cache.Cache[interface{}]) {
 					require.NoError(t, c.Set(context.Background(), "oidc-token-"+oldToken, refreshToken))
 				},
+				expectedErrSubstr: "getting refresh token binding",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -2115,12 +2119,14 @@ func TestRefreshAndCacheNewToken_BindingSecurity(t *testing.T) {
 				tokenCache := cache.New[interface{}]()
 
 				t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+				require.NoError(t, auth.CacheOIDCRefreshOwner(
+					context.Background(), tokenCache, oldToken, clientID, attackerSrv.URL))
 				tc.setupFn(tokenCache)
 
 				cfg := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret}
 				_, err := auth.RefreshAndCacheNewToken(
 					context.Background(), cfg, tokenCache, "id_token", oldToken, attackerSrv.URL, "", time.Hour)
-				require.Error(t, err)
+				require.ErrorContains(t, err, tc.expectedErrSubstr)
 				assert.Zero(t, attackerHits)
 			})
 		}
@@ -2213,8 +2219,12 @@ func TestRefreshAndCacheNewToken_RotationPreservesBinding(t *testing.T) {
 
 type failingTokenWriteCache struct {
 	cache.Cache[interface{}]
-	failPrefix string
-	failErr    error
+	failPrefix  string
+	failErr     error
+	setTTLCalls []struct {
+		key string
+		ttl time.Duration
+	}
 }
 
 func (f *failingTokenWriteCache) Set(ctx context.Context, key string, value interface{}) error {
@@ -2223,6 +2233,21 @@ func (f *failingTokenWriteCache) Set(ctx context.Context, key string, value inte
 	}
 
 	return f.Cache.Set(ctx, key, value)
+}
+
+func (f *failingTokenWriteCache) SetWithTTL(
+	ctx context.Context, key string, value interface{}, ttl time.Duration,
+) error {
+	f.setTTLCalls = append(f.setTTLCalls, struct {
+		key string
+		ttl time.Duration
+	}{key: key, ttl: ttl})
+
+	if strings.HasPrefix(key, f.failPrefix) {
+		return f.failErr
+	}
+
+	return f.Cache.SetWithTTL(ctx, key, value, ttl)
 }
 
 func TestCacheRefreshTokenWithBinding_PartialWriteRollback(t *testing.T) {
@@ -2274,4 +2299,310 @@ func TestCacheRefreshTokenWithBinding_PartialWriteRollback(t *testing.T) {
 		_, getErr := base.Get(context.Background(), "oidc-token-binding-TOK_NEW")
 		require.ErrorIs(t, getErr, cache.ErrNotFound, "new binding must be rolled back on token write failure")
 	})
+}
+
+func TestCacheRefreshTokenWithBinding_RollbackPreservesTTL(t *testing.T) {
+	base := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+	srv := newRotatingOIDCServer(t)
+	cfg := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+	binding := auth.NewRefreshTokenBinding(srv.URL, "", cfg)
+
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		context.Background(), base, "TOK_1", "REFRESH_1", binding))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), base, "TOK_1", cfg.ClientID, srv.URL))
+
+	fc := &failingTokenWriteCache{
+		Cache:      base,
+		failPrefix: "oidc-token-TOK_1",
+		failErr:    errors.New("ttl write failed"),
+	}
+
+	_, err := auth.RefreshAndCacheNewToken(
+		context.Background(), cfg, fc, "id_token", "TOK_1", srv.URL, "", time.Hour)
+	require.Error(t, err)
+
+	var restoredTTL time.Duration
+
+	for _, call := range fc.setTTLCalls {
+		if call.key == "oidc-token-binding-TOK_1" {
+			restoredTTL = call.ttl
+		}
+	}
+
+	assert.Equal(t, 10*time.Second, restoredTTL,
+		"rollback of TTL-bound entry must restore previous binding via SetWithTTL")
+}
+
+//nolint:funlen // Verifies atomic binding/token snapshots across both discovery and concurrent rebinds.
+func TestRefreshAndCacheNewToken_AtomicBindingAndTokenSnapshot(t *testing.T) {
+	t.Run("uses snapshotted refresh token when rebound during discovery", func(t *testing.T) {
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		discoveryStarted := make(chan struct{})
+		releaseDiscovery := make(chan struct{})
+
+		var (
+			srvURL           string
+			seenRefreshToken string
+		)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+
+			if r.URL.Path == "/.well-known/openid-configuration" {
+				close(discoveryStarted)
+				<-releaseDiscovery
+
+				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"issuer":         srvURL,
+					"token_endpoint": srvURL + "/token",
+				}))
+
+				return
+			}
+
+			require.NoError(t, r.ParseForm())
+			seenRefreshToken = r.PostForm.Get("refresh_token")
+
+			require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+		}))
+		defer srv.Close()
+
+		srvURL = srv.URL
+
+		cfgA := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+		bindingA := auth.NewRefreshTokenBinding(srv.URL, "", cfgA)
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, "TOK_SNAP", "REFRESH_GEN_A", bindingA))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, "TOK_SNAP", cfgA.ClientID, srv.URL))
+
+		type result struct {
+			tok *oauth2.Token
+			err error
+		}
+
+		resCh := make(chan result, 1)
+
+		go func() {
+			tok, err := auth.RefreshAndCacheNewToken(
+				context.Background(), cfgA, tokenCache, "id_token", "TOK_SNAP", srv.URL, "", time.Hour)
+			resCh <- result{tok: tok, err: err}
+		}()
+
+		<-discoveryStarted
+
+		skipTLS := true
+		cfgB := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret", SkipTLSVerify: &skipTLS}
+		bindingB := auth.NewRefreshTokenBinding(srv.URL, "", cfgB)
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, "TOK_SNAP", "REFRESH_GEN_B", bindingB))
+
+		close(releaseDiscovery)
+
+		res := <-resCh
+		require.NoError(t, res.err)
+		require.NotNil(t, res.tok)
+		assert.Equal(t, "REFRESH_GEN_A", seenRefreshToken,
+			"refresh must use the token from the same generation as the validated binding")
+	})
+
+	t.Run("concurrent rebind never pairs binding generation with mismatched refresh token", func(t *testing.T) {
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.NoError(t, r.ParseForm())
+			assert.Equal(t, "REFRESH_1", r.PostForm.Get("refresh_token"),
+				"client cid-1 must never send REFRESH_2")
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+		}))
+		defer srv.Close()
+
+		b1 := auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid-1"}
+		b2 := auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid-2"}
+
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(context.Background(), tokenCache, "TOK_RACE", "REFRESH_1", b1))
+
+		stop := make(chan struct{})
+
+		var writerWG sync.WaitGroup
+
+		writerWG.Add(1)
+
+		go func() {
+			defer writerWG.Done()
+
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+
+				if i%2 == 0 {
+					_ = auth.CacheRefreshTokenWithBinding(context.Background(), tokenCache, "TOK_RACE", "REFRESH_2", b2)
+				} else {
+					_ = auth.CacheRefreshTokenWithBinding(context.Background(), tokenCache, "TOK_RACE", "REFRESH_1", b1)
+				}
+			}
+		}()
+
+		var readerWG sync.WaitGroup
+		for range 4 {
+			readerWG.Add(1)
+
+			go func() {
+				defer readerWG.Done()
+
+				for range 30 {
+					_, _ = auth.GetNewToken(
+						"cid-1", "secret", tokenCache, "id_token", "TOK_RACE", srv.URL, context.Background(), time.Hour)
+				}
+			}()
+		}
+
+		readerWG.Wait()
+		close(stop)
+		writerWG.Wait()
+	})
+}
+
+//nolint:funlen // Tests concurrent singleflight rejection across multiple mismatched binding attributes.
+func TestRefreshAndSetToken_RejectsMismatchedBindingBeforeSingleflight(t *testing.T) {
+	const (
+		oldToken = "OLD-SF-BINDING" // #nosec G101 -- test fixture token
+		cluster  = "sf-binding-cluster"
+	)
+
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	var exchanges atomic.Int32
+
+	exchangeStarted := make(chan struct{})
+	releaseExchange := make(chan struct{})
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, r *http.Request) {
+		exchanges.Add(1)
+
+		select {
+		case <-exchangeStarted:
+		default:
+			close(exchangeStarted)
+		}
+
+		<-releaseExchange
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	validCfg := &kubeconfig.OidcConfig{ClientID: "cid-valid", ClientSecret: "secret"}
+	validBinding := auth.NewRefreshTokenBinding(srv.URL, "", validCfg)
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		context.Background(), tokenCache, oldToken, "REFRESH_OLD", validBinding))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), tokenCache, oldToken, validCfg.ClientID, srv.URL))
+
+	validRec := httptest.NewRecorder()
+	validReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+cluster, nil)
+
+	var validWG sync.WaitGroup
+	validWG.Add(1)
+
+	go func() {
+		defer validWG.Done()
+
+		auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+			Ctx:              context.Background(),
+			OIDCAuthConfig:   validCfg,
+			Cache:            tokenCache,
+			Token:            oldToken,
+			Cluster:          cluster,
+			Writer:           validRec,
+			Request:          validReq,
+			TelemetryHandler: &telemetry.RequestHandler{},
+			OIDCIdpIssuerURL: srv.URL,
+			SessionTTL:       90,
+		})
+	}()
+
+	<-exchangeStarted
+
+	skipTLS := true
+	mismatches := []struct {
+		name               string
+		cfg                *kubeconfig.OidcConfig
+		validatorIssuerURL string
+	}{
+		{
+			name: "mismatched client ID",
+			cfg:  &kubeconfig.OidcConfig{ClientID: "cid-other", ClientSecret: "secret"},
+		},
+		{
+			name:               "mismatched validator issuer",
+			cfg:                validCfg,
+			validatorIssuerURL: "https://other-validator.example",
+		},
+		{
+			name: "mismatched TLS settings",
+			cfg:  &kubeconfig.OidcConfig{ClientID: "cid-valid", ClientSecret: "secret", SkipTLSVerify: &skipTLS},
+		},
+	}
+
+	for _, tc := range mismatches {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+cluster, nil)
+
+			done := make(chan struct{})
+
+			go func() {
+				defer close(done)
+
+				auth.RefreshAndSetToken(auth.RefreshAndSetTokenParams{
+					Ctx:                       context.Background(),
+					OIDCAuthConfig:            tc.cfg,
+					Cache:                     tokenCache,
+					Token:                     oldToken,
+					Cluster:                   cluster,
+					Writer:                    rec,
+					Request:                   req,
+					TelemetryHandler:          &telemetry.RequestHandler{},
+					OIDCIdpIssuerURL:          srv.URL,
+					OIDCValidatorIdpIssuerURL: tc.validatorIssuerURL,
+					SessionTTL:                90,
+				})
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("mismatched request blocked on in-flight singleflight refresh")
+			}
+
+			assert.Empty(t, req.Header.Get("Authorization"))
+
+			_, hasAuthCookie := findAuthCookie(rec.Result(), cluster)
+			assert.False(t, hasAuthCookie)
+			assert.Empty(t, rec.Header().Get("X-Headlamp-Auth-Changed"))
+		})
+	}
+
+	close(releaseExchange)
+	validWG.Wait()
+
+	require.EqualValues(t, 1, exchanges.Load())
+	assert.Equal(t, "Bearer NEW", validReq.Header.Get("Authorization"))
+
+	_, hasValidCookie := findAuthCookie(validRec.Result(), cluster)
+	assert.True(t, hasValidCookie)
 }
