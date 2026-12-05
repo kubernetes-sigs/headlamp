@@ -2015,7 +2015,7 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
 			}
 
-			if strings.Contains(r.URL.Path, "/helm/") {
+			if isHelmRequestPath(c.BaseURL, r.URL.Path, cluster) {
 				_, kContext, err := c.resolveHelmRequestContext(request, cluster)
 				return kContext, err
 			}
@@ -2032,6 +2032,13 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 	}
 
 	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
+}
+
+func isHelmRequestPath(baseURL, requestPath, clusterName string) bool {
+	pathWithoutBaseURL := k8cache.StripBaseURL(requestPath, baseURL)
+	helmPrefix := "/clusters/" + clusterName + "/helm/"
+
+	return strings.HasPrefix(pathWithoutBaseURL, helmPrefix)
 }
 
 // isLoopbackAddr reports whether the given listen address is a loopback address.

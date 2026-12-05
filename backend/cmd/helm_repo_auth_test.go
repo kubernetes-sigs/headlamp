@@ -44,6 +44,55 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestHelmRequestPathMatchesOnlySelectedClusterPrefix(t *testing.T) {
+	tests := []struct {
+		name        string
+		baseURL     string
+		requestPath string
+		cluster     string
+		expected    bool
+	}{
+		{
+			name:        "helm route",
+			requestPath: "/clusters/selected/helm/repositories",
+			cluster:     "selected",
+			expected:    true,
+		},
+		{
+			name:        "helm route under base URL",
+			baseURL:     "/headlamp",
+			requestPath: "/headlamp/clusters/selected/helm/releases/list",
+			cluster:     "selected",
+			expected:    true,
+		},
+		{
+			name:        "different cluster",
+			requestPath: "/clusters/other/helm/repositories",
+			cluster:     "selected",
+		},
+		{
+			name:        "kubernetes resource path containing helm",
+			requestPath: "/clusters/selected/api/v1/namespaces/helm/pods",
+			cluster:     "selected",
+		},
+		{
+			name:        "helm-like path suffix",
+			requestPath: "/clusters/selected/helmish/repositories",
+			cluster:     "selected",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(
+				t,
+				test.expected,
+				isHelmRequestPath(test.baseURL, test.requestPath, test.cluster),
+			)
+		})
+	}
+}
+
 func newMockSelfSubjectReviewServer(t *testing.T, tokenToUser map[string]string) *httptest.Server {
 	t.Helper()
 
