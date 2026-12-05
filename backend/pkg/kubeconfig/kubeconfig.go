@@ -1198,6 +1198,20 @@ func (c *Context) SetupProxy() error {
 	return err
 }
 
+// ValidateTransport builds the connection transport without caching a proxy.
+// Manual dynamic additions use this to reject malformed TLS configuration
+// while leaving the validated proxy to be rebuilt after assigning provenance.
+func (c *Context) ValidateTransport() error {
+	config, err := c.RESTConfig()
+	if err != nil {
+		return err
+	}
+
+	_, err = makeTransportFor(config)
+
+	return err
+}
+
 // buildProxy builds the reverse proxy without storing it, so it can run without holding proxyMu.
 // It returns a nil proxy on error.
 func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {

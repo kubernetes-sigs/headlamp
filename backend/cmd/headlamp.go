@@ -3369,7 +3369,19 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, true)
+	contexts, setupErrors := kubeconfig.LoadContextsFromAPIConfig(conf, true)
+	validated := contexts[:0]
+
+	for index := range contexts {
+		if err := contexts[index].ValidateTransport(); err != nil {
+			setupErrors = append(setupErrors, err)
+			continue
+		}
+
+		validated = append(validated, contexts[index])
+	}
+
+	return validated, setupErrors
 }
 
 // handleLoadErrors handles the load errors.
