@@ -181,6 +181,9 @@ type Context struct {
 	SharedDynamicCluster bool `json:"-"`
 	// OwnerID scopes stateless dynamic state to a server-validated user.
 	OwnerID string `json:"-"`
+	// ConnectionID binds an owned stateless route to the complete supplied
+	// kubeconfig, preventing one owner's parallel capabilities from colliding.
+	ConnectionID string `json:"-"`
 	// ForwardRequestCredentials is set only when an authenticated owner's
 	// dynamic destination matches a stable trusted connection identity.
 	ForwardRequestCredentials bool `json:"-"`
@@ -239,6 +242,7 @@ func (c *Context) Copy() *Context {
 			c.DynamicClusterAllowedNetworks...),
 		SharedDynamicCluster:      c.SharedDynamicCluster,
 		OwnerID:                   c.OwnerID,
+		ConnectionID:              c.ConnectionID,
 		ForwardRequestCredentials: c.ForwardRequestCredentials,
 	}
 }

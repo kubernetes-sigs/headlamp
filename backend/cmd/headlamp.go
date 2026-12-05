@@ -1979,6 +1979,9 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 
 				return
 			}
+
+			key = applySharedStatelessConnection(
+				mux.Vars(r)["clusterName"], supplied, ownerID, kContext)
 		}
 
 		kContext.OwnerID = ownerID

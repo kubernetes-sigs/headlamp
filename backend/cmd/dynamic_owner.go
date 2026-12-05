@@ -66,8 +66,10 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 		return "", err
 	}
 
-	reviewContext := authContext.Copy()
-	reviewContext.AuthInfo = &api.AuthInfo{Token: token}
+	reviewContext, err := authenticationReviewContext(authContext, token)
+	if err != nil {
+		return "", err
+	}
 
 	client, err := reviewContext.ClientSetWithToken(token)
 	if err != nil {
@@ -98,6 +100,27 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 	}
 
 	return reviewedDynamicOwnerID(authContext, review.Status.UserInfo)
+}
+
+func authenticationReviewContext(
+	authContext *kubeconfig.Context,
+	token string,
+) (*kubeconfig.Context, error) {
+	apiProxy, err := authContext.APIProxy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errDynamicOwnerUnavailable, err)
+	}
+
+	reviewContext := authContext.Copy()
+	reviewContext.AuthInfo = &api.AuthInfo{Token: token}
+	reviewContext.OidcConf = nil
+
+	if apiProxy != nil {
+		proxyCopy := *apiProxy
+		reviewContext.OidcConf = &kubeconfig.OidcConfig{APIProxy: &proxyCopy}
+	}
+
+	return reviewContext, nil
 }
 
 func reviewedDynamicOwnerID(

@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,27 @@ func statelessContextKey(clusterName, userID string) string {
 	}
 
 	return clusterName + statelessContextKeySep + userID
+}
+
+func statelessConnectionID(ownerID, kubeConfig string) string {
+	if isKubeconfigOwnerCapability(ownerID) {
+		return ownerID
+	}
+
+	digest := sha256.Sum256([]byte(ownerID + "\x00" + kubeConfig))
+
+	return "connection-" + hex.EncodeToString(digest[:])
+}
+
+func applySharedStatelessConnection(
+	clusterName, kubeConfig, ownerID string,
+	context *kubeconfig.Context,
+) string {
+	connectionID := statelessConnectionID(ownerID, kubeConfig)
+	context.ConnectionID = connectionID
+	context.Name = clusterName
+
+	return statelessContextKey(clusterName, connectionID)
 }
 
 func validatePublicClusterName(clusterName string) error {
@@ -99,6 +121,15 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 	c.statelessCacheMu.Lock()
 	defer c.statelessCacheMu.Unlock()
 
+	for _, existing := range c.statelessContextsForPublicNameOwner(
+		publicStatelessClusterName(&context), context.OwnerID) {
+		if existing.Name != key {
+			if err := c.KubeConfigStore.RemoveContext(existing.Name); err != nil {
+				return err
+			}
+		}
+	}
+
 	// check context is present
 	_, err := c.KubeConfigStore.GetContext(key)
 	if err != nil && err.Error() == "key not found" {
@@ -121,6 +152,26 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 	}
 
 	return nil
+}
+
+func (c *HeadlampConfig) statelessContextsForPublicNameOwner(
+	clusterName, ownerID string,
+) []*kubeconfig.Context {
+	contexts, err := c.KubeConfigStore.GetContexts()
+	if err != nil {
+		return nil
+	}
+
+	matches := make([]*kubeconfig.Context, 0, 1)
+
+	for _, context := range contexts {
+		if context.Internal && context.OwnerID == ownerID &&
+			publicStatelessClusterName(context) == clusterName {
+			matches = append(matches, context)
+		}
+	}
+
+	return matches
 }
 
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
@@ -149,6 +200,9 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 		if err := context.ConfigureSharedDynamic(allowed); err != nil {
 			return "", err
 		}
+
+		key = applySharedStatelessConnection(
+			mux.Vars(r)["clusterName"], kubeConfig, ownerID, context)
 	}
 
 	context.OwnerID = ownerID
@@ -410,7 +464,7 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 	}
 
 	ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
-	if isKubeconfigOwnerCapability(ownerCookie) {
+	if isStatelessConnectionCapability(ownerCookie) {
 		key := statelessContextKey(clusterName, ownerCookie)
 		if context, err := c.KubeConfigStore.GetContext(key); err == nil &&
 			context.SharedDynamicCluster {
@@ -418,7 +472,7 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 		}
 	}
 
-	if isKubeconfigOwnerCapability(capability) {
+	if isStatelessConnectionCapability(capability) {
 		key := statelessContextKey(clusterName, capability)
 		if context, err := c.KubeConfigStore.GetContext(key); err == nil &&
 			context.SharedDynamicCluster {
@@ -434,7 +488,12 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 		return clusterName
 	}
 
-	return statelessContextKey(clusterName, ownerID)
+	connectionID, found := c.statelessConnectionForOwner(clusterName, ownerID)
+	if !found {
+		return clusterName
+	}
+
+	return statelessContextKey(clusterName, connectionID)
 }
 
 func isKubeconfigOwnerCapability(ownerID string) bool {
@@ -445,6 +504,23 @@ func isKubeconfigOwnerCapability(ownerID string) bool {
 	}
 
 	_, err := hex.DecodeString(strings.TrimPrefix(ownerID, prefix))
+
+	return err == nil
+}
+
+func isStatelessConnectionCapability(connectionID string) bool {
+	if isKubeconfigOwnerCapability(connectionID) {
+		return true
+	}
+
+	const prefix = "connection-"
+
+	if !strings.HasPrefix(connectionID, prefix) ||
+		len(connectionID) != len(prefix)+64 {
+		return false
+	}
+
+	_, err := hex.DecodeString(strings.TrimPrefix(connectionID, prefix))
 
 	return err == nil
 }
@@ -466,7 +542,7 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 		}
 
 		ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
-		if isKubeconfigOwnerCapability(ownerCookie) {
+		if isStatelessConnectionCapability(ownerCookie) {
 			key := statelessContextKey(clusterName, ownerCookie)
 
 			context, err := c.KubeConfigStore.GetContext(key)
@@ -478,7 +554,7 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 		// Older v1/v2 clients also carry a hash of the kubeconfig in a
 		// subprotocol. It is accepted only after matching an already-cached
 		// complete capability; the arbitrary client routing ID never is.
-		if isKubeconfigOwnerCapability(capability) {
+		if isStatelessConnectionCapability(capability) {
 			key := statelessContextKey(clusterName, capability)
 
 			context, err := c.KubeConfigStore.GetContext(key)
@@ -494,15 +570,33 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 			return "", err
 		}
 
-		key := statelessContextKey(clusterName, ownerID)
-
-		context, err := c.KubeConfigStore.GetContext(key)
-		if err != nil || !context.SharedDynamicCluster {
-			return "", errors.New("stateless WebSocket context is not owned by this caller")
+		connectionID, found := c.statelessConnectionForOwner(clusterName, ownerID)
+		if !found {
+			// Another caller's cached entry does not make a trusted global
+			// connection stateless. Preserve the normal global route.
+			return "", nil
 		}
 
-		return ownerID, nil
+		return connectionID, nil
 	}
+}
+
+func (c *HeadlampConfig) statelessConnectionForOwner(
+	clusterName, ownerID string,
+) (string, bool) {
+	contexts := c.statelessContextsForPublicNameOwner(clusterName, ownerID)
+	if len(contexts) == 0 {
+		return "", false
+	}
+
+	connectionID := contexts[0].ConnectionID
+	if connectionID == "" {
+		// Contexts created by older clients used the authenticated owner
+		// as the only key. This remains valid within a running upgrade.
+		connectionID = ownerID
+	}
+
+	return connectionID, true
 }
 
 func (c *HeadlampConfig) hasStatelessContext(clusterName string) bool {

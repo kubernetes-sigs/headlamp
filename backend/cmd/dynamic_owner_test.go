@@ -161,6 +161,41 @@ func TestStatelessContextsUseServerValidatedOwner(t *testing.T) {
 	assert.True(t, bob.Internal)
 }
 
+func TestSameOwnerDifferentKubeconfigsDoNotShareCachedConnection(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	firstConfig := dynamicKubeconfigWithToken("first-token")
+	secondConfig := dynamicKubeconfigWithToken("second-token")
+
+	firstKey, err := c.handleStatelessReq(
+		dynamicRequest(t, "alice-token", "forged"), firstConfig)
+	require.NoError(t, err)
+	secondKey, err := c.handleStatelessReq(
+		dynamicRequest(t, "alice-token", "forged"), secondConfig)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, firstKey, secondKey)
+	_, err = c.KubeConfigStore.GetContext(firstKey)
+	require.Error(t, err, "a newer connection must not coexist under the same public name")
+	second, err := c.KubeConfigStore.GetContext(secondKey)
+	require.NoError(t, err)
+	assert.Equal(t, "second-token", second.AuthInfo.Token)
+	assert.Equal(t, secondKey, statelessContextKey(
+		"shared", second.ConnectionID))
+}
+
+func dynamicKubeconfigWithToken(token string) string {
+	raw, err := base64.StdEncoding.DecodeString(dynamicKubeconfig())
+	if err != nil {
+		return ""
+	}
+
+	return base64.StdEncoding.EncodeToString([]byte(
+		strings.Replace(string(raw), "destination-token", token, 1)))
+}
+
 func TestStatelessOwnerIncludesAuthenticationRealm(t *testing.T) {
 	request := func() *http.Request {
 		return dynamicRequest(t, "alice-token", "forged")
@@ -198,6 +233,26 @@ func TestOwnerReviewDoesNotInheritTrustedClientImpersonation(t *testing.T) {
 	require.NoError(t, err)
 
 	trusted.AuthInfo.Impersonate = "cluster-admin"
+
+	_, err = c.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), "main")
+	require.NoError(t, err)
+}
+
+func TestOwnerReviewUsesTrustedAPIProxyAfterCredentialStripping(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, "https://cluster.invalid")
+
+	trusted, err := c.KubeConfigStore.GetContext("main")
+	require.NoError(t, err)
+
+	trusted.AuthInfo.AuthProvider = &api.AuthProviderConfig{
+		Name: "oidc",
+		Config: map[string]string{
+			"api-proxy":                 review.URL,
+			"api-proxy-skip-tls-verify": "true",
+		},
+	}
 
 	_, err = c.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), "main")
 	require.NoError(t, err)
@@ -317,6 +372,7 @@ func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 		Source:               kubeconfig.DynamicCluster,
 		SharedDynamicCluster: true,
 		Internal:             true,
+		OwnerID:              ownerID,
 	}, key, time.Minute))
 
 	m := NewMultiplexer(c.KubeConfigStore, false)
@@ -330,6 +386,37 @@ func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ownerID, resolved)
 	assert.NotEqual(t, "forged", resolved)
+}
+
+func TestMultiplexerOtherOwnersStatelessContextKeepsGlobalFallback(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: review.URL},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}))
+
+	request := dynamicRequest(t, "alice-token", "forged")
+	aliceOwner, err := c.dynamicOwnerID(request, "shared")
+	require.NoError(t, err)
+
+	aliceConnection := statelessConnectionID(aliceOwner, dynamicKubeconfig())
+	require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:                 statelessContextKey("shared", aliceConnection),
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Internal:             true,
+		OwnerID:              aliceOwner,
+		ConnectionID:         aliceConnection,
+	}, statelessContextKey("shared", aliceConnection), time.Minute))
+
+	bobRequest := dynamicRequest(t, "bob-token", "forged")
+	resolved, err := c.multiplexerOwnerResolver(bobRequest)("shared", "forged")
+	require.NoError(t, err)
+	assert.Empty(t, resolved, "Bob's valid global route must not require Alice's stateless owner")
 }
 
 func TestKubeconfigOnlyMultiplexerOwnerUsesServerIssuedCookie(t *testing.T) {
@@ -357,16 +444,23 @@ func TestKubeconfigOnlyMultiplexerOwnerUsesServerIssuedCookie(t *testing.T) {
 	router.ServeHTTP(response, request)
 	require.Equal(t, http.StatusNoContent, response.Code)
 
-	var ownerCookie *http.Cookie
+	var (
+		ownerCookie        *http.Cookie
+		clusterOwnerCookie *http.Cookie
+	)
 
 	for _, cookie := range response.Result().Cookies() {
 		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-owner-") {
 			ownerCookie = cookie
-			break
+		}
+
+		if strings.HasPrefix(cookie.Name, "headlamp-cluster-owner-") {
+			clusterOwnerCookie = cookie
 		}
 	}
 
 	require.NotNil(t, ownerCookie)
+	require.NotNil(t, clusterOwnerCookie)
 
 	socketRequest := httptest.NewRequestWithContext(
 		t.Context(), http.MethodGet, "/wsMultiplexer", nil)
@@ -375,6 +469,11 @@ func TestKubeconfigOnlyMultiplexerOwnerUsesServerIssuedCookie(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, isKubeconfigOwnerCapability(ownerID))
 	assert.NotEqual(t, "forged", ownerID)
+
+	directRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	directRequest.AddCookie(clusterOwnerCookie)
+	assert.Contains(t, c.websocketContextKey(directRequest, "shared"), ownerID)
 }
 
 func TestOwnedStatelessConfigUsesPublicClusterName(t *testing.T) {

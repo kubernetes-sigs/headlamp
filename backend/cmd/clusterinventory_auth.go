@@ -131,8 +131,13 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 		}
 
 		if kContext != nil && kContext.SharedDynamicCluster && kContext.OwnerID != "" {
+			connectionID := kContext.ConnectionID
+			if connectionID == "" {
+				connectionID = kContext.OwnerID
+			}
+
 			auth.SetMultiplexerOwnerCookie(
-				w, r, clusterName, kContext.OwnerID, c.BaseURL, c.SessionTTL)
+				w, r, clusterName, connectionID, c.BaseURL, c.SessionTTL)
 		}
 
 		c.normalizeClusterCredentials(r, clusterName, kContext)

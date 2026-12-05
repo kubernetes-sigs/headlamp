@@ -380,28 +380,48 @@ func SetMultiplexerOwnerCookie(
 	cluster, ownerID, baseURL string,
 	sessionTTL int,
 ) {
-	cookie := &http.Cookie{ //nolint:gosec // HttpOnly and SameSite protect the routing capability.
-		Name:     "headlamp-multiplexer-owner-" + multiplexerCookieCluster(cluster),
-		Value:    ownerID,
-		HttpOnly: true,
-		Secure:   IsSecureContext(r),
-		SameSite: http.SameSiteStrictMode,
-		Path:     getMultiplexerCookiePath(baseURL),
-		MaxAge:   sessionTTL,
+	secure := IsSecureContext(r)
+	clusterHash := multiplexerCookieCluster(cluster)
+	cookies := []*http.Cookie{
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-multiplexer-owner-" + clusterHash,
+			Value:    ownerID,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     getMultiplexerCookiePath(baseURL),
+			MaxAge:   sessionTTL,
+		},
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-cluster-owner-" + clusterHash,
+			Value:    ownerID,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     GetCookiePath(baseURL, cluster),
+			MaxAge:   sessionTTL,
+		},
 	}
 
-	http.SetCookie(w, cookie)
+	for _, cookie := range cookies {
+		http.SetCookie(w, cookie)
+	}
 }
 
 // GetMultiplexerOwnerCookie returns the server-issued owner capability for a
 // cluster, if the browser previously resolved that stateless connection.
 func GetMultiplexerOwnerCookie(r *http.Request, cluster string) string {
-	cookie, err := r.Cookie("headlamp-multiplexer-owner-" + multiplexerCookieCluster(cluster))
-	if err != nil {
-		return ""
+	clusterHash := multiplexerCookieCluster(cluster)
+	for _, name := range []string{
+		"headlamp-cluster-owner-" + clusterHash,
+		"headlamp-multiplexer-owner-" + clusterHash,
+	} {
+		if cookie, err := r.Cookie(name); err == nil {
+			return cookie.Value
+		}
 	}
 
-	return cookie.Value
+	return ""
 }
 
 func setAuthTokenExpiryCookie(

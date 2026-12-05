@@ -139,6 +139,9 @@ type Connection struct {
 	usesServiceAccountToken bool
 	// Authentication token.
 	Token *string
+	// RequestToken is the caller credential selected before connection-bound
+	// kubeconfig credentials replace it for an untrusted dynamic upstream.
+	RequestToken *string
 	// closeOnce is used to ensure the connection is closed only once.
 	closeOnce sync.Once
 	// reconnecting and dialCancel are guarded by mu.
@@ -584,6 +587,7 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	connection := m.createConnection(clusterID, userID, path, query, clientConn, authToken)
 
 	connection.OwnerID = ownerID
+	connection.RequestToken = token
 
 	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
 		connection.usesServiceAccountToken = true
@@ -773,7 +777,8 @@ func (m *Multiplexer) createConnection(
 			State:   StateConnecting,
 			LastMsg: time.Now(),
 		},
-		Token: token,
+		Token:        token,
+		RequestToken: token,
 	}
 }
 
@@ -1081,7 +1086,7 @@ func (m *Multiplexer) reconnectContext(
 	}
 
 	conn.mu.RLock()
-	token := conn.Token
+	token := conn.RequestToken
 	conn.mu.RUnlock()
 
 	newConn, err := m.establishOwnedClusterConnectionContext(
@@ -1683,8 +1688,8 @@ func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken *str
 	}
 
 	var current, requested string
-	if conn.Token != nil {
-		current = *conn.Token
+	if conn.RequestToken != nil {
+		current = *conn.RequestToken
 	}
 
 	if requestToken != nil {

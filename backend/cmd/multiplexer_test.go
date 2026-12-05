@@ -1029,6 +1029,13 @@ func TestMultiplexerUsesOnlyConnectionBoundDynamicCredential(t *testing.T) {
 	token, err := m.clusterConnectionToken(context, &requestToken)
 	require.NoError(t, err)
 	assert.Nil(t, token, "the shared login token must not cross into an untrusted dynamic destination")
+
+	connectionToken := "embedded-token"
+	connection := &Connection{
+		Token:        &connectionToken,
+		RequestToken: &requestToken,
+	}
+	require.NoError(t, m.refreshConnectionToken(connection, &requestToken))
 }
 
 func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {

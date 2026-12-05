@@ -41,6 +41,7 @@ func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
 		"240.1.2.3",
 		"::1",
 		"fd00::1",
+		"fec0::1",
 		"fe80::1",
 	} {
 		t.Run(address, func(t *testing.T) {
