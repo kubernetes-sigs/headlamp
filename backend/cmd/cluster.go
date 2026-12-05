@@ -29,6 +29,10 @@ type Cluster struct {
 	// UsesServiceAccountToken reports that requests to this cluster are authenticated with
 	// the backend's own service account token, so a user-supplied token is never applied.
 	UsesServiceAccountToken bool `json:"uses_service_account_token,omitempty"`
+	// ConnectionRevision is a public replica ID followed by an opaque keyed digest
+	// of connection settings and file-backed credentials. Compare revisions within
+	// each replica's lifetime, not between replicas with different private keys.
+	ConnectionRevision string `json:"connection_revision,omitempty"`
 }
 
 type ClusterReq struct {
