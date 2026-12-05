@@ -1,0 +1,6 @@
+clusterTerminal:
+  enabled: true
+  backendURL: https://headlamp.default.svc:4466
+  networkPolicy:
+    create: true
+    backendPorts: []
