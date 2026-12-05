@@ -42,7 +42,8 @@ export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
 async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const submittedIdentity = getClusterConfigIdentity(store.getState().config.clusters);
   const config = await request('/config', { timeout: 30 * 1000 }, false, false);
-  const { clusters, statelessClusters, clusterSources, backstageOrigin } = store.getState().config;
+  const { clusters, statelessClusters, clusterSources, backstageOrigin, clusterTerminalEnabled } =
+    store.getState().config;
   if (getClusterConfigIdentity(clusters) !== submittedIdentity) {
     throw new Error('Cluster configuration changed while fetching cluster config');
   }
@@ -56,6 +57,7 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   setRuntimeBackstageOrigins(nextBackstageOrigin);
   const configToStore = {
     ...config,
+    clusterTerminalEnabled: config?.clusterTerminalEnabled ?? false,
     clusterSources: config.clusterSources ?? [],
     clusters: clustersToConfig,
     oidcAutoLogin: config.oidcAutoLogin,
@@ -66,7 +68,8 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   } else if (
     isEqualClusterConfigs(clusters, clustersToConfig) ||
     (backstageOrigin ?? '') !== nextBackstageOrigin ||
-    !isEqual(clusterSources, configToStore.clusterSources)
+    !isEqual(clusterSources, configToStore.clusterSources) ||
+    Boolean(clusterTerminalEnabled) !== Boolean(configToStore.clusterTerminalEnabled)
   ) {
     const mergedClusters = { ...clustersToConfig };
     Object.entries(statelessClusters ?? {}).forEach(([key, cluster]) => {
