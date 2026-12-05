@@ -474,19 +474,149 @@ type apiProxyClientConfig struct {
 	context *Context
 }
 
-func (a *apiProxyClientConfig) RawConfig() (api.Config, error) { return a.base.RawConfig() }
+func (c *Context) validateDynamicCredentials() error {
+	if c == nil || c.Source != DynamicCluster {
+		return nil
+	}
+
+	switch {
+	case c.Cluster != nil && c.Cluster.CertificateAuthority != "":
+		return errors.New("dynamic kubeconfig cannot use certificate-authority files")
+	case c.AuthInfo != nil && c.AuthInfo.TokenFile != "":
+		return errors.New("dynamic kubeconfig cannot use token files")
+	case c.AuthInfo != nil && c.AuthInfo.ClientCertificate != "":
+		return errors.New("dynamic kubeconfig cannot use client-certificate files")
+	case c.AuthInfo != nil && c.AuthInfo.ClientKey != "":
+		return errors.New("dynamic kubeconfig cannot use client-key files")
+	case c.AuthInfo != nil && c.AuthInfo.Exec != nil:
+		return errors.New("dynamic kubeconfig cannot use exec authentication")
+	case c.OidcConf != nil:
+		return errors.New("dynamic kubeconfig cannot use server OIDC configuration")
+	}
+
+	if err := validateDynamicAuthProvider(c.AuthInfo); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func validateDynamicKubeconfig(config *api.Config) error {
+	if config == nil {
+		return nil
+	}
+
+	for _, cluster := range config.Clusters {
+		if cluster != nil && cluster.CertificateAuthority != "" {
+			return errors.New("dynamic kubeconfig cannot use certificate-authority files")
+		}
+	}
+
+	for _, authInfo := range config.AuthInfos {
+		switch {
+		case authInfo == nil:
+			continue
+		case authInfo.TokenFile != "":
+			return errors.New("dynamic kubeconfig cannot use token files")
+		case authInfo.ClientCertificate != "":
+			return errors.New("dynamic kubeconfig cannot use client-certificate files")
+		case authInfo.ClientKey != "":
+			return errors.New("dynamic kubeconfig cannot use client-key files")
+		case authInfo.Exec != nil:
+			return errors.New("dynamic kubeconfig cannot use exec authentication")
+		}
+
+		if err := validateDynamicAuthProvider(authInfo); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateDynamicRESTConfig(source int, config *rest.Config) error {
+	if source != DynamicCluster || config == nil {
+		return nil
+	}
+
+	switch {
+	case config.CAFile != "":
+		return errors.New("dynamic kubeconfig cannot use certificate-authority files")
+	case config.BearerTokenFile != "":
+		return errors.New("dynamic kubeconfig cannot use token files")
+	case config.CertFile != "":
+		return errors.New("dynamic kubeconfig cannot use client-certificate files")
+	case config.KeyFile != "":
+		return errors.New("dynamic kubeconfig cannot use client-key files")
+	case config.ExecProvider != nil:
+		return errors.New("dynamic kubeconfig cannot use exec authentication")
+	case config.AuthConfigPersister != nil:
+		return errors.New("dynamic kubeconfig cannot persist authentication")
+	}
+
+	return validateDynamicRESTAuthProvider(config.AuthProvider)
+}
+
+func validateDynamicAuthProvider(authInfo *api.AuthInfo) error {
+	if authInfo == nil {
+		return nil
+	}
+
+	return validateDynamicAuthProviderConfig(authInfo.AuthProvider)
+}
+
+func validateDynamicRESTAuthProvider(provider *api.AuthProviderConfig) error {
+	return validateDynamicAuthProviderConfig(provider)
+}
+
+func validateDynamicAuthProviderConfig(provider *api.AuthProviderConfig) error {
+	if provider == nil {
+		return nil
+	}
+
+	if provider.Name != "oidc" {
+		return errors.New("dynamic kubeconfig can only use inline OIDC authentication")
+	}
+
+	if provider.Config["idp-certificate-authority"] != "" {
+		return errors.New("dynamic kubeconfig cannot use OIDC CA files")
+	}
+
+	return nil
+}
+
+func (a *apiProxyClientConfig) RawConfig() (api.Config, error) {
+	if err := a.context.validateDynamicCredentials(); err != nil {
+		return api.Config{}, err
+	}
+
+	return a.base.RawConfig()
+}
 
 func (a *apiProxyClientConfig) Namespace() (string, bool, error) { return a.base.Namespace() }
 
 func (a *apiProxyClientConfig) ConfigAccess() clientcmd.ConfigAccess { return a.base.ConfigAccess() }
 
 func (a *apiProxyClientConfig) ClientConfig() (*rest.Config, error) {
+	if err := a.context.validateDynamicCredentials(); err != nil {
+		return nil, err
+	}
+
 	conf, err := a.base.ClientConfig()
 	if err != nil {
 		return nil, err
 	}
 
-	return a.context.applyAPIProxy(conf)
+	conf, err = a.context.applyAPIProxy(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := validateDynamicRESTConfig(a.context.Source, conf); err != nil {
+		return nil, err
+	}
+
+	return conf, nil
 }
 
 // applyAPIProxy redirects conf to the context's API proxy when one is
@@ -616,6 +746,10 @@ func (c *Context) APIProxy() (*APIProxySettings, error) {
 
 // RESTConfig returns a rest.Config for the context.
 func (c *Context) RESTConfig() (*rest.Config, error) {
+	if err := c.validateDynamicCredentials(); err != nil {
+		return nil, err
+	}
+
 	clientConfig := c.ClientConfig()
 	if clientConfig == nil {
 		return nil, errors.New("clientConfig is nil")
@@ -623,6 +757,10 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 
 	config, err := clientConfig.ClientConfig()
 	if err != nil {
+		return nil, err
+	}
+
+	if err := validateDynamicRESTConfig(c.Source, config); err != nil {
 		return nil, err
 	}
 
@@ -726,9 +864,18 @@ func retainLastClientCertificateForTransport(t *http.Transport, certFile, keyFil
 
 // makeTransportFor creates an HTTP transport configuration with special handling for
 // Windows systems to prevent terminal window flashing during exec-based authentication.
-func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
+func makeTransportFor(conf *rest.Config, source ...int) (http.RoundTripper, error) {
 	if conf == nil {
 		return nil, fmt.Errorf("configuration cannot be nil")
+	}
+
+	contextSource := KubeConfig
+	if len(source) > 0 {
+		contextSource = source[0]
+	}
+
+	if err := validateDynamicRESTConfig(contextSource, conf); err != nil {
+		return nil, err
 	}
 
 	// Use standard transport for non-Windows systems or when ExecProvider is not configured
@@ -771,6 +918,10 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 
 // OidcConfig returns the oidc config for the context.
 func (c *Context) OidcConfig() (*OidcConfig, error) {
+	if err := c.validateDynamicCredentials(); err != nil {
+		return nil, err
+	}
+
 	if c.OidcConf != nil {
 		return c.OidcConf, nil
 	}
@@ -992,7 +1143,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		retainLastClientCertificate(restConf)
 	}
 
-	roundTripper, err := makeTransportFor(restConf)
+	roundTripper, err := makeTransportFor(restConf, c.Source)
 	if err != nil {
 		return fmt.Errorf("build proxy transport: %w", err)
 	}
@@ -1275,6 +1426,15 @@ func processContext(
 		context.Error = err.Error()
 
 		return context, errors.Join(errs...)
+	}
+
+	if source == DynamicCluster {
+		if err := validateDynamicKubeconfig(singleConfig); err != nil {
+			errs = append(errs, err)
+			context.Error = err.Error()
+
+			return context, errors.Join(errs...)
+		}
 	}
 
 	if err := resolveKubeconfigPaths(singleConfig, kubeConfigPath); err != nil {
@@ -1757,6 +1917,10 @@ func convertToContext(contextName string, clientConfig *api.Config, source int, 
 		Cluster:               cluster,
 		AuthInfo:              authInfo,
 		Source:                source,
+	}
+
+	if err := newContext.validateDynamicCredentials(); err != nil {
+		return newContext, err
 	}
 
 	if _, err := newContext.APIProxy(); err != nil {
