@@ -41,6 +41,8 @@ const pods = Array.from({ length: 1001 }, (_, index) => ({
   },
   spec: {
     nodeName: 'worker-1',
+    // Expanding a pod node renders PodGlance, which lists spec.containers.
+    containers: [{ name: 'app', image: 'nginx' }],
   },
   status: {
     phase: 'Running',
@@ -248,12 +250,20 @@ test('reflows long resource labels without clipping', async ({ page }) => {
 
   const podNode = page.locator(`[data-id="${longPodName}"]`);
   const button = podNode.getByRole('button');
-  const label = button.getByText(longPodName);
+  // Target the title: once expanded, the node glance also renders the pod name.
+  const label = button.locator('.node-title', { hasText: longPodName });
   await expect(label).toBeVisible({ timeout: 30_000 });
+  // At rest the label is clamped inside the card.
+  await expect(label).toHaveCSS('overflow', 'hidden');
+  await expect(label.locator('..')).toHaveCSS('overflow', 'hidden');
+
   await button.focus();
 
+  // The label is revealed together with the delayed card expansion.
+  await expect(button).toHaveClass(/kube-object-node--expanded/);
   await expect(label).toHaveCSS('white-space', 'normal');
   await expect(label).toHaveCSS('word-break', 'break-word');
+  await expect(label).toHaveCSS('overflow', 'visible');
   await expect(label.locator('..')).toHaveCSS('overflow', 'visible');
   await expect(label.locator('../..')).toHaveCSS('min-height', '48px');
 });
