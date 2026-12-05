@@ -49,7 +49,5 @@ export function useGraphViewState<T extends string | undefined>(
   );
   const [localValue, setLocalValue] = useState<T | undefined>(initialState);
 
-  return embedded
-    ? [localValue, setLocalValue]
-    : [urlValue, setUrlValue];
+  return embedded ? [localValue, setLocalValue] : [urlValue, setUrlValue];
 }
