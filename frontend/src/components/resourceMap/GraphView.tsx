@@ -68,6 +68,7 @@ import { PerformanceStats } from './PerformanceStats';
 import { SelectionBreadcrumbs } from './SelectionBreadcrumbs';
 import { GraphSourceManager, useSources } from './sources/GraphSources';
 import { GraphSourcesView } from './sources/GraphSourcesView';
+import { GraphEmbeddedContext } from './useGraphNamespaces';
 import { useGraphViewport } from './useGraphViewport';
 import { useGraphViewState } from './useGraphViewState';
 import { useSyncNamespaceParam } from './useSyncNamespaceParam';
@@ -766,13 +767,15 @@ function GraphViewWithDefinitions({
  */
 export function GraphView(props: GraphViewProps) {
   return (
-    <GraphViewDefinitions
-      defaultSources={props.defaultSources}
-      defaultRelations={props.defaultRelations}
-    >
-      {({ sources, relations }) => (
-        <GraphViewWithDefinitions props={props} sources={sources} relations={relations} />
-      )}
-    </GraphViewDefinitions>
+    <GraphEmbeddedContext.Provider value={props.embedded ?? false}>
+      <GraphViewDefinitions
+        defaultSources={props.defaultSources}
+        defaultRelations={props.defaultRelations}
+      >
+        {({ sources, relations }) => (
+          <GraphViewWithDefinitions props={props} sources={sources} relations={relations} />
+        )}
+      </GraphViewDefinitions>
+    </GraphEmbeddedContext.Provider>
   );
 }
