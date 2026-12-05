@@ -113,7 +113,13 @@ export default function WebhookConfigurationDetails(props: WebhookConfigurationD
                         },
                         {
                           name: t('Client Config: Ca Bundle'),
-                          value: <SecretField value={webhook.clientConfig?.caBundle} />,
+                          // Without a caBundle the API server verifies the webhook's
+                          // certificate with its system trust roots.
+                          value: webhook.clientConfig?.caBundle ? (
+                            <SecretField value={webhook.clientConfig.caBundle} />
+                          ) : (
+                            t('translation|Not specified')
+                          ),
                         },
                         {
                           name: t('Failure Policy'),
