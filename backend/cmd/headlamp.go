@@ -43,6 +43,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -73,18 +74,23 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/util/retry"
 
 	"golang.org/x/oauth2"
 )
 
 const (
-	httpScheme  = "http"
-	httpsScheme = "https"
+	httpScheme           = "http"
+	httpsScheme          = "https"
+	drainOwnerAnnotation = "headlamp.k8s.io/drain-owner"
 )
 
 type HeadlampConfig struct {
@@ -95,11 +101,44 @@ type HeadlampConfig struct {
 	oidcStateReader   io.Reader
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
-	activeDrains sync.Map
+	activeDrains       sync.Map
+	drainNodeLocksMu   sync.Mutex
+	drainNodeLocks     map[string]*drainNodeLock
+	drainPodAuthorizer auth.PodEvictionAuthorizer
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
 }
+
+type drainNodeLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type drainOwnership struct {
+	Token       string    `json:"token"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+	CordonedBy  string    `json:"cordonedBy,omitempty"`
+	WasCordoned bool      `json:"wasCordoned"`
+}
+
+type drainNodeWatch struct {
+	cancel       context.CancelFunc
+	done         chan struct{}
+	changed      atomic.Bool
+	ownerLost    atomic.Bool
+	coverageLost atomic.Bool
+	ownerToken   string
+	unsupported  bool
+	latestRV     atomic.Value
+}
+
+var (
+	drainOwnershipLifetime = 2 * time.Minute
+	drainOwnershipRenewal  = 30 * time.Second
+	drainPreflightTimeout  = 30 * time.Second
+	drainCleanupTimeout    = 10 * time.Second
+)
 
 func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
 	compiledProxyURLs := make([]glob.Glob, 0, len(patterns))
@@ -3824,7 +3863,8 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 	// The drain can take minutes and runs in the background. drainNode publishes its status before it
 	// returns, so the client's first poll finds one instead of a 404. Starting it before the response is
 	// written also means a request that joins a running drain does not touch that drain's status.
-	c.drainNode(serverCtx, clientset, drainPayload.NodeName, contextKey)
+	c.drainNode(serverCtx, clientset, drainPayload.NodeName, contextKey,
+		drainLockIdentity(contextKey, ctxtProxy))
 
 	if err = json.NewEncoder(w).Encode(responsePayload); err != nil {
 		c.handleError(w, ctx, span, err, "writing response", http.StatusInternalServerError)
@@ -3849,6 +3889,7 @@ func (c *HeadlampConfig) drainNode(
 	clientset kubernetes.Interface,
 	nodeName string,
 	contextKey string,
+	upstreamIdentities ...string,
 ) {
 	if ctx.Err() != nil {
 		return
@@ -3885,35 +3926,842 @@ func (c *HeadlampConfig) drainNode(
 	go func() {
 		defer c.activeDrains.Delete(cacheKey)
 
-		nodeClient := clientset.CoreV1().Nodes()
-
-		node, err := nodeClient.Get(ctx, nodeName, v1.GetOptions{})
-		if err != nil {
-			finish(drainErrorStatus(err))
-
-			return
-		}
-
-		// cordon the node first
-		node.Spec.Unschedulable = true
-
-		_, err = nodeClient.Update(ctx, node, v1.UpdateOptions{})
-		if err != nil {
-			finish(drainErrorStatus(err))
-
-			return
-		}
-
-		pods, err := clientset.CoreV1().Pods("").List(ctx,
-			v1.ListOptions{FieldSelector: "spec.nodeName=" + nodeName})
-		if err != nil {
-			finish(drainErrorStatus(err))
-
-			return
-		}
-
-		c.drainNodePods(ctx, clientset, pods.Items, finish)
+		c.runDrain(ctx, clientset, nodeName, contextKey, upstreamIdentities, finish)
 	}()
+}
+
+//nolint:funlen,gocognit // Coordinates ownership, validation, rollback, and eviction as one drain flow.
+func (c *HeadlampConfig) runDrain(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	contextKey string,
+	upstreamIdentities []string,
+	finish func(status string),
+) {
+	nodeClient := clientset.CoreV1().Nodes()
+
+	node, err := nodeClient.Get(ctx, nodeName, v1.GetOptions{})
+	if err != nil {
+		finish(drainErrorStatus(err))
+
+		return
+	}
+
+	unlock := c.lockDrainNode(contextKey, node, upstreamIdentities...)
+	defer unlock()
+
+	_, err = c.preflightDrainNodePods(ctx, clientset, nodeName)
+	if err != nil {
+		finish(drainErrorStatus(err))
+
+		return
+	}
+
+	// Cordon only after listing the workloads, checking drain safety, and verifying
+	// eviction permissions, so an RBAC failure cannot strand a schedulable node cordoned.
+	ownership, err := cordonDrainNode(ctx, nodeClient, nodeName, node.UID)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			finish("error: node drain ownership acquisition timed out")
+
+			return
+		}
+
+		finish(drainErrorStatus(err))
+
+		return
+	}
+
+	if !ownership.Owner.ExpiresAt.After(time.Now()) {
+		rollbackErr := rollbackDrainCordonBounded(ctx, nodeClient, ownership, nil)
+
+		err = errors.New("node drain ownership expired during acquisition")
+
+		if rollbackErr != nil {
+			err = fmt.Errorf("%w; restoring node scheduling state: %v", err, rollbackErr)
+		}
+
+		finish(drainErrorStatus(err))
+
+		return
+	}
+
+	drainCtx, cancelDrain := context.WithCancel(ctx)
+
+	var (
+		renewalError   atomic.Value
+		renewedVersion atomic.Value
+	)
+
+	failOwnership := func(err error) {
+		renewalError.Store(err.Error())
+		cancelDrain()
+	}
+
+	nodeWatch := &drainNodeWatch{unsupported: true}
+	nodeWatch.latestRV.Store(ownership.Node.ResourceVersion)
+	watchFallback := nodeWatch
+
+	stopRenewal := renewDrainOwnership(
+		drainCtx, nodeClient, ownership.Node.Name, ownership.Owner,
+		failOwnership,
+		func(previousVersion, version string) {
+			renewedVersion.Store(version)
+
+			if version != "" {
+				confirmed, _ := watchFallback.latestRV.Load().(string)
+				if previousVersion == confirmed {
+					watchFallback.latestRV.Store(version)
+				} else {
+					watchFallback.coverageLost.Store(true)
+				}
+			}
+		},
+	)
+
+	var stopOnce sync.Once
+
+	stopBackground := func() {
+		stopOnce.Do(func() {
+			stopRenewal()
+
+			version, _ := renewedVersion.Load().(string)
+			nodeWatch.stopAfter(version)
+		})
+	}
+
+	prepareRollback := func() {
+		stopOnce.Do(func() {
+			stopRenewal()
+		})
+	}
+
+	defer func() {
+		cancelDrain()
+		stopBackground()
+
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), drainCleanupTimeout)
+		defer cancelCleanup()
+
+		_ = releaseDrainOwnership(cleanupCtx, nodeClient, ownership.Node.Name, ownership.Owner.Token)
+	}()
+
+	drainFinish := func(status string) {
+		if failure := renewalError.Load(); failure != nil {
+			backgroundError := "error: " + failure.(string)
+			if strings.HasPrefix(status, "error: ") {
+				status += "; " + failure.(string)
+			} else {
+				status = backgroundError
+			}
+		}
+
+		finish(status)
+	}
+
+	type nodeWatchResult struct {
+		watch *drainNodeWatch
+		err   error
+	}
+
+	watchReady := make(chan nodeWatchResult, 1)
+
+	go func() {
+		watchResult, watchErr := watchDrainNodeScheduling(
+			drainCtx, nodeClient, ownership.Node, ownership.Owner.Token, failOwnership)
+		watchReady <- nodeWatchResult{watch: watchResult, err: watchErr}
+	}()
+
+	watchTimer := time.NewTimer(time.Until(ownership.Owner.ExpiresAt))
+
+	select {
+	case result := <-watchReady:
+		if !watchTimer.Stop() {
+			<-watchTimer.C
+		}
+
+		if result.err == nil {
+			nodeWatch = result.watch
+		} else {
+			err = result.err
+		}
+	case <-watchTimer.C:
+		err = errors.New("node drain ownership expired while starting node watch")
+	case <-drainCtx.Done():
+		if failure := renewalError.Load(); failure != nil {
+			err = errors.New(failure.(string))
+		} else {
+			err = drainCtx.Err()
+		}
+	}
+
+	if err != nil {
+		prepareRollback()
+
+		if rollbackErr := rollbackDrainCordonBounded(ctx, nodeClient, ownership, nodeWatch); rollbackErr != nil {
+			err = fmt.Errorf("%w; restoring node scheduling state: %v", err, rollbackErr)
+		}
+
+		drainFinish(drainErrorStatus(err))
+
+		return
+	}
+
+	if !ownership.Owner.ExpiresAt.After(time.Now()) || drainCtx.Err() != nil {
+		if err == nil {
+			err = errors.New("node drain ownership expired while starting node watch")
+		}
+
+		prepareRollback()
+
+		if rollbackErr := rollbackDrainCordonBounded(ctx, nodeClient, ownership, nodeWatch); rollbackErr != nil {
+			err = fmt.Errorf("%w; restoring node scheduling state: %v", err, rollbackErr)
+		}
+
+		drainFinish(drainErrorStatus(err))
+
+		return
+	}
+
+	pods, err := c.preflightDrainNodePods(drainCtx, clientset, nodeName)
+	if err != nil {
+		prepareRollback()
+
+		if nodeWatch.changed.Load() || nodeWatch.ownerLost.Load() {
+			err = fmt.Errorf("%w; node scheduling state or drain ownership changed", err)
+		}
+
+		if rollbackErr := rollbackDrainCordonBounded(ctx, nodeClient, ownership, nodeWatch); rollbackErr != nil {
+			err = fmt.Errorf("%w; restoring node scheduling state: %v", err, rollbackErr)
+		}
+
+		drainFinish(drainErrorStatus(err))
+
+		return
+	}
+
+	c.drainNodePods(drainCtx, clientset, pods, drainFinish)
+	stopBackground()
+}
+
+func drainNodeLockKey(contextKey string, node *corev1.Node, upstreamIdentities ...string) string {
+	upstream := ""
+	if len(upstreamIdentities) > 0 {
+		upstream = upstreamIdentities[0]
+	}
+
+	if upstream == "" {
+		if node.UID != "" {
+			return "uid:" + string(node.UID)
+		}
+
+		upstream = contextKey
+		if separator := strings.Index(contextKey, statelessContextKeySep); separator >= 0 {
+			upstream = contextKey[:separator]
+		}
+	}
+
+	return fmt.Sprintf("%s\x00%s\x00%s", upstream, node.Name, node.UID)
+}
+
+func drainLockIdentity(contextKey string, kContext *kubeconfig.Context) string {
+	if kContext == nil || kContext.Cluster == nil {
+		return ""
+	}
+
+	parsed, err := url.Parse(kContext.Cluster.Server)
+	if err != nil {
+		return contextKey
+	}
+
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+
+	upstream := parsed.String()
+	if kContext.Source == kubeconfig.DynamicCluster {
+		return contextKey + "\x00" + upstream
+	}
+
+	return upstream
+}
+
+func (c *HeadlampConfig) lockDrainNode(
+	contextKey string,
+	node *corev1.Node,
+	upstreamIdentities ...string,
+) func() {
+	key := drainNodeLockKey(contextKey, node, upstreamIdentities...)
+
+	c.drainNodeLocksMu.Lock()
+	if c.drainNodeLocks == nil {
+		c.drainNodeLocks = make(map[string]*drainNodeLock)
+	}
+
+	nodeLock := c.drainNodeLocks[key]
+	if nodeLock == nil {
+		nodeLock = &drainNodeLock{}
+		c.drainNodeLocks[key] = nodeLock
+	}
+
+	nodeLock.refs++
+	c.drainNodeLocksMu.Unlock()
+
+	nodeLock.mu.Lock()
+
+	return func() {
+		nodeLock.mu.Unlock()
+
+		c.drainNodeLocksMu.Lock()
+
+		nodeLock.refs--
+
+		if nodeLock.refs == 0 && c.drainNodeLocks[key] == nodeLock {
+			delete(c.drainNodeLocks, key)
+		}
+
+		c.drainNodeLocksMu.Unlock()
+	}
+}
+
+type acquiredDrain struct {
+	Node  *corev1.Node
+	Owner drainOwnership
+}
+
+func cordonDrainNode( //nolint:funlen // Reconciles committed updates when the API response is lost.
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	nodeName string,
+	uid k8stypes.UID,
+) (*acquiredDrain, error) {
+	ownership := drainOwnership{
+		Token:     uuid.NewString(),
+		ExpiresAt: time.Now().Add(drainOwnershipLifetime),
+	}
+	acquireCtx, cancelAcquire := context.WithDeadline(ctx, ownership.ExpiresAt)
+
+	defer cancelAcquire()
+
+	var acquired *acquiredDrain
+
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := nodeClient.Get(acquireCtx, nodeName, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		if uid != "" && current.UID != uid {
+			return fmt.Errorf("node %s was replaced before cordoning", nodeName)
+		}
+
+		existing, err := drainOwnerFromNode(current)
+		if err == nil && existing.Token != ownership.Token && existing.ExpiresAt.After(time.Now()) {
+			return fmt.Errorf("node %s is already being drained by another Headlamp instance", nodeName)
+		}
+
+		ownership.WasCordoned = current.Spec.Unschedulable
+		ownership.CordonedBy = ownership.Token
+
+		if current.Annotations == nil {
+			current.Annotations = map[string]string{}
+		}
+
+		encoded, err := json.Marshal(ownership)
+		if err != nil {
+			return err
+		}
+
+		current.Annotations[drainOwnerAnnotation] = string(encoded)
+		current.Spec.Unschedulable = true
+
+		updated, err := nodeClient.Update(acquireCtx, current, v1.UpdateOptions{})
+		if err == nil {
+			acquired = &acquiredDrain{Node: updated, Owner: ownership}
+		}
+
+		return err
+	})
+	if err != nil {
+		cleanupErr := reconcileAmbiguousDrainCordon(
+			ctx, nodeClient, nodeName, uid, ownership)
+		if cleanupErr != nil {
+			err = fmt.Errorf("%w; reconciling possible cordon update: %v", err, cleanupErr)
+		}
+	}
+
+	return acquired, err
+}
+
+func reconcileAmbiguousDrainCordon(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	nodeName string,
+	uid k8stypes.UID,
+	ownership drainOwnership,
+) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainCleanupTimeout)
+	defer cancel()
+
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := nodeClient.Get(cleanupCtx, nodeName, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if uid != "" && current.UID != uid {
+			return nil
+		}
+
+		owner, err := drainOwnerFromNode(current)
+		if err != nil || owner.Token != ownership.Token {
+			return nil
+		}
+
+		delete(current.Annotations, drainOwnerAnnotation)
+
+		if !owner.WasCordoned {
+			current.Spec.Unschedulable = false
+		}
+
+		_, err = nodeClient.Update(cleanupCtx, current, v1.UpdateOptions{})
+
+		return err
+	})
+}
+
+func (c *HeadlampConfig) preflightDrainPods(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	pods []corev1.Pod,
+) error {
+	pending, safetyErrors := filterDrainPods(pods)
+	if len(safetyErrors) > 0 {
+		return fmt.Errorf("failed to evict %d pod(s): %s", len(safetyErrors), strings.Join(safetyErrors, "; "))
+	}
+
+	return auth.AuthorizePodEvictions(ctx, clientset, pending, c.drainPodAuthorizer)
+}
+
+func (c *HeadlampConfig) preflightDrainNodePods(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+) ([]corev1.Pod, error) {
+	listCtx, cancelList := context.WithTimeout(ctx, drainPreflightTimeout)
+	pods, err := clientset.CoreV1().Pods("").List(listCtx,
+		v1.ListOptions{FieldSelector: "spec.nodeName=" + nodeName})
+
+	cancelList()
+
+	if err != nil {
+		if listCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return nil, errors.New("node drain preflight timed out")
+		}
+
+		return nil, err
+	}
+
+	if listCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		return nil, errors.New("node drain preflight timed out")
+	}
+
+	authCtx, cancelAuth := context.WithTimeout(
+		ctx, drainAuthorizationTimeout(len(pods.Items)))
+	defer cancelAuth()
+
+	if err := c.preflightDrainPods(authCtx, clientset, pods.Items); err != nil {
+		if authCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return nil, errors.New("node drain preflight timed out")
+		}
+
+		return nil, err
+	}
+
+	return pods.Items, nil
+}
+
+func drainAuthorizationTimeout(podCount int) time.Duration {
+	const (
+		defaultBurst = 10
+		defaultQPS   = 5
+	)
+
+	throttledPods := max(podCount-defaultBurst, 0)
+	seconds := (throttledPods + defaultQPS - 1) / defaultQPS
+
+	return drainPreflightTimeout + time.Duration(seconds)*time.Second
+}
+
+func rollbackDrainCordonBounded(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	drain *acquiredDrain,
+	nodeWatch *drainNodeWatch,
+) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainCleanupTimeout)
+	defer cancel()
+
+	return rollbackDrainCordon(cleanupCtx, nodeClient, drain, nodeWatch)
+}
+
+func rollbackDrainCordon(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	drain *acquiredDrain,
+	nodeWatch *drainNodeWatch,
+) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := nodeClient.Get(ctx, drain.Node.Name, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		if drain.Node.UID != "" && current.UID != drain.Node.UID {
+			return fmt.Errorf("node %s was replaced while rolling back drain", drain.Node.Name)
+		}
+
+		owner, err := drainOwnerFromNode(current)
+		if err != nil || owner.Token != drain.Owner.Token {
+			return fmt.Errorf("node %s drain ownership changed; leaving cordoned", drain.Node.Name)
+		}
+
+		if nodeWatch != nil &&
+			(nodeWatch.changed.Load() || nodeWatch.ownerLost.Load() || nodeWatch.coverageLost.Load()) {
+			return fmt.Errorf("node %s scheduling state changed; leaving cordoned", drain.Node.Name)
+		}
+
+		if nodeWatch != nil && !nodeWatch.unsupported {
+			if err := waitForDrainWatchVersion(ctx, nodeWatch, current.ResourceVersion); err != nil {
+				return fmt.Errorf("node %s changed outside confirmed watch coverage; leaving cordoned: %w",
+					drain.Node.Name, err)
+			}
+		}
+
+		delete(current.Annotations, drainOwnerAnnotation)
+
+		if !drain.Owner.WasCordoned {
+			current.Spec.Unschedulable = false
+		}
+
+		_, err = nodeClient.Update(ctx, current, v1.UpdateOptions{})
+
+		return err
+	})
+}
+
+func waitForDrainWatchVersion(ctx context.Context, nodeWatch *drainNodeWatch, version string) error {
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		latest, _ := nodeWatch.latestRV.Load().(string)
+		if latest == version {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-nodeWatch.done:
+			return errors.New("node drain ownership watch stopped")
+		case <-ticker.C:
+		}
+	}
+}
+
+func releaseDrainOwnership(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	nodeName string,
+	token string,
+) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := nodeClient.Get(ctx, nodeName, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		owner, err := drainOwnerFromNode(current)
+		if err != nil || owner.Token != token {
+			return nil
+		}
+
+		delete(current.Annotations, drainOwnerAnnotation)
+		_, err = nodeClient.Update(ctx, current, v1.UpdateOptions{})
+
+		return err
+	})
+}
+
+func drainOwnerFromNode(node *corev1.Node) (drainOwnership, error) {
+	var owner drainOwnership
+
+	raw := node.Annotations[drainOwnerAnnotation]
+	if raw == "" {
+		return owner, errors.New("drain ownership annotation is absent")
+	}
+
+	err := json.Unmarshal([]byte(raw), &owner)
+
+	return owner, err
+}
+
+//nolint:funlen,gocognit // Renewal retries, expiry, ownership, and reporting must stay atomic.
+func renewDrainOwnership(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	nodeName string,
+	owner drainOwnership,
+	onFailure func(error),
+	onRenewed func(string, string),
+) func() {
+	renewLoopCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		timer := time.NewTimer(drainOwnershipRenewalDelay(owner.ExpiresAt))
+		defer timer.Stop()
+
+		for {
+			select {
+			case <-renewLoopCtx.Done():
+				return
+			case <-timer.C:
+				var (
+					previousVersion string
+					renewedVersion  string
+				)
+
+				renewDeadline := owner.ExpiresAt
+				renewCtx, cancelRenewal := context.WithDeadline(renewLoopCtx, renewDeadline)
+				renewedOwner := owner
+				renewedOwner.ExpiresAt = time.Now().Add(drainOwnershipLifetime)
+
+				err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+					current, err := nodeClient.Get(renewCtx, nodeName, v1.GetOptions{})
+					if err != nil {
+						return err
+					}
+
+					currentOwner, err := drainOwnerFromNode(current)
+					if err != nil || currentOwner.Token != owner.Token {
+						return fmt.Errorf("drain ownership lost")
+					}
+
+					if !current.Spec.Unschedulable {
+						return fmt.Errorf("node became schedulable during drain")
+					}
+
+					encoded, err := json.Marshal(renewedOwner)
+					if err != nil {
+						return err
+					}
+
+					current.Annotations[drainOwnerAnnotation] = string(encoded)
+
+					updated, err := nodeClient.Update(renewCtx, current, v1.UpdateOptions{})
+					if err == nil {
+						previousVersion = current.ResourceVersion
+						renewedVersion = updated.ResourceVersion
+					}
+
+					return err
+				})
+
+				cancelRenewal()
+
+				if err != nil {
+					if renewLoopCtx.Err() == nil {
+						onFailure(fmt.Errorf("failed to renew node drain ownership: %w", err))
+					}
+
+					return
+				}
+
+				owner = renewedOwner
+
+				if onRenewed != nil {
+					onRenewed(previousVersion, renewedVersion)
+				}
+
+				timer.Reset(drainOwnershipRenewalDelay(owner.ExpiresAt))
+			}
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func drainOwnershipRenewalDelay(expiresAt time.Time) time.Duration {
+	remaining := time.Until(expiresAt)
+
+	delay := drainOwnershipRenewal
+	if remaining/2 < delay {
+		delay = remaining / 2
+	}
+
+	return max(delay, 0)
+}
+
+//nolint:funlen,gocognit // Processes each watch event and restart path atomically.
+func watchDrainNodeScheduling(
+	ctx context.Context,
+	nodeClient typedcorev1.NodeInterface,
+	node *corev1.Node,
+	ownerToken string,
+	onOwnershipLost func(error),
+) (*drainNodeWatch, error) {
+	watchCtx, cancel := context.WithCancel(ctx)
+
+	nodeWatch, err := nodeClient.Watch(watchCtx, v1.ListOptions{
+		FieldSelector:   "metadata.name=" + node.Name,
+		ResourceVersion: node.ResourceVersion,
+	})
+	if err != nil {
+		cancel()
+
+		return nil, fmt.Errorf("watching node %s during drain: %w", node.Name, err)
+	}
+
+	result := &drainNodeWatch{cancel: cancel, done: make(chan struct{}), ownerToken: ownerToken}
+	result.latestRV.Store(node.ResourceVersion)
+
+	go func() {
+		defer close(result.done)
+
+		activeWatch := nodeWatch
+		defer func() { activeWatch.Stop() }()
+
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case event, ok := <-activeWatch.ResultChan():
+				if !ok {
+					if watchCtx.Err() != nil {
+						return
+					}
+
+					activeWatch.Stop()
+
+					resourceVersion, _ := result.latestRV.Load().(string)
+
+					restarted, restartErr := nodeClient.Watch(watchCtx, v1.ListOptions{
+						FieldSelector:   "metadata.name=" + node.Name,
+						ResourceVersion: resourceVersion,
+					})
+					if restartErr != nil {
+						result.ownerLost.Store(true)
+						onOwnershipLost(fmt.Errorf("restarting node drain ownership watch: %w", restartErr))
+
+						return
+					}
+
+					activeWatch = restarted
+
+					continue
+				}
+
+				switch event.Type {
+				case watch.Bookmark:
+					continue
+				case watch.Error:
+					result.ownerLost.Store(true)
+					onOwnershipLost(fmt.Errorf("node drain ownership watch failed"))
+
+					return
+				case watch.Deleted:
+					result.ownerLost.Store(true)
+					onOwnershipLost(fmt.Errorf("node was deleted during drain"))
+
+					return
+				case watch.Added, watch.Modified:
+					current, ok := event.Object.(*corev1.Node)
+					if !ok {
+						result.ownerLost.Store(true)
+						onOwnershipLost(fmt.Errorf("node drain ownership watch returned %T", event.Object))
+
+						return
+					}
+
+					owner, err := drainOwnerFromNode(current)
+					if err != nil || owner.Token != result.ownerToken {
+						result.ownerLost.Store(true)
+						onOwnershipLost(fmt.Errorf("node drain ownership changed"))
+
+						return
+					}
+
+					result.latestRV.Store(current.ResourceVersion)
+
+					if !current.Spec.Unschedulable {
+						result.changed.Store(true)
+						onOwnershipLost(fmt.Errorf("node was uncordoned during drain"))
+
+						return
+					}
+				}
+			}
+		}
+	}()
+
+	return result, nil
+}
+
+func (w *drainNodeWatch) stop() {
+	if w == nil || w.unsupported {
+		return
+	}
+
+	w.cancel()
+	<-w.done
+}
+
+func (w *drainNodeWatch) stopAfter(version string) {
+	if w == nil || w.unsupported || version == "" {
+		w.stop()
+
+		return
+	}
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	timeout := time.NewTimer(time.Second)
+	defer timeout.Stop()
+
+	for {
+		latest, _ := w.latestRV.Load().(string)
+		if latest == version {
+			break
+		}
+
+		select {
+		case <-w.done:
+			return
+		case <-ticker.C:
+		case <-timeout.C:
+			w.stop()
+
+			return
+		}
+	}
+
+	w.stop()
 }
 
 // drainErrorStatus is the final status for a drain that stopped because of err. It is empty if the

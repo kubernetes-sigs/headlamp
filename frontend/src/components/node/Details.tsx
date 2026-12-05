@@ -60,6 +60,308 @@ import { NameValueTable } from '../common/SimpleTable';
 import { NodeShellAction } from './NodeShellAction';
 import { isNodeCordoned, isNodeDrained, NodeTaintsLabel } from './utils';
 
+function needsEvictionPermission(pod: Pod) {
+  const ownedByDaemonSet = pod.metadata.ownerReferences?.some(
+    ref => ref.kind === 'DaemonSet' && ref.controller
+  );
+  const isMirror = pod.metadata.annotations?.['kubernetes.io/config.mirror'] !== undefined;
+
+  return !ownedByDaemonSet && !isMirror;
+}
+
+const DRAIN_AUTH_CONCURRENCY = 5;
+const DRAIN_AUTH_RETRIES = 2;
+const DRAIN_AUTH_REFRESH_INTERVAL = 60 * 1000;
+
+/** Tells each mount of DrainAction apart, so that it never starts from a cached decision. */
+let drainActionMounts = 0;
+
+/** The eviction decision for a pod, and the authorization round that made it. */
+interface EvictionResult {
+  allowed: boolean;
+  round: number;
+}
+
+interface ReviewSlot {
+  id: string;
+  kind: 'namespace' | 'pod';
+  namespace: string;
+  pod?: Pod;
+  round: number;
+}
+
+function DrainAction(props: {
+  node: Node;
+  pods: Pod[];
+  cluster?: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const { node, pods, cluster, disabled, onClick } = props;
+  const { t } = useTranslation(['glossary']);
+  const [mountId] = useState(() => ++drainActionMounts);
+  const [round, setRound] = useState(0);
+  const refreshDueRef = React.useRef(false);
+  const [canUpdate, setCanUpdate] = useState(false);
+  const [evictionResults, setEvictionResults] = useState<Record<string, EvictionResult>>({});
+  const [namespaceResults, setNamespaceResults] = useState<Record<string, EvictionResult>>({});
+  const [evictionRetries, setEvictionRetries] = useState<
+    Record<string, { round: number; count: number }>
+  >({});
+  const [namespaceRetries, setNamespaceRetries] = useState<
+    Record<string, { round: number; count: number }>
+  >({});
+  const [reviewSlots, setReviewSlots] = useState<ReviewSlot[]>([]);
+  const evictablePods = React.useMemo(() => pods.filter(needsEvictionPermission), [pods]);
+  const podId = React.useCallback(
+    (pod: Pod) => pod.metadata.uid || `${pod.metadata.namespace}/${pod.metadata.name}`,
+    []
+  );
+  const evictableIds = React.useMemo(
+    () => new Set(evictablePods.map(podId)),
+    [evictablePods, podId]
+  );
+  const namespaces = React.useMemo(
+    () => [...new Set(evictablePods.map(pod => pod.metadata.namespace ?? ''))].sort(),
+    [evictablePods]
+  );
+  const retriesOf = (slot: ReviewSlot) => {
+    const retries = (slot.kind === 'namespace' ? namespaceRetries : evictionRetries)[slot.id];
+    return retries?.round === round ? retries.count : 0;
+  };
+  // Each refresh round checks every pod again through the same bounded batches. Until a pod is
+  // checked in the current round, its decision from the previous round still applies, so a
+  // refresh does not hide Drain while it runs.
+  const deniedThisRound = evictablePods.some(pod => {
+    const result = evictionResults[podId(pod)];
+    return result?.round === round && !result.allowed;
+  });
+  const canEvict = evictablePods.every(pod => evictionResults[podId(pod)]?.allowed === true);
+  const roundChecked = evictablePods.every(
+    pod => (evictionResults[podId(pod)]?.round ?? -1) >= round
+  );
+  const roundFinished =
+    reviewSlots.length === 0 && (roundChecked || (deniedThisRound && !reviewSlots.length));
+  const roundFinishedRef = React.useRef(roundFinished);
+  roundFinishedRef.current = roundFinished;
+
+  useEffect(() => {
+    if (!canUpdate) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      refreshDueRef.current = true;
+      if (roundFinishedRef.current) {
+        refreshDueRef.current = false;
+        setRound(current => current + 1);
+      }
+    }, DRAIN_AUTH_REFRESH_INTERVAL);
+
+    return () => clearInterval(timer);
+  }, [canUpdate]);
+
+  useEffect(() => {
+    if (roundFinished && refreshDueRef.current) {
+      refreshDueRef.current = false;
+      setRound(current => current + 1);
+    }
+  }, [roundFinished]);
+
+  useEffect(() => {
+    if (!canUpdate) {
+      return;
+    }
+
+    setReviewSlots(current => {
+      const retained = current.filter(
+        slot =>
+          slot.round === round &&
+          ((slot.kind === 'namespace' ? namespaceResults : evictionResults)[slot.id]?.round ?? -1) <
+            round
+      );
+      if (deniedThisRound) {
+        return retained;
+      }
+
+      const occupied = new Set(retained.map(slot => slot.id));
+      const capacity = DRAIN_AUTH_CONCURRENCY - retained.length;
+      if (capacity <= 0) {
+        return retained;
+      }
+
+      const namespaceAdditions = namespaces
+        .filter(namespace => {
+          const id = `namespace:${namespace}`;
+          return (namespaceResults[id]?.round ?? -1) < round && !occupied.has(id);
+        })
+        .slice(0, capacity)
+        .map(namespace => ({
+          id: `namespace:${namespace}`,
+          kind: 'namespace' as const,
+          namespace,
+          round,
+        }));
+      occupied.clear();
+      retained.forEach(slot => occupied.add(slot.id));
+      namespaceAdditions.forEach(slot => occupied.add(slot.id));
+
+      const podCapacity = capacity - namespaceAdditions.length;
+      const podAdditions = evictablePods
+        .filter(pod => {
+          const id = podId(pod);
+          const namespace = pod.metadata.namespace ?? '';
+          const namespaceChecked =
+            (namespaceResults[`namespace:${namespace}`]?.round ?? -1) >= round;
+          const namespaceAllowed = namespaceResults[`namespace:${namespace}`]?.allowed === true;
+
+          return (
+            namespaceChecked &&
+            !namespaceAllowed &&
+            (evictionResults[id]?.round ?? -1) < round &&
+            !occupied.has(id)
+          );
+        })
+        .slice(0, podCapacity)
+        .map(pod => ({
+          id: podId(pod),
+          kind: 'pod' as const,
+          namespace: pod.metadata.namespace ?? '',
+          pod,
+          round,
+        }));
+
+      const additions = [...namespaceAdditions, ...podAdditions];
+      return additions.length > 0 ? [...retained, ...additions] : retained;
+    });
+  }, [
+    canUpdate,
+    deniedThisRound,
+    evictablePods,
+    evictionResults,
+    namespaceResults,
+    namespaces,
+    podId,
+    round,
+  ]);
+
+  useEffect(() => {
+    const pendingIds = new Set(reviewSlots.map(slot => slot.id));
+    const keep = (id: string) => evictableIds.has(id) || pendingIds.has(id);
+    const prune = <T,>(current: Record<string, T>) => {
+      const entries = Object.entries(current);
+      const retained = entries.filter(([id]) => keep(id));
+
+      return retained.length === entries.length ? current : Object.fromEntries(retained);
+    };
+
+    setEvictionResults(prune);
+    setEvictionRetries(prune);
+  }, [evictableIds, reviewSlots]);
+
+  const setEvictionResult = (pod: Pod, allowed: boolean, resultRound: number) => {
+    const id = podId(pod);
+    setEvictionResults(current => {
+      const previous = current[id];
+      // A request of an earlier round can still settle after a newer decision was recorded.
+      if (
+        previous &&
+        (previous.round > resultRound ||
+          (previous.round === resultRound && previous.allowed === allowed))
+      ) {
+        return current;
+      }
+
+      return { ...current, [id]: { allowed, round: resultRound } };
+    });
+    setReviewSlots(current => current.filter(slot => slot.id !== id || slot.round !== resultRound));
+  };
+
+  const setNamespaceResult = (namespace: string, allowed: boolean, resultRound: number) => {
+    const id = `namespace:${namespace}`;
+    setNamespaceResults(current => ({
+      ...current,
+      [id]: { allowed, round: resultRound },
+    }));
+
+    if (allowed) {
+      setEvictionResults(current => {
+        const updated = { ...current };
+        evictablePods
+          .filter(pod => (pod.metadata.namespace ?? '') === namespace)
+          .forEach(pod => {
+            updated[podId(pod)] = { allowed: true, round: resultRound };
+          });
+
+        return updated;
+      });
+    }
+
+    setReviewSlots(current => current.filter(slot => slot.id !== id || slot.round !== resultRound));
+  };
+
+  const retryAuthorization = (slot: ReviewSlot, resultRound: number) => {
+    const attempt = retriesOf(slot);
+    const setRetries = slot.kind === 'namespace' ? setNamespaceRetries : setEvictionRetries;
+    if (attempt < DRAIN_AUTH_RETRIES) {
+      setRetries(current =>
+        (current[slot.id]?.round ?? -1) > resultRound
+          ? current
+          : { ...current, [slot.id]: { round: resultRound, count: attempt + 1 } }
+      );
+      return;
+    }
+
+    if (slot.kind === 'namespace') {
+      setNamespaceResult(slot.namespace, false, resultRound);
+    } else {
+      setEvictionResult(slot.pod!, false, resultRound);
+    }
+  };
+
+  return (
+    <>
+      <AuthVisible
+        item={node}
+        authVerb="update"
+        refetchInterval={DRAIN_AUTH_REFRESH_INTERVAL}
+        onAuthResult={result => setCanUpdate(result.allowed)}
+      />
+      {reviewSlots
+        .filter(slot => slot.round === round)
+        .map(slot => {
+          const retry = retriesOf(slot);
+
+          return (
+            <AuthVisible
+              key={`${slot.id}:${round}:${retry}`}
+              item={slot.kind === 'namespace' ? Pod : slot.pod!}
+              namespace={slot.kind === 'namespace' ? slot.namespace : undefined}
+              authVerb="create"
+              subresource="eviction"
+              cluster={cluster}
+              queryNonce={`drain:${mountId}:${slot.id}:${round}:${retry}`}
+              onAuthResult={result =>
+                slot.kind === 'namespace'
+                  ? setNamespaceResult(slot.namespace, result.allowed, round)
+                  : setEvictionResult(slot.pod!, result.allowed, round)
+              }
+              onError={() => retryAuthorization(slot, round)}
+            />
+          );
+        })}
+      {canUpdate && canEvict && (
+        <ActionButton
+          description={t('Drain')}
+          icon="mdi:delete-variant"
+          onClick={onClick}
+          iconButtonProps={{ disabled }}
+        />
+      )}
+    </>
+  );
+}
+
 function NodeConditionsLabel(props: { node: Node; pods?: Pod[] | null; podsLoaded?: boolean }) {
   const { node, pods, podsLoaded } = props;
   const { t } = useTranslation();
@@ -95,6 +397,12 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
       ? `spec.nodeName=${name},status.phase!=Succeeded,status.phase!=Failed`
       : undefined,
     cluster,
+  });
+  const { items: drainPods, isSuccess: drainPodsLoaded } = Pod.useList({
+    fieldSelector: name ? `spec.nodeName=${name}` : undefined,
+    cluster,
+    requests: [{ cluster: cluster ?? '', namespaces: [] }],
+    refetchInterval: DRAIN_AUTH_REFRESH_INTERVAL,
   });
   const [node, setNode] = useState(nodeFromAPI);
   const noMetrics = metricsError?.status === 404;
@@ -331,18 +639,17 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
             },
             {
               id: DefaultHeaderAction.NODE_DRAIN,
-              action: (
-                <AuthVisible item={item} authVerb="delete">
-                  <ActionButton
-                    description={t('Drain')}
-                    icon="mdi:delete-variant"
+              action:
+                drainPodsLoaded && drainPods !== null ? (
+                  <DrainAction
+                    key={`${cluster}:${item?.metadata.name}`}
+                    node={item!}
+                    pods={drainPods}
+                    cluster={cluster}
+                    disabled={isNodeDrainInProgress || !!pollingDrainNodeName}
                     onClick={() => toggleDrainDialogVisibility()}
-                    iconButtonProps={{
-                      disabled: isNodeDrainInProgress || !!pollingDrainNodeName,
-                    }}
                   />
-                </AuthVisible>
-              ),
+                ) : null,
             },
             {
               id: DefaultHeaderAction.NODE_SHELL,
