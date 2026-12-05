@@ -31,6 +31,8 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { sanitizeCssColor } from '../../../helpers/clusterAppearance';
 import { ClusterTags, getClusterTagIdentity, loadClusterTags } from '../../../helpers/clusterTags';
 import { isElectron } from '../../../helpers/isElectron';
+import { formatClusterPathParam } from '../../../lib/cluster';
+import { decodeClusterRouteParam } from '../../../lib/clusterRoute';
 import { useCluster, useClustersConf } from '../../../lib/k8s';
 import { useAllowedNamespacesFromSelector } from '../../../lib/k8s/allowedNamespaces';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
@@ -132,16 +134,30 @@ export default function SettingsCluster() {
     }));
   }
 
-  const clusterFromUrl = useMemo(
-    () => new URLSearchParams(location.search).get('c'),
-    [location.search]
-  );
+  const clusterFromUrl = useMemo(() => {
+    const routeParam = new URLSearchParams(location.search).get('c');
+    if (routeParam && !routeParam.startsWith('~hl-') && clusters.includes(routeParam)) {
+      return routeParam;
+    }
+
+    const decoded = routeParam ? decodeClusterRouteParam(routeParam) : undefined;
+    const decodedCluster = decoded?.length === 1 ? decoded[0] : undefined;
+
+    if (decodedCluster && clusters.includes(decodedCluster)) {
+      return decodedCluster;
+    }
+
+    return routeParam && clusters.includes(routeParam) ? routeParam : decodedCluster ?? routeParam;
+  }, [clusters, location.search]);
 
   React.useLayoutEffect(() => {
     if (clusterFromUrl && clusters.includes(clusterFromUrl)) {
       setCluster(clusterFromUrl);
     } else if (clusters.length > 0 && !clusterFromUrl) {
-      history.replace(`/settings/cluster?c=${clusters[0]}`);
+      const search = new URLSearchParams({
+        c: formatClusterPathParam([clusters[0]]),
+      });
+      history.replace(`/settings/cluster?${search.toString()}`);
     } else {
       setCluster('');
     }
@@ -297,7 +313,7 @@ export default function SettingsCluster() {
           <ClusterSelector clusters={clusters} currentCluster={cluster} />
           <Link
             routeName="cluster"
-            params={{ cluster: cluster }}
+            activeCluster={cluster}
             tooltip={t('translation|Go to cluster')}
           >
             {t('translation|Go to cluster')}

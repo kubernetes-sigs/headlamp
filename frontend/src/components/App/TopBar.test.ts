@@ -15,6 +15,7 @@
  */
 
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { handleLogoutPathUpdate } from './TopBar.utils';
 
 describe('handleLogoutPathUpdate', () => {
@@ -77,6 +78,20 @@ describe('handleLogoutPathUpdate', () => {
   it('handles clusters with special characters in names', () => {
     handleLogoutPathUpdate('my-cluster', '/c/my-cluster+other-cluster/pods', historyPush);
     expect(historyPush).toHaveBeenCalledWith('/c/other-cluster/pods');
+  });
+
+  it('removes decoded opaque cluster names from multi-cluster routes', () => {
+    const routeClusters = formatClusterPathParam(['prod+blue', 'west']);
+
+    handleLogoutPathUpdate('prod+blue', `/c/${routeClusters}/pods`, historyPush);
+
+    expect(historyPush).toHaveBeenCalledWith('/c/west/pods');
+  });
+
+  it('removes percent-encoded cluster names without changing remaining routes', () => {
+    handleLogoutPathUpdate('prod%2Fblue', '/c/prod%2Fblue+west/pods', historyPush);
+
+    expect(historyPush).toHaveBeenCalledWith('/c/west/pods');
   });
 
   it('handles path with deeply nested routes after cluster segment', () => {

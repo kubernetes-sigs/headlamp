@@ -19,6 +19,7 @@ import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { setConfig } from '../../redux/configSlice';
 import { useTypedSelector } from '../../redux/hooks';
@@ -91,7 +92,9 @@ function OIDCAuth() {
       }
 
       if (!returnUrl && cluster) {
-        returnUrl = createRouteURL('cluster', { cluster }) || `/c/${cluster}/`;
+        returnUrl =
+          createRouteURL('cluster', { cluster: formatClusterPathParam([cluster]) }) ||
+          `/c/${formatClusterPathParam([cluster])}/`;
       }
 
       if (!returnUrl) {

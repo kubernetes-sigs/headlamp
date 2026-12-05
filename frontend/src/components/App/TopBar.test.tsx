@@ -274,7 +274,7 @@ describe('TopBar logout', () => {
     fireEvent.click(await screen.findByText('Log out from all'));
 
     await waitFor(() => {
-      expect(mockRedirectToOIDCLogout).toHaveBeenCalledWith('first-oidc-cluster');
+      expect(mockRedirectToOIDCLogout).toHaveBeenCalledWith('first-oidc-cluster', true);
     });
     expect(mockLogout.mock.calls).toEqual([
       ['token-cluster', true],
@@ -284,7 +284,7 @@ describe('TopBar logout', () => {
     expect(mockRedirectToOIDCLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('redirects through OIDC even when its preliminary token clear fails', async () => {
+  it('does not redirect through OIDC when its preliminary token clear fails', async () => {
     mockUseSelectedClusters.mockReturnValue(['oidc-cluster', 'token-cluster']);
     mockProviderLogout.mockImplementation(cluster => cluster === 'oidc-cluster');
     mockLogout.mockImplementation(cluster =>
@@ -303,11 +303,14 @@ describe('TopBar logout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Account of current user' }));
     fireEvent.click(await screen.findByText('Log out from all'));
 
-    await waitFor(() => {
-      expect(mockRedirectToOIDCLogout).toHaveBeenCalledWith('oidc-cluster');
-    });
-    expect(mockRedirectToOIDCLogout.mock.invocationCallOrder[0]).toBeGreaterThan(
-      Math.max(...mockLogout.mock.invocationCallOrder)
-    );
+    await waitFor(() => expect(mockLogout).toHaveBeenCalledTimes(2));
+    expect(mockRedirectToOIDCLogout).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        'Logout failed. Your session may still be active; retry to revoke it.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('menu')).not.toContainElement(screen.getByRole('alert'));
+    expect(screen.getByText('Log out from all')).toBeInTheDocument();
   });
 });

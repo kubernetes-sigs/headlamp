@@ -19,6 +19,9 @@ import { without } from 'lodash';
 import { matchPath } from 'react-router';
 import { getBaseUrl } from '../helpers/getBaseUrl';
 import { isElectron } from '../helpers/isElectron';
+import { decodeClusterPath, decodeClusterRouteParam } from './clusterRoute';
+
+const CLUSTER_ROUTE_PREFIX = '~hl-v1-';
 
 /**
  * @returns A path prefixed with cluster path, and the given path.
@@ -34,13 +37,17 @@ export function getClusterPrefixedPath(path?: string | null) {
   return baseClusterPath + (path[0] === '/' ? '' : '/') + path;
 }
 
-function decodeClusterPath(encodedCluster: string): string | undefined {
-  if (!Base64.isValid(encodedCluster)) {
-    return undefined;
+function encodeUIClusterRouteParam(cluster: string): string {
+  if (
+    cluster === '.' ||
+    cluster === '..' ||
+    encodeURIComponent(cluster) !== cluster ||
+    cluster.startsWith('~hl-')
+  ) {
+    return `${CLUSTER_ROUTE_PREFIX}${Base64.encodeURI(cluster)}`;
   }
 
-  const cluster = Base64.decode(encodedCluster);
-  return cluster && Base64.encodeURI(cluster) === encodedCluster ? cluster : undefined;
+  return cluster;
 }
 
 /**
@@ -55,30 +62,38 @@ function decodeClusterPath(encodedCluster: string): string | undefined {
  * @returns The current cluster name, or null if not in a cluster context.
  */
 export function getCluster(urlPath?: string): string | null {
-  const clusterString = getClusterPathParam(urlPath);
-  if (!clusterString) return null;
-
-  if (clusterString.includes('+')) {
-    return clusterString.split('+')[0];
-  }
-  return clusterString;
+  const clusters = getDecodedClustersFromPath(urlPath);
+  return clusters?.[0] ?? null;
 }
 
-/** Returns cluster URL parameter from the current path or the given path */
-export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
+function getDecodedClustersFromPath(maybeUrlPath?: string): string[] | undefined {
   const prefix = getBaseUrl();
-  const urlPath =
-    maybeUrlPath ??
-    (isElectron()
-      ? window.location.hash.substring(1)
-      : window.location.pathname.slice(prefix.length));
+  const browserPath = window.location.pathname;
+  const electron = isElectron();
+  const currentPath = electron
+    ? window.location.hash.substring(1)
+    : browserPath.slice(prefix.length);
+  let urlPath = maybeUrlPath ?? currentPath;
+  let alreadyDecoded = maybeUrlPath !== undefined && !electron;
+
+  if (maybeUrlPath !== undefined) {
+    try {
+      const rawPath = electron ? currentPath : browserPath;
+      if (decodeURI(rawPath) === maybeUrlPath || decodeURIComponent(rawPath) === maybeUrlPath) {
+        urlPath = currentPath;
+        alreadyDecoded = false;
+      }
+    } catch {
+      // Keep the explicitly provided path and let route decoding reject it.
+    }
+  }
 
   const clusterURLMatch = matchPath<{ cluster?: string }>(urlPath, {
     path: getClusterPrefixedPath(),
   });
 
   if (clusterURLMatch?.params?.cluster) {
-    return clusterURLMatch.params.cluster;
+    return decodeClusterRouteParam(clusterURLMatch.params.cluster, !alreadyDecoded);
   }
 
   const encodedClusterURLMatch = matchPath<{ encodedCluster?: string }>(urlPath, {
@@ -86,9 +101,15 @@ export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
     exact: true,
   });
 
-  return encodedClusterURLMatch?.params?.encodedCluster
+  const decodedCluster = encodedClusterURLMatch?.params?.encodedCluster
     ? decodeClusterPath(encodedClusterURLMatch.params.encodedCluster)
     : undefined;
+  return decodedCluster ? [decodedCluster] : undefined;
+}
+
+/** Returns a safely formatted cluster URL parameter for route generation. */
+export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
+  return getDecodedClustersFromPath(maybeUrlPath)?.map(encodeUIClusterRouteParam).join('+');
 }
 
 /**
@@ -106,7 +127,9 @@ export const formatClusterPathParam = (selectedClusters: string[], currentCluste
     ? // Put current cluster as first
       [currentCluster, ...without(selectedClusters, currentCluster)]
     : selectedClusters
-  ).join('+');
+  )
+    .map(encodeUIClusterRouteParam)
+    .join('+');
 
 /**
  * Gets clusters.
@@ -129,6 +152,5 @@ export function getSelectedClusters(
   returnWhenNoClusters: string[] = [],
   urlPath?: string
 ): string[] {
-  const clusterFromURL = getClusterPathParam(urlPath);
-  return clusterFromURL?.split('+') || returnWhenNoClusters;
+  return getDecodedClustersFromPath(urlPath) ?? returnWhenNoClusters;
 }

@@ -43,6 +43,7 @@ import {
   translateClusterLabel,
 } from '../../../helpers/clusterPresentation';
 import { useClusterPresentation } from '../../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
@@ -203,7 +204,11 @@ export default function ClusterContextMenu({
       >
         <MenuItem
           onClick={() => {
-            history.push(createRouteURL('cluster', { cluster: cluster.name }));
+            history.push(
+              createRouteURL('cluster', {
+                cluster: formatClusterPathParam([cluster.name]),
+              })
+            );
             handleMenuClose();
           }}
         >
@@ -211,7 +216,11 @@ export default function ClusterContextMenu({
         </MenuItem>
         <MenuItem
           onClick={() => {
-            history.push(createRouteURL('settingsCluster', { cluster: cluster.name }));
+            history.push(
+              createRouteURL('settingsCluster', {
+                cluster: formatClusterPathParam([cluster.name]),
+              })
+            );
             handleMenuClose();
           }}
         >

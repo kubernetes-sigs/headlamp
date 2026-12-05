@@ -20,6 +20,7 @@ import Button from '@mui/material/Button';
 import Typography, { TypographyProps } from '@mui/material/Typography';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { KubeContainer } from '../../../lib/k8s/cluster';
 import Link from '../Link';
 
@@ -81,9 +82,9 @@ export function EnvVarGrid(props: EnvVarGridProps) {
         );
       }
 
-      const secretUrl = `/c/${encodeURIComponent(cluster)}/secrets/${encodeURIComponent(
-        namespace
-      )}/${encodeURIComponent(secretName)}`;
+      const secretUrl = `/c/${encodeURIComponent(
+        formatClusterPathParam([cluster])
+      )}/secrets/${encodeURIComponent(namespace)}/${encodeURIComponent(secretName)}`;
 
       return (
         <EnvEntry component="span" key={envVar.name}>
@@ -107,9 +108,9 @@ export function EnvVarGrid(props: EnvVarGridProps) {
         );
       }
 
-      const configMapUrl = `/c/${encodeURIComponent(cluster)}/configmaps/${encodeURIComponent(
-        namespace
-      )}/${encodeURIComponent(cmName)}`;
+      const configMapUrl = `/c/${encodeURIComponent(
+        formatClusterPathParam([cluster])
+      )}/configmaps/${encodeURIComponent(namespace)}/${encodeURIComponent(cmName)}`;
       return (
         <EnvEntry component="span" key={envVar.name}>
           {envVar.name}:{' '}

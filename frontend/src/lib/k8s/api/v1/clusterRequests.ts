@@ -25,7 +25,9 @@ import { isBackstage } from '../../../../helpers/isBackstage';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
+import { migrateClusterAuthCookie } from '../../../authMigration';
 import { getCluster } from '../../../cluster';
+import { encodeClusterRoute } from '../../../clusterRoute';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
@@ -203,13 +205,7 @@ export async function clusterRequest(
 
   let fullPath = path;
   if (cluster) {
-    const kubeconfig = await findKubeconfigByClusterName(cluster);
-    if (kubeconfig !== null) {
-      opts.headers['KUBECONFIG'] = kubeconfig;
-      opts.headers['X-HEADLAMP-USER-ID'] = userID;
-    }
-
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeClusterRoute(cluster)}`, path);
   }
 
   const controller = new AbortController();
@@ -241,19 +237,33 @@ export async function clusterRequest(
 
   let url = combinePath(getAppUrl(), fullPath);
   url += asQuery(queryParams);
-  const requestData = {
-    credentials: 'include' as RequestCredentials,
-    ...opts,
-    signal: controller.signal,
-  };
-  if (isBackstage()) {
-    requestData.headers = addBackstageAuthHeaders(requestData.headers);
-  }
   let response: Response | undefined;
   let caughtError: unknown;
   let requestError: Error | undefined;
+  let requestData: RequestInit | undefined;
 
   try {
+    if (cluster) {
+      const kubeconfig = await findKubeconfigByClusterName(cluster);
+      if (kubeconfig === null && !opts.headers.authorization && !opts.headers.kubeconfig) {
+        await migrateClusterAuthCookie(cluster, controller.signal);
+      }
+
+      if (kubeconfig !== null) {
+        opts.headers['KUBECONFIG'] = kubeconfig;
+        opts.headers['X-HEADLAMP-USER-ID'] = userID;
+      }
+    }
+
+    requestData = {
+      credentials: 'include' as RequestCredentials,
+      ...opts,
+      signal: controller.signal,
+    };
+    if (isBackstage()) {
+      requestData.headers = addBackstageAuthHeaders(requestData.headers);
+    }
+
     response = await fetch(url, requestData);
   } catch (err) {
     caughtError = err;

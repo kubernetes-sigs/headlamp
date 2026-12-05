@@ -38,6 +38,7 @@ import {
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
 import { useClusterPresentation } from '../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import { Cluster } from '../../lib/k8s/cluster';
 import { createRouteURL } from '../../lib/router/createRouteURL';
@@ -184,7 +185,7 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
       setRecentCluster(cluster);
       history.push({
         pathname: generatePath(getClusterPrefixedPath(), {
-          cluster: cluster.name,
+          cluster: formatClusterPathParam([cluster.name]),
         }),
       });
     }

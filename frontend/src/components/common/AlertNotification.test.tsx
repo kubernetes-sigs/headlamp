@@ -14,24 +14,45 @@
  * limitations under the License.
  */
 
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
 
+const { mockGetCluster } = vi.hoisted(() => ({
+  mockGetCluster: vi.fn<() => string | null>(),
+}));
+
 vi.mock('../../lib/cluster', async importOriginal => ({
   ...(await importOriginal<typeof import('../../lib/cluster')>()),
-  getCluster: () => 'test-cluster',
+  getCluster: mockGetCluster,
+}));
+
+vi.mock('../../lib/router/getRoute', () => ({
+  getRoute: (name?: string) => {
+    if (name === 'settingsCluster') {
+      return { path: '/settings/cluster', useClusterURL: true };
+    }
+    if (name === 'login' || name === 'token') {
+      return { path: `/${name}`, useClusterURL: false };
+    }
+    return undefined;
+  },
+}));
+
+vi.mock('../../lib/router/getRoutePath', () => ({
+  getRoutePath: (route: { path: string }) => route.path,
 }));
 
 describe('PureAlertNotification', () => {
   // The suite-wide config fakes Date + setTimeout/clearTimeout; opt setInterval/clearInterval
   // (the health-check poller) in as well for these timing assertions.
-  beforeEach(() =>
+  beforeEach(() => {
+    mockGetCluster.mockReturnValue('test-cluster');
     vi.useFakeTimers({
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-    })
-  );
+    });
+  });
   // Unmount before restoring real timers so the effect's clearInterval runs
   // against the same fake implementation that created the interval.
   afterEach(() => {
@@ -66,5 +87,23 @@ describe('PureAlertNotification', () => {
     // interval would still be 10s and this advance would see no new call.
     await act(async () => await vi.advanceTimersByTimeAsync(5000));
     expect(checkerFunction).toHaveBeenCalledTimes(3);
+  });
+
+  it('encodes opaque cluster names in the settings link', async () => {
+    mockGetCluster.mockReturnValue('~hl-Lg');
+    const checkerFunction = vi.fn().mockRejectedValue(new Error('down'));
+
+    render(
+      <TestContext>
+        <PureAlertNotification checkerFunction={checkerFunction} />
+      </TestContext>
+    );
+
+    await act(async () => await vi.advanceTimersByTimeAsync(5000));
+
+    expect(screen.getByRole('link', { name: /check cluster settings/i })).toHaveAttribute(
+      'href',
+      '/settings/cluster?c=%7Ehl-v1-fmhsLUxn'
+    );
   });
 });

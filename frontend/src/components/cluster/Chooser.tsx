@@ -41,6 +41,7 @@ import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { Cluster } from '../../lib/k8s/cluster';
 import { createRouteURL } from '../../lib/router/createRouteURL';
@@ -420,7 +421,7 @@ function Chooser(props: ClusterDialogProps) {
       setRecentCluster(cluster);
       history.push({
         pathname: generatePath(getClusterPrefixedPath(), {
-          cluster: cluster.name,
+          cluster: formatClusterPathParam([cluster.name]),
         }),
       });
     }
