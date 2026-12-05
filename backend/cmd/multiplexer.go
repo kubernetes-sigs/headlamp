@@ -83,6 +83,10 @@ var (
 const watchExpiredEvent = `{"type":"ERROR","object":{"kind":"Status","apiVersion":"v1","metadata":{},` +
 	`"status":"Failure","message":"resource version expired","reason":"Expired","code":410}}`
 
+// clientWriteTimeout bounds each write to a client. Without it, a client that stops
+// reading blocks the writer, and everything waiting on the writer's locks, forever.
+const clientWriteTimeout = 30 * time.Second
+
 // ConnectionState represents the current state of a connection.
 type ConnectionState string
 
@@ -242,6 +246,8 @@ type WSConnLock struct {
 	// writeMu is a mutex to synchronize access to write operations.
 	// This prevents concurrent writes to the WebSocket connection.
 	writeMu sync.Mutex
+	// writeTimeout is clientWriteTimeout when zero; tests shorten it.
+	writeTimeout time.Duration
 }
 
 // NewWSConnLock creates a new WSConnLock instance that wraps the provided
@@ -259,7 +265,39 @@ func (conn *WSConnLock) WriteJSON(v interface{}) error {
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	return conn.conn.WriteJSON(v)
+	return conn.writeJSONLocked(v)
+}
+
+// writeJSONLocked is WriteJSON for a caller that holds writeMu.
+func (conn *WSConnLock) writeJSONLocked(v interface{}) error {
+	if err := conn.conn.SetWriteDeadline(conn.writeDeadline()); err != nil {
+		return err
+	}
+
+	return conn.closeOnTimeout(conn.conn.WriteJSON(v))
+}
+
+// writeDeadline is the deadline for a write that starts now.
+func (conn *WSConnLock) writeDeadline() time.Time {
+	timeout := conn.writeTimeout
+	if timeout == 0 {
+		timeout = clientWriteTimeout
+	}
+
+	return time.Now().Add(timeout)
+}
+
+// closeOnTimeout closes the connection when err is a write timeout. The client stopped
+// reading and the connection can't be written to again, so closing it ends the client's
+// read loop and lets the client reconnect. Later writes fail with the same timeout, and
+// closing the connection again fails, so the close is logged once.
+func (conn *WSConnLock) closeOnTimeout(err error) error {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() && conn.Close() == nil {
+		logger.Log(logger.LevelInfo, nil, err, "closed client connection after write timeout")
+	}
+
+	return err
 }
 
 // ReadJSON reads the next JSON-encoded message from the WebSocket connection
@@ -282,7 +320,11 @@ func (conn *WSConnLock) WriteMessage(messageType int, data []byte) error {
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	return conn.conn.WriteMessage(messageType, data)
+	if err := conn.conn.SetWriteDeadline(conn.writeDeadline()); err != nil {
+		return err
+	}
+
+	return conn.closeOnTimeout(conn.conn.WriteMessage(messageType, data))
 }
 
 // Close may run concurrently with writes, as supported by gorilla/websocket.
@@ -470,7 +512,7 @@ func (c *Connection) writeStatusContext(ctx context.Context) error {
 		Type:      "STATUS",
 	}
 
-	return client.conn.WriteJSON(statusMsg)
+	return client.writeJSONLocked(statusMsg)
 }
 
 // safeClose safely closes the connection and its resources.
@@ -1663,7 +1705,7 @@ func (m *Multiplexer) sendClientErrorContext(
 		Type:      "ERROR",
 	}
 
-	if err := clientConn.conn.WriteJSON(errorMsg); err != nil {
+	if err := clientConn.writeJSONLocked(errorMsg); err != nil {
 		logger.Log(
 			logger.LevelError,
 			map[string]string{logFieldClusterID: clusterID},
@@ -1699,7 +1741,7 @@ func (m *Multiplexer) handleConnectionErrorContext(
 			return
 		}
 
-		if writeErr := clientConn.conn.WriteJSON(expiredMsg); writeErr != nil {
+		if writeErr := clientConn.writeJSONLocked(expiredMsg); writeErr != nil {
 			logger.Log(logger.LevelInfo, map[string]string{logFieldClusterID: msg.ClusterID}, writeErr,
 				"sending watch expiry to client")
 		}
