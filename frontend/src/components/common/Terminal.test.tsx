@@ -61,6 +61,26 @@ describe('Terminal', () => {
     vi.useRealTimers();
   });
 
+  it('does not throw when the pod has no main containers', () => {
+    const pod = {
+      ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
+      spec: {
+        initContainers: [],
+        ephemeralContainers: [],
+      },
+    };
+    let unmount: (() => void) | undefined;
+
+    expect(() => {
+      ({ unmount } = render(
+        <TestContext>
+          <Terminal item={pod as any} open onClose={() => {}} />
+        </TestContext>
+      ));
+    }).not.toThrow();
+    unmount?.();
+  });
+
   it('does not throw when stream emits data after unmount (send/onData after cleanup)', async () => {
     const cancel = vi.fn();
     const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});

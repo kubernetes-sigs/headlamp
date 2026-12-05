@@ -554,7 +554,7 @@ export default function Terminal(props: TerminalProps) {
                 {t('glossary|Containers')}
               </MenuItem>
             )}
-            {item?.spec?.containers.map(({ name }) => (
+            {item?.spec?.containers?.map(({ name }) => (
               <MenuItem value={name} key={name}>
                 {name}
               </MenuItem>
