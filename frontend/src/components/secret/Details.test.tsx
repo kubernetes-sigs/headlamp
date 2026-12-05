@@ -18,12 +18,17 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Base64 } from 'js-base64';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import Secret from '../../lib/k8s/secret';
+import Secret, { KubeSecret } from '../../lib/k8s/secret';
 import { TestContext } from '../../test';
+import { DetailsViewSection } from '../DetailsViewSection/detailsViewSectionSlice';
 import SecretDetails from './Details';
 
+interface MockDetailsGridProps {
+  extraSections?: (item: Secret) => Array<DetailsViewSection | React.ReactNode>;
+}
+
 const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+  mockDetailsGrid: vi.fn<(props: MockDetailsGridProps) => void>(),
 }));
 
 vi.mock('../../redux/clusterActionSlice', async () => {
@@ -66,7 +71,7 @@ vi.mock('../common/SimpleTable', () => ({
 }));
 
 vi.mock('../common/Resource', () => ({
-  DetailsGrid: (props: any) => {
+  DetailsGrid: (props: MockDetailsGridProps) => {
     mockDetailsGrid(props);
     return null;
   },
@@ -83,16 +88,23 @@ vi.mock('../common/Resource', () => ({
 
 function makeSecret(
   data: Record<string, string>,
-  update: (updated: any) => Promise<unknown> = vi.fn().mockResolvedValue({})
+  update: (updated: KubeSecret) => Promise<unknown> = vi
+    .fn<(updated: KubeSecret) => Promise<unknown>>()
+    .mockResolvedValue({}),
+  resourceVersion?: string
 ) {
+  const metadata = resourceVersion
+    ? { name: 'my-secret', namespace: 'default', resourceVersion }
+    : { name: 'my-secret', namespace: 'default' };
+
   return {
-    metadata: { name: 'my-secret', namespace: 'default' },
+    metadata,
     type: 'Opaque',
     data,
     jsonData: {
       apiVersion: 'v1',
       kind: 'Secret',
-      metadata: { name: 'my-secret', namespace: 'default' },
+      metadata,
       type: 'Opaque',
       data,
     },
@@ -102,7 +114,23 @@ function makeSecret(
 
 function SectionHost({ item }: { item: Secret }) {
   const props = mockDetailsGrid.mock.calls[mockDetailsGrid.mock.calls.length - 1][0];
-  return props.extraSections(item)[0].section();
+  const sections = props.extraSections?.(item) ?? [];
+  const first = sections[0];
+  const Section =
+    first && typeof first === 'object' && 'section' in first
+      ? (first as DetailsViewSection).section
+      : first;
+
+  if (React.isValidElement(Section)) {
+    return Section;
+  }
+
+  if (typeof Section === 'function') {
+    const SectionComponent = Section as React.ComponentType<{ resource: Secret }>;
+    return <SectionComponent resource={item} />;
+  }
+
+  return null;
 }
 
 function renderSecretSection(item: Secret) {
@@ -230,7 +258,7 @@ describe('SecretDetails', () => {
 
   it('preserves newer edits made while a previous save is pending and allows saving the newer value', async () => {
     const resolvers: Array<() => void> = [];
-    const update = vi.fn(
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
       () =>
         new Promise<void>(resolve => {
           resolvers.push(resolve);
@@ -632,5 +660,220 @@ describe('SecretDetails', () => {
       </TestContext>
     );
     expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-C');
+  });
+
+  it('preserves component identity, edits, and synchronization state across parent and watch rerenders', async () => {
+    let resolveUpdate!: () => void;
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolveUpdate = resolve;
+        })
+    );
+
+    const initialSecret = makeSecret({ apiKey: Base64.encode('old-value') }, update);
+    const view = renderSecretSection(initialSecret);
+
+    const props = mockDetailsGrid.mock.calls[mockDetailsGrid.mock.calls.length - 1][0];
+    const sectionA = (props.extraSections?.(initialSecret)[0] as DetailsViewSection).section;
+    const sectionB = (
+      props.extraSections?.(
+        makeSecret({ apiKey: Base64.encode('other-value') }, update)
+      )[0] as DetailsViewSection
+    ).section;
+    expect(sectionA).toBe(sectionB);
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'edited-value' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Re-evaluate section via SectionHost with stale item data while pending
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('old-value') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('edited-value');
+
+    await act(async () => {
+      resolveUpdate();
+      await Promise.resolve();
+    });
+
+    // Stale watch event after save must still not overwrite because synchronization refs survived rerenders
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('old-value') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('edited-value');
+  });
+
+  it('preserves user edit back to the old baseline while a save is pending and watch delivers the pending payload', async () => {
+    let resolveA!: () => void;
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolveA = resolve;
+        })
+    );
+
+    const view = renderSecretSection(makeSecret({ apiKey: Base64.encode('old') }, update));
+
+    // Edit to A and submit save A
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Before A completes, edit back to the previous baseline 'old'
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'old' } });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+
+    // Watch delivers A before save A's onSuccess runs
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+
+    // Complete save A: user's newer 'old' edit must remain intact
+    await act(async () => {
+      resolveA();
+      await Promise.resolve();
+    });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+  });
+
+  it('preserves user edit back to the old baseline when the pending save fails', async () => {
+    let rejectA!: (err: Error) => void;
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectA = reject;
+        })
+    );
+
+    const view = renderSecretSection(makeSecret({ apiKey: Base64.encode('old') }, update));
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'old' } });
+
+    // Watch delivers A while save A is still pending
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+
+    await act(async () => {
+      rejectA(new Error('save A failed'));
+      await Promise.resolve();
+    });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+  });
+
+  it('accepts legitimate external update back to A after save A is superseded by B and fails', async () => {
+    let rejectA!: (err: Error) => void;
+    let resolveB!: () => void;
+    const update = vi
+      .fn<(updated: KubeSecret) => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectA = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveB = resolve;
+          })
+      );
+
+    const view = renderSecretSection(makeSecret({ apiKey: Base64.encode('old-value') }, update));
+
+    // 1. Submit save A
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // 2. Submit save B before A completes
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // 3. B succeeds, 4. A fails
+    await act(async () => {
+      resolveB();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      rejectA(new Error('save A failed'));
+      await Promise.resolve();
+    });
+
+    // Confirm B via watch so editor is clean
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-B') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // 5. External update changes the Secret back to value-A
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update)} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-A');
+  });
+
+  it('accepts legitimate external rollback to A with opaque non-numeric resourceVersion values', async () => {
+    const resolvers: Array<() => void> = [];
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old-value') }, update, 'opaque-rv-a0')
+    );
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Both A and B succeed on the server
+    await act(async () => {
+      resolvers[0]();
+      resolvers[1]();
+      await Promise.resolve();
+    });
+
+    // Watch confirms B with an opaque non-numeric resourceVersion
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('value-B') }, update, 'opaque-rv-b2')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // External controller rolls Secret back to value-A with another opaque resourceVersion
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('value-A') }, update, 'opaque-rv-01')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-A');
   });
 });
