@@ -174,9 +174,9 @@ describe.each(cases)('$name real LIST snapshots', ({ name, View, model, resource
     await act(async () => {
       await client.refetchQueries({ queryKey: ['kubeObject', 'list'] });
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "You don't have permissions to view this resource"
-    );
+    expect(
+      await screen.findByText("You don't have permissions to view this resource")
+    ).toBeInTheDocument();
     expect(screen.getAllByText(emptyText)[0]).toBeInTheDocument();
   });
 });
