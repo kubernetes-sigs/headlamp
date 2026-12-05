@@ -238,6 +238,16 @@ describe('Ingress class', () => {
       expect(rules[0].http!.paths).toEqual([]);
     });
 
+    it('creates a rule with empty paths when http has no paths', () => {
+      const data = JSON.parse(JSON.stringify(mockIngressData));
+      data.spec.rules = [{ host: 'empty-http.example.com', http: {} }];
+      const ingress = new Ingress(data);
+      const rules = ingress.getRules();
+      expect(rules).toHaveLength(1);
+      expect(rules[0].host).toBe('empty-http.example.com');
+      expect(rules[0].http!.paths).toEqual([]);
+    });
+
     it('preserves pathType on normalized paths', () => {
       const ingress = new Ingress(JSON.parse(JSON.stringify(mockIngressData)));
       const rules = ingress.getRules();
