@@ -402,7 +402,13 @@ func TestClusterScopedDrainRefreshesUserToken(t *testing.T) { //nolint:funlen //
 	})
 	cfg.OidcUseAccessToken = true
 	cfg.SessionTTL = 3600
-	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+oldToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		context.Background(),
+		cfg.Cache,
+		oldToken,
+		"refresh-user-token",
+		auth.RefreshTokenBinding{IssuerURL: issuer, ClientID: "test-client"},
+	))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
 		context.Background(), cfg.Cache, oldToken, "test-client", issuer,
 	))

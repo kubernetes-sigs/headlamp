@@ -16,7 +16,6 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/oauth2"
 )
 
 //nolint:funlen // Exercises credential rejection before a real refresh through the fully wrapped server handler.
@@ -70,8 +69,13 @@ func TestPortForwardValidatesAuthorizationBeforeRefresh(t *testing.T) {
 
 	oldToken := "e30." + base64.RawURLEncoding.EncodeToString(expiry) + ".signature"
 	require.True(t, auth.IsTokenAboutToExpire(oldToken))
-	cached := (&oauth2.Token{RefreshToken: "refresh"}).WithExtra(map[string]interface{}{"id_token": oldToken})
-	require.NoError(t, auth.CacheRefreshedToken(cached, "id_token", oldToken, "refresh", sessions))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(
+		t.Context(),
+		sessions,
+		oldToken,
+		"refresh",
+		auth.RefreshTokenBinding{IssuerURL: issuer.URL, ClientID: "test-client"},
+	))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
 		t.Context(), sessions, oldToken, "test-client", issuer.URL,
 	))
@@ -130,5 +134,21 @@ func TestPortForwardValidatesAuthorizationBeforeRefresh(t *testing.T) {
 		require.Equal(t, "Bearer alice", got)
 	case <-time.After(time.Second):
 		t.Fatal("renewed credential did not reach Kubernetes")
+	}
+
+	// Explicit expired Bearer token on a port-forward request must also preserve the refreshed token.
+	expiringReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/clusters/shared/portforward/list", nil)
+	expiringReq.Header.Set("Authorization", "Bearer "+oldToken)
+
+	expiringRes := httptest.NewRecorder()
+	handler.ServeHTTP(expiringRes, expiringReq)
+	require.Equal(t, http.StatusOK, expiringRes.Code)
+
+	select {
+	case got := <-seen:
+		require.Equal(t, "Bearer alice", got)
+	case <-time.After(time.Second):
+		t.Fatal("refreshed Bearer credential did not reach Kubernetes")
 	}
 }
