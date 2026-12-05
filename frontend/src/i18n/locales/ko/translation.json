@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "{{ itemsLength }}개 항목 스케일링 취소됨.",
   "Cancelled suspending CronJob {{ newItemName }}.": "CronJob {{ newItemName }} 일시중지 취소됨.",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "카테고리",
   "Certificate {{ index }}": "",

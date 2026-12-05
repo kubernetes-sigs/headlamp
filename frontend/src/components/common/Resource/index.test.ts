@@ -28,6 +28,7 @@ const avoidCheck = [
   'ErrorBoundary',
   'fetchLatestKubeObject',
   'logSeverityFilter',
+  'restartableResources',
   'CopyableCell',
   // Internal helpers shared by list/table consumers, deliberately kept out of the plugin API.
   'getResourceRowId',

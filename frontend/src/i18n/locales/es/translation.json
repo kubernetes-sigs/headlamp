@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "",
   "Cancelled suspending CronJob {{ newItemName }}.": "Cancelada la suspensión de CronJob {{ newItemName }}.",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "Categorías",
   "Certificate {{ index }}": "",

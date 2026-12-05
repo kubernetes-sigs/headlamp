@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "{{ itemsLength }} item Scale বাতিল।",
   "Cancelled suspending CronJob {{ newItemName }}.": "ক্রোনজব স্থগিত করা বাতিল {{ newItemName }}।",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "বিভাগ",
   "Certificate {{ index }}": "",

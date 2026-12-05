@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "",
   "Cancelled suspending CronJob {{ newItemName }}.": "Cron ジョブ {{ newItemName }} の一時停止をキャンセルしました。",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "カテゴリー",
   "Certificate {{ index }}": "",

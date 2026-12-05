@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "تم إلغاء تغيير حجم {{ itemsLength }} عنصر",
   "Cancelled suspending CronJob {{ newItemName }}.": "تم إلغاء تعليق CronJob {{ newItemName }}",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "الفئات",
   "Certificate {{ index }}": "",
