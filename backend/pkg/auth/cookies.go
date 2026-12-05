@@ -383,7 +383,7 @@ func SetMultiplexerOwnerCookie(
 	secure := IsSecureContext(r)
 
 	clusterHash := multiplexerCookieCluster(cluster)
-	if current := GetMultiplexerOwnerCookie(r, cluster); current != "" && current != ownerID {
+	if current := GetMultiplexerOwnerCookie(r, cluster); current != ownerID {
 		w.Header().Set(authChangeHeader, "1")
 	}
 

@@ -39,6 +39,7 @@ func TestMultiplexerOwnerReplacementSignalsAuthenticationChange(t *testing.T) {
 	// same API first, then replace it on the next request.
 	first := httptest.NewRecorder()
 	auth.SetMultiplexerOwnerCookie(first, request, "shared", "old-connection", "", 60)
+	require.Equal(t, "1", first.Header().Get("X-Headlamp-Auth-Changed"))
 
 	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/state", nil)
 	for _, cookie := range first.Result().Cookies() {
