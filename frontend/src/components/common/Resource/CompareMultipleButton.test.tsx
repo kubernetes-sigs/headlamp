@@ -39,8 +39,16 @@ vi.mock('./fetchLatestKubeObject', () => ({
 }));
 
 vi.mock('../ActionButton', () => ({
-  default: ({ onClick }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button onClick={onClick}>Compare</button>
+  default: ({
+    onClick,
+    iconButtonProps,
+  }: {
+    onClick: () => void;
+    iconButtonProps?: { disabled?: boolean };
+  }) => (
+    <button onClick={onClick} disabled={iconButtonProps?.disabled}>
+      Compare
+    </button>
   ),
 }));
 
@@ -178,5 +186,59 @@ describe('CompareMultipleButton', () => {
       modified: second.jsonData,
     });
     consoleErrorSpy.mockRestore();
+  });
+
+  it('disables the button while fetching and re-enables once resolved', async () => {
+    const resolvers: Array<(val: KubeObject) => void> = [];
+    const first = makeObject('a', 'staging');
+    const second = makeObject('b', 'staging');
+    mockFetchLatestKubeObject.mockImplementation(
+      () =>
+        new Promise<KubeObject>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    render(<CompareMultipleButton items={[first, second]} />);
+    const btn = screen.getByRole('button', { name: 'Compare' });
+    fireEvent.click(btn);
+    expect(btn).toBeDisabled();
+    expect(resolvers).toHaveLength(2);
+
+    resolvers[0](first);
+    resolvers[1](second);
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    expect(mockActivityLaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not launch an Activity if unmounted before fetches finish', async () => {
+    const resolvers: Array<(val: KubeObject) => void> = [];
+    const first = makeObject('a', 'staging');
+    const second = makeObject('b', 'staging');
+    mockFetchLatestKubeObject.mockImplementation(
+      () =>
+        new Promise<KubeObject>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    const { unmount } = render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(resolvers).toHaveLength(2);
+
+    unmount();
+    resolvers[0](first);
+    resolvers[1](second);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mockActivityLaunch).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when fewer than two comparable items are provided', () => {
+    render(<CompareMultipleButton items={[makeObject('a', 'staging')]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(mockFetchLatestKubeObject).not.toHaveBeenCalled();
+    expect(mockActivityLaunch).not.toHaveBeenCalled();
   });
 });

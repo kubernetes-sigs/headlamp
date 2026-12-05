@@ -22,16 +22,6 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import ResourceComparison from './ResourceComparison';
 
-// Monaco does not run in jsdom, so render the texts it receives instead.
-vi.mock('@monaco-editor/react', () => ({
-  DiffEditor: ({ original, modified }: { original: string; modified: string }) => (
-    <div>
-      <pre data-testid="diff-original">{original}</pre>
-      <pre data-testid="diff-modified">{modified}</pre>
-    </div>
-  ),
-}));
-
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
 function makeConfigMap(
@@ -77,21 +67,26 @@ describe('ResourceComparison', () => {
     );
 
     expect(screen.getByText('The objects are identical')).toBeInTheDocument();
+    expect(
+      screen.getByText('The objects are identical (excluding server-populated fields)')
+    ).toBeInTheDocument();
     expect(screen.getByText('staging / default / app-config')).toBeInTheDocument();
     expect(screen.getByText('prod / default / app-config')).toBeInTheDocument();
-    expect(screen.getByTestId('diff-original').textContent).not.toContain('uid');
-    expect(screen.getByTestId('diff-modified').textContent).not.toContain('resourceVersion');
+    expect(screen.getByText('+0')).toBeInTheDocument();
+    expect(screen.getByText('\u22120')).toBeInTheDocument();
   });
 
-  it('counts fields that differ on either side', () => {
-    renderComparison(
-      makeConfigMap('a', { LOG_LEVEL: 'info', ONLY_STAGING: 'x' }),
-      makeConfigMap('b', { LOG_LEVEL: 'debug', ONLY_PROD: 'y' })
+  it('renders GitHub-style diff lines and counts fields that differ on either side', () => {
+    const { container } = renderComparison(
+      makeConfigMap('a', { LOG_LEVEL: 'info', ONLY_STAGING: 'staging-val' }),
+      makeConfigMap('b', { LOG_LEVEL: 'debug', ONLY_PROD: 'prod-val' })
     );
 
     expect(screen.getByText('3 fields differ')).toBeInTheDocument();
-    expect(screen.getByTestId('diff-original').textContent).toContain('LOG_LEVEL: info');
-    expect(screen.getByTestId('diff-modified').textContent).toContain('LOG_LEVEL: debug');
+    expect(container.textContent).toContain('LOG_LEVEL: info');
+    expect(container.textContent).toContain('LOG_LEVEL: debug');
+    expect(container.textContent).toContain('ONLY_STAGING: staging-val');
+    expect(container.textContent).toContain('ONLY_PROD: prod-val');
   });
 
   it('uses the singular when one field differs', () => {
@@ -108,13 +103,13 @@ describe('ResourceComparison', () => {
     const modified = makeConfigMap('b', { A: '1', B: '2' });
     renderComparison(original, modified);
 
-    expect(screen.getByTestId('diff-original').textContent).toBe(
-      screen.getByTestId('diff-modified').textContent
-    );
+    expect(screen.getByText('The objects are identical')).toBeInTheDocument();
+    expect(screen.getByText('+0')).toBeInTheDocument();
+    expect(screen.getByText('\u22120')).toBeInTheDocument();
   });
 
   it('shows server-populated fields when asked', () => {
-    renderComparison(
+    const { container } = renderComparison(
       makeConfigMap('a', { LOG_LEVEL: 'info' }),
       makeConfigMap('b', { LOG_LEVEL: 'info' })
     );
@@ -123,7 +118,35 @@ describe('ResourceComparison', () => {
 
     // uid and resourceVersion differ.
     expect(screen.getByText('2 fields differ')).toBeInTheDocument();
-    expect(screen.getByTestId('diff-original').textContent).toContain('uid: a');
-    expect(screen.getByTestId('diff-modified').textContent).toContain('uid: b');
+    expect(container.textContent).toContain('uid: a');
+    expect(container.textContent).toContain('uid: b');
+  });
+
+  it('swaps original and modified sides when Swap sides is clicked', () => {
+    renderComparison(
+      makeConfigMap('a', { LOG_LEVEL: 'info', ONLY_STAGING: 'x' }),
+      makeConfigMap('b', { LOG_LEVEL: 'debug' })
+    );
+
+    // Initially: staging has 2 lines vs prod 1 line -> +1, -2.
+    expect(screen.getByText('+1')).toBeInTheDocument();
+    expect(screen.getByText('\u22122')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Swap sides' }));
+
+    // After swapping: +2, -1.
+    expect(screen.getByText('+2')).toBeInTheDocument();
+    expect(screen.getByText('\u22121')).toBeInTheDocument();
+  });
+
+  it('supports switching to Unified mode inside the comparison view', () => {
+    renderComparison(
+      makeConfigMap('a', { LOG_LEVEL: 'info' }),
+      makeConfigMap('b', { LOG_LEVEL: 'debug' })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unified' }));
+    expect(screen.getAllByTestId('diff-unified-row').length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId('diff-split-row')).toHaveLength(0);
   });
 });

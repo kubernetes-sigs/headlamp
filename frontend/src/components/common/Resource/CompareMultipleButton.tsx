@@ -15,7 +15,7 @@
  */
 
 import { Icon } from '@iconify/react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { Activity } from '../../activity/Activity';
@@ -70,47 +70,63 @@ export interface CompareMultipleButtonProps {
 }
 
 /**
- * Opens a read-only side-by-side diff of two selected objects of the same kind in an Activity.
+ * Opens a read-only GitHub-style diff of two selected objects of the same kind in an Activity.
  */
 export default function CompareMultipleButton({ items, buttonStyle }: CompareMultipleButtonProps) {
   const { t } = useTranslation(['translation']);
   const launchRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const launchComparison = useCallback(async () => {
     if (!canCompareResources(items)) {
       return;
     }
     const requestId = ++launchRequestRef.current;
-    const [first, second] = await Promise.all(items.map(fetchLatestOrCurrent));
-    if (requestId !== launchRequestRef.current) {
-      return;
-    }
+    setIsLoading(true);
+    try {
+      const [first, second] = await Promise.all(items.map(fetchLatestOrCurrent));
+      if (!mountedRef.current || requestId !== launchRequestRef.current) {
+        return;
+      }
 
-    const activityId = `compare-${first.metadata.uid}-${second.metadata.uid}`;
-    Activity.close(activityId);
-    Activity.launch({
-      id: activityId,
-      // Comparing the same object across clusters or namespaces is the usual case, so only name
-      // it once when both names match.
-      title:
-        first.metadata.name === second.metadata.name
-          ? t('translation|Compare {{name}}', { name: first.metadata.name })
-          : t('translation|Compare {{first}} and {{second}}', {
-              first: first.metadata.name,
-              second: second.metadata.name,
-            }),
-      cluster: first.cluster === second.cluster ? first.cluster : undefined,
-      icon: <Icon icon="mdi:compare-horizontal" />,
-      location: 'full',
-      content: (
-        <ResourceComparison
-          original={first.jsonData}
-          modified={second.jsonData}
-          originalLabel={getComparisonLabel(first)}
-          modifiedLabel={getComparisonLabel(second)}
-        />
-      ),
-    });
+      const activityId = `compare-${first.metadata.uid}-${second.metadata.uid}`;
+      Activity.close(activityId);
+      Activity.launch({
+        id: activityId,
+        // Comparing the same object across clusters or namespaces is the usual case, so only name
+        // it once when both names match.
+        title:
+          first.metadata.name === second.metadata.name
+            ? t('translation|Compare {{name}}', { name: first.metadata.name })
+            : t('translation|Compare {{first}} and {{second}}', {
+                first: first.metadata.name,
+                second: second.metadata.name,
+              }),
+        cluster: first.cluster === second.cluster ? first.cluster : undefined,
+        icon: <Icon icon="mdi:compare-horizontal" />,
+        location: 'full',
+        content: (
+          <ResourceComparison
+            original={first.jsonData}
+            modified={second.jsonData}
+            originalLabel={getComparisonLabel(first)}
+            modifiedLabel={getComparisonLabel(second)}
+          />
+        ),
+      });
+    } finally {
+      if (mountedRef.current && requestId === launchRequestRef.current) {
+        setIsLoading(false);
+      }
+    }
   }, [items, t]);
 
   return (
@@ -119,6 +135,7 @@ export default function CompareMultipleButton({ items, buttonStyle }: CompareMul
       buttonStyle={buttonStyle}
       onClick={launchComparison}
       icon="mdi:compare-horizontal"
+      iconButtonProps={{ disabled: isLoading }}
     />
   );
 }

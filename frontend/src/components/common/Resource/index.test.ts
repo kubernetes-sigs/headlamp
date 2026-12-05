@@ -33,8 +33,9 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
-  // Internal helpers for `LastAppliedDiff`.
+  // Internal helpers for `LastAppliedDiff` and `ResourceDiffView`.
   'lastAppliedConfiguration',
+  'yamlDiff',
 ];
 
 const checkExports = [
@@ -60,6 +61,7 @@ const checkExports = [
   'PortForward',
   'Resource',
   'ResourceComparison',
+  'ResourceDiffView',
   'ResourceListView',
   'ResourceTable',
   'ResourceTableMultiActions',
