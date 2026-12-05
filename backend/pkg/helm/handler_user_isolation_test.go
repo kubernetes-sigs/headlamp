@@ -230,7 +230,7 @@ func TestHandlerForUserBoundsAndReclaimsInactiveStores(t *testing.T) {
 	assert.DirExists(t, trusted.RepositoryCache)
 }
 
-func TestHandlerForUserEvictsInactiveSavedDynamicRepositories(t *testing.T) {
+func TestHandlerForUserRetainsSavedDynamicRepositoriesAtCapacity(t *testing.T) {
 	previousLimit := maxUserRepositoryStores
 	maxUserRepositoryStores = 1
 
@@ -251,11 +251,9 @@ func TestHandlerForUserEvictsInactiveSavedDynamicRepositories(t *testing.T) {
 	require.NoError(t, repositories.WriteFile(alice.RepositoryConfig, privateRepositoryFileMode))
 	alice.ReleaseUser()
 
-	bob, err := baseHandler.ForUser("bob", false)
-	require.NoError(t, err)
-	t.Cleanup(bob.ReleaseUser)
-	assert.NoDirExists(t, filepath.Dir(alice.RepositoryConfig))
-	assert.DirExists(t, filepath.Dir(bob.RepositoryConfig))
+	_, err = baseHandler.ForUser("bob", false)
+	require.ErrorContains(t, err, "maximum dynamic Helm user repository stores")
+	assert.FileExists(t, alice.RepositoryConfig)
 }
 
 func TestHandlerForUserRetainsTrustedSavedStoresAboveSoftTarget(t *testing.T) {
@@ -403,6 +401,43 @@ func TestHandlerForUserEvictsInactiveStoreOnIncomingLeaseStripe(t *testing.T) {
 
 	assert.NoDirExists(t, filepath.Dir(alice.RepositoryConfig))
 	assert.DirExists(t, filepath.Dir(bob.RepositoryConfig))
+}
+
+func TestUserRepositoryAdmissionQueuesWithoutFileLockPollingDelay(t *testing.T) {
+	configUsersRoot := filepath.Join(t.TempDir(), "dynamic-users")
+	require.NoError(t, os.MkdirAll(configUsersRoot, privateRepositoryFolderMode))
+
+	first, err := acquireUserRepositoryAdmissionLock(configUsersRoot)
+	require.NoError(t, err)
+
+	acquired := make(chan *userRepositoryAdmissionLock, 1)
+
+	go func() {
+		lock, lockErr := acquireUserRepositoryAdmissionLock(configUsersRoot)
+		if lockErr != nil {
+			t.Errorf("acquiring queued admission lock: %v", lockErr)
+		}
+
+		acquired <- lock
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("same-process admission did not wait for the first lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	releasedAt := time.Now()
+	first.Unlock()
+
+	select {
+	case second := <-acquired:
+		require.NotNil(t, second)
+		second.Unlock()
+		assert.Less(t, time.Since(releasedAt), 500*time.Millisecond)
+	case <-time.After(750 * time.Millisecond):
+		t.Fatal("same-process admission waited for the file-lock retry interval")
+	}
 }
 
 func TestHandlerForUserProvisionsAdminTemplate(t *testing.T) {

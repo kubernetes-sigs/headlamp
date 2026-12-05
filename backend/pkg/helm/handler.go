@@ -61,6 +61,7 @@ var (
 	maxActionStatusNamespaceLength                                    = 63
 	userRepositoryStoreMu          sync.Mutex
 	activeUserRepositoryStores     = map[string]int{}
+	userRepositoryAdmissionLocks   [64]sync.Mutex
 	actionStatusAliasMu            sync.Mutex
 )
 
@@ -82,6 +83,7 @@ type Handler struct {
 	userRepositoryStoreLease *userRepositoryStoreLease
 	actionStatusScope        string
 	userRepositoryStoreID    string
+	chartDownloadOwnerID     string
 }
 
 // NewActionConfig builds Helm's Kubernetes action configuration for namespace.
@@ -203,6 +205,7 @@ func (h *Handler) ForUser(
 		Cache:                 h.Cache,
 		actionStatusScope:     userKey,
 		userRepositoryStoreID: filepath.Join(configRoot, userKey),
+		chartDownloadOwnerID:  sha256Hex(username),
 	}
 
 	storeLease, err := reserveUserRepositoryStore(userKey, configRoot, cacheRoot)
@@ -234,6 +237,12 @@ func (h *Handler) ForUser(
 	}
 
 	return userHandler, nil
+}
+
+func sha256Hex(value string) string {
+	sum := sha256.Sum256([]byte(value))
+
+	return hex.EncodeToString(sum[:])
 }
 
 // secureUserRepositoryPaths repairs permissions on an existing scoped store so
@@ -424,13 +433,36 @@ func acquireUserRepositoryStoreLease(
 	return lock, nil
 }
 
+// userRepositoryAdmissionLock releases the process and file admission barriers.
+type userRepositoryAdmissionLock struct {
+	processLock *sync.Mutex
+	fileLock    *flock.Flock
+}
+
+func (l *userRepositoryAdmissionLock) Unlock() {
+	_ = l.fileLock.Unlock()
+	l.processLock.Unlock()
+}
+
+// userRepositoryAdmissionProcessLock prevents same-process callers from
+// polling the cross-process flock every second while another admission waits.
+func userRepositoryAdmissionProcessLock(configUsersRoot string) *sync.Mutex {
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(filepath.Clean(configUsersRoot)))
+
+	return &userRepositoryAdmissionLocks[sum.Sum32()%uint32(len(userRepositoryAdmissionLocks))]
+}
+
 // acquireUserRepositoryAdmissionLock serializes store admission and eviction
 // across Headlamp processes sharing one Helm configuration volume.
-func acquireUserRepositoryAdmissionLock(configUsersRoot string) (*flock.Flock, error) {
+func acquireUserRepositoryAdmissionLock(configUsersRoot string) (*userRepositoryAdmissionLock, error) {
 	lockPath := configUsersRoot + ".admission.lock"
 	if err := os.MkdirAll(filepath.Dir(lockPath), privateRepositoryFolderMode); err != nil {
 		return nil, err
 	}
+
+	processLock := userRepositoryAdmissionProcessLock(configUsersRoot)
+	processLock.Lock()
 
 	lock := flock.New(lockPath)
 
@@ -439,28 +471,35 @@ func acquireUserRepositoryAdmissionLock(configUsersRoot string) (*flock.Flock, e
 
 	locked, err := lock.TryLockContext(ctx, time.Second)
 	if err := ensureRepositoryFileLocked(locked, err); err != nil {
+		processLock.Unlock()
+
 		return nil, err
 	}
 
-	return lock, nil
+	return &userRepositoryAdmissionLock{
+		processLock: processLock,
+		fileLock:    lock,
+	}, nil
 }
 
-// trustedRepositoryStoreIsNonEvictable preserves operator-provisioned stores,
-// including an empty config that records deliberate repository removal.
-func trustedRepositoryStoreIsNonEvictable(configUsersRoot, storeName string) bool {
-	if filepath.Base(configUsersRoot) != "users" {
-		return false
+// repositoryStoreHasDurableState reports whether a store has a saved config.
+// The file's existence is durable state even when it is empty or malformed;
+// quota admission must never delete that state on behalf of another request.
+func repositoryStoreHasDurableState(configUsersRoot, storeName string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(configUsersRoot, storeName, "repositories.yaml"))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
 	}
-
-	_, err := os.Stat(filepath.Join(configUsersRoot, storeName, "repositories.yaml"))
-
-	return err == nil || !errors.Is(err, os.ErrNotExist)
 }
 
 // evictInactiveUserRepositoryStore reports whether it removed the oldest
-// inactive store in one root. Trusted stores with saved data are retained.
-// Dynamic stores are reclaimable because they originate from untrusted
-// connection identities and may otherwise fill the hard admission limit.
+// inactive cache-only store in one root. A saved repository config is durable
+// state and is retained even in caller-controlled dynamic roots.
 func evictInactiveUserRepositoryStore(
 	stores []userRepositoryStoreEntry,
 	configUsersRoot, cacheUsersRoot string,
@@ -487,22 +526,14 @@ func evictInactiveUserRepositoryStore(
 			return false, err
 		}
 
-		repositoryConfig := filepath.Join(configUsersRoot, store.name, "repositories.yaml")
-
-		if trustedRepositoryStoreIsNonEvictable(configUsersRoot, store.name) {
+		hasDurableState, err := repositoryStoreHasDurableState(configUsersRoot, store.name)
+		if err != nil {
 			_ = lease.Unlock()
-			continue
+
+			return false, err
 		}
 
-		repoFile, err := repo.LoadFile(repositoryConfig)
-		if err == nil &&
-			len(repoFile.Repositories) != 0 &&
-			filepath.Base(configUsersRoot) != "dynamic-users" {
-			_ = lease.Unlock()
-			continue
-		}
-
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if hasDurableState {
 			_ = lease.Unlock()
 			continue
 		}
@@ -521,8 +552,9 @@ func evictInactiveUserRepositoryStore(
 	return false, nil
 }
 
-// admitNewUserRepositoryStore applies eviction and the dynamic-root hard cap
-// while the caller holds the cross-process root admission lock.
+// admitNewUserRepositoryStore reclaims cache-only stores and applies the
+// dynamic-root hard cap. Durable stores are never eviction candidates; when
+// they fill the cap, admission fails until an operator or owner retires them.
 func admitNewUserRepositoryStore(configUsersRoot, cacheUsersRoot string) error {
 	stores, err := listUserRepositoryStores(configUsersRoot)
 	if err != nil {
@@ -546,9 +578,9 @@ func admitNewUserRepositoryStore(configUsersRoot, cacheUsersRoot string) error {
 }
 
 // reserveUserRepositoryStore evicts cache-only stores before admitting a new key.
-// Trusted saved stores are retained even above the soft target; caller-supplied
-// dynamic stores use a hard bound to prevent arbitrary identities from consuming
-// persistent storage forever.
+// Saved stores survive quota pressure. Operator-trusted roots use a soft target;
+// caller-supplied dynamic roots reject new identities when durable state fills
+// the hard cap rather than deleting another user's saved repositories.
 func reserveUserRepositoryStore(
 	userKey, configUsersRoot, cacheUsersRoot string,
 ) (*userRepositoryStoreLease, error) {
@@ -577,7 +609,7 @@ func reserveUserRepositoryStore(
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = admissionLock.Unlock() }()
+	defer admissionLock.Unlock()
 
 	_, statErr = os.Stat(storePath)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
