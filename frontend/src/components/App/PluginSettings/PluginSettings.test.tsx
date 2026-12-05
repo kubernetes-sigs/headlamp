@@ -69,6 +69,31 @@ function renderPluginSettings(
 }
 
 describe('PluginSettingsPure', () => {
+  it('sorts installed plugins alphabetically by displayed name', () => {
+    renderPluginSettings({
+      plugins: [
+        { ...createPlugins(1)[0], name: '@scope/zeta' },
+        { ...createPlugins(1)[0], name: 'alpha' },
+        { ...createPlugins(1)[0], name: 'plugin 10' },
+        { ...createPlugins(1)[0], name: 'plugin 2' },
+        { ...createPlugins(1)[0], name: 'Beta' },
+        { ...createPlugins(1)[0], name: 'beta' },
+      ],
+    });
+
+    expect(
+      Array.from(screen.getByRole('table').querySelectorAll('tbody tr')).map(row => row.textContent)
+    ).toEqual([
+      expect.stringContaining('alpha'),
+      expect.stringContaining('Beta'),
+      expect.stringContaining('beta'),
+      expect.stringContaining('plugin 2'),
+      expect.stringContaining('plugin 10'),
+      expect.stringContaining('zeta'),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Save & Apply' })).toBeNull();
+  });
+
   it('runs the packaged-desktop story interaction against a populated table', async () => {
     const { PackagedDesktopDevelopmentMode } = composeStories(pluginSettingsStories);
     const { container } = render(
