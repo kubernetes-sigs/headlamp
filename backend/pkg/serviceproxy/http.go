@@ -38,6 +38,29 @@ func newServiceTransport(responseHeaderTimeout time.Duration) *http.Transport {
 	return transport
 }
 
+const maxRedirects = 10
+
+// newServiceClient returns a client with no whole-request timeout, so long
+// response bodies are not truncated. Redirect response bodies are closed
+// before the client drains them, so a redirect that stalls its body cannot
+// block the follow-up request.
+func newServiceClient() *http.Client {
+	return &http.Client{
+		Transport: serviceTransport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+
+			if req.Response != nil {
+				_ = req.Response.Body.Close()
+			}
+
+			return nil
+		},
+	}
+}
+
 // HTTPGetStream sends an HTTP GET request to the specified URI and forwards the
 // upstream status code, Content-Type, and response body into w. The body is
 // never fully buffered, so an upstream that returns an arbitrarily large
@@ -45,7 +68,7 @@ func newServiceTransport(responseHeaderTimeout time.Duration) *http.Transport {
 func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error {
 	setResponseSecurityHeaders(w)
 
-	cli := &http.Client{Transport: serviceTransport}
+	cli := newServiceClient()
 
 	logger.Log(logger.LevelInfo, nil, nil, fmt.Sprintf("make request to %s", uri))
 

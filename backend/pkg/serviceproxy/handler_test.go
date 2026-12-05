@@ -293,6 +293,71 @@ func TestHandleServiceProxyStreamsBodyPastResponseHeaderTimeout(t *testing.T) {
 	assert.Equal(t, "first,second", string(body))
 }
 
+func TestServiceClientHasNoWholeRequestTimeout(t *testing.T) {
+	cli := newServiceClient()
+
+	assert.Zero(t, cli.Timeout, "a whole-request timeout would truncate long response bodies")
+	assert.Same(t, serviceTransport, cli.Transport)
+	assert.Positive(t, serviceTransport.ResponseHeaderTimeout)
+}
+
+func TestHandleServiceProxyFollowsRedirectWithStalledBody(t *testing.T) {
+	release := make(chan struct{})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			_, _ = w.Write([]byte("redirected"))
+
+			return
+		}
+
+		w.Header().Set("Location", "/target")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusFound)
+		_ = http.NewResponseController(w).Flush()
+
+		// Stall the redirect body until the test finishes.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	type result struct {
+		statusCode int
+		body       []byte
+		err        error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		done <- result{statusCode, body, err}
+	}()
+
+	select {
+	case res := <-done:
+		require.NoError(t, res.err)
+		assert.Equal(t, http.StatusOK, res.statusCode)
+		assert.Equal(t, "redirected", string(res.body))
+	case <-time.After(5 * time.Second):
+		t.Fatal("redirect with a stalled body blocked the request")
+	}
+}
+
+func TestHandleServiceProxyStopsAfterTooManyRedirects(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, r.URL.Path, http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusInternalServerError, statusCode)
+	assert.Contains(t, string(body), "stopped after 10 redirects")
+}
+
 func TestHandleServiceProxyTimesOutWaitingForResponseHeaders(t *testing.T) {
 	useResponseHeaderTimeout(t, 100*time.Millisecond)
 
