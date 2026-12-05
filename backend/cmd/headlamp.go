@@ -2152,6 +2152,17 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
 			}
 
+			// Shared stateless ownership is validated with the trusted hosting
+			// connection. Resolve OIDC renewal from that same operator-owned
+			// context before any SelfSubjectReview uses a potentially expired
+			// caller cookie.
+			if c.UseInCluster && request.Header.Get("KUBECONFIG") != "" {
+				trusted, trustedErr := c.trustedAuthenticationContext(cluster)
+				if trustedErr == nil {
+					return trusted, nil
+				}
+			}
+
 			contextKey, err := c.getContextKeyForRequest(request)
 			if err != nil {
 				return nil, err
