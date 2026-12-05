@@ -60,9 +60,9 @@ import StatefulSet from '../../../../lib/k8s/statefulSet';
 import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
 import ValidatingWebhookConfiguration from '../../../../lib/k8s/validatingWebhookConfiguration';
-import { useNamespaces } from '../../../../redux/filterSlice';
 import { useTypedSelector } from '../../../../redux/hooks';
 import { GraphEdge, GraphNode, Relation } from '../../graph/graphModel';
+import { useGraphNamespaces } from '../../useGraphNamespaces';
 import { makeCRSourceId, makeKubeSourceId } from './graphDefinitionUtils';
 import { BUILT_IN_RELATION_IDS } from './relationIds';
 
@@ -508,7 +508,7 @@ const podToOwner = makeOwnerRelation(Pod);
 const replicaSetToOwner = makeOwnerRelation(ReplicaSet);
 
 const useGetCRToOwnerRelations = () => {
-  const namespace = useNamespaces();
+  const namespace = useGraphNamespaces();
   const { items: crds } = CustomResourceDefinition.useList({ namespace });
 
   return useMemo(() => {

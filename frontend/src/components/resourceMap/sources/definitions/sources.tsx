@@ -84,9 +84,9 @@ import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
 import ValidatingWebhookConfiguration from '../../../../lib/k8s/validatingWebhookConfiguration';
 import VPA from '../../../../lib/k8s/vpa';
-import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
 import { getKindGroupColor, KubeIcon } from '../../kubeIcon/KubeIcon';
+import { useGraphNamespaces } from '../../useGraphNamespaces';
 import { makeKubeObjectNode } from '../GraphSources';
 import { makeCRSourceId, makeKubeSourceId } from './graphDefinitionUtils';
 
@@ -117,7 +117,7 @@ const makeKubeSource = (cl: KubeObjectClass, clusters?: string[]): GraphSource =
   label: cl.apiName,
   icon: <KubeIcon kind={cl.kind as any} apiGroup={cl.apiGroupName} />,
   useData() {
-    const [items] = cl.useList({ namespace: useNamespaces(), clusters });
+    const [items] = cl.useList({ namespace: useGraphNamespaces(), clusters });
 
     return useMemo(() => (items ? { nodes: items?.map(makeKubeObjectNode) } : null), [items]);
   },
@@ -135,7 +135,7 @@ const makeVersionedKubeSource = (
   label: cl.apiName,
   icon: <KubeIcon kind={cl.kind as any} apiGroup={cl.apiGroupName} />,
   useData() {
-    const items = useListPerVersion(cl, clustersByVersion, useNamespaces());
+    const items = useListPerVersion(cl, clustersByVersion, useGraphNamespaces());
 
     return useMemo(() => (items ? { nodes: items.map(makeKubeObjectNode) } : null), [items]);
   },
@@ -192,7 +192,7 @@ const generateCRSources = (crds: CRD[], vpaEnabled: boolean): GraphSource[] => {
 
 export function useGetAllSources(): GraphSource[] {
   const { t } = useTranslation(['glossary']);
-  const namespaces = useNamespaces();
+  const namespaces = useGraphNamespaces();
   const { items: CustomResourceDefinition } = CRD.useList({ namespace: namespaces });
   const cluster = useCluster();
   const selectedClusters = useSelectedClusters();
