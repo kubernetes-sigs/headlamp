@@ -15,8 +15,28 @@
  */
 
 import { Base64 } from 'js-base64';
+import { getCluster } from '../cluster';
+import { clusterRequest, put } from './api/v1/clusterRequests';
+import { getApiRoot } from './api/v1/formatUrl';
+import type { ApiError } from './api/v2/ApiError';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
+
+export const DEFAULT_APPROVE_REASON = 'HeadlampApprove';
+export const DEFAULT_APPROVE_MESSAGE = 'This CSR was approved by Headlamp';
+export const DEFAULT_DENY_REASON = 'HeadlampDeny';
+export const DEFAULT_DENY_MESSAGE = 'This CSR was denied by Headlamp';
+
+const MAX_APPROVAL_RETRIES = 5;
+
+export interface CSRApprovalOptions {
+  /** Short machine-readable reason recorded on the approval condition. */
+  reason?: string;
+  /** Human-readable explanation recorded on the approval condition. */
+  message?: string;
+  /** Cluster to send the approval update to; defaults to this object's cluster. */
+  cluster?: string;
+}
 
 /**
  * A condition on a signing request. Unlike most Kubernetes conditions these carry a
@@ -160,6 +180,127 @@ class CertificateSigningRequest extends KubeObject<KubeCertificateSigningRequest
   get certificatePEM(): string {
     return decodeBase64(this.status?.certificate);
   }
+
+  /**
+   * Checks whether the current user has `approve` permission on
+   * `certificates.k8s.io/signers` for `signerName` or its `<domain>/*` grant,
+   * matching Kubernetes' CSR approval admission controller.
+   */
+  static async canApproveSigner(signerName: string, cluster?: string): Promise<boolean> {
+    const candidates = getSignerPermissionNames(signerName);
+    for (const name of candidates) {
+      const res = await KubeObject.fetchAuthorization(
+        {
+          group: 'certificates.k8s.io',
+          resource: 'signers',
+          verb: 'approve',
+          name,
+        },
+        cluster
+      );
+      if (res?.status?.allowed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async updateApproval(
+    type: 'Approved' | 'Denied',
+    defaultReason: string,
+    defaultMessage: string,
+    options?: CSRApprovalOptions
+  ): Promise<KubeCertificateSigningRequest> {
+    const targetCluster = options?.cluster || this.cluster || undefined;
+    const effectiveCluster = targetCluster || getCluster() || '';
+    const expectedUid = this.metadata.uid;
+    const apiRoot = getApiRoot('certificates.k8s.io', 'v1');
+    const csrUrl = `${apiRoot}/${CertificateSigningRequest.apiName}/${encodeURIComponent(
+      this.getName()
+    )}`;
+    const approvalUrl = `${csrUrl}/approval`;
+
+    for (let attempt = 0; attempt < MAX_APPROVAL_RETRIES; attempt++) {
+      const latestData = (await clusterRequest(csrUrl, {
+        cluster: effectiveCluster,
+        autoLogoutOnAuthError: true,
+      })) as KubeCertificateSigningRequest;
+      const latest = new CertificateSigningRequest(latestData, targetCluster);
+
+      if (expectedUid && latest.metadata?.uid !== expectedUid) {
+        throw new Error(
+          `CertificateSigningRequest ${this.getName()} was replaced and no longer matches the original request.`
+        );
+      }
+
+      if (latest.state !== 'Pending') {
+        throw new Error(
+          `CertificateSigningRequest ${this.getName()} is no longer Pending (current state: ${
+            latest.state
+          }).`
+        );
+      }
+
+      const existingConditions = latest.conditions.filter(condition => condition.type !== type);
+      const updatedCSR: KubeCertificateSigningRequest = {
+        ...latest.jsonData,
+        status: {
+          ...latest.jsonData.status,
+          conditions: [
+            ...existingConditions,
+            {
+              type,
+              status: 'True',
+              reason: options?.reason?.trim() || defaultReason,
+              message: options?.message?.trim() || defaultMessage,
+              lastUpdateTime: new Date().toISOString(),
+            },
+          ],
+        },
+      };
+
+      try {
+        return await put(approvalUrl, updatedCSR, true, { cluster: targetCluster });
+      } catch (err) {
+        const isConflict = (err as ApiError)?.status === 409;
+        if (!isConflict || attempt === MAX_APPROVAL_RETRIES - 1) {
+          throw err;
+        }
+      }
+    }
+
+    throw new Error(`Failed to update CertificateSigningRequest ${this.getName()} after retries.`);
+  }
+
+  /** Approves this signing request via the `/approval` subresource. */
+  approve(options?: CSRApprovalOptions): Promise<KubeCertificateSigningRequest> {
+    return this.updateApproval(
+      'Approved',
+      DEFAULT_APPROVE_REASON,
+      DEFAULT_APPROVE_MESSAGE,
+      options
+    );
+  }
+
+  /** Denies this signing request via the `/approval` subresource. */
+  deny(options?: CSRApprovalOptions): Promise<KubeCertificateSigningRequest> {
+    return this.updateApproval('Denied', DEFAULT_DENY_REASON, DEFAULT_DENY_MESSAGE, options);
+  }
+}
+
+function getSignerPermissionNames(signerName: string): string[] {
+  if (!signerName) {
+    return [];
+  }
+  const names = [signerName];
+  const slashIndex = signerName.indexOf('/');
+  if (slashIndex > 0) {
+    const wildcard = `${signerName.slice(0, slashIndex)}/*`;
+    if (wildcard !== signerName) {
+      names.push(wildcard);
+    }
+  }
+  return names;
 }
 
 function decodeBase64(value: string | undefined): string {
