@@ -49,6 +49,13 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const clustersToConfig: NonNullable<ConfigState['clusters']> = {};
   config?.clusters.forEach((cluster: Cluster) => {
     const name = cluster.meta_data?.extensions?.headlamp_info?.customName || cluster.name;
+    if (
+      cluster.meta_data?.source === 'dynamic_cluster' &&
+      cluster.meta_data?.isStateless === true
+    ) {
+      return;
+    }
+
     clustersToConfig[name] = { ...cluster, name };
   });
 
