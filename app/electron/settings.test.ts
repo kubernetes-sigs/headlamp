@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   areDevelopmentPluginsEnabled,
   loadSettings,
@@ -108,5 +108,29 @@ describe('settings load/save', () => {
     setDevelopmentPluginsEnabled(true, filePath);
 
     expect(loadSettings(filePath)).toEqual({ developmentPlugins: true });
+  });
+  it('keeps the existing settings when writing new settings fails', () => {
+    const saved = { confirmedCommands: { 'plugin-a': { minikube: true } } };
+    saveSettings(filePath, saved);
+    const realWriteFileSync = fs.writeFileSync;
+    const writeFileSync = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data) => {
+      realWriteFileSync(file, String(data).slice(0, 10));
+      throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    });
+
+    try {
+      expect(() => saveSettings(filePath, { ...saved, mcp: { enabled: true } })).toThrow(
+        'no space left on device'
+      );
+    } finally {
+      writeFileSync.mockRestore();
+    }
+
+    expect(loadSettings(filePath)).toEqual(saved);
+    expect(
+      fs
+        .readdirSync(path.dirname(filePath))
+        .filter(name => name.startsWith(path.basename(filePath)))
+    ).toEqual([path.basename(filePath)]);
   });
 });
