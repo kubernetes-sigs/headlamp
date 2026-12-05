@@ -148,26 +148,6 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 	return nil
 }
 
-func (c *HeadlampConfig) statelessContextsForPublicNameOwner(
-	clusterName, ownerID string,
-) []*kubeconfig.Context {
-	contexts, err := c.KubeConfigStore.GetContexts()
-	if err != nil {
-		return nil
-	}
-
-	matches := make([]*kubeconfig.Context, 0, 1)
-
-	for _, context := range contexts {
-		if context.Internal && context.OwnerID == ownerID &&
-			publicStatelessClusterName(context) == clusterName {
-			matches = append(matches, context)
-		}
-	}
-
-	return matches
-}
-
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
@@ -480,24 +460,7 @@ func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string
 		return key
 	}
 
-	if !c.hasStatelessContext(clusterName) {
-		return clusterName
-	}
-
-	ownerID, err := c.dynamicOwnerID(r, clusterName)
-	if err != nil {
-		// The request may target an ordinary trusted connection, not a
-		// cached stateless connection. Falling back to that source is safe
-		// because the authenticated routing key was not selected.
-		return clusterName
-	}
-
-	connectionID, found := c.statelessConnectionForOwner(clusterName, ownerID)
-	if !found {
-		return clusterName
-	}
-
-	return statelessContextKey(clusterName, connectionID)
+	return clusterName
 }
 
 func isKubeconfigOwnerCapability(ownerID string) bool {
@@ -567,57 +530,6 @@ func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOw
 			return "", errors.New("invalid stateless WebSocket capability")
 		}
 
-		if !c.hasStatelessContext(clusterName) {
-			return "", nil
-		}
-
-		ownerID, err := c.dynamicOwnerID(r, clusterName)
-		if err != nil {
-			return "", err
-		}
-
-		connectionID, found := c.statelessConnectionForOwner(clusterName, ownerID)
-		if !found {
-			// Another caller's cached entry does not make a trusted global
-			// connection stateless. Preserve the normal global route.
-			return "", nil
-		}
-
-		return connectionID, nil
+		return "", nil
 	}
-}
-
-func (c *HeadlampConfig) statelessConnectionForOwner(
-	clusterName, ownerID string,
-) (string, bool) {
-	contexts := c.statelessContextsForPublicNameOwner(clusterName, ownerID)
-	if len(contexts) != 1 {
-		return "", false
-	}
-
-	connectionID := contexts[0].ConnectionID
-	if connectionID == "" {
-		// Contexts created by older clients used the authenticated owner
-		// as the only key. This remains valid within a running upgrade.
-		connectionID = ownerID
-	}
-
-	return connectionID, true
-}
-
-func (c *HeadlampConfig) hasStatelessContext(clusterName string) bool {
-	contexts, err := c.KubeConfigStore.GetContexts()
-	if err != nil {
-		return false
-	}
-
-	prefix := clusterName + statelessContextKeySep
-	for _, context := range contexts {
-		if context.Internal && context.Source == kubeconfig.DynamicCluster &&
-			strings.HasPrefix(context.Name, prefix) {
-			return true
-		}
-	}
-
-	return false
 }

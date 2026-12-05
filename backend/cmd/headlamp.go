@@ -3345,6 +3345,10 @@ func (c *HeadlampConfig) processClusterRequest(clusterReq ClusterReq) ([]kubecon
 
 // processKubeConfig processes the kubeconfig request.
 func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.Context, []error) {
+	if err := kubeconfig.ValidateDynamicKubeconfigUpload(*clusterReq.KubeConfig); err != nil {
+		return nil, []error{err}
+	}
+
 	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(
 		*clusterReq.KubeConfig,
 		kubeconfig.DynamicCluster,

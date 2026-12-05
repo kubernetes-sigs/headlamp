@@ -121,6 +121,17 @@ func TestSharedDynamicKubeconfigRejectsFileBackedCredentials(t *testing.T) {
 	}
 }
 
+func TestDynamicKubeconfigUploadRejectsUnusedCredentialEntries(t *testing.T) {
+	config := dynamicTestKubeconfig()
+	config.AuthInfos["unused"] = &api.AuthInfo{Exec: &api.ExecConfig{
+		APIVersion: "client.authentication.k8s.io/v1",
+		Command:    "never-referenced",
+	}}
+
+	err := ValidateDynamicKubeconfigUpload(encodeKubeconfig(t, config))
+	require.ErrorContains(t, err, "exec authentication")
+}
+
 func TestDynamicKubeconfigAllowsInlineCredentials(t *testing.T) {
 	config := dynamicTestKubeconfig()
 	config.AuthInfos["user"].Token = "inline-token"

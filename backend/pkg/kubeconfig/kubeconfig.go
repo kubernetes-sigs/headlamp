@@ -571,6 +571,22 @@ func validateDynamicKubeconfig(config *api.Config) error {
 	return nil
 }
 
+// ValidateDynamicKubeconfigUpload validates every cluster and auth entry in a
+// browser-delivered kubeconfig before any part of the document is persisted.
+func ValidateDynamicKubeconfigUpload(encoded string) error {
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return fmt.Errorf("error decoding base64 kubeconfig: %w", err)
+	}
+
+	config, err := clientcmd.Load(data)
+	if err != nil {
+		return fmt.Errorf("error loading kubeconfig: %w", err)
+	}
+
+	return validateDynamicKubeconfig(config)
+}
+
 func validateDynamicRESTConfig(shared bool, config *rest.Config) error {
 	if !shared || config == nil {
 		return nil

@@ -397,16 +397,26 @@ func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 	ownerID, err := c.dynamicOwnerID(request, "shared")
 	require.NoError(t, err)
 
-	key := statelessContextKey("shared", ownerID)
+	connectionID := statelessConnectionID(ownerID, dynamicKubeconfig())
+	key := statelessContextKey("shared", connectionID)
 	require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
 		Name:                 key,
 		Source:               kubeconfig.DynamicCluster,
 		SharedDynamicCluster: true,
 		Internal:             true,
 		OwnerID:              ownerID,
+		ConnectionID:         connectionID,
 	}, key, time.Minute))
 
 	m := NewMultiplexer(c.KubeConfigStore, false)
+	cookieResponse := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(
+		cookieResponse, request, "shared", connectionID, "", 60)
+
+	for _, cookie := range cookieResponse.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
 	request = request.WithContext(context.WithValue(
 		request.Context(),
 		multiplexerOwnerResolverKey{},
@@ -415,7 +425,7 @@ func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 
 	resolved, err := m.webSocketOwnerID(request, "shared", "forged")
 	require.NoError(t, err)
-	assert.Equal(t, ownerID, resolved)
+	assert.Equal(t, connectionID, resolved)
 	assert.NotEqual(t, "forged", resolved)
 }
 
