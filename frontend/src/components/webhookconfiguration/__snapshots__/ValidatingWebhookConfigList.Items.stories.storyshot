@@ -149,6 +149,7 @@
                       />
                     </button>
                     <button
+                      aria-haspopup="menu"
                       aria-label="Show/Hide columns"
                       class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-whz9ym-MuiButtonBase-root-MuiIconButton-root"
                       data-mui-internal-clone-element="true"
@@ -480,7 +481,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d
@@ -556,7 +557,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d
@@ -632,7 +633,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d
@@ -708,7 +709,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d
@@ -784,7 +785,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d
@@ -860,7 +861,7 @@
                   >
                     <p
                       aria-label="2020-01-01T00:00:00.000Z"
-                      class="MuiTypography-root MuiTypography-body1 css-1d0cpfm-MuiTypography-root"
+                      class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
                       90d

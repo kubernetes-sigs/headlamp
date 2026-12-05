@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useQueries } from '@tanstack/react-query';
 import _ from 'lodash';
 import React, { useMemo } from 'react';
 import { ConfigState } from '../../redux/configSlice';
@@ -22,90 +23,15 @@ import { getCluster } from '../cluster';
 import { clusterRequest } from './api/v1/clusterRequests';
 import { ApiError } from './api/v2/ApiError';
 import { Cluster, LabelSelector, StringDict } from './cluster';
-import ClusterRole from './clusterRole';
-import ClusterRoleBinding from './clusterRoleBinding';
-import ConfigMap from './configMap';
-import ControllerRevision from './controllerRevision';
-import CustomResourceDefinition from './crd';
-import CronJob from './cronJob';
-import DaemonSet from './daemonSet';
-import Deployment from './deployment';
-import Endpoints from './endpoints';
-import EndpointSlice from './endpointSlices';
-import Gateway from './gateway';
-import GatewayClass from './gatewayClass';
-import GRPCRoute from './grpcRoute';
-import HPA from './hpa';
-import HTTPRoute from './httpRoute';
-import Ingress from './ingress';
-import IngressClass from './ingressClass';
-import Job from './job';
-import JobSet from './jobSet';
-import { Lease } from './lease';
-import { LimitRange } from './limitRange';
-import Namespace from './namespace';
-import NetworkPolicy from './networkpolicy';
-import Node from './node';
-import PersistentVolume from './persistentVolume';
-import PersistentVolumeClaim from './persistentVolumeClaim';
-import Pod from './pod';
-import PodDisruptionBudget from './podDisruptionBudget';
-import PriorityClass from './priorityClass';
-import ReplicaSet from './replicaSet';
-import ResourceQuota from './resourceQuota';
-import Role from './role';
-import RoleBinding from './roleBinding';
-import { RuntimeClass } from './runtime';
-import Secret from './secret';
-import Service from './service';
-import ServiceAccount from './serviceAccount';
-import StatefulSet from './statefulSet';
-import StorageClass from './storageClass';
-import VolumeAttributesClass from './volumeAttributesClass';
 
-export const ResourceClasses = {
-  ClusterRole,
-  ClusterRoleBinding,
-  ConfigMap,
-  ControllerRevision,
-  CustomResourceDefinition,
-  CronJob,
-  DaemonSet,
-  Deployment,
-  Endpoint: Endpoints,
-  Endpoints,
-  EndpointSlice,
-  LimitRange,
-  Lease,
-  ResourceQuota,
-  HorizontalPodAutoscaler: HPA,
-  PodDisruptionBudget,
-  PriorityClass,
-  Ingress,
-  IngressClass,
-  Job,
-  JobSet,
-  Namespace,
-  NetworkPolicy,
-  Node,
-  PersistentVolume,
-  PersistentVolumeClaim,
-  Pod,
-  ReplicaSet,
-  Role,
-  RoleBinding,
-  RuntimeClass,
-  Secret,
-  Service,
-  ServiceAccount,
-  StatefulSet,
-  StorageClass,
-  VolumeAttributesClass,
-  Gateway,
-  GatewayClass,
-  HTTPRoute,
-  GRPCRoute,
-};
+export { ResourceClasses } from './resourceClasses';
+import { matchExpressionSimplifier, matchLabelsSimplifier } from './labelSelector';
+
+// Defined in a leaf module so resource classes can use them without importing
+// this file, which re-exports ResourceClasses and would create a cycle.
+export { matchExpressionSimplifier, matchLabelsSimplifier };
+
+export { getResourceClass } from './getResourceClass';
 
 /** Hook for getting or fetching the clusters configuration.
  * This gets the clusters from the redux store. The redux store is updated
@@ -116,20 +42,16 @@ export const ResourceClasses = {
  * */
 export function useClustersConf(): ConfigState['allClusters'] {
   const state = useTypedSelector(state => state.config);
-  const clusters = _.cloneDeep(state.clusters || {});
-  const allClusters = _.cloneDeep(state.allClusters || {});
-  Object.assign(allClusters, clusters);
-
-  if (state.statelessClusters) {
-    // Combine statelessClusters with clusters
-    const statelessClusters = _.cloneDeep(state.statelessClusters || {});
-    Object.assign(allClusters, statelessClusters);
-  }
-
   return useMemo(
-    () => (state.clusters === null ? null : allClusters),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.clusters === null, Object.keys(allClusters).join(',')]
+    () =>
+      state.clusters === null
+        ? null
+        : _.cloneDeep({
+            ...state.allClusters,
+            ...state.clusters,
+            ...state.statelessClusters,
+          }),
+    [state.clusters, state.allClusters, state.statelessClusters]
   );
 }
 
@@ -167,110 +89,7 @@ export function labelSelectorToQuery(labelSelector: LabelSelector) {
   return segments.join(',');
 }
 
-/**
- * Simplifies a matchLabels object into an array of string expressions.
- *
- * @param matchLabels - the matchLabels object from a LabelSelector.
- * @param isEqualSeperator - whether to use "=" as the separator instead of ":".
- * @returns an array of simplified label strings, or an empty string.
- */
-export function matchLabelsSimplifier(
-  matchLabels: LabelSelector['matchLabels'],
-  isEqualSeperator = false
-): string[] | '' {
-  if (!matchLabels) {
-    return '';
-  }
-
-  const segments: string[] = [];
-  for (const k in matchLabels) {
-    if (isEqualSeperator) {
-      segments.push(`${k}=${matchLabels[k]}`);
-      continue;
-    }
-    segments.push(`${k}: ${matchLabels[k]}`);
-  }
-
-  return segments;
-}
-
-/**
- * Simplifies a matchExpressions array into an array of string representations.
- *
- * @param matchExpressions - the matchExpressionss array from a LabelSelector.
- * @returns an array of simplified expression strings, or an empty string.
- */
-export function matchExpressionSimplifier(
-  matchExpressions: LabelSelector['matchExpressions']
-): string[] | '' {
-  if (!matchExpressions) {
-    return '';
-  }
-
-  const segments: string[] = [];
-  for (const expr of matchExpressions) {
-    let segment = '';
-    if (expr.operator === 'DoesNotExist') {
-      segment += '!';
-    }
-
-    let needsParensWrap = false;
-    const NoLengthLimits = -1;
-    let expectedValuesLength = NoLengthLimits;
-
-    segment += expr.key;
-    switch (expr.operator) {
-      case 'Equals':
-        segment += '=';
-        expectedValuesLength = 1;
-        break;
-      case 'DoubleEquals':
-        segment += '==';
-        expectedValuesLength = 1;
-        break;
-      case 'NotEquals':
-        segment += '!=';
-        expectedValuesLength = 1;
-        break;
-      case 'In':
-        segment += ' in ';
-        needsParensWrap = true;
-        break;
-      case 'NotIn':
-        segment += ' notin ';
-        needsParensWrap = true;
-        break;
-      case 'GreaterThan':
-        segment += '>';
-        expectedValuesLength = 1;
-        break;
-      case 'LessThan':
-        segment += '<';
-        expectedValuesLength = 1;
-        break;
-      case 'Exists':
-      case 'DoesNotExist':
-        expectedValuesLength = 0;
-        break;
-    }
-
-    let values = '';
-
-    if (expectedValuesLength === 1) {
-      values = expr.values[0] ?? '';
-    } else if (expectedValuesLength === NoLengthLimits) {
-      values = [...(expr.values ?? [])].sort().join(',');
-      if (needsParensWrap) {
-        values = '(' + values + ')';
-      }
-    }
-
-    segment += values;
-    segments.push(segment);
-  }
-
-  return segments;
-}
+const versionFetchInterval = 10000; // ms
 
 /** Hook to get the version of the clusters given by the parameter.
  *
@@ -283,88 +102,35 @@ export function useClustersVersion(clusters: Cluster[]) {
     error: ApiError | null;
   };
 
-  const [clusterNames, setClusterNames] = React.useState<string[]>(
-    Object.values(clusters).map(c => c.name)
+  const [clusterNames, setClusterNames] = React.useState<string[]>(() =>
+    Object.values(clusters)
+      .map(c => c.name)
+      .sort()
   );
-  const [versions, setVersions] = React.useState<{ [cluster: string]: VersionInfo }>({});
-  const versionFetchInterval = 10000; // ms
-  const cancelledRef = React.useRef(false);
-  const lastUpdateRef = React.useRef(0);
 
+  // clusters gets a new array reference on every render; only update clusterNames when
+  // the actual set of names changes to avoid unnecessary query resets.
   React.useEffect(() => {
-    // We sort the lists so the order of clusters doesn't influence our comparison. We only
-    // care for presence, not for order.
-    const newClusterNames = Object.values(clusters)
+    const nextClusterNames = Object.values(clusters)
       .map(c => c.name)
       .sort();
-    const sortedClusterNames = [...clusterNames].sort();
-    if (_.isEqual(sortedClusterNames, newClusterNames)) {
-      return;
-    }
+    setClusterNames(prev => (_.isEqual(prev, nextClusterNames) ? prev : nextClusterNames));
+  }, [clusters]);
 
-    setClusterNames(newClusterNames);
-    lastUpdateRef.current = Date.now();
-  }, [clusters, clusterNames]);
+  const queries = React.useMemo(
+    () =>
+      clusterNames.map(clusterName => ({
+        queryKey: ['clusterVersion', clusterName],
+        queryFn: () => getVersion(clusterName),
+        refetchInterval: versionFetchInterval,
+        refetchIntervalInBackground: false,
+        refetchOnWindowFocus: 'always' as const,
+        retry: false, // surface errors immediately rather than hammering unreachable clusters
+      })),
+    [clusterNames]
+  );
 
-  React.useEffect(() => {
-    const newVersions: typeof versions = {};
-
-    function updateValues() {
-      if (cancelledRef.current) {
-        return;
-      }
-
-      let needsUpdate = false;
-
-      setVersions(currentVersions => {
-        const newVersionsToSet = { ...currentVersions };
-        for (const clusterName in newVersions) {
-          if (!_.isEqual(newVersionsToSet[clusterName], newVersions[clusterName])) {
-            needsUpdate = true;
-            newVersionsToSet[clusterName] = newVersions[clusterName];
-          }
-        }
-
-        return needsUpdate ? newVersionsToSet : currentVersions;
-      });
-    }
-
-    clusterNames.forEach(clusterName => {
-      getVersion(clusterName)
-        .then(version => {
-          newVersions[clusterName] = { version, error: null };
-        })
-        .catch(err => {
-          newVersions[clusterName] = { version: null, error: err };
-        })
-        .finally(() => {
-          updateValues();
-        });
-    });
-  }, [clusterNames]);
-
-  React.useEffect(() => {
-    cancelledRef.current = false;
-    // Trigger periodically
-    const timeout = setInterval(() => {
-      if (cancelledRef.current) {
-        return;
-      }
-
-      if (Date.now() - lastUpdateRef.current > versionFetchInterval - 1) {
-        // Refreshes the list of clusters
-        // Creating a new array will trigger the useEffect above
-        // effectively refreshing the versions/errors/statuses
-        setClusterNames([...clusterNames]);
-      }
-    }, versionFetchInterval);
-
-    return function cleanup() {
-      cancelledRef.current = true;
-      clearInterval(timeout);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const results = useQueries({ queries });
 
   return React.useMemo<
     [{ [clusterName: string]: StringDict }, { [clusterName: string]: VersionInfo['error'] }]
@@ -372,19 +138,26 @@ export function useClustersVersion(clusters: Cluster[]) {
     const versionsInfo: { [clusterName: string]: StringDict } = {};
     const errorsInfo: { [clusterName: string]: VersionInfo['error'] } = {};
 
-    Object.entries(versions).forEach(([clusterName, versionInfo]) => {
-      if (!!versionInfo.version) {
-        versionsInfo[clusterName] = versionInfo.version;
+    clusterNames.forEach((clusterName, i) => {
+      const { data, error } = results[i];
+      if (data) {
+        versionsInfo[clusterName] = data;
       }
-      errorsInfo[clusterName] = versionInfo.error;
+      // Only set the error key once the query has resolved. An absent key (undefined)
+      // signals "still loading" to getClusterStatus; null means the cluster is active.
+      if (!results[i].isPending) {
+        errorsInfo[clusterName] = (error as ApiError | null) ?? null;
+      }
     });
 
     return [versionsInfo, errorsInfo];
-  }, [versions]);
+  }, [clusterNames, results]);
 }
 
 // Other exports that can be used by plugins:
 export * as cluster from './cluster';
+export * as certificateSigningRequest from './certificateSigningRequest';
+export * as clusterTrustBundle from './clusterTrustBundle';
 export * as clusterRole from './clusterRole';
 export * as clusterRoleBinding from './clusterRoleBinding';
 export * as configMap from './configMap';
@@ -393,16 +166,24 @@ export * as cronJob from './cronJob';
 export * as controllerRevision from './controllerRevision';
 export * as daemonSet from './daemonSet';
 export * as deployment from './deployment';
+export * as deviceClass from './deviceClass';
 export * as event from './event';
 export * as ingress from './ingress';
 export * as ingressClass from './ingressClass';
 export * as job from './job';
 export * as jobSet from './jobSet';
+export * as leaderWorkerSet from './leaderWorkerSet';
 export * as namespace from './namespace';
 export * as node from './node';
 export * as persistentVolume from './persistentVolume';
 export * as persistentVolumeClaim from './persistentVolumeClaim';
 export * as pod from './pod';
+export * as compositePodGroup from './compositePodGroup';
+export * as podGroup from './podGroup';
+export * as resourceClaim from './resourceClaim';
+export * as resourceClaimTemplate from './resourceClaimTemplate';
+export * as resourceSlice from './resourceSlice';
+export * as schedulingWorkload from './schedulingWorkload';
 export * as replicaSet from './replicaSet';
 export * as role from './role';
 export * as roleBinding from './roleBinding';

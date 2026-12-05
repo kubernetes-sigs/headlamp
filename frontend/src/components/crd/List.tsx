@@ -18,12 +18,18 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import CRD from '../../lib/k8s/crd';
 import { Link, useThrottle } from '../common';
+import { EmptyStateActions } from '../common/Resource/EmptyStateActions';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import ResourceListView from '../common/Resource/ResourceListView';
+import { useIdentityFilteredItems } from '../common/Resource/useIdentityFilteredItems';
 
 export default function CustomResourceDefinitionList() {
   const { t } = useTranslation(['glossary', 'frequent']);
-  const [items, error] = CRD.useList();
+  const query = CRD.useList();
+  const { items, error, errors, watchErrors } = query;
+  const hasSnapshot = hasCompleteListSnapshot(query) || !!items?.length;
   const throttledItems = useThrottle(items, 1000);
+  const currentItems = useIdentityFilteredItems<CRD>(throttledItems);
 
   const categories = React.useMemo(() => {
     if (!items || items?.length === 0) {
@@ -45,12 +51,18 @@ export default function CustomResourceDefinitionList() {
       headerProps={{
         noNamespaceFilter: true,
       }}
-      data={throttledItems}
-      errorMessage={CRD.getErrorMessage(error)}
+      data={currentItems}
+      emptyActions={<EmptyStateActions />}
+      errorMessage={!hasSnapshot ? CRD.getErrorMessage(error) : undefined}
+      errors={hasSnapshot ? errors : undefined}
+      watchErrors={watchErrors}
       columns={[
         {
           label: t('glossary|Resource'),
-          getValue: (crd: CRD) => crd.spec.names.kind,
+          // A partially-populated CRD can arrive with `spec.names` missing
+          // during a watch update. Fall back to `metadata.name` so the row
+          // renders instead of crashing the whole table (#4824).
+          getValue: (crd: CRD) => crd.spec?.names?.kind ?? crd.metadata.name,
           render: crd => (
             <Link
               routeName="customresources"
@@ -59,7 +71,7 @@ export default function CustomResourceDefinitionList() {
               }}
               activeCluster={crd.cluster}
             >
-              {crd.spec.names.kind}
+              {crd.spec?.names?.kind ?? crd.metadata.name}
             </Link>
           ),
         },
@@ -81,12 +93,12 @@ export default function CustomResourceDefinitionList() {
         {
           label: t('translation|Group'),
           filterVariant: 'multi-select',
-          getValue: crd => crd.spec.group,
+          getValue: crd => crd.spec?.group ?? '',
         },
         {
           label: t('Scope'),
           filterVariant: 'multi-select',
-          getValue: crd => crd.spec.scope,
+          getValue: crd => crd.spec?.scope ?? '',
         },
         {
           label: t('translation|Categories'),

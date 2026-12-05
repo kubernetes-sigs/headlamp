@@ -105,6 +105,7 @@ function replaceUseId(node: any) {
   const attributesToReplace = [
     'id',
     'for',
+    'name',
     'aria-describedby',
     'aria-labelledby',
     'aria-controls',
@@ -130,6 +131,16 @@ function replaceUseId(node: any) {
         /xterm-dom-renderer-owner-\d+/g,
         'xterm-dom-renderer-owner'
       );
+    }
+
+    if (node.tagName === 'STYLE' && typeof node.textContent === 'string') {
+      const normalizedTextContent = node.textContent
+        .replace(/xterm-dom-renderer-owner-\d+/g, 'xterm-dom-renderer-owner')
+        .replace(/blink_(underline|bar|block)_\d+/g, 'blink_$1');
+
+      if (normalizedTextContent !== node.textContent) {
+        node.textContent = normalizedTextContent;
+      }
     }
   }
 
@@ -201,6 +212,11 @@ describe('Storybook Tests', () => {
             await act(async () => {
               await story.run();
             });
+            if (story.parameters?.storyshots?.waitForDynamicImports) {
+              await act(async () => {
+                await vi.dynamicImportSettled();
+              });
+            }
 
             // There are a bunch of waterfall requests in the stories
             // So to make sure all requests are sent we need to skip over some ticks
@@ -238,6 +254,11 @@ describe('Storybook Tests', () => {
                 );
               }
             });
+
+            const waitForStoryState = story.parameters?.storyshots?.waitForState;
+            if (waitForStoryState) {
+              await waitFor(waitForStoryState);
+            }
 
             // Cleanup listeners
             worker.events.removeListener('request:start', onStart);

@@ -5,7 +5,7 @@ sidebar_position: 4
 ---
 
 This section has information on how to contribute to Headlamp. It assumes you have cloned
-this repository (or your own Github fork).
+this repository (or your own GitHub fork).
 Any contributions to the project are accepted under the terms of the project's
 license ([Apache 2.0](https://github.com/kubernetes-sigs/headlamp/blob/main/LICENSE)).
 
@@ -55,7 +55,8 @@ Follow these steps when submitting a PR to ensure it meets the project’s stand
 Run the following commands from your project directory:
 
 - `npm run frontend:test` - Run the test suite
-- `npm run frontend:lint` - Format your code to match the project
+- `npm run frontend:lint` - Check code for lint and formatting issues
+- `npm run frontend:lint:fix` - Automatically fix lint and formatting issues where possible
 
 These steps ensure your code is functional, well-typed, and formatted consistently.
 
@@ -67,10 +68,13 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 
 `<area>: <description of changes>`
 
-- Both the title and the body of the commit message should not exceed
-  72 characters in length.
-  i.e. Please keep the title length under 72
-  characters, and wrap the body of the message at 72 characters.
+- Choose the area from recent commits touching the same files, not the edit
+  type. For example, root instruction changes use `AGENTS.md`, not `docs`.
+  An optional component follows the area, as in the examples below.
+- Start the description with a capitalized imperative verb (`Add`, `Fix`,
+  `Remove`) and describe the actual diff, not an older commit's change.
+- Keep the title on one physical line of at most 72 characters. Separate any
+  body with a blank line and hard-wrap it at 72 characters.
 
 - Commits should be atomic and self-contained. Divide logically separate changes
   to separate commits. This principle is best explained in the Linux Kernel
@@ -79,9 +83,13 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 - Commit messages should explain the intention, _why_ something is done. This,
   too, is best explained in [this section](https://www.kernel.org/doc/html/v4.17/process/submitting-patches.html#describe-your-changes) from the Linux
   Kernel patch submission guide.
+  A self-contained title can suffice for a simple change; add a body for
+  non-obvious intent or constraints, without inventing motivation or results.
 
 - Commit titles (the first line in a commit) should be meaningful and describe
   _what_ the commit does.
+
+- Before pushing, inspect the actual message with `git log -1 --format=%B`.
 
 - Don't add code you will change in a later commit (it makes it pointless to
   review that commit), nor create a commit to add code an earlier commit should
@@ -107,6 +115,7 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 
 - `frontend: HomeButton: Fix so it navigates to home`
 - `backend: config: Add enable-dynamic-clusters flag`
+- `AGENTS.md: Add scoped agent guides`
 
 **Bad**
 
@@ -187,8 +196,12 @@ out Kinvolk's
 
 ## Testing
 
-The frontend is tested via Storybook-related snapshots. So new components should have
-an associated story when possible.
+Major new functionality must include automated tests that exercise the new
+behavior. These tests must be part of the project's automated test suite, and
+reviewers must verify that they are included before approving the pull request.
+
+The frontend test suite includes Storybook-related tests. New components should
+have an associated story when possible.
 
 For running the frontend tests, use the following command:
 
@@ -203,3 +216,27 @@ npm run backend:test
 ```
 
 Tests will run as part of the CI after a Pull Request is open.
+
+## Code review standards
+
+Pull requests are merged through Prow/Tide only after receiving both `lgtm`
+from a `reviewers` member (`headlamp-reviewers` or `headlamp-maintainers` in
+[OWNERS](https://github.com/kubernetes-sigs/headlamp/blob/main/OWNERS)) and
+`approved` from an `approvers` member (`headlamp-maintainers` in `OWNERS`).
+Because a PR author cannot apply `lgtm` to their own PR, every merged change
+requires review by at least one other person in addition to the author.
+
+Before applying `lgtm` or `approve`, reviewers verify that:
+
+- **Correctness and regressions:** The change solves the stated problem, handles
+  edge cases, and does not introduce regressions.
+- **Security and sensitive paths:** Untrusted inputs, authentication/RBAC,
+  credentials, and manual-review-only files (such as `.github/workflows/*`,
+  `Dockerfile*`, `charts/`, `kubernetes-*.yaml`, `SECURITY.md`,
+  `SECURITY_CONTACTS`, `OWNERS`, `OWNERS_ALIASES`, `LICENSE`, `NOTICE`, and
+  `code-of-conduct.md`) are reviewed carefully.
+- **Tests and CI:** Major new behavior and bug fixes include automated tests
+  (see [Testing](#testing)), and required CI, lint, and formatting checks pass.
+- **Scope and commit hygiene:** Changes stay focused on a single purpose without
+  unrelated refactors, and commits follow the [commit guidelines](#2-follow-commit-guidelines)
+  with a linear history.

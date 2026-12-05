@@ -21,11 +21,14 @@ import os from 'os';
 import path from 'path';
 import { _electron, Page } from 'playwright';
 import { HeadlampPage } from './headlampPage';
+import { dismissReleaseNotes } from './releaseNotesTestUtils';
+import { dismissWelcome } from './welcome';
 
 // Electron setup
 const electronExecutable = process.platform === 'win32' ? 'electron.cmd' : 'electron';
 const electronPath = path.resolve(__dirname, `../../node_modules/.bin/${electronExecutable}`);
 const appPath = path.resolve(__dirname, '../../');
+let profileDir: string;
 
 // Renaming a cluster persists a headlamp_info customName extension into the
 // kubeconfig. Run against a throwaway copy so the developer's real kubeconfig
@@ -61,7 +64,7 @@ async function navigateToSettings(page: Page) {
 
 async function verifyClusterName(page: Page, expectedName: string) {
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.locator('a[href="#/settings/cluster"]').click();
+  await page.locator('a[href$="#/settings/cluster"]').click();
   // Check the cluster name in the cluster selector combobox
   await expect(page.locator(`input[placeholder="${expectedName}"]`)).toBeVisible();
 }
@@ -73,22 +76,22 @@ async function renameCluster(
   confirm: boolean = true
 ) {
   await page.fill(`input[placeholder="${fromName}"]`, toName);
-  await page.getByRole('button', { name: 'Apply' }).click();
-  // ConfirmDialog sets aria-label="confirm-button"/"cancel-button", which becomes
-  // the accessible name and overrides the visible "Yes"/"No" text.
-  await page.getByRole('button', { name: confirm ? 'confirm-button' : 'cancel-button' }).click();
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Change name', exact: true });
+  await dialog.getByRole('button', { name: confirm ? 'Yes' : 'No', exact: true }).click();
   await page.waitForLoadState('load');
-  await page.locator(`a[href="#/c/${toName}/"]`).click();
+  await page.getByRole('link', { name: toName, exact: true }).click();
 }
 
 // Setup
 test.beforeAll(async () => {
   writeIsolatedKubeconfig(TEST_CONFIG.originalName, ISOLATED_KUBECONFIG);
+  profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-e2e-rename-profile-'));
 
   electronApp = await _electron.launch({
     cwd: appPath,
     executablePath: electronPath,
-    args: ['.'],
+    args: ['.', `--user-data-dir=${profileDir}`],
     env: {
       ...process.env,
       NODE_ENV: 'development',
@@ -97,7 +100,8 @@ test.beforeAll(async () => {
     },
   });
 
-  electronPage = await electronApp.firstWindow();
+  electronPage = await dismissReleaseNotes(electronApp);
+  await dismissWelcome(electronPage);
 });
 
 // The app holds a single-instance lock, so it must be closed or the next spec
@@ -105,20 +109,15 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await electronApp?.close();
   fs.rmSync(ISOLATED_KUBECONFIG, { force: true });
-});
-
-test.beforeEach(async ({ page }) => {
-  await page.close();
+  if (profileDir) {
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
 });
 
 // Tests
 test.describe('Cluster rename functionality', () => {
-  test.beforeEach(() => {
-    test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'These tests only run in app mode');
-  });
-
-  test('should rename cluster and verify changes', async ({ page: browserPage }) => {
-    const page = process.env.PLAYWRIGHT_TEST_MODE === 'app' ? electronPage : browserPage;
+  test('should rename cluster and verify changes', async () => {
+    const page = electronPage;
     const headlampPage = new HeadlampPage(page);
     await headlampPage.authenticate();
 
@@ -129,10 +128,10 @@ test.describe('Cluster rename functionality', () => {
 
     // Test invalid inputs
     await page.fill('input[placeholder="minikube"]', TEST_CONFIG.invalidName);
-    await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 
     await page.fill('input[placeholder="minikube"]', '');
-    await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 
     // Test successful rename
     await renameCluster(page, TEST_CONFIG.originalName, TEST_CONFIG.newName);

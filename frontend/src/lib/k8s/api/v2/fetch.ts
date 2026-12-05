@@ -16,8 +16,10 @@
 
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
+import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { notifyTokenRefreshed } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
 
@@ -25,6 +27,18 @@ import { makeUrl } from './makeUrl';
 // It's evaluated at module load time, before window.headlampBackendPort is set.
 // Use getAppUrl() directly instead for runtime port configuration.
 export const BASE_HTTP_URL = getAppUrl();
+
+function clusterFromRequest(url: string | URL): string | undefined {
+  const pathname = url instanceof URL ? url.pathname : String(url).split(/[?#]/, 1)[0];
+  const match = pathname.match(/(?:^|\/)clusters\/([^/]+)/);
+  if (!match) return undefined;
+
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Simple wrapper around Fetch function
@@ -41,6 +55,12 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
   init.headers = addBackstageAuthHeaders(init.headers);
   const response = await fetch(makeUrl([getAppUrl(), url]), init);
 
+  if (response.headers.get('X-Headlamp-Auth-Changed') === '1') {
+    notifyTokenRefreshed(
+      (init as RequestInit & { cluster?: string }).cluster ?? clusterFromRequest(url)
+    );
+  }
+
   // The backend signals through this header that it wants a reload.
   // See plugins.go
   const headerVal = response.headers.get('X-Reload');
@@ -52,8 +72,32 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
     // Try to parse error message from response
     let maybeErrorMessage: string | undefined;
     try {
-      const body = await response.json();
-      maybeErrorMessage = typeof body === 'string' ? body : body.message;
+      if (typeof response.text === 'function') {
+        const text = await response.text();
+        try {
+          const body = JSON.parse(text);
+          if (typeof body === 'string') {
+            maybeErrorMessage = body;
+          } else if (body && typeof body === 'object') {
+            const candidate = body.message || body.error_description || body.error;
+            if (typeof candidate === 'string') {
+              maybeErrorMessage = candidate;
+            }
+          }
+        } catch {
+          maybeErrorMessage = text.trim() || undefined;
+        }
+      } else if (typeof response.json === 'function') {
+        const body = await response.json();
+        if (typeof body === 'string') {
+          maybeErrorMessage = body;
+        } else if (body && typeof body === 'object') {
+          const candidate = body.message || body.error_description || body.error;
+          if (typeof candidate === 'string') {
+            maybeErrorMessage = candidate;
+          }
+        }
+      }
     } catch (e) {
       console.debug(
         `Failed to parse error response body for ${url} (status ${response.status}):`,
@@ -79,6 +123,11 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
  */
 export async function clusterFetch(url: string | URL, init: RequestInit & { cluster: string }) {
   init.headers = new Headers(init.headers);
+  if (init.cluster) {
+    for (const [name, value] of Object.entries(getHeadlampAPIHeaders())) {
+      init.headers.set(name, value);
+    }
+  }
 
   // Set stateless kubeconfig if exists
   const kubeconfig = await findKubeconfigByClusterName(init.cluster);

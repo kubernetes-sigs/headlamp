@@ -1,8 +1,26 @@
+/*
+Copyright 2025 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package kubeconfig
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +34,7 @@ type ContextChangeListener func()
 // ContextStore is an interface for storing and retrieving contexts.
 type ContextStore interface {
 	AddContext(headlampContext *Context) error
+	UpdateContextIfCurrent(expected, updated *Context) error
 	GetContexts() ([]*Context, error)
 	GetContext(name string) (*Context, error)
 	RemoveContext(name string) error
@@ -23,12 +42,19 @@ type ContextStore interface {
 	UpdateTTL(key string, ttl time.Duration) error
 	AddListener(listener ContextChangeListener)
 	GetContextKeys() ([]string, error)
+	// ReplaceContext stores newContext under name, or removes the context stored
+	// under name if newContext is nil, but only if the context stored under name
+	// is still old, or there is none if old is nil. It reports whether it did.
+	ReplaceContext(name string, old, newContext *Context) (bool, error)
 }
 
 type contextStore struct {
 	cache     cache.Cache[*Context]
 	listeners []ContextChangeListener
 	mu        sync.RWMutex
+	// writeMu serializes changes to the stored contexts, so that ReplaceContext
+	// checks and changes them atomically.
+	writeMu sync.Mutex
 }
 
 // NewContextStore creates a new ContextStore.
@@ -78,6 +104,28 @@ func (c *contextStore) notifyListeners() {
 
 // AddContext adds a context to the store.
 func (c *contextStore) AddContext(headlampContext *Context) error {
+	name, err := storeName(headlampContext)
+	if err != nil {
+		return err
+	}
+
+	// Keep the stored context identifier consistent with the cache key.
+	headlampContext.Name = name
+
+	c.writeMu.Lock()
+	err = c.cache.Set(context.Background(), name, headlampContext)
+	c.writeMu.Unlock()
+
+	if err == nil {
+		c.notifyListeners()
+	}
+
+	return err
+}
+
+// storeName returns the name AddContext stores the context under: the custom
+// name set in its headlamp_info extension, if any, or else its name.
+func storeName(headlampContext *Context) (string, error) {
 	name := headlampContext.Name
 
 	if headlampContext.KubeContext != nil && headlampContext.KubeContext.Extensions["headlamp_info"] != nil {
@@ -85,7 +133,7 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 		// Convert the runtime.Unknown object to a byte slice
 		unknownBytes, err := json.Marshal(info)
 		if err != nil {
-			return err
+			return "", err
 		}
 
 		// Now, decode the byte slice into your desired struct
@@ -93,7 +141,7 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 
 		err = json.Unmarshal(unknownBytes, &customObj)
 		if err != nil {
-			return err
+			return "", err
 		}
 
 		// If the custom name is set, use it as the context name
@@ -102,10 +150,14 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 		}
 	}
 
-	// Keep the stored context identifier consistent with the cache key.
-	headlampContext.Name = name
+	return name, nil
+}
 
-	err := c.cache.Set(context.Background(), name, headlampContext)
+// UpdateContextIfCurrent cannot recreate an entry removed or replaced during a save.
+func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error {
+	err := c.cache.UpdateIf(context.Background(), expected.Name, updated, func(current *Context) bool {
+		return current == expected
+	})
 	if err == nil {
 		c.notifyListeners()
 	}
@@ -122,8 +174,15 @@ func (c *contextStore) GetContexts() ([]*Context, error) {
 		return nil, err
 	}
 
-	for _, ctx := range contextMap {
-		contexts = append(contexts, ctx)
+	keys := make([]string, 0, len(contextMap))
+	for key := range contextMap {
+		keys = append(keys, key)
+	}
+
+	slices.Sort(keys)
+
+	for _, key := range keys {
+		contexts = append(contexts, contextMap[key])
 	}
 
 	return contexts, nil
@@ -142,6 +201,8 @@ func (c *contextStore) GetContextKeys() ([]string, error) {
 		keys = append(keys, key)
 	}
 
+	slices.Sort(keys)
+
 	return keys, nil
 }
 
@@ -157,7 +218,10 @@ func (c *contextStore) GetContext(name string) (*Context, error) {
 
 // RemoveContext removes a context from the store.
 func (c *contextStore) RemoveContext(name string) error {
+	c.writeMu.Lock()
 	err := c.cache.Delete(context.Background(), name)
+	c.writeMu.Unlock()
+
 	if err == nil {
 		c.notifyListeners()
 	}
@@ -170,12 +234,53 @@ func (c *contextStore) AddContextWithKeyAndTTL(headlampContext *Context, key str
 	// Keep the stored context identifier consistent with the cache key.
 	headlampContext.Name = key
 
+	c.writeMu.Lock()
 	err := c.cache.SetWithTTL(context.Background(), key, headlampContext, ttl)
+	c.writeMu.Unlock()
+
 	if err == nil {
 		c.notifyListeners()
 	}
 
 	return err
+}
+
+// ReplaceContext stores newContext under name, or removes the context stored
+// under name if newContext is nil, but only if the context stored under name is
+// still old, or there is none if old is nil. It reports whether it did.
+func (c *contextStore) ReplaceContext(name string, old, newContext *Context) (bool, error) {
+	c.writeMu.Lock()
+
+	current, err := c.cache.Get(context.Background(), name)
+	if errors.Is(err, cache.ErrNotFound) {
+		current, err = nil, nil
+	}
+
+	if err == nil && current != old {
+		c.writeMu.Unlock()
+
+		return false, nil
+	}
+
+	if err == nil {
+		if newContext == nil {
+			err = c.cache.Delete(context.Background(), name)
+		} else {
+			// Keep the stored context identifier consistent with the cache key.
+			newContext.Name = name
+			err = c.cache.Set(context.Background(), name, newContext)
+		}
+	}
+
+	c.writeMu.Unlock()
+
+	if err != nil {
+		return false, err
+	}
+
+	c.notifyListeners()
+
+	return true, nil
 }
 
 // UpdateTTL updates the ttl of a context.

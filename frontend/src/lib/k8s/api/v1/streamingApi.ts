@@ -16,6 +16,7 @@
 
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
+import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
@@ -86,6 +87,9 @@ export function streamResult<T extends KubeObjectInterface>(
       }
 
       cb(item);
+
+      // The callback may have cancelled the stream, e.g. to read the object only once.
+      if (isCancelled) return;
 
       const watchUrl =
         url +
@@ -184,6 +188,9 @@ export function streamResultsForCluster(
 
       add(items, kind);
 
+      // The callback may have cancelled the stream, e.g. to read the list only once.
+      if (isCancelled) return;
+
       const watchUrl =
         url +
         asQuery({ ...queryParams, ...{ watch: '1', resourceVersion: metadata.resourceVersion } });
@@ -224,13 +231,16 @@ export function streamResultsForCluster(
         const existing = results[object.metadata.uid];
 
         if (existing) {
-          if (!existing.metadata.resourceVersion || !object.metadata.resourceVersion) {
-            console.error('Missing resourceVersion in object', object);
-            break;
-          }
-          const currentVersion = parseInt(existing.metadata.resourceVersion, 10);
-          const newVersion = parseInt(object.metadata.resourceVersion, 10);
-          if (currentVersion < newVersion) {
+          // resourceVersion is an opaque string, so only skip the update when
+          // both versions are present and equal. Parsing it to a number is
+          // wrong: clients must not assume it is numeric or ordered, and large
+          // values exceed JS safe-integer precision, so two distinct versions
+          // can collapse to the same number and silently drop a genuinely newer
+          // event. When either version is missing we apply the update rather
+          // than drop it.
+          const existingRV = existing.metadata.resourceVersion;
+          const newRV = object.metadata.resourceVersion;
+          if (!existingRV || !newRV || existingRV !== newRV) {
             Object.assign(existing, object);
           }
         } else {
@@ -264,7 +274,7 @@ export function streamResultsForCluster(
         // Reverse sort, so we have the most recent resources at the beginning of the array.
         return 0 - (aTime - bTime);
       });
-      values.splice(0, values.length - maxResources);
+      values.splice(maxResources);
     }
 
     if (isDebugVerbose('k8s/apiProxy@push cb(values)')) {
@@ -441,6 +451,10 @@ export async function connectStreamWithParams<T>(
   const userID = getUserIdFromLocalStorage();
 
   const protocols = ['base64.binary.k8s.io', ...additionalProtocols];
+  const backendTokenProtocol = getHeadlampWebSocketProtocol();
+  if (backendTokenProtocol !== null) {
+    protocols.push(backendTokenProtocol);
+  }
 
   let fullPath = path;
   let url = '';

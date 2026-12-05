@@ -31,12 +31,20 @@ function renderEndpoints(endpointSlice: EndpointSlice) {
     const { addresses, conditions } = endpoint;
     return (
       <Box display="inline-block">
-        <StatusLabel status={conditions?.ready ? 'success' : 'error'}>
+        <StatusLabel status={conditions?.ready !== false ? 'success' : 'error'}>
           {addresses.join(',')}
         </StatusLabel>
       </Box>
     );
   });
+}
+
+function getCopyableEndpointAddresses(endpointSlice: EndpointSlice) {
+  return (
+    endpointSlice.spec?.endpoints
+      ?.flatMap((endpoint: { addresses?: string[] }) => endpoint.addresses ?? [])
+      .join('\n') ?? ''
+  );
 }
 
 export default function EndpointSliceList() {
@@ -53,8 +61,7 @@ export default function EndpointSliceList() {
         {
           id: 'endpoints',
           label: t('translation|Endpoints'),
-          getValue: endpoint =>
-            endpoint.spec?.endpoints?.map((c: any) => c.addresses?.join(','))?.join(','),
+          getValue: endpoint => getCopyableEndpointAddresses(endpoint),
           render: endpoint => renderEndpoints(endpoint),
           gridTemplate: 'auto',
           cellProps: {
@@ -63,6 +70,7 @@ export default function EndpointSliceList() {
               gap: '4px',
             },
           },
+          copyable: true,
         },
         {
           id: 'ports',

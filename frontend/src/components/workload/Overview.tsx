@@ -22,6 +22,7 @@ import DaemonSet from '../../lib/k8s/daemonSet';
 import Deployment from '../../lib/k8s/deployment';
 import Job from '../../lib/k8s/job';
 import JobSet from '../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../lib/k8s/leaderWorkerSet';
 import Pod from '../../lib/k8s/pod';
 import ReplicaSet from '../../lib/k8s/replicaSet';
 import StatefulSet from '../../lib/k8s/statefulSet';
@@ -29,6 +30,7 @@ import type { Workload, WorkloadClass } from '../../lib/k8s/Workload';
 import { getReadyReplicas, getTotalReplicas } from '../../lib/util';
 import Link from '../common/Link';
 import { PageGrid } from '../common/Resource';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
 import { WorkloadCircleChart } from './Charts';
@@ -38,14 +40,56 @@ interface WorkloadDict {
 }
 
 export default function Overview() {
-  const [pods] = Pod.useList();
-  const [deployments] = Deployment.useList();
-  const [statefulSets] = StatefulSet.useList();
-  const [daemonSets] = DaemonSet.useList();
-  const [replicaSets] = ReplicaSet.useList();
-  const [jobs] = Job.useList();
-  const [cronJobs] = CronJob.useList();
-  const [jobSets] = JobSet.useList();
+  const podsList = Pod.useList();
+  const [pods] = podsList;
+  const deploymentsList = Deployment.useList();
+  const [deployments] = deploymentsList;
+  const statefulSetsList = StatefulSet.useList();
+  const [statefulSets] = statefulSetsList;
+  const daemonSetsList = DaemonSet.useList();
+  const [daemonSets] = daemonSetsList;
+  const replicaSetsList = ReplicaSet.useList();
+  const [replicaSets] = replicaSetsList;
+  const jobsList = Job.useList();
+  const [jobs] = jobsList;
+  const cronJobsList = CronJob.useList();
+  const [cronJobs] = cronJobsList;
+  const jobSetsList = JobSet.useList();
+  const [jobSets] = jobSetsList;
+  const leaderWorkerSetsList = LeaderWorkerSet.useList();
+  const [leaderWorkerSets] = leaderWorkerSetsList;
+  const lists = [
+    podsList,
+    deploymentsList,
+    statefulSetsList,
+    daemonSetsList,
+    replicaSetsList,
+    jobsList,
+    cronJobsList,
+    jobSetsList,
+    leaderWorkerSetsList,
+  ];
+  const watchErrors = lists.flatMap(result => result.watchErrors ?? []);
+  const optionalLists = new Set<(typeof lists)[number]>([jobSetsList, leaderWorkerSetsList]);
+  const errors = lists.flatMap(result => {
+    const errors = result.errors ?? [];
+    return optionalLists.has(result)
+      ? errors.filter(error => {
+          if (error.status !== 404) return true;
+          const failingCluster = error.cluster ? result.clusterResults?.[error.cluster] : undefined;
+          return (
+            failingCluster !== undefined &&
+            failingCluster.data !== null &&
+            failingCluster.data !== undefined
+          );
+        })
+      : errors;
+  });
+  const tableLists = lists.slice(1);
+  const blockingError = tableLists
+    .filter(result => !hasCompleteListSnapshot(result))
+    .flatMap(result => result.errors ?? [])
+    .find(error => errors.includes(error));
 
   const workloadsData: WorkloadDict = useMemo(
     () => ({
@@ -57,8 +101,19 @@ export default function Overview() {
       Job: jobs ?? [],
       CronJob: cronJobs ?? [],
       JobSet: jobSets ?? [],
+      LeaderWorkerSet: leaderWorkerSets ?? [],
     }),
-    [pods, deployments, statefulSets, daemonSets, replicaSets, jobs, cronJobs, jobSets]
+    [
+      pods,
+      deployments,
+      statefulSets,
+      daemonSets,
+      replicaSets,
+      jobs,
+      cronJobs,
+      jobSets,
+      leaderWorkerSets,
+    ]
   );
 
   const { t } = useTranslation('glossary');
@@ -107,6 +162,7 @@ export default function Overview() {
     Job,
     CronJob,
     JobSet,
+    LeaderWorkerSet,
   ];
 
   const workloadLabel = {
@@ -118,20 +174,26 @@ export default function Overview() {
     [Job.className]: t('glossary|Jobs'),
     [CronJob.className]: t('glossary|Cron Jobs'),
     [JobSet.className]: t('glossary|Job Sets'),
+    [LeaderWorkerSet.className]: t('glossary|Leader Worker Sets'),
   };
 
   function ChartLink({ workload }: { workload: WorkloadClass }) {
     return <Link routeName={workload.pluralName}>{workloadLabel[workload.className]}</Link>;
   }
 
-  // Jobs/CronJobs/JobSets have no replica fields either (like Pods), so they
-  // classify health per item instead of by replica match.
-  const jobHealth: Record<string, ((item: Workload) => ReturnType<Job['getHealth']>) | undefined> =
-    {
-      [Job.className]: item => (item as Job).getHealth(),
-      [CronJob.className]: item => (item as CronJob).getHealth(),
-      [JobSet.className]: item => (item as JobSet).getHealth(),
-    };
+  // Workloads that classify health per item instead of by replica match.
+  // Jobs/CronJobs/JobSets have no replica fields (like Pods). Leader worker sets
+  // do have them, but a plain ready/desired comparison can't tell a partially
+  // ready group apart from a failed one, nor spot a rollout in progress.
+  const perItemHealth: Record<
+    string,
+    ((item: Workload) => ReturnType<Job['getHealth']>) | undefined
+  > = {
+    [Job.className]: item => (item as Job).getHealth(),
+    [CronJob.className]: item => (item as CronJob).getHealth(),
+    [JobSet.className]: item => (item as JobSet).getHealth(),
+    [LeaderWorkerSet.className]: item => (item as LeaderWorkerSet).getHealth(),
+  };
 
   return (
     <PageGrid>
@@ -142,16 +204,17 @@ export default function Overview() {
               <WorkloadCircleChart
                 workloadData={workloadsData[workload.className] || null}
                 title={<ChartLink workload={workload} />}
+                loaderTitle={workloadLabel[workload.className]}
                 partialLabel={t('translation|Failed')}
                 totalLabel={
-                  workload === Pod || jobHealth[workload.className]
+                  workload === Pod || perItemHealth[workload.className]
                     ? t('translation|Healthy')
                     : t('translation|Running')
                 }
                 categorize={
                   workload === Pod
                     ? item => (item as Pod).getHealth()
-                    : jobHealth[workload.className]
+                    : perItemHealth[workload.className]
                 }
               />
             </Grid>
@@ -160,6 +223,9 @@ export default function Overview() {
       </SectionBox>
       <ResourceListView
         title={t('Workloads')}
+        errorMessage={blockingError && jointItems?.length === 0 ? blockingError.message : undefined}
+        errors={errors}
+        watchErrors={watchErrors}
         reflectInURL
         columns={[
           'kind',

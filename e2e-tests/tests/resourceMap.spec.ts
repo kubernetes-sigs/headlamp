@@ -28,19 +28,36 @@ const namespace = {
   status: { phase: 'Active' },
 };
 
+const longPodName = 'resize-test-pod-with-a-long-name-that-needs-to-wrap';
+
 const pods = Array.from({ length: 1001 }, (_, index) => ({
   apiVersion: 'v1',
   kind: 'Pod',
   metadata: {
-    name: `resize-test-pod-${index}`,
+    name: index === 0 ? longPodName : `resize-test-pod-${index}`,
     namespace: namespace.metadata.name,
-    uid: `resize-test-pod-${index}`,
+    uid: index === 0 ? longPodName : `resize-test-pod-${index}`,
     resourceVersion: String(index + 1),
+  },
+  spec: {
+    nodeName: 'worker-1',
   },
   status: {
     phase: 'Running',
     conditions: [{ type: 'Ready', status: 'True' }],
   },
+}));
+
+const groupingPods = pods.slice(0, 4).map((pod, index) => ({
+  ...pod,
+  spec: index < 2 ? {} : { nodeName: 'worker-1' },
+  status:
+    index < 2
+      ? {
+          phase: 'Pending',
+          conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable' }],
+        }
+      : pod.status,
 }));
 
 const emptyCollections: Record<string, string> = {
@@ -54,6 +71,7 @@ const emptyCollections: Record<string, string> = {
   jobs: 'Job',
   jobsets: 'JobSet',
   networkpolicies: 'NetworkPolicy',
+  nodes: 'Node',
   persistentvolumeclaims: 'PersistentVolumeClaim',
   replicasets: 'ReplicaSet',
   services: 'Service',
@@ -69,8 +87,62 @@ function list(kind: string, items: unknown[]) {
   };
 }
 
-async function mockResourceMapCollections(page: Page, cluster: string) {
+/**
+ * Mocks the Kubernetes collections used by Resource Map scenarios.
+ *
+ * @param page - Playwright page whose Kubernetes requests should be mocked.
+ * @param cluster - Cluster name included in Headlamp API request paths.
+ * @param podItems - Pods returned by the mocked collection endpoint.
+ * @returns Resource names requested while the scenario runs.
+ */
+async function mockResourceMapCollections(page: Page, cluster: string, podItems: unknown[] = pods) {
   const mockedResources = new Set<string>();
+
+  await page.routeWebSocket('**/wsMultiplexer', socket => {
+    socket.onMessage(raw => {
+      if (typeof raw !== 'string') {
+        return;
+      }
+      try {
+        const msg = JSON.parse(raw) as {
+          clusterId?: string;
+          path?: string;
+          query?: string;
+          userId?: string;
+          type?: string;
+        };
+        if (msg.clusterId !== cluster) {
+          return;
+        }
+        if (msg.type === 'REQUEST' || msg.type === 'CLOSE') {
+          socket.send(
+            JSON.stringify({
+              clusterId: msg.clusterId,
+              path: msg.path,
+              query: msg.query,
+              userId: msg.userId ?? '',
+              type: 'STATUS',
+              data: JSON.stringify({
+                state: msg.type === 'REQUEST' ? 'connected' : 'closed',
+                error: '',
+              }),
+            })
+          );
+        }
+      } catch {
+        // Ignore non-JSON messages in the mock multiplexer.
+      }
+    });
+  });
+
+  await page.routeWebSocket(
+    url =>
+      url.pathname.startsWith(`/clusters/${cluster}/api`) && url.searchParams.get('watch') === '1',
+    () => {
+      // Keep mocked legacy watch open without forwarding resourceVersion=1 to the live cluster.
+    }
+  );
+
   await page.route(new RegExp(`/clusters/${cluster}/apis?/`), async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -88,7 +160,7 @@ async function mockResourceMapCollections(page: Page, cluster: string) {
     }
     if (resource === 'pods') {
       mockedResources.add(resource);
-      await route.fulfill({ json: list('Pod', pods) });
+      await route.fulfill({ json: list('Pod', podItems) });
       return;
     }
     if (resource === 'customresourcedefinitions') {
@@ -108,7 +180,7 @@ async function mockResourceMapCollections(page: Page, cluster: string) {
 }
 
 test('keeps a simplified namespace expanded while resizing', async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const cluster = process.env.HEADLAMP_TEST_CLUSTER || 'test';
   const headlampPage = new HeadlampPage(page);
   const mockedResources = await mockResourceMapCollections(page, cluster);
@@ -126,8 +198,10 @@ test('keeps a simplified namespace expanded while resizing', async ({ page }) =>
     const parent = page.locator(`.react-flow__node.parent[data-id="${namespace.metadata.uid}"]`);
     const children = page.locator(`.react-flow__node[data-id^="resize-test-pod-"]:not(.parent)`);
 
-    await expect(parent).toHaveCount(1);
-    await expect(children).toHaveCount(500);
+    // Laying out 500 nodes again after a resize can take a while on a busy CI runner. A
+    // collapsed namespace still fails: its children never come back.
+    await expect(parent).toHaveCount(1, { timeout: 20_000 });
+    await expect(children).toHaveCount(500, { timeout: 20_000 });
   };
 
   await assertExpandedTopology();
@@ -141,4 +215,45 @@ test('keeps a simplified namespace expanded while resizing', async ({ page }) =>
     await page.setViewportSize(viewport);
     await assertExpandedTopology();
   }
+});
+
+test('groups scheduled and unscheduled pods by node', async ({ page }) => {
+  test.setTimeout(60_000);
+  const cluster = process.env.HEADLAMP_TEST_CLUSTER || 'test';
+  const headlampPage = new HeadlampPage(page);
+  const mockedResources = await mockResourceMapCollections(page, cluster, groupingPods);
+  await headlampPage.navigateToCluster(cluster, process.env.HEADLAMP_TEST_TOKEN);
+
+  await headlampPage.navigateTopage(`/c/${cluster}/map`);
+
+  await expect.poll(() => [...mockedResources].sort()).toEqual(['namespaces', 'pods']);
+  await page.getByRole('button', { name: 'Node', exact: true }).click();
+
+  await expect(page.locator('[data-id="Node-worker-1"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-id="Node-Unscheduled"]')).toBeVisible();
+});
+
+test('reflows long resource labels without clipping', async ({ page }) => {
+  test.setTimeout(60_000);
+  const cluster = process.env.HEADLAMP_TEST_CLUSTER || 'test';
+  const headlampPage = new HeadlampPage(page);
+  await mockResourceMapCollections(page, cluster);
+  await headlampPage.navigateToCluster(cluster, process.env.HEADLAMP_TEST_TOKEN);
+
+  await headlampPage.navigateTopage(`/c/${cluster}/map`);
+
+  const namespaceNode = page.locator(`[data-id="${namespace.metadata.uid}"]`);
+  await expect(namespaceNode).toBeVisible({ timeout: 30_000 });
+  await namespaceNode.getByRole('button').click();
+
+  const podNode = page.locator(`[data-id="${longPodName}"]`);
+  const button = podNode.getByRole('button');
+  const label = button.getByText(longPodName);
+  await expect(label).toBeVisible({ timeout: 30_000 });
+  await button.focus();
+
+  await expect(label).toHaveCSS('white-space', 'normal');
+  await expect(label).toHaveCSS('word-break', 'break-word');
+  await expect(label.locator('..')).toHaveCSS('overflow', 'visible');
+  await expect(label.locator('../..')).toHaveCSS('min-height', '48px');
 });

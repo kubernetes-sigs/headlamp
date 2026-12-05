@@ -16,8 +16,10 @@
 
 import React from 'react';
 import semver from 'semver';
-import ReleaseNotesModal from './ReleaseNotesModal';
 import UpdatePopup from './UpdatePopup';
+
+// Keep the markdown renderer and its dependency graph out of memory until the modal opens.
+const ReleaseNotesModal = React.lazy(() => import('./ReleaseNotesModal'));
 
 function getAppVersion() {
   return localStorage.getItem('app_version');
@@ -28,19 +30,24 @@ function setAppVersion(value: string) {
 }
 
 export default function ReleaseNotes() {
-  const { desktopApi } = window;
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
   const [fetchingRelease, setFetchingRelease] = React.useState<boolean>(false);
   const [releaseFetchFailed, setReleaseFetchFailed] = React.useState<boolean>(false);
   const [skipFetch, setSkipFetch] = React.useState(false);
 
-  // network controller this makes sure if the github request is still lying around we
-  // abort it on fetch release skip press button click
-  const controller = new AbortController();
-  const signal = controller.signal;
+  // Holds the controller for whichever fetch is currently in flight, so
+  // skipUpdateHandler below can always abort the real request. A plain
+  // `const controller = new AbortController()` in the render body would be
+  // re-created every render; by the time a user actually clicks Skip (after
+  // the 5s timeout has already triggered a re-render), that variable would
+  // point at a controller that was never passed to any fetch() call, and
+  // abort() on it would silently do nothing to the request actually in
+  // flight.
+  const controllerRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
+    const { desktopApi } = window;
     if (desktopApi) {
       desktopApi.receive(
         'appConfig',
@@ -65,6 +72,10 @@ export default function ReleaseNotes() {
             const timeoutID = setTimeout(() => {
               setFetchingRelease(true);
             }, 5000);
+
+            const controller = new AbortController();
+            controllerRef.current = controller;
+            const signal = controller.signal;
 
             const githubReleaseURL = `https://api.github.com/repos/kinvolk/headlamp/releases`;
 
@@ -131,6 +142,9 @@ export default function ReleaseNotes() {
                     releaseNotes = notes;
                   }
                 } catch (err) {
+                  if ((err as Error)?.name === 'AbortError') {
+                    throw err;
+                  }
                   setReleaseFetchFailed(true);
                   console.error(
                     `Error getting release notes for version ${currentBuildAppVersion}:`,
@@ -153,8 +167,10 @@ export default function ReleaseNotes() {
                 setReleaseNotes(releaseNotes);
               }
             } catch (error) {
-              setReleaseFetchFailed(true);
-              console.error('Failed to fetch release:', error);
+              if ((error as Error)?.name !== 'AbortError') {
+                setReleaseFetchFailed(true);
+                console.error('Failed to fetch release:', error);
+              }
               clearTimeout(timeoutID);
               setFetchingRelease(false);
             }
@@ -169,31 +185,40 @@ export default function ReleaseNotes() {
         }
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchingRelease, skipFetch]);
 
   React.useEffect(() => {
-    desktopApi?.send('appConfig');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.desktopApi?.send('appConfig');
   }, []);
 
   return (
     <>
-      {
+      {/* Suppressed while the modal is open: both can be set from the same
+          fetch, but the Snackbar's default z-index (theme.zIndex.snackbar)
+          sits above the dialog's (theme.zIndex.modal), so it would render on
+          top of — and remain mouse-clickable behind — a modal that's
+          otherwise supposed to be exclusive. */}
+      {!releaseNotes && (
         <UpdatePopup
           releaseDownloadURL={releaseDownloadURL || ''}
           fetchingRelease={fetchingRelease}
           releaseFetchFailed={releaseFetchFailed}
           skipUpdateHandler={() => {
-            // abort the github release fetch
-            controller.abort();
-            setSkipFetch(false);
+            // abort the github release fetch that's actually in flight
+            controllerRef.current?.abort();
+            setSkipFetch(true);
             setFetchingRelease(false);
           }}
         />
-      }
+      )}
       {releaseNotes && (
-        <ReleaseNotesModal releaseNotes={releaseNotes} appVersion={getAppVersion()} />
+        <React.Suspense fallback={null}>
+          <ReleaseNotesModal
+            releaseNotes={releaseNotes}
+            appVersion={getAppVersion()}
+            onClose={() => setReleaseNotes('')}
+          />
+        </React.Suspense>
       )}
     </>
   );

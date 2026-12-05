@@ -17,7 +17,7 @@
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
-import HpaDetails from './Details';
+import HpaDetails, { scalingPolicyText } from './Details';
 
 const { mockDetailsGrid } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
@@ -28,10 +28,14 @@ vi.mock('../../lib/k8s/hpa', () => ({
 }));
 
 vi.mock('../common/Link', () => ({
-  default: ({ children }: any) => children,
+  default: ({ children }: any) => <a href="/reference">{children}</a>,
 }));
 
 vi.mock('../common/SimpleTable', () => ({
+  default: () => null,
+}));
+
+vi.mock('../common/SectionBox', () => ({
   default: () => null,
 }));
 
@@ -86,6 +90,33 @@ describe('HpaDetails', () => {
     expect(byName['MaxReplicas']).toBe(5);
   });
 
+  it('renders a raw target reference as plain text after a group mismatch', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
+        <HpaDetails />
+      </TestContext>
+    );
+    const mismatchedHpa = {
+      ...hpa,
+      referenceObject: null,
+      spec: {
+        ...hpa.spec,
+        scaleTargetRef: {
+          apiVersion: 'example.com/v1',
+          kind: 'Deployment',
+          name: 'custom-deployment',
+        },
+      },
+    };
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const reference = props
+      .extraInfo(mismatchedHpa)
+      .find((field: any) => field.name.includes('Reference'));
+
+    expect(reference.value).toBe('Deployment/custom-deployment');
+  });
+
   it('hides the Last Scale Time row when there is no scale time', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
@@ -96,5 +127,66 @@ describe('HpaDetails', () => {
     const props = mockDetailsGrid.mock.calls[0][0];
     const lastScale = props.extraInfo(hpa).find((f: any) => f.name.includes('Last Scale Time'));
     expect(lastScale.hide).toBe(true);
+  });
+
+  it('safely handles resources with undefined status and spec in extraInfo', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
+        <HpaDetails />
+      </TestContext>
+    );
+
+    const emptyHpa = {
+      metrics: () => [],
+      jsonData: {},
+    } as any;
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraRows = props.extraInfo(emptyHpa);
+    expect(extraRows).toBeDefined();
+
+    const byName = Object.fromEntries(
+      extraRows.map((f: any) => [String(f.name).split('|').pop(), f])
+    );
+
+    expect(byName['MinReplicas'].value).toBeUndefined();
+    expect(byName['MaxReplicas'].value).toBeUndefined();
+    expect(byName['Deployment pods'].value).toBe('0 current / 0 desired');
+    expect(byName['Last Scale Time'].hide).toBe(true);
+    expect(byName['Reference'].value).toBe('-');
+  });
+
+  it('adds the scaling behavior section only when spec.behavior has rules', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'web-hpa' }}>
+        <HpaDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const sectionIds = (item: any) => props.extraSections(item).map((s: any) => s.id);
+
+    expect(sectionIds(hpa)).not.toContain('headlamp.hpa-scaling-behavior');
+    expect(
+      sectionIds({
+        ...hpa,
+        spec: { ...hpa.spec, behavior: { scaleDown: { stabilizationWindowSeconds: 300 } } },
+      })
+    ).toContain('headlamp.hpa-scaling-behavior');
+  });
+
+  it('describes pod and percent scaling policies', () => {
+    const t = (key: string, opts: any) =>
+      key
+        .split('|')
+        .pop()!
+        .replace(/{{ (\w+) }}/g, (_m: string, name: string) => String(opts[name]));
+
+    expect(scalingPolicyText({ type: 'Pods', value: 4, periodSeconds: 60 }, t)).toBe(
+      '4 pods per 60s'
+    );
+    expect(scalingPolicyText({ type: 'Percent', value: 100, periodSeconds: 15 }, t)).toBe(
+      '100% per 15s'
+    );
   });
 });

@@ -3,6 +3,24 @@
     <div
       aria-label="Plugin Settings Test Page"
     >
+      <button
+        class="MuiButtonBase-root MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation css-1j11y9k-MuiButtonBase-root-MuiButton-root"
+        tabindex="0"
+        type="button"
+      >
+        <span
+          class="MuiButton-icon MuiButton-startIcon MuiButton-iconSizeSmall css-y6rp3m-MuiButton-startIcon"
+        />
+        <p
+          class="MuiTypography-root MuiTypography-body1 css-1ezega9-MuiTypography-root"
+          style="padding-top: 3px;"
+        >
+          Back
+        </p>
+        <span
+          class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+        />
+      </button>
       <div
         class="MuiBox-root css-j1fy4m"
       >
@@ -18,7 +36,7 @@
               <h1
                 class="MuiTypography-root MuiTypography-h1 MuiTypography-noWrap css-yeaech-MuiTypography-root"
               >
-                Plugins
+                Plugin Settings
               </h1>
               <div
                 class="MuiBox-root css-ldp2l3"
@@ -39,7 +57,7 @@
               role="status"
             />
             <div
-              class="MuiBox-root css-1ipmh7v"
+              class="MuiBox-root css-19cndm7"
             >
               <div
                 class="MuiCollapse-root MuiCollapse-vertical MuiCollapse-hidden css-bz4dnt-MuiCollapse-root"
@@ -52,7 +70,7 @@
                     class="MuiCollapse-wrapperInner MuiCollapse-vertical css-9l5vo-MuiCollapse-wrapperInner"
                   >
                     <div
-                      class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded MuiAlert-root MuiAlert-colorInfo MuiAlert-standardInfo MuiAlert-standard css-s0ueq2-MuiPaper-root-MuiAlert-root"
+                      class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded MuiAlert-root MuiAlert-colorInfo MuiAlert-standardInfo MuiAlert-standard css-tlgbxw-MuiPaper-root-MuiAlert-root"
                       role="alert"
                     >
                       <div
@@ -83,9 +101,13 @@
                 </p>
               </div>
               <div
-                class="MuiBox-root css-zrlv9q"
+                class="MuiBox-root css-wsew38"
               >
-                <span />
+                <h2
+                  class="MuiTypography-root MuiTypography-h4 css-15wpbs4-MuiTypography-root"
+                >
+                  Installed Plugins
+                </h2>
                 <div
                   class="MuiBox-root css-1p0wbhh"
                 >
@@ -137,6 +159,7 @@
                       />
                     </button>
                     <button
+                      aria-haspopup="menu"
                       aria-label="Show/Hide columns"
                       class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-whz9ym-MuiButtonBase-root-MuiIconButton-root"
                       data-mui-internal-clone-element="true"
@@ -173,7 +196,7 @@
                 >
                   <th
                     aria-sort="none"
-                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-542uyz-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-pksupb-MuiTableCell-root"
                     colspan="1"
                     data-can-sort="true"
                     data-index="-1"
@@ -394,7 +417,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -466,7 +489,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -540,7 +563,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -614,216 +637,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
-                    >
-                      <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
-                        href="/settings/plugins/monitoring-plugin/user"
-                      >
-                        monitoring-plugin
-                      </a>
-                      <div
-                        class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1v9zz3v-MuiChip-root"
-                      >
-                        <span
-                          class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
-                        >
-                          Multiple versions
-                        </span>
-                      </div>
-                    </div>
-                    <span
-                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
-                    />
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
-                  >
-                    Monitoring plugin installed by user
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorInfo MuiChip-filledInfo css-17z0rci-MuiChip-root"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
-                      >
-                        User-installed
-                      </span>
-                    </div>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
-                  >
-                    <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="https://example.com/monitoring-plugin"
-                    >
-                      Unknown
-                    </a>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorSuccess MuiChip-filledSuccess css-xfrc9u-MuiChip-root"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
-                      >
-                        Loaded
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-                <tr
-                  class="css-1ospngb"
-                  data-selected="false"
-                >
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
-                    >
-                      <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
-                        href="/settings/plugins/monitoring-plugin/shipped"
-                      >
-                        monitoring-plugin
-                      </a>
-                      <div
-                        class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1v9zz3v-MuiChip-root"
-                      >
-                        <span
-                          class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
-                        >
-                          Multiple versions
-                        </span>
-                      </div>
-                    </div>
-                    <span
-                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
-                    />
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
-                  >
-                    Monitoring plugin shipped with Headlamp
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-148jm2l-MuiChip-root"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
-                      >
-                        Shipped
-                      </span>
-                    </div>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
-                  >
-                    <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="https://example.com/monitoring-plugin"
-                    >
-                      Unknown
-                    </a>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
-                  >
-                    <div
-                      aria-label="Overridden by User-installed version"
-                      class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1cm3poo-MuiChip-root"
-                      data-mui-internal-clone-element="true"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
-                      >
-                        Not Loaded
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-                <tr
-                  class="css-1ospngb"
-                  data-selected="false"
-                >
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
-                    >
-                      <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
-                        href="/settings/plugins/dev-only-plugin/development"
-                      >
-                        dev-only-plugin
-                      </a>
-                    </div>
-                    <span
-                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
-                    />
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
-                  >
-                    A plugin only in development folder
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-filledPrimary css-zjbtey-MuiChip-root"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
-                      >
-                        Development
-                      </span>
-                    </div>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
-                  >
-                    <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="https://example.com/dev-only"
-                    >
-                      Unknown
-                    </a>
-                  </td>
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
-                  >
-                    <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorSuccess MuiChip-filledSuccess css-xfrc9u-MuiChip-root"
-                    >
-                      <span
-                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
-                      >
-                        Loaded
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-                <tr
-                  class="css-1ospngb"
-                  data-selected="false"
-                >
-                  <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -886,7 +700,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -949,7 +763,70 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
+                    >
+                      <a
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        href="/settings/plugins/dev-only-plugin/development"
+                      >
+                        dev-only-plugin
+                      </a>
+                    </div>
+                    <span
+                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
+                    />
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
+                  >
+                    A plugin only in development folder
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-filledPrimary css-zjbtey-MuiChip-root"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                      >
+                        Development
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
+                  >
+                    <a
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      href="https://example.com/dev-only"
+                    >
+                      Unknown
+                    </a>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorSuccess MuiChip-filledSuccess css-xfrc9u-MuiChip-root"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                      >
+                        Loaded
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="css-1ospngb"
+                  data-selected="false"
+                >
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -1021,7 +898,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -1093,7 +970,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -1162,20 +1039,154 @@
                     </div>
                   </td>
                 </tr>
+                <tr
+                  class="css-1ospngb"
+                  data-selected="false"
+                >
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
+                    >
+                      <a
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        href="/settings/plugins/monitoring-plugin/user"
+                      >
+                        monitoring-plugin
+                      </a>
+                      <div
+                        class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1v9zz3v-MuiChip-root"
+                      >
+                        <span
+                          class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                        >
+                          Multiple versions
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
+                    />
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
+                  >
+                    Monitoring plugin installed by user
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorInfo MuiChip-filledInfo css-17z0rci-MuiChip-root"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                      >
+                        User-installed
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
+                  >
+                    <a
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      href="https://example.com/monitoring-plugin"
+                    >
+                      Unknown
+                    </a>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorSuccess MuiChip-filledSuccess css-xfrc9u-MuiChip-root"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                      >
+                        Loaded
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="css-1ospngb"
+                  data-selected="false"
+                >
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
+                    >
+                      <a
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        href="/settings/plugins/monitoring-plugin/shipped"
+                      >
+                        monitoring-plugin
+                      </a>
+                      <div
+                        class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1v9zz3v-MuiChip-root"
+                      >
+                        <span
+                          class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                        >
+                          Multiple versions
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      class="MuiTypography-root MuiTypography-caption css-1yjsbnr-MuiTypography-root"
+                    />
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
+                  >
+                    Monitoring plugin shipped with Headlamp
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
+                  >
+                    <div
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-148jm2l-MuiChip-root"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                      >
+                        Shipped
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
+                  >
+                    <a
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      href="https://example.com/monitoring-plugin"
+                    >
+                      Unknown
+                    </a>
+                  </td>
+                  <td
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-i01a7i-MuiTableCell-root"
+                  >
+                    <div
+                      aria-label="Overridden by User-installed version"
+                      class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorWarning MuiChip-outlinedWarning css-1cm3poo-MuiChip-root"
+                      data-mui-internal-clone-element="true"
+                    >
+                      <span
+                        class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                      >
+                        Not Loaded
+                      </span>
+                    </div>
+                  </td>
+                </tr>
               </tbody>
             </table>
-            <div
-              class="MuiBox-root css-1bxknjp"
-            >
-              <div
-                class="MuiBox-root css-1llu0od"
-              >
-                <span />
-                <div
-                  class="MuiBox-root css-qpxlqp"
-                />
-              </div>
-            </div>
           </div>
         </div>
       </div>

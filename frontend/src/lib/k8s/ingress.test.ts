@@ -94,6 +94,8 @@ describe('Ingress class', () => {
       expect(base.spec.rules).toHaveLength(1);
       expect(base.spec.rules![0].host).toBe('');
       expect(base.spec.rules![0].http?.paths).toHaveLength(1);
+      expect(base.spec.rules![0].http!.paths[0].path).toBe('/');
+      expect((base.spec.rules![0].http!.paths[0] as { pathType?: string }).pathType).toBe('Prefix');
       const defaultBackend = base.spec.rules![0].http!.paths[0].backend as IngressBackend;
       expect(defaultBackend.service!.name).toBe('');
       expect(defaultBackend.service!.port!.number).toBe(80);
@@ -234,6 +236,33 @@ describe('Ingress class', () => {
       expect(rules).toHaveLength(1);
       expect(rules[0].host).toBe('no-http.example.com');
       expect(rules[0].http!.paths).toEqual([]);
+    });
+
+    it('preserves pathType on normalized paths', () => {
+      const ingress = new Ingress(JSON.parse(JSON.stringify(mockIngressData)));
+      const rules = ingress.getRules();
+      expect(rules[0].http!.paths[0].pathType).toBe('Prefix');
+      expect(rules[0].http!.paths[1].pathType).toBe('Prefix');
+    });
+
+    it('leaves pathType undefined for legacy rules that do not define it', () => {
+      const data = JSON.parse(JSON.stringify(mockIngressData));
+      data.spec.rules = [
+        {
+          host: 'legacy.example.com',
+          http: {
+            paths: [
+              {
+                path: '/api',
+                backend: { serviceName: 'legacy-svc', servicePort: '8080' },
+              },
+            ],
+          },
+        },
+      ];
+      const ingress = new Ingress(data);
+      const rules = ingress.getRules();
+      expect(rules[0].http!.paths[0].pathType).toBeUndefined();
     });
 
     it('caches rules and returns cached result on subsequent calls', () => {

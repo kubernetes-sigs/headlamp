@@ -83,6 +83,23 @@ describe('PDBList', () => {
     expect(getColumn('allowedDisruptions').getValue(pdb)).toBe(3);
   });
 
+  it('shows 0 instead of N/A when a value is zero', () => {
+    render(
+      <TestContext>
+        <PDBList />
+      </TestContext>
+    );
+
+    const blocking = {
+      spec: { minAvailable: 0, maxUnavailable: 0 },
+      status: { disruptionsAllowed: 0 },
+    } as any;
+
+    expect(getColumn('minAvailable').getValue(blocking)).toBe(0);
+    expect(getColumn('maxUnavailable').getValue(blocking)).toBe(0);
+    expect(getColumn('allowedDisruptions').getValue(blocking)).toBe(0);
+  });
+
   it('falls back to N/A when fields are missing', () => {
     render(
       <TestContext>
@@ -93,5 +110,27 @@ describe('PDBList', () => {
     const empty = { spec: {}, status: {} } as any;
     expect(getColumn('minAvailable').getValue(empty)).toContain('N/A');
     expect(getColumn('allowedDisruptions').getValue(empty)).toContain('N/A');
+
+    const undefinedSpecAndStatus = {} as any;
+    expect(getColumn('minAvailable').getValue(undefinedSpecAndStatus)).toContain('N/A');
+    expect(getColumn('maxUnavailable').getValue(undefinedSpecAndStatus)).toContain('N/A');
+    expect(getColumn('allowedDisruptions').getValue(undefinedSpecAndStatus)).toContain('N/A');
+  });
+
+  it('shows an explicit 0 instead of falling back to N/A', () => {
+    render(
+      <TestContext>
+        <PDBList />
+      </TestContext>
+    );
+
+    const zeroed = {
+      spec: { minAvailable: 0, maxUnavailable: 0 },
+      status: { disruptionsAllowed: 0 },
+    } as any;
+
+    expect(getColumn('minAvailable').getValue(zeroed)).toBe(0);
+    expect(getColumn('maxUnavailable').getValue(zeroed)).toBe(0);
+    expect(getColumn('allowedDisruptions').getValue(zeroed)).toBe(0);
   });
 });

@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { ResourceClasses } from '../../../lib/k8s';
+import { getResourceClass } from '../../../lib/k8s';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { ApiResource } from '../../../lib/k8s/api/v2/ApiResource';
 import { KubeObject, KubeObjectClass } from '../../../lib/k8s/cluster';
@@ -28,6 +28,8 @@ import { useNamespaces } from '../../../redux/filterSlice';
  * @param clusters - An array of cluster names from which to fetch the resources.
  * @param maxItems - Maximum amount of items per resource.
  * @param refetchIntervalMs - How often to refresh resources. In milliseconds.
+ * @param namespaces - Namespaces to request from every cluster.
+ * @param requests - Exact cluster and namespace combinations to request instead.
  * @returns An array of Kubernetes objects from the specified resources and clusters.
  */
 export const useKubeLists = (
@@ -35,7 +37,8 @@ export const useKubeLists = (
   clusters: string[],
   maxItems: number,
   refetchIntervalMs?: number,
-  namespaces?: string[]
+  namespaces?: string[],
+  requests?: Array<{ cluster: string; namespaces?: string[] }>
 ) => {
   const defaultNamespaces = useNamespaces();
   const classes = useMemo(
@@ -43,7 +46,7 @@ export const useKubeLists = (
       resources
         .map(
           it =>
-            (ResourceClasses as Record<string, KubeObjectClass>)[it.kind] ??
+            getResourceClass(it.kind, it.apiVersion) ??
             class extends KubeObject {
               static kind = it.kind;
               static apiVersion = it.apiVersion;
@@ -60,6 +63,7 @@ export const useKubeLists = (
       clusters,
       refetchInterval: refetchIntervalMs,
       namespace: namespaces ?? defaultNamespaces,
+      requests,
     })
   );
 

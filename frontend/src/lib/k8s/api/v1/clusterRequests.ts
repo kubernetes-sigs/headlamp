@@ -20,17 +20,20 @@ import type { OpPatch } from 'json-patch';
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
+import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { isBackstage } from '../../../../helpers/isBackstage';
-import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
+import { notifyTokenRefreshed } from '../../../queryClient';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
 import { asQuery, combinePath } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
+
+export { getClusterAuthType } from '../../clusterAuthType';
 
 /**
  * Options for the request.
@@ -68,18 +71,6 @@ export interface ClusterRequestParams extends RequestParams {
 }
 
 /**
- * @returns Auth type of the cluster, or an empty string if the cluster is not found.
- * It could return 'oidc' or '' for example.
- *
- * @param cluster - Name of the cluster.
- */
-export function getClusterAuthType(cluster: string): string {
-  const state = store.getState();
-  const authType: string = state.config?.clusters?.[cluster]?.['auth_type'] || '';
-  return authType;
-}
-
-/**
  * Sends a request to the backend. If the useCluster parameter is true (which it is, by default), it will be
  * treated as a request to the Kubernetes server of the currently defined (in the URL) cluster.
  *
@@ -107,6 +98,65 @@ export async function request(
   }
 
   return clusterRequest(path, { cluster, autoLogoutOnAuthError, ...params }, queryParams);
+}
+
+/**
+ * Whether a rejected request was aborted, read off the thrown value rather than an Error.
+ */
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+function trackRawResponseBody(response: Response, disconnectCaller: () => void): Response {
+  if (!response.body) {
+    disconnectCaller();
+    return response;
+  }
+
+  const reader = response.body.getReader();
+  let disconnected = false;
+  const disconnect = () => {
+    if (disconnected) {
+      return;
+    }
+    disconnected = true;
+    disconnectCaller();
+  };
+  const body = new ReadableStream({
+    async pull(streamController) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          disconnect();
+          streamController.close();
+          return;
+        }
+        streamController.enqueue(value);
+      } catch (err) {
+        disconnect();
+        streamController.error(err);
+      }
+    },
+    async cancel(reason) {
+      disconnect();
+      await reader.cancel(reason);
+    },
+  });
+  const trackedResponse = new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+
+  Object.defineProperties(trackedResponse, {
+    redirected: { get: () => response.redirected },
+    type: { get: () => response.type },
+    url: { get: () => response.url },
+  });
+
+  return trackedResponse;
 }
 
 /**
@@ -141,7 +191,14 @@ export async function clusterRequest(
   } = params;
 
   const userID = getUserIdFromLocalStorage();
-  const opts: { headers: RequestHeaders } = Object.assign({ headers: {} }, otherParams);
+  const headers: RequestHeaders = {};
+  new Headers(otherParams.headers).forEach((value, key) => {
+    headers[key] = value;
+  });
+  Object.entries(getHeadlampAPIHeaders()).forEach(([name, value]) => {
+    headers[name.toLowerCase()] = value;
+  });
+  const opts = { ...otherParams, headers };
   const cluster = paramsCluster || '';
 
   let fullPath = path;
@@ -156,29 +213,81 @@ export async function clusterRequest(
   }
 
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  const id = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeout);
+
+  // The caller's signal is chained onto the timeout's rather than replacing it, so both
+  // can cancel the request and the two remain distinguishable afterwards.
+  const callerSignal = otherParams.signal;
+  const abortFromCaller = () => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) {
+    abortFromCaller();
+  } else {
+    callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  }
+
+  const disconnectCaller = () => {
+    callerSignal?.removeEventListener('abort', abortFromCaller);
+  };
+  const finishRequest = (keepCallerConnected = false) => {
+    clearTimeout(id);
+    if (!keepCallerConnected) {
+      disconnectCaller();
+    }
+  };
 
   let url = combinePath(getAppUrl(), fullPath);
   url += asQuery(queryParams);
   const requestData = {
-    signal: controller.signal,
     credentials: 'include' as RequestCredentials,
     ...opts,
+    signal: controller.signal,
   };
   if (isBackstage()) {
     requestData.headers = addBackstageAuthHeaders(requestData.headers);
   }
-  let response: Response = new Response(undefined, { status: 502, statusText: 'Unreachable' });
+  let response: Response | undefined;
+  let caughtError: unknown;
+  let requestError: Error | undefined;
+
   try {
     response = await fetch(url, requestData);
   } catch (err) {
-    if (err instanceof Error) {
-      if (err.name === 'AbortError') {
-        response = new Response(undefined, { status: 408, statusText: 'Request timed-out' });
-      }
+    caughtError = err;
+    requestError = err instanceof Error ? err : new Error(String(err));
+  }
+
+  // The request never reached the point of producing a response, so there is no body to
+  // read an error message from. Reject with what actually went wrong instead of standing
+  // in a placeholder Response, whose empty body would only fail to parse later on. The
+  // message reaches the UI, so the url stays in the log rather than in the message.
+  if (!response) {
+    finishRequest();
+
+    // A caller cancelling through its own signal asked for this, so it is reported as the
+    // abort it is rather than as a failure of the request.
+    if (!timedOut && callerSignal?.aborted && controller.signal.reason === callerSignal.reason) {
+      return Promise.reject(caughtError ?? callerSignal.reason);
     }
-  } finally {
-    clearTimeout(id);
+
+    const aborted = timedOut || isAbortError(caughtError);
+    const message = aborted
+      ? `Request timed-out after ${timeout}ms`
+      : `Network error: ${requestError?.message ?? 'unreachable'}`;
+
+    console.error(message, 'at url:', url, { err: requestError });
+
+    const error = new Error(message) as ApiError;
+    error.status = aborted ? 408 : 502;
+
+    return Promise.reject(error);
+  }
+
+  if (cluster && response.headers.get('X-Headlamp-Auth-Changed') === '1') {
+    notifyTokenRefreshed(cluster);
   }
 
   // The backend signals through this header that it wants a reload.
@@ -190,9 +299,11 @@ export async function clusterRequest(
 
   if (!response.ok) {
     const { status, statusText } = response;
-    if (autoLogoutOnAuthError && status === 401 && opts.headers.Authorization) {
+    if (autoLogoutOnAuthError && status === 401 && opts.headers.authorization && cluster) {
       console.error('Logging out due to auth error', { status, statusText, path });
-      logout(cluster);
+      logout(cluster, true).catch(err => {
+        console.error('Auto-logout failed after auth error:', err);
+      });
     }
 
     let message = statusText;
@@ -222,6 +333,8 @@ export async function clusterRequest(
         'with request data:',
         requestData
       );
+    } finally {
+      finishRequest();
     }
 
     const error = new Error(message) as ApiError;
@@ -230,10 +343,38 @@ export async function clusterRequest(
   }
 
   if (!isJSON) {
-    return Promise.resolve(response);
+    finishRequest(true);
+    return Promise.resolve(
+      callerSignal ? trackRawResponseBody(response, disconnectCaller) : response
+    );
   }
 
-  return response.json();
+  try {
+    return await response.json();
+  } catch (err) {
+    if (!timedOut && callerSignal?.aborted && controller.signal.reason === callerSignal.reason) {
+      throw err;
+    }
+    if (timedOut && isAbortError(err)) {
+      const message = `Request timed-out after ${timeout}ms`;
+      console.error(message, 'at url:', url, { err });
+
+      const error = new Error(message) as ApiError;
+      error.status = 408;
+      throw error;
+    }
+    if (err instanceof TypeError) {
+      const message = `Network error while reading response: ${err.message}`;
+      console.error(message, 'at url:', url, { err });
+
+      const error = new Error(message) as ApiError;
+      error.status = 502;
+      throw error;
+    }
+    throw err;
+  } finally {
+    finishRequest();
+  }
 }
 
 export function post(

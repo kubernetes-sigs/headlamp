@@ -20,13 +20,16 @@ import _ from 'lodash';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { labelSelectorToQuery, useCluster } from '../../lib/k8s';
 import Endpoint from '../../lib/k8s/endpoints';
 import EndpointSlice from '../../lib/k8s/endpointSlices';
 import Service, { KubeServicePort } from '../../lib/k8s/service';
+import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Empty from '../common/EmptyContent';
 import { ValueLabel } from '../common/Label';
 import Link from '../common/Link';
-import { DetailsGrid, MetadataDictGrid } from '../common/Resource';
+import { DetailsGrid, MetadataDictGrid, TargetedPodsSection } from '../common/Resource';
+import { hasListSnapshot } from '../common/Resource/hasListSnapshot';
 import PortForward from '../common/Resource/PortForward';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
@@ -37,11 +40,19 @@ export default function ServiceDetails(props: {
   cluster?: string;
 }) {
   const params = useParams<{ namespace: string; name: string }>();
-  const { name = params.name, namespace = params.namespace, cluster } = props;
+  const { name = params.name, namespace = params.namespace } = props;
+  // The details route passes no cluster. Use the Service's cluster from the URL, as DetailsGrid
+  // does, so the lists below don't include every selected cluster.
+  const urlCluster = useCluster();
+  const cluster = props.cluster ?? urlCluster ?? undefined;
   const { t } = useTranslation(['glossary', 'translation']);
 
-  const [endpoints, endpointsError] = Endpoint.useList({ namespace, cluster });
-  const [endpointSlices, endpointSlicesError] = EndpointSlice.useList({ namespace, cluster });
+  const endpointsQuery = Endpoint.useList({ namespace, cluster });
+  const [endpoints, endpointsError] = endpointsQuery;
+  const hasEndpointsSnapshot = hasListSnapshot(endpointsQuery);
+  const endpointSlicesQuery = EndpointSlice.useList({ namespace, cluster });
+  const [endpointSlices, endpointSlicesError] = endpointSlicesQuery;
+  const hasEndpointSlicesSnapshot = hasListSnapshot(endpointSlicesQuery);
 
   function getOwnedEndpoints(item: Service) {
     return item ? endpoints?.filter(endpoint => endpoint.getName() === item.getName()) : null;
@@ -65,83 +76,84 @@ export default function ServiceDetails(props: {
         item && [
           {
             name: t('translation|Type'),
-            value: item.spec.type,
+            value: item.spec?.type,
           },
           {
             name: t('Cluster IP'),
-            value: item.spec.clusterIP,
+            value: item.spec?.clusterIP,
           },
           {
             name: t('Cluster IPs'),
-            value: item.spec.clusterIPs?.join(', '),
+            value: item.spec?.clusterIPs?.join(', '),
             // Hide when redundant with the Cluster IP row above (single entry, same value).
             hide:
-              !item.spec.clusterIPs?.length ||
+              !item.spec?.clusterIPs?.length ||
               _.isEqual(item.spec.clusterIPs, [item.spec.clusterIP]),
           },
           {
             name: t('External IP'),
             value: item.getExternalAddresses(),
-            hide: _.isEmpty,
+            // ExternalName services show their name in the External Name row below.
+            hide: item.spec?.type === 'ExternalName' || _.isEmpty(item.getExternalAddresses()),
           },
           {
             name: t('External Name'),
-            value: item.spec.externalName,
+            value: item.spec?.externalName,
             hide: _.isEmpty,
           },
           {
             name: t('IP Families'),
-            value: item.spec.ipFamilies?.join(', '),
+            value: item.spec?.ipFamilies?.join(', '),
             hide: _.isEmpty,
           },
           {
             name: t('IP Family Policy'),
-            value: item.spec.ipFamilyPolicy,
+            value: item.spec?.ipFamilyPolicy,
             hide: _.isEmpty,
           },
           {
             name: t('Session Affinity'),
             value:
-              item.spec.sessionAffinity === 'ClientIP' &&
-              item.spec.sessionAffinityConfig?.clientIP?.timeoutSeconds
+              item.spec?.sessionAffinity === 'ClientIP' &&
+              item.spec?.sessionAffinityConfig?.clientIP?.timeoutSeconds
                 ? `${item.spec.sessionAffinity} (${item.spec.sessionAffinityConfig.clientIP.timeoutSeconds}s)`
-                : item.spec.sessionAffinity,
+                : item.spec?.sessionAffinity,
             // Match kubectl describe: skip the row for the default 'None' affinity.
-            hide: !item.spec.sessionAffinity || item.spec.sessionAffinity === 'None',
+            hide: !item.spec?.sessionAffinity || item.spec.sessionAffinity === 'None',
           },
           {
             name: t('External Traffic Policy'),
-            value: item.spec.externalTrafficPolicy,
+            value: item.spec?.externalTrafficPolicy,
             hide: _.isEmpty,
           },
           {
             name: t('Internal Traffic Policy'),
-            value: item.spec.internalTrafficPolicy,
+            value: item.spec?.internalTrafficPolicy,
             hide: _.isEmpty,
           },
           {
             name: t('Health Check Node Port'),
-            value: item.spec.healthCheckNodePort,
+            value: item.spec?.healthCheckNodePort,
             hide: value => !value,
           },
           {
             name: t('Load Balancer Class'),
-            value: item.spec.loadBalancerClass,
+            value: item.spec?.loadBalancerClass,
             hide: _.isEmpty,
           },
           {
             name: t('Load Balancer Source Ranges'),
-            value: item.spec.loadBalancerSourceRanges?.join(', '),
+            value: item.spec?.loadBalancerSourceRanges?.join(', '),
             hide: _.isEmpty,
           },
           {
             name: t('Traffic Distribution'),
-            value: item.spec.trafficDistribution,
+            value: item.spec?.trafficDistribution,
             hide: _.isEmpty,
           },
           {
             name: t('Selector'),
-            value: <MetadataDictGrid dict={item.spec.selector} />,
+            value: <MetadataDictGrid dict={item.spec?.selector} />,
           },
         ]
       }
@@ -151,27 +163,44 @@ export default function ServiceDetails(props: {
         }
 
         return [
+          ...(item.spec?.selector && Object.keys(item.spec.selector).length > 0
+            ? [
+                {
+                  id: 'headlamp.service-targeted-pods',
+                  section: (
+                    <TargetedPodsSection
+                      namespace={item.metadata.namespace}
+                      labelSelector={labelSelectorToQuery({ matchLabels: item.spec.selector })}
+                      cluster={item.cluster}
+                    />
+                  ),
+                },
+              ]
+            : []),
           {
             id: 'headlamp.service-ports',
             section: (
               <SectionBox title={t('Ports')}>
                 <SimpleTable
-                  data={item.spec.ports}
+                  data={item.spec?.ports ?? []}
                   columns={[
                     { label: t('Protocol'), datum: 'protocol' },
                     { label: t('translation|Name'), datum: 'name' },
                     {
                       label: t('Ports'),
-                      getter: ({ port, targetPort }) => (
-                        <>
-                          <ValueLabel>{port}</ValueLabel>
-                          <InlineIcon icon="mdi:chevron-right" />
-                          <ValueLabel>{targetPort}</ValueLabel>
-                          <PortForward containerPort={targetPort} resource={item} />
-                        </>
-                      ),
+                      getter: ({ port, targetPort }) => {
+                        const effectiveTargetPort = targetPort ?? port;
+                        return (
+                          <>
+                            <ValueLabel>{port}</ValueLabel>
+                            <InlineIcon icon="mdi:chevron-right" />
+                            <ValueLabel>{effectiveTargetPort}</ValueLabel>
+                            <PortForward containerPort={effectiveTargetPort} resource={item} />
+                          </>
+                        );
+                      },
                     },
-                    ...(item.spec.ports?.some(p => p.nodePort)
+                    ...(item.spec?.ports?.some(p => p.nodePort)
                       ? [
                           {
                             label: t('Node Port'),
@@ -180,7 +209,7 @@ export default function ServiceDetails(props: {
                           },
                         ]
                       : []),
-                    ...(item.spec.ports?.some(p => p.appProtocol)
+                    ...(item.spec?.ports?.some(p => p.appProtocol)
                       ? [
                           {
                             label: t('App Protocol'),
@@ -199,7 +228,11 @@ export default function ServiceDetails(props: {
             id: 'headlamp.service-endpoints',
             section: (
               <SectionBox title={t('Endpoints')}>
-                {endpointsError ? (
+                <ClusterGroupErrorMessage
+                  errors={hasEndpointsSnapshot ? endpointsQuery.errors : undefined}
+                  watchErrors={endpointsQuery.watchErrors}
+                />
+                {endpointsError && !hasEndpointsSnapshot ? (
                   <Empty color="error">{endpointsError.toString()}</Empty>
                 ) : (
                   <SimpleTable
@@ -231,7 +264,11 @@ export default function ServiceDetails(props: {
             id: 'headlamp.service-endpointslices',
             section: (
               <SectionBox title={t('Endpoint Slices')}>
-                {endpointSlicesError ? (
+                <ClusterGroupErrorMessage
+                  errors={hasEndpointSlicesSnapshot ? endpointSlicesQuery.errors : undefined}
+                  watchErrors={endpointSlicesQuery.watchErrors}
+                />
+                {endpointSlicesError && !hasEndpointSlicesSnapshot ? (
                   <Empty color="error">{endpointSlicesError.toString()}</Empty>
                 ) : (
                   <SimpleTable
@@ -245,8 +282,8 @@ export default function ServiceDetails(props: {
                         label: t('translation|Addresses'),
                         getter: endpointSlice => (
                           <Box display="flex" flexDirection="column">
-                            {endpointSlice.spec.endpoints.map((ep: any, index: number) => (
-                              <ValueLabel key={index}>{ep.addresses.join(',')}</ValueLabel>
+                            {(endpointSlice.spec.endpoints ?? []).map((ep: any, index: number) => (
+                              <ValueLabel key={index}>{ep.addresses?.join(',')}</ValueLabel>
                             ))}
                           </Box>
                         ),

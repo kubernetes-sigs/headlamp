@@ -17,11 +17,22 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestBuildHeadlampCFG(t *testing.T) {
@@ -29,24 +40,29 @@ func TestBuildHeadlampCFG(t *testing.T) {
 
 	t.Run("maps basic fields and splits proxy urls", func(t *testing.T) {
 		conf := &config.Config{
+			AppName:                "Branded Headlamp",
 			Port:                   4444,
 			InCluster:              true,
 			InClusterContextName:   "test-incluster",
 			InsecureSsl:            true,
+			KubeConfigDir:          "/kubeconfigs",
 			PluginsDir:             "/plugins",
 			UserPluginsDir:         "/user-plugins",
 			AllowKubeconfigChanges: true,
 			WatchPluginsChanges:    false,
 			BaseURL:                "/headlamp",
 			ProxyURLs:              "http://proxy1,http://proxy2",
+			CacheMaxClientsets:     512,
 		}
 
 		headlampCFG := buildHeadlampCFG(conf, store)
 
+		assert.Equal(t, "Branded Headlamp", headlampCFG.AppName)
 		assert.Equal(t, uint(4444), headlampCFG.Port)
 		assert.True(t, headlampCFG.UseInCluster)
 		assert.Equal(t, "test-incluster", headlampCFG.InClusterContextName)
 		assert.True(t, headlampCFG.Insecure)
+		assert.Equal(t, "/kubeconfigs", headlampCFG.KubeConfigDir)
 		assert.Equal(t, "/plugins", headlampCFG.PluginDir)
 		assert.Equal(t, "/user-plugins", headlampCFG.UserPluginDir)
 		assert.True(t, headlampCFG.AllowKubeconfigChanges)
@@ -54,6 +70,7 @@ func TestBuildHeadlampCFG(t *testing.T) {
 		assert.Equal(t, "/headlamp", headlampCFG.BaseURL)
 		assert.Equal(t, []string{"http://proxy1", "http://proxy2"}, headlampCFG.ProxyURLs)
 		assert.Equal(t, store, headlampCFG.KubeConfigStore)
+		assert.Equal(t, 512, headlampCFG.CacheMaxClientsets)
 	})
 
 	t.Run("empty proxy urls yields empty slice", func(t *testing.T) {
@@ -63,4 +80,169 @@ func TestBuildHeadlampCFG(t *testing.T) {
 
 		assert.Empty(t, headlampCFG.ProxyURLs)
 	})
+
+	t.Run("trims spaces around proxy urls and drops empty entries", func(t *testing.T) {
+		conf := &config.Config{ProxyURLs: " http://proxy1 , http://proxy2/*,,"}
+
+		headlampCFG := buildHeadlampCFG(conf, store)
+
+		assert.Equal(t, []string{"http://proxy1", "http://proxy2/*"}, headlampCFG.ProxyURLs)
+
+		c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{HeadlampCFG: headlampCFG}}
+
+		allowed, err := c.proxyURLAllowed("http://proxy2/api")
+		require.NoError(t, err)
+		assert.True(t, allowed)
+	})
+}
+
+func TestLoadAdminSettings(t *testing.T) {
+	writeSettings := func(t *testing.T, contents string) string {
+		t.Helper()
+
+		path := filepath.Join(t.TempDir(), "settings.json")
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+
+		return path
+	}
+
+	t.Run("no path yields no settings", func(t *testing.T) {
+		settings, err := loadAdminSettings("")
+
+		require.NoError(t, err)
+		assert.Nil(t, settings)
+	})
+
+	t.Run("valid json is passed through verbatim", func(t *testing.T) {
+		contents := `{"settings":{"tableRowsPerPageOptions":{"$value":[10,20]}}}`
+		settings, err := loadAdminSettings(writeSettings(t, contents))
+
+		require.NoError(t, err)
+		assert.JSONEq(t, contents, string(settings))
+	})
+
+	t.Run("missing file is an error", func(t *testing.T) {
+		_, err := loadAdminSettings(filepath.Join(t.TempDir(), "absent.json"))
+
+		require.ErrorContains(t, err, "reading settings file")
+	})
+
+	t.Run("invalid json is an error", func(t *testing.T) {
+		_, err := loadAdminSettings(writeSettings(t, "{not json"))
+
+		require.ErrorContains(t, err, "not valid JSON")
+	})
+}
+
+func TestBuildHeadlampCFGDiscoverySources(t *testing.T) {
+	conf := &config.Config{DiscoverySources: map[string]clusterdiscovery.Settings{
+		"cluster_inventory": {Enabled: true, Namespaces: "team-a,team-b"},
+		"cluster_api":       {Enabled: true, Namespaces: "workloads"},
+		"third_source":      {Enabled: true, Namespaces: "another"},
+	}}
+
+	headlampCFG := buildHeadlampCFG(conf, kubeconfig.NewContextStore())
+
+	assert.Equal(t, conf.DiscoverySources, headlampCFG.DiscoverySources)
+}
+
+func TestSplitOIDCScopes(t *testing.T) {
+	assert.Equal(t,
+		[]string{"profile", "email", "offline_access"},
+		splitOIDCScopes("profile, email, , offline_access"),
+	)
+	assert.Empty(t, splitOIDCScopes(" ,\t"))
+}
+
+func TestCreateHeadlampConfig_ConfiguresCacheMaxClientsets(t *testing.T) {
+	k8cache.ResetForTesting()
+	t.Cleanup(k8cache.ResetForTesting)
+
+	conf := &config.Config{
+		AppName:            "Headlamp Test",
+		CacheMaxClientsets: 128,
+		SessionTTL:         86400,
+	}
+
+	headlampConfig := createHeadlampConfig(conf)
+	assert.NotNil(t, headlampConfig)
+	assert.Equal(t, 128, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
+}
+
+func TestCreateHeadlampConfig_AppliesCacheMaxClientsetsToProductionCache(t *testing.T) {
+	k8cache.ResetForTesting()
+	t.Cleanup(k8cache.ResetForTesting)
+
+	headlampConfig := createHeadlampConfig(&config.Config{
+		CacheMaxClientsets: 2,
+		SessionTTL:         86400,
+	})
+	require.NotNil(t, headlampConfig.ClientsetCache)
+
+	for i := range 3 {
+		key := fmt.Sprintf("cluster-%d", i)
+		context := &kubeconfig.Context{
+			Name:        key,
+			Cluster:     &api.Cluster{Server: "https://" + key + ".example.test"},
+			AuthInfo:    &api.AuthInfo{},
+			KubeContext: &api.Context{Cluster: key},
+		}
+		_, err := headlampConfig.ClientsetCache.GetClientSet(key, context, "token")
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 2, headlampConfig.ClientsetCache.Len())
+}
+
+func TestCreateHeadlampConfig_CacheMaxClientsetsPrecedence(t *testing.T) {
+	t.Run("omitted option preserves legacy HEADLAMP_MAX_CLIENTSETS", func(t *testing.T) {
+		k8cache.ResetForTesting()
+		t.Cleanup(k8cache.ResetForTesting)
+		t.Setenv("HEADLAMP_MAX_CLIENTSETS", "1024")
+
+		conf, err := config.Parse([]string{"go run ./cmd"})
+		require.NoError(t, err)
+
+		headlampConfig := createHeadlampConfig(conf)
+		assert.NotNil(t, headlampConfig)
+		assert.Equal(t, 1024, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
+	})
+
+	t.Run("explicit --cache-max-clientsets=256 overrides HEADLAMP_MAX_CLIENTSETS", func(t *testing.T) {
+		k8cache.ResetForTesting()
+		t.Cleanup(k8cache.ResetForTesting)
+		t.Setenv("HEADLAMP_MAX_CLIENTSETS", "1024")
+
+		conf, err := config.Parse([]string{"go run ./cmd", "--cache-max-clientsets=256"})
+		require.NoError(t, err)
+
+		headlampConfig := createHeadlampConfig(conf)
+		assert.NotNil(t, headlampConfig)
+		assert.Equal(t, 256, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
+	})
+}
+
+func TestCreateHeadlampConfig_InitializesClientsetCache(t *testing.T) {
+	conf := &config.Config{}
+	cfg := createHeadlampConfig(conf)
+
+	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampConfig must initialize ClientsetCache")
+}
+
+func TestCreateHeadlampHandler_DefaultsNilClientsetCache(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	cfg := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+			TelemetryHandler: &telemetry.RequestHandler{},
+			Cache:            cache.New[interface{}](),
+		},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	_ = createHeadlampHandler(ctx, cfg)
+
+	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampHandler must initialize nil ClientsetCache")
 }

@@ -17,7 +17,9 @@
 import Box from '@mui/material/Box';
 import DialogContent from '@mui/material/DialogContent';
 import _ from 'lodash';
+import { useSnackbar } from 'notistack';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_NODE_SHELL_LINUX_IMAGE,
   DEFAULT_NODE_SHELL_NAMESPACE,
@@ -104,12 +106,25 @@ function uniqueString() {
   return res;
 }
 
-async function shell(item: Node, onExec: StreamResultsCb) {
-  const cluster = getCluster();
-  if (!cluster) {
-    return {};
-  }
-
+/**
+ * Creates the node debugger pod and opens an attach stream to it.
+ *
+ * @param item - Node to open a shell on
+ * @param cluster - Cluster the node belongs to, already resolved by the caller
+ * @param onExec - Stream results callback
+ * @param onConnect - Called each time the stream opens a new connection, including reconnects
+ * @param onError - Error handler callback, called with the pod creation failure message when the
+ *                  thrown value carries one, and with undefined otherwise so the caller can supply a
+ *                  translated fallback
+ * @returns Object with the stream if successful, empty object on error
+ */
+async function shell(
+  item: Node,
+  cluster: string,
+  onExec: StreamResultsCb,
+  onConnect: () => void,
+  onError: (message?: string) => void
+) {
   const clusterSettings = loadClusterSettings(cluster);
   const config = clusterSettings.nodeShellTerminal;
   const defaultNamespace = store.getState().config.defaultNodeShellNamespace;
@@ -119,9 +134,10 @@ async function shell(item: Node, onExec: StreamResultsCb) {
   const podName = `node-debugger-${item.getName()}-${uniqueString()}`;
   const kubePod = shellPod(podName, namespace, item.getName(), linuxImage);
   try {
-    await apply(kubePod);
+    await apply(kubePod, cluster);
   } catch (e) {
     console.error('Error:DebugNode: creating pod', e);
+    onError(e instanceof Error ? e.message : undefined);
     return {};
   }
   const tty = true;
@@ -138,7 +154,12 @@ async function shell(item: Node, onExec: StreamResultsCb) {
     'channel.k8s.io',
   ];
   return {
-    stream: stream(url, onExec, { additionalProtocols, isJson: false }),
+    stream: stream(url, onExec, {
+      cluster,
+      additionalProtocols,
+      isJson: false,
+      connectCb: onConnect,
+    }),
   };
 }
 
@@ -147,12 +168,36 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   const [terminalContainerRef, setTerminalContainerRef] = useState<HTMLElement | null>(null);
   const exitSentRef = useRef(false);
   const pendingExitRef = useRef(false);
+  const { t } = useTranslation(['translation']);
+  const { enqueueSnackbar } = useSnackbar();
 
   const { xtermRef, streamRef, send } = useTerminalStream({
     containerRef: terminalContainerRef,
-    connectStream: async onDataCallback => {
+    connectStream: async (onDataCallback, onConnect) => {
+      const cluster = getCluster();
+      if (!cluster) {
+        const message = t('translation|No cluster selected');
+        enqueueSnackbar(message, { variant: 'error' });
+        return {
+          stream: null,
+          initialMessage: `${t('translation|Error')}: ${message}`,
+        };
+      }
+
       xtermRef.current?.xterm.writeln('Trying to open a shell');
-      const { stream } = await shell(item, onDataCallback);
+      const { stream } = await shell(
+        item,
+        cluster,
+        onDataCallback,
+        onConnect,
+        (errorMessage?: string) => {
+          const message = errorMessage || t('translation|Failed to create node shell pod');
+          enqueueSnackbar(t('translation|Failed to open node shell: {{message}}', { message }), {
+            variant: 'error',
+          });
+          xtermRef.current?.xterm.writeln(`\r\n${t('translation|Error')}: ${message}\r\n`);
+        }
+      );
       return {
         stream,
       };
@@ -302,7 +347,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
       >
         <div
           id="xterm-container"
-          ref={x => setTerminalContainerRef(x)}
+          ref={setTerminalContainerRef}
           style={{ flex: 1, display: 'flex', flexDirection: 'column-reverse' }}
         />
       </Box>

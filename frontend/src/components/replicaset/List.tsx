@@ -63,7 +63,7 @@ export default function ReplicaSetList() {
             replicaSet
               .getContainers()
               .map(c => c.name)
-              .join(''),
+              .join(', '),
           render: replicaSet => {
             const containerText = replicaSet
               .getContainers()
@@ -83,7 +83,7 @@ export default function ReplicaSetList() {
             replicaSet
               .getContainers()
               .map((c: KubeContainer) => c.image)
-              .join(''),
+              .join(', '),
           render: replicaSet => {
             const imageText = replicaSet
               .getContainers()
@@ -101,7 +101,7 @@ export default function ReplicaSetList() {
           label: t('Selector'),
           getValue: replicaSet => replicaSet.getMatchLabelsList().join(''),
           render: replicaSet => {
-            const matchLabels = replicaSet.spec.selector?.matchLabels;
+            const matchLabels = replicaSet.spec?.selector?.matchLabels;
             return matchLabels && <MetadataDictGrid dict={matchLabels} />;
           },
         },

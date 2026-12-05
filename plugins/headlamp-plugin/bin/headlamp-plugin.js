@@ -29,17 +29,161 @@ const child_process = require('child_process');
 const validate = require('validate-npm-package-name');
 const yargs = require('yargs/yargs');
 const headlampPluginPkg = require('../package.json');
+const { getNativeTypeScriptCommand, getUpgradeOverrides } = require('./typescript');
 const { PluginManager, MultiPluginManager } = require('@headlamp-k8s/pluginctl');
 const { table } = require('table');
 const tar = require('tar');
-
-// On Windows, use the .cmd shim so execFileSync can run it without a shell.
-const binExt = process.platform === 'win32' ? '.cmd' : '';
 
 // ES imports
 const viteCopyPluginPromise = import('vite-plugin-static-copy');
 const viteConfigPromise = import('../config/vite.config.mjs');
 const vitePromise = import('vite');
+
+// On Windows, npm-installed CLIs are `.cmd` shims that Node can't spawn directly.
+// We append this suffix when looking them up on disk.
+const binExt = process.platform === 'win32' ? '.cmd' : '';
+
+/**
+ * Adapt a `(file, args)` pair for spawning on the current platform.
+ *
+ * On Windows, `.cmd`/`.bat` shims can't be spawned directly by Node, so we route them
+ * through `cmd.exe /d /s /c`, as recommended by
+ * https://nodejs.org/api/child_process.html#spawning-bat-and-cmd-files-on-windows.
+ * This avoids `shell: true`, which is deprecated with an `args` array (DEP0190).
+ *
+ * Spread the result into `spawnSync` / `execFileSync`:
+ *
+ *     child_process.execFileSync(...viaCmd('npm' + binExt, ['view', spec, '--json']), opts)
+ *
+ * @param {string} file
+ * @param {string[]} args
+ * @returns {[string, string[]]}
+ */
+function viaCmd(file, args) {
+  return process.platform === 'win32'
+    ? ['cmd.exe', ['/d', '/s', '/c', file, ...args]]
+    : [file, args];
+}
+
+const AGENT_HARNESS_FOLDER = path.resolve(__dirname, '..', 'template-agents');
+
+/**
+ * Folders the agent harness skills are copied into, since coding agents read
+ * project skills from different places: .claude/skills for Claude Code,
+ * .agents/skills for Codex (GitHub Copilot reads both). Only the name and
+ * description frontmatter is portable, so the .agents/skills copy drops the
+ * Claude-specific keys (allowed-tools, argument-hint).
+ */
+const AGENT_SKILLS_DIRS = [
+  { skillsDir: path.join('.claude', 'skills'), portableOnly: false },
+  { skillsDir: path.join('.agents', 'skills'), portableOnly: true },
+];
+
+/**
+ * Keeps only the portable name and description keys in a SKILL.md frontmatter.
+ *
+ * @param {string} skillMd - SKILL.md contents.
+ * @returns {string} SKILL.md with a portable frontmatter.
+ */
+function portableSkillFrontmatter(skillMd) {
+  return skillMd.replace(/^---\n([\s\S]*?)\n---\n/, (_, frontmatter) => {
+    const kept = frontmatter.split('\n').filter(line => /^(name|description):/.test(line));
+    return `---\n${kept.join('\n')}\n---\n`;
+  });
+}
+
+/**
+ * A plugin has the agent harness if its AGENTS.md is the harness one, or if any
+ * harness skill is installed. Users may delete skills they no longer need, so
+ * this does not depend on one particular skill.
+ *
+ * @param {string} folder - plugin folder.
+ * @returns {boolean} true if the agent harness is installed.
+ */
+function hasAgentHarness(folder) {
+  const agentsMdPath = path.join(folder, 'AGENTS.md');
+  const harnessHeading = fs
+    .readFileSync(path.join(AGENT_HARNESS_FOLDER, 'AGENTS.md'), 'utf8')
+    .split('\n')[0];
+  if (
+    fs.existsSync(agentsMdPath) &&
+    fs.readFileSync(agentsMdPath, 'utf8').startsWith(harnessHeading)
+  ) {
+    return true;
+  }
+  const skills = fs.readdirSync(path.join(AGENT_HARNESS_FOLDER, 'skills'));
+  return AGENT_SKILLS_DIRS.some(({ skillsDir }) =>
+    skills.some(skill => fs.existsSync(path.join(folder, skillsDir, skill, 'SKILL.md')))
+  );
+}
+
+/**
+ * Adds the opt-in coding agent harness to a plugin folder.
+ *
+ * Writes the shared AGENTS.md, copies the shared skills into each agent's
+ * skills folder (AGENT_SKILLS_DIRS), and copies the per-agent config from
+ * "template-agents/config" (CLAUDE.md, .mcp.json and .codex/config.toml). The
+ * plugin is committed and shared, so it is set up for every supported agent
+ * rather than one.
+ *
+ * AGENTS.md is replaced with the harness version. Existing skills and agent
+ * config are left untouched, so it is safe to run against an
+ * already-scaffolded plugin.
+ *
+ * @param {string} dstFolder - plugin folder to add the harness to.
+ */
+function addAgentHarness(dstFolder) {
+  console.log('Adding coding agent skills (AGENTS.md, skills and agent config)');
+
+  // The harness AGENTS.md replaces the default one. Like the default one, it is
+  // kept in sync with the template by upgrade (see hasAgentHarness).
+  fs.copySync(path.join(AGENT_HARNESS_FOLDER, 'AGENTS.md'), path.join(dstFolder, 'AGENTS.md'));
+
+  const skillsFolder = path.join(AGENT_HARNESS_FOLDER, 'skills');
+  for (const { skillsDir, portableOnly } of AGENT_SKILLS_DIRS) {
+    for (const skill of fs.readdirSync(skillsFolder)) {
+      const dstSkillFolder = path.join(dstFolder, skillsDir, skill);
+      if (fs.existsSync(dstSkillFolder)) {
+        continue;
+      }
+      fs.copySync(path.join(skillsFolder, skill), dstSkillFolder);
+      if (portableOnly) {
+        const skillMdPath = path.join(dstSkillFolder, 'SKILL.md');
+        fs.writeFileSync(
+          skillMdPath,
+          portableSkillFrontmatter(fs.readFileSync(skillMdPath, 'utf8'))
+        );
+      }
+    }
+  }
+  // Existing agent config is kept, so say which files were kept and what they need.
+  // Files identical to the template (e.g. from an earlier run) need nothing.
+  const configFolder = path.join(AGENT_HARNESS_FOLDER, 'config');
+  const keptFiles = fs
+    .readdirSync(configFolder, { recursive: true })
+    .filter(file => fs.statSync(path.join(configFolder, file)).isFile())
+    .filter(file => fs.existsSync(path.join(dstFolder, file)))
+    .filter(
+      file =>
+        fs.readFileSync(path.join(dstFolder, file), 'utf8') !==
+        fs.readFileSync(path.join(configFolder, file), 'utf8')
+    );
+  fs.copySync(configFolder, dstFolder, { overwrite: false, errorOnExist: false });
+  for (const file of keptFiles) {
+    if (file === 'CLAUDE.md') {
+      if (!fs.readFileSync(path.join(dstFolder, file), 'utf8').includes('@AGENTS.md')) {
+        console.log(
+          'Kept existing CLAUDE.md: add a line "@AGENTS.md" so Claude Code reads AGENTS.md.'
+        );
+      }
+    } else {
+      console.log(
+        `Kept existing ${file}: make sure it has the kubernetes, helm and chrome-devtools MCP ` +
+          `servers the skills use (see ${path.join(configFolder, file)}).`
+      );
+    }
+  }
+}
 
 /**
  * Creates a new plugin folder.
@@ -50,9 +194,11 @@ const vitePromise = import('vite');
  * @param {string} name - name of package and output folder.
  * @param {boolean} link - if we link @kinvolk/headlamp-plugin for testing
  * @param {boolean} noInstall - if we skip installing with "npm ci"
+ * @param {boolean} withAgentSkills - if we also scaffold the coding agent harness
+ *   (AGENTS.md, skills and agent config) from the "template-agents" folder.
  * @returns {0 | 1 | 2 | 3} Exit code, where 0 is success, 1, 2, and 3 are failures.
  */
-function create(name, link, noInstall) {
+function create(name, link, noInstall, withAgentSkills) {
   const dstFolder = name;
   const templateFolder = path.resolve(__dirname, '..', 'template');
   const indexPath = path.join(dstFolder, 'src', 'index.tsx');
@@ -98,10 +244,17 @@ function create(name, link, noInstall) {
   replaceFileVariables(indexPath);
   replaceFileVariables(readmePath);
 
+  // Opt-in coding agent harness. Copied from a separate "template-agents"
+  // folder so the default scaffold stays untouched unless --with-agent-skills
+  // is passed.
+  if (withAgentSkills) {
+    addAgentHarness(dstFolder);
+  }
+
   // This can be used to make testing locally easier.
   if (link) {
     console.log('Linking @kinvolk/headlamp-plugin');
-    child_process.spawnSync('npm', ['link', '@kinvolk/headlamp-plugin'], {
+    child_process.spawnSync(...viaCmd('npm' + binExt, ['link', '@kinvolk/headlamp-plugin']), {
       cwd: dstFolder,
     });
   }
@@ -118,29 +271,29 @@ function create(name, link, noInstall) {
     let useNpmCi = false;
     try {
       const npmJsPkgResponse = child_process.execFileSync(
-        'npm' + binExt,
-        ['view', `@kinvolk/headlamp-plugin@${headlampPluginPkg.version}`, 'dist', '--json'],
+        ...viaCmd('npm' + binExt, [
+          'view',
+          `@kinvolk/headlamp-plugin@${headlampPluginPkg.version}`,
+          'dist',
+          '--json',
+        ]),
         { encoding: 'utf8' }
       );
       const npmJsPkg = JSON.parse(npmJsPkgResponse);
       const npmJsIntegrity = npmJsPkg.integrity;
 
-      // Now replace integrity in the package-lock.json to match npmjs registry integrity.
+      // Now set integrity in the package-lock.json to match npmjs registry integrity.
+      // The template has none for @kinvolk/headlamp-plugin, since it's made from a
+      // local "npm pack" whose integrity never matches the published package.
       // "node_modules/@kinvolk/headlamp-plugin": {
       //   "version": "0.13.0-alpha.13",
       //   "resolved": "...",
       //   "integrity": "sha512-..."
-      const packageLockContent = fs.readFileSync(packageLockPath, 'utf8');
-      const integrityPattern = new RegExp(
-        `("node_modules/@kinvolk/headlamp-plugin": \\{[\\s\\S]*?"integrity": ")[^"]+(")`,
-        'g'
-      );
-      const packageLockContentNew = packageLockContent.replace(
-        integrityPattern,
-        `$1${npmJsIntegrity}$2`
-      );
-      if (packageLockContent !== packageLockContentNew) {
-        fs.writeFileSync(packageLockPath, packageLockContentNew);
+      const packageLock = JSON.parse(fs.readFileSync(packageLockPath, 'utf8'));
+      const headlampPluginLock = packageLock.packages?.['node_modules/@kinvolk/headlamp-plugin'];
+      if (headlampPluginLock && headlampPluginLock.integrity !== npmJsIntegrity) {
+        headlampPluginLock.integrity = npmJsIntegrity;
+        fs.writeFileSync(packageLockPath, JSON.stringify(packageLock, null, 2) + '\n');
       }
 
       useNpmCi = true;
@@ -177,7 +330,7 @@ function create(name, link, noInstall) {
     if (link) {
       // Seems to require linking again with npm 7+
       console.log('Linking @kinvolk/headlamp-plugin');
-      child_process.spawnSync('npm', ['link', '@kinvolk/headlamp-plugin'], {
+      child_process.spawnSync(...viaCmd('npm' + binExt, ['link', '@kinvolk/headlamp-plugin']), {
         cwd: dstFolder,
       });
     }
@@ -587,6 +740,11 @@ async function start() {
   const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
   const pluginName = packageJson.name || path.basename(process.cwd());
 
+  console.warn(
+    'Headlamp Desktop: enable Plugin Development Mode in Settings > Plugins ' +
+      'to load this plugin in a packaged app.'
+  );
+
   const config = (await viteConfigPromise).default;
   const vite = await vitePromise;
 
@@ -639,9 +797,10 @@ async function start() {
  * @param scriptName {string} - name of the script to run.
  * @param cmdLine {string} - command line to run.
  * @param env {object} - environment variables to run the command with.
+ * @param {(projectDirectory: string) => { file: string, args: string[] } | undefined} [resolveCommand]
  * @returns {0 | 1} - Exit code, where 0 is success, 1 is failure.
  */
-function runScriptOnPackages(packageFolder, scriptName, cmdLine, env) {
+function runScriptOnPackages(packageFolder, scriptName, cmdLine, env, resolveCommand) {
   if (!fs.existsSync(packageFolder)) {
     console.error(`"${packageFolder}" does not exist. Not ${scriptName}-ing.`);
     return 1;
@@ -678,55 +837,62 @@ function runScriptOnPackages(packageFolder, scriptName, cmdLine, env) {
       console.log(`Finished npm install.`);
     }
 
-    // See if the cmd is in the:
-    // - package/node_modules/.bin
-    // - package/../node_modules/.bin
-    // - the npx node_modules/.bin
-    // If not, just use the original cmdLine and hope for the best :)
-    let cmdLineToUse = cmdLine;
-    const scriptCmd = cmdLine.split(' ')[0];
-    const scriptCmdRest = cmdLine.split(' ').slice(1).join(' ');
-
-    const nodeModulesBinCmd = path.join('node_modules', '.bin', scriptCmd + binExt);
-    const upNodeModulesBinCmd = path.join('../', nodeModulesBinCmd);
-
-    // When run as npx, find it in the node_modules npx uses
-    const headlampPluginBin = fs.realpathSync(process.argv[1]);
-    const npxBinCmd = path.join(
-      path.dirname(headlampPluginBin),
-      '..',
-      '..',
-      '..',
-      '..',
-      nodeModulesBinCmd
-    );
-
-    if (fs.existsSync(nodeModulesBinCmd)) {
-      cmdLineToUse = nodeModulesBinCmd + ' ' + scriptCmdRest;
-    } else if (fs.existsSync(upNodeModulesBinCmd)) {
-      cmdLineToUse = upNodeModulesBinCmd + ' ' + scriptCmdRest;
-    } else if (fs.existsSync(npxBinCmd)) {
-      cmdLineToUse = npxBinCmd + ' ' + scriptCmdRest;
-    } else {
-      console.warn(
-        `"${scriptCmd}" not found in "${resolve(nodeModulesBinCmd)}" or "${resolve(
-          upNodeModulesBinCmd
-        )}" or "${resolve(npxBinCmd)}".`
-      );
-    }
-
-    console.log(`"${folder}": ${scriptName}-ing, :${cmdLineToUse}:...`);
-
-    const [cmd, ...args] = cmdLineToUse.split(' ');
-
     try {
-      child_process.execFileSync(cmd, args, {
+      const command = resolveCommand?.(process.cwd());
+      /** @type {[string, string[]]} */
+      let execution;
+      if (command) {
+        execution = [command.file, command.args];
+      } else {
+        // See if the cmd is in the:
+        // - package/node_modules/.bin
+        // - package/../node_modules/.bin
+        // - the npx node_modules/.bin
+        // If not, just use the original cmdLine and hope for the best :)
+        let cmdLineToUse = cmdLine;
+        const scriptCmd = cmdLine.split(' ')[0];
+        const scriptCmdRest = cmdLine.split(' ').slice(1).join(' ');
+
+        const nodeModulesBinCmd = path.join('node_modules', '.bin', scriptCmd + binExt);
+        const upNodeModulesBinCmd = path.join('../', nodeModulesBinCmd);
+
+        // When run as npx, find it in the node_modules npx uses
+        const headlampPluginBin = fs.realpathSync(process.argv[1]);
+        const npxBinCmd = path.join(
+          path.dirname(headlampPluginBin),
+          '..',
+          '..',
+          '..',
+          '..',
+          nodeModulesBinCmd
+        );
+
+        if (fs.existsSync(nodeModulesBinCmd)) {
+          cmdLineToUse = nodeModulesBinCmd + ' ' + scriptCmdRest;
+        } else if (fs.existsSync(upNodeModulesBinCmd)) {
+          cmdLineToUse = upNodeModulesBinCmd + ' ' + scriptCmdRest;
+        } else if (fs.existsSync(npxBinCmd)) {
+          cmdLineToUse = npxBinCmd + ' ' + scriptCmdRest;
+        } else {
+          console.warn(
+            `"${scriptCmd}" not found in "${resolve(nodeModulesBinCmd)}" or "${resolve(
+              upNodeModulesBinCmd
+            )}" or "${resolve(npxBinCmd)}".`
+          );
+        }
+
+        const [cmd, ...args] = cmdLineToUse.split(' ');
+        execution = viaCmd(cmd, args);
+      }
+
+      console.log(`"${folder}": ${scriptName}-ing, :${execution[0]} ${execution[1].join(' ')}:...`);
+      child_process.execFileSync(...execution, {
         stdio: 'inherit',
         encoding: 'utf8',
         env: { ...process.env, ...(env || {}) },
       });
     } catch (e) {
-      console.error(`Problem running ${scriptName} inside of "${folder}"\r\n`);
+      console.error(`Problem running ${scriptName} inside of "${folder}"\r\n`, e.message);
       process.chdir(oldCwd);
       return runOnPackageReturn.issue;
     }
@@ -791,6 +957,7 @@ function runScriptOnPackages(packageFolder, scriptName, cmdLine, env) {
       );
       return 1; // failed
     }
+    return 0;
   }
 
   return exitCode > 0 ? 1 : 0;
@@ -909,33 +1076,37 @@ async function build(packageFolder) {
 
     process.chdir(folder);
 
-    // Read package.json to get plugin name
-    const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-    const pluginName = packageJson.name || path.basename(folder);
-
-    console.log(`Building "${folder}" for production with plugin name: ${pluginName}...`);
-
-    const config = await viteConfigPromise;
-    const vite = await vitePromise;
-
-    // Clone the config and add plugin name injection
-    const buildConfig = { ...config.default };
-
-    // Add plugin name injection to the plugins array
-    if (!buildConfig.plugins) {
-      buildConfig.plugins = [];
-    }
-
-    if (typeof process.env.NODE_ENV === 'undefined') {
-      process.env.NODE_ENV = 'production';
-    }
-    injectEnvVars(buildConfig);
-
-    // Import the plugin name injection plugin
-    const { pluginNameInjection } = await import('../config/vite-plugin-name-injection.mjs');
-    buildConfig.plugins.push(pluginNameInjection({ pluginName }));
-
     try {
+      // Read package.json to get plugin name
+      const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+      const pluginName = packageJson.name || path.basename(folder);
+
+      console.log(`Building "${folder}" for production with plugin name: ${pluginName}...`);
+
+      const config = await viteConfigPromise;
+      const vite = await vitePromise;
+
+      // Clone the config and add plugin name injection
+      const buildConfig = {
+        ...config.default,
+        root: process.cwd(),
+        define: { ...config.default.define },
+        plugins: [...(config.default.plugins || [])],
+        build: {
+          ...config.default.build,
+          lib: { ...config.default.build.lib, entry: path.resolve('src/index.tsx') },
+        },
+      };
+
+      if (typeof process.env.NODE_ENV === 'undefined') {
+        process.env.NODE_ENV = 'production';
+      }
+      injectEnvVars(buildConfig);
+
+      // Import the plugin name injection plugin
+      const { pluginNameInjection } = await import('../config/vite-plugin-name-injection.mjs');
+      buildConfig.plugins.push(pluginNameInjection({ pluginName }));
+
       await vite.build(buildConfig);
 
       // Copy extra dist files after successful build
@@ -946,17 +1117,18 @@ async function build(packageFolder) {
       await brotliCompressDist(distDir);
 
       console.log(`Finished building "${folder}" for production.`);
+
+      return true;
     } catch (e) {
       console.error(e);
       console.error(`Failed to build "${folder}" for production.`);
-      process.exit(1);
+      return false;
+    } finally {
+      process.chdir(oldCwd);
     }
-
-    process.chdir(oldCwd);
-    return true;
   }
 
-  function buildFolderOfPackages() {
+  async function buildFolderOfPackages() {
     const folders = fs.readdirSync(packageFolder, { withFileTypes: true }).filter(fileName => {
       return (
         fileName.isDirectory() &&
@@ -964,17 +1136,19 @@ async function build(packageFolder) {
       );
     });
 
-    folders.forEach(folder => {
+    for (const folder of folders) {
       const folderToBuild = path.join(packageFolder, folder.name);
-      if (!buildPackage(folderToBuild)) {
-        console.error(`"${folderToBuild}" does not contain a package. Not building.`);
-      }
-    });
+      if (!(await buildPackage(folderToBuild))) return false;
+    }
     return folders.length !== 0;
   }
 
-  if (!(buildPackage(packageFolder) || buildFolderOfPackages())) {
-    console.error(`"${packageFolder}" does not contain a package or packages. Not building.`);
+  const built = fs.existsSync(path.join(packageFolder, 'package.json'))
+    ? await buildPackage(packageFolder)
+    : await buildFolderOfPackages();
+  if (!built) {
+    console.error(`Failed to build package or packages in "${packageFolder}".`);
+    return 1;
   }
 
   return 0;
@@ -1041,9 +1215,12 @@ function getNpmOutdated() {
  * @param packageFolder {string} - folder where the package, or folder of packages is.
  * @parm skipPackageUpdates {boolean} - do not upgrade packages if true.
  * @param headlampPluginVersion {string} - tag or version of headlamp-plugin to upgrade to.
+ * @param withAgentSkills {boolean} - if true, add the coding agent harness to the
+ *   package(s) being upgraded. AGENTS.md is replaced with the harness version;
+ *   existing skills and agent config are left untouched.
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
-function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
+function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withAgentSkills) {
   /**
    * Files from the template might not be there.
    *
@@ -1063,8 +1240,14 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
     ];
     const templateFolder = path.resolve(__dirname, '..', 'template');
 
+    // Plugins with the agent harness use its AGENTS.md instead of the default one.
+    const agentsMdTemplateFolder = hasAgentHarness('.') ? AGENT_HARNESS_FOLDER : templateFolder;
+
     missingFiles.forEach(pathToCheck => {
-      const from = path.join(templateFolder, pathToCheck);
+      const from = path.join(
+        pathToCheck === 'AGENTS.md' ? agentsMdTemplateFolder : templateFolder,
+        pathToCheck
+      );
       const to = path.join('.', pathToCheck);
 
       // only copy it if it doesn't exist
@@ -1164,6 +1347,8 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
 
     // Update these scripts keys to match the template.
     replaceNestedKeys('scripts', ['tsc', 'storybook', 'test', 'storybook-build', 'i18n']);
+
+    templatePackageJson.overrides = getUpgradeOverrides(packageJson, templatePackageJson.overrides);
 
     // replace top level keys
     const checkKeys = ['eslintConfig', 'prettier', 'overrides'];
@@ -1290,6 +1475,12 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
     process.chdir(folder);
     console.log(`Upgrading "${folder}"...`);
 
+    // Opt-in: add the coding agent harness. Run before addMissingTemplateFiles
+    // so a missing AGENTS.md gets the harness version, not the default one.
+    if (withAgentSkills) {
+      addAgentHarness('.');
+    }
+
     addMissingTemplateFiles();
     addMissingConfiguration();
     removeFiles();
@@ -1415,7 +1606,7 @@ function lint(packageFolder, fix) {
  */
 function tsc(packageFolder) {
   const script = 'tsc --noEmit';
-  return runScriptOnPackages(packageFolder, 'tsc', script, {});
+  return runScriptOnPackages(packageFolder, 'tsc', script, {}, getNativeTypeScriptCommand);
 }
 
 /**
@@ -1425,23 +1616,8 @@ function tsc(packageFolder) {
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
 function storybook(packageFolder) {
-  try {
-    child_process.execSync(
-      './node_modules/.bin/storybook dev -p 6007 -c node_modules/@kinvolk/headlamp-plugin/config/.storybook',
-      {
-        stdio: 'inherit',
-        cwd: packageFolder,
-        encoding: 'utf8',
-      }
-    );
-  } catch (e) {
-    console.error(
-      `Problem running storybook dev inside of "${packageFolder}" abs: "${resolve(packageFolder)}"`
-    );
-    return 1;
-  }
-
-  return 0;
+  const script = `storybook dev -p 6007 -c node_modules/@kinvolk/headlamp-plugin/config/.storybook`;
+  return runScriptOnPackages(packageFolder, 'storybook dev', script, {});
 }
 
 /**
@@ -1570,13 +1746,15 @@ function setupI18n(packageFolder) {
       console.log(`🔍 Extracting translatable strings from source code...`);
       const i18nextPath = path.join(__dirname, '..', 'node_modules', '.bin', 'i18next' + binExt);
       const bundledConfigPath = path.join(__dirname, '..', 'config', 'i18next-parser.config.js');
-      const { execFileSync } = require('child_process');
 
       try {
-        execFileSync(i18nextPath, ['src/**/*.{ts,tsx,js,jsx}', '-c', bundledConfigPath], {
-          stdio: 'inherit',
-          cwd: process.cwd(),
-        });
+        child_process.execFileSync(
+          ...viaCmd(i18nextPath, ['src/**/*.{ts,tsx,js,jsx}', '-c', bundledConfigPath]),
+          {
+            stdio: 'inherit',
+            cwd: process.cwd(),
+          }
+        );
         console.log(`📝 Successfully extracted translatable strings`);
       } catch (error) {
         console.warn(`⚠️ Warning: Failed to run i18next-parser: ${error.message}`);
@@ -1779,14 +1957,17 @@ function extractI18n(packageFolder, newLocale) {
 
     console.log(`🔍 Extracting translatable strings from ${packageJson.name || packageFolder}...`);
 
-    // Run i18next-parser using npx for better reliability
-    const { execFileSync } = require('child_process');
-
     // Use npx to run i18next from the headlamp-plugin package
     const headlampPluginPath = path.join(__dirname, '..');
-    execFileSync(
-      'npx' + binExt,
-      ['--prefix', headlampPluginPath, 'i18next', 'src/**/*.{ts,tsx,js,jsx}', '-c', configToUse],
+    child_process.execFileSync(
+      ...viaCmd('npx' + binExt, [
+        '--prefix',
+        headlampPluginPath,
+        'i18next',
+        'src/**/*.{ts,tsx,js,jsx}',
+        '-c',
+        configToUse,
+      ]),
       {
         stdio: 'inherit',
         cwd: packageFolder,
@@ -1852,11 +2033,17 @@ yargs(process.argv.slice(2))
         .option('noinstall', {
           describe: 'Skip installing dependencies with npm ci',
           type: 'boolean',
+        })
+        .option('with-agent-skills', {
+          describe:
+            'Also scaffold the coding agent harness: AGENTS.md, skills and MCP config ' +
+            'for Claude Code, Codex and GitHub Copilot.',
+          type: 'boolean',
         });
     },
     argv => {
       // @ts-ignore
-      process.exitCode = create(argv.name, argv.link, argv.noinstall);
+      process.exitCode = create(argv.name, argv.link, argv.noinstall, argv['with-agent-skills']);
     }
   )
   .command(
@@ -2074,11 +2261,23 @@ yargs(process.argv.slice(2))
           describe:
             'Use a specific headlamp-plugin-version when upgrading packages. Defaults to "latest".',
           type: 'string',
+        })
+        .option('with-agent-skills', {
+          describe:
+            'Add the coding agent harness (AGENTS.md, skills and MCP config for Claude Code, ' +
+            'Codex and GitHub Copilot) to the upgraded plugin(s). AGENTS.md is replaced with the ' +
+            'harness version; existing skills and agent config are left untouched.',
+          type: 'boolean',
         });
     },
     argv => {
       // @ts-ignore
-      process.exitCode = upgrade(argv.package, argv.skipPackageUpdates, argv.headlampPluginVersion);
+      process.exitCode = upgrade(
+        argv.package,
+        argv.skipPackageUpdates,
+        argv.headlampPluginVersion,
+        argv['with-agent-skills']
+      );
     }
   )
   .command(

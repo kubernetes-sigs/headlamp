@@ -94,4 +94,57 @@ describe('CustomResourceDefinitionDetails', () => {
     expect(servedColumn.getter(versionB)).toBe('false');
     expect(storageColumn.getter(versionB)).toBe('true');
   });
+
+  it('shows the subresources of each version, where apiextensions.k8s.io/v1 keeps them', () => {
+    render(
+      <TestContext routerMap={{ name: 'mydefinition.phonyresources.io' }}>
+        <CustomResourceDefinitionDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const versionsSection = props
+      .extraSections(mockCRD)
+      .find((section: any) => section.id === 'headlamp.crd-versions');
+    const columns = versionsSection.section.props.children.props.columns;
+    const subresourcesColumn = columns.find((c: any) => c.label === 'Subresources');
+
+    expect(subresourcesColumn).toBeDefined();
+    expect(
+      subresourcesColumn.getter({
+        name: 'v1',
+        served: true,
+        storage: true,
+        subresources: {
+          status: {},
+          scale: { specReplicasPath: '.spec.replicas', statusReplicasPath: '.status.replicas' },
+        },
+      })
+    ).toBe('status & scale');
+    expect(subresourcesColumn.getter({ name: 'v1', served: true, storage: true })).toBe('-');
+  });
+
+  it('handles CRD with undefined or partial spec safely without throwing', () => {
+    render(
+      <TestContext routerMap={{ name: 'mydefinition.phonyresources.io' }}>
+        <CustomResourceDefinitionDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const minimalCRD: any = {
+      metadata: { name: 'mydefinition.phonyresources.io' },
+      getCategories: () => [],
+      jsonData: {},
+    };
+
+    expect(() => props.extraInfo(minimalCRD)).not.toThrow();
+    const info = props.extraInfo(minimalCRD);
+    expect(info).toBeDefined();
+
+    expect(() => props.extraSections(minimalCRD)).not.toThrow();
+    const sections = props.extraSections(minimalCRD);
+    const versionsSection = sections.find((s: any) => s.id === 'headlamp.crd-versions');
+    expect(versionsSection.section.props.children.props.data).toEqual([]);
+  });
 });

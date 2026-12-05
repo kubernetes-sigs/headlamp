@@ -2,6 +2,12 @@
   "name": "@headlamp-k8s/headlamp-events",
   "version": "0.0.1",
   "description": "An example of reacting to Headlamp events.",
+  "headlamp": {
+    "i18n": [
+      "en",
+      "de"
+    ]
+  },
   "scripts": {
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
@@ -31,9 +37,12 @@
     ]
   },
   "devDependencies": {
-    "@kinvolk/headlamp-plugin": "^0.13.1"
+    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.1"
   },
   "overrides": {
-    "typescript": "5.6.2"
+    "typescript": "5.6.2",
+    "vitest": "^5.0.4",
+    "@vitest/coverage-istanbul": "^5.0.4",
+    "webpack-dev-middleware": "^7.4.6"
   }
 }

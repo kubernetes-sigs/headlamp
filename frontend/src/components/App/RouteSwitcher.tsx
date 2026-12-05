@@ -19,17 +19,18 @@ import React, { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { Redirect, Route, RouteProps, Switch, useHistory } from 'react-router-dom';
+import { getProductName } from '../../helpers/getProductInfo';
 import { getCluster, getSelectedClusters } from '../../lib/cluster';
 import { useCluster, useClustersConf } from '../../lib/k8s';
-import { testAuth } from '../../lib/k8s/api/v1/clusterApi';
-import { NotFoundRoute } from '../../lib/router';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { getRoutePath } from '../../lib/router/getRoutePath';
 import { getRouteUseClusterURL } from '../../lib/router/getRouteUseClusterURL';
+import { NotFoundRoute } from '../../lib/router/notFoundRoute';
 import { Route as RouteType } from '../../lib/router/Route';
 import { useTypedSelector } from '../../redux/hooks';
 import { uiSlice } from '../../redux/uiSlice';
+import { testAuthWithRetry } from '../authchooser/testAuthWithRetry';
 import ErrorBoundary from '../common/ErrorBoundary';
 import ErrorComponent from '../common/ErrorPage';
 import { useSidebarItem } from '../Sidebar';
@@ -55,11 +56,7 @@ export default function RouteSwitcher(props: { requiresToken: () => boolean }) {
       <Switch>
         {filteredRoutes.map((route, index) =>
           route.name === 'OidcAuth' ? (
-            <Route
-              path={route.path}
-              component={() => <RouteComponent route={route} />}
-              key={index}
-            />
+            <Route path={route.path} render={() => <RouteComponent route={route} />} key={index} />
           ) : (
             <AuthRoute
               path={getRoutePath(route)}
@@ -135,12 +132,8 @@ function PageTitle({
   const cluster = useCluster();
 
   React.useEffect(() => {
-    if (cluster && title) {
-      document.title = `${cluster} - ${title}`;
-      return;
-    }
-
-    document.title = cluster || title || '';
+    const productName = getProductName() || 'Headlamp';
+    document.title = [cluster, title, productName].filter(Boolean).join(' - ');
   }, [cluster, title]);
 
   return <>{children}</>;
@@ -155,7 +148,25 @@ interface AuthRouteProps {
   [otherProps: string]: any;
 }
 
-function AuthRoute(props: AuthRouteProps) {
+export function getAuthRedirectRoute(
+  currentCluster: string | null,
+  clusterConf: { auth_type?: string; uses_service_account_token?: boolean } | null,
+  isError: boolean,
+  isExplicitAuthError: boolean
+) {
+  if (!currentCluster) {
+    return 'chooser';
+  }
+  if (clusterConf?.auth_type === 'oidc') {
+    return 'login';
+  }
+  if (isError && isExplicitAuthError && !clusterConf?.uses_service_account_token) {
+    return 'token';
+  }
+  return 'login';
+}
+
+export function AuthRoute(props: AuthRouteProps) {
   const {
     children,
     sidebar,
@@ -169,7 +180,7 @@ function AuthRoute(props: AuthRouteProps) {
   const cluster = useCluster();
   const query = useQuery({
     queryKey: ['auth', cluster],
-    queryFn: () => testAuth(cluster!),
+    queryFn: () => testAuthWithRetry(cluster!),
     enabled: !!cluster && requiresAuth,
     retry: 0,
   });
@@ -180,17 +191,24 @@ function AuthRoute(props: AuthRouteProps) {
   const authError = query.error as any;
   const isExplicitAuthError = [401, 403].includes(authError?.status);
 
-  let redirectRoute: string;
+  // Once the cluster successfully accepts the token, clear the flag that marked
+  // previous OIDC sign-in as rejected by the API server. See Issue #2848
+  React.useEffect(() => {
+    if (cluster && clusters?.[cluster]?.auth_type === 'oidc' && query.isSuccess) {
+      try {
+        sessionStorage.removeItem(`oidc-login-attempted.${cluster}`);
+      } catch {
+        // sessionStorage unavailable (e.g. private browsing with strict settings).
+      }
+    }
+  }, [cluster, clusters, query.isSuccess]);
 
-  if (!currentCluster) {
-    redirectRoute = 'chooser';
-  } else if (clusterConf?.auth_type === 'oidc') {
-    redirectRoute = 'login';
-  } else if (query.isError && isExplicitAuthError) {
-    redirectRoute = 'token';
-  } else {
-    redirectRoute = 'login';
-  }
+  const redirectRoute = getAuthRedirectRoute(
+    currentCluster,
+    clusterConf,
+    query.isError,
+    isExplicitAuthError
+  );
 
   function getRenderer({ location }: RouteProps) {
     if (!requiresAuth) {

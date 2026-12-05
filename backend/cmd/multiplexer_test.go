@@ -17,19 +17,23 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/assert"
@@ -41,8 +45,35 @@ func newTestDialer() *websocket.Dialer {
 	return &websocket.Dialer{
 		NetDial:          net.Dial,
 		HandshakeTimeout: 45 * time.Second,
-		TLSClientConfig:  &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+		//nolint:gosec // Test dialer uses self-signed TLS certificates
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
+}
+
+func dialMultiplexerTestClient(t *testing.T, serverURL string) *websocket.Conn {
+	t.Helper()
+
+	conn, resp, err := newTestDialer().Dial("ws"+strings.TrimPrefix(serverURL, "http"), nil)
+	if resp != nil && resp.Body != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn
+}
+
+func readMultiplexerTestMessage(t *testing.T, conn *websocket.Conn, wantType string) Message {
+	t.Helper()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+
+	var msg Message
+	require.NoError(t, conn.ReadJSON(&msg))
+	require.Equal(t, wantType, msg.Type)
+
+	return msg
 }
 
 func TestNewMultiplexer(t *testing.T) {
@@ -53,6 +84,36 @@ func TestNewMultiplexer(t *testing.T) {
 	assert.Equal(t, store, m.kubeConfigStore)
 	assert.NotNil(t, m.connections)
 	assert.NotNil(t, m.upgrader)
+	assert.Equal(t, []string{MultiplexerWatchProtocol, MultiplexerProtocol}, m.upgrader.Subprotocols)
+}
+
+func TestMultiplexerWebSocketOriginPolicy(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://headlamp.example/wsMultiplexer", nil)
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	assert.True(t, m.upgrader.CheckOrigin(request), "non-browser clients may omit Origin")
+	request.Header.Set("Origin", "https://headlamp.example")
+	assert.True(t, m.upgrader.CheckOrigin(request))
+	request.Header.Set("Origin", "https://evil.headlamp.example")
+	assert.False(t, m.upgrader.CheckOrigin(request))
+	request.Header.Set("Sec-WebSocket-Protocol",
+		"headlamp.multiplexer.v2.k8s.io, base64url.headlamp.backend.authorization.k8s.io.ZGVza3RvcA")
+	assert.False(t, m.upgrader.CheckOrigin(request), "an unverified protocol prefix is not trusted")
+
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop")
+
+	authenticated := auth.NewBackendTokenMiddleware(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.True(t, m.upgrader.CheckOrigin(r), "verified desktop backend-token clients remain supported")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	request.Header.Set("Sec-WebSocket-Protocol",
+		"headlamp.multiplexer.v2.k8s.io, base64url.headlamp.backend.authorization.k8s.io.ZGVza3RvcA")
+
+	recorder := httptest.NewRecorder()
+
+	authenticated.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
 func TestHandleClientWebSocket(t *testing.T) {
@@ -101,6 +162,65 @@ func TestHandleClientWebSocket(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestMultiplexerKeepsClientSubscriptionsSeparate(t *testing.T) {
+	upstream := createMockKubeAPIServer()
+	t.Cleanup(upstream.Close)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		Cluster: &api.Cluster{
+			Server:                upstream.URL,
+			InsecureSkipTLSVerify: true,
+		},
+	}))
+	m := NewMultiplexer(store, false)
+	server := httptest.NewServer(http.HandlerFunc(m.HandleClientWebSocket))
+	t.Cleanup(server.Close)
+
+	first := dialMultiplexerTestClient(t, server.URL)
+	second := dialMultiplexerTestClient(t, server.URL)
+	request := Message{
+		ClusterID: "test-cluster",
+		Path:      "/api/v1/pods",
+		Query:     "watch=true",
+		UserID:    "test-user",
+		Type:      "REQUEST",
+	}
+	checkData := func(conn *websocket.Conn, data string, newSubscription bool) {
+		t.Helper()
+
+		msg := request
+		msg.Data = data
+		require.NoError(t, conn.WriteJSON(msg))
+
+		if newSubscription {
+			readMultiplexerTestMessage(t, conn, "STATUS")
+		}
+
+		require.Equal(t, data, readMultiplexerTestMessage(t, conn, "DATA").Data)
+	}
+
+	checkData(first, "first tab", true)
+	checkData(second, "second tab", true)
+
+	closeRequest := request
+	closeRequest.Type = "CLOSE"
+	require.NoError(t, first.WriteJSON(closeRequest))
+	readMultiplexerTestMessage(t, first, "STATUS")
+	checkData(second, "after closing the first subscription", false)
+
+	checkData(first, "first tab reopened its subscription", true)
+	require.NoError(t, first.Close())
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		return len(m.connections) == 1
+	}, 3*time.Second, 10*time.Millisecond)
+	checkData(second, "after the first tab disconnected", false)
+}
+
 func TestGetClusterConfigWithFallback(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 	m := NewMultiplexer(store, false)
@@ -122,6 +242,44 @@ func TestGetClusterConfigWithFallback(t *testing.T) {
 	config, err = m.getClusterConfigWithFallback("non-existent", "test-user")
 	assert.Error(t, err)
 	assert.Nil(t, config)
+}
+
+func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	const (
+		cluster = "shared"
+		userID  = "user"
+	)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    cluster,
+		Cluster: &api.Cluster{Server: "https://global.example.com"},
+	}))
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    statelessContextKey(cluster, userID),
+		Cluster: &api.Cluster{Server: "https://user.example.com"},
+	}))
+
+	context, err := m.getClusterContextWithFallback(cluster, userID)
+	require.NoError(t, err)
+	require.NotNil(t, context.Cluster)
+	require.Equal(t, "https://user.example.com", context.Cluster.Server)
+
+	context, err = m.getClusterContextWithFallback(cluster, "other-user")
+	require.NoError(t, err)
+	require.NotNil(t, context.Cluster)
+	require.Equal(t, "https://global.example.com", context.Cluster.Server)
+
+	userStore := kubeconfig.NewContextStore()
+	userMultiplexer := NewMultiplexer(userStore, false)
+	require.NoError(t, userStore.AddContext(&kubeconfig.Context{
+		Name:    statelessContextKey(cluster, userID),
+		Cluster: &api.Cluster{Server: "https://only-user.example.com"},
+	}))
+	context, err = userMultiplexer.getClusterContextWithFallback(cluster, userID)
+	require.NoError(t, err)
+	require.Equal(t, "https://only-user.example.com", context.Cluster.Server)
 }
 
 func TestCreateConnection(t *testing.T) {
@@ -170,7 +328,8 @@ func TestDialWebSocket(t *testing.T) {
 	defer server.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, nil) //nolint:gosec
+	//nolint:gosec // Test server uses self-signed TLS certificates
+	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
@@ -203,7 +362,8 @@ func TestDialWebSocket_WithToken(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	token := "my-test-token"
-	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, &token) //nolint:gosec
+	//nolint:gosec // Test server uses self-signed TLS certificates
+	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, &token)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 
@@ -219,7 +379,7 @@ func TestDialWebSocket_Errors(t *testing.T) {
 	m := NewMultiplexer(contextStore, false)
 
 	// Test invalid URL
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
 	ws, err := m.dialWebSocket("invalid-url", tlsConfig, "", nil)
 	assert.Error(t, err)
@@ -259,7 +419,7 @@ func TestDialWebSocket_BadHandshakeLogging(t *testing.T) {
 
 	// Convert HTTP URL to WebSocket URL
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
 	// This should fail with a "bad handshake" error and log the response
 	ws, err := m.dialWebSocket(wsURL, tlsConfig, "", nil)
@@ -458,7 +618,7 @@ func TestCleanupConnections(t *testing.T) {
 	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
 	conn.WSConn = wsConn.conn
 
-	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user")
+	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn)
 	m.connections[connKey] = conn
 
 	m.cleanupConnections()
@@ -479,10 +639,10 @@ func TestCloseConnection(t *testing.T) {
 	conn := createTestConnection("test-cluster-1", "test-user", "/api/v1/pods", "", clientConn)
 	conn.WSConn = wsConn.conn
 
-	connKey := m.createConnectionKey("test-cluster-1", "/api/v1/pods", "test-user")
+	connKey := m.createConnectionKey("test-cluster-1", "/api/v1/pods", "test-user", clientConn)
 	m.connections[connKey] = conn
 
-	m.CloseConnection("test-cluster-1", "/api/v1/pods", "test-user")
+	m.closeConnection(connKey)
 	assert.Empty(t, m.connections)
 	assert.True(t, conn.closed)
 }
@@ -499,7 +659,7 @@ func TestCloseClientConnectionsClearsClientBeforeClosing(t *testing.T) {
 	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
 	conn.WSConn = wsConn.conn
 
-	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user")
+	connKey := m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn)
 	m.connections[connKey] = conn
 
 	m.closeClientConnections(clientConn)
@@ -508,6 +668,43 @@ func TestCloseClientConnectionsClearsClientBeforeClosing(t *testing.T) {
 	assert.Nil(t, conn.Client)
 	assert.Equal(t, StateClosed, conn.Status.State)
 	assert.True(t, conn.closed)
+}
+
+func TestMultiplexerReaderExitKeepsMappedReplacement(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	client, clientServer := createTestWebSocketConnection()
+	t.Cleanup(clientServer.Close)
+	t.Cleanup(func() { _ = client.Close() })
+
+	oldSocket, oldServer := createTestWebSocketConnection()
+	t.Cleanup(oldServer.Close)
+	require.NoError(t, oldSocket.Close())
+
+	newSocket, newServer := createTestWebSocketConnection()
+	t.Cleanup(newServer.Close)
+	t.Cleanup(func() { _ = newSocket.Close() })
+
+	previous := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "", client, nil)
+	previous.WSConn = oldSocket.conn
+	replacement := m.createConnection(previous.ClusterID, previous.UserID, previous.Path, "", client, nil)
+	replacement.WSConn, replacement.Status.State = newSocket.conn, StateConnected
+	key := m.createConnectionKey(previous.ClusterID, previous.Path, previous.UserID, client, previous.Query)
+	m.connections[key] = replacement
+	t.Cleanup(m.cleanupConnections)
+
+	m.handleClusterMessages(previous, client)
+
+	m.mutex.RLock()
+	current := m.connections[key]
+	m.mutex.RUnlock()
+	assert.True(t, previous.IsClosed())
+	assert.Same(t, replacement, current)
+	assert.False(t, replacement.IsClosed())
+	require.NoError(t, m.writeMessageToCluster(replacement, []byte("replacement-still-open")))
+	require.NoError(t, newSocket.conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, data, err := newSocket.conn.ReadMessage()
+	require.NoError(t, err)
+	assert.Equal(t, "replacement-still-open", string(data))
 }
 
 func createTestConnection(
@@ -682,7 +879,7 @@ func createMockKubeAPIServer() *httptest.Server {
 
 	// Configure the test client to accept the test server's TLS certificate
 	server.Client().Transport.(*http.Transport).TLSClientConfig = &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec
+		InsecureSkipVerify: true, //nolint:gosec // Test server uses self-signed TLS certificates
 	}
 
 	return server
@@ -763,7 +960,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 	defer clientServer.Close()
 
 	// Test successful connection establishment
-	conn, err := m.establishClusterConnection("test-cluster", "test-user", "/api/v1/pods", "watch=true", clientConn, nil)
+	conn, err := m.establishClusterConnectionContext(
+		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 	assert.Equal(t, "test-cluster", conn.ClusterID)
@@ -772,7 +970,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 	assert.Equal(t, "watch=true", conn.Query)
 
 	// Test with invalid cluster
-	conn, err = m.establishClusterConnection("non-existent", "test-user", "/api/v1/pods", "watch=true", clientConn, nil)
+	conn, err = m.establishClusterConnectionContext(
+		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
 }
@@ -814,11 +1013,12 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	defer clientServer.Close()
 
 	requestToken := "proxy-token"
-	conn, err := m.establishClusterConnection(
+	conn, err := m.establishClusterConnectionContext(
+		t.Context(),
 		"test-cluster",
 		"test-user",
 		"/api/v1/pods",
-		"watch=true",
+		"watch=true", "watch=true",
 		clientConn,
 		&requestToken,
 	)
@@ -834,6 +1034,76 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	assert.Equal(t, "Bearer "+testServiceAccountToken, receivedAuth)
 	require.NotNil(t, conn.Token)
 	assert.Equal(t, testServiceAccountToken, *conn.Token)
+}
+
+// newWebSocketUpgradeServer returns a TLS server that upgrades every request
+// to a WebSocket and records the Authorization header and path it received.
+func newWebSocketUpgradeServer(receivedAuth, receivedPath *string) *httptest.Server {
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*receivedAuth = r.Header.Get("Authorization")
+		*receivedPath = r.URL.Path
+
+		upgrader := websocket.Upgrader{
+			CheckOrigin: func(r *http.Request) bool { return true },
+		}
+
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = ws.Close() }()
+	}))
+}
+
+func TestEstablishClusterConnectionUsesAPIProxy(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	var receivedAuth, receivedPath string
+
+	// The proxy is a TLS server with a self-signed certificate; the context
+	// opts into api-proxy-skip-tls-verify so the dial succeeds.
+	proxyServer := newWebSocketUpgradeServer(&receivedAuth, &receivedPath)
+	defer proxyServer.Close()
+
+	err := store.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		Cluster: &api.Cluster{
+			// Unroutable on purpose: the dial must go to the proxy instead.
+			Server: "https://kube-apiserver.invalid:6443",
+		},
+		AuthInfo: &api.AuthInfo{},
+		OidcConf: &kubeconfig.OidcConfig{
+			APIProxy: &kubeconfig.APIProxySettings{URL: proxyServer.URL + "/kubernetes", SkipTLSVerify: true},
+		},
+	})
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	oidcBearer := "user-oidc"
+	conn, err := m.establishClusterConnectionContext(
+		t.Context(),
+		"test-cluster",
+		"test-user",
+		"/api/v1/pods",
+		"watch=true", "watch=true",
+		clientConn,
+		&oidcBearer,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+
+	if conn.WSConn != nil {
+		_ = conn.WSConn.Close()
+	}
+
+	close(conn.Done)
+
+	assert.Equal(t, "Bearer "+oidcBearer, receivedAuth)
+	assert.Equal(t, "/kubernetes/api/v1/pods", receivedPath, "proxy path prefix must be preserved")
 }
 
 func TestReconnect(t *testing.T) {
@@ -866,39 +1136,96 @@ func TestReconnect(t *testing.T) {
 
 	conn.WSConn = wsConn.conn
 	conn.Status.State = StateError // Simulate an error state
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+	m.connections[connKey] = conn
 
 	// Test successful reconnection
-	newConn, err := m.reconnect(conn)
-	assert.NoError(t, err)
-	assert.NotNil(t, newConn)
+	newConn, err := m.reconnect(conn, conn.Query, nil)
+	require.NoError(t, err)
+	t.Cleanup(newConn.safeClose)
+	newConn.mu.RLock()
 	assert.Equal(t, StateConnected, newConn.Status.State)
+	newConn.mu.RUnlock()
 	assert.Equal(t, conn.ClusterID, newConn.ClusterID)
 	assert.Equal(t, conn.UserID, newConn.UserID)
 	assert.Equal(t, conn.Path, newConn.Path)
 	assert.Equal(t, conn.Query, newConn.Query)
 
-	// Test reconnection with invalid cluster
-	conn.ClusterID = "non-existent"
-	newConn, err = m.reconnect(conn)
-	assert.Error(t, err)
+	readMultiplexerTestMessage(t, clientConn.conn, "STATUS") // Replacement connected.
+	require.NoError(t, m.writeMessageToCluster(newConn, []byte("after reconnect")))
+	assert.Equal(t, "after reconnect", readMultiplexerTestMessage(t, clientConn.conn, "DATA").Data)
+
+	// The replaced connection has been closed.
+	newConn, err = m.reconnect(conn, conn.Query, nil)
+	assert.ErrorIs(t, err, errSubscriptionInactive)
 	assert.Nil(t, newConn)
-	assert.Contains(t, err.Error(), "getting context: key not found")
 
-	// Test reconnection with closed connection
-	conn = m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=true", clientConn, nil)
-	wsConn2, wsServer2 := createTestWebSocketConnection()
-
-	defer wsServer2.Close()
-
-	conn.WSConn = wsConn2.conn
-
-	// Close the connection and wait for cleanup
-	conn.closed = true // Mark connection as closed
-
-	// Try to reconnect the closed connection
-	newConn, err = m.reconnect(conn)
-	assert.Error(t, err)
+	conn = m.createConnection("non-existent", "test-user", "/api/v1/pods", "watch=true", clientConn, nil)
+	connKey = m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+	newConn, err = m.reconnect(conn, conn.Query, nil)
+	assert.ErrorContains(t, err, "getting context: key not found")
 	assert.Nil(t, newConn)
+}
+
+func TestReconnectDoesNotRestoreClosedSubscription(t *testing.T) {
+	upstream := createMockKubeAPIServer()
+	t.Cleanup(upstream.Close)
+
+	dialStarted := make(chan struct{})
+	finishDial := make(chan struct{})
+	unblockDial := sync.OnceFunc(func() { close(finishDial) })
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(dialStarted)
+		<-finishDial
+		upstream.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(unblockDial)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		Cluster: &api.Cluster{
+			Server:                server.URL,
+			InsecureSkipTLSVerify: true,
+		},
+	}))
+	m := NewMultiplexer(store, false)
+	client, clientServer := createTestWebSocketConnection()
+	t.Cleanup(clientServer.Close)
+	t.Cleanup(func() { _ = client.Close() })
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=true", client, nil)
+	key := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, client, conn.Query)
+	m.connections[key] = conn
+
+	result := make(chan error, 1)
+
+	go func() {
+		_, err := m.reconnect(conn, conn.Query, nil)
+		result <- err
+	}()
+
+	select {
+	case <-dialStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconnect did not reach the upstream server")
+	}
+
+	m.closeConnection(key)
+	unblockDial()
+
+	select {
+	case err := <-result:
+		require.ErrorContains(t, err, "subscription changed")
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconnect did not finish")
+	}
+
+	assert.Empty(t, m.connections)
 }
 
 func TestCreateWrapperMessage(t *testing.T) {
@@ -983,7 +1310,7 @@ func TestHandleConnectionError(t *testing.T) {
 	}
 }
 
-//nolint:funlen
+//nolint:funlen // Test covers echo server setup, websocket communication, and assertions
 func TestReadClientMessage_InvalidMessage(t *testing.T) {
 	contextStore := kubeconfig.NewContextStore()
 	m := NewMultiplexer(contextStore, false)
@@ -1019,7 +1346,8 @@ func TestReadClientMessage_InvalidMessage(t *testing.T) {
 	dialer := newTestDialer()
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	clientConn, _, err := dialer.Dial(wsURL, nil) //nolint:bodyclose
+	//nolint:bodyclose // Dialer HTTP response body is managed by websocket connection
+	clientConn, _, err := dialer.Dial(wsURL, nil)
 	require.NoError(t, err)
 
 	defer func() { _ = clientConn.Close() }()
@@ -1300,7 +1628,7 @@ func TestSendCompleteMessage_ErrorConditions(t *testing.T) {
 		{
 			name: "normal closure",
 			setupConn: func(_ *Connection, clientConn *WSConnLock) {
-				//nolint:errcheck,gosec
+				//nolint:errcheck,gosec // Close message write error ignored in test cleanup helper
 				clientConn.WriteMessage(websocket.CloseMessage,
 					websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 				_ = clientConn.Close()
@@ -1310,7 +1638,7 @@ func TestSendCompleteMessage_ErrorConditions(t *testing.T) {
 		{
 			name: "unexpected close error",
 			setupConn: func(_ *Connection, clientConn *WSConnLock) {
-				//nolint:errcheck,gosec
+				//nolint:errcheck,gosec // Close message write error ignored in test cleanup helper
 				clientConn.WriteMessage(websocket.CloseMessage,
 					websocket.FormatCloseMessage(websocket.CloseProtocolError, ""))
 				_ = clientConn.Close()
@@ -1384,13 +1712,16 @@ func TestGetOrCreateConnection_TokenRefresh(t *testing.T) {
 	// Now send a new message with a new token
 	newToken := "new-refreshed-token"
 
-	// Get the same connection, but with a new token
+	// A changed token cannot inherit the original token's authenticated socket.
 	conn2, err := m.getOrCreateConnection(msg, clientConn, &newToken)
-	assert.NoError(t, err)
-	assert.Equal(t, conn, conn2, "Should return the same connection instance")
+	require.ErrorContains(t, err, "connection credentials changed")
+	require.Nil(t, conn2)
+	assert.Equal(t, &originalToken, conn.Token)
 
-	// Verify the token was updated
-	assert.Equal(t, &newToken, conn2.Token, "Token should be updated to the new value")
+	conn2, err = m.getOrCreateConnection(msg, clientConn, &originalToken)
+	require.NoError(t, err)
+	assert.Same(t, conn, conn2)
+	t.Cleanup(conn.safeClose)
 }
 
 func TestGetOrCreateConnectionDoesNotOverwriteServiceAccountToken(t *testing.T) {
@@ -1411,7 +1742,7 @@ func TestGetOrCreateConnectionDoesNotOverwriteServiceAccountToken(t *testing.T) 
 	)
 	conn.usesServiceAccountToken = true
 
-	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID)
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
 	m.connections[connKey] = conn
 
 	// No context is stored to match a stateless context that expired while
@@ -1464,35 +1795,24 @@ func TestReconnect_WithToken(t *testing.T) {
 	conn.Status.State = StateError // Simulate an error state
 
 	// Add the connection to the multiplexer's connections map
-	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID)
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
 	m.connections[connKey] = conn
 
 	// Test reconnection with the same token
-	newConn, err := m.reconnect(conn)
-	assert.NoError(t, err)
-	assert.NotNil(t, newConn)
+	newConn, err := m.reconnect(conn, conn.Query, nil)
+	require.NoError(t, err)
+	t.Cleanup(newConn.safeClose)
 	assert.Equal(t, &originalToken, newConn.Token, "Token should be preserved during reconnection")
 
-	// Now update the token and verify it's used in reconnection
+	// Rejected replacement credentials must not change later reconnect authentication.
 	newToken := "new-refreshed-token"
-	newConn.Token = &newToken // Update the token on the new connection
+	require.ErrorContains(t, m.refreshConnectionToken(newConn, &newToken), "connection credentials changed")
 
-	// Close the connection to force another reconnection
-	if newConn.WSConn != nil {
-		_ = newConn.WSConn.Close()
-	}
-
-	newConn.Status.State = StateError
-
-	// Update the connection in the multiplexer's map
-	connKey = m.createConnectionKey(newConn.ClusterID, newConn.Path, newConn.UserID)
-	m.connections[connKey] = newConn
-
-	// Reconnect with the new token
-	reconnConn, err := m.reconnect(newConn)
-	assert.NoError(t, err)
-	assert.NotNil(t, reconnConn)
-	assert.Equal(t, &newToken, reconnConn.Token, "Updated token should be used during reconnection")
+	// Reconnect with the original authenticated credential.
+	reconnConn, err := m.reconnect(newConn, newConn.Query, nil)
+	require.NoError(t, err)
+	t.Cleanup(reconnConn.safeClose)
+	assert.Equal(t, &originalToken, reconnConn.Token)
 }
 
 func TestMonitorConnection_Reconnect(t *testing.T) {
@@ -1523,7 +1843,7 @@ func TestMonitorConnection_Reconnect(t *testing.T) {
 	conn := createTestConnection("test-cluster", "test-user", "/api/v1/services", "", clientConn)
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
 	ws, err := m.dialWebSocket(wsURL, tlsConfig, "", nil)
 	require.NoError(t, err)
@@ -1556,6 +1876,7 @@ func TestWriteMessageToCluster(t *testing.T) {
 	conn := &Connection{
 		ClusterID: "test-cluster",
 		WSConn:    clusterConn.conn,
+		Status:    ConnectionStatus{State: StateConnected},
 	}
 
 	testMessage := []byte("Hello, Cluster!")
@@ -1610,7 +1931,7 @@ func TestHandleClusterMessages(t *testing.T) {
 	}()
 
 	// Send a test message from the cluster
-	testMessage := []byte(`{"metadata":{"resourceVersion":"1"},"kind":"Pod","apiVersion":"v1","metadata":{"name":"test-pod"}}`) //nolint:lll
+	testMessage := []byte(`{"metadata":{"resourceVersion":"1"},"kind":"Pod","apiVersion":"v1","metadata":{"name":"test-pod"}}`) //nolint:lll // Long JSON payload in test message
 	err := wsConn.WriteMessage(websocket.TextMessage, testMessage)
 	require.NoError(t, err)
 
@@ -1916,7 +2237,7 @@ func BenchmarkSendIfNewResourceVersion_DirectMetadata(b *testing.B) {
 }
 
 // benchConnectionKeySink prevents the compiler from optimizing away benchmark work.
-var benchConnectionKeySink string
+var benchConnectionKeySink connectionKey
 
 // BenchmarkCreateConnectionKey measures the allocation overhead of creating
 // connection keys used for map lookups on every WebSocket message routing.
@@ -1926,11 +2247,1154 @@ func BenchmarkCreateConnectionKey(b *testing.B) {
 	clusterID := "my-production-cluster"
 	path := "/api/v1/namespaces/kube-system/pods"
 	userID := "user-abc123-def456"
+	clientConn := &WSConnLock{}
 
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		benchConnectionKeySink = m.createConnectionKey(clusterID, path, userID)
+		benchConnectionKeySink = m.createConnectionKey(clusterID, path, userID, clientConn)
 	}
+}
+
+func TestCalculateBackoffInterval(t *testing.T) {
+	baseInterval := 30 * time.Second
+	maxInterval := 10 * time.Minute
+
+	tests := []struct {
+		failures int
+		expected time.Duration
+	}{
+		{failures: 0, expected: 30 * time.Second},
+		{failures: 1, expected: 60 * time.Second},
+		{failures: 2, expected: 120 * time.Second},
+		{failures: 3, expected: 240 * time.Second},
+		{failures: 4, expected: 480 * time.Second},
+		{failures: 5, expected: 10 * time.Minute},
+		{failures: 6, expected: 10 * time.Minute},
+		{failures: 15, expected: 10 * time.Minute},
+		{failures: 100, expected: 10 * time.Minute},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("failures_%d", tt.failures), func(t *testing.T) {
+			got := calculateBackoffInterval(tt.failures, baseInterval, maxInterval)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestSendDataMessage_ReturnsClientWriteErrorOnWriteFailure(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
+	_ = clientConn.Close()
+
+	err := m.sendDataMessage(conn, clientConn, websocket.TextMessage, []byte("test"))
+	require.Error(t, err)
+
+	var writeErr clientWriteError
+	assert.ErrorAs(t, err, &writeErr)
+}
+
+func createFailServer(t *testing.T, requestTimes *[]time.Time, mu *sync.Mutex) *httptest.Server {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+
+		*requestTimes = append(*requestTimes, time.Now())
+
+		mu.Unlock()
+
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// assertBackoffResults checks that each gap between reconnect attempts doubles, starting at
+// twice the heartbeat interval. A timer never fires early, so each gap is at least its
+// expected delay; it must also stay below the next delay, or the backoff did not double.
+func assertBackoffResults(t *testing.T, requestTimes []time.Time, mu *sync.Mutex, heartbeat time.Duration) {
+	t.Helper()
+
+	mu.Lock()
+	times := make([]time.Time, len(requestTimes))
+	copy(times, requestTimes)
+	mu.Unlock()
+
+	require.GreaterOrEqual(t, len(times), 4)
+
+	expected := 2 * heartbeat
+
+	for i := 1; i < 4; i++ {
+		gap := times[i].Sub(times[i-1])
+
+		assert.GreaterOrEqual(t, gap, expected-5*time.Millisecond, "gap %d", i)
+		assert.Less(t, gap, 2*expected, "gap %d", i)
+
+		expected *= 2
+	}
+}
+
+func TestMonitorConnection_ExponentialBackoff(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+	m.heartbeatInterval = 50 * time.Millisecond
+
+	var (
+		requestTimes []time.Time
+		mu           sync.Mutex
+	)
+
+	failServer := createFailServer(t, &requestTimes, &mu)
+	err := store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: failServer.URL},
+	})
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+	conn.Status.State = StateError
+	conn.WSConn = nil
+
+	// A monitored connection is always registered; a reconnect only retries while it still is.
+	m.mutex.Lock()
+	m.connections[m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)] = conn
+	m.mutex.Unlock()
+
+	done := make(chan struct{})
+
+	go func() {
+		m.monitorConnection(conn)
+		close(done)
+	}()
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		n := len(requestTimes)
+		mu.Unlock()
+
+		return n >= 4
+	}, 2*time.Second, 10*time.Millisecond)
+
+	select {
+	case <-conn.Done:
+	default:
+		close(conn.Done)
+	}
+
+	<-done
+
+	assert.Equal(t, StateClosed, conn.Status.State)
+	assertBackoffResults(t, requestTimes, &mu, m.heartbeatInterval)
+}
+
+func TestHandleHeartbeatTick_ClosedAndHealthyConnections(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	// 1. Closed connection returns (nil, true)
+	closedConn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn, nil)
+	closedConn.closed = true
+
+	consecutiveFailures := 0
+	currentInterval := 30 * time.Second
+
+	ticker := time.NewTicker(currentInterval)
+	defer ticker.Stop()
+
+	newConn, stop := m.handleHeartbeatTick(closedConn, &consecutiveFailures, ticker)
+	assert.Nil(t, newConn)
+	assert.True(t, stop)
+
+	// 2. Connected connection with working WebSocket returns (nil, false)
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn, nil)
+
+	wsConn, wsServer := createTestWebSocketConn()
+	defer wsServer.Close()
+
+	conn.WSConn = wsConn
+	conn.Status.State = StateConnected
+
+	newConn, stop = m.handleHeartbeatTick(conn, &consecutiveFailures, ticker)
+	assert.Nil(t, newConn)
+	assert.False(t, stop)
+}
+
+// waitForDial waits until a paused handshake server has received a dial.
+func waitForDial(t *testing.T, dialStarted <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-dialStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reconnect did not start dialing")
+	}
+}
+
+// newPausedHandshakeServer returns a cluster server that holds the WebSocket handshake
+// until releaseDial is closed. dialStarted is closed once a dial reaches it, and
+// dialedSocketClosed once the client closes the socket it dialed.
+func newPausedHandshakeServer() (server *httptest.Server, dialStarted, releaseDial, dialedSocketClosed chan struct{}) {
+	dialStarted = make(chan struct{})
+	releaseDial = make(chan struct{})
+	dialedSocketClosed = make(chan struct{})
+
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(dialedSocketClosed)
+
+		close(dialStarted)
+		<-releaseDial
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = ws.Close() }()
+
+		// ReadMessage only returns once the client closes the socket.
+		_, _, _ = ws.ReadMessage()
+	}))
+
+	return server, dialStarted, releaseDial, dialedSocketClosed
+}
+
+func TestReconnectAbortsIfConnectionClosedDuringDial(t *testing.T) {
+	server, dialStarted, releaseDial, dialedSocketClosed := newPausedHandshakeServer()
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	clusterID := "test-cluster"
+	path := "/api/v1/pods"
+	userID := "test-user"
+
+	err := store.AddContext(&kubeconfig.Context{
+		Name:    clusterID,
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	})
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	t.Cleanup(func() { _ = clientConn.Close() })
+
+	connKey := m.createConnectionKey(clusterID, path, userID, clientConn, "watch=1")
+	conn := m.createConnection(clusterID, userID, path, "watch=1", clientConn, nil)
+
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	reconnectErr := make(chan error, 1)
+
+	go func() {
+		newConn, err := m.reconnect(conn, conn.Query, errors.New("test heartbeat failure"))
+		assert.Nil(t, newConn)
+
+		reconnectErr <- err
+	}()
+
+	waitForDial(t, dialStarted)
+
+	m.closeConnection(connKey)
+	close(releaseDial)
+
+	select {
+	case err := <-reconnectErr:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reconnect did not return")
+	}
+
+	select {
+	case <-dialedSocketClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("socket dialed by the aborted reconnect was not closed")
+	}
+
+	m.mutex.RLock()
+	_, exists := m.connections[connKey]
+	m.mutex.RUnlock()
+	assert.False(t, exists, "resurrected connection must not be published to registry")
+}
+
+func TestClientWriteFailureKeepsReplacementConnection(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	clusterID := "test-cluster"
+	path := "/api/v1/pods"
+	userID := "test-user"
+
+	failedClient, failedServer := createTestWebSocketConnection()
+	defer failedServer.Close()
+
+	require.NoError(t, failedClient.conn.Close())
+
+	clusterConn, clusterServer := createTestWebSocketConn()
+	defer clusterServer.Close()
+
+	oldConn := m.createConnection(clusterID, userID, path, "watch=1", failedClient, nil)
+	oldConn.WSConn = clusterConn
+
+	replacementClient, replacementServer := createTestWebSocketConnection()
+	defer replacementServer.Close()
+
+	// A new client subscribed to the same key after the old one was removed.
+	replacement := m.createConnection(clusterID, userID, path, "watch=1", replacementClient, nil)
+	connKey := m.createConnectionKey(clusterID, path, userID, replacementClient, "watch=1")
+
+	m.mutex.Lock()
+	m.connections[connKey] = replacement
+	m.mutex.Unlock()
+
+	// The echo server returns this frame, which the old pump then fails to write.
+	require.NoError(t, clusterConn.WriteMessage(websocket.TextMessage, []byte(`{"type":"ADDED"}`)))
+
+	m.handleClusterMessages(oldConn, failedClient)
+
+	m.mutex.RLock()
+	current := m.connections[connKey]
+	m.mutex.RUnlock()
+
+	assert.Same(t, replacement, current)
+	assert.False(t, replacement.IsClosed())
+	assert.True(t, oldConn.IsClosed())
+}
+
+func TestHeartbeatReconnectForwardsMessages(t *testing.T) {
+	clusterServer := createMockKubeAPIServer()
+	defer clusterServer.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: clusterServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	client, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+	defer func() { _ = client.Close() }()
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=true", client, nil)
+	conn.Status.State = StateError
+	key := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, client, conn.Query)
+	m.connections[key] = conn
+
+	failures := 0
+
+	ticker := time.NewTicker(m.heartbeatInterval)
+	defer ticker.Stop()
+
+	replacement, stop := m.handleHeartbeatTick(conn, &failures, ticker)
+	require.NotNil(t, replacement)
+
+	defer m.closeConnection(key)
+
+	require.False(t, stop)
+
+	// The mock cluster echoes this frame back on the replacement socket.
+	event := `{"type":"ADDED","object":{"metadata":{"resourceVersion":"250"}}}`
+	require.NoError(t, m.writeMessageToCluster(replacement, []byte(event)))
+	message := readClientDataMessage(t, client)
+	assert.Equal(t, conn.Query, message.Query)
+	assert.JSONEq(t, event, message.Data)
+
+	m.mutex.RLock()
+	current := m.connections[key]
+	m.mutex.RUnlock()
+	assert.Same(t, replacement, current)
+}
+
+func TestReconnectResumesFromLatestResourceVersion(t *testing.T) {
+	queries := make(chan string, 2)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = ws.Close() }()
+
+		_, _, _ = ws.ReadMessage()
+	}))
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	err := store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	})
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	path := "/api/v1/pods"
+	query := "resourceVersion=100&watch=1"
+	conn := m.createConnection("test-cluster", "test-user", path, query, clientConn, nil)
+
+	m.mutex.Lock()
+	m.connections[m.createConnectionKey(conn.ClusterID, path, conn.UserID, clientConn, conn.Query)] = conn
+	m.mutex.Unlock()
+
+	clusterConn, clusterServer := createTestWebSocketConn()
+	defer clusterServer.Close()
+
+	conn.WSConn = clusterConn
+
+	// The echo server returns the event, as if the cluster sent it.
+	event := []byte(`{"type":"MODIFIED","object":{"metadata":{"resourceVersion":"250"}}}`)
+	require.NoError(t, clusterConn.WriteMessage(websocket.TextMessage, event))
+
+	lastResourceVersion := ""
+	require.NoError(t, m.processClusterMessage(conn, clientConn, &lastResourceVersion))
+
+	resumed, err := m.reconnect(conn, conn.Query, errors.New("test heartbeat failure"))
+	require.NoError(t, err)
+
+	defer resumed.safeClose()
+
+	assert.Equal(t, "resourceVersion=250&watch=1", <-queries)
+	assert.Equal(t, query, resumed.Query, "messages must keep routing to the subscribed query")
+}
+
+// readClientDataMessage returns the next DATA message the multiplexer wrote to
+// client, which the test server echoes back.
+func readClientDataMessage(t *testing.T, client *WSConnLock) Message {
+	t.Helper()
+
+	return readClientMessageOfType(t, client, "DATA")
+}
+
+func readClientMessageOfType(t *testing.T, client *WSConnLock, wantType string) Message {
+	t.Helper()
+
+	require.NoError(t, client.conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	for {
+		var msg Message
+
+		require.NoError(t, client.ReadJSON(&msg))
+
+		if msg.Type == wantType {
+			return msg
+		}
+	}
+}
+
+func TestResumeCursorAdvancesOnlyAfterForwarding(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	clusterConn, clusterServer := createTestWebSocketConn()
+	defer clusterServer.Close()
+
+	failedClient, failedServer := createTestWebSocketConnection()
+	defer failedServer.Close()
+
+	require.NoError(t, failedClient.conn.Close())
+
+	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", failedClient)
+	conn.WSConn = clusterConn
+	conn.resourceVersion = "100"
+
+	event := []byte(`{"type":"MODIFIED","object":{"metadata":{"resourceVersion":"250"}}}`)
+	require.NoError(t, clusterConn.WriteMessage(websocket.TextMessage, event))
+
+	lastResourceVersion := ""
+	err := m.processClusterMessage(conn, failedClient, &lastResourceVersion)
+
+	var writeErr clientWriteError
+	require.ErrorAs(t, err, &writeErr)
+	assert.Equal(t, "100", conn.resourceVersion, "a reconnect must replay the event the client missed")
+}
+
+func TestSupersededConnectionStopsForwarding(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = ws.Close() }()
+
+		_, _, _ = ws.ReadMessage()
+	}))
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+
+	m.mutex.Lock()
+	m.connections[m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)] = conn
+	m.mutex.Unlock()
+
+	resumed, err := m.reconnect(conn, conn.Query, errors.New("test heartbeat failure"))
+	require.NoError(t, err)
+
+	defer resumed.safeClose()
+
+	// The old reader still holds an event it read before the reconnect took over.
+	clusterConn, clusterServer := createTestWebSocketConn()
+	defer clusterServer.Close()
+
+	conn.WSConn = clusterConn
+
+	event := []byte(`{"type":"MODIFIED","object":{"metadata":{"resourceVersion":"250"}}}`)
+	require.NoError(t, clusterConn.WriteMessage(websocket.TextMessage, event))
+
+	lastResourceVersion := ""
+	err = m.processClusterMessage(conn, clientConn, &lastResourceVersion)
+	require.ErrorIs(t, err, errConnectionSuperseded)
+
+	// Only the new connection's STATUS reached the client, not the stale event.
+	require.NoError(t, clientConn.conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
+
+	for {
+		var msg Message
+		if err := clientConn.ReadJSON(&msg); err != nil {
+			break
+		}
+
+		assert.NotEqual(t, "DATA", msg.Type, "a superseded connection forwarded an event")
+	}
+}
+
+func TestExpiredWatchEventEndsConnection(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	clusterConn, clusterServer := createTestWebSocketConn()
+	defer clusterServer.Close()
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+	conn.WSConn = clusterConn
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	expired := `{"type":"ERROR","object":{"kind":"Status","code":410,"reason":"Expired"}}`
+	require.NoError(t, clusterConn.WriteMessage(websocket.TextMessage, []byte(expired)))
+
+	pumpDone := make(chan struct{})
+
+	go func() {
+		m.handleClusterMessages(conn, clientConn)
+		close(pumpDone)
+	}()
+
+	select {
+	case <-pumpDone:
+	case <-time.After(5 * time.Second):
+		_ = clusterConn.Close()
+
+		t.Fatal("the cluster pump kept reading after the watch expired")
+	}
+
+	assert.Equal(t, expired, readClientDataMessage(t, clientConn).Data,
+		"the client needs the expiry to list again")
+	assert.True(t, conn.IsClosed(), "an expired watch must not be resumed")
+
+	m.mutex.RLock()
+	_, exists := m.connections[connKey]
+	m.mutex.RUnlock()
+	assert.False(t, exists)
+}
+
+func TestReconnectHandshakeExpiryEndsWatch(t *testing.T) {
+	var dials atomic.Int32
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dials.Add(1)
+
+		http.Error(w, "too old resource version", http.StatusGone)
+	}))
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+	conn.Status.State = StateError
+	conn.resourceVersion = "250"
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	failures := 0
+	interval := m.heartbeatInterval
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	newConn, stop := m.handleHeartbeatTick(conn, &failures, ticker)
+	assert.Nil(t, newConn)
+	assert.True(t, stop, "retrying would send the same expired resource version again")
+	assert.Equal(t, int32(1), dials.Load())
+	assert.Equal(t, 0, failures)
+
+	assert.JSONEq(t, watchExpiredEvent, readClientDataMessage(t, clientConn).Data)
+	assert.True(t, conn.IsClosed())
+
+	m.mutex.RLock()
+	_, exists := m.connections[connKey]
+	m.mutex.RUnlock()
+	assert.False(t, exists)
+}
+
+func TestResumeWatchQuery(t *testing.T) {
+	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=100&watch=1", "250"))
+	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=&watch=1", "250"))
+
+	// A watch subscribed without a resource version, such as a single object's, starts again
+	// from the current state: resuming it could hit an expired version it never asked for.
+	single := "fieldSelector=metadata.name%3Dmy-pod&watch=1"
+	assert.Equal(t, single, resumeWatchQuery(single, "250"))
+
+	assert.Equal(t, "resourceVersion=100", resumeWatchQuery("resourceVersion=100", "250"), "not a watch")
+}
+
+func TestFirstDialExpiryAsksClientToRelist(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "too old resource version", http.StatusGone)
+	}))
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	// The client watches from the resource version of a cached list the cluster has compacted.
+	msg := Message{
+		ClusterID: "test-cluster",
+		Path:      "/api/v1/pods",
+		Query:     "resourceVersion=100&watch=1",
+		UserID:    "test-user",
+		Type:      "REQUEST",
+	}
+
+	_, err := m.getOrCreateConnection(msg, clientConn, nil)
+	require.ErrorIs(t, err, errWatchExpired)
+
+	m.handleConnectionError(clientConn, msg, err)
+
+	data := readClientDataMessage(t, clientConn)
+	assert.Equal(t, msg.Query, data.Query)
+	assert.JSONEq(t, watchExpiredEvent, data.Data)
+}
+
+func TestReconnectClosesConnectionReplacedDuringDial(t *testing.T) {
+	server, dialStarted, releaseDial, _ := newPausedHandshakeServer()
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	t.Cleanup(func() { _ = clientConn.Close() })
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	reconnectErr := make(chan error, 1)
+
+	go func() {
+		_, err := m.reconnect(conn, conn.Query, errors.New("test heartbeat failure"))
+		reconnectErr <- err
+	}()
+
+	waitForDial(t, dialStarted)
+
+	// Another subscription for the same key registers while the reconnect is dialing.
+	replacement := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+
+	m.mutex.Lock()
+	m.connections[connKey] = replacement
+	m.mutex.Unlock()
+
+	close(releaseDial)
+
+	select {
+	case err := <-reconnectErr:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reconnect did not return")
+	}
+
+	assert.True(t, conn.IsClosed(), "a replaced connection must stop reconnecting")
+	assert.Same(t, replacement, m.connections[connKey])
+	assert.False(t, replacement.IsClosed())
+}
+
+// newPausedFailingHandshakeServer returns a server that rejects the handshake once releaseDial
+// is closed, so a test can act while a dial that is going to fail is in flight.
+func newPausedFailingHandshakeServer() (server *httptest.Server, dialStarted, releaseDial chan struct{}) {
+	dialStarted = make(chan struct{})
+	releaseDial = make(chan struct{})
+
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(dialStarted)
+		<-releaseDial
+		http.Error(w, "cluster unavailable", http.StatusServiceUnavailable)
+	}))
+
+	return server, dialStarted, releaseDial
+}
+
+//nolint:funlen // Keeps paused-dial ownership loss, retry suppression and replacement assertions together.
+func TestReconnectClosesConnectionReplacedDuringFailedDial(t *testing.T) {
+	server, dialStarted, releaseDial := newPausedFailingHandshakeServer()
+	defer server.Close()
+
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	t.Cleanup(func() { _ = clientConn.Close() })
+
+	conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+	conn.Status.State = StateError
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	failures := 0
+
+	ticker := time.NewTicker(m.heartbeatInterval)
+	defer ticker.Stop()
+
+	stopped := make(chan bool, 1)
+
+	go func() {
+		newConn, stop := m.handleHeartbeatTick(conn, &failures, ticker)
+		assert.Nil(t, newConn)
+
+		stopped <- stop
+	}()
+
+	waitForDial(t, dialStarted)
+
+	// Another subscription for the same key registers while the reconnect is dialing.
+	replacement := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+
+	m.mutex.Lock()
+	m.connections[connKey] = replacement
+	m.mutex.Unlock()
+
+	close(releaseDial)
+
+	select {
+	case stop := <-stopped:
+		assert.True(t, stop, "a replaced connection must stop retrying through an outage")
+	case <-time.After(5 * time.Second):
+		t.Fatal("heartbeat tick did not return")
+	}
+
+	assert.True(t, conn.IsClosed())
+	assert.Equal(t, 0, failures)
+
+	m.mutex.RLock()
+	current := m.connections[connKey]
+	m.mutex.RUnlock()
+
+	assert.Same(t, replacement, current)
+	assert.False(t, replacement.IsClosed())
+}
+
+// gatedUpstream is a TLS server that holds every handshake until release is closed,
+// then either upgrades it to a WebSocket or, if reject is set, fails it.
+type gatedUpstream struct {
+	server      *httptest.Server
+	release     chan struct{}
+	releaseOnce sync.Once
+	reject      atomic.Bool
+	arrived     atomic.Int32
+	upgrades    atomic.Int32
+}
+
+// releaseHandshakes lets the held handshakes continue. It is safe to call more than once.
+func (g *gatedUpstream) releaseHandshakes() {
+	g.releaseOnce.Do(func() { close(g.release) })
+}
+
+func newGatedUpstream(t *testing.T, reject bool) *gatedUpstream {
+	t.Helper()
+
+	g := &gatedUpstream{release: make(chan struct{})}
+	g.reject.Store(reject)
+
+	g.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.arrived.Add(1)
+		<-g.release
+
+		if g.reject.Load() {
+			http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
+
+			return
+		}
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+
+		// Count before upgrading: the client can finish its handshake and be checked
+		// before this goroutine runs again after Upgrade returns.
+		g.upgrades.Add(1)
+
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = c.Close() }()
+
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	// Release held handshakes first, or Close would wait on them if a test fails early.
+	t.Cleanup(func() {
+		g.releaseHandshakes()
+		g.server.Close()
+	})
+
+	return g
+}
+
+type getOrCreateResult struct {
+	conn *Connection
+	err  error
+}
+
+// callGetOrCreateConnectionConcurrently calls getOrCreateConnection from two goroutines with
+// the same message, lets the upstream handshake complete once the first dial has reached it,
+// and returns the two results.
+func callGetOrCreateConnectionConcurrently(t *testing.T, m *Multiplexer, g *gatedUpstream) [2]getOrCreateResult {
+	t.Helper()
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := Message{ClusterID: "test-cluster", Path: "/api/v1/pods", Query: "watch=true", UserID: "test-user"}
+	token := "token"
+
+	results := make(chan getOrCreateResult, 2)
+
+	for i := 0; i < 2; i++ {
+		go func() {
+			conn, err := m.getOrCreateConnection(msg, clientConn, &token)
+			results <- getOrCreateResult{conn, err}
+		}()
+	}
+
+	require.Eventually(t, func() bool { return g.arrived.Load() >= 1 }, 5*time.Second, 5*time.Millisecond)
+	// Wait until the second caller has joined the in-flight dial. Without sharing it would
+	// arrive at the upstream too, while the first handshake is still held.
+	connKey := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
+
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		call, ok := m.inFlight[connKey]
+
+		return ok && call.waiters == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	g.releaseHandshakes()
+
+	return [2]getOrCreateResult{<-results, <-results}
+}
+
+func newMultiplexerForGatedUpstream(t *testing.T, g *gatedUpstream) *Multiplexer {
+	t.Helper()
+
+	store := kubeconfig.NewContextStore()
+	// KubeContext and AuthInfo are set because Context.ClientConfig fills them in without a
+	// lock when they are nil, which would race between concurrent dials.
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "test-cluster",
+		KubeContext: &api.Context{},
+		Cluster:     &api.Cluster{Server: g.server.URL, InsecureSkipTLSVerify: true},
+		AuthInfo:    &api.AuthInfo{},
+	}))
+
+	return NewMultiplexer(store, false)
+}
+
+func TestGetOrCreateConnection_ConcurrentSameKeySharesDial(t *testing.T) {
+	g := newGatedUpstream(t, false)
+	m := newMultiplexerForGatedUpstream(t, g)
+
+	results := callGetOrCreateConnectionConcurrently(t, m, g)
+
+	require.NoError(t, results[0].err)
+	require.NoError(t, results[1].err)
+	assert.Same(t, results[0].conn, results[1].conn, "waiters should get the connection that was dialed")
+	assert.EqualValues(t, 1, g.upgrades.Load(), "extra upstream connections would be orphaned and never closed")
+
+	m.mutex.RLock()
+	assert.Len(t, m.connections, 1)
+	assert.Empty(t, m.inFlight)
+	m.mutex.RUnlock()
+
+	m.cleanupConnections()
+}
+
+func TestGetOrCreateConnection_ConcurrentDialFailure(t *testing.T) {
+	g := newGatedUpstream(t, true)
+	m := newMultiplexerForGatedUpstream(t, g)
+
+	results := callGetOrCreateConnectionConcurrently(t, m, g)
+
+	require.Error(t, results[0].err)
+	assert.Equal(t, results[0].err, results[1].err, "waiters should get the error of the shared dial")
+	assert.Nil(t, results[0].conn)
+	assert.Nil(t, results[1].conn)
+	assert.EqualValues(t, 1, g.arrived.Load(), "the failed dial should be shared too")
+
+	m.mutex.RLock()
+	assert.Empty(t, m.connections)
+	assert.Empty(t, m.inFlight, "a failed dial should not stay in flight")
+	m.mutex.RUnlock()
+}
+
+func TestGetOrCreateConnection_InFlightIsPerKey(t *testing.T) {
+	t.Run("different keys dial independently", testDifferentKeysDialIndependently)
+	t.Run("retry after a failed dial dials again", testRetryAfterFailedDial)
+}
+
+func inFlightTestMessage(path string) Message {
+	return Message{ClusterID: "test-cluster", Path: path, Query: "watch=true", UserID: "test-user"}
+}
+
+func testDifferentKeysDialIndependently(t *testing.T) {
+	g := newGatedUpstream(t, false)
+	m := newMultiplexerForGatedUpstream(t, g)
+	token := "token"
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	results := make(chan getOrCreateResult, 2)
+
+	for _, path := range []string{"/api/v1/pods", "/api/v1/nodes"} {
+		go func() {
+			conn, err := m.getOrCreateConnection(inFlightTestMessage(path), clientConn, &token)
+			results <- getOrCreateResult{conn, err}
+		}()
+	}
+
+	// Both dials must reach the upstream while the first handshake is still held, so
+	// one key's dial does not wait on the other's.
+	require.Eventually(t, func() bool { return g.arrived.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	g.releaseHandshakes()
+
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	assert.NotSame(t, first.conn, second.conn)
+	assert.EqualValues(t, 2, g.upgrades.Load())
+
+	m.mutex.RLock()
+	assert.Len(t, m.connections, 2)
+	assert.Empty(t, m.inFlight)
+	m.mutex.RUnlock()
+
+	m.cleanupConnections()
+}
+
+func testRetryAfterFailedDial(t *testing.T) {
+	g := newGatedUpstream(t, true)
+	g.releaseHandshakes()
+
+	m := newMultiplexerForGatedUpstream(t, g)
+	token := "token"
+	msg := inFlightTestMessage("/api/v1/pods")
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn, err := m.getOrCreateConnection(msg, clientConn, &token)
+	require.Error(t, err)
+	assert.Nil(t, conn)
+
+	m.mutex.RLock()
+	assert.Empty(t, m.inFlight, "a failed dial should not leave a stale in-flight entry")
+	m.mutex.RUnlock()
+
+	g.reject.Store(false)
+
+	conn, err = m.getOrCreateConnection(msg, clientConn, &token)
+	require.NoError(t, err)
+	assert.NotNil(t, conn)
+	assert.EqualValues(t, 2, g.arrived.Load(), "the retry should dial again")
+	assert.EqualValues(t, 1, g.upgrades.Load())
+
+	m.mutex.RLock()
+	assert.Len(t, m.connections, 1)
+	assert.Empty(t, m.inFlight)
+	m.mutex.RUnlock()
+
+	m.cleanupConnections()
+}
+
+func TestGetOrCreateConnection_InFlightIsPerClient(t *testing.T) {
+	g := newGatedUpstream(t, false)
+	m := newMultiplexerForGatedUpstream(t, g)
+	token := "token"
+	msg := inFlightTestMessage("/api/v1/pods")
+	results := make(chan getOrCreateResult, 2)
+
+	for range 2 {
+		clientConn, clientServer := createTestWebSocketConnection()
+		t.Cleanup(clientServer.Close)
+
+		go func() {
+			conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
+			results <- getOrCreateResult{conn, err}
+		}()
+	}
+
+	require.Eventually(t, func() bool { return g.arrived.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	g.releaseHandshakes()
+
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	assert.NotSame(t, first.conn, second.conn)
+	assert.EqualValues(t, 2, g.upgrades.Load())
+	m.cleanupConnections()
+}
+
+func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
+	g := newGatedUpstream(t, false)
+	m := newMultiplexerForGatedUpstream(t, g)
+	token := "token"
+	msg := inFlightTestMessage("/api/v1/pods")
+	clientConn, clientServer := createTestWebSocketConnection()
+	t.Cleanup(clientServer.Close)
+
+	owner := make(chan getOrCreateResult, 1)
+
+	go func() {
+		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
+		owner <- getOrCreateResult{conn, err}
+	}()
+
+	require.Eventually(t, func() bool { return g.arrived.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	changedToken := "different-token"
+	_, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &changedToken)
+	require.ErrorContains(t, err, "credentials changed")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	waiter := make(chan error, 1)
+
+	go func() {
+		_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &token)
+		waiter <- err
+	}()
+
+	key := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
+
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		return m.inFlight[key] != nil && m.inFlight[key].waiters == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-waiter:
+		require.ErrorIs(t, err, errSubscriptionInactive)
+	case <-time.After(time.Second):
+		t.Fatal("canceled waiter did not return")
+	}
+
+	g.releaseHandshakes()
+
+	result := <-owner
+	require.NoError(t, result.err)
+	assert.EqualValues(t, 1, g.upgrades.Load())
+	m.cleanupConnections()
 }

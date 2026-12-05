@@ -5,7 +5,9 @@ backend/tools
 backend/cmd/static/*
 backend/dist/*
 backend/coverage.out
+backend/e2e/.multiplexer-e2e-*
 backend/pkg/spa/static/*
+app/coverage/
 app/electron/src/*
 docs/development/storybook/
 .plugins
@@ -14,3 +16,5 @@ node_modules
 plugins/headlamp-plugin/headlamp-myfancy/
 plugins/examples/*/dist/
 .DS_Store
+/bin/
+backend/.build/

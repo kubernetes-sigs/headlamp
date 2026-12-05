@@ -212,10 +212,37 @@ const mockSource: GraphSource = {
 
 export const BasicExample = () => (
   <TestContext>
-    <GraphView height="600px" defaultSources={[mockSource]} />
+    <GraphView height="600px" defaultSources={[mockSource]} defaultRelations={[]} />
   </TestContext>
 );
 BasicExample.args = {};
+
+// Repro for https://github.com/kubernetes-sigs/headlamp/issues/6555:
+// one source resolves normally, the other never settles (simulates a
+// stuck watch/list). Used to capture before/after screenshot evidence
+// of the SOURCE_LOADING_TIMEOUT_MS fix in GraphSources.tsx.
+const settledSource: GraphSource = {
+  id: 'settled-source',
+  label: 'Pods (settles)',
+  useData() {
+    return data;
+  },
+};
+
+const hungSource: GraphSource = {
+  id: 'hung-source',
+  label: 'Workloads (never settles)',
+  useData() {
+    return null;
+  },
+};
+
+export const HungSourceRepro = () => (
+  <TestContext>
+    <GraphView height="600px" defaultSources={[settledSource, hungSource]} />
+  </TestContext>
+);
+HungSourceRepro.args = {};
 
 /**
  * Percentage of pods that should have error status (for testing error filtering)
@@ -490,10 +517,11 @@ export const PerformanceTest2000Pods = () => {
               fontSize: '12px',
               color: changePercentage > 20 ? '#d32f2f' : '#2e7d32',
               fontStyle: 'italic',
-              maxWidth: '900px',
+              width: '100%',
               padding: '8px',
               backgroundColor: changePercentage > 20 ? '#ffebee' : '#e8f5e9',
               borderRadius: '4px',
+              boxSizing: 'border-box',
             }}
           >
             💡 <strong>Change {changePercentage}%</strong>:{' '}
@@ -1136,6 +1164,8 @@ export const PerformanceTest5000Pods = () => {
               padding: '8px',
               backgroundColor: changePercentage > 20 ? '#ffebee' : '#e8f5e9',
               borderRadius: '4px',
+              width: '100%',
+              boxSizing: 'border-box',
             }}
           >
             💡 {changePercentage > 20 ? 'Full Processing' : 'Incremental Optimization'} mode. Open
@@ -1319,12 +1349,15 @@ export const PerformanceTest20000Pods = () => {
           </div>
           <div
             style={{
-              fontSize: '12px',
-              color: '#d32f2f',
+              fontSize: '13px',
               fontWeight: 'bold',
-              padding: '8px',
+              color: '#b71c1c',
               backgroundColor: '#ffebee',
+              border: '1px solid #ef9a9a',
               borderRadius: '4px',
+              padding: '8px',
+              width: '100%',
+              boxSizing: 'border-box',
             }}
           >
             ⚠️ EXTREME STRESS TEST with {allResources.length} resources (~60k edges). Initial render
@@ -1549,12 +1582,14 @@ export const PerformanceTest100000Pods = () => {
           <div
             style={{
               fontSize: '13px',
-              color: '#d32f2f',
               fontWeight: 'bold',
-              border: '2px solid #d32f2f',
-              padding: '8px',
-              borderRadius: '4px',
+              color: '#b71c1c',
               backgroundColor: '#ffebee',
+              border: '1px solid #ef9a9a',
+              borderRadius: '4px',
+              padding: '8px',
+              width: '100%',
+              boxSizing: 'border-box',
             }}
           >
             🚨 ULTIMATE STRESS TEST: {allResources.length} resources (~{edges.length} edges).

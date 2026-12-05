@@ -16,6 +16,7 @@
 
 import { Icon } from '@iconify/react';
 import Editor from '@monaco-editor/react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -40,15 +41,17 @@ import { labelSelectorToQuery, ResourceClasses, useCluster } from '../../../lib/
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { KubeCondition, KubeContainer, KubeContainerStatus } from '../../../lib/k8s/cluster';
 import ConfigMap from '../../../lib/k8s/configMap';
-import { KubeEvent } from '../../../lib/k8s/event';
+import type { default as Event, KubeEvent } from '../../../lib/k8s/event';
 import Job from '../../../lib/k8s/job';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { KubeObjectClass } from '../../../lib/k8s/KubeObject';
+import { LEADER_WORKER_SET_NAME_LABEL } from '../../../lib/k8s/leaderWorkerSet';
 import Pod, { KubePod, KubeVolume } from '../../../lib/k8s/pod';
 import { METRIC_REFETCH_INTERVAL_MS, PodMetrics } from '../../../lib/k8s/PodMetrics';
 import Secret from '../../../lib/k8s/secret';
-import { RouteURLProps } from '../../../lib/router';
+import StatefulSet from '../../../lib/k8s/statefulSet';
+import type { RouteURLProps } from '../../../lib/router/createRouteURL';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { divideK8sResources } from '../../../lib/units';
 import { localeDate, useId } from '../../../lib/util';
@@ -59,17 +62,23 @@ import { SectionBox } from '../../common/SectionBox';
 import SimpleTable, { NameValueTable } from '../../common/SimpleTable';
 import {
   DefaultDetailsViewSection,
+  DetailsGridContext,
   DetailsViewSection,
 } from '../../DetailsViewSection/detailsViewSectionSlice';
 import { JobsListRenderer } from '../../job/List';
 import { PodListProps, PodListRenderer } from '../../pod/List';
-import { LightTooltip, Loader, ObjectEventList } from '..';
+import { StatefulSetsListRenderer } from '../../statefulset/List';
 import BackLink from '../BackLink';
 import Empty from '../EmptyContent';
 import ErrorBoundary from '../ErrorBoundary';
 import InnerTable from '../InnerTable';
 import { DateLabel, HoverInfoLabel, StatusLabel, StatusLabelProps, ValueLabel } from '../Label';
 import Link, { LinkProps } from '../Link';
+import Loader from '../Loader';
+import ObjectEventList from '../ObjectEventList';
+import { useObjectEvents } from '../ObjectEventList';
+import PasswordForm from '../PasswordForm';
+import { LightTooltip } from '../Tooltip';
 import { metadataStyles } from '.';
 import A8RInfo from './A8RInfo';
 import { MainInfoSection, MainInfoSectionProps } from './MainInfoSection/MainInfoSection';
@@ -119,7 +128,10 @@ export interface DetailsGridProps<T extends KubeObjectClass>
   cluster?: string;
   /** Sections to show in the details grid (besides the default ones). */
   extraSections?:
-    | ((item: InstanceType<T>) => boolean | DetailsViewSection[] | ReactNode[])
+    | ((
+        item: InstanceType<T>,
+        context: { events: Event[] }
+      ) => boolean | DetailsViewSection[] | ReactNode[])
     | boolean
     | DetailsViewSection[];
   /** @deprecated Use extraSections instead. */
@@ -150,6 +162,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
   const { t } = useTranslation();
   const location = useLocation<{ backLink: NavLinkProps['location'] }>();
   const hasPreviousRoute = useHasPreviousRoute();
+  const { isInPanel } = React.useContext(DetailsGridContext);
   const detailViews = useTypedSelector(state => state.detailsViewSection.detailsViewSections);
   const detailViewsProcessors = useTypedSelector(
     state => state.detailsViewSection.detailsViewSectionsProcessors
@@ -164,6 +177,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
   const [item, error] = resourceType.useGet(name, namespace, {
     cluster: cluster ?? selectedCluster ?? undefined,
   }) as [InstanceType<T> | null, ApiError | null];
+  const events = useObjectEvents(withEvents ? item : null);
   const prevItemRef = React.useRef<{ uid?: string; version?: string; error?: ApiError | null }>({});
 
   React.useEffect(() => {
@@ -202,6 +216,11 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
   }, [item, error]);
 
   const actualBackLink: string | Location | undefined = React.useMemo(() => {
+    // No back link in side panels
+    if (isInPanel) {
+      return undefined;
+    }
+
     if (!!backLink || backLink === '') {
       return backLink;
     }
@@ -235,7 +254,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
 
     return createRouteURL(route);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item]);
+  }, [item, isInPanel]);
 
   const sections: (DetailsViewSection | ReactNode)[] = [];
 
@@ -279,6 +298,12 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
           }
     );
   } else {
+    if (error) {
+      sections.push({
+        id: DefaultDetailsViewSection.ERROR,
+        section: <Alert severity="warning">{error.toString()}</Alert>,
+      });
+    }
     const mainInfoHeader =
       typeof headerSection === 'function' ? headerSection(item) : headerSection;
     sections.push({
@@ -326,7 +351,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
     if (Array.isArray(extraSections)) {
       actualExtraSections = extraSections;
     } else if (typeof extraSections === 'function') {
-      const extraSectionsResult = extraSections(item!) || [];
+      const extraSectionsResult = extraSections(item!, { events }) || [];
       if (Array.isArray(extraSectionsResult)) {
         actualExtraSections = extraSectionsResult;
       }
@@ -352,7 +377,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
   if (withEvents && item) {
     sections.push({
       id: DefaultDetailsViewSection.EVENTS,
-      section: <ObjectEventList object={item} />,
+      section: <ObjectEventList object={item} events={events} />,
     });
   }
 
@@ -375,31 +400,64 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
     sectionsProcessed = processorsSections;
   }
 
+  // IDs of sections that belong in the sticky header
+  const STICKY_HEADER_IDS: ReadonlySet<string> = new Set([
+    DefaultDetailsViewSection.BACK_LINK,
+    DefaultDetailsViewSection.MAIN_HEADER,
+  ]);
+
+  const isHeaderSection = (section: DetailsViewSection | ReactNode): boolean =>
+    has(section, 'id') && STICKY_HEADER_IDS.has((section as DetailsViewSection).id);
+
+  // Split processed sections into header (sticky) vs body (scrollable)
+  const headerSections = sectionsProcessed.filter(isHeaderSection);
+  const bodySections = sectionsProcessed.filter(s => !isHeaderSection(s));
+
+  /** Renders a single section, handling DetailsViewSection objects, ReactElements, and components. */
+  const renderSection = (section: DetailsViewSection | ReactNode) => {
+    const Section = has(section, 'section') ? (section as DetailsViewSection).section : section;
+    if (React.isValidElement(Section)) {
+      return <ErrorBoundary>{Section}</ErrorBoundary>;
+    } else if (Section === null) {
+      return null;
+    } else if (typeof Section === 'function') {
+      return (
+        <ErrorBoundary>
+          <Section resource={item} />
+        </ErrorBoundary>
+      );
+    }
+    // Direct ReactNode values (strings, numbers, fragments, arrays) render as-is.
+    return Section as ReactNode;
+  };
+
   return (
-    <PageGrid
-      sx={theme => ({
-        marginBottom: theme.spacing(2),
-      })}
-    >
-      {React.Children.toArray(
-        sectionsProcessed.map(section => {
-          const Section = has(section, 'section')
-            ? (section as DetailsViewSection).section
-            : section;
-          if (React.isValidElement(Section)) {
-            return <ErrorBoundary>{Section}</ErrorBoundary>;
-          } else if (Section === null) {
-            return null;
-          } else if (typeof Section === 'function') {
-            return (
-              <ErrorBoundary>
-                <Section resource={item} />
-              </ErrorBoundary>
-            );
-          }
-        })
+    <>
+      {/* Sticky header: Back button + resource title + action buttons */}
+      {headerSections.length > 0 && (
+        <Box
+          sx={theme => ({
+            position: { xs: 'static', sm: 'sticky' },
+            top: { sm: 0 },
+            zIndex: { sm: 10 },
+            backgroundColor: theme.palette.background.default,
+            borderBottom: { sm: `1px solid ${theme.palette.divider}` },
+            paddingBottom: { sm: theme.spacing(1) },
+          })}
+        >
+          {React.Children.toArray(headerSections.map(renderSection))}
+        </Box>
       )}
-    </PageGrid>
+
+      {/* Body: metadata, custom sections, events */}
+      <PageGrid
+        sx={theme => ({
+          marginBottom: theme.spacing(2),
+        })}
+      >
+        {React.Children.toArray(bodySections.map(renderSection))}
+      </PageGrid>
+    </>
   );
 }
 
@@ -450,6 +508,7 @@ export interface DataFieldProps extends BaseTextFieldProps {
 
 export function DataField(props: DataFieldProps) {
   const { disableLabel, label, value, onSave, onChange } = props;
+  const { t } = useTranslation();
   // Make sure we reload after a theme change
   const theme = useTheme();
 
@@ -520,7 +579,7 @@ export function DataField(props: DataFieldProps) {
       {onSave && (
         <Box mt={1} display="flex" justifyContent="flex-end">
           <Button variant="contained" color="primary" onClick={() => onSave && onSave(data)}>
-            Save
+            {t('translation|Save')}
           </Button>
         </Box>
       )}
@@ -588,16 +647,18 @@ export function SecretField(props: SecretFieldProps) {
         </IconButton>
       </Grid>
       <Grid item xs>
-        <Input
-          aria-labelledby={nameID}
-          readOnly={!showPassword}
-          type="password"
-          fullWidth
-          multiline={showPassword}
-          maxRows="20"
-          value={showPassword ? Base64.decode(value as string) : '••••••••'}
-          {...other}
-        />
+        <PasswordForm>
+          <Input
+            aria-labelledby={nameID}
+            readOnly={!showPassword}
+            type="password"
+            fullWidth
+            multiline={showPassword}
+            maxRows="20"
+            value={showPassword ? Base64.decode(value as string) : '••••••••'}
+            {...other}
+          />
+        </PasswordForm>
       </Grid>
     </Grid>
   );
@@ -624,7 +685,7 @@ export function ConditionsTable(props: ConditionsTableProps) {
   function getColumns() {
     const cols: {
       label: string;
-      getter: (arg: KubeCondition) => void;
+      getter: (arg: KubeCondition) => React.ReactNode;
       hide?: boolean;
     }[] = [
       {
@@ -637,12 +698,21 @@ export function ConditionsTable(props: ConditionsTableProps) {
       },
       {
         label: t('Last Transition'),
-        getter: condition => <DateLabel date={condition.lastTransitionTime as string} />,
+        getter: condition =>
+          condition.lastTransitionTime ? (
+            <DateLabel date={condition.lastTransitionTime as string} />
+          ) : (
+            '-'
+          ),
       },
       {
         label: t('Last Update'),
         getter: condition =>
-          condition.lastUpdateTime ? <DateLabel date={condition.lastUpdateTime as string} /> : '-',
+          condition.lastUpdateTime !== null && condition.lastUpdateTime !== undefined ? (
+            <DateLabel date={condition.lastUpdateTime} />
+          ) : (
+            '-'
+          ),
         hide: !showLastUpdate,
       },
       {
@@ -706,14 +776,16 @@ interface FetchedResource {
  * Extracts all environment variable references from a container spec.
  * This is a pure function with no hooks.
  */
-function extractEnvVarReferences(container: KubeContainer): EnvVarReference[] {
+export function extractEnvVarReferences(container: KubeContainer): EnvVarReference[] {
   const refs: EnvVarReference[] = [];
 
   // Process env variables
   container?.env?.forEach(item => {
-    if (item.value) {
-      refs.push({ name: item.name, type: 'value', value: item.value });
-    } else if (item.valueFrom) {
+    // Without valueFrom an env var is a plain value, and that value can be empty. The API leaves
+    // out an empty value, so a missing one is an empty string as well.
+    if (!item.valueFrom) {
+      refs.push({ name: item.name, type: 'value', value: item.value ?? '' });
+    } else {
       const vf = item.valueFrom;
       if (vf.secretKeyRef) {
         refs.push({
@@ -786,10 +858,7 @@ function SecretFetcher(props: {
   const [secret, error] = Secret.useGet(name, namespace);
 
   React.useEffect(() => {
-    // Only call onResult when we have a definitive result (either data or error)
-    if (secret || error) {
-      onResult(name, secret, error);
-    }
+    onResult(name, secret, error);
   }, [secret, error, name, onResult]);
 
   return null;
@@ -808,9 +877,7 @@ function ConfigMapFetcher(props: {
   const [configMap, error] = ConfigMap.useGet(name, namespace);
 
   React.useEffect(() => {
-    if (configMap || error) {
-      onResult(name, configMap, error);
-    }
+    onResult(name, configMap, error);
   }, [configMap, error, name, onResult]);
 
   return null;
@@ -820,7 +887,7 @@ function ConfigMapFetcher(props: {
  * Builds environment variables from references and fetched resources.
  * This is a pure function with no hooks.
  */
-function buildEnvironmentVariables(
+export function buildEnvironmentVariables(
   references: EnvVarReference[],
   fetchedSecrets: Map<string, FetchedResource>,
   fetchedConfigMaps: Map<string, FetchedResource>,
@@ -853,7 +920,7 @@ function buildEnvironmentVariables(
         if (!fetched) break; // Still loading
 
         const { resource: secret, error } = fetched;
-        if (error) {
+        if (error && !secret) {
           if (error.status === 404 && ref.optional) break;
           variables.set(ref.name, {
             value: error.message,
@@ -864,7 +931,7 @@ function buildEnvironmentVariables(
           });
         } else if (secret) {
           const secretData = (secret as any).data || {};
-          const value = secretData[ref.key!] ? atob(secretData[ref.key!]) : '';
+          const value = secretData[ref.key!] ? Base64.decode(secretData[ref.key!]) : '';
           variables.set(ref.name, {
             value,
             from: secret,
@@ -881,7 +948,7 @@ function buildEnvironmentVariables(
         if (!fetched) break;
 
         const { resource: configMap, error } = fetched;
-        if (error) {
+        if (error && !configMap) {
           if (error.status === 404 && ref.optional) break;
           variables.set(ref.name, {
             value: error.message,
@@ -909,7 +976,7 @@ function buildEnvironmentVariables(
 
         const { resource: secret, error } = fetched;
         const prefix = ref.prefix || '';
-        if (error) {
+        if (error && !secret) {
           if (error.status === 404 && ref.optional) break;
           variables.set(`${prefix}${ref.resourceName}`, {
             value: error.message,
@@ -923,7 +990,7 @@ function buildEnvironmentVariables(
           const outOfSync = isOutOfSync(secret.metadata?.creationTimestamp);
           Object.entries(secretData).forEach(([key, value]) => {
             variables.set(`${prefix}${key}`, {
-              value: atob(value as string),
+              value: value ? Base64.decode(value as string) : '',
               from: secret,
               isError: false,
               isSecret: true,
@@ -940,7 +1007,7 @@ function buildEnvironmentVariables(
 
         const { resource: configMap, error } = fetched;
         const prefix = ref.prefix || '';
-        if (error) {
+        if (error && !configMap) {
           if (error.status === 404 && ref.optional) break;
           variables.set(`${prefix}${ref.resourceName}`, {
             value: error.message,
@@ -969,12 +1036,22 @@ function buildEnvironmentVariables(
         let value: string;
         let isError = false;
         try {
-          const result = JSONPath({ path: '$.' + ref.fieldPath, json: pod });
-          value = Array.isArray(result) ? result[0] : result;
-          if (value === undefined) {
+          // A KubeObject, like the Pod the details page passes, keeps its fields behind
+          // getters, which JSONPath doesn't read.
+          const json = pod instanceof KubeObject ? pod.jsonData : pod;
+          const result = JSONPath({ path: '$.' + ref.fieldPath, json });
+          const found = Array.isArray(result) ? result[0] : result;
+          if (found === undefined) {
             value = '';
-          } else if (typeof value !== 'string') {
-            value = JSON.stringify(value);
+          } else if (
+            Array.isArray(found) &&
+            (ref.fieldPath === 'status.podIPs' || ref.fieldPath === 'status.hostIPs')
+          ) {
+            // status.podIPs and status.hostIPs are lists of { ip }, and the container
+            // gets the IPs joined with commas.
+            value = found.map(entry => entry?.ip).join(',');
+          } else {
+            value = typeof found === 'string' ? found : JSON.stringify(found);
           }
         } catch (err) {
           isError = true;
@@ -1170,6 +1247,10 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
     container,
     containerStartTimestamp
   );
+  const warnings = [
+    ...secretsToFetch.map(name => fetchedSecrets.get(name)),
+    ...configMapsToFetch.map(name => fetchedConfigMaps.get(name)),
+  ].flatMap(fetched => (fetched?.resource && fetched.error ? [fetched.error] : []));
 
   // Define columns for the table
   const columns = [
@@ -1182,7 +1263,7 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
               {data.key}
             </StatusLabel>
             {data.isOutOfSync && (
-              <Box aria-label="hidden" display="flex" alignItems="center" px={1}>
+              <Box display="flex" alignItems="center" px={1}>
                 <HoverInfoLabel
                   label=""
                   aria-label="error"
@@ -1295,6 +1376,11 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
           namespace={namespace}
           onResult={handleConfigMapFetched}
         />
+      ))}
+      {warnings.map((error, index) => (
+        <Alert key={index} severity="warning">
+          {error.toString()}
+        </Alert>
       ))}
       <InnerTable columns={columns} data={variables} />
     </>
@@ -1482,8 +1568,8 @@ export function ContainerInfo(props: ContainerInfoProps) {
           </StatusLabel>
           {!!stateDetails && stateDetails.message && (
             <LightTooltip role="tooltip" title={stateDetails.message} interactive id={tooltipID}>
-              <Box aria-label="hidden" display="inline" px={1} style={{ verticalAlign: 'bottom' }}>
-                <Icon icon="mdi:alert-outline" width="1.3rem" height="1.3rem" aria-label="hidden" />
+              <Box aria-hidden="true" display="inline" px={1} style={{ verticalAlign: 'bottom' }}>
+                <Icon icon="mdi:alert-outline" width="1.3rem" height="1.3rem" />
               </Box>
             </LightTooltip>
           )}
@@ -1707,6 +1793,14 @@ export function ContainerInfo(props: ContainerInfoProps) {
   );
 }
 
+/**
+ * Pods shown under a JobSet or LeaderWorkerSet are owned by the parent and
+ * should not be edited or deleted individually from the parent's page.
+ */
+function isOwnedListReadOnly(resource: KubeObject) {
+  return resource.kind === 'JobSet' || resource.kind === 'LeaderWorkerSet';
+}
+
 export interface OwnedPodsSectionProps {
   resource: KubeObject;
   hideColumns?: PodListProps['hideColumns'];
@@ -1714,10 +1808,11 @@ export interface OwnedPodsSectionProps {
    * Hides the namespace selector
    */
   noSearch?: boolean;
+  onPodsUpdate?: (resource: KubeObject, pods: Pod[] | null, errors: ApiError[] | null) => void;
 }
 
 export function OwnedPodsSection(props: OwnedPodsSectionProps) {
-  const { resource, hideColumns, noSearch } = props;
+  const { resource, hideColumns, noSearch, onPodsUpdate } = props;
   let namespace;
 
   if (resource.kind === 'Namespace') {
@@ -1730,6 +1825,8 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
     labelSelector = labelSelectorToQuery(resource?.jsonData?.spec?.selector);
   } else if (resource.kind === 'JobSet') {
     labelSelector = `jobset.sigs.k8s.io/jobset-name=${resource.metadata.name}`;
+  } else if (resource.kind === 'LeaderWorkerSet') {
+    labelSelector = `${LEADER_WORKER_SET_NAME_LABEL}=${resource.metadata.name}`;
   }
 
   const queryData = {
@@ -1744,11 +1841,28 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
     fieldSelector: undefined,
   };
 
-  const { items: pods, errors } = Pod.useList(queryData);
+  const { items: pods, errors, watchErrors, hasCompleteSnapshot } = Pod.useList(queryData);
   const { items: podMetrics } = PodMetrics.useList({
     ...podMetricsQueryData,
     refetchInterval: METRIC_REFETCH_INTERVAL_MS,
   });
+  const resourceRef = React.useRef(resource);
+  const resourceIdentity = [
+    resource.cluster,
+    resource.kind,
+    resource.metadata.uid ?? '',
+    resource.metadata.namespace ?? '',
+    resource.metadata.name,
+  ].join('|');
+
+  React.useEffect(() => {
+    resourceRef.current = resource;
+  }, [resource]);
+
+  React.useEffect(() => {
+    onPodsUpdate?.(resourceRef.current, pods, errors ?? null);
+  }, [onPodsUpdate, resourceIdentity, pods, errors]);
+
   const onlyOneNamespace = !!resource.metadata.namespace || resource.kind === 'Namespace';
   const hideNamespaceFilter = onlyOneNamespace || noSearch;
 
@@ -1757,11 +1871,52 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
       hideColumns={hideColumns || onlyOneNamespace ? ['namespace'] : undefined}
       pods={pods}
       errors={errors}
+      watchErrors={watchErrors}
+      hasCompleteSnapshot={hasCompleteSnapshot}
       metrics={podMetrics}
       noNamespaceFilter={hideNamespaceFilter}
       hideCreateButton
-      enableRowActions={resource.kind === 'JobSet' ? false : undefined}
-      enableRowSelection={resource.kind === 'JobSet' ? false : undefined}
+      enableRowActions={isOwnedListReadOnly(resource) ? false : undefined}
+      enableRowSelection={isOwnedListReadOnly(resource) ? false : undefined}
+    />
+  );
+}
+
+export interface TargetedPodsSectionProps {
+  /** Namespace to look for the pods in. */
+  namespace?: string;
+  /** Label selector query identifying the targeted pods. */
+  labelSelector: string;
+  cluster?: string;
+}
+
+/**
+ * Lists the pods matched by a label selector, e.g. the pods a Service or
+ * NetworkPolicy targets. Unlike OwnedPodsSection it takes an explicit selector
+ * instead of deriving one from spec.selector, so it works for a Service (whose
+ * selector is a plain label map) and a NetworkPolicy (spec.podSelector).
+ */
+export function TargetedPodsSection(props: TargetedPodsSectionProps) {
+  const { namespace, labelSelector, cluster } = props;
+  const queryData = { namespace, labelSelector, cluster };
+  const { items: pods, errors, watchErrors, hasCompleteSnapshot } = Pod.useList(queryData);
+  const { items: podMetrics } = PodMetrics.useList({
+    ...queryData,
+    refetchInterval: METRIC_REFETCH_INTERVAL_MS,
+  });
+
+  return (
+    <PodListRenderer
+      hideColumns={namespace ? ['namespace'] : undefined}
+      pods={pods}
+      errors={errors}
+      watchErrors={watchErrors}
+      hasCompleteSnapshot={hasCompleteSnapshot}
+      metrics={podMetrics}
+      noNamespaceFilter={!!namespace}
+      hideCreateButton
+      enableRowActions={false}
+      enableRowSelection={false}
     />
   );
 }
@@ -1781,7 +1936,12 @@ export function OwnedJobsSection(props: OwnedJobsSectionProps) {
 }
 
 function OwnedJobsSectionContent({ resource }: OwnedJobsSectionProps) {
-  const { items: jobs, errors } = Job.useList({
+  const {
+    items: jobs,
+    errors,
+    watchErrors,
+    hasCompleteSnapshot,
+  } = Job.useList({
     namespace: resource.metadata.namespace,
     labelSelector: `jobset.sigs.k8s.io/jobset-name=${resource.metadata.name}`,
     cluster: resource.cluster,
@@ -1791,6 +1951,47 @@ function OwnedJobsSectionContent({ resource }: OwnedJobsSectionProps) {
     <JobsListRenderer
       jobs={jobs}
       errors={errors}
+      watchErrors={watchErrors}
+      hasCompleteSnapshot={hasCompleteSnapshot}
+      hideColumns={['namespace']}
+      noNamespaceFilter
+      enableRowActions={false}
+      enableRowSelection={false}
+      hideCreateButton
+    />
+  );
+}
+
+export interface OwnedStatefulSetsSectionProps {
+  resource: KubeObject;
+}
+
+export function OwnedStatefulSetsSection(props: OwnedStatefulSetsSectionProps) {
+  const { resource } = props;
+
+  if (resource.kind !== 'LeaderWorkerSet') {
+    return null;
+  }
+
+  return <OwnedStatefulSetsSectionContent resource={resource} />;
+}
+
+function OwnedStatefulSetsSectionContent({ resource }: OwnedStatefulSetsSectionProps) {
+  const {
+    items: statefulSets,
+    errors,
+    watchErrors,
+  } = StatefulSet.useList({
+    namespace: resource.metadata.namespace,
+    labelSelector: `${LEADER_WORKER_SET_NAME_LABEL}=${resource.metadata.name}`,
+    cluster: resource.cluster,
+  });
+
+  return (
+    <StatefulSetsListRenderer
+      statefulSets={statefulSets}
+      errors={errors}
+      watchErrors={watchErrors}
       hideColumns={['namespace']}
       noNamespaceFilter
       enableRowActions={false}
@@ -1926,6 +2127,8 @@ export function ConditionsSection(props: { resource: KubeObjectInterface | null 
 
 export interface VolumeSectionProps {
   resource: KubeObjectInterface | null;
+  /** Cluster the resource belongs to, so volume links open in that cluster. */
+  cluster?: string;
 }
 
 export interface VolumeRowsProps {
@@ -1945,7 +2148,7 @@ export interface VolumePrints {
 
 export function VolumeSection(props: VolumeSectionProps) {
   const { t } = useTranslation('glossary');
-  const { resource } = props;
+  const { resource, cluster } = props;
   const volumes = resource?.spec?.volumes;
 
   if (!volumes) {
@@ -1982,6 +2185,7 @@ export function VolumeSection(props: VolumeSectionProps) {
               <Link
                 routeName={volumeRoute}
                 params={{ namespace: volumeNamespace, name: detailName }}
+                activeCluster={cluster}
               >
                 {volumeName}
               </Link>

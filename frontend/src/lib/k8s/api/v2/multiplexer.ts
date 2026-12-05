@@ -15,8 +15,76 @@
  */
 
 import { useCallback, useEffect, useMemo } from 'react';
+import {
+  getHeadlampAPIHeaders,
+  getHeadlampWebSocketProtocol,
+} from '../../../../helpers/getHeadlampAPIHeaders';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
+
+const MULTIPLEXER_PROTOCOL = 'headlamp.multiplexer.k8s.io';
+const MULTIPLEXER_WATCH_PROTOCOL = 'headlamp.multiplexer.v2.k8s.io';
+const WATCH_REQUEST_TIMEOUT = 60_000;
+const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
+const MAX_WATCH_RECOVERIES = 3;
+const multiplexerAuthBootstraps = new Map<string, Promise<boolean>>();
+const multiplexerCookieBootstraps = new Set<string>();
+const multiplexerCredentialVersions = new Map<string, number>();
+let allMultiplexerCredentialVersion = 0;
+
+function multiplexerCredentialVersion(cluster: string): string {
+  return `${allMultiplexerCredentialVersion}:${multiplexerCredentialVersions.get(cluster) ?? 0}`;
+}
+
+function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
+  const existing = multiplexerAuthBootstraps.get(cluster);
+  if (existing) return existing;
+  const credentialVersion = multiplexerCredentialVersion(cluster);
+
+  const bootstrap = clusterFetch('multiplexer-auth', {
+    cluster,
+    method: 'POST',
+    headers: getHeadlampAPIHeaders(),
+  }).then(
+    response => {
+      if (credentialVersion === multiplexerCredentialVersion(cluster)) {
+        const usesCookie = response.headers?.get('X-Headlamp-Multiplexer-Auth') === 'cookie';
+        if (usesCookie) multiplexerCookieBootstraps.add(cluster);
+        else multiplexerCookieBootstraps.delete(cluster);
+        return usesCookie;
+      }
+      if (multiplexerAuthBootstraps.get(cluster) === bootstrap) {
+        multiplexerAuthBootstraps.delete(cluster);
+      }
+      return bootstrapMultiplexerAuth(cluster);
+    },
+    error => {
+      if (multiplexerAuthBootstraps.get(cluster) === bootstrap) {
+        multiplexerAuthBootstraps.delete(cluster);
+      }
+      throw error;
+    }
+  );
+  multiplexerAuthBootstraps.set(cluster, bootstrap);
+  return bootstrap;
+}
+
+async function refreshMultiplexerAuth(clusters: Iterable<string>): Promise<void> {
+  await Promise.all(
+    [...new Set(clusters)].map(cluster => {
+      multiplexerAuthBootstraps.delete(cluster);
+      return bootstrapMultiplexerAuth(cluster);
+    })
+  );
+}
+
+export function resetMultiplexerAuthForTesting(): void {
+  multiplexerAuthBootstraps.clear();
+  multiplexerCookieBootstraps.clear();
+  multiplexerCredentialVersions.clear();
+  allMultiplexerCredentialVersion = 0;
+}
 
 /**
  * WebSocket manager to handle connections across the application.
@@ -24,12 +92,18 @@ import { getBaseWsUrl } from './webSocket';
  * subscriptions, and message handling. Implements connection multiplexing
  * to optimize network usage.
  */
-export const WebSocketManager = {
+const createWebSocketManager = (
+  isolated = false,
+  budget = { recoveries: 0 },
+  isCurrent = () => true
+) => ({
   /** Current WebSocket connection instance */
   socketMultiplexer: null as WebSocket | null,
 
   /** Flag to track if a connection attempt is in progress */
   connecting: false,
+  connectionPromise: null as Promise<WebSocket> | null,
+  connectionGeneration: 0,
 
   /** Flag to track if we're reconnecting after a disconnect */
   isReconnecting: false,
@@ -44,7 +118,49 @@ export const WebSocketManager = {
   completedPaths: new Set<string>(),
 
   /** Map of active WebSocket subscriptions with their details */
-  activeSubscriptions: new Map<string, { clusterId: string; path: string; query: string }>(),
+  activeSubscriptions: new Map<
+    string,
+    {
+      clusterId: string;
+      path: string;
+      query: string;
+      userId: string;
+      generation: number;
+      resourceVersion?: string;
+      needsSnapshot?: boolean;
+      missedUpdate?: boolean;
+      readyListeners: Set<() => void>;
+    }
+  >(),
+  staleCredentialClusters: new Set<string>(),
+  socketCookieClusters: new Set<string>(),
+  connectionCookieClusters: new Set<string>(),
+
+  /** Only known watch callers opt in; arbitrary/exec subscriptions never retry here. */
+  retryableWatches: new Set<string>(),
+  pendingWatchRetries: new Set<string>(),
+  connectedRoutes: new Set<string>(),
+  pendingWatchRequests: new Map<string, WebSocketMessage>(),
+  inFlightWatchRequest: null as {
+    key: string;
+    requestId: string;
+    socket: WebSocket;
+    generation: number;
+    message: WebSocketMessage;
+  } | null,
+  watchRequestTimeout: null as ReturnType<typeof setTimeout> | null,
+  subscriptionSequence: 0,
+  requestSequence: 0,
+  lastCredentialChangeIds: new Map<string, number>(),
+  pendingCredentialReconnect: null as { cluster?: string } | null,
+  get overloadRecoveries() {
+    return budget.recoveries;
+  },
+  set overloadRecoveries(value: number) {
+    if (isCurrent()) budget.recoveries = value;
+  },
+  watchRecoveryTimer: null as ReturnType<typeof setTimeout> | null,
+  legacyWatchHealthTimer: null as ReturnType<typeof setTimeout> | null,
 
   /** Map to track pending unsubscribe operations for debouncing */
   pendingUnsubscribes: new Map<string, NodeJS.Timeout>(),
@@ -63,19 +179,7 @@ export const WebSocketManager = {
   /**
    * Establishes or returns an existing WebSocket connection.
    *
-   * This implementation uses a polling approach to handle concurrent connection attempts.
-   * While not ideal, it's a simple solution that works for most cases.
-   *
-   * Known limitations:
-   * 1. Polls every 100ms which may not be optimal for performance
-   * 2. May miss state changes that happen between polls
-   * 3. Has no timeout while waiting on an in-progress connection attempt; callers
-   *    will reject if that attempt fails and clears `this.connecting`, but can wait
-   *    indefinitely if it never reaches open, error, or close
-   *
-   * A more robust solution would use event listeners and Promise caching,
-   * but that adds complexity and potential race conditions to handle.
-   * The current polling approach, while not perfect, is simple and mostly reliable.
+   * Concurrent subscribers share one connection promise, without polling timers.
    *
    * @returns Promise resolving to WebSocket connection
    */
@@ -86,27 +190,26 @@ export const WebSocketManager = {
     }
 
     // Wait for existing connection attempt if in progress
-    if (this.connecting) {
-      return new Promise((resolve, reject) => {
-        const checkConnection = setInterval(() => {
-          if (this.socketMultiplexer?.readyState === WebSocket.OPEN) {
-            clearInterval(checkConnection);
-            resolve(this.socketMultiplexer!);
-          } else if (!this.connecting) {
-            clearInterval(checkConnection);
-            reject(new Error('WebSocket connection failed'));
-          }
-        }, 100);
-      });
+    if (this.connectionPromise) {
+      return this.connectionPromise;
     }
 
+    if (this.socketMultiplexer) {
+      this.handleWebSocketClose();
+    }
+    const generation = ++this.connectionGeneration;
+    this.connectionCookieClusters = new Set(multiplexerCookieBootstraps);
     this.connecting = true;
     const wsUrl = `${getBaseWsUrl()}${MULTIPLEXER_ENDPOINT}`;
 
-    return new Promise((resolve, reject) => {
+    const connection = new Promise<WebSocket>((resolve, reject) => {
       let socket: WebSocket;
+      let opened = false;
       try {
-        socket = new WebSocket(wsUrl);
+        const backendTokenProtocol = getHeadlampWebSocketProtocol();
+        const protocols = [MULTIPLEXER_WATCH_PROTOCOL, MULTIPLEXER_PROTOCOL];
+        if (backendTokenProtocol) protocols.push(backendTokenProtocol);
+        socket = new WebSocket(wsUrl, protocols);
       } catch (e) {
         this.connecting = false;
         reject(e instanceof Error ? e : new Error(String(e)));
@@ -114,8 +217,19 @@ export const WebSocketManager = {
       }
 
       socket.onopen = () => {
+        if (generation !== this.connectionGeneration) {
+          socket.close();
+          reject(new Error('WebSocket connection superseded'));
+          return;
+        }
+        opened = true;
+        this.cancelWatchRecovery();
         this.socketMultiplexer = socket;
+        this.socketCookieClusters = new Set(this.connectionCookieClusters);
         this.connecting = false;
+        this.staleCredentialClusters.clear();
+        const pendingCredentialReconnect = this.pendingCredentialReconnect;
+        this.pendingCredentialReconnect = null;
 
         // Only resubscribe if we're reconnecting after a disconnect
         if (this.isReconnecting) {
@@ -124,20 +238,34 @@ export const WebSocketManager = {
         this.isReconnecting = false;
 
         resolve(socket);
+        if (pendingCredentialReconnect) {
+          queueMicrotask(() => this.reconnectForCredentials(pendingCredentialReconnect.cluster));
+        }
       };
 
-      socket.onmessage = this.handleWebSocketMessage.bind(this);
+      socket.onmessage = event => {
+        if (generation === this.connectionGeneration) this.handleWebSocketMessage(event);
+      };
 
       socket.onerror = event => {
+        if (generation !== this.connectionGeneration) return;
         this.connecting = false;
         console.error('WebSocket error:', event);
         reject(new Error('WebSocket connection failed'));
       };
 
-      socket.onclose = () => {
-        this.handleWebSocketClose();
+      socket.onclose = event => {
+        if (!opened) reject(new Error('WebSocket closed before opening'));
+        if (generation !== this.connectionGeneration) return;
+        this.handleWebSocketClose(event);
       };
     });
+    this.connectionPromise = connection;
+    const clear = () => {
+      if (this.connectionPromise === connection) this.connectionPromise = null;
+    };
+    void connection.then(clear, clear);
+    return connection;
   },
 
   /**
@@ -145,8 +273,17 @@ export const WebSocketManager = {
    * @param socket - WebSocket connection to subscribe to
    */
   resubscribeAll(socket: WebSocket): void {
-    this.activeSubscriptions.forEach(({ clusterId, path, query }) => {
-      const userId = getUserIdFromLocalStorage();
+    this.activeSubscriptions.forEach((subscription, key) => {
+      if (!this.retryableWatches.has(key) || !this.listeners.has(key)) return;
+      const { clusterId, path, query, userId } = subscription;
+      if (
+        subscription.resourceVersion &&
+        subscription.resourceVersion !== new URLSearchParams(query).get('resourceVersion')
+      ) {
+        // The new backend session cannot resume its previous cursor.
+        this.requestWatchSnapshot(key, subscription);
+        return;
+      }
       const requestMsg: WebSocketMessage = {
         clusterId,
         path,
@@ -154,8 +291,32 @@ export const WebSocketManager = {
         userId: userId || '',
         type: 'REQUEST',
       };
-      socket.send(JSON.stringify(requestMsg));
+      this.sendSubscriptionRequest(key, socket, requestMsg);
     });
+  },
+
+  requestWatchSnapshot(
+    key: string,
+    subscription: { clusterId: string; path: string; query: string; needsSnapshot?: boolean }
+  ): void {
+    subscription.needsSnapshot = true;
+    this.connectedRoutes.delete(key);
+    const { clusterId, path, query } = subscription;
+    this.handleWebSocketMessage(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          clusterId,
+          path,
+          query,
+          type: 'DATA',
+          data: JSON.stringify({
+            type: 'ERROR',
+            object: { kind: 'Status', apiVersion: 'v1', metadata: {}, code: 410 },
+          }),
+        }),
+      }),
+      true
+    );
   },
 
   /**
@@ -165,6 +326,7 @@ export const WebSocketManager = {
    * @param query - Query parameters
    * @param onMessage - Callback for handling incoming messages
    * @param onError - Callback for handling errors
+   * @param options - Enables reconnect retries only for known watch subscriptions.
    * @returns Promise resolving to cleanup function
    */
   async subscribe(
@@ -172,12 +334,47 @@ export const WebSocketManager = {
     path: string,
     query: string,
     onMessage: (data: any) => void,
-    onError?: (err: Error) => void
+    onError?: (err: Error) => void,
+    options: { retryWatch?: boolean; onReady?: () => void } = {}
   ): Promise<() => void> {
+    const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    const handshakeHasCookie =
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+        ? this.socketCookieClusters.has(clusterId)
+        : this.connectionPromise
+        ? this.connectionCookieClusters.has(clusterId)
+        : true;
+    if (usesCookie && !handshakeHasCookie && (this.socketMultiplexer || this.connectionPromise)) {
+      this.reconnectForCredentials(clusterId);
+    }
+    if (
+      this.staleCredentialClusters.delete(clusterId) &&
+      (this.socketMultiplexer || this.connectionPromise)
+    ) {
+      this.reconnectForCredentials(clusterId);
+    }
     const key = this.createKey(clusterId, path, query);
+    const subscription = this.activeSubscriptions.get(key) ?? {
+      clusterId,
+      path,
+      query,
+      userId: getUserIdFromLocalStorage() || '',
+      generation: ++this.subscriptionSequence,
+      missedUpdate: false,
+      readyListeners: new Set<() => void>(),
+    };
+    const pendingUnsubscribe = this.pendingUnsubscribes.get(key);
+    if (pendingUnsubscribe) {
+      clearTimeout(pendingUnsubscribe);
+      this.pendingUnsubscribes.delete(key);
+    }
+    const watch = new URLSearchParams(query).get('watch');
+    if (options.retryWatch && (watch === 'true' || watch === '1')) {
+      this.retryableWatches.add(key);
+    }
 
     // Add to active subscriptions
-    this.activeSubscriptions.set(key, { clusterId, path, query });
+    this.activeSubscriptions.set(key, subscription);
 
     // Add message listener
     const listeners = this.listeners.get(key) || new Set();
@@ -191,20 +388,42 @@ export const WebSocketManager = {
       this.errorListeners.set(key, errListeners);
     }
 
+    const { onReady } = options;
+    if (onReady) subscription.readyListeners.add(onReady);
+    const cleanup = () => {
+      if (onReady) subscription.readyListeners.delete(onReady);
+      this.unsubscribe(key, clusterId, path, query, onMessage, onError);
+    };
+
+    if (
+      (subscription.missedUpdate || subscription.needsSnapshot) &&
+      this.retryableWatches.has(key)
+    ) {
+      subscription.missedUpdate = false;
+      this.requestWatchSnapshot(key, subscription);
+      return cleanup;
+    }
+
     // Establish connection and send REQUEST
-    const socket = await this.connect();
-    const userId = getUserIdFromLocalStorage();
+    const socket = await this.connect().catch(error => {
+      cleanup();
+      throw error;
+    });
+    if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
+      onReady?.();
+      return cleanup;
+    }
     const requestMsg: WebSocketMessage = {
       clusterId,
       path,
       query,
-      userId: userId || '',
+      userId: subscription.userId,
       type: 'REQUEST',
     };
-    socket.send(JSON.stringify(requestMsg));
+    this.sendSubscriptionRequest(key, socket, requestMsg);
 
     // Return cleanup function
-    return () => this.unsubscribe(key, clusterId, path, query, onMessage, onError);
+    return cleanup;
   },
 
   /**
@@ -250,6 +469,15 @@ export const WebSocketManager = {
       listeners.delete(onMessage);
       if (listeners.size === 0) {
         this.listeners.delete(key);
+        this.retryableWatches.delete(key);
+        if (!this.retryableWatches.size) {
+          this.cancelWatchRecovery();
+          this.cancelLegacyWatchHealth();
+          if (!isolated && !this.activeSubscriptions.get(key)?.needsSnapshot)
+            this.overloadRecoveries = 0;
+        }
+        this.pendingWatchRetries.delete(key);
+        this.pendingWatchRequests.delete(key);
 
         // Delay unsubscription to handle rapid re-subscriptions
         // This prevents unnecessary WebSocket churn when a component quickly unmounts and remounts
@@ -257,19 +485,25 @@ export const WebSocketManager = {
         const timeout = setTimeout(() => {
           // Only unsubscribe if there are still no listeners
           if (!this.listeners.has(key)) {
+            const subscription = this.activeSubscriptions.get(key);
             this.activeSubscriptions.delete(key);
             this.completedPaths.delete(key);
+            this.connectedRoutes.delete(key);
 
-            if (this.socketMultiplexer?.readyState === WebSocket.OPEN) {
-              const userId = getUserIdFromLocalStorage();
+            if (subscription && this.socketMultiplexer?.readyState === WebSocket.OPEN) {
               const closeMsg: WebSocketMessage = {
                 clusterId,
                 path,
                 query,
-                userId: userId || '',
+                userId: subscription.userId,
                 type: 'CLOSE',
               };
               this.socketMultiplexer.send(JSON.stringify(closeMsg));
+            }
+            if (isolated && !this.activeSubscriptions.size) {
+              const socket = this.socketMultiplexer;
+              this.handleWebSocketClose();
+              socket?.close();
             }
           }
           this.pendingUnsubscribes.delete(key);
@@ -295,13 +529,157 @@ export const WebSocketManager = {
    * Handles WebSocket connection close event
    * Sets up state for potential reconnection
    */
-  handleWebSocketClose(): void {
+  handleWebSocketClose(event?: CloseEvent, ackTimedOut = false): void {
+    const interruptedStreams = [...this.errorListeners.keys()].filter(
+      key => !this.retryableWatches.has(key) && !this.completedPaths.has(key)
+    );
+    this.connectionGeneration++;
     this.socketMultiplexer = null;
+    this.socketCookieClusters.clear();
+    this.connectionCookieClusters.clear();
     this.connecting = false;
+    this.connectionPromise = null;
     this.completedPaths.clear();
+    this.connectedRoutes.clear();
+    this.pendingWatchRetries.clear();
+    this.pendingWatchRequests.clear();
+    if (this.watchRequestTimeout) clearTimeout(this.watchRequestTimeout);
+    this.watchRequestTimeout = null;
+    this.inFlightWatchRequest = null;
+    this.cancelLegacyWatchHealth();
 
     // Only log reconnecting if we have active subscriptions
     this.isReconnecting = this.activeSubscriptions.size > 0;
+    const timedOut = ackTimedOut || event?.code === WATCH_ACK_TIMEOUT_CLOSE_CODE;
+    const error = new Error(
+      timedOut
+        ? 'Multiplexer acknowledgement timed out; watch recovery is required'
+        : event?.code === 1013
+        ? 'Multiplexer overloaded; watch recovery is required'
+        : 'Multiplexer disconnected; interrupted operations require a new request'
+    );
+    this.notifyCloseErrors(interruptedStreams, error);
+    if (event || timedOut) {
+      console.error(error.message);
+      if (!timedOut && event?.code !== 1013 && this.overloadRecoveries < MAX_WATCH_RECOVERIES) {
+        this.notifyCloseErrors(this.retryableWatches, error);
+      }
+      this.recoverWatches(error);
+    }
+  },
+
+  credentialsChanged(cluster?: string, changeId?: number): void {
+    const scope = cluster ?? '';
+    if (changeId !== undefined && this.lastCredentialChangeIds.get(scope) === changeId) return;
+    if (changeId !== undefined) this.lastCredentialChangeIds.set(scope, changeId);
+
+    if (cluster) {
+      multiplexerCredentialVersions.set(
+        cluster,
+        (multiplexerCredentialVersions.get(cluster) ?? 0) + 1
+      );
+      multiplexerAuthBootstraps.delete(cluster);
+      multiplexerCookieBootstraps.delete(cluster);
+    } else {
+      allMultiplexerCredentialVersion++;
+      multiplexerAuthBootstraps.clear();
+      multiplexerCookieBootstraps.clear();
+    }
+    if (cluster) {
+      if (
+        ![...this.activeSubscriptions.values()].some(
+          subscription => subscription.clusterId === cluster
+        )
+      ) {
+        this.staleCredentialClusters.add(cluster);
+        return;
+      }
+    } else {
+      this.staleCredentialClusters.clear();
+    }
+    this.reconnectForCredentials(cluster);
+  },
+
+  reconnectForCredentials(cluster?: string): void {
+    this.overloadRecoveries = 0;
+    if (this.connecting) {
+      if (!cluster || !this.pendingCredentialReconnect) {
+        this.pendingCredentialReconnect = { cluster };
+      }
+      return;
+    }
+
+    const socket = this.socketMultiplexer;
+    this.handleWebSocketClose();
+    socket?.close(1000, 'cluster credentials changed');
+    const scope = cluster ? `Cluster ${cluster}` : 'Cluster credentials';
+    this.recoverWatches(new Error(`${scope} changed; refreshing watch session`), 0, true);
+  },
+
+  cancelLegacyWatchHealth(): void {
+    if (this.legacyWatchHealthTimer !== null) clearTimeout(this.legacyWatchHealthTimer);
+    this.legacyWatchHealthTimer = null;
+  },
+
+  markLegacyWatchHealthy(key: string): void {
+    const socket = this.socketMultiplexer;
+    if (
+      !socket ||
+      socket.readyState !== WebSocket.OPEN ||
+      socket.protocol === MULTIPLEXER_WATCH_PROTOCOL ||
+      !this.retryableWatches.has(key) ||
+      this.legacyWatchHealthTimer !== null
+    )
+      return;
+    this.legacyWatchHealthTimer = setTimeout(() => {
+      this.legacyWatchHealthTimer = null;
+      if (this.socketMultiplexer === socket && socket.readyState === WebSocket.OPEN) {
+        this.overloadRecoveries = 0;
+      }
+    }, WATCH_REQUEST_TIMEOUT);
+  },
+
+  cancelWatchRecovery(): void {
+    if (this.watchRecoveryTimer !== null) clearTimeout(this.watchRecoveryTimer);
+    this.watchRecoveryTimer = null;
+  },
+
+  recoverWatches(error: Error, delay = 0, credentialRotation = false): void {
+    if (
+      !isCurrent() ||
+      !this.retryableWatches.size ||
+      this.watchRecoveryTimer !== null ||
+      this.connecting
+    )
+      return;
+    if (!credentialRotation && this.overloadRecoveries >= MAX_WATCH_RECOVERIES) {
+      this.notifyCloseErrors(this.retryableWatches, error);
+      return;
+    }
+
+    const attempt = async () => {
+      this.watchRecoveryTimer = null;
+      if (!this.retryableWatches.size || this.socketMultiplexer?.readyState === WebSocket.OPEN) {
+        return;
+      }
+      const attemptNumber = credentialRotation ? 0 : ++this.overloadRecoveries;
+      this.connecting = true;
+      try {
+        await refreshMultiplexerAuth(
+          [...this.activeSubscriptions.values()].map(subscription => subscription.clusterId)
+        );
+        await this.connect();
+      } catch (error) {
+        this.connecting = false;
+        this.recoverWatches(
+          error instanceof Error ? error : new Error(String(error)),
+          credentialRotation ? 0 : 250 * 2 ** (attemptNumber - 1)
+        );
+      }
+    };
+
+    if (delay > 0) this.watchRecoveryTimer = setTimeout(() => void attempt(), delay);
+    else void attempt();
   },
 
   /**
@@ -309,14 +687,53 @@ export const WebSocketManager = {
    * Processes different message types and notifies appropriate listeners
    * @param event - WebSocket message event
    */
-  handleWebSocketMessage(event: MessageEvent): void {
+  handleWebSocketMessage(event: MessageEvent, snapshotRequested = false): void {
     try {
       const data = JSON.parse(event.data);
+      if (data.type === 'ACK') {
+        const request = this.inFlightWatchRequest;
+        if (
+          request &&
+          request.requestId === data.requestId &&
+          request.socket === this.socketMultiplexer
+        ) {
+          this.finishWatchRequest();
+        }
+        return;
+      }
       if (!data.clusterId || !data.path) {
         return;
       }
 
       const key = this.createKey(data.clusterId, data.path, data.query || '');
+
+      if (data.type === 'STATUS') {
+        const status = data.data ? JSON.parse(data.data) : {};
+        const query =
+          this.socketMultiplexer?.protocol !== MULTIPLEXER_WATCH_PROTOCOL && !data.query
+            ? undefined
+            : data.query;
+        const keys = this.statusKeys(data.clusterId, data.path, query);
+        for (const route of keys) {
+          const subscription = this.activeSubscriptions.get(route);
+          if (status.state === 'connected' && subscription && !subscription.needsSnapshot) {
+            this.markLegacyWatchHealthy(route);
+            this.connectedRoutes.add(route);
+            this.retryPendingWatch(route);
+            for (const listener of subscription.readyListeners) listener();
+          } else {
+            this.connectedRoutes.delete(route);
+            if (status.state === 'error') {
+              this.cancelLegacyWatchHealth();
+              this.notifyCloseErrors(
+                [route],
+                new Error(status.error || 'Kubernetes watch recovery failed')
+              );
+            }
+          }
+        }
+        return;
+      }
 
       // Handle COMPLETE messages
       if (data.type === 'COMPLETE') {
@@ -326,14 +743,34 @@ export const WebSocketManager = {
 
       // Handle ERROR messages from backend
       if (data.type === 'ERROR') {
+        this.connectedRoutes.delete(key);
+        this.cancelLegacyWatchHealth();
         let errorMessage = 'Unknown error';
         try {
           const parsedData = data.data ? JSON.parse(data.data) : {};
           errorMessage = parsedData.error || errorMessage;
+          if (
+            parsedData.code === 'subscription_reconnecting' &&
+            this.retryableWatches.has(key) &&
+            this.listeners.has(key)
+          ) {
+            this.pendingWatchRetries.add(key);
+            // A pre-reconnect connected status is stale. Only the backend's
+            // writer-ordered readiness acknowledgement permits an immediate retry.
+            if (parsedData.retryReady === true) {
+              this.connectedRoutes.add(key);
+            } else {
+              this.connectedRoutes.delete(key);
+            }
+            this.retryPendingWatch(key);
+            return;
+          }
         } catch (e) {
           errorMessage = data.data || errorMessage;
         }
 
+        const subscription = this.activeSubscriptions.get(key);
+        if (subscription) subscription.generation = ++this.subscriptionSequence;
         const errListeners = this.errorListeners.get(key);
         if (errListeners && errListeners.size > 0) {
           const errorObj = new Error(errorMessage);
@@ -385,13 +822,33 @@ export const WebSocketManager = {
       // Notify listeners if update is valid
       if (update && typeof update === 'object') {
         const listeners = this.listeners.get(key);
+        const subscription = this.activeSubscriptions.get(key);
+        if (subscription?.needsSnapshot && !snapshotRequested) return;
+        if (!listeners && subscription && this.pendingUnsubscribes.has(key)) {
+          subscription.missedUpdate = true;
+        }
         if (listeners) {
+          let delivered = false;
           for (const listener of listeners) {
             try {
               listener(update);
+              delivered = true;
             } catch (err) {
               console.error('Failed to process WebSocket message:', err);
             }
+          }
+          const resourceVersion =
+            update.object?.metadata?.resourceVersion ?? update.metadata?.resourceVersion;
+          if (
+            delivered &&
+            subscription &&
+            this.retryableWatches.has(key) &&
+            update.type !== 'ERROR' &&
+            typeof resourceVersion === 'string' &&
+            resourceVersion
+          ) {
+            subscription.resourceVersion = resourceVersion;
+            this.markLegacyWatchHealthy(key);
           }
         }
       }
@@ -399,7 +856,136 @@ export const WebSocketManager = {
       console.error('Failed to process WebSocket message:', err);
     }
   },
-};
+
+  statusKeys(clusterId: string, path: string, query?: string): string[] {
+    if (query !== undefined) return [this.createKey(clusterId, path, query)];
+    // Older backends omit the query from STATUS messages.
+    return [...this.activeSubscriptions]
+      .filter(
+        ([, subscription]) => subscription.clusterId === clusterId && subscription.path === path
+      )
+      .map(([key]) => key);
+  },
+
+  retryPendingWatch(key: string): void {
+    const socket = this.socketMultiplexer;
+    if (
+      socket?.readyState !== WebSocket.OPEN ||
+      !this.connectedRoutes.has(key) ||
+      !this.pendingWatchRetries.has(key)
+    ) {
+      return;
+    }
+    const subscription = this.activeSubscriptions.get(key);
+    if (subscription && this.retryableWatches.has(key) && this.listeners.has(key)) {
+      this.pendingWatchRetries.delete(key);
+      this.completedPaths.delete(key);
+      const { clusterId, path, query, userId } = subscription;
+      this.sendSubscriptionRequest(key, socket, {
+        clusterId,
+        path,
+        query,
+        userId,
+        type: 'REQUEST',
+        reopen: true,
+      });
+    }
+  },
+
+  notifyCloseErrors(keys: Iterable<string>, error: Error): void {
+    for (const key of keys) {
+      for (const listener of this.errorListeners.get(key) || []) {
+        try {
+          listener(error);
+        } catch (error) {
+          console.error('Failed to process WebSocket close error:', error);
+        }
+      }
+    }
+  },
+
+  sendSubscriptionRequest(key: string, socket: WebSocket, request: WebSocketMessage): void {
+    if (this.activeSubscriptions.get(key)?.needsSnapshot) return;
+    if (!this.retryableWatches.has(key) || socket.protocol !== MULTIPLEXER_WATCH_PROTOCOL) {
+      socket.send(JSON.stringify(request));
+      return;
+    }
+    if (
+      !request.reopen &&
+      (this.pendingWatchRequests.has(key) ||
+        (this.inFlightWatchRequest?.key === key &&
+          this.inFlightWatchRequest.generation === this.activeSubscriptions.get(key)?.generation))
+    )
+      return;
+    this.pendingWatchRequests.set(key, request);
+    this.flushWatchRequests();
+  },
+
+  finishWatchRequest(): void {
+    if (this.watchRequestTimeout) clearTimeout(this.watchRequestTimeout);
+    this.watchRequestTimeout = null;
+    this.inFlightWatchRequest = null;
+    this.overloadRecoveries = 0;
+    this.flushWatchRequests();
+  },
+
+  flushWatchRequests(): void {
+    const socket = this.socketMultiplexer;
+    if (socket?.readyState !== WebSocket.OPEN || this.inFlightWatchRequest) return;
+    for (const [key, request] of this.pendingWatchRequests) {
+      this.pendingWatchRequests.delete(key);
+      const subscription = this.activeSubscriptions.get(key);
+      if (!subscription || !this.retryableWatches.has(key) || !this.listeners.has(key)) continue;
+      const requestId = String(++this.requestSequence);
+      const generation = subscription.generation;
+      this.inFlightWatchRequest = { key, requestId, socket, generation, message: request };
+      const pacedRequest = { ...request, requestId };
+      this.watchRequestTimeout = setTimeout(() => {
+        if (this.inFlightWatchRequest?.requestId !== requestId) return;
+        const error = new Error(
+          'Multiplexer watch request timed out waiting for processing confirmation'
+        );
+        console.error(error.message);
+        this.notifyCloseErrors(this.retryableWatches, error);
+        this.handleWebSocketClose(undefined, true);
+        socket.close(WATCH_ACK_TIMEOUT_CLOSE_CODE, 'processing confirmation timed out');
+      }, WATCH_REQUEST_TIMEOUT);
+      socket.send(JSON.stringify(pacedRequest));
+      return;
+    }
+  },
+});
+
+export const WebSocketManager = createWebSocketManager();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('headlamp-credentials-changed', event => {
+    const detail = (event as CustomEvent<{ cluster?: string; changeId?: number }>).detail;
+    WebSocketManager.credentialsChanged(detail?.cluster, detail?.changeId);
+  });
+}
+
+const scopedManagers = new WeakMap<
+  object,
+  {
+    generation: number;
+    manager: ReturnType<typeof createWebSocketManager>;
+    budget: { recoveries: number };
+  }
+>();
+
+function watchManager(owner: object, generation: number) {
+  const previous = scopedManagers.get(owner);
+  if (previous?.generation === generation) return previous.manager;
+  const budget = previous?.budget ?? { recoveries: WebSocketManager.overloadRecoveries };
+  const manager = createWebSocketManager(
+    true,
+    budget,
+    () => scopedManagers.get(owner)?.generation === generation
+  );
+  scopedManagers.set(owner, { generation, manager, budget });
+  return manager;
+}
 
 /**
  * React hook for WebSocket subscription to Kubernetes resources
@@ -417,6 +1003,10 @@ export function useWebSocket<T>({
   cluster = '',
   onMessage,
   onError,
+  onReady,
+  retryWatch = false,
+  recoveryOwner,
+  generation = 0,
 }: {
   /** Function that returns the WebSocket URL to connect to */
   url: () => string;
@@ -428,8 +1018,19 @@ export function useWebSocket<T>({
   onMessage: (data: T) => void;
   /** Callback function to handle connection errors */
   onError?: (error: Error) => void;
+  /** Called when the upstream watch is connected. */
+  onReady?: () => void;
+  /** Only known Kubernetes watches may opt into pacing and automatic recovery. */
+  retryWatch?: boolean;
+  /** Renewed object snapshots need a new session: frames have no stream-generation ID. */
+  recoveryOwner?: object;
+  generation?: number;
 }) {
   const url = useMemo(() => (enabled ? createUrl() : ''), [enabled, createUrl]);
+  const manager = useMemo(
+    () => (recoveryOwner ? watchManager(recoveryOwner, generation) : WebSocketManager),
+    [recoveryOwner, generation]
+  );
 
   const stableOnMessage = useCallback(
     (rawData: any) => {
@@ -459,25 +1060,23 @@ export function useWebSocket<T>({
 
     let cleanup: (() => void) | undefined;
     let isCancelled = false;
-    let subscriptionPath: string | undefined;
-    let subscriptionQuery = '';
 
     const connectWebSocket = async () => {
-      let stableOnError: ((err: Error) => void) | undefined;
       try {
         const parsedUrl = new URL(url, getBaseWsUrl());
-        subscriptionPath = parsedUrl.pathname;
-        subscriptionQuery = parsedUrl.search.slice(1);
-        stableOnError = (err: Error) => {
+        const subscriptionPath = parsedUrl.pathname;
+        const subscriptionQuery = parsedUrl.search.slice(1);
+        const stableOnError = (err: Error) => {
           console.error('WebSocket error for', subscriptionPath, err);
           onError?.(err);
         };
-        const unsubscribe = await WebSocketManager.subscribe(
+        const unsubscribe = await manager.subscribe(
           cluster,
           subscriptionPath,
           subscriptionQuery,
           stableOnMessage,
-          stableOnError
+          stableOnError,
+          onReady ? { retryWatch, onReady } : { retryWatch }
         );
         if (isCancelled) {
           unsubscribe();
@@ -485,17 +1084,6 @@ export function useWebSocket<T>({
           cleanup = unsubscribe;
         }
       } catch (err) {
-        if (subscriptionPath) {
-          const key = WebSocketManager.createKey(cluster, subscriptionPath, subscriptionQuery);
-          WebSocketManager.unsubscribe(
-            key,
-            cluster,
-            subscriptionPath,
-            subscriptionQuery,
-            stableOnMessage,
-            stableOnError
-          );
-        }
         if (isCancelled) {
           return;
         }
@@ -505,14 +1093,26 @@ export function useWebSocket<T>({
     };
 
     connectWebSocket();
+    const handleCredentialChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ cluster?: string; changeId?: number }>).detail;
+      const changedCluster = detail?.cluster;
+      if (manager !== WebSocketManager && (!changedCluster || changedCluster === cluster))
+        manager.credentialsChanged(cluster, detail?.changeId);
+    };
+    if (manager !== WebSocketManager) {
+      window.addEventListener('headlamp-credentials-changed', handleCredentialChange);
+    }
 
     return () => {
       isCancelled = true;
+      if (manager !== WebSocketManager) {
+        window.removeEventListener('headlamp-credentials-changed', handleCredentialChange);
+      }
       if (cleanup) {
         cleanup();
       }
     };
-  }, [url, enabled, cluster, stableOnMessage, onError]);
+  }, [url, enabled, cluster, stableOnMessage, onError, onReady, retryWatch, manager]);
 }
 
 /**
@@ -545,10 +1145,14 @@ export interface WebSocketMessage {
   query: string;
 
   /**
-   * User identifier for authentication and authorization.
-   * Used to ensure users only receive updates for resources they have access to.
+   * Client routing identifier, not an authenticated identity.
+   * The socket handshake credentials authorize upstream requests.
    */
   userId: string;
+  /** Explicitly replace a watch transport using this request's query. */
+  reopen?: boolean;
+  /** Opt into a processing ACK, used to pace list-watch requests. */
+  requestId?: string;
 
   /**
    * Message type that indicates the purpose of the message:

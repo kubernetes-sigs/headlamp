@@ -27,8 +27,14 @@ import React, { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
-import { loadClusterSettings } from '../../helpers/clusterSettings';
-import { useCluster, useClustersConf } from '../../lib/k8s';
+import {
+  getCombinedAllowedNamespaces,
+  getDiscoveredNamespacesVersion,
+  hasAllowedNamespacesRestriction,
+  subscribeDiscoveredNamespaces,
+} from '../../helpers/clusterSettings';
+import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
+import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import { useTypedSelector } from '../../redux/hooks';
@@ -140,12 +146,14 @@ export function PureNamespacesAutocomplete({
         const joiner = ', ';
         const joinerLength = joiner.length;
         let joinnedNamespaces = 1;
-        const remainingTags = tags.slice(1);
+        const hiddenTags: string[] = [];
 
         tags.slice(1).forEach(tag => {
           if (namespacesToShow.length + tag.length + joinerLength <= maxNamespacesChars) {
             namespacesToShow += joiner + tag;
             joinnedNamespaces++;
+          } else {
+            hiddenTags.push(tag);
           }
         });
 
@@ -160,8 +168,8 @@ export function PureNamespacesAutocomplete({
                 <Tooltip
                   title={
                     <ul style={{ margin: 0, padding: 10, listStyle: 'none' }}>
-                      {remainingTags.map((tag, key) => (
-                        <li key={key}>{tag}</li>
+                      {hiddenTags.map(tag => (
+                        <li key={tag}>{tag}</li>
                       ))}
                     </ul>
                   }
@@ -198,30 +206,58 @@ export function NamespacesAutocomplete() {
   const location = useLocation();
   const dispatch = useDispatch();
   const filter = useTypedSelector(state => state.filter);
-  const cluster = useCluster();
-  const [namespaceNames, setNamespaceNames] = React.useState<string[]>([]);
+  const clusters = useSelectedClusters();
+  // The allowed namespaces of every selected cluster, so none of them is left out when
+  // more than one cluster is selected.
+  // Discovered namespaces change in the background (refreshes, identity resets), so
+  // follow the discovery store too. Selector resolution is tracked separately.
+  const discoveryVersion = React.useSyncExternalStore(
+    subscribeDiscoveredNamespaces,
+    getDiscoveredNamespacesVersion
+  );
+  const resolutionKey = React.useContext(AllowedNamespacesResolutionContext);
+  const allowedPerCluster = useMemo(
+    () => clusters.map(cluster => getCombinedAllowedNamespaces(cluster)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clusters, discoveryVersion, resolutionKey]
+  );
+  // A selector that resolves to no namespaces is still a restriction.
+  const unrestrictedClusters = useMemo(
+    () => clusters.filter(c => !hasAllowedNamespacesRestriction(c)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clusters, discoveryVersion, resolutionKey]
+  );
+  const allowedNames = useMemo(
+    () => uniq(allowedPerCluster.flat()).sort((a, b) => a.localeCompare(b)),
+    [allowedPerCluster]
+  );
+  const [everyClusterLimited, setEveryClusterLimited] = React.useState(false);
 
+  // Switch to only the allowed namespaces in an effect, as before, so the first render still
+  // lists the namespaces from the API.
   React.useEffect(() => {
-    const settings = loadClusterSettings(cluster || '');
-    const allowedNamespaces = settings?.allowedNamespaces || [];
-    if (allowedNamespaces.length > 0) {
-      setNamespaceNames(allowedNamespaces);
-    }
-  }, [cluster]);
+    setEveryClusterLimited(
+      allowedPerCluster.length > 0 && allowedPerCluster.every(names => names.length > 0)
+    );
+  }, [allowedPerCluster]);
 
   const onChange = (event: React.ChangeEvent<{}>, newValue: string[]) => {
     addQuery({ namespace: newValue.join(' ') }, { namespace: '' }, history, location, '');
     dispatch(setNamespaceFilter(newValue));
   };
 
-  return namespaceNames.length > 0 ? (
-    <PureNamespacesAutocomplete
-      namespaceNames={namespaceNames}
+  // A cluster without allowed namespaces still needs its namespaces listed. The allowed
+  // ones of the other clusters are added, as their users may not be able to list them.
+  return everyClusterLimited ? (
+    <PureNamespacesAutocomplete namespaceNames={allowedNames} onChange={onChange} filter={filter} />
+  ) : (
+    <NamespacesFromClusterAutocomplete
       onChange={onChange}
       filter={filter}
+      extraNamespaceNames={allowedNames}
+      unrestrictedClusters={unrestrictedClusters}
+      hasRestrictedCluster={unrestrictedClusters.length < clusters.length}
     />
-  ) : (
-    <NamespacesFromClusterAutocomplete onChange={onChange} filter={filter} />
   );
 }
 
@@ -253,7 +289,7 @@ const useDefaultNamespaceFallback = (
       selectedNamespaces.size === 0
     ) {
       const defaultNamespaceFromKubeconfig =
-        allClustersConfigs[currentCluster]?.meta_data.namespace;
+        allClustersConfigs[currentCluster]?.meta_data?.namespace;
 
       if (defaultNamespaceFromKubeconfig) {
         dispatch(setNamespaceFilter([defaultNamespaceFromKubeconfig]));
@@ -264,18 +300,57 @@ const useDefaultNamespaceFallback = (
 };
 
 function NamespacesFromClusterAutocomplete(
-  props: Omit<PureNamespacesAutocompleteProps, 'namespaceNames'>
+  props: Omit<PureNamespacesAutocompleteProps, 'namespaceNames'> & {
+    /** Namespaces to offer even if the list doesn't have them. */
+    extraNamespaceNames?: string[];
+    /** Selected clusters without any allowed namespaces. */
+    unrestrictedClusters?: string[];
+    /** Whether some selected cluster has an allowed-namespaces restriction. */
+    hasRestrictedCluster?: boolean;
+  }
 ) {
-  const [namespacesList, error] = Namespace.useList();
-  const namespaceNames = useMemo(
+  const {
+    extraNamespaceNames = [],
+    unrestrictedClusters = [],
+    hasRestrictedCluster = false,
+    ...autocompleteProps
+  } = props;
+  const listResult = Namespace.useList();
+  const [namespacesList, error] = listResult;
+  const allClustersConfigs = useClustersConf();
+  const listFailed = Boolean(error) && !namespacesList?.length;
+  // Clusters whose request failed, even when other clusters returned namespaces.
+  const failedClusters = useMemo(
+    () => new Set((listResult.errors ?? []).map(e => e.cluster).filter(Boolean)),
+    [listResult.errors]
+  );
+  const offeredNames = useMemo(
     () =>
-      uniq(namespacesList?.map(namespace => namespace.metadata.name) ?? [])
-        .slice()
-        .sort((a, b) => a.localeCompare(b)),
-    [namespacesList]
+      uniq([
+        ...(namespacesList?.map(namespace => namespace.metadata.name) ?? []),
+        ...extraNamespaceNames,
+      ]),
+    [namespacesList, extraNamespaceNames]
+  );
+  const namespaceNames = useMemo(() => {
+    // When the namespace list of an unrestricted cluster is forbidden, that cluster would
+    // otherwise offer nothing, so keep its kubeconfig namespace selectable.
+    const kubeconfigNamespaces = unrestrictedClusters
+      .filter(c => listFailed || failedClusters.has(c))
+      .map(c => allClustersConfigs?.[c]?.meta_data?.namespace ?? '')
+      .filter(Boolean);
+    return uniq([...offeredNames, ...kubeconfigNamespaces])
+      .slice()
+      .sort((a, b) => a.localeCompare(b));
+  }, [offeredNames, unrestrictedClusters, listFailed, failedClusters, allClustersConfigs]);
+
+  // Only guess the kubeconfig namespace when there is nothing to offer: it may not be one of
+  // the allowed namespaces, and picking it would hide the resources of those.
+  // Nor when a selected cluster is restricted, even if its selector resolved to nothing.
+  useDefaultNamespaceFallback(
+    namespacesList,
+    Boolean(error) && offeredNames.length === 0 && !hasRestrictedCluster
   );
 
-  useDefaultNamespaceFallback(namespacesList, Boolean(error));
-
-  return <PureNamespacesAutocomplete namespaceNames={namespaceNames} {...props} />;
+  return <PureNamespacesAutocomplete namespaceNames={namespaceNames} {...autocompleteProps} />;
 }

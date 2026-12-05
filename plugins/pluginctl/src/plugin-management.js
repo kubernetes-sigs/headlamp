@@ -31,8 +31,53 @@ const tar = require('tar');
 const path = require('path');
 const crypto = require('crypto');
 const stream = require('stream');
+const { pipeline } = require('stream/promises');
 const semver = require('semver');
 const envPaths = require('env-paths');
+
+async function fetchWithRetry(url, options, maxRetries = 3) {
+  for (let i = 0; i <= maxRetries; i++) {
+    try {
+      const response = await fetch(url, options);
+      if (response.ok) {
+        return response;
+      }
+      const isTransient = response.status === 408 || response.status === 429 || response.status >= 500;
+      if (!isTransient || i === maxRetries) return response;
+
+      if (response.body && typeof response.body.cancel === 'function') {
+        response.body.cancel().catch(() => {});
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      if (i === maxRetries) throw error;
+    }
+
+    await new Promise((resolve, reject) => {
+      let timeout;
+      const abortHandler = () => {
+        clearTimeout(timeout);
+        const err = new Error('The operation was aborted');
+        err.name = 'AbortError';
+        reject(err);
+      };
+
+      if (options && options.signal) {
+        if (options.signal.aborted) {
+          return abortHandler();
+        }
+        options.signal.addEventListener('abort', abortHandler, { once: true });
+      }
+
+      timeout = setTimeout(() => {
+        if (options && options.signal) {
+          options.signal.removeEventListener('abort', abortHandler);
+        }
+        resolve();
+      }, Math.pow(2, i) * 1000);
+    });
+  }
+}
 
 // comment out for testing
 // function sleep(ms) {
@@ -300,6 +345,19 @@ function validatePluginName(pluginName) {
   return !invalidPattern.test(pluginName);
 }
 
+function normalizeChecksum(checksum) {
+  const normalized = String(checksum)
+    .trim()
+    .replace(/^sha256:/i, '')
+    .toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalized)) {
+    throw new Error(
+      'Invalid plugin/archive-checksum. Expected a SHA-256 hex digest like "sha256:<64 hex chars>".'
+    );
+  }
+  return normalized;
+}
+
 /**
  * @param {string} archiveURL - the one to validate
  * @returns true if the archiveURL looks good.
@@ -362,14 +420,11 @@ async function downloadExtractPlugin(
     throw new Error('Invalid plugin/archive-url');
   }
 
-  let checksum = pluginInfo.data['headlamp/plugin/archive-checksum'];
-  if (!archiveURL || !checksum) {
+  const archiveChecksumAnnotation = pluginInfo.data['headlamp/plugin/archive-checksum'];
+  if (!archiveURL || !archiveChecksumAnnotation) {
     throw new Error('Invalid plugin metadata. Please check the plugin details.');
   }
-  if (checksum.startsWith('sha256:') || checksum.startsWith('SHA256:')) {
-    checksum = checksum.replace('sha256:', '');
-    checksum = checksum.replace('SHA256:', '');
-  }
+  const checksum = normalizeChecksum(archiveChecksumAnnotation);
 
   // check if the plugin is compatible with the current Headlamp version
   if (headlampVersion) {
@@ -400,7 +455,7 @@ async function downloadExtractPlugin(
   }
 
   // await sleep(4000); // comment out for testing
-  const archResponse = await fetch(archiveURL, { redirect: 'follow', follow: 10 }, { signal });
+  const archResponse = await fetchWithRetry(archiveURL, { redirect: 'follow', follow: 10, signal });
   if (!archResponse.ok) {
     throw new Error(`Failed to download tarball. Status code: ${archResponse.status}`);
   }
@@ -439,22 +494,16 @@ async function downloadExtractPlugin(
   const archStream = new stream.PassThrough();
   archStream.end(archBuffer);
 
-  const extractStream = archStream.pipe(zlib.createGunzip()).pipe(
-    tar.extract({
-      cwd: tempFolder,
-      strip: 1,
-      sync: true,
-    })
-  );
-
-  await new Promise((resolve, reject) => {
-    extractStream.on('finish', () => {
-      resolve();
-    });
-    extractStream.on('error', err => {
-      reject(err);
-    });
-  });
+  try {
+    await pipeline(
+      archStream,
+      zlib.createGunzip(),
+      tar.extract({ cwd: tempFolder, strip: 1, sync: true })
+    );
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
 
   if (signal && signal.aborted) {
     throw new Error('Download cancelled');
@@ -464,7 +513,31 @@ async function downloadExtractPlugin(
     progressCallback({ type: 'info', message: 'Plugin Extracted' });
   }
   // add artifacthub metadata to the plugin
-  const packageJSON = JSON.parse(fs.readFileSync(`${tempFolder}/package.json`, 'utf8'));
+  let packageJSON;
+  try {
+    if (!fs.lstatSync(path.join(tempFolder, 'main.js'), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('main.js must be a file');
+    }
+    const packagePath = path.join(tempFolder, 'package.json');
+    if (!fs.lstatSync(packagePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('package.json must be a file');
+    }
+    try {
+      packageJSON = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+    } catch {
+      throw new Error('package.json must contain valid JSON');
+    }
+    if (
+      !packageJSON || typeof packageJSON !== 'object' || Array.isArray(packageJSON) ||
+      typeof packageJSON.name !== 'string' || !packageJSON.name.trim() ||
+      typeof packageJSON.version !== 'string' || !semver.valid(packageJSON.version)
+    ) {
+      throw new Error('package.json must contain a nonempty name and a valid version');
+    }
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw new Error(`Invalid plugin archive: ${error.message}. Rebuild the plugin package and publish a corrected archive.`);
+  }
   packageJSON.artifacthub = {
     name: pluginName,
     title: pluginInfo.display_name,
@@ -500,7 +573,7 @@ async function fetchPluginInfo(URL, progressCallback, signal, pluginVersion) {
     if (progressCallback) {
       progressCallback({ type: 'info', message: 'Fetching Plugin Metadata' });
     }
-    let response = await fetch(apiURL, { redirect: 'follow', follow: 10 }, { signal });
+    let response = await fetchWithRetry(apiURL, { redirect: 'follow', follow: 10, signal });
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
@@ -513,10 +586,9 @@ async function fetchPluginInfo(URL, progressCallback, signal, pluginVersion) {
       }
       // Remove trailing slash if present to avoid double slashes
       const baseURL = apiURL.endsWith('/') ? apiURL.slice(0, -1) : apiURL;
-      response = await fetch(
+      response = await fetchWithRetry(
         `${baseURL}/${pluginVersion}`,
-        { redirect: 'follow', follow: 10 },
-        { signal }
+        { redirect: 'follow', follow: 10, signal }
       );
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -574,4 +646,4 @@ function defaultPluginsDir() {
   return path.join(configDir, 'user-plugins');
 }
 
-module.exports = { PluginManager, validateArchiveURL };
+module.exports = { PluginManager, validateArchiveURL, normalizeChecksum, fetchWithRetry };

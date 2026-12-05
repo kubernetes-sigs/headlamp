@@ -23,6 +23,7 @@ import VPA from '../../lib/k8s/vpa';
 import Empty from '../common/EmptyContent';
 import ResourceListView from '../common/Resource/ResourceListView';
 import SectionBox from '../common/SectionBox';
+import { sortByCpuRecommendation, sortByMemoryRecommendation } from './sortByRecommendation';
 
 export default function VpaList() {
   const { t } = useTranslation(['glossary', 'translation']);
@@ -60,16 +61,22 @@ export default function VpaList() {
               id: 'cpu',
               label: t('glossary|CPU'),
               getValue: item => item?.targetRecommendations?.cpu ?? null,
+              sort: sortByCpuRecommendation,
             },
             {
               id: 'memory',
               label: t('glossary|Memory'),
               getValue: item => item?.targetRecommendations?.memory ?? null,
+              sort: sortByMemoryRecommendation,
             },
             {
               id: 'provided',
               label: t('translation|Provided'),
-              getValue: item => item?.status?.conditions?.[0]?.status ?? null,
+              // conditions are sorted by type, not by relevance, so find it instead of using [0]
+              getValue: item =>
+                item?.status?.conditions?.find(
+                  condition => condition.type === 'RecommendationProvided'
+                )?.status ?? null,
             },
             'labels',
             'age',
@@ -85,7 +92,7 @@ export default function VpaList() {
                   <Link
                     href="https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler#installation"
                     target="_blank"
-                    rel="noopener"
+                    rel="noopener noreferrer"
                     sx={{ textDecoration: 'underline' }}
                   >
                     Learn More

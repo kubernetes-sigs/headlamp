@@ -20,17 +20,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 // newRequestWithVars creates an http.Request with gorilla/mux route variables set.
@@ -52,7 +56,7 @@ func TestGetPortForwards_MissingCluster(t *testing.T) {
 	// No clusterName in mux vars — simulates a request without the route parameter.
 	r := newRequestWithVars(http.MethodGet, "/portforward/list", nil, map[string]string{})
 
-	portforward.GetPortForwards(ch, w, r)
+	portforward.GetPortForwards(ch, "", w, r)
 
 	res := w.Result()
 
@@ -74,7 +78,7 @@ func TestGetPortForwards_EmptyList(t *testing.T) {
 		"clusterName": "test-cluster",
 	})
 
-	portforward.GetPortForwards(ch, w, r)
+	portforward.GetPortForwards(ch, "test-cluster", w, r)
 
 	res := w.Result()
 
@@ -99,7 +103,7 @@ func TestGetPortForwards_ContentTypeHeader(t *testing.T) {
 		"clusterName": "any-cluster",
 	})
 
-	portforward.GetPortForwards(ch, w, r)
+	portforward.GetPortForwards(ch, "any-cluster", w, r)
 
 	res := w.Result()
 
@@ -119,7 +123,7 @@ func TestGetPortForwardByID_MissingCluster(t *testing.T) {
 	r := newRequestWithVars(http.MethodGet, "/portforward?id=abc", nil, map[string]string{})
 	r.URL = &url.URL{RawQuery: "id=abc"}
 
-	portforward.GetPortForwardByID(ch, w, r)
+	portforward.GetPortForwardByID(ch, "", w, r)
 
 	res := w.Result()
 
@@ -142,7 +146,7 @@ func TestGetPortForwardByID_MissingID(t *testing.T) {
 	})
 	r.URL = &url.URL{}
 
-	portforward.GetPortForwardByID(ch, w, r)
+	portforward.GetPortForwardByID(ch, "test-cluster", w, r)
 
 	res := w.Result()
 
@@ -165,7 +169,7 @@ func TestGetPortForwardByID_NotFound(t *testing.T) {
 	})
 	r.URL = &url.URL{RawQuery: "id=nonexistent"}
 
-	portforward.GetPortForwardByID(ch, w, r)
+	portforward.GetPortForwardByID(ch, "test-cluster", w, r)
 
 	res := w.Result()
 
@@ -176,6 +180,129 @@ func TestGetPortForwardByID_NotFound(t *testing.T) {
 	body, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "no portforward running with id")
+}
+
+func TestGetPortForwardByID_EmptyID(t *testing.T) {
+	t.Parallel()
+
+	ch := cache.New[interface{}]()
+
+	t.Cleanup(func() { assert.NoError(t, ch.Close()) })
+
+	w := httptest.NewRecorder()
+	r := newRequestWithVars(http.MethodGet, "/portforward?id=", nil, map[string]string{
+		"clusterName": "test-cluster",
+	})
+
+	portforward.GetPortForwardByID(ch, "test-cluster", w, r)
+
+	res := w.Result()
+	defer func() { _ = res.Body.Close() }()
+
+	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
+
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "id is required")
+}
+
+func TestGetPortForwardByID_InvalidID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		id   string
+	}{
+		{name: "path traversal", id: "../bad"},
+		{name: "forward slash", id: "bad/id"},
+		{name: "backslash", id: `bad\id`},
+		{name: "space", id: "bad id"},
+		{name: "leading space", id: " pf-1"},
+		{name: "trailing space", id: "pf-1 "},
+		{name: "whitespace only", id: "   "},
+		{name: "tab", id: "pf\t1"},
+		{name: "newline", id: "pf\n1"},
+		{name: "CRLF injection", id: "pf\r\nX-Injected: 1"},
+		{name: "null byte", id: "pf\x00other"},
+		{name: "colon", id: "pf:1"},
+		{name: "percent", id: "pf%201"},
+		{name: "HTML script tag", id: "<script>alert(1)</script>"},
+		{name: "non-ASCII unicode", id: "pf-é"},
+		{name: "exceeds max length", id: strings.Repeat("a", 129)},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ch := cache.New[interface{}]()
+
+			t.Cleanup(func() { assert.NoError(t, ch.Close()) })
+
+			w := httptest.NewRecorder()
+			rawQuery := url.Values{"id": {tt.id}}.Encode()
+			r := newRequestWithVars(http.MethodGet, "/portforward?"+rawQuery, nil, map[string]string{
+				"clusterName": "test-cluster",
+			})
+
+			portforward.GetPortForwardByID(ch, "test-cluster", w, r)
+
+			res := w.Result()
+			defer func() { _ = res.Body.Close() }()
+
+			assert.Equal(t, http.StatusBadRequest, res.StatusCode)
+
+			body, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "invalid portforward id: must be 1-128 characters matching [A-Za-z0-9._-]")
+			assert.NotContains(t, string(body), tt.id)
+		})
+	}
+}
+
+func TestGetPortForwardByID_ValidIDBoundaries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		id   string
+	}{
+		{name: "single character", id: "a"},
+		{name: "max length 128", id: strings.Repeat("a", 128)},
+		{name: "all allowed character classes", id: "Az09._-"},
+		{name: "UUID format", id: "550e8400-e29b-41d4-a716-446655440000"},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ch := cache.New[interface{}]()
+
+			t.Cleanup(func() { assert.NoError(t, ch.Close()) })
+
+			w := httptest.NewRecorder()
+			rawQuery := url.Values{"id": {tt.id}}.Encode()
+			r := newRequestWithVars(http.MethodGet, "/portforward?"+rawQuery, nil, map[string]string{
+				"clusterName": "test-cluster",
+			})
+
+			portforward.GetPortForwardByID(ch, "test-cluster", w, r)
+
+			res := w.Result()
+			defer func() { _ = res.Body.Close() }()
+
+			assert.Equal(t, http.StatusNotFound, res.StatusCode)
+
+			body, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "no portforward running with id "+tt.id)
+		})
+	}
 }
 
 // --- StopOrDeletePortForward handler tests ---
@@ -191,7 +318,7 @@ func TestStopOrDeletePortForward_InvalidJSON(t *testing.T) {
 		"clusterName": "test-cluster",
 	})
 
-	portforward.StopOrDeletePortForward(ch, w, r)
+	portforward.StopOrDeletePortForward(ch, "test-cluster", w, r)
 
 	res := w.Result()
 
@@ -200,66 +327,197 @@ func TestStopOrDeletePortForward_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 }
 
-func TestStopOrDeletePortForward_MissingID(t *testing.T) {
+func TestStopOrDeletePortForward_ErrorCases(t *testing.T) {
 	t.Parallel()
 
-	ch := cache.New[interface{}]()
-	w := httptest.NewRecorder()
-
-	payload := map[string]interface{}{
-		"id":           "",
-		"stopOrDelete": true,
+	tests := []struct {
+		name           string
+		id             string
+		wantStatusCode int
+		wantBody       string
+	}{
+		{
+			name:           "missing id",
+			id:             "",
+			wantStatusCode: http.StatusBadRequest,
+			wantBody:       "id is required",
+		},
+		{
+			name:           "id not found in cache",
+			id:             "does-not-exist",
+			wantStatusCode: http.StatusNotFound,
+			wantBody:       "failed to delete port forward",
+		},
 	}
 
-	jsonPayload, err := json.Marshal(payload)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		tt := tt
 
-	body := bytes.NewReader(jsonPayload)
-	r := newRequestWithVars(http.MethodDelete, "/portforward", body, map[string]string{
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ch := cache.New[interface{}]()
+			w := httptest.NewRecorder()
+
+			payload := map[string]interface{}{
+				"id":           tt.id,
+				"stopOrDelete": true,
+			}
+
+			jsonPayload, err := json.Marshal(payload)
+			require.NoError(t, err)
+
+			body := bytes.NewReader(jsonPayload)
+			r := newRequestWithVars(http.MethodDelete, "/portforward", body, map[string]string{
+				"clusterName": "test-cluster",
+			})
+
+			portforward.StopOrDeletePortForward(ch, "test-cluster", w, r)
+
+			res := w.Result()
+
+			defer func() { _ = res.Body.Close() }()
+
+			assert.Equal(t, tt.wantStatusCode, res.StatusCode)
+
+			respBody, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(respBody), tt.wantBody)
+		})
+	}
+}
+
+func assertPortForwardBadRequest(
+	t *testing.T,
+	body string,
+	wantBody string,
+	call func(w *httptest.ResponseRecorder, r *http.Request),
+	method string,
+) {
+	t.Helper()
+
+	w := httptest.NewRecorder()
+	r := newRequestWithVars(method, "/portforward", bytes.NewBufferString(body), map[string]string{
 		"clusterName": "test-cluster",
 	})
 
-	portforward.StopOrDeletePortForward(ch, w, r)
+	call(w, r)
 
 	res := w.Result()
-
 	defer func() { _ = res.Body.Close() }()
 
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 
 	respBody, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
-	assert.Contains(t, string(respBody), "id is required")
+	assert.Contains(t, string(respBody), wantBody)
 }
 
-func TestStopOrDeletePortForward_NotFoundInCache(t *testing.T) {
+func TestStartPortForward_InputValidation(t *testing.T) {
 	t.Parallel()
 
-	ch := cache.New[interface{}]()
-	w := httptest.NewRecorder()
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/apis/authentication.k8s.io/v1/selfsubjectreviews", r.URL.Path)
+		assert.Equal(t, "Bearer alice", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+			`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(upstream.Close)
 
-	payload := map[string]interface{}{
-		"id":           "does-not-exist",
-		"stopOrDelete": true,
+	oversized := fmt.Sprintf(
+		`{"namespace":"default","pod":"my-pod","targetPort":"80","id":"%s"}`,
+		bytes.Repeat([]byte("a"), 70<<10),
+	)
+
+	tests := []struct {
+		name     string
+		body     string
+		wantBody string
+	}{
+		{"oversized body", oversized, "http: request body too large"},
+		{"trailing JSON", `{"namespace":"default","pod":"my-pod","targetPort":"80"}{}`, "single JSON object"},
+		{"bad namespace", `{"namespace":"../kube-system","pod":"my-pod","targetPort":"80"}`, "invalid namespace"},
+		{"bad targetPort", `{"namespace":"default","pod":"my-pod","targetPort":"70000"}`, "targetPort must be a valid"},
+		{"bad port", `{"namespace":"default","pod":"my-pod","targetPort":"80","port":"0"}`, "port must be a valid"},
+		{"bad id", `{"namespace":"default","pod":"my-pod","targetPort":"80","id":"bad/id"}`, "invalid portforward id"},
 	}
 
-	jsonPayload, err := json.Marshal(payload)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		tt := tt
 
-	body := bytes.NewReader(jsonPayload)
-	r := newRequestWithVars(http.MethodDelete, "/portforward", body, map[string]string{
-		"clusterName": "test-cluster",
-	})
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	portforward.StopOrDeletePortForward(ch, w, r)
+			ch := cache.New[interface{}]()
 
-	res := w.Result()
+			t.Cleanup(func() { assert.NoError(t, ch.Close()) })
 
-	defer func() { _ = res.Body.Close() }()
+			store := kubeconfig.NewContextStore()
+			require.NoError(t, store.AddContext(&kubeconfig.Context{
+				Name: "test-cluster", Source: kubeconfig.KubeConfig,
+				Cluster:     &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true},
+				KubeContext: &api.Context{Cluster: "test-cluster", AuthInfo: "alice"},
+				AuthInfo:    &api.AuthInfo{Token: "alice"},
+			}))
 
-	assert.Equal(t, http.StatusInternalServerError, res.StatusCode)
+			assertPortForwardBadRequest(t, tt.body, tt.wantBody, func(w *httptest.ResponseRecorder, r *http.Request) {
+				portforward.StartPortForward(store, ch, false, "test-cluster", w, r)
+			}, http.MethodPost)
+		})
+	}
+}
 
-	respBody, err := io.ReadAll(res.Body)
-	require.NoError(t, err)
-	assert.Contains(t, string(respBody), "failed to delete port forward")
+func TestStopOrDeletePortForward_StrictJSONAndIDValidation(t *testing.T) {
+	t.Parallel()
+
+	oversized := `{"id":"` + string(bytes.Repeat([]byte("a"), 70<<10)) + `","stopOrDelete":true}`
+
+	tests := []struct {
+		name     string
+		body     string
+		wantBody string
+	}{
+		{
+			name:     "oversized body",
+			body:     oversized,
+			wantBody: "http: request body too large",
+		},
+		{
+			name:     "trailing JSON object",
+			body:     `{"id":"pf-1","stopOrDelete":true}{"extra":1}`,
+			wantBody: "single JSON object",
+		},
+		{
+			name:     "invalid id format",
+			body:     `{"id":"../bad","stopOrDelete":true}`,
+			wantBody: "must be 1-128 characters matching [A-Za-z0-9._-]",
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ch := cache.New[interface{}]()
+			w := httptest.NewRecorder()
+			r := newRequestWithVars(http.MethodDelete, "/portforward", bytes.NewBufferString(tt.body), map[string]string{
+				"clusterName": "test-cluster",
+			})
+
+			portforward.StopOrDeletePortForward(ch, "test-cluster", w, r)
+
+			res := w.Result()
+			defer func() { _ = res.Body.Close() }()
+
+			assert.Equal(t, http.StatusBadRequest, res.StatusCode)
+
+			respBody, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(respBody), tt.wantBody)
+		})
+	}
 }

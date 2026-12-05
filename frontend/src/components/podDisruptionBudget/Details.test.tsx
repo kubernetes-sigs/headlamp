@@ -84,6 +84,38 @@ describe('PDBDetails', () => {
     expect(names).toContain('Status');
   });
 
+  it('says an empty selector matches all pods in the namespace', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const selectorRow = (item: any) =>
+      props.extraInfo(item).find((f: any) => String(f.name).endsWith('Selector'));
+
+    const emptySelector = { ...pdb, spec: { ...pdb.spec, selector: {} }, selectors: [] };
+    const { container } = render(<>{selectorRow(emptySelector).value}</>);
+    expect(container.textContent).toBe('All pods in the namespace');
+
+    const noSelector = { ...pdb, selectors: [] };
+    const { container: noSelectorContainer } = render(<>{selectorRow(noSelector).value}</>);
+    expect(noSelectorContainer.textContent).toBe('');
+  });
+
+  it('handles undefined spec and status without throwing', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const unpopulated = { selectors: [] } as any;
+    expect(() => props.extraInfo(unpopulated)).not.toThrow();
+  });
+
   it('returns nothing from extraInfo when there is no item', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
@@ -93,5 +125,28 @@ describe('PDBDetails', () => {
 
     const props = mockDetailsGrid.mock.calls[0][0];
     expect(props.extraInfo(null)).toBeFalsy();
+  });
+
+  it('shows the unhealthy pod eviction policy only when it is set', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const policyRow = (item: any) =>
+      props
+        .extraInfo(item)
+        .find((f: any) => String(f.name).endsWith('Unhealthy Pod Eviction Policy'));
+
+    const withPolicy = policyRow({
+      ...pdb,
+      spec: { ...pdb.spec, unhealthyPodEvictionPolicy: 'AlwaysAllow' },
+    });
+    expect(withPolicy.value).toBe('AlwaysAllow');
+    expect(withPolicy.hide).toBe(false);
+
+    expect(policyRow(pdb).hide).toBe(true);
   });
 });

@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
+import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
@@ -53,6 +54,21 @@ export type WebSocketConnectionRequest<T> = {
    */
   url: string;
 
+  /** Compute an updated URL when an established watch disconnects. */
+  reconnectUrl?: () => string;
+  /** Called when an opted-in watch opens. */
+  onReady?: () => void;
+  /** Called when an established socket closes unexpectedly. */
+  onClose?: (event?: CloseEvent) => void;
+  /** Called when a watch exhausts its retry attempts. */
+  onError?: (error: Error) => void;
+  /** Reconcile a fresh snapshot after the browser hides repeated handshake failures. */
+  onRecoveryNeeded?: () => Promise<string | void>;
+  /** Stable cache owner; isolates recovery and retains its budget across cursors. */
+  recoveryOwner?: object;
+  /** Retired snapshots cannot share a transport with a newer generation. */
+  generation?: number;
+
   /**
    * Callback function that handles incoming messages from the WebSocket.
    * @param data The message payload, typed as T (e.g., K8s Pod, Service, etc.)
@@ -63,8 +79,32 @@ export type WebSocketConnectionRequest<T> = {
 /**
  * Keeps track of open WebSocket connections and active listeners
  */
-const sockets = new Map<string, WebSocket | symbol>();
-const listeners = new Map<string, Array<(update: any) => void>>();
+interface LegacyConnection {
+  socket: WebSocket | symbol;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface RecoveryBudget {
+  id: number;
+  /** Persists across cursor/generation changes; only a successful open resets it. */
+  recoveries: number;
+  error?: Error;
+}
+
+const sockets = new Map<string, LegacyConnection>();
+const listeners = new Map<string, Set<WebSocketConnectionRequest<any>>>();
+let recoveryBudgets = new WeakMap<object, RecoveryBudget>();
+let recoverySequence = 0;
+const MAX_SNAPSHOT_RECOVERIES = 3;
+
+function recoveryBudget(owner: object): RecoveryBudget {
+  let budget = recoveryBudgets.get(owner);
+  if (!budget) {
+    budget = { id: ++recoverySequence, recoveries: 0 };
+    recoveryBudgets.set(owner, budget);
+  }
+  return budget;
+}
 
 /**
  * Create new WebSocket connection to the backend
@@ -81,6 +121,10 @@ export async function openWebSocket<T>(
     type = 'binary',
     cluster = getCluster() ?? '',
     onMessage,
+    onOpen,
+    onClose,
+    onHandshakeFailure,
+    listenerKey,
   }: {
     /**
      * Any additional protocols to include in WebSocket connection
@@ -98,11 +142,18 @@ export async function openWebSocket<T>(
      * Message callback
      */
     onMessage: (data: T) => void;
+    listenerKey?: string;
+    onOpen?: () => void;
+    onClose?: (event: CloseEvent) => void;
+    onHandshakeFailure?: (event: CloseEvent) => void;
   }
 ) {
-  const connectionKey = cluster + url;
   const path = [url];
   const protocols = ['base64.binary.k8s.io', ...(moreProtocols ?? [])];
+  const backendTokenProtocol = getHeadlampWebSocketProtocol();
+  if (backendTokenProtocol !== null) {
+    protocols.push(backendTokenProtocol);
+  }
 
   if (cluster) {
     path.unshift('clusters', cluster);
@@ -122,8 +173,17 @@ export async function openWebSocket<T>(
   const socket = new WebSocket(makeUrl([getBaseWsUrl(), ...path], {}), protocols);
   socket.binaryType = 'arraybuffer';
   socket.addEventListener('message', (body: MessageEvent) => {
-    const data = type === 'json' ? JSON.parse(body.data) : body.data;
-    const callbacks = listeners.get(connectionKey) ?? [onMessage];
+    if (listenerKey && sockets.get(listenerKey)?.socket !== socket) return;
+    let data;
+    try {
+      data = type === 'json' ? JSON.parse(body.data) : body.data;
+    } catch (error) {
+      console.error('WebSocket message parse error:', error);
+      return;
+    }
+    const callbacks = listenerKey
+      ? [...(listeners.get(listenerKey) ?? [])].map(listener => listener.onMessage)
+      : [onMessage];
     callbacks.forEach(callback => {
       try {
         callback(data);
@@ -134,6 +194,15 @@ export async function openWebSocket<T>(
   });
   socket.addEventListener('error', error => {
     console.error('WebSocket error:', error);
+  });
+  let opened = false;
+  socket.addEventListener('open', () => {
+    opened = true;
+    onOpen?.();
+  });
+  socket.addEventListener('close', event => {
+    if (opened) onClose?.(event);
+    else onHandshakeFailure?.(event);
   });
 
   return socket;
@@ -164,71 +233,319 @@ export function useWebSockets<T>({
    */
   type?: 'json' | 'binary';
 }) {
+  const activeConnections = useRef(
+    new Map<string, { observer: WebSocketConnectionRequest<T>; disconnect: () => void }>()
+  );
+  const [credentialVersion, setCredentialVersion] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
+    const handleCredentialChange = (event: Event) => {
+      const cluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
+
+      let changed = false;
+      for (const [key, connection] of activeConnections.current) {
+        if (cluster && connection.observer.cluster !== cluster) continue;
+        connection.disconnect();
+        activeConnections.current.delete(key);
+        changed = true;
+      }
+      if (changed) setCredentialVersion(version => version + 1);
+    };
+    window.addEventListener('headlamp-credentials-changed', handleCredentialChange);
+
+    return () => window.removeEventListener('headlamp-credentials-changed', handleCredentialChange);
+  }, []);
+  useEffect(() => {
+    const active = activeConnections.current;
+    const keyFor = (request: WebSocketConnectionRequest<T>) => {
+      const owner = request.recoveryOwner ?? request.onRecoveryNeeded;
+      return JSON.stringify([
+        request.cluster,
+        request.url,
+        owner ? recoveryBudget(owner).id : null,
+        request.generation ?? 0,
+        protocols,
+        type,
+      ]);
+    };
 
     /** Open a connection to websocket */
-    function connect({ cluster, url, onMessage }: WebSocketConnectionRequest<T>) {
-      const connectionKey = cluster + url;
+    function connect(request: WebSocketConnectionRequest<T>) {
+      const { cluster, url, onMessage } = request;
+      const owner = request.recoveryOwner ?? request.onRecoveryNeeded;
+      const budget = owner ? recoveryBudget(owner) : undefined;
+      const connectionKey = keyFor(request);
+      const observer = { ...request };
+      const observers = listeners.get(connectionKey) ?? new Set();
+      observers.add(observer);
+      listeners.set(connectionKey, observers);
+      const existing = sockets.get(connectionKey);
+      const connection: LegacyConnection = existing ?? { socket: Symbol('pendingWebSocket') };
+      let failures = 0;
+      let onlineRetry: (() => void) | undefined;
 
-      // Always register the current listener, even when reusing an existing socket.
-      listeners.set(connectionKey, [...(listeners.get(connectionKey) ?? []), onMessage]);
+      function current(socket: WebSocket | symbol) {
+        return (
+          sockets.get(connectionKey) === connection &&
+          connection.socket === socket &&
+          !!listeners.get(connectionKey)?.size
+        );
+      }
 
-      if (!sockets.has(connectionKey)) {
-        // Mark socket as pending, so we don't open more than one
+      function notifyError(error: Error) {
+        if (budget) budget.error = error;
+        for (const listener of listeners.get(connectionKey) ?? []) {
+          try {
+            listener.onError?.(error);
+          } catch (error) {
+            console.error('WebSocket error listener failed:', error);
+          }
+        }
+      }
+
+      function notifyClose(event: CloseEvent) {
+        for (const listener of listeners.get(connectionKey) ?? []) {
+          try {
+            listener.onClose?.(event);
+          } catch (error) {
+            console.error('WebSocket close listener failed:', error);
+          }
+        }
+      }
+
+      function stop(error: Error) {
+        console.error('Kubernetes watch recovery stopped:', error);
+        sockets.delete(connectionKey);
+        if (connection.timer) clearTimeout(connection.timer);
+        notifyError(error);
+      }
+
+      function retry(socket: WebSocket | symbol, error: Error) {
+        if (!current(socket)) return;
+        if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
+          stop(
+            new Error(
+              `Kubernetes watch recovery exhausted after ${MAX_SNAPSHOT_RECOVERIES} snapshots: ${error.message}`
+            )
+          );
+          return;
+        }
+        if (!observer.reconnectUrl || (failures >= 3 && !observer.onRecoveryNeeded)) {
+          stop(error);
+          return;
+        }
+        if (failures >= 3 && observer.onRecoveryNeeded) {
+          const pendingRecovery = Symbol('recoveringWebSocket');
+          connection.socket = pendingRecovery;
+          if (budget) budget.recoveries++;
+          notifyError(error);
+          Promise.resolve()
+            .then(() => {
+              if (!current(pendingRecovery)) return;
+              return observer.onRecoveryNeeded?.();
+            })
+            .then(nextUrl => {
+              if (!current(pendingRecovery)) return;
+              if (nextUrl) dial(nextUrl);
+              else sockets.delete(connectionKey);
+            })
+            .catch(error => {
+              if (!current(pendingRecovery)) return;
+              console.error('Failed to recover Kubernetes watch:', error);
+              stop(error instanceof Error ? error : new Error(String(error)));
+            });
+          return;
+        }
+        const delay = 1000 * 2 ** failures;
+        failures++;
+        connection.timer = setTimeout(() => {
+          connection.timer = undefined;
+          if (current(socket) && observer.reconnectUrl) dial(observer.reconnectUrl());
+        }, delay);
+      }
+
+      function dial(dialUrl: string) {
         const pendingSocket = Symbol('pendingWebSocket');
-        sockets.set(connectionKey, pendingSocket);
+        connection.socket = pendingSocket;
+        sockets.set(connectionKey, connection);
 
-        openWebSocket(url, { protocols, type, cluster, onMessage })
-          .then(socket => {
-            // A newer connection replaced this pending one while it was opening.
-            if (sockets.get(connectionKey) !== pendingSocket) {
-              socket.close();
+        openWebSocket(dialUrl, {
+          protocols,
+          type,
+          cluster,
+          onMessage,
+          listenerKey: connectionKey,
+          onOpen: () => {
+            if (!current(connection.socket)) return;
+            failures = 0;
+            if (onlineRetry) {
+              window.removeEventListener('online', onlineRetry);
+              onlineRetry = undefined;
+            }
+            if (budget) {
+              budget.recoveries = 0;
+              budget.error = undefined;
+            }
+            for (const listener of listeners.get(connectionKey) ?? []) {
+              try {
+                listener.onReady?.();
+              } catch (error) {
+                console.error('WebSocket readiness listener failed:', error);
+              }
+            }
+          },
+          onHandshakeFailure: event => {
+            if (sockets.get(connectionKey) !== connection || !listeners.get(connectionKey)?.size)
+              return;
+            const failedSocket = Symbol('failedWebSocket');
+            connection.socket = failedSocket;
+            if (observer.reconnectUrl) {
+              retry(failedSocket, new Error('Kubernetes watch handshake failed'));
               return;
             }
-
-            // All listeners unsubscribed while the socket was opening.
-            if ((listeners.get(connectionKey)?.length ?? 0) === 0) {
-              socket.close();
+            failures++;
+            if (failures >= 3 && observer.onRecoveryNeeded) {
+              if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
+                stop(
+                  new Error(
+                    `Kubernetes watch recovery exhausted after ${MAX_SNAPSHOT_RECOVERIES} snapshots`
+                  )
+                );
+                return;
+              }
+              const pendingRecovery = Symbol('recoveringWebSocket');
+              connection.socket = pendingRecovery;
+              if (budget) budget.recoveries++;
+              const error = new Error('Kubernetes watch handshake failed repeatedly');
+              notifyError(error);
+              Promise.resolve()
+                .then(() => {
+                  if (!current(pendingRecovery)) return;
+                  return observer.onRecoveryNeeded?.();
+                })
+                .then(nextUrl => {
+                  if (!current(pendingRecovery)) return;
+                  if (nextUrl) dial(nextUrl);
+                  else sockets.delete(connectionKey);
+                })
+                .catch(error => {
+                  if (!current(pendingRecovery)) return;
+                  stop(error instanceof Error ? error : new Error(String(error)));
+                });
+              return;
+            }
+            if (failures >= 3 && [...(listeners.get(connectionKey) ?? [])].some(it => it.onClose)) {
+              notifyClose(event);
               sockets.delete(connectionKey);
               return;
             }
+            if (connection.timer) clearTimeout(connection.timer);
+            connection.timer = setTimeout(() => {
+              connection.timer = undefined;
+              if (current(failedSocket)) dial(observer.reconnectUrl?.() ?? url);
+            }, 5000);
+            onlineRetry = () => {
+              if (!current(failedSocket)) return;
+              if (connection.timer) clearTimeout(connection.timer);
+              connection.timer = undefined;
+              window.removeEventListener('online', onlineRetry!);
+              onlineRetry = undefined;
+              dial(observer.reconnectUrl?.() ?? url);
+            };
+            window.addEventListener('online', onlineRetry, { once: true });
+          },
+          onClose: event => {
+            notifyClose(event);
+            retry(connection.socket, new Error('Kubernetes watch disconnected'));
+          },
+        })
+          .then(socket => {
+            if (!current(pendingSocket)) {
+              socket.close();
+              return;
+            }
 
-            sockets.set(connectionKey, socket);
+            connection.socket = socket;
           })
           .catch(err => {
-            if (sockets.get(connectionKey) === pendingSocket) {
-              sockets.delete(connectionKey);
-            }
+            retry(pendingSocket, err instanceof Error ? err : new Error(String(err)));
             console.error(err);
           });
       }
 
-      return () => {
-        const connectionKey = cluster + url;
+      if (budget?.error) {
+        try {
+          observer.onError?.(budget.error);
+        } catch (error) {
+          console.error('WebSocket error listener failed:', error);
+        }
+      }
+      if (!existing) dial(url);
+      else if (
+        typeof existing.socket !== 'symbol' &&
+        existing.socket.readyState === WebSocket.OPEN
+      ) {
+        try {
+          observer.onReady?.();
+        } catch (error) {
+          console.error('WebSocket readiness listener failed:', error);
+        }
+      }
 
-        // Clean up the listener
-        const newListeners = listeners.get(connectionKey)?.filter(it => it !== onMessage) ?? [];
-        listeners.set(connectionKey, newListeners);
-
-        // No one is listening to the connection
-        // so we can close it
-        if (newListeners.length === 0) {
+      const disconnect = () => {
+        const remaining = listeners.get(connectionKey);
+        remaining?.delete(observer);
+        if (remaining?.size === 0) {
+          listeners.delete(connectionKey);
           const maybeExisting = sockets.get(connectionKey);
           if (maybeExisting) {
-            if (typeof maybeExisting !== 'symbol') {
-              maybeExisting.close();
-            }
             sockets.delete(connectionKey);
+            if (maybeExisting.timer) clearTimeout(maybeExisting.timer);
+            if (onlineRetry) window.removeEventListener('online', onlineRetry);
+            if (typeof maybeExisting.socket !== 'symbol') maybeExisting.socket.close();
           }
         }
       };
+      return { observer, disconnect };
     }
 
-    const disconnectCallbacks = connections.map(endpoint => connect(endpoint));
-
+    const occurrences = new Map<string, number>();
+    const requestedEntries = enabled
+      ? connections.map(request => {
+          const key = keyFor(request);
+          const occurrence = occurrences.get(key) ?? 0;
+          occurrences.set(key, occurrence + 1);
+          return { key: JSON.stringify([key, occurrence]), request };
+        })
+      : [];
+    const requested = new Set(requestedEntries.map(entry => entry.key));
+    for (const [key, connection] of active) {
+      if (!requested.has(key)) {
+        connection.disconnect();
+        active.delete(key);
+      }
+    }
+    for (const { key, request } of requestedEntries) {
+      const existing = active.get(key);
+      if (existing) Object.assign(existing.observer, request);
+      else active.set(key, connect(request));
+    }
+  }, [enabled, type, connections, protocols, credentialVersion]);
+  useEffect(() => {
+    const active = activeConnections.current;
     return () => {
-      disconnectCallbacks.forEach(fn => fn());
+      active.forEach(connection => connection.disconnect());
+      active.clear();
     };
-  }, [enabled, type, connections, protocols]);
+  }, []);
+}
+
+export function resetWebSocketsForTesting(): void {
+  for (const connection of sockets.values()) {
+    if (connection.timer) clearTimeout(connection.timer);
+    if (typeof connection.socket !== 'symbol') connection.socket.close();
+  }
+  sockets.clear();
+  listeners.clear();
+  recoveryBudgets = new WeakMap<object, RecoveryBudget>();
+  recoverySequence = 0;
 }

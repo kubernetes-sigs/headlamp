@@ -14,7 +14,25 @@
  * limitations under the License.
  */
 
-import { ClusterSettings, loadClusterSettings, storeClusterSettings } from './clusterSettings';
+import {
+  ALLOWED_NAMESPACES_SELECTOR_MAX_AGE_MS,
+  clearResolvedAllowedNamespaces,
+  ClusterSettings,
+  getCombinedAllowedNamespaces,
+  getDiscoveredNamespaces,
+  getDiscoveredNamespacesVersion,
+  getDiscoveryGeneration,
+  hasAllowedNamespacesRestriction,
+  isResolvedAllowedNamespacesStale,
+  loadClusterSettings,
+  loadResolvedAllowedNamespaces,
+  resetDiscoveredNamespaces,
+  setDiscoveredNamespaces,
+  storeClusterSettings,
+  storeResolvedAllowedNamespaces,
+  subscribeDiscoveredNamespaces,
+  subscribeToClusterSettings,
+} from './clusterSettings';
 
 describe('clusterSettings', () => {
   beforeEach(() => {
@@ -22,6 +40,45 @@ describe('clusterSettings', () => {
   });
 
   describe('storeClusterSettings', () => {
+    it('subscribes to cross-tab namespace settings and cache changes, filters unrelated storage, and cleans up', () => {
+      const listener = vi.fn();
+      const unsubscribe = subscribeToClusterSettings(listener);
+      const storageEvent = (key: string | null, storageArea: Storage = localStorage) => {
+        const event = new StorageEvent('storage', { key });
+        // The test storage is not a native jsdom Storage.
+        Object.defineProperty(event, 'storageArea', { value: storageArea });
+        window.dispatchEvent(event);
+      };
+
+      storageEvent('cluster_settings.prod');
+      storageEvent('cluster_allowed_namespaces_selector_cache.prod');
+      storageEvent(null);
+      const relevantNotifications = listener.mock.calls.length;
+      storageEvent('unrelated');
+      storageEvent('cluster_settings.prod', sessionStorage);
+      const notificationsAfterUnrelatedEvents = listener.mock.calls.length;
+
+      unsubscribe();
+      storageEvent('cluster_settings.prod');
+      storageEvent(null);
+      expect(relevantNotifications).toBe(3);
+      expect(notificationsAfterUnrelatedEvents).toBe(3);
+      expect(listener).toHaveBeenCalledTimes(3);
+    });
+
+    it('notifies subscribers after persisting settings and stops notifying after unsubscribe', () => {
+      const observed: ClusterSettings[] = [];
+      const unsubscribe = subscribeToClusterSettings(() =>
+        observed.push(loadClusterSettings('prod'))
+      );
+
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      unsubscribe();
+      storeClusterSettings('prod', {});
+
+      expect(observed).toEqual([{ allowedNamespacesSelector: 'team=frontend' }]);
+    });
+
     it('writes the settings under cluster_settings.<name>', () => {
       const settings: ClusterSettings = { defaultNamespace: 'kube-system' };
 
@@ -149,6 +206,204 @@ describe('clusterSettings', () => {
       expect(consoleWarnSpy).toHaveBeenCalledTimes(3);
 
       consoleWarnSpy.mockRestore();
+    });
+  });
+
+  describe('resolved allowed namespaces cache', () => {
+    it('round-trips the selector, sorted/deduplicated namespaces and a timestamp', () => {
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['b', 'a', 'b']);
+
+      const cache = loadResolvedAllowedNamespaces('prod');
+      expect(cache?.selector).toBe('team=frontend');
+      expect(cache?.namespaces).toEqual(['a', 'b']);
+      expect(typeof cache?.resolvedAt).toBe('number');
+    });
+
+    it('returns null when nothing is stored', () => {
+      expect(loadResolvedAllowedNamespaces('never-stored')).toBeNull();
+    });
+
+    it('returns null and does not throw when the stored payload is malformed', () => {
+      localStorage.setItem('cluster_allowed_namespaces_selector_cache.prod', '{not json');
+      expect(loadResolvedAllowedNamespaces('prod')).toBeNull();
+
+      localStorage.setItem(
+        'cluster_allowed_namespaces_selector_cache.prod',
+        JSON.stringify({ selector: 'team=frontend' })
+      );
+      expect(loadResolvedAllowedNamespaces('prod')).toBeNull();
+    });
+
+    it('is a no-op when the cluster name is empty', () => {
+      storeResolvedAllowedNamespaces('', 'team=frontend', ['a']);
+      expect(localStorage.getItem('cluster_allowed_namespaces_selector_cache.')).toBeNull();
+    });
+
+    it('clears the cache', () => {
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['a']);
+      clearResolvedAllowedNamespaces('prod');
+      expect(loadResolvedAllowedNamespaces('prod')).toBeNull();
+    });
+  });
+
+  describe('getCombinedAllowedNamespaces', () => {
+    it('returns an empty list when nothing is configured', () => {
+      expect(getCombinedAllowedNamespaces('prod')).toEqual([]);
+    });
+
+    it('returns the manually configured namespaces', () => {
+      storeClusterSettings('prod', { allowedNamespaces: ['b', 'a'] });
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a', 'b']);
+    });
+
+    it('includes the resolved namespaces when the cache matches the configured selector', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['b', 'a']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a', 'b']);
+    });
+
+    it('merges, deduplicates and sorts the manual and resolved lists', () => {
+      storeClusterSettings('prod', {
+        allowedNamespaces: ['c', 'a'],
+        allowedNamespacesSelector: 'team=frontend',
+      });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['b', 'a']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a', 'b', 'c']);
+    });
+
+    it('ignores a cache that was resolved for a different selector', () => {
+      storeClusterSettings('prod', {
+        allowedNamespaces: ['a'],
+        allowedNamespacesSelector: 'team=backend',
+      });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['x', 'y']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a']);
+    });
+
+    it('ignores the cache when no selector is configured', () => {
+      storeClusterSettings('prod', { allowedNamespaces: ['a'] });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['x', 'y']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a']);
+    });
+  });
+
+  describe('hasAllowedNamespacesRestriction', () => {
+    it('is false when no allowed namespaces are configured', () => {
+      storeClusterSettings('prod', { allowedNamespaces: [] });
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(false);
+    });
+
+    it('is true when allowed namespaces are configured explicitly', () => {
+      storeClusterSettings('prod', { allowedNamespaces: ['team-a'] });
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(true);
+    });
+
+    it('is true when a selector is configured but resolves to no namespaces', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', []);
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(true);
+    });
+  });
+
+  describe('discovered namespaces', () => {
+    afterEach(() => {
+      setDiscoveredNamespaces('prod', null);
+      setDiscoveredNamespaces('dev', null);
+    });
+
+    it('are used when no namespaces are configured', () => {
+      setDiscoveredNamespaces('prod', ['b', 'a', 'a']);
+      expect(getDiscoveredNamespaces('prod')).toEqual(['a', 'b']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['a', 'b']);
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(true);
+    });
+
+    it('restrict the cluster even when empty', () => {
+      setDiscoveredNamespaces('prod', []);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual([]);
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(true);
+    });
+
+    it('are ignored when namespaces are configured manually', () => {
+      storeClusterSettings('prod', { allowedNamespaces: ['manual'] });
+      setDiscoveredNamespaces('prod', ['discovered']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['manual']);
+    });
+
+    it('are ignored when a selector is configured', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['selected']);
+      setDiscoveredNamespaces('prod', ['discovered']);
+      expect(getCombinedAllowedNamespaces('prod')).toEqual(['selected']);
+    });
+
+    it('can be cleared', () => {
+      setDiscoveredNamespaces('prod', ['a']);
+      setDiscoveredNamespaces('prod', null);
+      expect(getDiscoveredNamespaces('prod')).toBeUndefined();
+      expect(hasAllowedNamespacesRestriction('prod')).toBe(false);
+    });
+
+    it('notifies subscribers on changes only', () => {
+      const listener = vi.fn();
+      const unsubscribe = subscribeDiscoveredNamespaces(listener);
+      const version = getDiscoveredNamespacesVersion();
+
+      setDiscoveredNamespaces('prod', ['b', 'a']);
+      setDiscoveredNamespaces('prod', ['a', 'b']);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(getDiscoveredNamespacesVersion()).toBe(version + 1);
+
+      unsubscribe();
+      setDiscoveredNamespaces('prod', null);
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('reset clears one or all clusters and starts a new generation', () => {
+      const generation = getDiscoveryGeneration();
+      setDiscoveredNamespaces('prod', ['a']);
+      setDiscoveredNamespaces('dev', ['b']);
+
+      resetDiscoveredNamespaces('prod');
+      expect(getDiscoveredNamespaces('prod')).toBeUndefined();
+      expect(getDiscoveredNamespaces('dev')).toEqual(['b']);
+      expect(getDiscoveryGeneration()).toBe(generation + 1);
+
+      resetDiscoveredNamespaces();
+      expect(getDiscoveredNamespaces('dev')).toBeUndefined();
+      expect(getDiscoveryGeneration()).toBe(generation + 2);
+    });
+  });
+
+  describe('isResolvedAllowedNamespacesStale', () => {
+    it('is false when no selector is configured', () => {
+      storeClusterSettings('prod', {});
+      expect(isResolvedAllowedNamespacesStale('prod')).toBe(false);
+    });
+
+    it('is true when a selector is configured but nothing is cached', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      expect(isResolvedAllowedNamespacesStale('prod')).toBe(true);
+    });
+
+    it('is true when the cache was resolved for a different selector', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=backend' });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['a']);
+      expect(isResolvedAllowedNamespacesStale('prod')).toBe(true);
+    });
+
+    it('is false for a fresh, matching cache and true once it is too old', () => {
+      storeClusterSettings('prod', { allowedNamespacesSelector: 'team=frontend' });
+      storeResolvedAllowedNamespaces('prod', 'team=frontend', ['a']);
+      const resolvedAt = loadResolvedAllowedNamespaces('prod')!.resolvedAt;
+
+      expect(isResolvedAllowedNamespacesStale('prod', resolvedAt + 1000)).toBe(false);
+      expect(
+        isResolvedAllowedNamespacesStale(
+          'prod',
+          resolvedAt + ALLOWED_NAMESPACES_SELECTOR_MAX_AGE_MS + 1
+        )
+      ).toBe(true);
     });
   });
 });

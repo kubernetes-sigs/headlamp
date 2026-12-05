@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { HeadlampPage } from './headlampPage';
 
 let headlampPage: HeadlampPage;
@@ -23,10 +23,6 @@ test.beforeEach(async ({ page }) => {
   headlampPage = new HeadlampPage(page);
 
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
-});
-
-test('plugin settings page should have a title', async () => {
-  await headlampPage.navigateTopage('/settings/plugins', /Plugins/);
 });
 
 test('plugin settings page should have a table', async () => {
@@ -38,10 +34,12 @@ test('plugin settings page should have a table', async () => {
   await headlampPage.a11y();
 });
 
-test('pod counter plugin should have setting option', async () => {
+test('pod counter plugin should have setting option', async ({ page }) => {
   const pluginName = 'headlamp-pod-counter';
 
   await headlampPage.navigateTopage('/settings/plugins', /Plugin/);
+  const pluginRow = page.getByRole('row').filter({ hasText: pluginName });
+  await expect(pluginRow).toBeVisible();
   await headlampPage.clickOnPlugin(pluginName);
   await headlampPage.hasTitleContaining(/Plugin Details/);
   await headlampPage.checkPageContent('Custom Error Message');

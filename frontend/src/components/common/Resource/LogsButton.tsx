@@ -55,7 +55,10 @@ import { LogViewer } from '../LogViewer';
 import { LightTooltip } from '../Tooltip';
 import { ALL_SEVERITIES, filterLogsBySeverity, LogSeverity } from './logSeverityFilter';
 
-// Component props interface
+export interface WorkloadLogsProps {
+  item: KubeObject;
+}
+
 interface LogsButtonProps {
   item: KubeObject | null;
 }
@@ -92,7 +95,10 @@ const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
   paddingRight: theme.spacing(2),
 }));
 
-function LogsButtonContent({ item }: LogsButtonProps) {
+/**
+ * Workload log controls and output for embedding outside the Activity view.
+ */
+export function WorkloadLogs({ item }: WorkloadLogsProps) {
   const [pods, setPods] = useState<Pod[]>([]);
   const [selectedPodIndex, setSelectedPodIndex] = useState<number | 'all'>('all');
   const [selectedContainer, setSelectedContainer] = useState('');
@@ -109,26 +115,25 @@ function LogsButtonContent({ item }: LogsButtonProps) {
   );
   const [follow, setFollow] = useLocalStorageState<boolean>('headlamp.logs.follow', true);
   const [lines, setLines] = useState<number>(100);
+  // Time window in seconds. 0 means all time (no limit).
+  const [sinceSeconds, setSinceSeconds] = useState<number>(0);
   const [showPrevious, setShowPrevious] = React.useState<boolean>(false);
   const [showReconnectButton, setShowReconnectButton] = useState(false);
-  const [selectedSeverities, setSelectedSeverities] = useState<LogSeverity[]>(() => {
-    try {
-      const stored = localStorage.getItem('headlamp.logs.severityFilter');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Normalize and validate against ALL_SEVERITIES
-          const validSeverities = parsed.filter(s => ALL_SEVERITIES.includes(s as LogSeverity));
-          if (validSeverities.length > 0) {
-            return validSeverities as LogSeverity[];
-          }
-        }
+  const [reconnectCount, setReconnectCount] = useState(0);
+  const [storedSeverities, setStoredSeverities] = useLocalStorageState<LogSeverity[]>(
+    'headlamp.logs.severityFilter',
+    [...ALL_SEVERITIES]
+  );
+
+  const selectedSeverities = React.useMemo(() => {
+    if (Array.isArray(storedSeverities) && storedSeverities.length > 0) {
+      const validSeverities = storedSeverities.filter(s => ALL_SEVERITIES.includes(s));
+      if (validSeverities.length > 0) {
+        return validSeverities;
       }
-    } catch {
-      // ignore parse errors
     }
     return [...ALL_SEVERITIES];
-  });
+  }, [storedSeverities]);
 
   const xtermRef = React.useRef<XTerminal | null>(null);
   const processLogsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,9 +146,14 @@ function LogsButtonContent({ item }: LogsButtonProps) {
 
   // Re-render xterm when selectedSeverities changes without restarting the stream
   useEffect(() => {
-    if (xtermRef.current && logs.logs.length > 0) {
+    // Only the entries up to lastLineShown have reached the terminal: a drain can still
+    // have frames queued for the rest. Rewriting the whole batch here would leave those
+    // frames appending their entries a second time, duplicating the tail.
+    const shown = logs.logs.slice(0, logs.lastLineShown + 1);
+
+    if (xtermRef.current && shown.length > 0) {
       xtermRef.current.clear();
-      const filtered = filterLogsBySeverity(logs.logs, selectedSeverities);
+      const filtered = filterLogsBySeverity(shown, selectedSeverities);
       xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -187,7 +197,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
           throw new Error(t('translation|Invalid response from server'));
         }
 
-        return response.items.map((podData: any) => new Pod(podData));
+        return response.items.map((podData: any) => new Pod(podData, item.cluster));
       } catch (error) {
         console.error('Error in getRelatedPods:', error);
         throw new Error(
@@ -201,6 +211,11 @@ function LogsButtonContent({ item }: LogsButtonProps) {
   // Event handlers for log viewing options
   function handleLinesChange(event: any) {
     setLines(event.target.value);
+  }
+
+  function handleSinceChange(event: any) {
+    setSinceSeconds(event.target.value);
+    clearLogs();
   }
 
   function handleTimestampsChange() {
@@ -278,6 +293,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
     if (pods.length && selectedContainer) {
       setShowReconnectButton(false);
       setLogs({ logs: [], lastLineShown: -1 });
+      setReconnectCount(count => count + 1);
     }
   }
 
@@ -335,6 +351,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
           },
           {
             tailLines: lines,
+            sinceSeconds: sinceSeconds || undefined,
             showPrevious,
             showTimestamps,
             follow,
@@ -348,7 +365,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
 
       return () => cleanups.forEach(cleanup => cleanup());
     },
-    [clearLogs, lines, showPrevious, showTimestamps, follow]
+    [clearLogs, lines, sinceSeconds, showPrevious, showTimestamps, follow]
   );
 
   // Effect for fetching and updating logs
@@ -358,6 +375,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
     }
 
     let cleanup: (() => void) | null = null;
+    let cancelDrain: (() => void) | null = null;
     let isSubscribed = true;
 
     // Handle paused logs state - avoid fetching new logs
@@ -373,50 +391,62 @@ function LogsButtonContent({ item }: LogsButtonProps) {
       const pod = pods[selectedPodIndex as number];
       if (pod) {
         let lastLogLength = 0;
+        let latestLogs: string[] = [];
+        let drainHandle: number | null = null;
+
+        // Write the entries that have not been displayed yet in bounded chunks, yielding
+        // to the browser between them. A single callback can carry more entries than one
+        // chunk holds, so keep scheduling frames until everything has been drained,
+        // otherwise the tail of a large batch would stay undisplayed once the stream ends.
+        const drain = () => {
+          drainHandle = null;
+
+          const terminalRef = xtermRef.current;
+          if (!isSubscribed || !terminalRef || lastLogLength >= latestLogs.length) return;
+
+          const CHUNK_SIZE = 1000; // Process 1000 lines at a time
+          const startIdx = lastLogLength;
+          const endIdx = Math.min(startIdx + CHUNK_SIZE, latestLogs.length);
+
+          // Apply severity filter to the new chunk using the ref to avoid effect restart
+          const chunk = latestLogs.slice(startIdx, endIdx);
+          const filteredChunk = filterLogsBySeverity(chunk, selectedSeveritiesRef.current);
+          terminalRef.write(filteredChunk.join('').replaceAll('\n', '\r\n'));
+          lastLogLength = endIdx;
+
+          setLogs({
+            logs: latestLogs, // Keep raw logs for downloads
+            lastLineShown: endIdx - 1,
+          });
+
+          // If there are more logs to process, schedule them for the next frame
+          if (lastLogLength < latestLogs.length) {
+            drainHandle = requestAnimationFrame(drain);
+          }
+        };
+
+        cancelDrain = () => {
+          if (drainHandle !== null) {
+            cancelAnimationFrame(drainHandle);
+            drainHandle = null;
+          }
+        };
+
         cleanup = pod.getLogs(
           selectedContainer,
           ({ logs: newLogs }: { logs: string[]; hasJsonLogs?: boolean }) => {
             if (!isSubscribed) return;
 
-            setLogs(current => {
-              const terminalRef = xtermRef.current;
-              if (!terminalRef) return current;
+            latestLogs = newLogs;
 
-              // Only process new logs in chunks for better performance
-              if (newLogs.length > lastLogLength) {
-                const CHUNK_SIZE = 1000; // Process 1000 lines at a time
-                const startIdx = lastLogLength;
-                const endIdx = Math.min(startIdx + CHUNK_SIZE, newLogs.length);
-
-                // Apply severity filter to the new chunk using the ref to avoid effect restart
-                const chunk = newLogs.slice(startIdx, endIdx);
-                const filteredChunk = filterLogsBySeverity(chunk, selectedSeveritiesRef.current);
-                const filteredContent = filteredChunk.join('').replaceAll('\n', '\r\n');
-
-                terminalRef.write(filteredContent);
-                lastLogLength = endIdx;
-
-                // If there are more logs to process, schedule them for the next frame
-                if (endIdx < newLogs.length) {
-                  requestAnimationFrame(() => {
-                    setLogs(current => ({
-                      ...current,
-                      logs: newLogs, // Keep raw logs for downloads
-                      lastLineShown: endIdx - 1,
-                    }));
-                  });
-                  return current;
-                }
-              }
-
-              return {
-                logs: newLogs, // Keep raw logs
-                lastLineShown: newLogs.length - 1,
-              };
-            });
+            // A drain is already in flight; it picks the new entries up on its next frame.
+            if (drainHandle === null) {
+              drain();
+            }
           },
           {
             tailLines: lines,
+            sinceSeconds: sinceSeconds || undefined,
             showPrevious,
             showTimestamps,
             follow,
@@ -432,6 +462,9 @@ function LogsButtonContent({ item }: LogsButtonProps) {
 
     return () => {
       isSubscribed = false;
+      if (cancelDrain) {
+        cancelDrain();
+      }
       if (cleanup) {
         cleanup();
       }
@@ -440,7 +473,9 @@ function LogsButtonContent({ item }: LogsButtonProps) {
   }, [
     selectedPodIndex,
     selectedContainer,
+    reconnectCount,
     lines,
+    sinceSeconds,
     showPrevious,
     showTimestamps,
     follow,
@@ -559,6 +594,25 @@ function LogsButtonContent({ item }: LogsButtonProps) {
         </Select>
       </FormControl>
 
+      {/* Since (time window) selector */}
+      <FormControl sx={{ minWidth: 140 }}>
+        <InputLabel id={`${selectLabelId}-since-label`}>{t('translation|Since')}</InputLabel>
+        <Select
+          labelId={`${selectLabelId}-since-label`}
+          id={`${selectLabelId}-since`}
+          label={t('translation|Since')}
+          value={sinceSeconds}
+          onChange={handleSinceChange}
+        >
+          <MenuItem value={0}>{t('translation|All time')}</MenuItem>
+          <MenuItem value={300}>{t('translation|Last 5 minutes')}</MenuItem>
+          <MenuItem value={900}>{t('translation|Last 15 minutes')}</MenuItem>
+          <MenuItem value={3600}>{t('translation|Last hour')}</MenuItem>
+          <MenuItem value={21600}>{t('translation|Last 6 hours')}</MenuItem>
+          <MenuItem value={86400}>{t('translation|Last 24 hours')}</MenuItem>
+        </Select>
+      </FormControl>
+
       {/* Severity filter dropdown */}
       <FormControl sx={{ minWidth: 140 }}>
         <InputLabel id={`${selectLabelId}-severity-label`}>{t('translation|Severity')}</InputLabel>
@@ -570,8 +624,7 @@ function LogsButtonContent({ item }: LogsButtonProps) {
           onChange={event => {
             const value = event.target.value as LogSeverity[];
             if (value.length > 0) {
-              setSelectedSeverities(value);
-              localStorage.setItem('headlamp.logs.severityFilter', JSON.stringify(value));
+              setStoredSeverities(value);
             }
           }}
           label={t('translation|Severity')}
@@ -691,7 +744,7 @@ export function launchWorkloadLogs(
     icon: <Icon icon="mdi:file-document-box-outline" width="100%" height="100%" />,
     cluster: item.cluster,
     location: 'full',
-    content: <LogsButtonContent item={item} />,
+    content: <WorkloadLogs item={item} />,
   });
   dispatchHeadlampEvent?.({
     type: HeadlampEventType.LOGS,

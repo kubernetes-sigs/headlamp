@@ -15,6 +15,7 @@
  */
 
 import { Icon } from '@iconify/react';
+import { useSnackbar } from 'notistack';
 import React, { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/cluster';
@@ -31,8 +32,22 @@ export interface ViewButtonProps {
   buttonStyle?: ButtonStyle;
 }
 
+/** Returns a YAML viewer placement suitable for the current viewport width. */
+function getActivityLocation() {
+  if (window.innerWidth >= 1280) {
+    return 'split-right-wide' as const;
+  }
+
+  if (window.innerWidth >= 600) {
+    return 'window-medium' as const;
+  }
+
+  return 'full' as const;
+}
+
 function ViewButton({ item, buttonStyle, initialToggle }: ViewButtonProps) {
   const { t } = useTranslation();
+  const { enqueueSnackbar } = useSnackbar();
   const activityId = 'yaml-' + item.metadata.uid;
   const launchRequestRef = React.useRef(0);
 
@@ -56,6 +71,12 @@ function ViewButton({ item, buttonStyle, initialToggle }: ViewButtonProps) {
         },
         err
       );
+      if (item.kind === 'Secret' && 'dataCount' in item.jsonData) {
+        enqueueSnackbar(t('translation|Failed to load resources'), {
+          variant: 'error',
+        });
+        return;
+      }
     }
 
     if (requestId !== launchRequestRef.current) {
@@ -68,7 +89,7 @@ function ViewButton({ item, buttonStyle, initialToggle }: ViewButtonProps) {
       title: editorItem.metadata.name,
       cluster: editorItem.cluster,
       icon: <Icon icon="mdi:eye" />,
-      location: 'window',
+      location: getActivityLocation(),
       content: (
         <EditorDialog
           noDialog
@@ -80,7 +101,7 @@ function ViewButton({ item, buttonStyle, initialToggle }: ViewButtonProps) {
         />
       ),
     });
-  }, [activityId, item]);
+  }, [activityId, enqueueSnackbar, item, t]);
 
   const initialToggleRef = React.useRef(initialToggle);
 

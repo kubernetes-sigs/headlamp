@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
-import { useQuery } from '@tanstack/react-query';
-import React, { useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useEffect, useRef } from 'react';
+import { getCluster } from '../../../lib/cluster';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { KubeObjectClass } from '../../../lib/k8s/KubeObject';
+import { registerIdentityQueryClient } from '../../../lib/queryClient';
+import { getClusterIdentityGeneration } from '../../../lib/queryClient';
 
 /** List of valid request verbs. See https://kubernetes.io/docs/reference/access-authn-authz/authorization/#determine-the-request-verb. */
 const VALID_AUTH_VERBS = [
@@ -40,6 +43,8 @@ export interface AuthVisibleProps extends React.PropsWithChildren<{}> {
   subresource?: string;
   /** The namespace for which we're checking the permission, if applied. This is mostly useful when checking "creation" using a resource class, instead of an instance. */
   namespace?: string;
+  /** The cluster to check the permission in. Defaults to the item's cluster, or the current one. This is mostly useful when checking "creation" using a resource class, which belongs to no cluster. */
+  cluster?: string;
   /** Callback for when an error occurs.
    * @param err The error that occurred.
    */
@@ -55,8 +60,11 @@ export interface AuthVisibleProps extends React.PropsWithChildren<{}> {
  */
 export default function AuthVisible(props: AuthVisibleProps) {
   const { item, authVerb, subresource, namespace, onError, onAuthResult, children } = props;
+  const { cluster: clusterProp } = props;
+  const queryClient = useQueryClient();
 
   const isAuthVerbValid = VALID_AUTH_VERBS.includes(authVerb);
+  useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
 
   useEffect(() => {
     if (!isAuthVerbValid) {
@@ -66,6 +74,8 @@ export default function AuthVisible(props: AuthVisibleProps) {
 
   const itemClass: KubeObjectClass | null = (item as KubeObject)?._class?.() ?? item;
   const itemName = (item as KubeObject)?.getName?.();
+  const itemNamespace = (item as KubeObject)?.getNamespace?.();
+  const cluster = clusterProp ?? (item as KubeObject)?.cluster ?? getCluster();
 
   const { data } = useQuery<any>({
     enabled: !!item && isAuthVerbValid,
@@ -77,28 +87,35 @@ export default function AuthVisible(props: AuthVisibleProps) {
       authVerb,
       subresource,
       namespace,
+      itemNamespace,
+      cluster,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const identityGeneration = getClusterIdentityGeneration(cluster ?? '');
       try {
         const res = await item!.getAuthorization(
           authVerb,
           { subresource, namespace },
-          (item as any).cluster
+          cluster ?? undefined
         );
         return res;
       } catch (e: any) {
-        onError?.(e);
+        if (!signal.aborted && identityGeneration === getClusterIdentityGeneration(cluster ?? '')) {
+          onError?.(e);
+        }
       }
     },
   });
 
   const visible = data?.status?.allowed ?? false;
+  const hasReportedAuthorization = useRef(false);
 
   useEffect(() => {
-    if (data) {
+    if (data || hasReportedAuthorization.current) {
+      hasReportedAuthorization.current = true;
       onAuthResult?.({
         allowed: visible,
-        reason: data.status?.reason ?? '',
+        reason: data?.status?.reason ?? '',
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

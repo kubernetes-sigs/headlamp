@@ -15,6 +15,7 @@
  */
 
 import { KubeContainer, LabelSelector } from './cluster';
+import { isConditionTrue } from './conditions';
 import { KubeMetadata } from './KubeMetadata';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
@@ -72,23 +73,20 @@ class Job extends KubeObject<KubeJob> {
    * chart. Jobs have no replica fields, so the replica-mismatch logic used for
    * other workloads can't apply. This relies on the same conditions the Jobs
    * list shows (Complete / Failed / Suspended); a job with no terminal
-   * condition yet is still running and treated as transitional.
+   * condition yet is still running and treated as transitional. A Suspended job
+   * is paused on purpose, so it is suspended rather than degraded.
    */
   getHealth(): WorkloadHealthCategory {
-    const conditions = this.status?.conditions || [];
-    const isTrue = (type: string) =>
-      conditions.some(
-        (c: { type: string; status: string }) => c.type === type && c.status === 'True'
-      );
+    const conditions = this.status?.conditions;
 
-    if (isTrue('Failed')) {
+    if (isConditionTrue(conditions, 'Failed')) {
       return 'failed';
     }
-    if (isTrue('Complete')) {
+    if (isConditionTrue(conditions, 'Complete')) {
       return 'healthy';
     }
-    if (isTrue('Suspended')) {
-      return 'degraded';
+    if (isConditionTrue(conditions, 'Suspended')) {
+      return 'suspended';
     }
     return 'transitional';
   }

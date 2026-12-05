@@ -51,34 +51,46 @@ export default function PDBDetails(props: { name?: string; namespace?: string; c
         item && [
           {
             name: t('translation|Max Unavailable'),
-            value: <>{item.spec.maxUnavailable}</>,
+            value: <>{item.spec?.maxUnavailable}</>,
           },
           {
             name: t('translation|Min Available'),
-            value: <>{item.spec.minAvailable}</>,
+            value: <>{item.spec?.minAvailable}</>,
+          },
+          {
+            name: t('translation|Unhealthy Pod Eviction Policy'),
+            value: item.spec?.unhealthyPodEvictionPolicy,
+            hide: !item.spec?.unhealthyPodEvictionPolicy,
           },
           {
             name: t('glossary|Selector'),
-            value: <>{selectorsToJSX(item.selectors)}</>,
+            // In policy/v1 an empty selector ({}) selects every pod in the
+            // namespace, while a missing selector selects none.
+            value:
+              item.spec?.selector && item.selectors.length === 0 ? (
+                <StatusLabel status="">{t('translation|All pods in the namespace')}</StatusLabel>
+              ) : (
+                <>{selectorsToJSX(item.selectors)}</>
+              ),
           },
           {
             name: t('translation|Status'),
             value: (
               <>
                 <StatusLabel status="">
-                  {t('translation|Allowed disruptions')}:{item.status.disruptionsAllowed}
+                  {t('translation|Allowed disruptions')}:{item.status?.disruptionsAllowed}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Current', { context: 'pods' })}:{item.status.currentHealthy}
+                  {t('translation|Current', { context: 'pods' })}:{item.status?.currentHealthy}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Desired', { context: 'pods' })}:{item.status.desiredHealthy}
+                  {t('translation|Desired', { context: 'pods' })}:{item.status?.desiredHealthy}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Total')}:{item.status.expectedPods}
+                  {t('translation|Total')}:{item.status?.expectedPods}
                 </StatusLabel>
                 <br />
               </>

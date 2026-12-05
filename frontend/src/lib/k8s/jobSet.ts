@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { request } from './api/v1/clusterRequests';
+import { isConditionTrue } from './conditions';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import type { WorkloadHealthCategory } from './Workload';
@@ -38,6 +40,22 @@ class JobSet extends KubeObject<KubeJobSet> {
   static apiVersion = 'jobset.x-k8s.io/v1alpha2';
   static isNamespaced = true;
 
+  /**
+   * Whether the JobSet API is available on a cluster.
+   * Probes the API group for the `jobsets` resource; missing group or
+   * resource means JobSet is not installed.
+   * @param cluster - The cluster to check. Defaults to the current cluster.
+   */
+  static async isEnabled(cluster?: string): Promise<boolean> {
+    try {
+      const res = await request('/apis/jobset.x-k8s.io/v1alpha2', cluster ? { cluster } : {});
+      const resources = (res as { resources?: Array<{ name: string }> } | undefined)?.resources;
+      return !!resources?.some(r => r.name === 'jobsets');
+    } catch (e) {
+      return false;
+    }
+  }
+
   get spec() {
     return this.jsonData.spec;
   }
@@ -52,20 +70,20 @@ class JobSet extends KubeObject<KubeJobSet> {
    * logic used for other workloads can't apply. This relies on the same
    * conditions the Job Sets list shows (Failed / Completed / Suspended); a job
    * set with no terminal condition yet is still running and treated as
-   * transitional.
+   * transitional. A Suspended job set is paused on purpose, so it is suspended
+   * rather than degraded.
    */
   getHealth(): WorkloadHealthCategory {
-    const conditions = this.status?.conditions || [];
-    const isTrue = (type: string) => conditions.some(c => c.type === type && c.status === 'True');
+    const conditions = this.status?.conditions;
 
-    if (isTrue('Failed')) {
+    if (isConditionTrue(conditions, 'Failed')) {
       return 'failed';
     }
-    if (isTrue('Completed')) {
+    if (isConditionTrue(conditions, 'Completed')) {
       return 'healthy';
     }
-    if (isTrue('Suspended')) {
-      return 'degraded';
+    if (isConditionTrue(conditions, 'Suspended')) {
+      return 'suspended';
     }
     return 'transitional';
   }
