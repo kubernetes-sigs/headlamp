@@ -93,6 +93,8 @@ export default function NodeList() {
           {
             id: 'memory',
             label: t('Memory'),
+            gridTemplate: 'min-content',
+            cellProps: { sx: { whiteSpace: 'nowrap', wordBreak: 'normal' } },
             disableFiltering: true,
             getValue: node => {
               const [used] = getResourceMetrics(node, nodeMetrics || [], 'memory');
@@ -157,6 +159,8 @@ export default function NodeList() {
           {
             id: 'internalIP',
             label: t('translation|Internal IP'),
+            gridTemplate: 'minmax(max-content, 1fr)',
+            cellProps: { sx: { whiteSpace: 'nowrap', wordBreak: 'normal' } },
             getValue: node => node.getInternalIP(),
             copyable: true,
           },
