@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
 import { useTranslation } from 'react-i18next';
-import MutatingWebhookConfiguration from '../../lib/k8s/mutatingWebhookConfiguration';
+import MutatingWebhookConfiguration, {
+  getExcludedAdmissionWebhookResources,
+} from '../../lib/k8s/mutatingWebhookConfiguration';
 import ValidatingWebhookConfiguration from '../../lib/k8s/validatingWebhookConfiguration';
 import Link from '../common/Link';
 import NameValueTable from '../common/NameValueTable';
@@ -52,12 +55,26 @@ export default function WebhookConfigurationDetails(props: WebhookConfigurationD
           },
         ]
       }
-      extraSections={item =>
-        item && [
+      extraSections={item => {
+        if (!item) {
+          return [];
+        }
+
+        const excludedResources = getExcludedAdmissionWebhookResources(item.webhooks ?? []);
+
+        return [
           {
             id: 'headlamp.webhooks-data',
             section: () => (
               <SectionBox title={t('Webhooks')}>
+                {excludedResources.length > 0 && (
+                  <Alert severity="warning" sx={{ mb: 2 }}>
+                    {t(
+                      'translation|When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.',
+                      { resources: excludedResources.join(', ') }
+                    )}
+                  </Alert>
+                )}
                 {item.webhooks?.map(
                   (
                     webhook:
@@ -197,8 +214,8 @@ export default function WebhookConfigurationDetails(props: WebhookConfigurationD
               </SectionBox>
             ),
           },
-        ]
-      }
+        ];
+      }}
     />
   );
 }
