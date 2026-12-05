@@ -22,7 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -39,6 +44,7 @@ import (
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/repo"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
@@ -50,7 +56,26 @@ const (
 	success    = "success"
 	failed     = "failed"
 	processing = "processing"
+	// Match Helm's normal total HTTP timeout while keeping the request bounded.
+	defaultChartDownloadTimeout   = 120 * time.Second
+	chartDownloadSlotWaitTimeout  = 30 * time.Second
+	maxChartDownloadsPerOwner     = 2
+	chartDownloadOwnerStripeCount = 64
 )
+
+var (
+	errChartDownloadSlotTimeout = errors.New("timed out waiting for chart download slot")
+	chartDownloadOwnerSlots     = newChartDownloadOwnerSlots()
+)
+
+func newChartDownloadOwnerSlots() [chartDownloadOwnerStripeCount]chan struct{} {
+	var slots [chartDownloadOwnerStripeCount]chan struct{}
+	for index := range slots {
+		slots[index] = make(chan struct{}, maxChartDownloadsPerOwner)
+	}
+
+	return slots
+}
 
 // Structured-log field names that recur across many log sites in the helm package.
 const (
@@ -702,6 +727,26 @@ func (h *Handler) getChartForNamespace(
 	dependencyUpdate bool,
 	settings *cli.EnvSettings,
 ) (*chart.Chart, error) {
+	releaseOwnerSlot, err := acquireChartDownloadOwnerSlot(
+		h.chartDownloadOwnerID,
+		chartDownloadSlotWaitTimeout,
+	)
+	if err != nil {
+		h.logActionState(
+			zlog.Error(),
+			err,
+			actionName,
+			namespace,
+			reqChart,
+			reqName,
+			failed,
+			"waiting for chart download slot",
+		)
+
+		return nil, err
+	}
+	defer releaseOwnerSlot()
+
 	snapshotSettings, cleanup, err := snapshotRepositorySettings(settings)
 	if err != nil {
 		h.logActionState(
@@ -730,6 +775,27 @@ func (h *Handler) getChartForNamespace(
 	)
 }
 
+func acquireChartDownloadOwnerSlot(ownerID string, wait time.Duration) (func(), error) {
+	if ownerID == "" {
+		ownerID = "shared"
+	}
+
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(ownerID))
+	slot := chartDownloadOwnerSlots[sum.Sum32()%uint32(len(chartDownloadOwnerSlots))]
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	select {
+	case slot <- struct{}{}:
+	case <-timer.C:
+		return nil, errChartDownloadSlotTimeout
+	}
+
+	return func() { <-slot }, nil
+}
+
 // loadChart locates and loads a chart from an already-isolated snapshot.
 func (h *Handler) loadChart(
 	actionName, namespace, reqChart, reqName string,
@@ -738,7 +804,12 @@ func (h *Handler) loadChart(
 	settings *cli.EnvSettings,
 ) (*chart.Chart, error) {
 	// locate chart
-	chartPath, err := chartPathOptions.LocateChart(reqChart, settings)
+	chartPath, err := locateChartWithTimeout(
+		chartPathOptions,
+		reqChart,
+		settings,
+		defaultChartDownloadTimeout,
+	)
 	if err != nil {
 		h.logActionState(zlog.Error(), err, actionName, namespace, reqChart, reqName, failed, "locating chart")
 		return nil, err
@@ -768,7 +839,7 @@ func (h *Handler) loadChart(
 				ChartPath:        chartPath,
 				Keyring:          chartPathOptions.Keyring,
 				SkipUpdate:       false,
-				Getters:          getter.All(settings),
+				Getters:          getter.All(settings, getter.WithTimeout(defaultChartDownloadTimeout)),
 				RepositoryConfig: settings.RepositoryConfig,
 				RepositoryCache:  settings.RepositoryCache,
 			}
@@ -784,6 +855,142 @@ func (h *Handler) loadChart(
 	}
 
 	return chart, nil
+}
+
+// locateChartWithTimeout preserves Helm's repository and verification behavior
+// while bounding every HTTP chart and provenance request. Local chart paths use
+// Helm directly because they perform no network download.
+func locateChartWithTimeout(
+	options action.ChartPathOptions,
+	name string,
+	settings *cli.EnvSettings,
+	timeout time.Duration,
+) (string, error) {
+	name = strings.TrimSpace(name)
+	if _, err := os.Stat(name); err == nil ||
+		filepath.IsAbs(name) ||
+		strings.HasPrefix(name, ".") {
+		return options.LocateChart(name, settings)
+	}
+
+	providers := getter.All(settings, getter.WithTimeout(timeout))
+	download := newChartDownloader(options, settings, providers, timeout)
+
+	if options.Verify {
+		download.Verify = downloader.VerifyAlways
+	}
+
+	name, err := resolveChartDownloadReference(options, name, providers, &download)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode); err != nil {
+		return "", err
+	}
+
+	filename, _, err := download.DownloadTo(
+		name,
+		strings.TrimSpace(options.Version),
+		settings.RepositoryCache,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Abs(filename)
+}
+
+func newChartDownloader(
+	options action.ChartPathOptions,
+	settings *cli.EnvSettings,
+	providers getter.Providers,
+	timeout time.Duration,
+) downloader.ChartDownloader {
+	return downloader.ChartDownloader{
+		Out:     os.Stdout,
+		Keyring: options.Keyring,
+		Getters: providers,
+		Options: []getter.Option{
+			getter.WithTimeout(timeout),
+			getter.WithPassCredentialsAll(options.PassCredentialsAll),
+			getter.WithTLSClientConfig(options.CertFile, options.KeyFile, options.CaFile),
+			getter.WithInsecureSkipVerifyTLS(options.InsecureSkipTLSverify),
+			getter.WithPlainHTTP(options.PlainHTTP),
+			getter.WithBasicAuth(options.Username, options.Password),
+		},
+		RepositoryConfig: settings.RepositoryConfig,
+		RepositoryCache:  settings.RepositoryCache,
+	}
+}
+
+func resolveChartDownloadReference(
+	options action.ChartPathOptions,
+	name string,
+	providers getter.Providers,
+	download *downloader.ChartDownloader,
+) (string, error) {
+	if options.RepoURL == "" {
+		download.Options = append(
+			download.Options,
+			getter.WithBasicAuth(options.Username, options.Password),
+		)
+
+		return name, nil
+	}
+
+	chartURL, err := repo.FindChartInAuthAndTLSAndPassRepoURL(
+		options.RepoURL,
+		options.Username,
+		options.Password,
+		name,
+		strings.TrimSpace(options.Version),
+		options.CertFile,
+		options.KeyFile,
+		options.CaFile,
+		options.InsecureSkipTLSverify,
+		options.PassCredentialsAll,
+		providers,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	passCredentials, err := chartDownloadCredentialsAreAllowed(options, chartURL)
+	if err != nil {
+		return "", err
+	}
+
+	if !passCredentials {
+		download.Options = append(download.Options, getter.WithBasicAuth("", ""))
+
+		return chartURL, nil
+	}
+
+	download.Options = append(
+		download.Options,
+		getter.WithBasicAuth(options.Username, options.Password),
+	)
+
+	return chartURL, nil
+}
+
+func chartDownloadCredentialsAreAllowed(
+	options action.ChartPathOptions,
+	chartURL string,
+) (bool, error) {
+	repositoryURL, err := url.Parse(options.RepoURL)
+	if err != nil {
+		return false, err
+	}
+
+	chartTarget, err := url.Parse(chartURL)
+	if err != nil {
+		return false, err
+	}
+
+	return options.PassCredentialsAll ||
+		(repositoryURL.Scheme == chartTarget.Scheme && repositoryURL.Host == chartTarget.Host), nil
 }
 
 // verifyUserTimeout bounds the whoami request, so an unreachable API server

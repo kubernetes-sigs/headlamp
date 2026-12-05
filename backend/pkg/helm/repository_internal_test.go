@@ -733,6 +733,22 @@ func TestRepositorySnapshotsBoundConcurrentCopies(t *testing.T) {
 	}
 }
 
+func TestRepositorySnapshotsBoundSlotAdmission(t *testing.T) {
+	previousSlots := repositorySnapshotSlots
+	repositorySnapshotSlots = make(chan struct{}, 1)
+
+	repositorySnapshotSlots <- struct{}{}
+
+	t.Cleanup(func() { repositorySnapshotSlots = previousSlots })
+
+	settings, _ := seedMutableRepository(t)
+	started := time.Now()
+	_, cleanup, err := snapshotRepositorySettingsWithTimeout(settings, 50*time.Millisecond)
+	require.ErrorIs(t, err, errRepositorySnapshotTimeout)
+	assert.Nil(t, cleanup)
+	assert.Less(t, time.Since(started), time.Second)
+}
+
 func TestDynamicRepositoryQuotaBoundsStoreEntriesAndIndexes(t *testing.T) {
 	settings := newIsolatedEnvSettings(t)
 	settings.RepositoryConfig = filepath.Join(
@@ -965,6 +981,29 @@ func TestBoundedRepositoryGetterRejectsOversizedChunkedBody(t *testing.T) {
 	}
 	_, err := getter.Get(server.URL)
 	require.ErrorIs(t, err, errRepositoryIndexTooLarge)
+}
+
+func TestBoundedRepositoryGetterAcceptsSuccessfulChunkedBody(t *testing.T) {
+	const contents = "apiVersion: v1\nentries: {}\n"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		require.True(t, ok)
+
+		_, err := w.Write([]byte(contents))
+		require.NoError(t, err)
+		flusher.Flush()
+	}))
+	t.Cleanup(server.Close)
+
+	getter := &boundedRepositoryGetter{
+		entry:   &repo.Entry{URL: server.URL},
+		limit:   maxRepositoryIndexBytes,
+		timeout: time.Second,
+	}
+	result, err := getter.Get(server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, contents, result.String())
 }
 
 func TestBoundedRepositoryGetterTimesOutStalledBody(t *testing.T) {

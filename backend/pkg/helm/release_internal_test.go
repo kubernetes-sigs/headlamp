@@ -38,6 +38,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/helmpath"
 	kubefake "helm.sh/helm/v3/pkg/kube/fake"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
@@ -205,6 +206,73 @@ func TestGetChart_InvalidType(t *testing.T) {
 	assert.Equal(t, "failed", statusVal.Status)
 	assert.NotNil(t, statusVal.Err)
 	assert.Contains(t, *statusVal.Err, "chart type \"library\" is not installable")
+}
+
+func TestLocateChartTimesOutSlowDownloads(t *testing.T) {
+	released := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/demo-1.0.0.tgz", r.URL.Path)
+
+		_, err := w.Write([]byte("partial"))
+		require.NoError(t, err)
+		w.(http.Flusher).Flush()
+		<-released
+	}))
+
+	t.Cleanup(func() {
+		close(released)
+		server.Close()
+	})
+
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, privateRepositoryFolderMode))
+
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{Name: "slow", URL: server.URL})
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile("slow")),
+		[]byte(
+			"apiVersion: v1\nentries:\n  demo:\n    - apiVersion: v2\n"+
+				"      name: demo\n      version: 1.0.0\n"+
+				"      urls: [demo-1.0.0.tgz]\n",
+		),
+		privateRepositoryFileMode,
+	))
+
+	started := time.Now()
+	_, err := locateChartWithTimeout(
+		action.ChartPathOptions{Version: "1.0.0"},
+		"slow/demo",
+		settings,
+		50*time.Millisecond,
+	)
+	require.Error(t, err)
+	assert.Less(t, time.Since(started), time.Second)
+}
+
+func TestChartDownloadOwnerSlotsBoundOneIdentity(t *testing.T) {
+	previousSlots := chartDownloadOwnerSlots
+	chartDownloadOwnerSlots = newChartDownloadOwnerSlots()
+
+	t.Cleanup(func() { chartDownloadOwnerSlots = previousSlots })
+
+	first, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+
+	second, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+
+	third, err := acquireChartDownloadOwnerSlot("alice", 50*time.Millisecond)
+	require.ErrorIs(t, err, errChartDownloadSlotTimeout)
+	assert.Nil(t, third)
+
+	first()
+
+	replacement, err := acquireChartDownloadOwnerSlot("alice", time.Second)
+	require.NoError(t, err)
+	replacement()
+	second()
 }
 
 func TestGetChartSnapshotFailurePublishesScopedFailure(t *testing.T) {

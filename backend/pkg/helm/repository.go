@@ -64,9 +64,11 @@ var (
 	errRepositoryNotFound        = errors.New("repository not found")
 	errRepositoryLockNotAcquired = errors.New("repository lock not acquired")
 	errRepositoryIndexTooLarge   = errors.New("repository index exceeds size limit")
+	errRepositorySnapshotTimeout = errors.New("timed out waiting for repository snapshot slot")
 	repositoryStateLocks         [64]sync.RWMutex
 	afterRepositoryIndexPublish  func()
 	repositorySnapshotSlots      = make(chan struct{}, maxConcurrentRepositorySnapshots)
+	repositorySnapshotSlotWait   = 30 * time.Second
 )
 
 // repositoryUpdateJournal records a complete staged config/index pair until both
@@ -146,12 +148,21 @@ func copyRepositorySnapshot(
 // and inter-process readers are synchronized. Network downloads may then use
 // the isolated snapshot without holding either lock.
 func snapshotRepositorySettings(settings *cli.EnvSettings) (*cli.EnvSettings, func(), error) {
+	return snapshotRepositorySettingsWithTimeout(settings, repositorySnapshotSlotWait)
+}
+
+func snapshotRepositorySettingsWithTimeout(
+	settings *cli.EnvSettings,
+	slotWait time.Duration,
+) (*cli.EnvSettings, func(), error) {
 	parent := filepath.Dir(settings.RepositoryCache)
 	if err := os.MkdirAll(parent, privateRepositoryFolderMode); err != nil {
 		return nil, nil, err
 	}
 
-	repositorySnapshotSlots <- struct{}{}
+	if err := acquireRepositorySnapshotSlot(slotWait); err != nil {
+		return nil, nil, err
+	}
 
 	snapshotRoot, err := os.MkdirTemp(parent, ".helm-read-snapshot-*")
 	if err != nil {
@@ -160,15 +171,7 @@ func snapshotRepositorySettings(settings *cli.EnvSettings) (*cli.EnvSettings, fu
 		return nil, nil, err
 	}
 
-	var cleanupOnce sync.Once
-
-	cleanup := func() {
-		cleanupOnce.Do(func() {
-			_ = os.RemoveAll(snapshotRoot)
-
-			<-repositorySnapshotSlots
-		})
-	}
+	cleanup := repositorySnapshotCleanup(snapshotRoot)
 	snapshotSettings := *settings
 	snapshotSettings.RepositoryConfig = filepath.Join(snapshotRoot, "repositories.yaml")
 	snapshotSettings.RepositoryCache = filepath.Join(snapshotRoot, "cache")
@@ -203,6 +206,31 @@ func snapshotRepositorySettings(settings *cli.EnvSettings) (*cli.EnvSettings, fu
 	}
 
 	return &snapshotSettings, cleanup, nil
+}
+
+func repositorySnapshotCleanup(snapshotRoot string) func() {
+	var cleanupOnce sync.Once
+
+	return func() {
+		cleanupOnce.Do(func() {
+			_ = os.RemoveAll(snapshotRoot)
+
+			<-repositorySnapshotSlots
+		})
+	}
+}
+
+func acquireRepositorySnapshotSlot(slotWait time.Duration) error {
+	timer := time.NewTimer(slotWait)
+	defer timer.Stop()
+
+	select {
+	case repositorySnapshotSlots <- struct{}{}:
+	case <-timer.C:
+		return errRepositorySnapshotTimeout
+	}
+
+	return nil
 }
 
 func repositoryUpdateJournalPath(settings *cli.EnvSettings) string {
