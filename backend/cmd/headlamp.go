@@ -627,11 +627,6 @@ func canonicalPathWithSeen(name string, seen map[string]struct{}) (string, error
 	}
 
 	candidate := filepath.Clean(absolute)
-	if _, ok := seen[candidate]; ok {
-		return "", fmt.Errorf("path alias cycle while resolving %q", name)
-	}
-
-	seen[candidate] = struct{}{}
 
 	var suffix []string
 
@@ -669,6 +664,14 @@ func resolveCanonicalSuffix(name, resolved string, suffix []string, seen map[str
 
 			continue
 		}
+
+		alias := filepath.Clean(next)
+
+		if _, ok := seen[alias]; ok {
+			return "", fmt.Errorf("path alias cycle while resolving %q", name)
+		}
+
+		seen[alias] = struct{}{}
 
 		target, err := os.Readlink(next)
 		if err != nil {

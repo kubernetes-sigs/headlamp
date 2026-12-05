@@ -581,13 +581,25 @@ func TestServerHandlerRejectsOverlappingKubeConfigPersistencePaths(t *testing.T)
 }
 
 func TestCanonicalPathRejectsDanglingSymlinkLoop(t *testing.T) {
-	link := filepath.Join(t.TempDir(), "config")
-	if err := os.Symlink("missing/../config", link); err != nil {
-		t.Skipf("symlinks are unavailable: %v", err)
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "same path", target: "missing/../config"},
+		{name: "growing suffix", target: "missing/../config/suffix"},
 	}
 
-	_, err := canonicalPath(link)
-	require.ErrorContains(t, err, "path alias cycle")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "config")
+			if err := os.Symlink(test.target, link); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+
+			_, err := canonicalPath(link)
+			require.ErrorContains(t, err, "path alias cycle")
+		})
+	}
 }
 
 func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
