@@ -131,6 +131,28 @@ export const WILDCARD_TLS_INGRESS = {
   },
 };
 
+export const TLS_ONLY_RULE_INGRESS = {
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'Ingress',
+  metadata: {
+    creationTimestamp: '2023-07-19T09:48:42Z',
+    generation: 1,
+    name: 'tls-only-rule',
+    namespace: 'default',
+    resourceVersion: '1234',
+    uid: 'abc12345',
+  },
+  spec: {
+    tls: [
+      {
+        hosts: ['example.test'],
+        secretName: 'tls-only-secret',
+      },
+    ],
+    rules: [{ host: 'example.test' }],
+  },
+};
+
 export const RESOURCE_INGRESS_CLASS = {
   apiVersion: 'networking.k8s.io/v1',
   kind: 'IngressClass',
