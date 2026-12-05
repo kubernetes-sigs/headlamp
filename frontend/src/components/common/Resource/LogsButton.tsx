@@ -309,8 +309,8 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
       // Sort logs by timestamp
       allLogs.sort((a, b) => {
-        const timestampA = a.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)?.[0] || '';
-        const timestampB = b.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)?.[0] || '';
+        const timestampA = a.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?/)?.[0] || '';
+        const timestampB = b.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?/)?.[0] || '';
         return timestampA.localeCompare(timestampB);
       });
 
