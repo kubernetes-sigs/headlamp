@@ -188,14 +188,17 @@ export default function ServiceDetails(props: {
                     { label: t('translation|Name'), datum: 'name' },
                     {
                       label: t('Ports'),
-                      getter: ({ port, targetPort }) => {
+                      getter: ({ port, targetPort, protocol }) => {
                         const effectiveTargetPort = targetPort ?? port;
                         return (
                           <>
                             <ValueLabel>{port}</ValueLabel>
                             <InlineIcon icon="mdi:chevron-right" />
                             <ValueLabel>{effectiveTargetPort}</ValueLabel>
-                            <PortForward containerPort={effectiveTargetPort} resource={item} />
+                            {/* Kubernetes port forwarding only carries TCP. */}
+                            {(protocol ?? 'TCP') === 'TCP' && (
+                              <PortForward containerPort={effectiveTargetPort} resource={item} />
+                            )}
                           </>
                         );
                       },
