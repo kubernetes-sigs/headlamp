@@ -176,6 +176,7 @@
   "Tags for {{ cluster }}": "",
   "Choose Accent Color": "Zvolit barvu motivu",
   "Use custom color": "Použít vlastní barvu",
+  "Select custom color": "",
   "Custom color": "Vlastní barva",
   "Hex, rgb(), or rgba()": "Hex, rgb(), or rgba()",
   "Right": "",
