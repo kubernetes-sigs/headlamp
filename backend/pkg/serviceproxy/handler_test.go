@@ -347,7 +347,7 @@ func TestHandleServiceProxyFollowsRedirectWithStalledBody(t *testing.T) {
 
 func TestHandleServiceProxyStopsAfterTooManyRedirects(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, "/loop", http.StatusFound)
 	}))
 	defer upstream.Close()
 
