@@ -408,6 +408,8 @@
   "Metadata": "",
   "Labels": "ラベル",
   "Resource form": "",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "ポート",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "",

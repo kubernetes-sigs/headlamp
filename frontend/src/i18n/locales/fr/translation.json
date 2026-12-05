@@ -414,6 +414,8 @@
   "Metadata": "Métadonnées",
   "Labels": "Étiquettes",
   "Resource form": "Formulaire de création de ressource",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "Port",
   "Target Port": "Port cible",
   "Please enter a valid port number (1-65535).": "Veuillez entrer un numéro de port valide (1-65535).",

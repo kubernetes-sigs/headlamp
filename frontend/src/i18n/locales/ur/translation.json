@@ -411,6 +411,8 @@
   "Metadata": "میٹا ڈیٹا",
   "Labels": "لیبلز",
   "Resource form": "وسیلے کا فارم",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "پورٹ",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "براہ کرم درست پورٹ نمبر درج کریں (1-65535)",

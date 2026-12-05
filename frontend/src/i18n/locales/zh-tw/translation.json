@@ -408,6 +408,8 @@
   "Metadata": "",
   "Labels": "標籤",
   "Resource form": "",
+  "Name is required when there is more than one port": "",
+  "Port names must be unique": "",
   "Port": "連接埠",
   "Target Port": "",
   "Please enter a valid port number (1-65535).": "請輸入有效的連接埠號碼（1-65535）。",
