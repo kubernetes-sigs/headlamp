@@ -241,6 +241,8 @@ func (c *contextStore) MoveContextIfCurrent(
 	}
 
 	if oldName == newName {
+		updated.Name = newName
+
 		return c.UpdateContextIfCurrent(expected, updated)
 	}
 

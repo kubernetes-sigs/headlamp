@@ -33,6 +33,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMultiplexerOwnerReplacementSignalsAuthenticationChange(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/state", nil)
+	// Use the helper's stable hash by issuing the old owner cookie through the
+	// same API first, then replace it on the next request.
+	first := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(first, request, "shared", "old-connection", "", 60)
+
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/state", nil)
+	for _, cookie := range first.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	second := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(second, request, "shared", "new-connection", "", 60)
+
+	require.Equal(t, "1", second.Header().Get("X-Headlamp-Auth-Changed"))
+}
+
 const (
 	localhost       = "localhost:3000"
 	localhostOrigin = "http://localhost:3000"

@@ -4652,6 +4652,14 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	staleOwnerCookie, _ := r.Context().Value(
+		staleStatelessOwnerCookieKey{},
+	).(bool)
+	if staleOwnerCookie {
+		w.Header().Set("X-Headlamp-Multiplexer-Reconnect", "true")
+		auth.ClearMultiplexerReconnectCookie(w, r, cluster, c.BaseURL)
+	}
+
 	if token != "" && !isBrowserCookieCredential(r) {
 		multiplexerAuth := "backend"
 		if requestRequiresStatelessOwnerCookie(r) {

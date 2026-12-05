@@ -30,7 +30,10 @@ import (
 
 var errUserAuthRequired = errors.New("user authentication is required for this OIDC connection")
 
-type requestCredentialSourceKey struct{}
+type (
+	requestCredentialSourceKey   struct{}
+	staleStatelessOwnerCookieKey struct{}
+)
 
 func isBrowserCookieCredential(r *http.Request) bool {
 	source, ok := r.Context().Value(requestCredentialSourceKey{}).(string)
@@ -94,6 +97,12 @@ func (c *HeadlampConfig) resolveRequestContext(
 
 	contextKey, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
+		if explicit, _ := r.Context().Value(
+			explicitWebSocketCapabilityKey{},
+		).(bool); explicit {
+			return r, nil, err
+		}
+
 		return r, nil, nil
 	}
 
@@ -104,6 +113,8 @@ func (c *HeadlampConfig) resolveRequestContext(
 
 // requireUserAuthentication runs before cluster handlers and the response
 // cache. Kubernetes validates the user's token and applies that user's RBAC.
+//
+//nolint:funlen // The authenticated resolution, normalization, and error mapping are one boundary.
 func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathTemplate, _ := mux.CurrentRoute(r).GetPathTemplate()
@@ -140,6 +151,8 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 			return
 		}
 
+		reconnectRequired := auth.MultiplexerReconnectRequired(r, clusterName)
+
 		if kContext != nil && kContext.SharedDynamicCluster && kContext.OwnerID != "" {
 			connectionID := kContext.ConnectionID
 			if connectionID == "" {
@@ -148,6 +161,15 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 
 			auth.SetMultiplexerOwnerCookie(
 				w, r, clusterName, connectionID, c.BaseURL, c.SessionTTL)
+		} else if auth.GetMultiplexerOwnerCookie(r, clusterName) != "" {
+			reconnectRequired = true
+
+			auth.ClearMultiplexerOwnerCookie(w, r, clusterName, c.BaseURL)
+		}
+
+		if reconnectRequired {
+			*r = *r.WithContext(context.WithValue(
+				r.Context(), staleStatelessOwnerCookieKey{}, true))
 		}
 
 		c.normalizeClusterCredentials(r, clusterName, kContext)

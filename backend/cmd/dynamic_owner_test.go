@@ -552,6 +552,19 @@ func TestEvictedWebSocketCapabilityDoesNotFallbackToGlobalContext(t *testing.T) 
 	require.NoError(t, err)
 	_, _, err = c.getContextWithWebSocketFallback(request, contextKey)
 	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	router := mux.NewRouter()
+	handled := false
+
+	router.Handle("/clusters/{clusterName}/logs", c.authenticatedHandler(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			handled = true
+		})))
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusBadRequest, response.Code)
+	assert.False(t, handled)
 }
 
 func TestOwnedStatelessConfigUsesPublicClusterName(t *testing.T) {

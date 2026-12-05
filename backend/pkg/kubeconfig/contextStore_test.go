@@ -241,6 +241,27 @@ func TestContextStoreSerializesUpdateWithMove(t *testing.T) {
 	}
 }
 
+func TestContextStoreSameNameMovePreservesCustomCacheName(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	original := &kubeconfig.Context{
+		Name: "custom",
+		KubeContext: &api.Context{Extensions: map[string]runtime.Object{
+			"headlamp_info": &runtime.Unknown{
+				Raw: []byte(`{"customName":"custom"}`),
+			},
+		}},
+	}
+	require.NoError(t, store.AddContext(original))
+
+	updated := original.Copy()
+	updated.Name = "original"
+	require.NoError(t, store.MoveContextIfCurrent("custom", original, updated))
+
+	stored, err := store.GetContext("custom")
+	require.NoError(t, err)
+	require.Equal(t, "custom", stored.Name)
+}
+
 func TestContextStoreListeners(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 

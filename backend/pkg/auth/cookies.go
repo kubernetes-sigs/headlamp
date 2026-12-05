@@ -381,7 +381,12 @@ func SetMultiplexerOwnerCookie(
 	sessionTTL int,
 ) {
 	secure := IsSecureContext(r)
+
 	clusterHash := multiplexerCookieCluster(cluster)
+	if current := GetMultiplexerOwnerCookie(r, cluster); current != "" && current != ownerID {
+		w.Header().Set(authChangeHeader, "1")
+	}
+
 	cookies := []*http.Cookie{
 		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
 			Name:     "headlamp-multiplexer-owner-" + clusterHash,
@@ -422,6 +427,74 @@ func GetMultiplexerOwnerCookie(r *http.Request, cluster string) string {
 	}
 
 	return ""
+}
+
+// ClearMultiplexerOwnerCookie removes both direct-route and multiplexer
+// variants when a browser returns to a trusted global connection.
+func ClearMultiplexerOwnerCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, baseURL string,
+) {
+	clusterHash := multiplexerCookieCluster(cluster)
+	secure := IsSecureContext(r)
+
+	w.Header().Set(authChangeHeader, "1")
+
+	for _, cookie := range []*http.Cookie{
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-multiplexer-owner-" + clusterHash,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     getMultiplexerCookiePath(baseURL),
+			MaxAge:   -1,
+		},
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-cluster-owner-" + clusterHash,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     GetCookiePath(baseURL, cluster),
+			MaxAge:   -1,
+		},
+	} {
+		http.SetCookie(w, cookie)
+	}
+
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol.
+		Name:     "headlamp-multiplexer-reconnect-" + clusterHash,
+		Value:    "true",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     GetCookiePath(baseURL, cluster),
+	})
+}
+
+// MultiplexerReconnectRequired reports a prior owner-cookie reset awaiting a
+// fresh WebSocket handshake.
+func MultiplexerReconnectRequired(r *http.Request, cluster string) bool {
+	cookie, err := r.Cookie(
+		"headlamp-multiplexer-reconnect-" + multiplexerCookieCluster(cluster))
+
+	return err == nil && cookie.Value == "true"
+}
+
+// ClearMultiplexerReconnectCookie acknowledges a reconnect marker at bootstrap.
+func ClearMultiplexerReconnectCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, baseURL string,
+) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol.
+		Name:     "headlamp-multiplexer-reconnect-" + multiplexerCookieCluster(cluster),
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     GetCookiePath(baseURL, cluster),
+		MaxAge:   -1,
+	})
 }
 
 func setAuthTokenExpiryCookie(
