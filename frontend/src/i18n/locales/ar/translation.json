@@ -1323,6 +1323,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Enter a StorageClass name": "",
   "Controlled Resources": "الموارد المتحكم بها",
   "Controlled Values": "القيم المتحكم بها",
   "Min Allowed": "الحد الأدنى المسموح",

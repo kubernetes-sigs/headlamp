@@ -1275,6 +1275,7 @@
   "Use default StorageClass": "",
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
+  "Enter a StorageClass name": "",
   "Controlled Resources": "Kontrollerade resurser",
   "Controlled Values": "Kontrollerade värden",
   "Min Allowed": "Minsta tillåtna",
