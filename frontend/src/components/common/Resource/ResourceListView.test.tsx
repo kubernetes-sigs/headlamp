@@ -21,6 +21,7 @@ import CRD from '../../../lib/k8s/crd';
 import CronJob from '../../../lib/k8s/cronJob';
 import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
+import DisaggregatedSet from '../../../lib/k8s/disaggregatedSet';
 import Job from '../../../lib/k8s/job';
 import JobSet from '../../../lib/k8s/jobSet';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
@@ -237,6 +238,7 @@ describe('ResourceListView emptyActions defaulting', () => {
         CronJob,
         JobSet,
         LeaderWorkerSet,
+        DisaggregatedSet,
       ]) {
         vi.spyOn(resourceClass, 'useList').mockReturnValue(
           listResponse({
