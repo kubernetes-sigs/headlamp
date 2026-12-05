@@ -846,6 +846,59 @@ describe('LogsButton', () => {
     vi.useRealTimers();
   });
 
+  it('orders entries of all pods within the same second', async () => {
+    vi.useFakeTimers();
+    mockClusterFetch.mockResolvedValue({
+      json: async () => ({
+        items: [
+          { ...mockPodData, metadata: { name: 'pod-1', uid: 'u1' } },
+          { ...mockPodData, metadata: { name: 'pod-2', uid: 'u2' } },
+        ],
+      }),
+    });
+
+    const callbacks: Record<string, (result: { logs: string[] }) => void> = {};
+
+    Pod.prototype.getLogs = vi.fn(function (this: any, ...args: any[]) {
+      callbacks[this.getName()] = args.find(arg => typeof arg === 'function');
+      return () => {};
+    }) as any;
+
+    render(
+      <TestContext>
+        <WorkloadLogs item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+
+    await waitFor(() => expect(Object.keys(callbacks)).toEqual(['pod-1', 'pod-2']));
+
+    act(() => {
+      callbacks['pod-1']({
+        logs: ['2023-01-01T00:00:01.100000000Z first\n', '2023-01-01T00:00:01.300000000Z third\n'],
+      });
+      callbacks['pod-2']({
+        logs: [
+          '2023-01-01T00:00:01.200000000Z second\n',
+          '2023-01-01T00:00:01.300000001Z fourth\n',
+        ],
+      });
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+
+    const written: string = mockXTermWrite.mock.calls[0][0];
+    expect(written.match(/first|second|third|fourth/g)).toEqual([
+      'first',
+      'second',
+      'third',
+      'fourth',
+    ]);
+
+    vi.useRealTimers();
+  });
+
   it('cancels timer on unmount', async () => {
     vi.useFakeTimers();
     const spy = vi.spyOn(global, 'clearTimeout');

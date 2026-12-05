@@ -32,6 +32,7 @@ const {
   mockClear,
   terminalHookArgsRef,
   mockSocketRef,
+  mockClusterRequest,
 } = vi.hoisted(() => ({
   mockEnqueueSnackbar: vi.fn(),
   mockGetCluster: vi.fn(),
@@ -43,7 +44,16 @@ const {
   mockClear: vi.fn(),
   terminalHookArgsRef: { current: null as any },
   mockSocketRef: { current: null as any },
+  mockClusterRequest: vi.fn(),
 }));
+
+vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
+  const actual = (await importOriginal()) as Record<string, any>;
+  return {
+    ...actual,
+    clusterRequest: (...args: any[]) => mockClusterRequest(...args),
+  };
+});
 
 vi.mock('notistack', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, any>;
@@ -127,6 +137,7 @@ describe('PodDebugTerminal', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -229,6 +240,54 @@ describe('PodDebugTerminal', () => {
     });
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
   });
+
+  it.each([
+    { name: 'starts running', finalState: { running: {} }, polls: 3 },
+    { name: 'terminates', finalState: { terminated: { reason: 'Error' } }, polls: 3 },
+    { name: 'never starts', finalState: undefined, polls: 30 },
+  ])(
+    'reads the pod once per poll and leaves no watch open when the container $name',
+    async ({ finalState, polls }) => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const WebSocketMock = vi.fn(function () {
+        return { addEventListener: vi.fn(), binaryType: '', close: vi.fn() };
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      mockClusterRequest.mockImplementation(async () => {
+        // Respond after a tick, like a network request.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const state =
+          finalState && mockClusterRequest.mock.calls.length >= polls
+            ? finalState
+            : { waiting: {} };
+        return {
+          kind: 'Pod',
+          metadata: { name: 'my-pod', namespace: 'default', uid: 'my-pod' },
+          status: { ephemeralContainerStatuses: [{ name: 'headlamp-debug', state }] },
+        };
+      });
+      const pod = makePod();
+
+      render(
+        <TestContext>
+          <PodDebugTerminal item={pod} />
+        </TestContext>
+      );
+
+      let isDone = false;
+      const connectPromise = terminalHookArgsRef.current
+        .connectStream(vi.fn())
+        .finally(() => (isDone = true));
+      for (let seconds = 0; !isDone && seconds < 40; seconds++) {
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      await connectPromise;
+
+      expect(mockClusterRequest).toHaveBeenCalledTimes(polls);
+      expect(WebSocketMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports error when ephemeral container terminates or creation fails', async () => {
     vi.useFakeTimers();
