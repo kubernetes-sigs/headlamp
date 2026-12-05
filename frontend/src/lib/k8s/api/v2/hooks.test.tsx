@@ -226,17 +226,17 @@ describe('useEndpoints', () => {
     expect(result.current.endpoint).toBeUndefined();
   });
 
-  it('keeps collection probing behavior when name is not provided', async () => {
+  it('limits collection probes to one resource when no name is provided', async () => {
     const endpoints: KubeObjectEndpoint[] = [
       { group: 'batch', version: 'v1', resource: 'jobs' },
       { group: 'batch', version: 'v1beta1', resource: 'jobs' },
     ];
 
     mockClusterFetch.mockImplementation(url => {
-      if (url === 'apis/batch/v1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1/namespaces/default/jobs?limit=1') {
         return Promise.reject(new ApiError('Forbidden', { status: 403 }));
       }
-      if (url === 'apis/batch/v1beta1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1beta1/namespaces/default/jobs?limit=1') {
         return Promise.resolve(mockJsonResponse({}));
       }
 
@@ -253,8 +253,8 @@ describe('useEndpoints', () => {
 
     const calledUrls = mockClusterFetch.mock.calls.map(([url]) => String(url));
     expect(calledUrls).toEqual([
-      'apis/batch/v1/namespaces/default/jobs',
-      'apis/batch/v1beta1/namespaces/default/jobs',
+      'apis/batch/v1/namespaces/default/jobs?limit=1',
+      'apis/batch/v1beta1/namespaces/default/jobs?limit=1',
     ]);
   });
 
@@ -265,10 +265,10 @@ describe('useEndpoints', () => {
     ];
 
     mockClusterFetch.mockImplementation(url => {
-      if (url === 'apis/batch/v1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1/namespaces/default/jobs?limit=1') {
         return Promise.reject(new ApiError('Not Found', { status: 404 }));
       }
-      if (url === 'apis/batch/v1beta1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1beta1/namespaces/default/jobs?limit=1') {
         return Promise.reject(new ApiError('Forbidden', { status: 403 }));
       }
 
@@ -295,7 +295,7 @@ describe('useEndpoints', () => {
       if (String(url).includes('/namespaces/a/')) {
         return Promise.reject(new ApiError('Forbidden', { status: 403 }));
       }
-      if (url === 'apis/gateway.networking.k8s.io/v1/namespaces/b/httproutes') {
+      if (url === 'apis/gateway.networking.k8s.io/v1/namespaces/b/httproutes?limit=1') {
         return Promise.resolve(mockJsonResponse({}));
       }
 
@@ -319,7 +319,8 @@ describe('useEndpoints', () => {
     mockClusterFetch.mockImplementation((url, options) => {
       const endpoint = endpoints.find(
         candidate =>
-          String(url) === `apis/${candidate.group}/${candidate.version}/namespaces/a/httproutes`
+          String(url) ===
+          `apis/${candidate.group}/${candidate.version}/namespaces/a/httproutes?limit=1`
       );
       if (endpoint) {
         return Promise.reject(new ApiError('Unauthorized', { status: 401 }));
@@ -345,7 +346,7 @@ describe('useEndpoints', () => {
         { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'httproutes' },
         { group: 'gateway.networking.k8s.io', version: 'v1beta1', resource: 'httproutes' },
       ],
-      url: 'apis/gateway.networking.k8s.io/v1/httproutes',
+      url: 'apis/gateway.networking.k8s.io/v1/httproutes?limit=1',
     },
     {
       kind: 'cluster-scoped',
@@ -353,7 +354,7 @@ describe('useEndpoints', () => {
         { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses' },
         { group: 'gateway.networking.k8s.io', version: 'v1beta1', resource: 'gatewayclasses' },
       ],
-      url: 'apis/gateway.networking.k8s.io/v1/gatewayclasses',
+      url: 'apis/gateway.networking.k8s.io/v1/gatewayclasses?limit=1',
     },
   ])(
     'probes the cluster-wide URL for an unfiltered $kind list',
@@ -386,10 +387,10 @@ describe('useEndpoints', () => {
     ];
 
     mockClusterFetch.mockImplementation(url => {
-      if (url === 'apis/batch/v1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1/namespaces/default/jobs?limit=1') {
         return Promise.reject(new ApiError('Forbidden', { status: 403 }));
       }
-      if (url === 'apis/batch/v1beta1/namespaces/default/jobs') {
+      if (url === 'apis/batch/v1beta1/namespaces/default/jobs?limit=1') {
         return Promise.resolve(mockJsonResponse({}));
       }
 
