@@ -145,7 +145,8 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 	}
 
 	switch {
-	case c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster:
+	case c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster &&
+		!k.ForwardRequestCredentials:
 		// Dynamic destinations are selected by the caller (and, in shared
 		// mode, scoped by an independently authenticated owner). Never attach
 		// the trusted Headlamp login credential to that untrusted authority.

@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -53,7 +54,7 @@ func (c *HeadlampConfig) dynamicOwnerID(r *http.Request, clusterName string) (st
 		return "", err
 	}
 
-	authContext, err := c.trustedAuthenticationContext()
+	authContext, err := c.trustedAuthenticationContext(clusterName)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errDynamicOwnerAuthentication, err)
 	}
@@ -132,10 +133,17 @@ func dynamicOwnerToken(r *http.Request, clusterName string, c *HeadlampConfig) (
 		errDynamicOwnerAuthentication, errDynamicOwnerTokenRequired)
 }
 
-func (c *HeadlampConfig) trustedAuthenticationContext() (*kubeconfig.Context, error) {
+func (c *HeadlampConfig) trustedAuthenticationContext(clusterName string) (*kubeconfig.Context, error) {
 	contexts, err := c.KubeConfigStore.GetContexts()
 	if err != nil {
 		return nil, err
+	}
+
+	if clusterName != "" {
+		if selected, err := c.KubeConfigStore.GetContext(clusterName); err == nil &&
+			isTrustedDynamicAuthenticationSource(selected) {
+			return selected.Copy(), nil
+		}
 	}
 
 	for _, source := range []int{
@@ -143,13 +151,74 @@ func (c *HeadlampConfig) trustedAuthenticationContext() (*kubeconfig.Context, er
 		kubeconfig.KubeConfig,
 	} {
 		for _, context := range contexts {
-			if context.Source == source && !context.Internal && context.Error == "" {
+			if context.Source == source && isTrustedDynamicAuthenticationSource(context) {
 				return context.Copy(), nil
 			}
 		}
 	}
 
 	return nil, errors.New("no trusted authentication connection")
+}
+
+func isTrustedDynamicAuthenticationSource(context *kubeconfig.Context) bool {
+	return context != nil &&
+		!context.Internal &&
+		context.Error == "" &&
+		(context.Source == kubeconfig.InCluster ||
+			context.Source == kubeconfig.KubeConfig ||
+			context.Source == kubeconfig.ClusterInventory ||
+			context.Source == kubeconfig.DiscoveredCluster)
+}
+
+func (c *HeadlampConfig) mayForwardRequestCredentials(
+	ownerID string, dynamic *kubeconfig.Context, clusterName string,
+) bool {
+	if !strings.HasPrefix(ownerID, "auth-") {
+		return false
+	}
+
+	trusted, err := c.trustedAuthenticationContext(clusterName)
+	if err != nil || trusted == nil {
+		return false
+	}
+
+	return dynamicConnectionsMatch(dynamic, trusted)
+}
+
+func dynamicConnectionsMatch(dynamic, trusted *kubeconfig.Context) bool {
+	if dynamic == nil || trusted == nil || dynamic.Cluster == nil || trusted.Cluster == nil {
+		return false
+	}
+
+	destination := dynamic.Cluster
+	authority := trusted.Cluster
+	hasExplicitTrust := destination.InsecureSkipTLSVerify ||
+		destination.TLSServerName != "" ||
+		destination.CertificateAuthority != "" ||
+		len(destination.CertificateAuthorityData) > 0
+
+	if destination.Server != authority.Server {
+		return false
+	}
+
+	if hasExplicitTrust &&
+		(destination.InsecureSkipTLSVerify != authority.InsecureSkipTLSVerify ||
+			destination.TLSServerName != authority.TLSServerName ||
+			destination.CertificateAuthority != authority.CertificateAuthority ||
+			!bytes.Equal(destination.CertificateAuthorityData, authority.CertificateAuthorityData)) {
+		return false
+	}
+
+	// A browser-delivered kubeconfig commonly includes the server but omits
+	// private cluster CA data. Bind it to the trusted server's complete TLS
+	// identity instead of accepting a looser authority for a replacement.
+	destination.InsecureSkipTLSVerify = authority.InsecureSkipTLSVerify
+	destination.TLSServerName = authority.TLSServerName
+	destination.CertificateAuthority = authority.CertificateAuthority
+	destination.CertificateAuthorityData = append(
+		[]byte(nil), authority.CertificateAuthorityData...)
+
+	return true
 }
 
 // dynamicOwnerIDBestEffort preserves unauthenticated /config bootstrap while

@@ -178,6 +178,9 @@ type Context struct {
 	DynamicClusterAllowedNetworks []netip.Prefix `json:"-"`
 	// OwnerID scopes stateless dynamic state to a server-validated user.
 	OwnerID string `json:"-"`
+	// ForwardRequestCredentials is set only when an authenticated owner's
+	// dynamic destination matches a stable trusted connection identity.
+	ForwardRequestCredentials bool `json:"-"`
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -231,7 +234,8 @@ func (c *Context) Copy() *Context {
 		ClusterInventory:      c.ClusterInventory.DeepCopy(),
 		DynamicClusterAllowedNetworks: append([]netip.Prefix(nil),
 			c.DynamicClusterAllowedNetworks...),
-		OwnerID: c.OwnerID,
+		OwnerID:                   c.OwnerID,
+		ForwardRequestCredentials: c.ForwardRequestCredentials,
 	}
 }
 
