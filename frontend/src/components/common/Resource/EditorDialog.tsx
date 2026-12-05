@@ -56,6 +56,15 @@ import { UploadDialog } from './UploadDialog';
 
 type KubeObjectIsh = Partial<KubeObjectInterface>;
 
+function withListItems(objs: KubeObjectInterface[]): KubeObjectInterface[] {
+  return objs.flatMap(obj => {
+    const items = (obj as { items?: unknown } | null)?.items;
+    return typeof obj?.kind === 'string' && obj.kind.endsWith('List') && Array.isArray(items)
+      ? (items as KubeObjectInterface[])
+      : [obj];
+  });
+}
+
 export interface EditorDialogProps extends DialogProps {
   /** The object(s) to edit, or null to make the dialog be in "loading mode". Pass it an empty object if no contents are to be shown when the dialog is first open. */
   item: KubeObjectIsh | object | object[] | string | null;
@@ -434,7 +443,7 @@ export default function EditorDialog(props: EditorDialogProps) {
         } else {
           helperArr = parsedCode;
         }
-        res.obj = helperArr;
+        res.obj = withListItems(helperArr);
         return res;
       } catch (e) {
         res.error = new Error((e as Error).message || t('Invalid JSON'));
@@ -445,7 +454,7 @@ export default function EditorDialog(props: EditorDialogProps) {
       res.format = 'yaml';
       try {
         res.obj = yaml.loadAll(code) as KubeObjectInterface[];
-        res.obj = res.obj.filter(obj => !!obj);
+        res.obj = withListItems(res.obj.filter(obj => !!obj));
         return res;
       } catch (e: any) {
         const err = new Error((e as Error).message || t('Invalid YAML')) as any;
