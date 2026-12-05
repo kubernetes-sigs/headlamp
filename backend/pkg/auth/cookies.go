@@ -41,7 +41,7 @@ const (
 
 // GetCookiePath returns the full cookie path including baseURL.
 func GetCookiePath(baseURL, cluster string) string {
-	cluster = escapeCookiePathSegment(cluster)
+	cluster = EncodeClusterRouteSegment(cluster)
 
 	if baseURL != "" {
 		baseURL = "/" + strings.Trim(baseURL, "/")
@@ -51,23 +51,25 @@ func GetCookiePath(baseURL, cluster string) string {
 	return "/clusters/" + cluster
 }
 
-// escapeCookiePathSegment percent-encodes the bytes that browsers encode in a
-// URL path (the WHATWG path percent-encode set: controls, space, '"', '#', '<',
-// '>', '?', '`', '{', '}' and non-ASCII). Browsers match a cookie's Path against
-// the encoded request path, so a cluster named "my cluster" is requested as
-// /clusters/my%20cluster and never matches Path=/clusters/my cluster.
-// Other characters are left as is, because browsers send them unencoded.
-func escapeCookiePathSegment(s string) string {
+// EncodeClusterRouteSegment matches encodeURIComponent so request paths and
+// cookie paths use identical bytes, including encoded slashes and delimiters.
+func EncodeClusterRouteSegment(s string) string {
+	if s == "." || s == ".." || strings.HasPrefix(s, "~hl-") {
+		return "~hl-v1-" + base64.RawURLEncoding.EncodeToString([]byte(s))
+	}
+
 	var b strings.Builder
 
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?`{}", c) >= 0 {
-			fmt.Fprintf(&b, "%%%02X", c)
-			continue
-		}
+		safe := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || strings.ContainsRune("-_.!~*'():", rune(c))
 
-		b.WriteByte(c)
+		if safe {
+			b.WriteByte(c)
+		} else {
+			_, _ = fmt.Fprintf(&b, "%%%02X", c)
+		}
 	}
 
 	return b.String()
@@ -110,7 +112,18 @@ func GetOIDCLogoutCookiePath(baseURL, cluster string) string {
 func SanitizeClusterName(cluster string) string {
 	// Only allow alphanumeric characters, hyphens, and underscores
 	reg := regexp.MustCompile(`[^a-zA-Z0-9\-_]`)
+
 	sanitized := reg.ReplaceAllString(cluster, "")
+	if sanitized == "" {
+		switch cluster {
+		case ".":
+			sanitized = "x"
+		case "..":
+			sanitized = "xx"
+		default:
+			sanitized = strings.Repeat("x", min(len(cluster), 50))
+		}
+	}
 
 	// Limit length to prevent issues
 	if len(sanitized) > 50 {
@@ -505,13 +518,21 @@ func ClearTokenCookieBounded(w http.ResponseWriter, r *http.Request, cluster, ba
 	cookiePath := GetCookiePath(baseURL, cluster)
 	multiplexerCookiePath := getMultiplexerCookiePath(baseURL)
 	multiplexerCluster := multiplexerCookieCluster(cluster)
+	legacyPath := legacyCookiePath(baseURL, cluster)
 
 	clearAuthTokenExpiryCookie(w, secure, cookiePath, sanitizedCluster)
 
 	for i := 0; i < maxAuthTokenChunks; i++ {
 		standardName := fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i)
-		if _, err := r.Cookie(standardName); i == 0 || err == nil {
+		_, standardErr := r.Cookie(standardName)
+
+		standardVisible := i == 0 || standardErr == nil
+		if standardVisible {
 			clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, i)
+
+			if legacyPath != cookiePath {
+				clearAuthTokenChunkCookie(w, secure, legacyPath, sanitizedCluster, i)
+			}
 		}
 
 		multiplexerName := fmt.Sprintf("headlamp-multiplexer-auth-%s.%d", multiplexerCluster, i)
@@ -533,6 +554,55 @@ func clearAuthTokenExpiryCookie(w http.ResponseWriter, secure bool, path, cluste
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 	})
+}
+
+// ClearLegacyTokenCookieBounded expires credentials at the pre-route-encoding path.
+func ClearLegacyTokenCookieBounded(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, baseURL string,
+) {
+	sanitizedCluster := SanitizeClusterName(cluster)
+
+	legacyPath := legacyCookiePath(baseURL, cluster)
+	if legacyPath == GetCookiePath(baseURL, cluster) {
+		return
+	}
+
+	secure := IsSecureContext(r)
+
+	for i := 0; i < maxAuthTokenChunks; i++ {
+		if _, err := r.Cookie(fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i)); i > 0 && err != nil {
+			continue
+		}
+
+		clearAuthTokenChunkCookie(w, secure, legacyPath, sanitizedCluster, i)
+	}
+}
+
+func legacyCookiePath(baseURL, cluster string) string {
+	path := "/clusters/" + legacyCookiePathSegment(cluster)
+	if baseURL != "" {
+		return "/" + strings.Trim(baseURL, "/") + path
+	}
+
+	return path
+}
+
+func legacyCookiePathSegment(s string) string {
+	var b strings.Builder
+
+	for i := 0; i < len(s); i++ {
+		char := s[i]
+		if char <= ' ' || char >= 0x7f || strings.IndexByte("\"#<>?`{}", char) >= 0 {
+			_, _ = fmt.Fprintf(&b, "%%%02X", char)
+			continue
+		}
+
+		b.WriteByte(char)
+	}
+
+	return b.String()
 }
 
 func boundedAuthTokenChunks(token string) ([]string, error) {

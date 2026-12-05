@@ -25,6 +25,7 @@ import (
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // createGzipPayload creates a gzip-compressed byte slice of the specified uncompressed size using repeated zeros.
@@ -139,6 +140,7 @@ func TestGetResponseBody(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Table covers all supported direct and proxied API path shapes.
 func TestIsKubernetesAPIPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -146,8 +148,18 @@ func TestIsKubernetesAPIPath(t *testing.T) {
 		expected bool
 	}{
 		{
+			name:     "terminal proxy encoded cluster path with base URL",
+			path:     "/headlamp/terminal-proxy/dGVhbS9jbHVzdGVy/api/v1/namespaces/default/pods",
+			expected: true,
+		},
+		{
 			name:     "proxied core resource path",
 			path:     "/clusters/kind-kind/api/v1/pods",
+			expected: true,
+		},
+		{
+			name:     "proxied encoded cluster path",
+			path:     "/clusters/team%2Fcluster/api/v1/pods",
 			expected: true,
 		},
 		{
@@ -303,6 +315,36 @@ func TestGenerateKey(t *testing.T) {
 
 	_, err = k8cache.GenerateKey(&url.URL{Path: "/not-api"}, "connection")
 	assert.Error(t, err)
+}
+
+func TestGenerateKeyDecodesEscapedSegments(t *testing.T) {
+	encodedCluster, err := url.Parse("/clusters/team%2Fcluster/api/v1/pods?a=1&b=2")
+	require.NoError(t, err)
+	encodedKey, err := k8cache.GenerateKey(encodedCluster, "connection")
+	require.NoError(t, err)
+	decodedCluster, err := url.Parse("/api/v1/pods?a=1&b=2")
+	require.NoError(t, err)
+	decodedKey, err := k8cache.GenerateKey(decodedCluster, "connection")
+	require.NoError(t, err)
+	assert.Equal(t, decodedKey, encodedKey)
+
+	for _, pair := range [][2]string{
+		{"/api/v1/namespaces/team%3Ablue/pods", "/api/v1/namespaces/team:blue/pods"},
+		{
+			"/apis/rbac.authorization.k8s.io/v1/clusterroles/system%3Adiscovery",
+			"/apis/rbac.authorization.k8s.io/v1/clusterroles/system:discovery",
+		},
+	} {
+		encodedURL, err := url.Parse(pair[0])
+		require.NoError(t, err)
+		decodedURL, err := url.Parse(pair[1])
+		require.NoError(t, err)
+		encodedKey, err := k8cache.GenerateKey(encodedURL, "connection")
+		require.NoError(t, err)
+		decodedKey, err := k8cache.GenerateKey(decodedURL, "connection")
+		require.NoError(t, err)
+		assert.Equal(t, decodedKey, encodedKey)
+	}
 }
 
 func TestSetHeader(t *testing.T) {

@@ -48,6 +48,9 @@ type OIDCTokenRefreshConfig struct {
 	UseInCluster                 bool
 	UnsafeUseServiceAccountToken bool
 	ResolveContext               func(*http.Request, string) (*kubeconfig.Context, error)
+	ResolveToken                 func(token, cluster string) (string, bool)
+	UpdateResolvedToken          func(alias, cluster, token string) bool
+	ReplaceResolvedToken         func(previousToken, currentToken, cluster string)
 }
 
 // oidcMiddlewareRoute is the api.route attribute value used by the OIDC token
@@ -67,7 +70,7 @@ func SetTokenFromCookie(r *http.Request, clusterName string) {
 // the incoming request carries an OIDC token that is about to expire and, if
 // so, refreshes it transparently using the configured OIDC provider.
 //
-//nolint:funlen,gocognit // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
+//nolint:funlen,gocognit,gocyclo // Handles token inspection, refresh, cookie mutation, and telemetry.
 func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,9 +111,71 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			}
 
 			cluster, token := ParseClusterAndTokenWithBaseURL(r, config.BaseURL)
+
+			tokenManagementRequest := isTokenManagementRequest(r, config.BaseURL)
+			if !tokenManagementRequest &&
+				IsTokenLineageRevokedForCluster(ctx, config.Cache, cluster, token) {
+				status = "authentication_session_revoked"
+
+				http.Error(w, "authentication session has been revoked", http.StatusUnauthorized)
+
+				return
+			}
+
 			if config.shouldBypassOIDCRefresh(cluster, token, w, r, span, &status, next) {
 				return
 			}
+
+			terminalAlias := ""
+
+			if config.ResolveToken != nil {
+				if resolved, ok := config.ResolveToken(token, cluster); ok && resolved != token {
+					path := StripBaseURL(r.URL.Path, config.BaseURL)
+					if !strings.HasPrefix(path, "/terminal-proxy/") {
+						status = "terminal_alias_rejected"
+
+						http.Error(w, "terminal session tokens are only accepted by the terminal proxy", http.StatusUnauthorized)
+
+						return
+					}
+
+					terminalAlias = token
+					token = resolved
+					r.Header.Set("Authorization", "Bearer "+resolved)
+				}
+			}
+
+			cookieToken, _ := GetTokenFromCookie(r, cluster)
+			currentToken := token
+
+			if terminalAlias != "" || (cookieToken != "" && cookieToken == token) {
+				currentToken = ResolveCurrentToken(ctx, config.Cache, token)
+			}
+
+			if currentToken != token {
+				token = currentToken
+				r.Header.Set("Authorization", "Bearer "+currentToken)
+
+				if terminalAlias == "" {
+					MarkOIDCRefreshedRequest(r)
+
+					if err := SetTokenCookie(
+						w,
+						r,
+						cluster,
+						currentToken,
+						config.BaseURL,
+						config.SessionTTL,
+					); err != nil {
+						logger.Log(logger.LevelError, map[string]string{clusterLogField: cluster},
+							err, "failed to retain resumed browser credential")
+					} else {
+						w.Header().Set(authChangeHeader, "1")
+					}
+				}
+			}
+
+			resolvedUserToken := token
 
 			if !IsTokenAboutToExpire(token) {
 				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
@@ -167,6 +232,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				OIDCValidatorIdpIssuerURL: config.OidcValidatorIdpIssuerURL,
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
+				SuppressCookies:           terminalAlias != "",
 			})
 
 			authorizationAfterRefresh := r.Header.Get("Authorization")
@@ -174,9 +240,31 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				MarkOIDCRefreshedRequest(r)
 			}
 
+			if terminalAlias != "" && config.UpdateResolvedToken != nil {
+				config.UpdateResolvedToken(terminalAlias, cluster, BearerTokenValue(r.Header.Get("Authorization")))
+			}
+
+			currentUserToken := BearerTokenValue(r.Header.Get("Authorization"))
+			if currentUserToken != "" && currentUserToken != resolvedUserToken &&
+				config.ReplaceResolvedToken != nil {
+				config.ReplaceResolvedToken(resolvedUserToken, currentUserToken, cluster)
+			}
+
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isTokenManagementRequest(r *http.Request, baseURL string) bool {
+	pathParts := strings.Split(
+		strings.Trim(StripBaseURL(r.URL.EscapedPath(), baseURL), "/"),
+		"/",
+	)
+
+	return r.Method == http.MethodPost &&
+		len(pathParts) == 3 &&
+		pathParts[0] == "clusters" &&
+		pathParts[2] == "set-token"
 }
 
 // shouldUseUnsafeServiceAccountToken reports whether the config is running
@@ -203,7 +291,9 @@ func (c *OIDCTokenRefreshConfig) shouldSkipOIDCRefresh(
 ) bool {
 	// Use URL.Path rather than URL.String() so query parameters do not affect
 	// whether this is a cluster request.
-	if !strings.HasPrefix(StripBaseURL(r.URL.Path, c.BaseURL), "/clusters/") {
+	path := StripBaseURL(r.URL.Path, c.BaseURL)
+	if !strings.HasPrefix(path, "/clusters/") &&
+		!strings.HasPrefix(path, "/terminal-proxy/") {
 		c.TelemetryHandler.RecordEvent(span, "Not a cluster request, skipping OIDC refresh")
 
 		*status = "skipped"
