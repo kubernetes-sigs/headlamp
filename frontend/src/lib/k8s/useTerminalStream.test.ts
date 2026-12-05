@@ -410,6 +410,40 @@ describe('useTerminalStream', () => {
     expect(first.onClose).not.toHaveBeenCalled();
   });
 
+  it('keeps the session when it re-renders with new xterm options, and uses them next time', async () => {
+    const container = document.createElement('div');
+    const stream = { getSocket: () => null, cancel: vi.fn() };
+    const connectStream = vi.fn(async () => ({ stream }));
+    const { result, rerender } = renderHook(
+      ({ enabled, scrollback }) =>
+        useTerminalStream({
+          connectStream,
+          containerRef: container,
+          enabled,
+          // A new options object on every render, as callers usually pass.
+          xtermOptions: { scrollback },
+        }),
+      { initialProps: { enabled: true, scrollback: 100 } }
+    );
+    await waitFor(() => expect(result.current.streamRef.current).toBe(stream));
+
+    rerender({ enabled: true, scrollback: 200 });
+
+    expect(connectStream).toHaveBeenCalledTimes(1);
+    expect(mockXtermInstances).toHaveLength(1);
+    expect(mockXtermInstances[0].dispose).not.toHaveBeenCalled();
+    expect(stream.cancel).not.toHaveBeenCalled();
+
+    // The next terminal is created with the latest options.
+    rerender({ enabled: false, scrollback: 200 });
+    rerender({ enabled: true, scrollback: 200 });
+
+    await waitFor(() => expect(connectStream).toHaveBeenCalledTimes(2));
+    expect(mockXtermInstances).toHaveLength(2);
+    expect(mockXtermInstances[0].options.scrollback).toBe(100);
+    expect(mockXtermInstances[1].options.scrollback).toBe(200);
+  });
+
   it('shows the terminal while it connects', async () => {
     const container = document.createElement('div');
     let finish: (value: { stream: any }) => void = () => {};
