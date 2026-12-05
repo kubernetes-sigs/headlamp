@@ -171,16 +171,30 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 	})
 }
 
+func requireClosed(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
+	}
+}
+
 func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 	rootDir := t.TempDir()
 	baseline := runtime.NumGoroutine()
-
 	scanStarted := make(chan struct{})
 	releaseScan := make(chan struct{})
 
-	var once sync.Once
+	var once, releaseOnce sync.Once
 
 	var scanFinished atomic.Bool
+
+	release := func() { releaseOnce.Do(func() { close(releaseScan) }) }
+	ctx, cancel := context.WithCancel(context.Background())
+	notify := make(chan string, 10)
+	done := make(chan struct{})
 
 	watchWalkHook = func() {
 		once.Do(func() { close(scanStarted) })
@@ -188,23 +202,20 @@ func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 		scanFinished.Store(true)
 	}
 
-	t.Cleanup(func() { watchWalkHook = nil })
+	t.Cleanup(func() {
+		cancel()
+		release()
+		<-done
 
-	ctx, cancel := context.WithCancel(context.Background())
-	notify := make(chan string, 10)
-	done := make(chan struct{})
+		watchWalkHook = nil
+	})
 
 	go func() {
 		Watch(ctx, rootDir, notify)
 		close(done)
 	}()
 
-	select {
-	case <-scanStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for subfolder scan to start")
-	}
-
+	requireClosed(t, scanStarted, "timed out waiting for subfolder scan to start")
 	cancel()
 
 	select {
@@ -213,14 +224,8 @@ func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	close(releaseScan)
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for Watch to return after scan unblocked")
-	}
-
+	release()
+	requireClosed(t, done, "timed out waiting for Watch to return after scan unblocked")
 	assert.True(t, scanFinished.Load(), "scanner did not finish before Watch returned")
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -230,4 +235,32 @@ func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 
 	assert.LessOrEqual(t, runtime.NumGoroutine(), baseline,
 		"watcher goroutines remained after Watch returned")
+}
+
+func TestDrainWatcherChannels(t *testing.T) {
+	events := make(chan fsnotify.Event)
+	errs := make(chan error)
+	stop := make(chan struct{})
+
+	drainDone := drainWatcherChannels(events, errs, stop)
+
+	select {
+	case events <- fsnotify.Event{Name: "a", Op: fsnotify.Create}:
+	case <-time.After(time.Second):
+		t.Fatal("timed out sending event to drainer")
+	}
+
+	select {
+	case errs <- os.ErrInvalid:
+	case <-time.After(time.Second):
+		t.Fatal("timed out sending error to drainer")
+	}
+
+	close(stop)
+
+	select {
+	case <-drainDone:
+	case <-time.After(time.Second):
+		t.Fatal("drainer did not exit after stop closed")
+	}
 }

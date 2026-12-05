@@ -86,7 +86,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	defer func() {
 		cancelWatch()
 
-		drainDone := drainWatcherUntil(watcher, scanDone)
+		drainDone := drainWatcherChannels(watcher.Events, watcher.Errors, scanDone)
 		<-scanDone
 		<-drainDone
 
@@ -114,7 +114,11 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	runWatchLoop(watchCtx, watcher, notify)
 }
 
-func drainWatcherUntil(watcher *fsnotify.Watcher, stop <-chan struct{}) <-chan struct{} {
+func drainWatcherChannels(
+	events <-chan fsnotify.Event,
+	errs <-chan error,
+	stop <-chan struct{},
+) <-chan struct{} {
 	done := make(chan struct{})
 
 	go func() {
@@ -124,11 +128,11 @@ func drainWatcherUntil(watcher *fsnotify.Watcher, stop <-chan struct{}) <-chan s
 			select {
 			case <-stop:
 				return
-			case _, ok := <-watcher.Events:
+			case _, ok := <-events:
 				if !ok {
 					return
 				}
-			case _, ok := <-watcher.Errors:
+			case _, ok := <-errs:
 				if !ok {
 					return
 				}
