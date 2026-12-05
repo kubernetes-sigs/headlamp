@@ -511,14 +511,24 @@ export async function verifyPluginInstallationIntegrity(
   }
 }
 
+function canonicalizeBundlePath(bundlePath: string): string {
+  if (fs.existsSync(bundlePath)) {
+    return fs.realpathSync(bundlePath);
+  }
+  const resolved = path.resolve(bundlePath);
+  const parentDir = path.dirname(resolved);
+  if (fs.existsSync(parentDir)) {
+    return path.join(fs.realpathSync(parentDir), path.basename(resolved));
+  }
+  return resolved;
+}
+
 /** Removes app-owned provenance for an uninstalled bundle. */
-function removePluginInstallationReceipt(
+export function removePluginInstallationReceipt(
   bundlePath: string,
   receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
 ): void {
-  const canonicalBundle = fs.existsSync(bundlePath)
-    ? fs.realpathSync(bundlePath)
-    : path.resolve(bundlePath);
+  const canonicalBundle = canonicalizeBundlePath(bundlePath);
   const inventoryPath = path.dirname(canonicalBundle);
   const bundleName = path.basename(canonicalBundle);
   const receipts = readPluginInstallationReceipts(receiptFile);
@@ -994,9 +1004,10 @@ export class PluginManager {
       }
 
       if (fs.existsSync(pluginDir)) {
+        const canonicalPluginDir = fs.realpathSync(pluginDir);
         beforeRemove?.(plugin.folderName);
         fs.rmSync(pluginDir, { recursive: true, force: true });
-        removePluginInstallationReceipt(pluginDir);
+        removePluginInstallationReceipt(canonicalPluginDir);
       } else {
         throw new Error('Plugin not found');
       }
