@@ -16,7 +16,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import App from '../../../../App';
 import { useCluster, useSelectedClusters } from '../../../../lib/k8s';
 import ClusterTrustBundle from '../../../../lib/k8s/clusterTrustBundle';
@@ -221,7 +221,7 @@ describe('useGetAllSources', () => {
 
   it('ignores the global namespace filter in both built-in loaders when embedded', () => {
     vi.mocked(useNamespaces).mockReturnValue(['kube-system']);
-    const embeddedWrapper = ({ children }: { children: ReactElement }) => (
+    const embeddedWrapper = ({ children }: { children?: ReactNode }) => (
       <GraphEmbeddedContext.Provider value>{children}</GraphEmbeddedContext.Provider>
     );
     const pod = new Pod({ metadata: { uid: 'pod-1', name: 'pod-1' } } as any, 'cluster-a');
