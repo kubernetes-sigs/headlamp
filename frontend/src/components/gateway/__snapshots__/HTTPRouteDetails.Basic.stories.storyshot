@@ -310,10 +310,21 @@
                           </td>
                           <td
                             class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
-                          />
+                          >
+                            <div>
+                              x-env: canary
+                            </div>
+                            <div>
+                              x-user: ^admin-.* (RegularExpression)
+                            </div>
+                          </td>
                           <td
                             class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
-                          />
+                          >
+                            <div>
+                              debug: true
+                            </div>
+                          </td>
                           <td
                             class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                           />

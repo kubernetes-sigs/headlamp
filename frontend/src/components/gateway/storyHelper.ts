@@ -118,6 +118,25 @@ export const DEFAULT_HTTP_ROUTE: KubeHTTPRoute = {
               type: 'PathPrefix',
               value: '/',
             },
+            headers: [
+              {
+                type: 'Exact',
+                name: 'x-env',
+                value: 'canary',
+              },
+              {
+                type: 'RegularExpression',
+                name: 'x-user',
+                value: '^admin-.*',
+              },
+            ],
+            queryParams: [
+              {
+                type: 'Exact',
+                name: 'debug',
+                value: 'true',
+              },
+            ],
           },
         ],
         filters: [

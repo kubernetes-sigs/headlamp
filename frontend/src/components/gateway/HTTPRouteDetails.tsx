@@ -82,10 +82,38 @@ export interface RuleMatchesProps {
       type?: string;
       value: string;
     };
-    headers?: any[];
-    queryParams?: any[];
+    headers?: HTTPMatchCondition[];
+    queryParams?: HTTPMatchCondition[];
     method?: string;
   }[];
+}
+
+/** A header or query parameter match of an HTTPRoute rule match. */
+export interface HTTPMatchCondition {
+  type?: string;
+  name: string;
+  value: string;
+}
+
+/**
+ * The header or query parameter matches of an HTTP route match, one per line as
+ * `name: value`. The match type is shown only when it is not the default `Exact`.
+ */
+function HTTPMatchConditions(props: { conditions?: HTTPMatchCondition[] }) {
+  const { conditions } = props;
+  if (!conditions?.length) {
+    return null;
+  }
+
+  return (
+    <>
+      {conditions.map(({ type, name, value }, index) => (
+        <div key={`${name}-${index}`}>
+          {`${name}: ${value}${type && type !== 'Exact' ? ` (${type})` : ''}`}
+        </div>
+      ))}
+    </>
+  );
 }
 
 export function RuleMatches(props: RuleMatchesProps) {
@@ -108,11 +136,11 @@ export function RuleMatches(props: RuleMatchesProps) {
         },
         {
           label: t('translation|Headers'),
-          getter: (data: any) => data.headers?.length,
+          getter: (data: any) => <HTTPMatchConditions conditions={data.headers} />,
         },
         {
           label: t('translation|Query Parameters'),
-          getter: (data: any) => data.queryParams?.length,
+          getter: (data: any) => <HTTPMatchConditions conditions={data.queryParams} />,
         },
         {
           label: t('translation|Method'),
