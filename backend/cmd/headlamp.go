@@ -3260,7 +3260,13 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 			}
 
 			c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
-			http.Error(w, "setting up contexts from kubeconfig", http.StatusInternalServerError)
+
+			status := http.StatusInternalServerError
+			if errors.Is(err, kubeconfig.ErrKubeconfigEntryExists) {
+				status = http.StatusConflict
+			}
+
+			http.Error(w, "setting up contexts from kubeconfig", status)
 
 			return
 		}
@@ -3433,7 +3439,7 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 		return "", fmt.Errorf("getting default kubeconfig persistence dir: %w", err)
 	}
 
-	if err := kubeconfig.WriteToFile(*config, kubeConfigPersistenceDir); err != nil {
+	if err := kubeconfig.WriteToFileIfAbsent(*config, kubeConfigPersistenceDir); err != nil {
 		return "", err
 	}
 

@@ -142,6 +142,19 @@ func modifyConfigFile(
 // WriteToFile writes the given config to the kubeconfig file.
 // If the config file already exists, the new config is merged into it.
 func WriteToFile(config clientcmdapi.Config, path string) error {
+	return writeToFile(config, path, false)
+}
+
+// ErrKubeconfigEntryExists reports that a non-replacing import would overwrite
+// an existing cluster, user, or context definition.
+var ErrKubeconfigEntryExists = errors.New("kubeconfig entry already exists")
+
+// WriteToFileIfAbsent merges only entries that do not already exist.
+func WriteToFileIfAbsent(config clientcmdapi.Config, path string) error {
+	return writeToFile(config, path, true)
+}
+
+func writeToFile(config clientcmdapi.Config, path string, rejectExisting bool) error {
 	configFile := filepath.Join(path, "config")
 
 	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
@@ -165,7 +178,19 @@ func WriteToFile(config clientcmdapi.Config, path string) error {
 	}
 
 	// If a config file already exists, merge the new config into it.
+	//nolint:nestif // Locking and non-replacing validation must share this atomic merge boundary.
 	if _, err := os.Stat(configFile); err == nil {
+		if rejectExisting {
+			existing, loadErr := clientcmd.LoadFromFile(configFile)
+			if loadErr != nil {
+				return loadErr
+			}
+
+			if err := namespaceConflictingKubeconfigEntries(&config, existing); err != nil {
+				return err
+			}
+		}
+
 		merged, mergeErr := mergeWithExisting(config, path, configFile)
 		if mergeErr != nil {
 			return mergeErr
@@ -175,6 +200,69 @@ func WriteToFile(config clientcmdapi.Config, path string) error {
 	}
 
 	return clientcmd.WriteToFile(config, configFile)
+}
+
+func namespaceConflictingKubeconfigEntries(
+	incoming, existing *clientcmdapi.Config,
+) error {
+	clusterRenames := map[string]string{}
+
+	for name, cluster := range incoming.Clusters {
+		if _, found := existing.Clusters[name]; !found {
+			continue
+		}
+
+		replacement := availableKubeconfigEntryName(
+			name, existing.Clusters, incoming.Clusters)
+		delete(incoming.Clusters, name)
+		incoming.Clusters[replacement] = cluster
+		clusterRenames[name] = replacement
+	}
+
+	authRenames := map[string]string{}
+
+	for name, authInfo := range incoming.AuthInfos {
+		if _, found := existing.AuthInfos[name]; !found {
+			continue
+		}
+
+		replacement := availableKubeconfigEntryName(
+			name, existing.AuthInfos, incoming.AuthInfos)
+		delete(incoming.AuthInfos, name)
+		incoming.AuthInfos[replacement] = authInfo
+		authRenames[name] = replacement
+	}
+
+	for name, context := range incoming.Contexts {
+		if _, found := existing.Contexts[name]; found {
+			return fmt.Errorf("%w: context %q", ErrKubeconfigEntryExists, name)
+		}
+
+		if replacement, found := clusterRenames[context.Cluster]; found {
+			context.Cluster = replacement
+		}
+
+		if replacement, found := authRenames[context.AuthInfo]; found {
+			context.AuthInfo = replacement
+		}
+	}
+
+	return nil
+}
+
+func availableKubeconfigEntryName[T any](
+	name string,
+	existing, incoming map[string]T,
+) string {
+	for suffix := 1; ; suffix++ {
+		candidate := fmt.Sprintf("%s-headlamp-%d", name, suffix)
+		_, existsOnDisk := existing[candidate]
+
+		_, existsInUpload := incoming[candidate]
+		if !existsOnDisk && !existsInUpload {
+			return candidate
+		}
+	}
 }
 
 // mergeWithExisting writes config to a temp file, then loads and merges
