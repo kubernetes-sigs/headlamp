@@ -212,6 +212,7 @@ func TestCreateHeadlampHandlerTracesRequests(t *testing.T) {
 			require.NoError(t, err)
 
 			ctx, cancel := context.WithCancel(context.Background())
+
 			t.Cleanup(cancel)
 
 			handler := createHeadlampHandler(ctx, &HeadlampConfig{
@@ -4153,6 +4154,7 @@ func TestOidcCallbackEmptyStateDoesNotLogStaleError(t *testing.T) {
 	t.Setenv("HEADLAMP_STATIC_PLUGINS_DIR", scratch)
 
 	ctx, cancel := context.WithCancel(context.Background())
+
 	t.Cleanup(cancel)
 
 	cfg := &HeadlampConfig{
@@ -4695,6 +4697,14 @@ func TestProcessWebSocketProtocolHeader(t *testing.T) {
 				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.dGVzdC10b2tlbg"}, // "test-token"
 			},
 			expectedAuthHeader:     "Bearer test-token",
+			expectedProtocolHeader: "",
+		},
+		{
+			name: "Header with unpadded base64url token",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.YWF-YQ"},
+			},
+			expectedAuthHeader:     "Bearer aa~a",
 			expectedProtocolHeader: "",
 		},
 		{
@@ -6667,7 +6677,18 @@ func TestClearTokenEndpointWithSpecialContext(t *testing.T) {
 		},
 	}
 
-	for _, cluster := range []string{"team/cluster", "team/../prod", "~YWJj"} {
+	for _, cluster := range []string{
+		"team/cluster",
+		"team/../prod",
+		"~YWJj",
+		"prod%2Fblue",
+		"prod%3Ablue",
+		"prod%2Eblue",
+		".",
+		"..",
+		"%2E",
+		"%2E%2E",
+	} {
 		t.Run(cluster, func(t *testing.T) {
 			req, err := makeJSONReq(http.MethodPost,
 				"/encoded-clusters/"+auth.EncodeClusterForURL(cluster)+"/clear-token", map[string]string{
@@ -6680,11 +6701,27 @@ func TestClearTokenEndpointWithSpecialContext(t *testing.T) {
 			createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
 
 			require.Equal(t, http.StatusOK, rr.Code)
-			require.Len(t, rr.Result().Cookies(), 3)
-			assert.Equal(t, "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0", rr.Result().Cookies()[1].Name)
-			assert.Equal(t, "/clusters/"+cluster, rr.Result().Cookies()[1].Path)
-			assert.Equal(t, -1, rr.Result().Cookies()[1].MaxAge)
-			assert.Equal(t, "/wsMultiplexer", rr.Result().Cookies()[2].Path)
+
+			expectedPaths := []string{
+				auth.GetCookiePath("", cluster),
+			}
+
+			legacyPath := "/clusters/" + cluster
+			if legacyPath != expectedPaths[0] {
+				expectedPaths = append(expectedPaths, legacyPath)
+			}
+
+			expectedPaths = append(expectedPaths, "/wsMultiplexer")
+
+			cookies := rr.Result().Cookies()
+			require.Len(t, cookies, 1+len(expectedPaths))
+			assert.Equal(t, "headlamp-auth-expiry-"+auth.SanitizeClusterName(cluster), cookies[0].Name)
+			assert.Equal(t, auth.GetCookiePath("", cluster), cookies[0].Path)
+
+			for index, cookie := range cookies[1:] {
+				assert.Equal(t, expectedPaths[index], cookie.Path)
+				assert.Equal(t, -1, cookie.MaxAge)
+			}
 		})
 	}
 }
@@ -6897,9 +6934,9 @@ func newTestHandlerCtx(t *testing.T) context.Context {
 }
 
 func setupTestEnv(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("APPDATA", t.TempDir())
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
+		t.Setenv(name, t.TempDir())
+	}
 }
 
 func getOIDCLogoutTestCases(testCluster string) []oidcLogoutTestCase {
