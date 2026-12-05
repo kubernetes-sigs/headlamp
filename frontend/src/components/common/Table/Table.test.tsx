@@ -1506,18 +1506,59 @@ describe('Table select filter faceted values', () => {
     expect(filterTextFieldProps(rows).helperText).toBeUndefined();
   });
 
-  it.each([
-    ['faceting is on', { enableFacetedValues: true }],
-    ['the caller brings its own', { getFacetedUniqueValues: (() => () => new Map()) as any }],
-  ])('leaves getFacetedUniqueValues alone when %s', (_description, props) => {
+  it('leaves getFacetedUniqueValues alone when the caller brings its own', () => {
+    const custom = (() => () => new Map()) as any;
     renderTable({
       columns: [statusColumn('multi-select')],
       data: statusRows as any,
-      ...props,
+      getFacetedUniqueValues: custom,
     });
 
-    // MRT applies caller options over its own wiring, so ours must not be set at all here.
-    expect(tableMocks.options.getFacetedUniqueValues).toBe((props as any).getFacetedUniqueValues);
+    expect(tableMocks.options.getFacetedUniqueValues).toBe(custom);
+  });
+
+  it('preserves absent selections and non-dropdown faceted values when full faceting is on', () => {
+    renderTable({
+      columns: [
+        statusColumn('multi-select'),
+        { id: 'name', header: 'Name', accessorFn: (row: any) => row.name },
+      ],
+      data: statusRows as any,
+      enableFacetedValues: true,
+    });
+
+    const statusCol = {
+      columnDef: statusColumn('multi-select'),
+      getFilterValue: () => ['gone'],
+      getIsFiltered: () => true,
+      getFacetedRowModel: () => ({ flatRows: [{ getUniqueValues: () => ['Running'] }] }),
+    };
+    const nameCol = {
+      columnDef: { id: 'name', header: 'Name', accessorFn: (row: any) => row.name },
+      getFilterValue: () => undefined,
+      getIsFiltered: () => false,
+      getFacetedRowModel: () => ({
+        flatRows: [
+          { getUniqueValues: () => ['alpha'] },
+          { getUniqueValues: () => ['beta'] },
+          { getUniqueValues: () => ['alpha'] },
+        ],
+      }),
+    };
+    const table = {
+      getColumn: (id: string) =>
+        id === 'status' ? statusCol : id === 'name' ? nameCol : undefined,
+      getState: () => ({ showColumnFilters: true }),
+      options: { columnFilterDisplayMode: 'subheader' },
+    };
+
+    const statusValues = tableMocks.options.getFacetedUniqueValues(table, 'status')();
+    expect(statusValues.get('gone')).toBe(0);
+    expect(statusValues.get('Running')).toBe(1);
+
+    const nameValues = tableMocks.options.getFacetedUniqueValues(table, 'name')();
+    expect(nameValues.get('alpha')).toBe(2);
+    expect(nameValues.get('beta')).toBe(1);
   });
 
   it('returns an empty map for columns without a dropdown filter', () => {
