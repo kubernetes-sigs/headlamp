@@ -1019,6 +1019,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "已用",
   "Scheduling Enabled": "排程已啟用",
   "Scheduling Disabled (Drained)": "",

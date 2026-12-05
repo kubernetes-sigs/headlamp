@@ -1026,6 +1026,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "kullanılan",
   "Scheduling Enabled": "Zamanlama Etkinleştirildi",
   "Scheduling Disabled (Drained)": "",
