@@ -57,11 +57,7 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
   function extractPackage() {
     if (fs.existsSync(path.join(pluginPackagesPath, "dist", "main.js"))) {
       const distPath = path.join(pluginPackagesPath, "dist");
-      const trimmedPath =
-        pluginPackagesPath.slice(-1) === path.sep
-          ? pluginPackagesPath.slice(0, -1)
-          : pluginPackagesPath;
-      const folderName = trimmedPath.split(path.sep).splice(-1)[0];
+      const folderName = path.basename(path.resolve(pluginPackagesPath));
       const plugName = path.join(outputPlugins, folderName);
 
       fs.ensureDirSync(plugName);
