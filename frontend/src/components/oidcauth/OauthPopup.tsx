@@ -38,15 +38,23 @@ const defaultOauthPopupProps = {
 };
 
 const OAUTH_POPUP_TIMEOUT_MS = 5 * 60 * 1000;
+const OAUTH_POPUP_POLL_INTERVAL_MS = 500;
 
 const OauthPopup: React.FC<OauthPopupProps> = props => {
   const externalWindowRef = React.useRef<Window | null>(null);
   const storageListenerRef = React.useRef<(() => void) | null>(null);
   const popupTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const hasLoggedStorageErrorRef = React.useRef<boolean>(false);
 
   const cleanupPopup = React.useCallback(
     (closeWindow = false) => {
       const popupWindow = externalWindowRef.current;
+
+      if (intervalRef.current !== null) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
 
       if (storageListenerRef.current) {
         window.removeEventListener('storage', storageListenerRef.current);
@@ -85,21 +93,43 @@ const OauthPopup: React.FC<OauthPopupProps> = props => {
     const windowFeatures = `toolbar=0,scrollbars=1,status=1,resizable=0,location=1,menuBar=0,width=${width},height=${height},top=${top},left=${left}`;
 
     cleanupPopup(true);
-    localStorage.removeItem(AUTH_STATUS_KEY);
+    hasLoggedStorageErrorRef.current = false;
+
+    try {
+      localStorage.removeItem(AUTH_STATUS_KEY);
+    } catch (e) {
+      if (!hasLoggedStorageErrorRef.current) {
+        console.error('Error occurred while clearing previous auth status from localStorage', e);
+        hasLoggedStorageErrorRef.current = true;
+      }
+    }
+
     externalWindowRef.current = window.open(url, title, windowFeatures);
 
-    const storageListener = () => {
+    const consumeAuthStatus = (): boolean => {
       try {
         const authStatus = localStorage.getItem(AUTH_STATUS_KEY);
         if (authStatus) {
           onCode(authStatus);
           localStorage.removeItem(AUTH_STATUS_KEY);
           cleanupPopup(true);
+          return true;
         }
       } catch (e) {
-        console.error('Error occurred while closing auth window', e);
-        cleanupPopup();
+        if (!hasLoggedStorageErrorRef.current) {
+          console.error('Error occurred while closing auth window', e);
+          hasLoggedStorageErrorRef.current = true;
+        }
+        if (intervalRef.current !== null) {
+          clearInterval(intervalRef.current);
+          intervalRef.current = null;
+        }
       }
+      return false;
+    };
+
+    const storageListener = () => {
+      consumeAuthStatus();
     };
 
     storageListenerRef.current = storageListener;
@@ -110,6 +140,12 @@ const OauthPopup: React.FC<OauthPopupProps> = props => {
       props.onClose?.();
       return;
     }
+
+    // Safari's ITP suppresses cross-window storage events, so poll localStorage
+    // while keeping the listener alive across provider-isolated window.closed.
+    intervalRef.current = setInterval(() => {
+      consumeAuthStatus();
+    }, OAUTH_POPUP_POLL_INTERVAL_MS);
 
     popupTimeoutRef.current = setTimeout(() => {
       cleanupPopup(true);
