@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -37,11 +38,14 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	authv1 "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/cli-runtime/pkg/resource"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
@@ -65,6 +69,13 @@ const (
 	opGetRelease        = "get_release"
 	opGetReleaseHistory = "get_release_history"
 	opUninstallRelease  = "uninstall_release"
+)
+
+const (
+	helmManagedByLabel             = "app.kubernetes.io/managed-by"
+	helmManagedByValue             = "Helm"
+	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
+	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 )
 
 type ListReleaseRequest struct {
@@ -406,6 +417,151 @@ func decodeUninstallReleaseRequest(r *http.Request) (UninstallReleaseRequest, er
 	return req, req.Validate()
 }
 
+func uninstallResourceKey(info *resource.Info) string {
+	return info.Mapping.Resource.String() + "/" + info.Name
+}
+
+func uninstallResourceDescription(info *resource.Info) string {
+	kind := info.Mapping.GroupVersionKind.Kind
+	if kind == "" {
+		kind = info.Mapping.Resource.Resource
+	}
+
+	return fmt.Sprintf("%s %q in namespace %q", kind, info.Name, info.Namespace)
+}
+
+func uninstallTargetOwnership(
+	info *resource.Info,
+	releaseName, releaseNamespace string,
+) (exists, owned bool, err error) {
+	existing, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
+	if apierrors.IsNotFound(err) {
+		return false, false, nil
+	}
+
+	if err != nil {
+		return false, false, fmt.Errorf("checking %s: %w", uninstallResourceDescription(info), err)
+	}
+
+	accessor, err := meta.Accessor(existing)
+	if err != nil {
+		return true, false, fmt.Errorf("reading metadata for %s: %w", uninstallResourceDescription(info), err)
+	}
+
+	labels := accessor.GetLabels()
+	annotations := accessor.GetAnnotations()
+	owned = labels[helmManagedByLabel] == helmManagedByValue &&
+		annotations[helmReleaseNameAnnotation] == releaseName &&
+		annotations[helmReleaseNamespaceAnnotation] == releaseNamespace
+
+	return true, owned, nil
+}
+
+func validateUninstallTargets(
+	requestedResources, contextResources kube.ResourceList,
+	releaseName, releaseNamespace string,
+) error {
+	missingRequested := map[string]*resource.Info{}
+
+	for _, info := range requestedResources {
+		exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
+		if err != nil {
+			return err
+		}
+
+		if !exists {
+			missingRequested[uninstallResourceKey(info)] = info
+
+			continue
+		}
+
+		if !owned {
+			return fmt.Errorf(
+				"refusing to uninstall release %q: %s is not owned by this release",
+				releaseName,
+				uninstallResourceDescription(info),
+			)
+		}
+	}
+
+	for _, info := range contextResources {
+		requestedInfo, ok := missingRequested[uninstallResourceKey(info)]
+		if !ok || info.Namespace == requestedInfo.Namespace {
+			continue
+		}
+
+		exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
+		if err != nil {
+			return err
+		}
+
+		if exists && owned {
+			return fmt.Errorf(
+				"refusing to uninstall legacy release %q: %s is owned by the release, not the object in requested namespace %q",
+				releaseName,
+				uninstallResourceDescription(info),
+				releaseNamespace,
+			)
+		}
+	}
+
+	return nil
+}
+
+func validateUninstallReleaseTargets(
+	actionConfig *action.Configuration,
+	clientConfig clientcmd.ClientConfig,
+	req UninstallReleaseRequest,
+) error {
+	rel, err := actionConfig.Releases.Last(req.Name)
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(rel.Manifest) == "" {
+		return nil
+	}
+
+	requestedResources, err := actionConfig.KubeClient.Build(strings.NewReader(rel.Manifest), false)
+	if err != nil {
+		return fmt.Errorf("building release resources in requested namespace: %w", err)
+	}
+
+	contextNamespace, _, err := clientConfig.Namespace()
+	if err != nil {
+		return fmt.Errorf("reading kubeconfig namespace: %w", err)
+	}
+
+	if contextNamespace == "" || contextNamespace == req.Namespace {
+		return validateUninstallTargets(requestedResources, nil, req.Name, req.Namespace)
+	}
+
+	contextClient := kube.New(&restConfigGetter{clientConfig: clientConfig})
+
+	contextResources, err := contextClient.Build(strings.NewReader(rel.Manifest), false)
+	if err != nil {
+		return fmt.Errorf("building release resources in kubeconfig namespace: %w", err)
+	}
+
+	return validateUninstallTargets(requestedResources, contextResources, req.Name, req.Namespace)
+}
+
+func writeUninstallAcceptedResponse(w http.ResponseWriter, req UninstallReleaseRequest) {
+	response := map[string]string{
+		"message": "uninstall request accepted",
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+
+	err := json.NewEncoder(w).Encode(response)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease, logFieldReleaseName: req.Name},
+			err, "encoding response")
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
 func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
 	// Parse request
 	req, err := decodeUninstallReleaseRequest(r)
@@ -437,6 +593,17 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
+	err = validateUninstallReleaseTargets(actionConfig, clientConfig, req)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{
+			logFieldReleaseName: req.Name,
+			logFieldRequest:     opUninstallRelease,
+		}, err, "validating uninstall targets")
+		http.Error(w, err.Error(), http.StatusConflict)
+
+		return
+	}
+
 	err = h.setReleaseStatus("uninstall", req.Name, processing, nil)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease, logFieldReleaseName: req.Name},
@@ -450,21 +617,7 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		h.uninstallRelease(req, actionConfig)
 	}(h)
 
-	response := map[string]string{
-		"message": "uninstall request accepted",
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-
-	err = json.NewEncoder(w).Encode(response)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease, logFieldReleaseName: req.Name},
-			err, "encoding response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-
-		return
-	}
+	writeUninstallAcceptedResponse(w, req)
 }
 
 func (h *Handler) uninstallRelease(req UninstallReleaseRequest, actionConfig *action.Configuration) {

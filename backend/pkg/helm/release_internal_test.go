@@ -38,6 +38,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/kube"
 	kubefake "helm.sh/helm/v3/pkg/kube/fake"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
@@ -48,11 +49,15 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/cli-runtime/pkg/resource"
 	"k8s.io/client-go/discovery"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	restfake "k8s.io/client-go/rest/fake"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -450,6 +455,98 @@ func clientConfigFor(url string) clientcmd.ClientConfig {
 		Contexts:       map[string]*api.Context{"fake": {Cluster: "fake", AuthInfo: "fake"}},
 		CurrentContext: "fake",
 	}, &clientcmd.ConfigOverrides{})
+}
+
+func uninstallResourceInfo(
+	t *testing.T,
+	namespace string,
+	exists bool,
+	labels, annotations map[string]string,
+) *resource.Info {
+	t.Helper()
+
+	obj := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata": map[string]interface{}{
+			"name":        "settings",
+			"namespace":   namespace,
+			"labels":      labels,
+			"annotations": annotations,
+		},
+	}}
+
+	statusCode := http.StatusOK
+
+	var responseBody interface{} = obj
+
+	if !exists {
+		statusCode = http.StatusNotFound
+		responseBody = &metav1.Status{
+			Status:  metav1.StatusFailure,
+			Reason:  metav1.StatusReasonNotFound,
+			Code:    http.StatusNotFound,
+			Message: "configmap not found",
+		}
+	}
+
+	body, err := json.Marshal(responseBody)
+	require.NoError(t, err)
+
+	client := &restfake.RESTClient{
+		NegotiatedSerializer: resource.UnstructuredPlusDefaultContentConfig().NegotiatedSerializer,
+		GroupVersion:         schema.GroupVersion{Version: "v1"},
+		VersionedAPIPath:     "/api/v1",
+		Resp: &http.Response{
+			StatusCode: statusCode,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(body))),
+		},
+	}
+
+	return &resource.Info{
+		Client: client,
+		Mapping: &meta.RESTMapping{
+			Resource: schema.GroupVersionResource{Version: "v1", Resource: "configmaps"},
+			Scope:    meta.RESTScopeNamespace,
+		},
+		Namespace: namespace,
+		Name:      "settings",
+	}
+}
+
+func TestValidateUninstallTargetsRejectsLegacyResource(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", false, nil, nil)}
+	legacy := kube.ResourceList{uninstallResourceInfo(t, "context", true, map[string]string{
+		"app.kubernetes.io/managed-by": "Helm",
+	}, map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	})}
+
+	err := validateUninstallTargets(requested, legacy, "demo", "requested")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context")
+	assert.Contains(t, err.Error(), "refusing to uninstall")
+}
+
+func TestValidateUninstallTargetsRejectsUnownedRequestedResource(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", true, nil, nil)}
+
+	err := validateUninstallTargets(requested, nil, "demo", "requested")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not owned by this release")
+}
+
+func TestValidateUninstallTargetsAcceptsOwnedRequestedResource(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", true, map[string]string{
+		"app.kubernetes.io/managed-by": "Helm",
+	}, map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	})}
+
+	require.NoError(t, validateUninstallTargets(requested, nil, "demo", "requested"))
 }
 
 func TestReleaseLookupErrorStatus(t *testing.T) {

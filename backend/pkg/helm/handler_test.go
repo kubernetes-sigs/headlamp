@@ -19,6 +19,9 @@ package helm //nolint:testpackage // Tests cover unexported helm release handler
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,8 +48,9 @@ func fakeClientConfig() clientcmd.ClientConfig {
 	}
 	cfg.AuthInfos["test"] = &clientcmdapi.AuthInfo{}
 	cfg.Contexts["test"] = &clientcmdapi.Context{
-		Cluster:  "test",
-		AuthInfo: "test",
+		Cluster:   "test",
+		AuthInfo:  "test",
+		Namespace: "context-namespace",
 	}
 	cfg.CurrentContext = "test"
 
@@ -200,6 +204,59 @@ func TestNewActionConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "apps", namespace)
 	assert.True(t, overridden)
+}
+
+func TestNewActionConfigAssignsRequestedNamespaceToObjects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte(`{"gitVersion":"v1.34.0"}`))
+		case "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+		case "/api/v1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"v1","resources":[` +
+				`{"name":"configmaps","singularName":"","namespaced":true,"kind":"ConfigMap","verbs":["get"]}]}`))
+		case "/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","groups":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	rawConfig, err := fakeClientConfig().RawConfig()
+	require.NoError(t, err)
+
+	rawConfig.Clusters["test"].Server = srv.URL
+	clientConfig := clientcmd.NewDefaultClientConfig(rawConfig, &clientcmd.ConfigOverrides{})
+
+	cfg, err := NewActionConfig(clientConfig, "requested-namespace")
+	require.NoError(t, err)
+
+	resources, err := cfg.KubeClient.Build(strings.NewReader(`
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: implicit
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: explicit
+  namespace: explicit-namespace
+`), false)
+	require.NoError(t, err)
+	require.Len(t, resources, 2)
+
+	gotNamespaces := map[string]string{}
+	for _, resource := range resources {
+		gotNamespaces[resource.Name] = resource.Namespace
+	}
+
+	assert.Equal(t, "requested-namespace", gotNamespaces["implicit"])
+	assert.Equal(t, "explicit-namespace", gotNamespaces["explicit"])
 }
 
 func TestNewActionConfigLogger(t *testing.T) {
