@@ -64,7 +64,7 @@
     role="tooltip"
     style="position: absolute; top: 0px; left: 0px; margin: 0px; right: auto; bottom: auto; transform: translate(0px, 0px);"
   >
-    <ul
+    <div
       aria-labelledby=":mock-test-id:"
       class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-atm94b-MuiPaper-root"
       id=":mock-test-id:"
@@ -76,7 +76,7 @@
         <div
           style="height: 650px; width: 100%;"
         >
-          <li
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -234,8 +234,8 @@
                 -0
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -393,8 +393,8 @@
                 -1
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -552,8 +552,8 @@
                 -2
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -711,8 +711,8 @@
                 -3
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -870,8 +870,8 @@
                 -4
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -903,8 +903,8 @@
                 s
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -936,8 +936,8 @@
                  Groups
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -969,8 +969,8 @@
                  Disruption Budgets
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -1003,8 +1003,8 @@
                  Autoscalers
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -1049,8 +1049,8 @@
                  Groups
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -1095,8 +1095,8 @@
                  Autoscalers
               </div>
             </div>
-          </li>
-          <li
+          </div>
+          <div
             aria-disabled="false"
             aria-selected="false"
             class="MuiBox-root css-iuk3p6"
@@ -1129,9 +1129,9 @@
                 " with Advanced Search
               </div>
             </div>
-          </li>
+          </div>
         </div>
       </div>
-    </ul>
+    </div>
   </div>
 </body>

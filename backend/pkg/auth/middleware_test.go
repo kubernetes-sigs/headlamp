@@ -76,9 +76,12 @@ func TestNewOIDCTokenRefreshMiddleware_BaseURL(t *testing.T) {
 		OidcConf: &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret", IdpIssuerURL: srv.URL},
 	}))
 
+	tokenCache := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+	seedRefreshOwner(tokenCache, oldToken, "cid", srv.URL)
+
 	config := auth.OIDCTokenRefreshConfig{
 		KubeConfigStore:  kubeConfigStore,
-		Cache:            &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}},
+		Cache:            tokenCache,
 		TelemetryHandler: &telemetry.RequestHandler{},
 		BaseURL:          "/dev/internal/headlamp",
 	}

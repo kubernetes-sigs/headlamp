@@ -86,7 +86,7 @@ export function makeJobStatusLabel(job: Job) {
     <LightTooltip title={tooltip} interactive>
       <Box display="inline">
         <StatusLabel status={conditionInfo.status as StatusLabelProps['status']}>
-          <Icon aria-label="hidden" icon={conditionInfo.icon} width="1.2rem" height="1.2rem" />
+          <Icon aria-hidden="true" icon={conditionInfo.icon} width="1.2rem" height="1.2rem" />
           {condition.type}
         </StatusLabel>
       </Box>
@@ -95,13 +95,30 @@ export function makeJobStatusLabel(job: Job) {
 }
 
 export default function JobsList() {
-  const { items: jobs, errors } = Job.useList({ namespace: useNamespaces() });
-  return <JobsListRenderer jobs={jobs} errors={errors} reflectTableInURL />;
+  const {
+    items: jobs,
+    errors,
+    watchErrors,
+    hasCompleteSnapshot,
+  } = Job.useList({
+    namespace: useNamespaces(),
+  });
+  return (
+    <JobsListRenderer
+      jobs={jobs}
+      errors={errors}
+      watchErrors={watchErrors}
+      hasCompleteSnapshot={hasCompleteSnapshot}
+      reflectTableInURL
+    />
+  );
 }
 
 export interface JobsListRendererProps {
   jobs: Job[] | null;
   errors?: ApiError[] | null;
+  watchErrors?: ApiError[];
+  hasCompleteSnapshot?: boolean;
   hideColumns?: 'namespace'[];
   reflectTableInURL?: SimpleTableProps['reflectInURL'];
   noNamespaceFilter?: boolean;
@@ -114,6 +131,8 @@ export function JobsListRenderer(props: JobsListRendererProps) {
   const {
     jobs,
     errors,
+    watchErrors,
+    hasCompleteSnapshot,
     hideColumns = [],
     reflectTableInURL = 'jobs',
     noNamespaceFilter,
@@ -146,6 +165,8 @@ export function JobsListRenderer(props: JobsListRendererProps) {
       }}
       hideColumns={hideColumns}
       errors={errors}
+      watchErrors={watchErrors}
+      hasCompleteSnapshot={hasCompleteSnapshot}
       columns={[
         'name',
         'namespace',

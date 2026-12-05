@@ -35,6 +35,7 @@ import { StatusLabel, StatusLabelProps } from '../common/Label';
 import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
 import { useThrottle } from '../common/Resource/ResourceTable';
+import { useIdentityFilteredItems } from '../common/Resource/useIdentityFilteredItems';
 import { SimpleTableProps } from '../common/SimpleTable';
 import { TooltipIcon } from '../common/Tooltip';
 import LightTooltip from '../common/Tooltip/TooltipLight';
@@ -112,7 +113,7 @@ export function makePodStatusLabel(pod: Pod, showContainerStatus: boolean, t: TF
         <Box display="inline">
           <StatusLabel status={status}>
             {(status === 'warning' || status === 'error') && (
-              <Icon aria-label="hidden" icon="mdi:alert-outline" width="1.2rem" height="1.2rem" />
+              <Icon aria-hidden="true" icon="mdi:alert-outline" width="1.2rem" height="1.2rem" />
             )}
             {reason}
           </StatusLabel>
@@ -300,10 +301,12 @@ export interface PodListProps {
   reflectTableInURL?: SimpleTableProps['reflectInURL'];
   noNamespaceFilter?: boolean;
   errors?: ApiError[] | null;
+  watchErrors?: ApiError[];
   hideCreateButton?: boolean;
   enableRowActions?: boolean;
   enableRowSelection?: boolean;
   hasMore?: boolean;
+  hasCompleteSnapshot?: boolean;
   remainingItemCount?: number;
   onLoadMore?: () => Promise<void>;
 }
@@ -331,10 +334,12 @@ export function PodListRenderer(props: PodListProps) {
     reflectTableInURL = 'pods',
     noNamespaceFilter,
     errors,
+    watchErrors,
     hideCreateButton,
     enableRowActions,
     enableRowSelection,
     hasMore,
+    hasCompleteSnapshot,
     remainingItemCount,
     onLoadMore,
   } = props;
@@ -409,6 +414,7 @@ export function PodListRenderer(props: PodListProps) {
       }}
       hideColumns={hideColumns}
       errors={errors}
+      watchErrors={watchErrors}
       columns={[
         'name',
         'namespace',
@@ -782,6 +788,7 @@ export function PodListRenderer(props: PodListProps) {
         'age',
       ]}
       data={tableData}
+      hasCompleteSnapshot={hasCompleteSnapshot}
       reflectInURL={reflectTableInURL}
       id="headlamp-pods"
       enableRowActions={enableRowActions}
@@ -792,10 +799,11 @@ export function PodListRenderer(props: PodListProps) {
 
 export default function PodList() {
   const namespaces = useNamespaces();
-  const { items, errors, hasMore, remainingItemCount, loadMore } = Pod.useList({
-    namespace: namespaces,
-    limit: DEFAULT_LIST_LIMIT,
-  });
+  const { items, errors, watchErrors, hasMore, hasCompleteSnapshot, remainingItemCount, loadMore } =
+    Pod.useList({
+      namespace: namespaces,
+      limit: DEFAULT_LIST_LIMIT,
+    });
   const { items: podMetrics, loadMore: loadMoreMetrics } = PodMetrics.useList({
     namespace: namespaces,
     limit: DEFAULT_LIST_LIMIT,
@@ -803,6 +811,7 @@ export default function PodList() {
   });
 
   const throttledItems = useThrottle(items, 1000);
+  const currentItems = useIdentityFilteredItems<Pod>(throttledItems);
   const loadMorePodsAndMetrics = React.useCallback(async () => {
     await loadMore?.();
     await loadMoreMetrics?.();
@@ -812,20 +821,22 @@ export default function PodList() {
 
   React.useEffect(() => {
     dispatchHeadlampEvent({
-      resources: throttledItems ?? [],
+      resources: currentItems ?? [],
       resourceKind: 'Pod',
       error: errors?.[0] || undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [throttledItems, errors]);
+  }, [currentItems, errors]);
 
   return (
     <PodListRenderer
-      pods={throttledItems}
+      pods={currentItems}
       errors={errors}
+      watchErrors={watchErrors}
       metrics={podMetrics}
       reflectTableInURL
       hasMore={hasMore}
+      hasCompleteSnapshot={hasCompleteSnapshot}
       remainingItemCount={remainingItemCount}
       onLoadMore={loadMore ? loadMorePodsAndMetrics : undefined}
     />

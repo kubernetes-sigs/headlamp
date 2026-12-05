@@ -21,8 +21,10 @@ import { ResourceClasses } from '../../lib/k8s';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';
 import RoleBinding from '../../lib/k8s/roleBinding';
 import ServiceAccount from '../../lib/k8s/serviceAccount';
+import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Link from '../common/Link';
 import { DetailsGrid } from '../common/Resource';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
@@ -88,18 +90,24 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
   // Fetched cluster-wide (no namespace scope): a RoleBinding can live in any namespace while
   // still referencing a ServiceAccount from another namespace via its subject, so scoping the
   // list to the ServiceAccount's own namespace would miss cross-namespace RoleBindings.
+  const roleBindingsQuery = RoleBinding.useList({
+    cluster: serviceAccount.cluster,
+  });
   const {
     items: roleBindings,
     isLoading: roleBindingsLoading,
     isError: roleBindingsError,
-  } = RoleBinding.useList({
-    cluster: serviceAccount.cluster,
-  });
+    errors: roleBindingErrors,
+    watchErrors: roleBindingWatchErrors,
+  } = roleBindingsQuery;
+  const clusterRoleBindingsQuery = ClusterRoleBinding.useList({ cluster: serviceAccount.cluster });
   const {
     items: clusterRoleBindings,
     isLoading: clusterRoleBindingsLoading,
     isError: clusterRoleBindingsError,
-  } = ClusterRoleBinding.useList({ cluster: serviceAccount.cluster });
+    errors: clusterRoleBindingErrors,
+    watchErrors: clusterRoleBindingWatchErrors,
+  } = clusterRoleBindingsQuery;
 
   const bindings = React.useMemo(() => {
     const all = [...(roleBindings ?? []), ...(clusterRoleBindings ?? [])];
@@ -121,7 +129,10 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
   // useKubeObjectList returns items: [] on error, so an empty result after a failure could
   // otherwise be misreported as "no bindings" when the listing was really just incomplete. If we
   // do have any results (even partial/stale), prefer showing them rather than an error.
-  const hasError = (roleBindingsError || clusterRoleBindingsError) && bindings.length === 0;
+  const hasError =
+    ((roleBindingsError && !hasCompleteListSnapshot(roleBindingsQuery)) ||
+      (clusterRoleBindingsError && !hasCompleteListSnapshot(clusterRoleBindingsQuery))) &&
+    bindings.length === 0;
 
   // Show the loading state until both lists have finished their initial fetch, then render the
   // (possibly empty) results. When a list errors with no results, pass null data alongside an
@@ -131,6 +142,12 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
 
   return (
     <SectionBox title={t('Role Bindings')}>
+      <ClusterGroupErrorMessage
+        errors={
+          hasError ? undefined : [...(roleBindingErrors ?? []), ...(clusterRoleBindingErrors ?? [])]
+        }
+        watchErrors={[...(roleBindingWatchErrors ?? []), ...(clusterRoleBindingWatchErrors ?? [])]}
+      />
       <SimpleTable
         data={data}
         emptyMessage={t('No role bindings reference this service account.')}

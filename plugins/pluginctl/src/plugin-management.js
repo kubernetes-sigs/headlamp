@@ -31,6 +31,7 @@ const tar = require('tar');
 const path = require('path');
 const crypto = require('crypto');
 const stream = require('stream');
+const { pipeline } = require('stream/promises');
 const semver = require('semver');
 const envPaths = require('env-paths');
 
@@ -493,22 +494,16 @@ async function downloadExtractPlugin(
   const archStream = new stream.PassThrough();
   archStream.end(archBuffer);
 
-  const extractStream = archStream.pipe(zlib.createGunzip()).pipe(
-    tar.extract({
-      cwd: tempFolder,
-      strip: 1,
-      sync: true,
-    })
-  );
-
-  await new Promise((resolve, reject) => {
-    extractStream.on('finish', () => {
-      resolve();
-    });
-    extractStream.on('error', err => {
-      reject(err);
-    });
-  });
+  try {
+    await pipeline(
+      archStream,
+      zlib.createGunzip(),
+      tar.extract({ cwd: tempFolder, strip: 1, sync: true })
+    );
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
 
   if (signal && signal.aborted) {
     throw new Error('Download cancelled');
@@ -518,7 +513,31 @@ async function downloadExtractPlugin(
     progressCallback({ type: 'info', message: 'Plugin Extracted' });
   }
   // add artifacthub metadata to the plugin
-  const packageJSON = JSON.parse(fs.readFileSync(`${tempFolder}/package.json`, 'utf8'));
+  let packageJSON;
+  try {
+    if (!fs.lstatSync(path.join(tempFolder, 'main.js'), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('main.js must be a file');
+    }
+    const packagePath = path.join(tempFolder, 'package.json');
+    if (!fs.lstatSync(packagePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('package.json must be a file');
+    }
+    try {
+      packageJSON = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+    } catch {
+      throw new Error('package.json must contain valid JSON');
+    }
+    if (
+      !packageJSON || typeof packageJSON !== 'object' || Array.isArray(packageJSON) ||
+      typeof packageJSON.name !== 'string' || !packageJSON.name.trim() ||
+      typeof packageJSON.version !== 'string' || !semver.valid(packageJSON.version)
+    ) {
+      throw new Error('package.json must contain a nonempty name and a valid version');
+    }
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw new Error(`Invalid plugin archive: ${error.message}. Rebuild the plugin package and publish a corrected archive.`);
+  }
   packageJSON.artifacthub = {
     name: pluginName,
     title: pluginInfo.display_name,

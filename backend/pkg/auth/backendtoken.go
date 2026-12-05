@@ -17,6 +17,7 @@ limitations under the License.
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -30,21 +31,55 @@ const (
 	backendTokenProtocolPrefix = "base64url.headlamp.backend.authorization.k8s.io." // #nosec G101
 )
 
-// CheckBackendToken verifies that a request carries the token configured by the desktop app.
-func CheckBackendToken(useInCluster bool, w http.ResponseWriter, r *http.Request) error {
+type backendTokenProtocolContextKey struct{}
+
+// IsBackendTokenProtocolAuthenticated reports whether the desktop backend token
+// in the WebSocket subprotocol was verified by NewBackendTokenMiddleware.
+func IsBackendTokenProtocolAuthenticated(r *http.Request) bool {
+	authenticated, _ := r.Context().Value(backendTokenProtocolContextKey{}).(bool)
+	return authenticated
+}
+
+// VerifyBackendToken validates an optional desktop credential without writing
+// a response or mutating request state.
+func VerifyBackendToken(useInCluster bool, r *http.Request) error {
 	backendTokenEnv := os.Getenv("HEADLAMP_BACKEND_TOKEN")
-	// An empty token leaves the optional desktop trust boundary disabled for
-	// standalone development and test servers; configuring a token opts in.
 	if useInCluster || backendTokenEnv == "" {
 		return nil
 	}
 
 	backendTokens := r.Header.Values(backendTokenHeader)
+	if len(backendTokens) > 1 {
+		return errors.New("multiple backend token headers")
+	}
 
-	if len(backendTokens) != 1 ||
-		subtle.ConstantTimeCompare([]byte(backendTokens[0]), []byte(backendTokenEnv)) != 1 {
-		http.Error(w, "access denied", http.StatusForbidden)
+	protocolToken, hasProtocol, err := backendTokenProtocol(r)
+	if err != nil {
+		return err
+	}
+
+	var token string
+	if len(backendTokens) == 1 {
+		token = backendTokens[0]
+		if hasProtocol && token != protocolToken {
+			return errors.New("conflicting backend token transports")
+		}
+	} else if hasProtocol {
+		token = protocolToken
+	}
+
+	if subtle.ConstantTimeCompare([]byte(token), []byte(backendTokenEnv)) != 1 {
 		return errors.New("X-HEADLAMP_BACKEND-TOKEN does not match HEADLAMP_BACKEND_TOKEN")
+	}
+
+	return nil
+}
+
+// CheckBackendToken verifies that a request carries the token configured by the desktop app.
+func CheckBackendToken(useInCluster bool, w http.ResponseWriter, r *http.Request) error {
+	if err := VerifyBackendToken(useInCluster, r); err != nil {
+		http.Error(w, "access denied", http.StatusForbidden)
+		return err
 	}
 
 	return nil
@@ -65,6 +100,14 @@ func NewBackendTokenMiddleware(useInCluster bool) func(http.Handler) http.Handle
 				return
 			}
 
+			usedProtocol := hasBackendTokenProtocol(r)
+
+			if err := VerifyBackendToken(false, r); err != nil {
+				http.Error(w, "access denied", http.StatusForbidden)
+
+				return
+			}
+
 			if err := consumeBackendTokenProtocol(r); err != nil {
 				http.Error(w, "access denied", http.StatusForbidden)
 				return
@@ -75,9 +118,48 @@ func NewBackendTokenMiddleware(useInCluster bool) func(http.Handler) http.Handle
 			}
 
 			r.Header.Del(backendTokenHeader)
+
+			if usedProtocol {
+				r = r.WithContext(context.WithValue(
+					r.Context(), backendTokenProtocolContextKey{}, true))
+			}
+
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func hasBackendTokenProtocol(r *http.Request) bool {
+	_, found, _ := backendTokenProtocol(r)
+	return found
+}
+
+func backendTokenProtocol(r *http.Request) (string, bool, error) {
+	var token string
+
+	for _, protocol := range strings.Split(
+		strings.Join(r.Header.Values("Sec-WebSocket-Protocol"), ","), ",",
+	) {
+		protocol = strings.TrimSpace(protocol)
+		if !strings.HasPrefix(protocol, backendTokenProtocolPrefix) {
+			continue
+		}
+
+		if token != "" {
+			return "", true, errors.New("multiple backend token protocols")
+		}
+
+		decoded, err := base64.RawURLEncoding.DecodeString(
+			strings.TrimPrefix(protocol, backendTokenProtocolPrefix),
+		)
+		if err != nil || len(decoded) == 0 {
+			return "", true, errors.New("invalid backend token protocol")
+		}
+
+		token = string(decoded)
+	}
+
+	return token, token != "", nil
 }
 
 // consumeBackendTokenProtocol extracts one base64url-encoded backend token from

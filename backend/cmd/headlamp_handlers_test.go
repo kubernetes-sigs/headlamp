@@ -25,10 +25,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
@@ -183,6 +186,403 @@ func TestHandleClearToken(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.NotEmpty(t, rr.Result().Cookies())
 	})
+}
+
+func TestHandleMultiplexerAuthBootstrapsPreUpgradeCookie(t *testing.T) {
+	const (
+		cluster = "minikube"
+	)
+
+	token := "header." + base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"exp":`+strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10)+`}`),
+	) + ".signature"
+
+	cfg := newCmdTestConfig(t)
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    token,
+		Path:     auth.GetCookiePath(cfg.BaseURL, cluster),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	rr := httptest.NewRecorder()
+
+	cfg.handleMultiplexerAuth(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "cookie", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+
+	var multiplexerCookie *http.Cookie
+
+	for _, cookie := range rr.Result().Cookies() {
+		require.False(t, strings.HasPrefix(cookie.Name, "headlamp-auth-"))
+
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") && cookie.Value == token {
+			multiplexerCookie = cookie
+		}
+	}
+
+	require.NotNil(t, multiplexerCookie)
+	require.Equal(t, "/wsMultiplexer", multiplexerCookie.Path)
+	require.Equal(t, token, multiplexerCookie.Value)
+
+	socketRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	socketRequest.AddCookie(multiplexerCookie)
+	socketToken, err := auth.GetTokenFromCookie(socketRequest, cluster)
+	require.NoError(t, err)
+	require.Equal(t, token, socketToken)
+}
+
+func TestHandleMultiplexerAuthBootstrapsLargeChunkedCookie(t *testing.T) {
+	const cluster = "large-token"
+
+	payload := `{"exp":` + strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10) +
+		`,"padding":"` + strings.Repeat("x", 12*1024) + `"}`
+	token := "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
+	require.Greater(t, len(token), 8*1024)
+
+	cfg := newCmdTestConfig(t)
+	loginRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	loginResponse := httptest.NewRecorder()
+	require.NoError(t, auth.SetTokenCookie(loginResponse, loginRequest, cluster, token, cfg.BaseURL, 60))
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
+	)
+
+	request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+
+	for _, cookie := range loginResponse.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	response := httptest.NewRecorder()
+
+	cfg.handleMultiplexerAuth(response, request)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.Equal(t, "cookie", response.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	socketRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	chunks := 0
+
+	for _, cookie := range response.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") && cookie.Value != "" {
+			chunks++
+
+			socketRequest.AddCookie(cookie)
+		}
+	}
+
+	require.Greater(t, chunks, 1)
+
+	socketToken, err := auth.GetTokenFromCookie(socketRequest, cluster)
+	require.NoError(t, err)
+	require.Equal(t, token, socketToken)
+}
+
+func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(t *testing.T) {
+	const (
+		cluster = "session-expiry"
+		token   = "long-lived-token"
+	)
+
+	cfg := newCmdTestConfig(t)
+	cfg.SessionTTL = 3600
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: cluster,
+		AuthInfo: &api.AuthInfo{
+			Token: token,
+		},
+	}))
+
+	loginRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	loginResponse := httptest.NewRecorder()
+	require.NoError(t, auth.SetTokenCookie(
+		loginResponse, loginRequest, cluster, token, cfg.BaseURL, cfg.SessionTTL,
+	))
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
+	)
+	for _, cookie := range loginResponse.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	response := httptest.NewRecorder()
+	createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(response, request)
+	require.Equal(t, http.StatusNoContent, response.Code)
+
+	var sourceExpiry, socketExpiry time.Time
+
+	for _, cookie := range loginResponse.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-auth-expiry-") {
+			sourceExpiry = cookie.Expires
+		}
+	}
+
+	for _, cookie := range response.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") &&
+			cookie.Value != "" {
+			socketExpiry = cookie.Expires
+		}
+	}
+
+	require.False(t, sourceExpiry.IsZero())
+	require.False(t, socketExpiry.IsZero())
+	require.Equal(t, sourceExpiry.Unix(), socketExpiry.Unix())
+}
+
+func TestMultiplexerAuthRouteUsesBackendForProxyCredentials(t *testing.T) {
+	const (
+		cluster = "proxy-auth"
+		token   = "proxy-token"
+	)
+
+	cfg := newCmdTestConfig(t)
+	cfg.SessionTTL = 60
+	cfg.ProxyAuthEnabled = true
+	cfg.ProxyAuthTokenHeader = "X-Forwarded-Access-Token"
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: cluster,
+		AuthInfo: &api.AuthInfo{
+			ClientCertificate: "client.crt",
+		},
+	}))
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
+	)
+	request.Header.Set(cfg.ProxyAuthTokenHeader, token)
+
+	response := httptest.NewRecorder()
+
+	createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(response, request)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.Equal(t, "backend", response.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.Nil(t, firstResponseCookie(response, "headlamp-multiplexer-auth-"))
+}
+
+func firstResponseCookie(response *httptest.ResponseRecorder, prefix string) *http.Cookie {
+	for _, cookie := range response.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, prefix) && cookie.Value != "" {
+			return cookie
+		}
+	}
+
+	return nil
+}
+
+func TestHandleMultiplexerAuthAllowsBackendCredentials(t *testing.T) {
+	const cluster = "certificate"
+
+	cfg := newCmdTestConfig(t)
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: cluster,
+		KubeContext: &api.Context{
+			Cluster:  cluster,
+			AuthInfo: cluster,
+		},
+		AuthInfo: &api.AuthInfo{ClientCertificate: "client.crt"},
+	}))
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+
+	rr := httptest.NewRecorder()
+
+	cfg.handleMultiplexerAuth(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "backend", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.Empty(t, rr.Result().Cookies())
+}
+
+//nolint:funlen // Table covers every rejected browser bootstrap credential shape.
+func TestMultiplexerAuthRejectsUnusableCredentials(t *testing.T) {
+	const cluster = "minikube"
+
+	for _, test := range []struct {
+		name    string
+		request func(*http.Request)
+		status  int
+	}{
+		{
+			name: "expired session",
+			request: func(r *http.Request) {
+				r.AddCookie(&http.Cookie{
+					Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+					Value:    "authenticated",
+					HttpOnly: true,
+					Secure:   true,
+					SameSite: http.SameSiteStrictMode,
+				})
+				addRequestAuthExpiryCookie(r, cluster, time.Now().Add(-time.Second))
+			},
+			status: http.StatusUnauthorized,
+		},
+		{
+			name: "missing authoritative expiry",
+			request: func(r *http.Request) {
+				r.AddCookie(&http.Cookie{
+					Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+					Value:    "opaque",
+					HttpOnly: true,
+					Secure:   true,
+					SameSite: http.SameSiteStrictMode,
+				})
+			},
+			status: http.StatusUnauthorized,
+		},
+		{
+			name: "oversized token",
+			request: func(r *http.Request) {
+				token := strings.Repeat("a", 32*3800+1)
+				r.AddCookie(&http.Cookie{
+					Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+					Value:    token,
+					HttpOnly: true,
+					Secure:   true,
+					SameSite: http.SameSiteStrictMode,
+				})
+				addRequestAuthExpiryCookie(r, cluster, time.Now().Add(time.Minute))
+				r.Header.Set("Authorization", "Bearer "+token)
+			},
+			status: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name:    "missing authentication",
+			request: func(*http.Request) {},
+			status:  http.StatusUnauthorized,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := newCmdTestConfig(t)
+			require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+				Name: cluster,
+				AuthInfo: &api.AuthInfo{
+					AuthProvider: &api.AuthProviderConfig{Name: "oidc"},
+				},
+			}))
+			request := httptest.NewRequestWithContext(
+				t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
+			)
+			request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+			test.request(request)
+
+			response := httptest.NewRecorder()
+
+			cfg.handleMultiplexerAuth(response, request)
+
+			require.Equal(t, test.status, response.Code)
+			require.Empty(t, response.Header().Get("X-Headlamp-Multiplexer-Auth"))
+
+			for _, cookie := range response.Result().Cookies() {
+				require.False(t,
+					strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") &&
+						cookie.Value != "" && cookie.MaxAge > 0,
+				)
+			}
+		})
+	}
+}
+
+func TestMultiplexerHandshakeNormalizesTrustedProxyCredential(t *testing.T) {
+	const proxyHeader = "X-Forwarded-Id-Token" // #nosec G101 -- header name, not a credential
+
+	cfg := newCmdTestConfig(t)
+	cfg.ProxyAuthEnabled = true
+	cfg.ProxyAuthTokenHeader = proxyHeader
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	request.Header.Set(proxyHeader, "proxy-token")
+
+	cfg.normalizeMultiplexerHandshakeCredentials(request)
+
+	require.Equal(t, "Bearer proxy-token", request.Header.Get("Authorization"))
+	require.Empty(t, request.Header.Get(proxyHeader))
+}
+
+func TestResolvedContextCookieRemainsBrowserCredential(t *testing.T) {
+	const (
+		routeCluster   = "shared"
+		contextCluster = "shared-user-context"
+	)
+
+	cfg := newCmdTestConfig(t)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/"+routeCluster, nil)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(contextCluster) + ".0",
+		Value:    "context-token",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-expiry-" + auth.SanitizeClusterName(contextCluster),
+		Value:    strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	cfg.normalizeClusterCredentials(request, routeCluster, &kubeconfig.Context{
+		Name:     contextCluster,
+		AuthInfo: &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+	})
+
+	require.True(t, isBrowserCookieCredential(request))
+	require.Equal(t, "Bearer context-token", request.Header.Get("Authorization"))
+
+	response := httptest.NewRecorder()
+	require.NoError(t, auth.SetMultiplexerTokenCookie(
+		response, request, routeCluster, "context-token", "", 120,
+	))
+	require.NotEmpty(t, response.Header().Values("Set-Cookie"))
+}
+
+func addRequestAuthExpiryCookie(r *http.Request, cluster string, expiry time.Time) {
+	r.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-expiry-" + auth.SanitizeClusterName(cluster),
+		Value:    strconv.FormatInt(expiry.Unix(), 10),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func TestHandleMultiplexerAuthAllowsUserScopedBackendCredentials(t *testing.T) {
+	const (
+		cluster = "stateless"
+		userID  = "user-1"
+	)
+
+	cfg := newCmdTestConfig(t)
+	cfg.EnableDynamicClusters = true
+	cfg.KubeConfigStore = kubeconfig.NewContextStore()
+	userKubeconfig := userKubeconfigFor(t, cluster, "https://user-scoped.example")
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(userKubeconfig))
+	req.Header.Set("X-HEADLAMP-USER-ID", userID)
+
+	rr := httptest.NewRecorder()
+
+	cfg.handleMultiplexerAuth(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "backend", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.Empty(t, rr.Result().Cookies())
+
+	_, err := cfg.KubeConfigStore.GetContext(statelessContextKey(cluster, userID))
+	require.NoError(t, err)
 }
 
 func TestHandleSetTokenEdgeCases(t *testing.T) {

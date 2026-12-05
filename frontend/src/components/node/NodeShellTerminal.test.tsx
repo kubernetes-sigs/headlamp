@@ -140,7 +140,8 @@ describe('NodeShellTerminal', () => {
     );
 
     const onData = vi.fn();
-    const res = await terminalHookArgsRef.current.connectStream(onData);
+    const onConnect = vi.fn();
+    const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
 
     expect(mockWriteln).toHaveBeenCalledWith('Trying to open a shell');
     expect(mockApply).toHaveBeenCalledWith(
@@ -153,7 +154,7 @@ describe('NodeShellTerminal', () => {
     expect(mockStream).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/v1\/namespaces\/.*\/pods\/node-debugger-worker-1-.*\/attach/),
       onData,
-      expect.objectContaining({ cluster: 'test-cluster', isJson: false })
+      expect.objectContaining({ cluster: 'test-cluster', isJson: false, connectCb: onConnect })
     );
     expect(res.stream).toBe(mockStream.mock.results[0].value);
   });

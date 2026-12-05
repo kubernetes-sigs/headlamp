@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
@@ -28,6 +29,14 @@ import (
 )
 
 var errUserAuthRequired = errors.New("user authentication is required for this OIDC connection")
+
+type requestCredentialSourceKey struct{}
+
+func isBrowserCookieCredential(r *http.Request) bool {
+	source, ok := r.Context().Value(requestCredentialSourceKey{}).(string)
+
+	return !ok || source == "cookie"
+}
 
 // authenticatedHandler validates the desktop credential before resolving a
 // connection, since stateless resolution can register a context or renew its TTL.
@@ -130,22 +139,57 @@ func requestBearerToken(r *http.Request) string {
 // normalizeClusterCredentials makes cache authorization and cluster handlers use
 // the same selected credential, including auth-proxy and cookie authentication.
 func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster string, k *kubeconfig.Context) {
+	if !auth.PreserveSessionExpiry(r, cluster) && k != nil && k.Name != cluster {
+		auth.PreserveSessionExpiry(r, k.Name)
+	}
+
 	if c.shouldUseUnsafeServiceAccountTokenForContext(k) {
 		clearRequestAuthorization(r)
 	} else {
-		token := c.proxyAuthToken(r)
-
-		// The refresh middleware sets Authorization while the request cookie
-		// still holds the old token. Only use the cookie as a fallback.
-		if token == "" {
-			token = c.requestTokenForContext(r, cluster, k)
-		}
-
-		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
-		}
+		c.setNormalizedRequestToken(r, cluster, k)
 	}
 
 	clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
 	r.Header.Del("Cookie")
+}
+
+func (c *HeadlampConfig) setNormalizedRequestToken(
+	r *http.Request,
+	cluster string,
+	k *kubeconfig.Context,
+) {
+	token := c.proxyAuthToken(r)
+	proxyCredential := token != ""
+
+	hasCookie := tokenFromCookie(r, cluster) != ""
+	if k != nil && k.Name != cluster {
+		hasCookie = hasCookie || tokenFromCookie(r, k.Name) != ""
+	}
+
+	cookieCredential := !proxyCredential &&
+		hasCookie &&
+		(strings.TrimSpace(r.Header.Get("Authorization")) == "" || auth.IsOIDCRefreshedRequest(r))
+	headerCredential := proxyCredential ||
+		(!cookieCredential && strings.TrimSpace(r.Header.Get("Authorization")) != "")
+
+	// The refresh middleware sets Authorization while the request cookie
+	// still holds the old token. Only use the cookie as a fallback.
+	if token == "" {
+		token = c.requestTokenForContext(r, cluster, k)
+	}
+
+	if token == "" {
+		return
+	}
+
+	*r = *r.WithContext(context.WithValue(
+		r.Context(),
+		requestCredentialSourceKey{},
+		map[bool]string{true: "cookie", false: "header"}[cookieCredential],
+	))
+	if headerCredential {
+		auth.EnsureSessionExpiry(r, time.Duration(c.SessionTTL)*time.Second)
+	}
+
+	r.Header.Set("Authorization", "Bearer "+token)
 }

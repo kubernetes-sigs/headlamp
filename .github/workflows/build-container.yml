@@ -153,6 +153,10 @@ jobs:
         cat /tmp/free-disk-space.log
         test "$(cat /tmp/free-disk-space.status)" = 0
         df -h /
+    - name: Set up Go for process E2E tests
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: backend/go.mod
     - name: Build image
       if: steps.cache-image-restore2.outputs.cache-hit != 'true'
       run: |

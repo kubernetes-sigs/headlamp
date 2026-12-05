@@ -149,7 +149,7 @@ func readyRead(
 	var read *CacheRead
 
 	require.Eventually(t, func() bool {
-		read = BeginCacheRead(c, key, connection, token)
+		read = BeginCacheRead(c, key, connection, token, NewClientsetCache())
 
 		return read.Ready()
 	}, 5*time.Second, 5*time.Millisecond)
@@ -166,12 +166,81 @@ func storePod(t *testing.T, read *CacheRead) {
 	require.NoError(t, read.Store(response))
 }
 
+func TestBeginCacheReadDoesNotWaitOnUnrelatedClientsetShard(t *testing.T) {
+	a, c, _, key := newWatchFixture(t, "/api/v1/pods")
+	authCache := NewClientsetCache()
+
+	unrelatedPrefix := "unrelated-context"
+	for authCache.shardForPrefix(unrelatedPrefix) == authCache.shardForPrefix("connection") {
+		unrelatedPrefix += "x"
+	}
+
+	shard := authCache.shardForPrefix(unrelatedPrefix)
+	shard.mu.Lock()
+
+	result := make(chan *CacheRead, 1)
+	go func() {
+		result <- BeginCacheRead(c, key, a.connection(), "token", authCache)
+	}()
+
+	select {
+	case read := <-result:
+		require.NotNil(t, read)
+	case <-time.After(time.Second):
+		shard.mu.Unlock()
+		t.Fatal("BeginCacheRead waited on an unrelated clientset shard")
+	}
+
+	shard.mu.Unlock()
+}
+
+func TestBlockedPrefixReadsProceedWhileRegistrationWaitsForShard(t *testing.T) {
+	a, c, _, key := newWatchFixture(t, "/api/v1/pods")
+	authCache := NewClientsetCache()
+	authCache.SeedBlockedPrefix("connection", time.Now())
+
+	context := a.connection()
+	revision, err := ContextCacheKey("connection", context)
+	require.NoError(t, err)
+
+	shard := authCache.shardForPrefix(revision)
+
+	shard.mu.Lock()
+	registrationStarted := make(chan struct{})
+	registered := make(chan error, 1)
+
+	go func() {
+		close(registrationStarted)
+
+		_, getErr := authCache.GetClientSet("connection", context, "token")
+		registered <- getErr
+	}()
+
+	<-registrationStarted
+
+	read := make(chan *CacheRead, 1)
+	go func() {
+		read <- BeginCacheRead(c, key, context, "token", authCache)
+	}()
+
+	select {
+	case blocked := <-read:
+		require.Nil(t, blocked)
+	case <-time.After(time.Second):
+		shard.mu.Unlock()
+		t.Fatal("blocked-prefix read waited for a shard writer behind cache-wide exclusive lock")
+	}
+
+	shard.mu.Unlock()
+	require.NoError(t, <-registered)
+}
+
 func TestSharedWatchUsesRequestCredentialAndFencesLateResponses(t *testing.T) {
 	a, c, request, key := newWatchFixture(t, "/api/v1/namespaces/team/pods?labelSelector=app%3Dweb")
 	read := readyRead(t, c, key, a.connection(), "user-a")
 	storePod(t, read)
 
-	other := BeginCacheRead(c, key, a.connection(), "user-b")
+	other := BeginCacheRead(c, key, a.connection(), "user-b", NewClientsetCache())
 	require.Same(t, read.watcher, other.watcher)
 	served, err := other.Load(httptest.NewRecorder(), request)
 	require.NoError(t, err)
@@ -226,11 +295,17 @@ func TestWatchDisconnectAndCredentialRecovery(t *testing.T) {
 	served, err = replacement.Load(httptest.NewRecorder(), request)
 	require.NoError(t, err)
 	require.True(t, served)
-	SyncWatchers(c, nil)
+
+	authCache := NewClientsetCache()
+	SyncWatchers(c, authCache, nil)
 	storePod(t, replacement)
 	_, err = c.Get(t.Context(), key)
 	require.Error(t, err)
-	require.Nil(t, BeginCacheRead(c, key, a.connection(), "new-token"), "removed connections cannot restart a watch")
+	require.Nil(
+		t,
+		BeginCacheRead(c, key, a.connection(), "new-token", authCache),
+		"removed connections cannot restart a watch",
+	)
 }
 
 func TestUnwatchableResourceDoesNotBecomeCacheable(t *testing.T) {
@@ -239,7 +314,7 @@ func TestUnwatchableResourceDoesNotBecomeCacheable(t *testing.T) {
 	a.denied["Bearer limited"] = true
 	a.mu.Unlock()
 
-	read := BeginCacheRead(c, key, a.connection(), "limited")
+	read := BeginCacheRead(c, key, a.connection(), "limited", NewClientsetCache())
 
 	require.Eventually(t, func() bool {
 		watcherMu.Lock()
@@ -285,7 +360,8 @@ func TestInactiveConnectionCancelsInitialList(t *testing.T) {
 			a.listStarted = make(chan struct{}, 1)
 
 			connection := a.connection()
-			read := BeginCacheRead(c, key, connection, "user")
+			authCache := NewClientsetCache()
+			read := BeginCacheRead(c, key, connection, "user", authCache)
 
 			select {
 			case <-a.listStarted:
@@ -294,7 +370,7 @@ func TestInactiveConnectionCancelsInitialList(t *testing.T) {
 			}
 
 			if reason == "removal" {
-				SyncWatchers(c, nil)
+				SyncWatchers(c, authCache, nil)
 			} else {
 				require.True(t, read.watcher.stopIfIdle(time.Now().Add(responseTTL)))
 			}
@@ -322,7 +398,7 @@ func TestMutationFencesConcurrentGETs(t *testing.T) {
 
 	mutation := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/api/v1/namespaces/team/pods/web", nil)
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		during = BeginCacheRead(c, key, a.connection(), "user")
+		during = BeginCacheRead(c, key, a.connection(), "user", NewClientsetCache())
 		storePod(t, during)
 	})
 	err := HandleNonGETCacheInvalidation(c, httptest.NewRecorder(), mutation, next, "connection")
@@ -378,8 +454,12 @@ func TestScopeAndWatcherConfigErrors(t *testing.T) {
 		c := cache.New[string]()
 
 		t.Cleanup(func() { _ = c.Close() })
-		require.Nil(t, BeginCacheRead(c, "bad-key", oidcCtx, "tok"))
-		require.Nil(t, BeginCacheRead(c, mustKey(CacheKey{Context: "oidc", Path: "/api/v1/pods"}), nil, "tok"))
+		require.Nil(t, BeginCacheRead(c, mustKey(CacheKey{Context: "oidc", Path: "/api/v1/pods"}),
+			oidcCtx, "tok", nil))
+		require.Nil(t, BeginCacheRead(c, "bad-key", oidcCtx, "tok", NewClientsetCache()))
+		require.Nil(t, BeginCacheRead(
+			c, mustKey(CacheKey{Context: "oidc", Path: "/api/v1/pods"}), nil, "tok", NewClientsetCache(),
+		))
 	})
 }
 

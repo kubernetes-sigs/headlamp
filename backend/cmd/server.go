@@ -54,7 +54,7 @@ func main() {
 
 	conf, err := config.ParseWithAppNameDefault(os.Args, kubeconfig.AppName)
 	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "fetching config:%v")
+		logger.Log(logger.LevelError, nil, err, "fetching config")
 		os.Exit(1)
 	}
 
@@ -156,7 +156,7 @@ func buildTelemetryConfig(conf *config.Config) config.Config {
 
 // setupKubeConfigStoreWatcher sets up a listener on the kubeConfigStore to sync watchers
 // when kubeconfig contexts change.
-func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore) {
+func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCache *k8cache.ClientsetCache) {
 	var (
 		syncTimer  *time.Timer
 		syncMu     sync.Mutex
@@ -196,7 +196,7 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore) {
 				}
 			}
 
-			k8cache.SyncWatchers(k8sResponseCache, active)
+			k8cache.SyncWatchers(k8sResponseCache, authCache, active)
 		})
 	})
 }
@@ -232,8 +232,16 @@ func splitOIDCScopes(scopes string) []string {
 //nolint:funlen // Function initializes server dependencies, proxy settings, and cache limits.
 func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	cache := cache.New[interface{}]()
+
+	cacheOptions := make([]k8cache.ClientsetCacheOption, 0, 1)
+	if conf.CacheMaxClientsetsExplicit ||
+		(conf.CacheMaxClientsets > 0 && conf.CacheMaxClientsets != config.DefaultCacheMaxClientsets) {
+		cacheOptions = append(cacheOptions, k8cache.WithMaxClientsets(conf.CacheMaxClientsets))
+	}
+
+	authCache := k8cache.NewClientsetCache(cacheOptions...)
 	kubeConfigStore := kubeconfig.NewContextStore()
-	setupKubeConfigStoreWatcher(kubeConfigStore)
+	setupKubeConfigStoreWatcher(kubeConfigStore, authCache)
 
 	multiplexer := NewMultiplexer(kubeConfigStore, conf.InCluster && conf.UnsafeUseServiceAccountToken)
 
@@ -258,6 +266,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 		MeGroupsPaths:             conf.MeGroupsPath,
 		MeUserInfoURL:             conf.MeUserInfoURL,
 		Cache:                     cache,
+		ClientsetCache:            authCache,
 		Multiplexer:               multiplexer,
 		TelemetryConfig:           buildTelemetryConfig(conf),
 		OidcCACert:                loadOidcCACert(conf.OidcCAFile),
@@ -280,14 +289,6 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "loading admin settings")
 		os.Exit(1)
-	}
-
-	if conf.CacheMaxClientsetsExplicit ||
-		(conf.CacheMaxClientsets > 0 && conf.CacheMaxClientsets != config.DefaultCacheMaxClientsets) {
-		if err := k8cache.SetMaxClientsets(conf.CacheMaxClientsets); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to configure authorization clientset cache capacity")
-			os.Exit(1)
-		}
 	}
 
 	return &HeadlampConfig{
@@ -356,6 +357,10 @@ func GetContextKeyAndKContext(w http.ResponseWriter,
 // CacheMiddleWare is middleware for caching purposes. It generates a key for each request,
 // authorizes the user, stores resource data in cache, and returns cached data when available.
 func CacheMiddleWare(c *HeadlampConfig) mux.MiddlewareFunc {
+	if c.ClientsetCache == nil {
+		c.ClientsetCache = k8cache.NewClientsetCache()
+	}
+
 	return func(next http.Handler) http.Handler {
 		if !c.CacheEnabled {
 			return next
@@ -367,12 +372,46 @@ func CacheMiddleWare(c *HeadlampConfig) mux.MiddlewareFunc {
 	}
 }
 
+// normalizeCacheRequest returns a shallow request clone with baseURL stripped from
+// URL.Path when needed for cache path matching, key generation, and invalidation.
+// It reports whether the normalized path is a cache-eligible Kubernetes API path.
+func normalizeCacheRequest(r *http.Request, baseURL string) (*http.Request, bool) {
+	cachePath := k8cache.StripBaseURL(r.URL.Path, baseURL)
+	if !k8cache.IsKubernetesAPIPath(cachePath) || k8cache.IsSelfSubjectReviewAPIPath(cachePath) {
+		return nil, false
+	}
+
+	if cachePath == r.URL.Path {
+		return r, true
+	}
+
+	u := *r.URL
+	u.Path = cachePath
+	clone := r.WithContext(r.Context())
+	clone.URL = &u
+
+	return clone, true
+}
+
+func invalidateNonGETCache(
+	w http.ResponseWriter, r, cacheReq *http.Request, next http.Handler, connection string,
+) error {
+	forwardOriginal := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		next.ServeHTTP(rw, r)
+	})
+
+	return k8cache.HandleNonGETCacheInvalidation(
+		k8sResponseCache, w, cacheReq, forwardOriginal, connection,
+	)
+}
+
 func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.ResponseWriter, r *http.Request) {
 	if k8cache.SkipWebSocket(r, next, w) {
 		return
 	}
 
-	if !k8cache.IsKubernetesAPIPath(r.URL.Path) || k8cache.IsSelfSubjectReviewAPIPath(r.URL.Path) {
+	cacheReq, ok := normalizeCacheRequest(r, c.BaseURL)
+	if !ok {
 		next.ServeHTTP(w, r)
 		return
 	}
@@ -393,32 +432,32 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 		return
 	}
 
-	if err := k8cache.HandleNonGETCacheInvalidation(k8sResponseCache, w, r, next, connection); err != nil {
+	if err := invalidateNonGETCache(w, r, cacheReq, next, connection); err != nil {
 		return // The mutation was forwarded exactly once.
 	}
 
 	missingUserToken := kContext.UsesInClusterServiceAccountToken() &&
 		!c.shouldUseUnsafeServiceAccountTokenForContext(kContext) &&
 		requestBearerToken(r) == ""
-	if missingUserToken || !k8cache.CacheableRequest(r) {
+	if missingUserToken || !k8cache.CacheableRequest(cacheReq) {
 		next.ServeHTTP(w, r)
 		return
 	}
 
-	key, err := k8cache.GenerateRequestKey(r, connection)
+	key, err := k8cache.GenerateRequestKey(cacheReq, connection)
 	if err != nil {
 		next.ServeHTTP(w, r)
 		return
 	}
 
-	allowed, err := k8cache.IsAllowed(contextKey, kContext, r)
+	allowed, err := k8cache.IsAllowed(c.ClientsetCache, contextKey, kContext, r)
 	if err != nil {
 		next.ServeHTTP(w, r)
 		return
 	}
 
 	if !allowed {
-		if err := k8cache.ReturnAuthErrorResponse(w, r, contextKey); err != nil {
+		if err := k8cache.ReturnAuthErrorResponse(w, cacheReq, contextKey); err != nil {
 			logger.Log(logger.LevelError, nil, err, "failed to return authorization response")
 		}
 
@@ -434,7 +473,13 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWriter,
 	r *http.Request, span trace.Span, key string, kContext *kubeconfig.Context,
 ) {
-	read := k8cache.BeginCacheRead(k8sResponseCache, key, kContext, auth.BearerTokenValue(r.Header.Get("Authorization")))
+	read := k8cache.BeginCacheRead(
+		k8sResponseCache,
+		key,
+		kContext,
+		auth.BearerTokenValue(r.Header.Get("Authorization")),
+		c.ClientsetCache,
+	)
 
 	if !read.Ready() {
 		next.ServeHTTP(w, r)
@@ -462,7 +507,7 @@ func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWr
 func runListPlugins() {
 	conf, err := config.Parse(os.Args[2:])
 	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "fetching config:%v")
+		logger.Log(logger.LevelError, nil, err, "fetching config")
 		os.Exit(1)
 	}
 

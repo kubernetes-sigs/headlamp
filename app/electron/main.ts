@@ -873,7 +873,7 @@ async function startServer(
     `--listen-addr=${INTERNAL_BACKEND_HOST}`,
     `--port=${actualPort}`,
     '--app-name',
-    app.getName(),
+    productMetadata?.backendAppName ?? app.getName(),
   ];
   if (!!args.kubeconfig) {
     serverArgs = serverArgs.concat(['--kubeconfig', args.kubeconfig]);
@@ -1798,6 +1798,8 @@ function startElectron() {
 
     mainWindow.webContents.on('dom-ready', () => {
       const defaultMenu = getDefaultAppMenu();
+      loadFullMenu = false;
+      setMenu(mainWindow, defaultMenu);
       const currentMenu = JSON.parse(JSON.stringify(defaultMenu));
       mainWindow?.webContents.send('currentMenu', currentMenu);
     });

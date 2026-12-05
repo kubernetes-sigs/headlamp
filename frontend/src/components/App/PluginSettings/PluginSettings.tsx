@@ -307,7 +307,8 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
           columns={[
             {
               header: t('translation|Name'),
-              accessorKey: 'name',
+              id: 'name',
+              accessorFn: (plugin: PluginInfo) => plugin.displayName || plugin.name,
               muiTableBodyCellProps: {
                 sx: {
                   flexDirection: 'column',
@@ -508,7 +509,9 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
 
                 return (
                   <EnableSwitch
-                    aria-label={`Toggle ${plugin.name}`}
+                    inputProps={{
+                      'aria-label': t('translation|Toggle {{ name }}', { name: plugin.name }),
+                    }}
                     checked={isChecked}
                     onChange={() => switchChangeHandler(plugin)}
                     color="primary"
@@ -534,7 +537,12 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
             // remove the enable and delete columns if we're not in app mode
             .filter(el => !(el.header === t('translation|Enable') && !isElectron()))
             .filter(el => !(el.header === t('translation|Delete') && !isElectron()))}
-          data={pluginChanges}
+          data={[...pluginChanges].sort((a, b) =>
+            (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
+              numeric: true,
+              sensitivity: 'base',
+            })
+          )}
           getRowId={(row: PluginInfo) => `${row.name}-${row.type}`}
           filterFunction={useFilterFunc<PluginInfo>(['.name'])}
           muiTableBodyRowProps={({ row }) => {

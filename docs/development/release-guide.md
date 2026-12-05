@@ -188,3 +188,29 @@ Other distribution channels like flathub, homebrew, minikube, will be done by au
 ### 11. Announce on social media
 
 Ask someone in the social team (Joaquim or Chris) to toot/tweet/post about it from the social media accounts.
+
+## Releasing `@kinvolk/headlamp-plugin`
+
+When releasing a new version (`X.Y.Z`) of `@kinvolk/headlamp-plugin` from `plugins/headlamp-plugin`:
+
+1. Bump `plugins/headlamp-plugin/package.json` and `package-lock.json`, regenerate `plugins/headlamp-plugin/template/package-lock.json` with `npm run copy-package-lock`, and merge the release commit to `main`.
+
+2. Switch to an up-to-date `main` and build the package:
+
+   ```shell
+   git checkout main
+   git pull --ff-only
+   cd plugins/headlamp-plugin
+   npm ci
+   npm run build
+   ```
+
+3. Create, verify, and push a **signed** Git tag before publishing to npm or creating a GitHub release (making sure your GPG or SSH signing key is added to your GitHub account):
+
+   ```shell
+   git tag -s headlamp-plugin-X.Y.Z -m "Release headlamp-plugin X.Y.Z"
+   git tag -v headlamp-plugin-X.Y.Z
+   git push origin refs/tags/headlamp-plugin-X.Y.Z
+   ```
+
+4. Publish the package (`npm publish`) and, if creating a GitHub release, select the existing signed `headlamp-plugin-X.Y.Z` tag rather than letting the UI create an unsigned lightweight tag.

@@ -80,7 +80,7 @@ For published releases, this also checks extended assets such as container image
 
 ### `start` — Start a new release
 
-Update `app/package.json` and `charts/headlamp/Chart.yaml` with the new version, run `npm install` in the app directory, regenerate Helm expected templates via `make helm-update-template-version` (requires `make`, `bash`, and `helm` on PATH), and commit the changes. By default, a release branch named `hl-rc-<version>` is created.
+Update `app/package.json` and `charts/headlamp/Chart.yaml` with the new version, run `npm install` in the app directory, regenerate Helm expected templates via `make helm-update-template-version` (requires `make`, `bash`, and `helm` on PATH), and commit the changes. By default, a release branch named `hl-rc-<version>` is created. If that branch already exists, preparation continues only when it is checked out; otherwise the command stops before editing files. Check out the existing release branch to resume, or explicitly use `--no-branch` to prepare the release on your current branch.
 
 ```bash
 releaser start <release-version> [options]

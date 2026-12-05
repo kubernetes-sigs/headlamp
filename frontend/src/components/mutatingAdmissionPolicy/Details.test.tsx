@@ -48,4 +48,27 @@ describe('MutatingAdmissionPolicyDetails', () => {
     const data = sections.slice(0, 3).map((s: any) => s.section.props.children.props.data);
     expect(data).toEqual([[], [], []]);
   });
+
+  it('handles null resourceRules and excludeResourceRules safely without throwing', () => {
+    render(
+      <TestContext routerMap={{ name: 'my-policy' }}>
+        <MutatingAdmissionPolicyDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const policyWithNullRules: any = {
+      metadata: { name: 'my-policy' },
+      spec: {
+        matchConstraints: {
+          resourceRules: null,
+          excludeResourceRules: null,
+        },
+      },
+    };
+
+    expect(() => props.extraSections(policyWithNullRules)).not.toThrow();
+    const sections = props.extraSections(policyWithNullRules);
+    expect(sections[1].section.props.children.props.data).toEqual([]);
+  });
 });

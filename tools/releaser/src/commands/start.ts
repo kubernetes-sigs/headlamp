@@ -55,13 +55,14 @@ export function startRelease(
     // Create branch unless --no-branch is specified
     if (options.branch !== false) {
       if (branchExists(branchName)) {
-        console.log(
-          chalk.yellow(
-            `⚠️  Branch ${branchName} already exists, staying on current branch`,
-          ),
-        );
         const currentBranch = getCurrentBranch();
-        console.log(chalk.blue(`Current branch: ${currentBranch}`));
+        if (currentBranch !== branchName) {
+          throw new Error(
+            `Release branch ${branchName} already exists, but the current branch is ${currentBranch}. ` +
+              `Run 'git checkout ${branchName}' to resume, or use --no-branch to explicitly prepare the release on the current branch.`,
+          );
+        }
+        console.log(chalk.blue(`Continuing on release branch ${branchName}`));
       } else {
         console.log(
           chalk.blue(`Creating and checking out branch ${branchName}...`),

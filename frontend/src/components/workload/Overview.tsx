@@ -30,6 +30,7 @@ import type { Workload, WorkloadClass } from '../../lib/k8s/Workload';
 import { getReadyReplicas, getTotalReplicas } from '../../lib/util';
 import Link from '../common/Link';
 import { PageGrid } from '../common/Resource';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
 import { WorkloadCircleChart } from './Charts';
@@ -39,15 +40,56 @@ interface WorkloadDict {
 }
 
 export default function Overview() {
-  const [pods] = Pod.useList();
-  const [deployments] = Deployment.useList();
-  const [statefulSets] = StatefulSet.useList();
-  const [daemonSets] = DaemonSet.useList();
-  const [replicaSets] = ReplicaSet.useList();
-  const [jobs] = Job.useList();
-  const [cronJobs] = CronJob.useList();
-  const [jobSets] = JobSet.useList();
-  const [leaderWorkerSets] = LeaderWorkerSet.useList();
+  const podsList = Pod.useList();
+  const [pods] = podsList;
+  const deploymentsList = Deployment.useList();
+  const [deployments] = deploymentsList;
+  const statefulSetsList = StatefulSet.useList();
+  const [statefulSets] = statefulSetsList;
+  const daemonSetsList = DaemonSet.useList();
+  const [daemonSets] = daemonSetsList;
+  const replicaSetsList = ReplicaSet.useList();
+  const [replicaSets] = replicaSetsList;
+  const jobsList = Job.useList();
+  const [jobs] = jobsList;
+  const cronJobsList = CronJob.useList();
+  const [cronJobs] = cronJobsList;
+  const jobSetsList = JobSet.useList();
+  const [jobSets] = jobSetsList;
+  const leaderWorkerSetsList = LeaderWorkerSet.useList();
+  const [leaderWorkerSets] = leaderWorkerSetsList;
+  const lists = [
+    podsList,
+    deploymentsList,
+    statefulSetsList,
+    daemonSetsList,
+    replicaSetsList,
+    jobsList,
+    cronJobsList,
+    jobSetsList,
+    leaderWorkerSetsList,
+  ];
+  const watchErrors = lists.flatMap(result => result.watchErrors ?? []);
+  const optionalLists = new Set<(typeof lists)[number]>([jobSetsList, leaderWorkerSetsList]);
+  const errors = lists.flatMap(result => {
+    const errors = result.errors ?? [];
+    return optionalLists.has(result)
+      ? errors.filter(error => {
+          if (error.status !== 404) return true;
+          const failingCluster = error.cluster ? result.clusterResults?.[error.cluster] : undefined;
+          return (
+            failingCluster !== undefined &&
+            failingCluster.data !== null &&
+            failingCluster.data !== undefined
+          );
+        })
+      : errors;
+  });
+  const tableLists = lists.slice(1);
+  const blockingError = tableLists
+    .filter(result => !hasCompleteListSnapshot(result))
+    .flatMap(result => result.errors ?? [])
+    .find(error => errors.includes(error));
 
   const workloadsData: WorkloadDict = useMemo(
     () => ({
@@ -181,6 +223,9 @@ export default function Overview() {
       </SectionBox>
       <ResourceListView
         title={t('Workloads')}
+        errorMessage={blockingError && jointItems?.length === 0 ? blockingError.message : undefined}
+        errors={errors}
+        watchErrors={watchErrors}
         reflectInURL
         columns={[
           'kind',

@@ -28,6 +28,7 @@ import {
   subscribeDiscoveredNamespaces,
 } from '../../helpers/clusterSettings';
 import { formatClusterPathParam, getCluster, getSelectedClusters } from '../cluster';
+import { captureObjectIdentityGeneration } from '../queryClient';
 import { createRouteURL } from '../router/createRouteURL';
 import { timeAgo } from '../util';
 import {
@@ -117,6 +118,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
   constructor(json: T, cluster?: string) {
     this.jsonData = json;
     this._clusterName = cluster || getCluster() || '';
+    captureObjectIdentityGeneration(this, this._clusterName);
   }
 
   get cluster(): string {
@@ -125,6 +127,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
 
   set cluster(cluster: string) {
     this._clusterName = cluster;
+    captureObjectIdentityGeneration(this, cluster);
   }
 
   static get className(): string {

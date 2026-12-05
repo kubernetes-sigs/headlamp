@@ -15,7 +15,7 @@
  */
 
 import i18next, { createInstance, i18n, TFunction, TOptions } from 'i18next';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation as useReactI18nTranslation } from 'react-i18next';
 import { getAppUrl } from '../helpers/getAppUrl';
 import type { PluginPackageHeadlampConfig } from './pluginsSlice';
@@ -46,25 +46,46 @@ export interface PluginPackageInfo {
   [key: string]: unknown;
 }
 
-// Store for plugin i18n instances and their paths
-const pluginI18nInstances: { [pluginName: string]: i18n } = {};
-const pluginPaths: { [pluginName: string]: string } = {};
-const pluginSupportedLocales: { [pluginName: string]: string[] } = {};
-
-// In-flight locale loads, keyed by `${pluginName}:${locale}`. A resource bundle
-// only exists once its fetch has finished, so without this every caller that
-// reacts to the same language change starts its own duplicate request.
-const pendingLocaleLoads: { [key: string]: Promise<void> } = {};
-
-// The language most recently asked for. Concurrent switches can finish out of
-// order - a slow fetch for one locale landing after a later, faster one - so
-// completions that are no longer the active request are dropped instead of
-// being applied on top of it.
-let latestRequestedLanguage: string | null = null;
+/** Plugin-specific i18next instances, keyed by package name. */
+const pluginI18nInstances: { [pluginName: string]: i18n } = Object.create(null);
+/** Plugin resource directories, keyed by package name. */
+const pluginPaths: { [pluginName: string]: string } = Object.create(null);
+/** Locales each plugin declares, keyed by package name. */
+const pluginSupportedLocales: { [pluginName: string]: string[] } = Object.create(null);
 
 /**
- * Load translations for a plugin from its directory
- * Always looks in the same directory as package.json: {pluginPath}/locales/{locale}/translation.json
+ * In-flight locale loads, keyed by `${pluginName}:${locale}`. Sharing these
+ * promises avoids duplicate requests from callers reacting to one switch.
+ */
+const pendingLocaleLoads: { [key: string]: Promise<void> } = Object.create(null);
+
+/**
+ * In-flight instance creation, keyed by package name. Sharing initialization
+ * prevents hooks and non-hook callers from creating duplicate instances.
+ */
+const pendingInstanceInits: { [pluginName: string]: Promise<i18n> } = Object.create(null);
+
+/**
+ * Shared instance that interpolates placeholders when a plugin has no
+ * translation resources.
+ */
+let keyFallbackInstance: i18n | null = null;
+
+/** Most recently requested resolved language, keyed by package name. */
+const latestRequestedLanguage: { [pluginName: string]: string } = Object.create(null);
+/** Serialized locale lookup chain for the latest request, keyed by package name. */
+const latestRequestedLanguageChain: { [pluginName: string]: string } = Object.create(null);
+/** Monotonic request version for each plugin, keyed by package name. */
+const languageRequestVersions: { [pluginName: string]: number } = Object.create(null);
+/** Callbacks waiting for a newer request for each plugin. */
+const languageRequestWaiters: { [pluginName: string]: Set<() => void> } = Object.create(null);
+
+/**
+ * Load a plugin's translations from beside its package.json.
+ *
+ * @param pluginPath The plugin's resource directory.
+ * @param locale The locale whose `translation.json` should be loaded.
+ * @returns The translation map, or an empty map when the file is unavailable.
  */
 async function loadPluginTranslations(
   pluginPath: string,
@@ -73,7 +94,7 @@ async function loadPluginTranslations(
   try {
     const response = await fetch(`${getAppUrl()}${pluginPath}/locales/${locale}/translation.json`);
     if (response.ok) {
-      return response.json();
+      return await response.json();
     }
   } catch (error) {
     // Translation file doesn't exist for this locale
@@ -87,6 +108,12 @@ async function loadPluginTranslations(
  * Used when the active language changes, so a locale is only fetched the first
  * time it is actually needed instead of all locales being fetched up front
  * (see #4854).
+ *
+ * @param instance The plugin's i18next instance.
+ * @param pluginName The plugin package name and translation namespace.
+ * @param pluginPath The plugin's resource directory.
+ * @param locale The locale to load.
+ * @returns A promise that resolves after the resource bundle is available.
  */
 async function ensurePluginLocaleLoaded(
   instance: i18n,
@@ -123,89 +150,234 @@ async function ensurePluginLocaleLoaded(
 /**
  * Load the target locale if needed and switch a plugin instance to it, ignoring
  * the result if a newer language change has been requested in the meantime.
+ *
+ * @param instance The plugin's i18next instance.
+ * @param pluginName The plugin package name and translation namespace.
+ * @param language The requested language.
+ * @param loadFallbacks Whether to wait for all fallback locale bundles.
+ * @returns Whether this request was applied before a newer request superseded it.
  */
 async function applyPluginLanguage(
   instance: i18n,
   pluginName: string,
-  language: string
-): Promise<void> {
-  latestRequestedLanguage = language;
+  language: string,
+  loadFallbacks = false
+): Promise<boolean> {
+  const resolvedLanguage = resolvePluginLanguage(language);
+  const languageChain = getAppLanguageChain(resolvedLanguage);
+  const requestIdentity = languageChain.join('|');
+  if (
+    latestRequestedLanguage[pluginName] !== resolvedLanguage ||
+    latestRequestedLanguageChain[pluginName] !== requestIdentity
+  ) {
+    latestRequestedLanguage[pluginName] = resolvedLanguage;
+    latestRequestedLanguageChain[pluginName] = requestIdentity;
+    languageRequestVersions[pluginName] = (languageRequestVersions[pluginName] ?? 0) + 1;
+    for (const resolve of languageRequestWaiters[pluginName] ?? []) {
+      resolve();
+    }
+  }
 
   const pluginPath = pluginPaths[pluginName];
   const supportedLocales = pluginSupportedLocales[pluginName];
-  if (pluginPath && supportedLocales?.includes(language)) {
-    await ensurePluginLocaleLoaded(instance, pluginName, pluginPath, language);
+  if (pluginPath) {
+    const localesToLoad = languageChain.filter(locale => supportedLocales?.includes(locale));
+    const [targetLocale, ...fallbackLocales] = localesToLoad;
+    if (targetLocale) {
+      await ensurePluginLocaleLoaded(instance, pluginName, pluginPath, targetLocale);
+    }
+    for (const locale of fallbackLocales) {
+      const load = ensurePluginLocaleLoaded(instance, pluginName, pluginPath, locale);
+      if (loadFallbacks || (locale === i18next.language && locale !== resolvedLanguage)) {
+        await load;
+      }
+    }
   }
 
-  if (latestRequestedLanguage !== language) {
-    return;
+  if (
+    latestRequestedLanguage[pluginName] !== resolvedLanguage ||
+    latestRequestedLanguageChain[pluginName] !== requestIdentity
+  ) {
+    return false;
   }
 
-  await instance.changeLanguage(language);
+  instance.options.fallbackLng = languageChain.slice(1);
+  await instance.changeLanguage(resolvedLanguage);
+  return true;
 }
 
 /**
- * Create or get an i18next instance for a plugin
- * Uses hard defaults: namespace = plugin name, loads from plugin path
+ * Resolve an app language event to the language i18next actually selected.
+ *
+ * @param language The language reported by the app's `languageChanged` event.
+ * @returns The resolved app language, retaining non-app callers' input unchanged.
  */
-async function getPluginI18nInstance(
+function resolvePluginLanguage(language: string): string {
+  if (language === i18next.language && i18next.resolvedLanguage) {
+    return i18next.resolvedLanguage;
+  }
+
+  return language;
+}
+
+/**
+ * Read Headlamp's current resolved language.
+ *
+ * @returns The resolved app language, or English when none is configured.
+ */
+function getAppLanguage(): string {
+  return i18next.resolvedLanguage || i18next.language || 'en';
+}
+
+/**
+ * Build the app's locale lookup order for plugin resources and fallbacks.
+ *
+ * @param language The resolved language to place first.
+ * @returns Unique target, fallback and English locales in lookup order.
+ */
+function getAppLanguageChain(language: string): string[] {
+  return [
+    language,
+    ...(i18next.resolvedLanguage === language && i18next.language ? [i18next.language] : []),
+    ...(i18next.languages?.[0] === language ? i18next.languages : []),
+    'en',
+  ].filter((locale, index, locales) => locale && locales.indexOf(locale) === index);
+}
+
+/**
+ * Check whether a plugin instance has the current language and required fallbacks.
+ *
+ * @param instance The plugin's i18next instance.
+ * @param pluginName The plugin package name used to scope state.
+ * @param language The resolved app language being checked.
+ * @param requireFallbacks Whether every declared fallback bundle is required.
+ * @returns Whether the instance is ready to translate in the requested chain.
+ */
+function hasCurrentPluginLanguage(
+  instance: i18n,
   pluginName: string,
-  pluginPath: string,
-  supportedLocales?: string[]
-): Promise<i18n> {
+  language: string,
+  requireFallbacks = true
+): boolean {
+  const supportedLocales = pluginSupportedLocales[pluginName] ?? [];
+  return (
+    instance.language === language &&
+    (requireFallbacks ? getAppLanguageChain(language) : [language])
+      .filter(locale => supportedLocales.includes(locale))
+      .every(locale => instance.hasResourceBundle(locale, pluginName))
+  );
+}
+
+/**
+ * Synchronize a plugin instance to the latest target language.
+ *
+ * Retries when a concurrent request supersedes the language being applied.
+ *
+ * @param instance The plugin's i18next instance.
+ * @param pluginName The plugin package name and translation namespace.
+ * @param getTargetLanguage Reads the currently desired language.
+ * @param requireFallbacks Whether synchronization must load every fallback bundle.
+ * @returns A promise that resolves once the latest target language is applied.
+ */
+async function syncPluginLanguage(
+  instance: i18n,
+  pluginName: string,
+  getTargetLanguage: () => string = getAppLanguage,
+  requireFallbacks = false
+): Promise<void> {
+  for (;;) {
+    const language = getTargetLanguage();
+    if (hasCurrentPluginLanguage(instance, pluginName, language, requireFallbacks)) {
+      return;
+    }
+
+    const apply = applyPluginLanguage(instance, pluginName, language, requireFallbacks);
+    const requestVersion = languageRequestVersions[pluginName];
+    const nextRequest = waitForLanguageRequest(pluginName, requestVersion);
+    let outcome: 'applied' | 'superseded' | 'stale';
+    try {
+      outcome = await Promise.race([
+        apply.then<'applied' | 'stale'>(result => (result ? 'applied' : 'stale')),
+        nextRequest.promise.then<'superseded'>(() => 'superseded'),
+      ]);
+    } finally {
+      nextRequest.cancel();
+    }
+
+    if (outcome === 'applied' && getTargetLanguage() === language) {
+      return;
+    }
+  }
+}
+
+/**
+ * Wait for a plugin language request newer than the given version.
+ *
+ * @param pluginName The plugin package name whose requests should be observed.
+ * @param version The request version after which the waiter should resolve.
+ * @returns An object whose `promise` resolves on a newer request and whose
+ * `cancel` callback removes the waiter when it is no longer needed.
+ */
+function waitForLanguageRequest(pluginName: string, version: number) {
+  let resolveRequest: () => void = () => {};
+  const promise = new Promise<void>(resolve => {
+    resolveRequest = resolve;
+  });
+  const waiters = (languageRequestWaiters[pluginName] ??= new Set());
+
+  if ((languageRequestVersions[pluginName] ?? 0) === version) {
+    waiters.add(resolveRequest);
+  } else {
+    resolveRequest();
+  }
+
+  return {
+    promise,
+    cancel: () => waiters.delete(resolveRequest),
+  };
+}
+
+/**
+ * Create or return a plugin's shared i18next instance.
+ *
+ * @param pluginName The plugin package name and translation namespace.
+ * @returns The shared instance, which may still be initializing.
+ */
+async function getPluginI18nInstance(pluginName: string): Promise<i18n> {
   if (pluginI18nInstances[pluginName]) {
     return pluginI18nInstances[pluginName];
   }
 
+  if (Object.hasOwn(pendingInstanceInits, pluginName)) {
+    return pendingInstanceInits[pluginName];
+  }
+
+  pendingInstanceInits[pluginName] = createPluginI18nInstance(pluginName).finally(() => {
+    delete pendingInstanceInits[pluginName];
+  });
+
+  return pendingInstanceInits[pluginName];
+}
+
+/**
+ * Create and initialize a plugin-specific i18next instance.
+ *
+ * @param pluginName The plugin package name and translation namespace.
+ * @returns The initialized instance, synchronized to Headlamp's language.
+ */
+async function createPluginI18nInstance(pluginName: string): Promise<i18n> {
   const instance = createInstance();
 
-  // Only consider the locales a plugin explicitly declares via `headlamp.i18n`
-  // in package.json. Without a declaration there are no translation files to
-  // load, so probing for them would only generate 404s (see #4854).
-  const locales = supportedLocales ?? [];
-
-  // Eagerly load only the locale the user is actually viewing (plus the English
-  // fallback). Previously every declared locale was fetched up front, so a plugin
-  // declaring many locales whose files are missing from the image produced a 404
-  // per locale on every load - enough to trip rate limiters like CrowdSec (#4854).
-  // Other locales are loaded lazily when the language changes.
-  const currentLanguage = i18next.resolvedLanguage || i18next.language || 'en';
-  const initialLocales = [...new Set([currentLanguage, 'en'])].filter(locale =>
-    locales.includes(locale)
-  );
-  const resources: Record<string, Record<string, Record<string, string>>> = {};
-
-  for (const locale of initialLocales) {
-    const translations = await loadPluginTranslations(pluginPath, locale);
-    // Registered even when empty, for the same reason as in
-    // `ensurePluginLocaleLoaded`: it marks the locale as already attempted so
-    // switching away and back does not re-probe a file that is not there.
-    resources[locale] = {
-      [pluginName]: translations,
-    };
-  }
-
-  // If English is not in the supported locales but is the fallback language,
-  // provide an empty English resource to prevent warnings when no English
-  // translation file exists. This allows plugins to use their default strings
-  // (which may already be in English) without requiring explicit English translations.
-  const hasEnglishTranslations = resources['en'] !== undefined;
-  const supportsEnglish = supportedLocales?.includes('en') ?? true;
-
-  if (!hasEnglishTranslations && !supportsEnglish) {
-    // Provide empty English translations to prevent i18next warnings
-    // This allows the plugin to fall back to its original string keys
-    resources['en'] = {
-      [pluginName]: {},
-    };
-  }
-
-  await instance.init({
-    lng: i18next.resolvedLanguage || i18next.language || 'en',
-    fallbackLng: 'en',
+  const initialization = instance.init({
+    lng: 'en',
+    initImmediate: false,
+    // Only use the explicit chain Headlamp supplies. i18next otherwise expands
+    // `pt-PT` to `pt`, which can resurrect a legacy bundle after the app removes it.
+    load: 'currentOnly',
+    fallbackLng: getAppLanguageChain(getAppLanguage()).slice(1),
     defaultNS: pluginName,
     ns: [pluginName],
-    resources,
+    resources: {},
     interpolation: {
       escapeValue: false,
     },
@@ -220,7 +392,14 @@ async function getPluginI18nInstance(
     saveMissing: false,
   });
 
+  // Publish before locale I/O so later callers can join/supersede the current
+  // request instead of waiting for stale initialization to finish.
   pluginI18nInstances[pluginName] = instance;
+  await initialization;
+  await syncPluginLanguage(instance, pluginName).catch(error => {
+    console.error(`Failed to change language for plugin ${pluginName}:`, error);
+  });
+
   return instance;
 }
 
@@ -260,12 +439,13 @@ export function registerPluginTranslations(pluginName: string, translations: Plu
 }
 
 /**
- * Hook to use translations in a plugin
- * Automatically detects the plugin name from the build-time injected constants
- * @param pluginNameParam Plugin name (automatically injected by build system)
+ * Hook to use translations in a plugin.
+ *
+ * @param pluginNameParam Plugin name, normally injected by the build system.
+ * @returns The translation function, plugin i18next instance and readiness state.
  */
 export function useTranslation(pluginNameParam?: string): UseTranslationResult {
-  const [ready, setReady] = useState(false);
+  const [initialized, setInitialized] = useState(false);
   const [instance, setInstance] = useState<i18n | null>(null);
   // Bumped whenever the plugin instance finishes changing language, to re-render
   // consumers with the newly loaded translations.
@@ -282,13 +462,18 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
     return null;
   });
   const { i18n: mainI18n } = useReactI18nTranslation();
+  const mainLanguageRef = useRef<string>('en');
+
+  useEffect(() => {
+    mainLanguageRef.current = mainI18n?.resolvedLanguage || mainI18n?.language || 'en';
+  }, [mainI18n?.language, mainI18n?.resolvedLanguage]);
 
   // Initialize plugin translations when plugin name is available
   useEffect(() => {
     async function initializeTranslations() {
       if (!pluginName) {
         console.error('useTranslation: No plugin name available. Plugin i18n will not work.');
-        setReady(true);
+        setInitialized(true);
         return;
       }
 
@@ -316,7 +501,7 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
           console.warn(
             `No plugin path found for ${currentPluginName}. i18n initialization skipped.`
           );
-          setReady(true);
+          setInitialized(true);
           return;
         }
 
@@ -327,20 +512,22 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
         // so `t()` falls back to returning the original string keys.
         const supportedLocales = pluginSupportedLocales[currentPluginName];
         if (!supportedLocales?.length) {
-          setReady(true);
+          setInitialized(true);
           return;
         }
 
-        const pluginInstance = await getPluginI18nInstance(
+        const pluginInstance = await getPluginI18nInstance(currentPluginName);
+        await syncPluginLanguage(
+          pluginInstance,
           currentPluginName,
-          pluginPath,
-          supportedLocales
+          () => mainLanguageRef.current,
+          true
         );
         setInstance(pluginInstance);
-        setReady(true);
+        setInitialized(true);
       } catch (error) {
         console.error(`Failed to initialize translations for plugin ${pluginName}:`, error);
-        setReady(true); // Set ready to true even on error to prevent hanging
+        setInitialized(true); // Complete initialization even on error to prevent hanging
       }
     }
 
@@ -367,14 +554,28 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
   // Sync language changes from main i18n, loading the target locale on demand.
   useEffect(() => {
     const targetLanguage = mainI18n?.resolvedLanguage || mainI18n?.language;
-    if (!instance || !pluginName || !targetLanguage || targetLanguage === instance.language) {
+    if (!instance || !pluginName || !targetLanguage) {
       return;
     }
 
-    applyPluginLanguage(instance, pluginName, targetLanguage).catch(error => {
-      console.error(`Failed to change language for plugin ${pluginName}:`, error);
-    });
+    syncPluginLanguage(
+      instance,
+      pluginName,
+      () => mainI18n?.resolvedLanguage || mainI18n?.language || 'en',
+      true
+    )
+      .catch(error => {
+        console.error(`Failed to change language for plugin ${pluginName}:`, error);
+      })
+      .finally(() => setLanguageVersion(version => version + 1));
   }, [mainI18n?.resolvedLanguage, mainI18n?.language, instance, pluginName]);
+
+  const targetLanguage = mainI18n?.resolvedLanguage || mainI18n?.language;
+  const ready =
+    initialized &&
+    (!instance ||
+      !targetLanguage ||
+      hasCurrentPluginLanguage(instance, pluginName ?? '', targetLanguage, true));
 
   // Translation function
   const t = (key: string, options?: TOptions) => {
@@ -403,6 +604,80 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
 }
 
 /**
+ * Get the shared i18next instance used for key/interpolation fallbacks.
+ *
+ * @returns A synchronous i18next instance with no translation resources.
+ */
+function getKeyFallbackInstance(): i18n {
+  if (!keyFallbackInstance) {
+    keyFallbackInstance = createInstance();
+    keyFallbackInstance.init({
+      lng: 'en',
+      resources: {},
+      // No resources to load, so initialize synchronously.
+      initImmediate: false,
+      interpolation: {
+        escapeValue: false,
+      },
+      // Treat the whole key as text, so ':' and '.' in a sentence are kept.
+      nsSeparator: false,
+      keySeparator: false,
+      returnEmptyString: false,
+      saveMissing: false,
+    });
+  }
+
+  return keyFallbackInstance;
+}
+
+/**
+ * Get a plugin's translation function outside React, for code such as
+ * commands, notifications and callbacks that can't call `useTranslation`.
+ *
+ * Resolves once the plugin's translations for Headlamp's current language
+ * have loaded. The returned function follows later language changes, so it can
+ * be kept and reused. When the plugin declares no locales, or its translations
+ * failed to load, it returns the key with `{{placeholders}}` filled in.
+ *
+ * Call it when the text is needed rather than while the plugin is loading:
+ * plugin translations are set up after the plugins have run.
+ *
+ * @param pluginName The plugin's package name, as in its package.json.
+ * @returns A translation function that follows the plugin instance's language.
+ *
+ * @example
+ * ```ts
+ * import { getPluginTranslation } from '@kinvolk/headlamp-plugin/lib';
+ *
+ * async function notifyDone(name: string) {
+ *   const t = await getPluginTranslation('my-plugin');
+ *   console.log(t('Finished {{name}}', { name }));
+ * }
+ * ```
+ */
+export async function getPluginTranslation(pluginName: string): Promise<TFunction> {
+  const pluginPath = pluginPaths[pluginName];
+  const supportedLocales = pluginSupportedLocales[pluginName];
+
+  if (pluginPath && supportedLocales?.length) {
+    try {
+      const instance = await getPluginI18nInstance(pluginName);
+      await syncPluginLanguage(instance, pluginName, getAppLanguage, true);
+    } catch (error) {
+      console.error(`Failed to initialize translations for plugin ${pluginName}:`, error);
+    }
+  }
+
+  // Forward every argument, so all of i18next's `t` overloads keep working.
+  const t = (...args: unknown[]) => {
+    const instance = pluginI18nInstances[pluginName] ?? getKeyFallbackInstance();
+    return (instance.t as unknown as (...tArgs: unknown[]) => string)(...args);
+  };
+
+  return t as unknown as TFunction;
+}
+
+/**
  * Get all registered plugin translations info
  */
 export function getPluginTranslationsInfo(): PluginI18nInfo[] {
@@ -410,8 +685,10 @@ export function getPluginTranslationsInfo(): PluginI18nInfo[] {
 }
 
 /**
- * Change language for all plugin instances, loading the target locale on demand
- * so locales are only fetched when actually used rather than all up front (#4854).
+ * Change language for all plugin instances, loading locales on demand (#4854).
+ *
+ * @param language The newly requested language.
+ * @returns A promise that resolves after every plugin switch has settled.
  */
 export async function changePluginLanguage(language: string): Promise<void> {
   await Promise.all(
@@ -442,8 +719,12 @@ export function getSupportedLocales(pluginName: string): string[] {
 }
 
 /**
- * Initialize plugin i18n - simplified approach using package.json configuration
- * This is called automatically during plugin loading
+ * Initialize a plugin's i18n state from its package.json configuration.
+ *
+ * @param pluginName The plugin package name.
+ * @param packageInfo The plugin's package metadata.
+ * @param pluginPath The plugin's resource directory.
+ * @returns A promise that resolves after enabled translations are initialized.
  */
 export async function initializePluginI18n(
   pluginName: string,
@@ -487,7 +768,7 @@ export async function initializePluginI18n(
       )})`
     );
     try {
-      await getPluginI18nInstance(pluginName, pluginPath, supportedLocales);
+      await getPluginI18nInstance(pluginName);
     } catch (error) {
       console.error(`Failed to initialize i18n for plugin ${pluginName}:`, error);
     }

@@ -23,6 +23,11 @@ import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 import { KubeObject, KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { normalizeBaselineForPatch } from '../../../lib/k8s/patchUtils';
+import {
+  captureObjectIdentityGeneration,
+  getClusterIdentityGeneration,
+  IDENTITY_RESET_EVENT,
+} from '../../../lib/queryClient';
 import { CallbackActionOptions, clusterAction } from '../../../redux/clusterActionSlice';
 import {
   EventStatus,
@@ -63,6 +68,7 @@ function makeErrorMessage(err: any, t: TFunction) {
 interface EditorActivityContentProps {
   item: KubeObject;
   activityId: string;
+  identityGeneration: string;
   options: CallbackActionOptions;
   afterConfirm?: () => void;
 }
@@ -77,6 +83,7 @@ interface EditorActivityContentProps {
 function EditorActivityContent({
   item,
   activityId,
+  identityGeneration,
   options,
   afterConfirm,
 }: EditorActivityContentProps) {
@@ -85,6 +92,29 @@ function EditorActivityContent({
   const { t } = useTranslation(['translation', 'resource']);
   const dispatchHeadlampEditEvent = useEventCallback(HeadlampEventType.EDIT_RESOURCE);
   const [errorMessage, setErrorMessage] = React.useState<string>('');
+  const identityGenerationRef = React.useRef(identityGeneration);
+  const [identityIsCurrent, setIdentityIsCurrent] = React.useState(
+    () => identityGenerationRef.current === getClusterIdentityGeneration(item.cluster)
+  );
+
+  React.useEffect(() => {
+    const closeForIdentityReset = (event: Event) => {
+      const changedCluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
+      if (
+        (!changedCluster || changedCluster === item.cluster) &&
+        identityGenerationRef.current !== getClusterIdentityGeneration(item.cluster)
+      ) {
+        setIdentityIsCurrent(false);
+        Activity.close(activityId);
+      }
+    };
+    if (identityGenerationRef.current !== getClusterIdentityGeneration(item.cluster)) {
+      setIdentityIsCurrent(false);
+      Activity.close(activityId);
+    }
+    window.addEventListener(IDENTITY_RESET_EVENT, closeForIdentityReset);
+    return () => window.removeEventListener(IDENTITY_RESET_EVENT, closeForIdentityReset);
+  }, [activityId, item.cluster]);
 
   // Live watch, so the open editor keeps receiving resourceVersion updates for as
   // long as this Activity is open, regardless of the page that launched it.
@@ -138,6 +168,11 @@ function EditorActivityContent({
   );
 
   async function updateFunc(newItem: KubeObjectInterface) {
+    if (identityGeneration !== getClusterIdentityGeneration(item.cluster)) {
+      Activity.close(activityId);
+      throw new Error('The cluster identity changed before the edit could be applied.');
+    }
+
     const original = originalItemRef.current;
     try {
       await item.patchUpdate(original, newItem);
@@ -153,7 +188,7 @@ function EditorActivityContent({
     }
   }
 
-  const applyFunc = React.useCallback(updateFunc, [item, activityId, t]);
+  const applyFunc = React.useCallback(updateFunc, [item, activityId, identityGeneration, t]);
 
   // Called when the user discards their edits via "Undo Changes" while a conflict
   // warning is showing — rebase the patch baseline to match, so a subsequent edit +
@@ -209,6 +244,8 @@ function EditorActivityContent({
     Activity.close(activityId);
   }, [activityId]);
 
+  if (!identityIsCurrent) return null;
+
   return (
     <EditorDialog
       noDialog
@@ -232,93 +269,109 @@ export default function EditButton(props: EditButtonProps) {
   const dispatchHeadlampEditEvent = useEventCallback(HeadlampEventType.EDIT_RESOURCE);
   const activityId = 'edit-' + item.metadata.uid;
   const editRequestRef = React.useRef(0);
+  const identityGeneration = captureObjectIdentityGeneration(item, item.cluster);
 
   if (!item) {
     return null;
   }
 
-  if (isReadOnly) {
-    return <ViewButton item={item} />;
-  }
-
   return (
-    <AuthVisible
-      item={item}
-      authVerb="update"
-      onError={(err: Error) => {
-        console.error(`Error while getting authorization for edit button in ${item}:`, err);
-        setIsReadOnly(true);
-      }}
-      onAuthResult={({ allowed }) => {
-        setIsReadOnly(!allowed);
-      }}
-    >
-      <ActionButton
-        description={t('translation|Edit')}
-        buttonStyle={buttonStyle}
-        onClick={async () => {
-          const requestId = ++editRequestRef.current;
-          if (afterConfirm) {
-            afterConfirm();
-          }
-          let editorItem = item;
-          try {
-            editorItem = await fetchLatestKubeObject(item);
-          } catch (err) {
-            if (requestId !== editRequestRef.current) {
-              return;
-            }
-
-            const status = (err as any)?.status;
-            const message = makeErrorMessage(err, t);
-            console.error(
-              'Error while fetching latest resource for YAML edit:',
-              {
-                kind: item.kind,
-                name: item.metadata.name,
-                namespace: item.metadata.namespace,
-                cluster: item.cluster,
-              },
-              err
-            );
-            const isPartialSecret = item.kind === 'Secret' && 'dataCount' in item.jsonData;
-            if (!isPartialSecret && (status === 401 || status === 403)) {
-              enqueueSnackbar(message, { variant: 'warning' });
-              editorItem = item;
-            } else {
-              enqueueSnackbar(message, { variant: 'error' });
-              return;
-            }
-          }
-
-          if (requestId !== editRequestRef.current) {
-            return;
-          }
-
-          Activity.close(activityId);
-          Activity.launch({
-            id: activityId,
-            title: t('translation|Edit') + ': ' + editorItem.metadata.name,
-            icon: <Icon icon="mdi:pencil" />,
-            cluster: editorItem.cluster,
-            content: (
-              <EditorActivityContent
-                item={editorItem}
-                activityId={activityId}
-                options={options}
-                afterConfirm={afterConfirm}
-              />
-            ),
-            location: 'full',
-          });
-
-          dispatchHeadlampEditEvent({
-            resource: editorItem,
-            status: EventStatus.OPENED,
-          });
+    <>
+      <AuthVisible
+        item={item}
+        authVerb="update"
+        onError={(err: Error) => {
+          console.error(`Error while getting authorization for edit button in ${item}:`, err);
+          setIsReadOnly(true);
         }}
-        icon="mdi:pencil"
-      />
-    </AuthVisible>
+        onAuthResult={({ allowed }) => {
+          setIsReadOnly(!allowed);
+        }}
+      >
+        {!isReadOnly && (
+          <ActionButton
+            description={t('translation|Edit')}
+            buttonStyle={buttonStyle}
+            onClick={async () => {
+              const requestIdentityGeneration = identityGeneration;
+              if (requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)) {
+                return;
+              }
+
+              const requestId = ++editRequestRef.current;
+              if (afterConfirm) {
+                afterConfirm();
+              }
+              let editorItem = item;
+              try {
+                editorItem = await fetchLatestKubeObject(item);
+              } catch (err) {
+                if (
+                  requestId !== editRequestRef.current ||
+                  requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
+                ) {
+                  return;
+                }
+
+                const status = (err as any)?.status;
+                const message = makeErrorMessage(err, t);
+                console.error(
+                  'Error while fetching latest resource for YAML edit:',
+                  {
+                    kind: item.kind,
+                    name: item.metadata.name,
+                    namespace: item.metadata.namespace,
+                    cluster: item.cluster,
+                  },
+                  err
+                );
+                const isPartialSecret = item.kind === 'Secret' && 'dataCount' in item.jsonData;
+                if (!isPartialSecret && (status === 401 || status === 403)) {
+                  enqueueSnackbar(message, { variant: 'warning' });
+                  editorItem = item;
+                } else {
+                  enqueueSnackbar(message, { variant: 'error' });
+                  return;
+                }
+              }
+
+              if (
+                requestId !== editRequestRef.current ||
+                requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
+              ) {
+                return;
+              }
+
+              Activity.close(activityId);
+              Activity.launch({
+                id: activityId,
+                title: t('translation|Edit') + ': ' + editorItem.metadata.name,
+                icon: <Icon icon="mdi:pencil" />,
+                cluster: editorItem.cluster,
+                content: (
+                  <EditorActivityContent
+                    item={editorItem}
+                    activityId={activityId}
+                    identityGeneration={requestIdentityGeneration}
+                    options={options}
+                    afterConfirm={afterConfirm}
+                  />
+                ),
+                location: 'full',
+              });
+
+              dispatchHeadlampEditEvent({
+                resource: editorItem,
+                status: EventStatus.OPENED,
+              });
+            }}
+            icon="mdi:pencil"
+          />
+        )}
+      </AuthVisible>
+      {isReadOnly && identityGeneration === getClusterIdentityGeneration(item.cluster) && (
+        <ViewButton item={item} />
+      )}
+    </>
   );
 }

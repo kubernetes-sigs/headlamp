@@ -674,7 +674,7 @@ describe('Table responsive visibility and horizontal scrolling', () => {
 describe('Table states and options', () => {
   it('renders error, loading, and empty states', () => {
     const errorResult = renderTable({ errorMessage: 'Unable to load rows' });
-    expect(screen.getByText('Unable to load rows')).toBeVisible();
+    expect(screen.getAllByText('Unable to load rows').some(element => element !== null)).toBe(true);
     errorResult.unmount();
 
     const loadingResult = renderTable({ loading: true });

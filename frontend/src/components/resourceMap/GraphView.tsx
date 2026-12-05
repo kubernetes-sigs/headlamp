@@ -415,8 +415,7 @@ function GraphViewContent({
     if (selectedNodeId) {
       return findGroupContaining(visibleGraph, selectedNodeId, true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedNodeId, visibleGraph, findGroupContaining]);
+  }, [selectedNodeId, visibleGraph]);
 
   const graphSize = getGraphSize(visibleGraph);
   useEffect(() => {

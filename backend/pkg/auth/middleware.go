@@ -47,6 +47,7 @@ type OIDCTokenRefreshConfig struct {
 	SessionTTL                   int
 	UseInCluster                 bool
 	UnsafeUseServiceAccountToken bool
+	ResolveContext               func(*http.Request, string) (*kubeconfig.Context, error)
 }
 
 // oidcMiddlewareRoute is the api.route attribute value used by the OIDC token
@@ -66,7 +67,7 @@ func SetTokenFromCookie(r *http.Request, clusterName string) {
 // the incoming request carries an OIDC token that is about to expire and, if
 // so, refreshes it transparently using the configured OIDC provider.
 //
-//nolint:funlen // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
+//nolint:funlen,gocognit // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
 func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +112,26 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			kContext, err := config.KubeConfigStore.GetContext(cluster)
+			if !IsTokenAboutToExpire(token) {
+				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
+
+				status = "token_valid"
+
+				next.ServeHTTP(w, r)
+
+				return
+			}
+
+			var (
+				kContext *kubeconfig.Context
+				err      error
+			)
+			if config.ResolveContext != nil {
+				kContext, err = config.ResolveContext(r, cluster)
+			} else {
+				kContext, err = config.KubeConfigStore.GetContext(cluster)
+			}
+
 			if config.handleGetContextError(err, cluster, w, r, span, ctx, &status, next) {
 				return
 			}
@@ -131,16 +151,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			if !IsTokenAboutToExpire(token) {
-				config.TelemetryHandler.RecordEvent(span, "Token not about to expire, skipping refresh")
-
-				status = "token_valid"
-
-				next.ServeHTTP(w, r)
-
-				return
-			}
-
+			authorizationBeforeRefresh := r.Header.Get("Authorization")
 			RefreshAndSetToken(RefreshAndSetTokenParams{
 				Ctx:                       ctx,
 				OIDCAuthConfig:            oidcAuthConfig,
@@ -157,6 +168,11 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				BaseURL:                   config.BaseURL,
 				SessionTTL:                config.SessionTTL,
 			})
+
+			authorizationAfterRefresh := r.Header.Get("Authorization")
+			if authorizationAfterRefresh != "" && authorizationAfterRefresh != authorizationBeforeRefresh {
+				MarkOIDCRefreshedRequest(r)
+			}
 
 			next.ServeHTTP(w, r)
 		})

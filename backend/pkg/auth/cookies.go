@@ -17,12 +17,16 @@ limitations under the License.
 package auth
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,6 +36,7 @@ const (
 	// maxIDTokenChunks bounds client-controlled chunk-count metadata.
 	maxIDTokenChunks   = 16
 	maxAuthTokenChunks = 32
+	authChangeHeader   = "X-Headlamp-Auth-Changed"
 )
 
 // GetCookiePath returns the full cookie path including baseURL.
@@ -180,6 +185,8 @@ func SetTokenCookie(
 
 	secure := IsSecureContext(r)
 	cookiePath := GetCookiePath(baseURL, cluster)
+	expires := time.Now().Add(time.Duration(sessionTTL) * time.Second)
+	setRequestSessionExpiry(r, expires)
 
 	chunks, sizeErr := boundedAuthTokenChunks(token)
 	for i, chunk := range chunks {
@@ -202,7 +209,199 @@ func SetTokenCookie(
 		clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
 	}
 
+	if sizeErr == nil {
+		setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, sessionTTL, expires)
+	} else {
+		clearMultiplexerAuthTokenChunkCookie(
+			w, secure, getMultiplexerCookiePath(baseURL), multiplexerCookieCluster(cluster), 0,
+		)
+	}
+
+	if sizeErr == nil {
+		setAuthTokenExpiryCookie(w, secure, cookiePath, sanitizedCluster, expires)
+	}
+
 	return sizeErr
+}
+
+// SetMultiplexerTokenCookie copies an already-authenticated token into the
+// socket-specific HttpOnly cookie without exposing it to JavaScript.
+func SetMultiplexerTokenCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, token, baseURL string,
+	sessionTTL int,
+) error {
+	if cluster == "" || token == "" || SanitizeClusterName(cluster) == "" {
+		return nil
+	}
+
+	chunks, sizeErr := boundedAuthTokenChunks(token)
+	if sizeErr != nil {
+		return sizeErr
+	}
+
+	expiry, ok := requestAuthTokenExpiry(r, cluster)
+	ttl := 0
+
+	if !ok {
+		return ErrAuthenticationSessionExpiryMissing
+	}
+
+	remaining := time.Until(expiry)
+	if remaining <= 0 {
+		return ErrAuthenticationSessionExpired
+	}
+
+	ttl = max(1, int(remaining/time.Second))
+
+	setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, ttl, expiry)
+
+	return sizeErr
+}
+
+var (
+	ErrAuthenticationSessionExpired       = errors.New("authentication session expired")
+	ErrAuthenticationSessionExpiryMissing = errors.New("authentication session expiry is unavailable")
+)
+
+type (
+	sessionExpiryContextKey struct{}
+	oidcRefreshRequestKey   struct{}
+)
+
+// MarkOIDCRefreshedRequest records that Authorization was derived from a
+// refreshed Headlamp cookie rather than supplied by an external caller.
+func MarkOIDCRefreshedRequest(r *http.Request) {
+	*r = *r.WithContext(context.WithValue(r.Context(), oidcRefreshRequestKey{}, true))
+}
+
+// IsOIDCRefreshedRequest reports whether OIDC middleware replaced this request's credential.
+func IsOIDCRefreshedRequest(r *http.Request) bool {
+	refreshed, _ := r.Context().Value(oidcRefreshRequestKey{}).(bool)
+
+	return refreshed
+}
+
+// PreserveSessionExpiry attaches the original authenticated cookie lifetime
+// to the request before downstream middleware removes Cookie.
+func PreserveSessionExpiry(r *http.Request, cluster string) bool {
+	if _, ok := r.Context().Value(sessionExpiryContextKey{}).(time.Time); ok {
+		return true
+	}
+
+	expiry, ok := requestAuthTokenExpiry(r, cluster)
+	if ok {
+		setRequestSessionExpiry(r, expiry)
+	}
+
+	return ok
+}
+
+// EnsureSessionExpiry assigns a bounded lifetime for authenticated header or
+// proxy credentials that do not carry Headlamp's login expiry marker.
+func EnsureSessionExpiry(r *http.Request, ttl time.Duration) bool {
+	if _, ok := r.Context().Value(sessionExpiryContextKey{}).(time.Time); ok {
+		return true
+	}
+
+	if ttl <= 0 {
+		return false
+	}
+
+	setRequestSessionExpiry(r, time.Now().Add(ttl))
+
+	return true
+}
+
+func setRequestSessionExpiry(r *http.Request, expiry time.Time) {
+	*r = *r.WithContext(context.WithValue(r.Context(), sessionExpiryContextKey{}, expiry))
+}
+
+func requestAuthTokenExpiry(r *http.Request, cluster string) (time.Time, bool) {
+	if expiry, ok := r.Context().Value(sessionExpiryContextKey{}).(time.Time); ok {
+		return expiry, true
+	}
+
+	if expiry, ok := authTokenExpiryFromRequest(r, cluster); ok {
+		return expiry, true
+	}
+
+	token, err := GetTokenFromCookie(r, cluster)
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	return TokenExpiry(token)
+}
+
+func setMultiplexerTokenCookieChunks(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster string,
+	chunks []string,
+	baseURL string,
+	sessionTTL int,
+	expires ...time.Time,
+) {
+	secure := IsSecureContext(r)
+	multiplexerCookiePath := getMultiplexerCookiePath(baseURL)
+
+	multiplexerCluster := multiplexerCookieCluster(cluster)
+
+	for i, chunk := range chunks {
+		cookie := &http.Cookie{ //nolint:gosec // The websocket scope remains HttpOnly and SameSite=strict.
+			Name:     fmt.Sprintf("headlamp-multiplexer-auth-%s.%d", multiplexerCluster, i),
+			Value:    chunk,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     multiplexerCookiePath,
+			MaxAge:   sessionTTL,
+		}
+		if len(expires) > 0 && !expires[0].IsZero() {
+			cookie.Expires = expires[0]
+		}
+
+		http.SetCookie(w, cookie)
+	}
+
+	if len(chunks) < maxAuthTokenChunks {
+		clearMultiplexerAuthTokenChunkCookie(
+			w, secure, multiplexerCookiePath, multiplexerCluster, len(chunks))
+	}
+}
+
+func setAuthTokenExpiryCookie(
+	w http.ResponseWriter,
+	secure bool,
+	path, cluster string,
+	expires time.Time,
+) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is derived from request context.
+		Name:     "headlamp-auth-expiry-" + cluster,
+		Value:    strconv.FormatInt(expires.Unix(), 10),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     path,
+		MaxAge:   int(time.Until(expires).Seconds()),
+		Expires:  expires,
+	})
+}
+
+func authTokenExpiryFromRequest(r *http.Request, cluster string) (time.Time, bool) {
+	cookie, err := r.Cookie("headlamp-auth-expiry-" + SanitizeClusterName(cluster))
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	seconds, err := strconv.ParseInt(cookie.Value, 10, 64)
+	if err != nil || seconds <= 0 {
+		return time.Time{}, false
+	}
+
+	return time.Unix(seconds, 0), true
 }
 
 // GetTokenFromCookie retrieves an authentication cookie for a specific cluster.
@@ -212,11 +411,28 @@ func GetTokenFromCookie(r *http.Request, cluster string) (string, error) {
 		return "", errors.New("invalid cluster name")
 	}
 
-	// check for chunked cookies first
+	// The WebSocket cookie is root/baseURL-scoped, while the ordinary cookie is
+	// restricted to /clusters/<cluster>. Prefer the ordinary cookie on cluster
+	// requests and use the multiplexer cookie when the request is /wsMultiplexer.
+	for _, prefix := range []string{"headlamp-auth-", "headlamp-multiplexer-auth-"} {
+		cookieCluster := sanitizedCluster
+		if prefix == "headlamp-multiplexer-auth-" {
+			cookieCluster = multiplexerCookieCluster(cluster)
+		}
+
+		if token := getChunkedAuthToken(r, prefix, cookieCluster); token != "" {
+			return token, nil
+		}
+	}
+
+	return "", nil
+}
+
+func getChunkedAuthToken(r *http.Request, prefix, sanitizedCluster string) string {
 	var token strings.Builder
 
 	for i := 0; i < maxAuthTokenChunks; i++ {
-		cookie, err := r.Cookie(fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i))
+		cookie, err := r.Cookie(fmt.Sprintf("%s%s.%d", prefix, sanitizedCluster, i))
 		if err != nil {
 			break
 		}
@@ -228,11 +444,7 @@ func GetTokenFromCookie(r *http.Request, cluster string) (string, error) {
 		token.WriteString(cookie.Value)
 	}
 
-	if token.Len() > 0 {
-		return token.String(), nil
-	}
-
-	return "", nil
+	return token.String()
 }
 
 // ClearTokenCookie clears an authentication cookie for a specific cluster.
@@ -243,6 +455,9 @@ func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL s
 	}
 
 	secure := IsSecureContext(r)
+	multiplexerCluster := multiplexerCookieCluster(cluster)
+
+	clearAuthTokenExpiryCookie(w, secure, GetCookiePath(baseURL, cluster), sanitizedCluster)
 
 	// clear chunked cookies
 	for i := 0; ; i++ {
@@ -266,6 +481,15 @@ func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL s
 			MaxAge:   -1,
 		}
 		http.SetCookie(w, cookie)
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // Mirror the cluster-cookie clearing operation.
+			Name:     fmt.Sprintf("headlamp-multiplexer-auth-%s.%d", multiplexerCluster, i),
+			Value:    "",
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     getMultiplexerCookiePath(baseURL),
+			MaxAge:   -1,
+		})
 	}
 }
 
@@ -279,14 +503,36 @@ func ClearTokenCookieBounded(w http.ResponseWriter, r *http.Request, cluster, ba
 
 	secure := IsSecureContext(r)
 	cookiePath := GetCookiePath(baseURL, cluster)
+	multiplexerCookiePath := getMultiplexerCookiePath(baseURL)
+	multiplexerCluster := multiplexerCookieCluster(cluster)
+
+	clearAuthTokenExpiryCookie(w, secure, cookiePath, sanitizedCluster)
 
 	for i := 0; i < maxAuthTokenChunks; i++ {
-		if _, err := r.Cookie(fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i)); i > 0 && err != nil {
-			continue
+		standardName := fmt.Sprintf("headlamp-auth-%s.%d", sanitizedCluster, i)
+		if _, err := r.Cookie(standardName); i == 0 || err == nil {
+			clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, i)
 		}
 
-		clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, i)
+		multiplexerName := fmt.Sprintf("headlamp-multiplexer-auth-%s.%d", multiplexerCluster, i)
+		if _, err := r.Cookie(multiplexerName); i == 0 || err == nil {
+			clearMultiplexerAuthTokenChunkCookie(
+				w, secure, multiplexerCookiePath, multiplexerCluster, i)
+		}
 	}
+}
+
+func clearAuthTokenExpiryCookie(w http.ResponseWriter, secure bool, path, cluster string) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is derived from request context.
+		Name:     "headlamp-auth-expiry-" + cluster,
+		Value:    "",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     path,
+		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
+	})
 }
 
 func boundedAuthTokenChunks(token string) ([]string, error) {
@@ -311,6 +557,36 @@ func clearAuthTokenChunkCookie(w http.ResponseWriter, secure bool, cookiePath, s
 		MaxAge:   -1,
 	}
 	http.SetCookie(w, cookie)
+}
+
+func clearMultiplexerAuthTokenChunkCookie(
+	w http.ResponseWriter, secure bool, cookiePath, sanitizedCluster string, index int,
+) {
+	// G124: Secure is set from IsSecureContext so localhost development still works.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Same trust and scope as the corresponding token cookie.
+		Name:     fmt.Sprintf("headlamp-multiplexer-auth-%s.%d", sanitizedCluster, index),
+		Value:    "",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     cookiePath,
+		MaxAge:   -1,
+	})
+}
+
+func getMultiplexerCookiePath(baseURL string) string {
+	trimmed := strings.Trim(baseURL, "/")
+	if trimmed == "" {
+		return "/wsMultiplexer"
+	}
+
+	return "/" + trimmed + "/wsMultiplexer"
+}
+
+func multiplexerCookieCluster(cluster string) string {
+	sum := sha256.Sum256([]byte(cluster))
+
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // SetIDTokenCookie sets an ID token cookie for a specific cluster.

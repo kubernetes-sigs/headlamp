@@ -15,9 +15,12 @@
  */
 
 import { useTranslation } from 'react-i18next';
+import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import CompositePodGroup from '../../lib/k8s/compositePodGroup';
 import PodGroup from '../../lib/k8s/podGroup';
+import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Link from '../common/Link';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 import { SchedulingStatus } from '../scheduling/SchedulingStatus';
@@ -30,6 +33,8 @@ interface ChildSection<T> {
   data: T[] | null;
   /** Whether the list failed with nothing to show. */
   hasError: boolean;
+  errors?: ApiError[] | null;
+  watchErrors?: ApiError[];
 }
 
 /**
@@ -43,16 +48,31 @@ interface ChildSection<T> {
  * @returns What the section shows.
  */
 function childSection<T>(
-  list: { items: T[] | null; isLoading: boolean; isError: boolean },
+  list: {
+    items: T[] | null;
+    isLoading: boolean;
+    isError: boolean;
+    clusterResults?: Record<string, unknown>;
+    errors?: ApiError[] | null;
+    watchErrors?: ApiError[];
+  },
   isChild: (group: T) => boolean
 ): ChildSection<T> {
   const children = (list.items ?? []).filter(isChild);
-  const hasError = list.isError && children.length === 0;
+  const hasSnapshot = hasCompleteListSnapshot(list);
+  const hasError = list.isError && !hasSnapshot;
 
   return {
-    visible: list.isLoading || hasError || children.length > 0,
-    data: list.isLoading || hasError ? null : children,
+    visible:
+      list.isLoading ||
+      hasError ||
+      children.length > 0 ||
+      !!list.errors?.length ||
+      !!list.watchErrors?.length,
+    data: hasSnapshot ? children : list.isLoading || hasError ? null : children,
     hasError,
+    errors: list.errors,
+    watchErrors: list.watchErrors,
   };
 }
 
@@ -91,6 +111,10 @@ export default function ChildGroupsSection({ parent }: { parent: CompositePodGro
     <>
       {childComposites.visible && (
         <SectionBox title={t('glossary|Composite Pod Groups')}>
+          <ClusterGroupErrorMessage
+            errors={childComposites.hasError ? undefined : childComposites.errors}
+            watchErrors={childComposites.watchErrors}
+          />
           <SimpleTable
             columns={[
               {
@@ -122,6 +146,10 @@ export default function ChildGroupsSection({ parent }: { parent: CompositePodGro
       )}
       {childPodGroups.visible && (
         <SectionBox title={t('glossary|Pod Groups')}>
+          <ClusterGroupErrorMessage
+            errors={childPodGroups.hasError ? undefined : childPodGroups.errors}
+            watchErrors={childPodGroups.watchErrors}
+          />
           <SimpleTable
             columns={[
               {

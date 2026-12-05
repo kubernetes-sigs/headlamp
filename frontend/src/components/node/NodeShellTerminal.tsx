@@ -112,6 +112,7 @@ function uniqueString() {
  * @param item - Node to open a shell on
  * @param cluster - Cluster the node belongs to, already resolved by the caller
  * @param onExec - Stream results callback
+ * @param onConnect - Called each time the stream opens a new connection, including reconnects
  * @param onError - Error handler callback, called with the pod creation failure message when the
  *                  thrown value carries one, and with undefined otherwise so the caller can supply a
  *                  translated fallback
@@ -121,6 +122,7 @@ async function shell(
   item: Node,
   cluster: string,
   onExec: StreamResultsCb,
+  onConnect: () => void,
   onError: (message?: string) => void
 ) {
   const clusterSettings = loadClusterSettings(cluster);
@@ -152,7 +154,12 @@ async function shell(
     'channel.k8s.io',
   ];
   return {
-    stream: stream(url, onExec, { cluster, additionalProtocols, isJson: false }),
+    stream: stream(url, onExec, {
+      cluster,
+      additionalProtocols,
+      isJson: false,
+      connectCb: onConnect,
+    }),
   };
 }
 
@@ -166,7 +173,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
 
   const { xtermRef, streamRef, send } = useTerminalStream({
     containerRef: terminalContainerRef,
-    connectStream: async onDataCallback => {
+    connectStream: async (onDataCallback, onConnect) => {
       const cluster = getCluster();
       if (!cluster) {
         const message = t('translation|No cluster selected');
@@ -178,13 +185,19 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
       }
 
       xtermRef.current?.xterm.writeln('Trying to open a shell');
-      const { stream } = await shell(item, cluster, onDataCallback, (errorMessage?: string) => {
-        const message = errorMessage || t('translation|Failed to create node shell pod');
-        enqueueSnackbar(t('translation|Failed to open node shell: {{message}}', { message }), {
-          variant: 'error',
-        });
-        xtermRef.current?.xterm.writeln(`\r\n${t('translation|Error')}: ${message}\r\n`);
-      });
+      const { stream } = await shell(
+        item,
+        cluster,
+        onDataCallback,
+        onConnect,
+        (errorMessage?: string) => {
+          const message = errorMessage || t('translation|Failed to create node shell pod');
+          enqueueSnackbar(t('translation|Failed to open node shell: {{message}}', { message }), {
+            variant: 'error',
+          });
+          xtermRef.current?.xterm.writeln(`\r\n${t('translation|Error')}: ${message}\r\n`);
+        }
+      );
       return {
         stream,
       };
