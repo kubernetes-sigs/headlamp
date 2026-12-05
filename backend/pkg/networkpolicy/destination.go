@@ -28,6 +28,8 @@ import (
 	"time"
 )
 
+const perAddressDialTimeout = 5 * time.Second
+
 var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -205,13 +207,17 @@ func (p Policy) DialContext(ctx context.Context, network, address string) (net.C
 	for _, address := range addresses {
 		resolved := net.JoinHostPort(address.String(), port)
 
-		conn, dialErr := p.dial()(ctx, network, resolved)
+		attemptCtx, cancel := context.WithTimeout(ctx, perAddressDialTimeout)
+		conn, dialErr := p.dial()(attemptCtx, network, resolved)
+
+		cancel()
+
 		if dialErr == nil {
 			return conn, nil
 		}
 
-		if errors.Is(dialErr, context.Canceled) || errors.Is(dialErr, context.DeadlineExceeded) {
-			return nil, dialErr
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 
 		dialErrors = append(dialErrors, fmt.Errorf("%s: %w", resolved, dialErr))

@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/stretchr/testify/assert"
@@ -154,6 +155,35 @@ func TestPolicyFallsBackAcrossValidatedAddresses(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, accepted, conn)
 	assert.Equal(t, []string{"8.8.8.8:6443", "1.1.1.1:6443"}, dialed)
+}
+
+func TestPolicyBoundsEachAddressAttempt(t *testing.T) {
+	policy := networkpolicy.Policy{
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{
+				netip.MustParseAddr("8.8.8.8"),
+				netip.MustParseAddr("1.1.1.1"),
+			}, nil
+		},
+		Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
+			if address == "8.8.8.8:6443" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+
+			conn, peer := net.Pipe()
+			_ = peer.Close()
+
+			return conn, nil
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	conn, err := policy.DialContext(ctx, "tcp", "api.example:6443")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
 }
 
 func TestParseAllowedNetworksRejectsInvalidCIDR(t *testing.T) {
