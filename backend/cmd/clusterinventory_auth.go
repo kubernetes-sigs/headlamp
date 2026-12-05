@@ -38,6 +38,16 @@ func isBrowserCookieCredential(r *http.Request) bool {
 	return !ok || source == "cookie"
 }
 
+func requestRequiresStatelessOwnerCookie(r *http.Request) bool {
+	resolved, ok := r.Context().Value(
+		resolvedClusterContextKey{},
+	).(resolvedClusterContext)
+
+	return ok && resolved.context != nil &&
+		resolved.context.SharedDynamicCluster &&
+		resolved.context.ConnectionID != ""
+}
+
 // authenticatedHandler validates the desktop credential before resolving a
 // connection, since stateless resolution can register a context or renew its TTL.
 func (c *HeadlampConfig) authenticatedHandler(next http.Handler) http.Handler {

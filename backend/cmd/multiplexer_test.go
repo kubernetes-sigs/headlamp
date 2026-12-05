@@ -1068,6 +1068,21 @@ func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
 	assert.Nil(t, connection)
 }
 
+func TestMultiplexerExpiredScopedConnectionDoesNotFallbackToGlobal(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://global.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}))
+	m := NewMultiplexer(store, false)
+
+	_, err := m.getClusterContextWithFallback(
+		"shared", "connection-"+strings.Repeat("a", 64))
+	require.ErrorContains(t, err, "getting scoped cluster context")
+}
+
 func TestMultiplexerDynamicExecHelper(t *testing.T) {
 	marker := os.Getenv("HEADLAMP_DYNAMIC_EXEC_MARKER")
 	if marker == "" {

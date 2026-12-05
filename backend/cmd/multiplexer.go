@@ -717,9 +717,15 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 
 func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
 	if userID != "" {
-		clusterContext, err := m.getClusterContext(statelessContextKey(clusterID, userID))
+		key := statelessContextKey(clusterID, userID)
+
+		clusterContext, err := m.getClusterContext(key)
 		if err == nil {
 			return clusterContext, nil
+		}
+
+		if isStatelessConnectionCapability(userID) {
+			return nil, fmt.Errorf("getting scoped cluster context: %w", err)
 		}
 	}
 

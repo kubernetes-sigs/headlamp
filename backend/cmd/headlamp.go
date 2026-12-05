@@ -3053,6 +3053,10 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 		}
 
 		metadata := clusterMetadata(context)
+		if c.UseInCluster && context.Internal &&
+			context.Source == kubeconfig.DynamicCluster {
+			metadata["isStateless"] = true
+		}
 
 		clusters = append(clusters, Cluster{
 			Name:                    publicStatelessClusterName(context),
@@ -4638,6 +4642,7 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		nil, "handleNodeDrainStatus completed")
 }
 
+//nolint:funlen // Authentication transport selection and cookie issuance form one boundary.
 func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Request) {
 	cluster := mux.Vars(r)["clusterName"]
 	_, token := auth.ParseClusterAndTokenWithBaseURL(r, c.BaseURL)
@@ -4648,7 +4653,12 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 	}
 
 	if token != "" && !isBrowserCookieCredential(r) {
-		w.Header().Set("X-Headlamp-Multiplexer-Auth", "backend")
+		multiplexerAuth := "backend"
+		if requestRequiresStatelessOwnerCookie(r) {
+			multiplexerAuth = "cookie"
+		}
+
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", multiplexerAuth)
 		w.WriteHeader(http.StatusNoContent)
 
 		return
@@ -4667,7 +4677,12 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 			return
 		}
 
-		w.Header().Set("X-Headlamp-Multiplexer-Auth", "backend")
+		multiplexerAuth := "backend"
+		if requestRequiresStatelessOwnerCookie(r) {
+			multiplexerAuth = "cookie"
+		}
+
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", multiplexerAuth)
 		w.WriteHeader(http.StatusNoContent)
 
 		return

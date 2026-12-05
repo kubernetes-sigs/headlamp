@@ -585,6 +585,30 @@ func TestHandleMultiplexerAuthAllowsUserScopedBackendCredentials(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestHandleMultiplexerAuthRequestsReconnectForStatelessOwnerCookie(t *testing.T) {
+	const cluster = "stateless"
+
+	cfg := newCmdTestConfig(t)
+	cfg.UseInCluster = true
+	cfg.EnableDynamicClusters = true
+	cfg.KubeConfigStore = kubeconfig.NewContextStore()
+	userKubeconfig := userKubeconfigFor(t, cluster, "https://user-scoped.example")
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(userKubeconfig))
+
+	rr := httptest.NewRecorder()
+	router := mux.NewRouter()
+	router.Handle("/clusters/{clusterName}/multiplexer-auth",
+		cfg.authenticatedHandler(http.HandlerFunc(cfg.handleMultiplexerAuth)))
+	router.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "cookie", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.NotEmpty(t, rr.Result().Cookies())
+}
+
 func TestHandleSetTokenEdgeCases(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 

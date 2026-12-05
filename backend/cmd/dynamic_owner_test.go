@@ -578,6 +578,7 @@ func TestOwnedStatelessConfigUsesPublicClusterName(t *testing.T) {
 	require.Len(t, clusters, 1)
 	assert.Equal(t, "display-name", clusters[0].Name)
 	assert.NotContains(t, clusters[0].Name, statelessContextKeySep)
+	assert.Equal(t, true, clusters[0].Metadata["isStateless"])
 	assert.Equal(t, key, context.Name, "serialization must not mutate the cache key")
 }
 

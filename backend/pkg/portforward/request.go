@@ -109,11 +109,15 @@ func pinPortForwardAuthority(kContext *kubeconfig.Context) (*api.Cluster, error)
 
 	pinnedProxy := *apiProxy
 
-	if kContext.OidcConf == nil {
-		kContext.OidcConf = &kubeconfig.OidcConfig{}
-	}
+	if kContext.TrustedDynamicAPIProxy != nil {
+		kContext.TrustedDynamicAPIProxy = &pinnedProxy
+	} else {
+		if kContext.OidcConf == nil {
+			kContext.OidcConf = &kubeconfig.OidcConfig{}
+		}
 
-	kContext.OidcConf.APIProxy = &pinnedProxy
+		kContext.OidcConf.APIProxy = &pinnedProxy
+	}
 
 	authority := kContext.Cluster.DeepCopy()
 	authority.Server = pinnedProxy.URL
@@ -184,7 +188,9 @@ func preparePortForwardTrust(kContext *kubeconfig.Context, token string, allowFi
 	authority.CertificateAuthorityData = tlsConfig.CAData
 	authority.CertificateAuthority = ""
 
-	if kContext.OidcConf != nil && kContext.OidcConf.APIProxy != nil {
+	if kContext.TrustedDynamicAPIProxy != nil {
+		kContext.TrustedDynamicAPIProxy.CACert = string(tlsConfig.CAData)
+	} else if kContext.OidcConf != nil && kContext.OidcConf.APIProxy != nil {
 		kContext.OidcConf.APIProxy.CACert = string(tlsConfig.CAData)
 	}
 
