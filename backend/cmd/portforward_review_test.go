@@ -184,6 +184,77 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 	}
 }
 
+func TestPortForwardDesktopEmbeddedUploadReloadsAndReplacesToken(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+	upstream, seen := portForwardReviewIdentityAPI(t)
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			EnableDynamicClusters: true,
+			KubeConfigStore:       kubeconfig.NewContextStore(),
+			KubeConfigPath:        filepath.Join(t.TempDir(), "missing"),
+			KubeConfigDir:         t.TempDir(),
+		},
+		Cache: cache.New[interface{}](),
+	}}
+	handler := createHeadlampHandler(t.Context(), config)
+	data, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"api": {Server: upstream.URL, InsecureSkipTLSVerify: true},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			"user": {Token: "alice"},
+		},
+		Contexts: map[string]*api.Context{
+			"shared": {Cluster: "api", AuthInfo: "user"},
+		},
+		CurrentContext: "shared",
+	})
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	upload, err := makeJSONReq(
+		http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+	upload.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+	uploadResponse := httptest.NewRecorder()
+	handler.ServeHTTP(uploadResponse, upload)
+	require.Equal(t, http.StatusCreated, uploadResponse.Code, uploadResponse.Body.String())
+
+	for _, reload := range []bool{false, true} {
+		if reload {
+			config.KubeConfigStore = kubeconfig.NewContextStore()
+			loadDynamicClusters(
+				config, filepath.Join(config.KubeConfigDir, "config"), nil)
+		}
+
+		request := httptest.NewRequestWithContext(
+			t.Context(), http.MethodGet, "/clusters/shared/portforward/list", nil)
+		request.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+		request.Header.Set("Authorization", "Bearer bob")
+
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "Bearer bob", <-seen)
+		require.Equal(t, "alice",
+			ownerTokenAfterReload(t, config.KubeConfigStore, "shared"))
+	}
+}
+
+func ownerTokenAfterReload(
+	t *testing.T,
+	store kubeconfig.ContextStore,
+	name string,
+) string {
+	t.Helper()
+
+	context, err := store.GetContext(name)
+	require.NoError(t, err)
+
+	return context.AuthInfo.Token
+}
+
 //nolint:funlen,gocognit // Covers local credential methods and backend-token rejection through desktop routes.
 func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")

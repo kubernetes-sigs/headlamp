@@ -1113,7 +1113,13 @@ func (c *Context) ClientSetWithToken(token string) (*kubernetes.Clientset, error
 // the clientset of a KubeConfig context gets a transport of its own, so after
 // a rotation the new one does not present the old client certificate.
 func (c *Context) ClientSetWithOwnTransport(token string) (*kubernetes.Clientset, error) {
-	return c.clientSetWithToken(token, c.Source == KubeConfig)
+	return c.clientSetWithToken(token, c.usesPersistedFileTransport())
+}
+
+func (c *Context) usesPersistedFileTransport() bool {
+	return c != nil &&
+		(c.Source == KubeConfig ||
+			(c.Source == DynamicCluster && !c.Internal && c.KubeConfigPath != ""))
 }
 
 func (c *Context) clientSetWithToken(token string, ownTransport bool) (*kubernetes.Clientset, error) {
@@ -1194,7 +1200,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		return fmt.Errorf("build proxy configuration: %w", err)
 	}
 
-	if c.Source == KubeConfig {
+	if c.usesPersistedFileTransport() {
 		useOwnTransport(restConf)
 		retainLastClientCertificate(restConf)
 	}

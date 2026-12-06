@@ -1041,6 +1041,16 @@ func TestCredentialReloadSendsRotatedToken(t *testing.T) {
 // watcher reloads the contexts after the client certificate and key change,
 // the proxy presents the new certificate.
 func TestCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
+	testCredentialReloadPresentsRotatedClientCertificate(t, kubeconfig.KubeConfig)
+}
+
+func TestPersistedDynamicCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
+	testCredentialReloadPresentsRotatedClientCertificate(t, kubeconfig.DynamicCluster)
+}
+
+func testCredentialReloadPresentsRotatedClientCertificate(t *testing.T, source int) {
+	t.Helper()
+
 	seen := make(chan string, 10)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.TLS.PeerCertificates[0].Subject.CommonName
@@ -1057,7 +1067,7 @@ func TestCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
 		&clientcmdapi.AuthInfo{ClientCertificate: certPath, ClientKey: keyPath})
 
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, source, nil))
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "user-1", <-seen)
@@ -1065,7 +1075,7 @@ func TestCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
 	writeClientCertificate(t, certPath, keyPath, "user-2")
 
 	// The watcher reloads the contexts like this when the files change.
-	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, source, nil))
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "user-2", <-seen)
@@ -1119,6 +1129,16 @@ func TestCredentialReloadClientSetPresentsRotatedClientCertificate(t *testing.T)
 // reload between writing a rotated certificate and its key still leaves a
 // working proxy, which presents the new certificate once the key is written.
 func TestCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t *testing.T) {
+	testCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t, kubeconfig.KubeConfig)
+}
+
+func TestPersistedDynamicCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t *testing.T) {
+	testCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t, kubeconfig.DynamicCluster)
+}
+
+func testCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t *testing.T, source int) {
+	t.Helper()
+
 	seen := make(chan string, 100)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.TLS.PeerCertificates[0].Subject.CommonName
@@ -1139,14 +1159,14 @@ func TestCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t *testing.T)
 		&clientcmdapi.AuthInfo{ClientCertificate: certPath, ClientKey: keyPath})
 
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, source, nil))
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "user-1", <-seen)
 
 	// The watcher reloads on the certificate write, before the key is written.
 	require.NoError(t, os.Rename(newCertPath, certPath))
-	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, source, nil))
 
 	// Meanwhile, requests still go through the proxy of the old key pair.
 	proxyThroughContext(t, store)
@@ -1161,7 +1181,7 @@ func TestCredentialReloadKeepsProxyWhenCertificateRotatesBeforeKey(t *testing.T)
 	require.Equal(t, "user-1", <-seen)
 
 	require.NoError(t, os.Rename(newKeyPath, keyPath))
-	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, source, nil))
 
 	kContext, err := store.GetContext("test-context")
 	require.NoError(t, err)
@@ -1238,9 +1258,13 @@ func TestMain(m *testing.M) {
 // TestProxyPresentsRotatedClientCertificateWithoutReload checks that a proxy
 // keeps client-go's reloading of rotated client certificate files when its
 // kubeconfig context is not reloaded, for example because the watcher failed
-// to start. Dynamic contexts cannot use server-local credential files.
+// to start. Shared stateless dynamic contexts cannot use server-local
+// credential files, but persisted desktop dynamic contexts can.
 func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
-	for name, source := range map[string]int{"kubeconfig": kubeconfig.KubeConfig} {
+	for name, source := range map[string]int{
+		"kubeconfig":        kubeconfig.KubeConfig,
+		"persisted-dynamic": kubeconfig.DynamicCluster,
+	} {
 		t.Run(name, func(t *testing.T) {
 			seen := make(chan string, 100)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
