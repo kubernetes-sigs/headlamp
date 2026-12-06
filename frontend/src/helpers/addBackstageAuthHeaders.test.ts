@@ -71,6 +71,7 @@ describe('addBackstageAuthHeaders', () => {
     const original: [string, string][] = [
       ['Content-Type', 'application/json'],
       ['x-backstage-token', 'old-token'],
+      ['X-Backstage-Token', 'mixed-case-token'],
     ];
 
     const result = addBackstageAuthHeaders(original);
@@ -83,6 +84,7 @@ describe('addBackstageAuthHeaders', () => {
     expect(original).toEqual([
       ['Content-Type', 'application/json'],
       ['x-backstage-token', 'old-token'],
+      ['X-Backstage-Token', 'mixed-case-token'],
     ]);
     const parsed = new Headers(result);
     expect(parsed.get('Content-Type')).toBe('application/json');
