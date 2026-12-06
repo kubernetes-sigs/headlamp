@@ -39,10 +39,11 @@ We will start by creating a Cognito user pool. This tutorial uses the AWS portal
     - Client Secret - We want to generate a client secret as our Headlamp app needs it to start the auth dance, so select Generate a client secret client secret column.
     - You can also configure the scopes and claims for the tokens. For this tutorial, make sure the openid, profile, and email scopes are selected; other scopes are optional.
 
-![Part one of three of a long form Cognito uses for App Configuration](./cognito/integrate-your-app1.png)
-![Second part of Integrating App Cognito Form](./cognito/integrate-your-app2.png)
-![Final part of Integrating App Cognito Form](./cognito/integrate-your-app3.png)
-In the above configurations make sure the Oauth 2.0 grant type is set to Authorization code grant.
+   ![Part one of three of a long form Cognito uses for App Configuration](./cognito/integrate-your-app1.png)
+   ![Second part of Integrating App Cognito Form](./cognito/integrate-your-app2.png)
+   ![Final part of Integrating App Cognito Form](./cognito/integrate-your-app3.png)
+   In the above configurations make sure the Oauth 2.0 grant type is set to Authorization code grant.
+
 12. Click next and you will be taken to the Review and Create view where you can review all the settings and create the user pool.
 
 ## Setting up EKS cluster
@@ -73,10 +74,11 @@ After creating the EKS cluster, we need to configure the OIDC provider for the c
 
 1. Go to the access tab on the cluster overview page of the cluster you created above and click on the Associate OIDC Identity provider.
 2. In the Associate OIDC Identity provider view
-   2.1 Enter a name for the Identity Provider Configuration
-   2.2 Enter the issuer URL which can be found in the cognito user pool view you created. It should be something like `https://cognito-idp.<YOUR_REGION_HERE>.amazonaws.com/USER_POOL_ID`
-   2.3 Client ID can be found in the app integration tab on the user pool overview page.
-   2.4 The other fields can be filled as shown in the image below.
+
+   1. Enter a name for the Identity Provider Configuration
+   2. Enter the issuer URL which can be found in the cognito user pool view you created. It should be something like `https://cognito-idp.<YOUR_REGION_HERE>.amazonaws.com/USER_POOL_ID`
+   3. Client ID can be found in the app integration tab on the user pool overview page.
+   4. The other fields can be filled as shown in the image below.
    ![Associate OIDC Identity provider](./cluster/associate_oidc_identity_provider.png)
 
 ## Fetching EKS cluster locally to deploy Headlamp on it
