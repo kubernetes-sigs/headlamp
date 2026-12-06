@@ -103,6 +103,14 @@ export interface GraphViewProps {
 
   /** Default filters to apply */
   defaultFilters?: GraphFilter[];
+
+  /**
+   * Add the graph sources that plugins registered globally to `defaultSources`.
+   *
+   * Set it to false to render only the sources passed in `defaultSources`.
+   * Defaults to true.
+   */
+  includePluginSources?: boolean;
 }
 
 const defaultFiltersValue: GraphFilter[] = [];
@@ -703,9 +711,10 @@ function GraphViewWithDefinitions({
   // Load plugin defined sources
   const pluginGraphSources = useTypedSelector(state => state.graphView.graphSources);
 
+  const includePluginSources = props.includePluginSources ?? true;
   const sources = useMemo(
-    () => [...propsSources, ...pluginGraphSources],
-    [propsSources, pluginGraphSources]
+    () => (includePluginSources ? [...propsSources, ...pluginGraphSources] : propsSources),
+    [propsSources, pluginGraphSources, includePluginSources]
   );
 
   return (
@@ -732,6 +741,7 @@ function GraphViewWithDefinitions({
  * @param props.defaultSources - Sources to use instead of built-in discovery.
  * @param props.defaultRelations - Relations to use instead of built-in discovery.
  * @param props.defaultFilters - Filters applied before user-selected filters.
+ * @param props.includePluginSources - Set to false to leave out sources registered by plugins.
  * @returns The rendered Kubernetes resource map.
  */
 export function GraphView(props: GraphViewProps) {

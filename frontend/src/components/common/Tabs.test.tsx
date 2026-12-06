@@ -138,4 +138,33 @@ describe('Tabs', () => {
     const panel = screen.getByTestId('panel-content').closest('[role="tabpanel"]');
     expect(panel).toHaveAttribute('hidden');
   });
+
+  it('links each tab to its panel when the label has several spaces', () => {
+    render(
+      <TestContext>
+        <Tabs tabs={mockTabs} ariaLabel="About dialog tabs" />
+      </TestContext>
+    );
+
+    for (const tab of screen.getAllByRole('tab')) {
+      const panelId = tab.getAttribute('aria-controls')!;
+      expect(panelId).not.toMatch(/\s/);
+      expect(document.getElementById(panelId)).not.toBeNull();
+    }
+    expect(screen.getByRole('tabpanel', { name: 'Tab 1' })).toBeInTheDocument();
+  });
+
+  it('makes only the active panel focusable', () => {
+    render(
+      <TestContext>
+        <Tabs tabs={mockTabs} defaultIndex={1} ariaLabel="Test Tabs" />
+      </TestContext>
+    );
+
+    const panel1 = screen.getByTestId('content-1').closest('[role="tabpanel"]');
+    const panel2 = screen.getByTestId('content-2').closest('[role="tabpanel"]');
+
+    expect(panel1).toHaveAttribute('tabindex', '-1');
+    expect(panel2).toHaveAttribute('tabindex', '0');
+  });
 });

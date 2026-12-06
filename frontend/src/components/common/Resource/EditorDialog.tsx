@@ -510,9 +510,10 @@ export default function EditorDialog(props: EditorDialogProps) {
         values.forEach((value: any, index: number) => {
           if (value.status === 'rejected') {
             let msg;
-            const kind = newItems[index].kind;
-            const name = newItems[index].metadata.name;
-            const apiVersion = newItems[index].apiVersion;
+            const kind = newItems[index]?.kind || '';
+            const name =
+              newItems[index]?.metadata?.name || newItems[index]?.metadata?.generateName || '';
+            const apiVersion = newItems[index]?.apiVersion || '';
             if (newItems.length === 1) {
               msg = t('translation|Failed to create {{ kind }} {{ name }}.', { kind, name });
             } else {

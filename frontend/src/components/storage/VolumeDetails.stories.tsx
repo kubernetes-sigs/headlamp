@@ -57,3 +57,38 @@ Base.parameters = {
     },
   },
 };
+
+export const WithCsiSource = Template.bind({});
+WithCsiSource.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/persistentvolumes/my-pv`, () =>
+          HttpResponse.json({
+            ...BASE_PV,
+            spec: {
+              ...BASE_PV.spec,
+              csi: {
+                driver: 'ebs.csi.aws.com',
+                volumeHandle: 'vol-0abc123def4567890',
+                fsType: 'ext4',
+                volumeAttributes: {
+                  'storage.kubernetes.io/csiProvisionerIdentity':
+                    '1700000000000-8081-ebs.csi.aws.com',
+                },
+              },
+            },
+          })
+        ),
+        http.get(`${API_BASE}/api/v1/persistentvolumes`, () => HttpResponse.error()),
+        http.get(`${API_BASE}/api/v1/namespaces/default/events`, () =>
+          HttpResponse.json({
+            kind: 'EventList',
+            items: [],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};

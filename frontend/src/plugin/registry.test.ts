@@ -36,6 +36,7 @@ vi.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
 }));
 
 import {
+  registerAppBarAction,
   registerAppTheme,
   registerClusterEmptyState,
   registerClusterProviderDeleteHandler,
@@ -354,5 +355,74 @@ describe('registerAppTheme', () => {
 
     expect(activeStore.getState().theme.name).toBe('Product Theme');
     expect(localStorage.headlampThemePreference).toBe('Product Theme');
+  });
+});
+
+describe('registerAppBarAction', () => {
+  beforeEach(() => {
+    activeStore = configureStore({ reducer: reducers });
+  });
+
+  const appBar = () => activeStore.getState().actionButtons;
+
+  it('registers a component as an action only', () => {
+    function ConsoleLogger() {
+      return null;
+    }
+
+    registerAppBarAction(ConsoleLogger);
+
+    expect(appBar().appBarActions).toEqual([ConsoleLogger]);
+    expect(appBar().appBarActionsProcessors).toHaveLength(0);
+  });
+
+  it('registers an { id, action } object as an action only', () => {
+    const action = { id: 'my-action', action: null };
+
+    registerAppBarAction(action);
+
+    expect(appBar().appBarActions).toEqual([action]);
+    expect(appBar().appBarActionsProcessors).toHaveLength(0);
+  });
+
+  it('registers a processor function as a processor only', () => {
+    const processor = ({ actions }: { actions: any[] }) => actions;
+
+    registerAppBarAction(processor);
+
+    expect(appBar().appBarActions).toHaveLength(0);
+    expect(appBar().appBarActionsProcessors).toHaveLength(1);
+    expect(appBar().appBarActionsProcessors[0].processor).toBe(processor);
+  });
+
+  it('registers an { id, processor } object as a processor only', () => {
+    const processor = {
+      id: 'my-processor',
+      processor: ({ actions }: { actions: any[] }) => actions,
+    };
+
+    registerAppBarAction(processor);
+
+    expect(appBar().appBarActions).toHaveLength(0);
+    expect(appBar().appBarActionsProcessors).toEqual([processor]);
+  });
+
+  it('does not pass a processor itself in the actions it processes', () => {
+    function ConsoleLogger() {
+      return null;
+    }
+    const seen: any[][] = [];
+    const processor = ({ actions }: { actions: any[] }) => {
+      seen.push(actions);
+      return actions;
+    };
+
+    registerAppBarAction(ConsoleLogger);
+    registerAppBarAction(processor);
+    for (const { processor: run } of appBar().appBarActionsProcessors) {
+      run({ actions: appBar().appBarActions });
+    }
+
+    expect(seen).toEqual([[ConsoleLogger]]);
   });
 });

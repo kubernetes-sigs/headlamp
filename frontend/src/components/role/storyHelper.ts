@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { KubeClusterRole } from '../../lib/k8s/clusterRole';
 import { KubeRole } from '../../lib/k8s/role';
 import { KubeRoleBinding } from '../../lib/k8s/roleBinding';
 import { API_BASE } from '../../test';
@@ -89,6 +90,42 @@ export const CLUSTER_ROLE_DUMMY_DATA: KubeRole[] = [
     ],
   },
 ];
+
+/**
+ * An aggregated ClusterRole, like the built-in admin, edit and view roles: the
+ * controller manager fills in its rules from every ClusterRole that matches
+ * one of the selectors.
+ */
+export const AGGREGATED_CLUSTER_ROLE: KubeClusterRole = {
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  kind: 'ClusterRole',
+  metadata: {
+    name: 'monitoring',
+    uid: 'clusterrole-monitoring-uid',
+    resourceVersion: '103',
+    creationTimestamp: '2023-04-01T10:06:00Z',
+  },
+  aggregationRule: {
+    clusterRoleSelectors: [
+      { matchLabels: { 'rbac.example.com/aggregate-to-monitoring': 'true' } },
+      {
+        matchExpressions: [
+          { key: 'rbac.example.com/team', operator: 'In', values: ['observability', 'sre'] },
+        ],
+      },
+      {},
+    ],
+  },
+  rules: [
+    {
+      apiGroups: [''],
+      resources: ['services', 'endpoints', 'pods'],
+      verbs: ['get', 'list', 'watch'],
+      nonResourceURLs: [],
+      resourceNames: [],
+    },
+  ],
+};
 
 export const ROLE_BINDING_DUMMY_DATA: KubeRoleBinding[] = [
   {

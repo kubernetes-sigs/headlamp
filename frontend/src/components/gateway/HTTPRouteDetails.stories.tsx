@@ -16,6 +16,7 @@
 
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
+import { KubeHTTPRoute } from '../../lib/k8s/httpRoute';
 import { API_BASE, TestContext } from '../../test';
 import HTTPRouteDetails from './HTTPRouteDetails';
 import { DEFAULT_HTTP_ROUTE, EMPTY_HTTP_ROUTE } from './storyHelper';
@@ -94,6 +95,49 @@ Empty.parameters = {
       story: [
         http.get(`${API_BASE}/apis/gateway.networking.k8s.io/v1/httproutes/default-httproute`, () =>
           HttpResponse.json(EMPTY_HTTP_ROUTE)
+        ),
+      ],
+    },
+  },
+};
+
+// The first rule sets both timeouts, the second only the request timeout, and
+// the third none, so its row is hidden.
+const HTTP_ROUTE_WITH_TIMEOUTS: KubeHTTPRoute = {
+  ...DEFAULT_HTTP_ROUTE,
+  spec: {
+    ...DEFAULT_HTTP_ROUTE.spec,
+    rules: [
+      {
+        name: 'api',
+        matches: [{ path: { type: 'PathPrefix', value: '/api' } }],
+        backendRefs: [{ group: '', kind: 'Service', name: 'api', port: 8080, weight: 1 }],
+        timeouts: { request: '10s', backendRequest: '2s' },
+      },
+      {
+        name: 'uploads',
+        matches: [{ path: { type: 'PathPrefix', value: '/uploads' } }],
+        backendRefs: [{ group: '', kind: 'Service', name: 'uploads', port: 8080, weight: 1 }],
+        timeouts: { request: '5m' },
+      },
+      {
+        name: 'web',
+        backendRefs: [{ group: '', kind: 'Service', name: 'web', port: 80, weight: 1 }],
+      },
+    ],
+  },
+};
+
+export const WithTimeouts = Template.bind({});
+WithTimeouts.args = {
+  httpRouteJson: HTTP_ROUTE_WITH_TIMEOUTS,
+};
+WithTimeouts.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/gateway.networking.k8s.io/v1/httproutes/default-httproute`, () =>
+          HttpResponse.json(HTTP_ROUTE_WITH_TIMEOUTS)
         ),
       ],
     },

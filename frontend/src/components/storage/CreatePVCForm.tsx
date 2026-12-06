@@ -40,25 +40,33 @@ function modeFromValue(v: string | null | undefined): StorageClassMode {
   return 'specify';
 }
 
+/** True in Specify mode while the name is empty or only spaces. The form sends an empty
+ *  name as unset, which would quietly use the default StorageClass. */
+function isStorageClassNameMissing(mode: StorageClassMode, value: unknown): boolean {
+  return mode === 'specify' && String(value ?? '').trim() === '';
+}
+
 interface StorageClassFieldProps {
   value: string | null | undefined;
+  mode: StorageClassMode;
+  onModeChange: (mode: StorageClassMode) => void;
   onChange: (value: string | undefined) => void;
 }
 
-function StorageClassField({ value, onChange }: StorageClassFieldProps) {
+function StorageClassField({ value, mode, onModeChange, onChange }: StorageClassFieldProps) {
   const { t } = useTranslation(['translation', 'glossary']);
-  const [mode, setMode] = React.useState<StorageClassMode>(() => modeFromValue(value));
   const lastEmittedRef = React.useRef<string | null | undefined>(value);
+  const nameMissing = isStorageClassNameMissing(mode, value);
 
   React.useEffect(() => {
     if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value;
-      setMode(modeFromValue(value));
+      onModeChange(modeFromValue(value));
     }
-  }, [value]);
+  }, [value, onModeChange]);
 
   function handleModeChange(newMode: StorageClassMode) {
-    setMode(newMode);
+    onModeChange(newMode);
     if (newMode === 'specify') {
       if (value === '') {
         lastEmittedRef.current = undefined;
@@ -112,6 +120,8 @@ function StorageClassField({ value, onChange }: StorageClassFieldProps) {
           label={t('glossary|Storage Class')}
           value={value ?? ''}
           onChange={e => handleSpecifyChange(e.target.value)}
+          error={nameMissing}
+          helperText={nameMissing ? t('translation|Enter a StorageClass name') : undefined}
         />
       )}
     </Box>
@@ -121,6 +131,11 @@ function StorageClassField({ value, onChange }: StorageClassFieldProps) {
 export default function CreatePVCForm(props: CreatePVCFormProps) {
   const { resource, onChange, onValidChange } = props;
   const { t } = useTranslation(['translation', 'glossary']);
+  // Kept here, not in StorageClassField, so the storageClassName check can tell
+  // Specify with a blank name from Use default. Both leave the value unset.
+  const [storageClassMode, setStorageClassMode] = React.useState<StorageClassMode>(() =>
+    modeFromValue(resource?.spec?.storageClassName)
+  );
 
   const normalizedResource = resource ?? {};
 
@@ -178,8 +193,14 @@ export default function CreatePVCForm(props: CreatePVCFormProps) {
           // '' is a deliberate value: it disables default StorageClass
           // selection (static provisioning), distinct from unset.
           allowEmptyString: true,
+          validate: value => !isStorageClassNameMissing(storageClassMode, value),
           render: ({ value, onChange: onFieldChange }) => (
-            <StorageClassField value={value} onChange={onFieldChange} />
+            <StorageClassField
+              value={value}
+              mode={storageClassMode}
+              onModeChange={setStorageClassMode}
+              onChange={onFieldChange}
+            />
           ),
         },
         {

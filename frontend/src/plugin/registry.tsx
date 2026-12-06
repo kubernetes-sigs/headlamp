@@ -605,6 +605,7 @@ export function registerAppBarAction(
 ) {
   if (isProcessor(headerAction)) {
     store.dispatch(setAppBarActionsProcessor(headerAction as AppBarActionsProcessor));
+    return;
   }
   store.dispatch(setAppBarAction(headerAction as AppBarAction));
 }

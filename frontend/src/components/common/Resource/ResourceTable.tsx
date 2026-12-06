@@ -105,6 +105,10 @@ export type ResourceTableColumn<RowItem> = {
   gridTemplate?: string | number;
   /** Options for the select filter */
   filterSelectOptions?: TableColumn<any>['filterSelectOptions'];
+  /** Custom faceted unique-value extractor for select / multi-select column filters */
+  getUniqueValues?: TableColumn<any>['getUniqueValues'];
+  /** Custom column filter function */
+  filterFn?: TableColumn<any>['filterFn'];
 } & (
   | {
       /** To render a simple value provide property name of the item */
@@ -502,6 +506,8 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
             },
             gridTemplate: column.gridTemplate ?? 1,
             filterSelectOptions: column.filterSelectOptions,
+            ...(column.getUniqueValues ? { getUniqueValues: column.getUniqueValues } : {}),
+            ...(column.filterFn ? { filterFn: column.filterFn } : {}),
           };
 
           if ('getValue' in column) {

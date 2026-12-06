@@ -60,21 +60,42 @@ function getPodStatus(pod: Pod) {
   return status;
 }
 
+function hasOOMKilledContainer(pod: Pod): boolean {
+  const allContainerStatuses = [
+    ...(pod.status?.initContainerStatuses ?? []),
+    ...(pod.status?.containerStatuses ?? []),
+    ...(pod.status?.ephemeralContainerStatuses ?? []),
+  ];
+  return allContainerStatuses.some(
+    cs =>
+      cs.state?.terminated?.reason === 'OOMKilled' ||
+      cs.lastState?.terminated?.reason === 'OOMKilled'
+  );
+}
+
+/**
+ * Returns the human-readable status values for a pod used by the Status column's
+ * multi-select filter (the detailed status reason, plus `OOMKilled` when a container
+ * was OOMKilled and the primary reason does not already end with `OOMKilled`).
+ */
+export function getPodStatusFilterValues(pod: Pod): string[] {
+  const { reason } = pod.getDetailedStatus?.() ?? { reason: '' };
+  const values: string[] = [];
+  if (reason) {
+    values.push(reason);
+  }
+  if (hasOOMKilledContainer(pod) && !reason.endsWith('OOMKilled')) {
+    values.push('OOMKilled');
+  }
+  return values;
+}
+
 export function makePodStatusLabel(pod: Pod, showContainerStatus: boolean, t: TFunction) {
   const status = getPodStatus(pod);
   const { reason, message: tooltip } = pod.getDetailedStatus();
 
   const containerStatuses = pod.status?.containerStatuses || [];
-  const allContainerStatuses = [
-    ...(pod.status?.initContainerStatuses ?? []),
-    ...containerStatuses,
-    ...(pod.status?.ephemeralContainerStatuses ?? []),
-  ];
-  const isOOMKilled = allContainerStatuses.some(
-    cs =>
-      cs.state?.terminated?.reason === 'OOMKilled' ||
-      cs.lastState?.terminated?.reason === 'OOMKilled'
-  );
+  const isOOMKilled = hasOOMKilledContainer(pod);
 
   const containerIndicators = containerStatuses.map((cs, index) => {
     const { color, tooltip } = getContainerDisplayStatus(cs, t);
@@ -376,15 +397,17 @@ export function PodListRenderer(props: PodListProps) {
   const getCpuUsage = (pod: Pod) => {
     const metric = metricsMap.get(podMetricKey(pod.cluster, pod.getNamespace(), pod.getName()));
     if (!metric) return;
-    return metric.jsonData.containers.map(it => parseCpu(it.usage.cpu)).reduce((a, b) => a + b, 0);
+    return metric.jsonData?.containers
+      ?.map(it => parseCpu(it.usage?.cpu || '0'))
+      ?.reduce((a, b) => a + b, 0);
   };
 
   const getMemoryUsage = (pod: Pod) => {
     const metric = metricsMap.get(podMetricKey(pod.cluster, pod.getNamespace(), pod.getName()));
     if (!metric) return;
-    return metric.jsonData.containers
-      .map(it => parseRam(it.usage.memory))
-      .reduce((a, b) => a + b, 0);
+    return metric.jsonData?.containers
+      ?.map(it => parseRam(it.usage?.memory || '0'))
+      ?.reduce((a, b) => a + b, 0);
   };
 
   return (
@@ -458,6 +481,14 @@ export function PodListRenderer(props: PodListProps) {
           id: 'status',
           gridTemplate: 'min-content',
           filterVariant: 'multi-select',
+          getUniqueValues: pod => getPodStatusFilterValues(pod),
+          filterFn: (row, _id, filterValue) => {
+            if (!Array.isArray(filterValue) || filterValue.length === 0) {
+              return true;
+            }
+            const podStatuses = getPodStatusFilterValues(row.original);
+            return filterValue.some((selected: string) => podStatuses.includes(selected));
+          },
           label: t('translation|Status'),
           // Include the ready condition and OOMKilled status so the cell re-renders when its icons
           // change, and a search for OOMKilled finds pods showing that badge.
@@ -465,16 +496,7 @@ export function PodListRenderer(props: PodListProps) {
             const status = pod.getDetailedStatus();
             const readyCondition = (pod.status?.conditions || []).find(c => c.type === 'Ready');
             const phase = pod.status?.phase || '';
-            const allStatuses = [
-              ...(pod.status?.initContainerStatuses ?? []),
-              ...(pod.status?.containerStatuses ?? []),
-              ...(pod.status?.ephemeralContainerStatuses ?? []),
-            ];
-            const isOOMKilled = allStatuses.some(
-              cs =>
-                cs.state?.terminated?.reason === 'OOMKilled' ||
-                cs.lastState?.terminated?.reason === 'OOMKilled'
-            );
+            const isOOMKilled = hasOOMKilledContainer(pod);
             return `${phase}:${status.reason}:${readyCondition?.status ?? ''}${
               isOOMKilled ? ':OOMKilled' : ''
             }`;
@@ -494,11 +516,11 @@ export function PodListRenderer(props: PodListProps) {
 
                   const { value: aValue, unit: aUnit } = unparseCpu(String(cpu));
 
-                  const request = pod.spec.containers
+                  const request = (pod.spec?.containers ?? [])
                     .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
                     .reduce((a, b) => a + b, 0);
 
-                  const limit = pod.spec.containers
+                  const limit = (pod.spec?.containers ?? [])
                     .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
                     .reduce((a, b) => a + b, 0);
 
@@ -581,11 +603,11 @@ export function PodListRenderer(props: PodListProps) {
                   if (memory === undefined) return;
                   const { value: aValue, unit: aUnit } = unparseRam(memory);
 
-                  const request = pod.spec.containers
+                  const request = (pod.spec?.containers ?? [])
                     .map(c => parseRam(c.resources?.requests?.memory || '0'))
                     .reduce((a, b) => a + b, 0);
 
-                  const limit = pod.spec.containers
+                  const limit = (pod.spec?.containers ?? [])
                     .map(c => parseRam(c.resources?.limits?.memory || '0'))
                     .reduce((a, b) => a + b, 0);
 
