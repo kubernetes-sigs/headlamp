@@ -34,6 +34,7 @@ import (
 
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -165,16 +166,24 @@ func applyRequestFields(entry *repo.Entry, request AddUpdateRepoRequest) {
 // downloadRepositoryIndex downloads the index of the given repository into
 // settings.RepositoryCache, which is where listCharts reads it from.
 func downloadRepositoryIndex(entry *repo.Entry, settings *cli.EnvSettings) error {
+	return downloadRepositoryIndexTo(entry, settings, settings.RepositoryCache)
+}
+
+func downloadRepositoryIndexTo(entry *repo.Entry, settings *cli.EnvSettings, cachePath string) error {
 	r, err := repo.NewChartRepository(entry, getter.All(settings))
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "creating chart repository")
 		return err
 	}
 
-	r.CachePath = settings.RepositoryCache
+	r.CachePath = cachePath
 
 	if _, err = r.DownloadIndexFile(); err != nil {
 		logger.Log(logger.LevelError, nil, err, "downloading index file")
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return err
+		}
 		return fmt.Errorf("%w: %w", errRepositoryIndexDownload, err)
 	}
 
@@ -502,8 +511,18 @@ func updateRepositoryWithRequest(request AddUpdateRepoRequest, settings *cli.Env
 	// The cached index belongs to the old URL, so fetch the new one before
 	// saving the entry. A URL that is not a chart repository fails here and
 	// leaves the configuration untouched.
+	var stagedCache string
 	if updated.URL != existing.URL {
-		if err = downloadRepositoryIndex(updated, settings); err != nil {
+		if err = os.MkdirAll(settings.RepositoryCache, 0o755); err != nil {
+			return err
+		}
+		stagedCache, err = os.MkdirTemp(settings.RepositoryCache, ".headlamp-index-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(stagedCache)
+
+		if err = downloadRepositoryIndexTo(updated, settings, stagedCache); err != nil {
 			return err
 		}
 	}
@@ -514,6 +533,16 @@ func updateRepositoryWithRequest(request AddUpdateRepoRequest, settings *cli.Env
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "writing repo file")
 		return err
+	}
+	if stagedCache != "" {
+		for _, name := range []string{
+			helmpath.CacheChartsFile(request.Name),
+			helmpath.CacheIndexFile(request.Name),
+		} {
+			if err = os.Rename(filepath.Join(stagedCache, name), filepath.Join(settings.RepositoryCache, name)); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil
