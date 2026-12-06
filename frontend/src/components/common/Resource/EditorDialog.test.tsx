@@ -922,6 +922,30 @@ describe('EditorDialog', () => {
     ]);
   });
 
+  it('skips empty items of a List document', async () => {
+    const actualYaml = await vi.importActual<typeof import('js-yaml')>('js-yaml');
+    mockLoadAll.mockImplementation((value: string) => actualYaml.loadAll(value));
+    renderEditorDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: {
+        value: [
+          'apiVersion: v1',
+          'kind: List',
+          'items:',
+          '-',
+          '- apiVersion: v1',
+          '  kind: ConfigMap',
+          '  metadata:',
+          '    name: app-config',
+        ].join('\n'),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /dry run/i }));
+
+    await act(async () => capturedAction.current?.());
+    expect(mockApply.mock.calls.map(([obj]) => obj.metadata.name)).toEqual(['app-config']);
+  });
+
   it('uses fallback resource labels and an empty cluster for dry runs', async () => {
     mockLoadAll.mockReturnValueOnce([
       { apiVersion: 'v1', kind: 'Node', metadata: {} },

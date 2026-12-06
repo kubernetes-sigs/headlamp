@@ -60,7 +60,7 @@ function withListItems(objs: KubeObjectInterface[]): KubeObjectInterface[] {
   return objs.flatMap(obj => {
     const items = (obj as { items?: unknown } | null)?.items;
     return typeof obj?.kind === 'string' && obj.kind.endsWith('List') && Array.isArray(items)
-      ? (items as KubeObjectInterface[])
+      ? (items as KubeObjectInterface[]).filter(item => !!item)
       : [obj];
   });
 }
