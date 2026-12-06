@@ -103,11 +103,36 @@ export interface PodGroupSpec {
   resourceClaims?: PodGroupResourceClaim[];
 }
 
+/**
+ * The ResourceClaim generated for an entry of spec.resourceClaims that references a
+ * ResourceClaimTemplate.
+ */
+export interface PodGroupResourceClaimStatus {
+  /** The name of the matching entry in spec.resourceClaims. */
+  name: string;
+  /** Unset when generating a ResourceClaim was not necessary. */
+  resourceClaimName?: string;
+}
+
 export interface KubePodGroup extends KubeObjectInterface {
   spec: PodGroupSpec;
   status?: {
     conditions?: KubeCondition[];
+    /** Set only when the DRAWorkloadResourceClaims feature gate is enabled. */
+    resourceClaimStatuses?: PodGroupResourceClaimStatus[];
   };
+}
+
+/** A resource claim of a PodGroup, with the ResourceClaim it resolves to. */
+export interface PodGroupClaim {
+  /** The name of the claim inside the PodGroup. */
+  name: string;
+  /** Whether the claim names an existing ResourceClaim or is generated from a template. */
+  source: 'claim' | 'template';
+  /** The ResourceClaim the group's pods share, when known. */
+  claimName?: string;
+  /** The ResourceClaimTemplate a generated claim comes from. */
+  templateName?: string;
 }
 
 /**
@@ -197,6 +222,30 @@ class PodGroup extends KubeObject<KubePodGroup> {
    */
   static isEnabled(cluster: string): Promise<boolean> {
     return isSchedulingResourceServed(cluster, PodGroup.apiVersion, PodGroup.apiName);
+  }
+
+  /**
+   * The resource claims shared by the pods of the group. A claim that references a
+   * ResourceClaimTemplate resolves to the ResourceClaim generated for the group, which is
+   * reported in status.resourceClaimStatuses.
+   */
+  get resourceClaims(): PodGroupClaim[] {
+    const generated = new Map(
+      (this.jsonData.status?.resourceClaimStatuses ?? []).map(status => [
+        status.name,
+        status.resourceClaimName,
+      ])
+    );
+    return (this.jsonData.spec?.resourceClaims ?? []).map(claim =>
+      claim.resourceClaimName
+        ? { name: claim.name, source: 'claim', claimName: claim.resourceClaimName }
+        : {
+            name: claim.name,
+            source: 'template',
+            claimName: generated.get(claim.name),
+            templateName: claim.resourceClaimTemplateName,
+          }
+    );
   }
 
   get spec() {
