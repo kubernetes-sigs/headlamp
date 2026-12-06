@@ -27,6 +27,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +35,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1005,6 +1007,164 @@ func writeClientCertificate(t *testing.T, certPath, keyPath, commonName string) 
 
 	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0o600))
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600))
+}
+
+// testCertificateAuthority is a CA that signs server certificates for
+// 127.0.0.1.
+type testCertificateAuthority struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pem  []byte
+}
+
+func newTestCertificateAuthority(t *testing.T, commonName string) *testCertificateAuthority {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+
+	cert, err := x509.ParseCertificate(certDER)
+	require.NoError(t, err)
+
+	return &testCertificateAuthority{
+		cert: cert,
+		key:  key,
+		pem:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}),
+	}
+}
+
+// serverCertificate returns a server certificate for 127.0.0.1 signed by ca.
+func (ca *testCertificateAuthority) serverCertificate(t *testing.T) *tls.Certificate {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "server"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
+	require.NoError(t, err)
+
+	return &tls.Certificate{Certificate: [][]byte{certDER}, PrivateKey: key}
+}
+
+// startCARotationServer starts a TLS server with a certificate signed by a CA,
+// and writes a kubeconfig whose cluster trusts the server through a CA file.
+// The returned function makes the server present a certificate signed by a
+// new CA and writes that CA to the file.
+func startCARotationServer(t *testing.T) (kubeConfigPath string, rotate func()) {
+	t.Helper()
+
+	firstCA := newTestCertificateAuthority(t, "ca-1")
+
+	var current atomic.Pointer[tls.Certificate]
+	current.Store(firstCA.serverCertificate(t))
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return current.Load(), nil
+		},
+	}
+	server.StartTLS()
+	// Without Certificates the server uses GetCertificate, also for clients
+	// that send no server name, as those that connect to 127.0.0.1.
+	server.TLS.Certificates = nil
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	caPath := filepath.Join(dir, "ca.crt")
+	require.NoError(t, os.WriteFile(caPath, firstCA.pem, 0o600))
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["test-cluster"] = &clientcmdapi.Cluster{Server: server.URL, CertificateAuthority: caPath}
+	config.AuthInfos["test-user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["test-context"] = &clientcmdapi.Context{Cluster: "test-cluster", AuthInfo: "test-user"}
+
+	kubeConfigPath = filepath.Join(dir, "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*config, kubeConfigPath))
+
+	return kubeConfigPath, func() {
+		secondCA := newTestCertificateAuthority(t, "ca-2")
+		current.Store(secondCA.serverCertificate(t))
+		// New requests then need a new TLS handshake.
+		server.CloseClientConnections()
+		require.NoError(t, os.WriteFile(caPath, secondCA.pem, 0o600))
+	}
+}
+
+// proxyStatusThroughContext sends one request through test-context's proxy and
+// returns the response status.
+func proxyStatusThroughContext(t *testing.T, store kubeconfig.ContextStore) int {
+	t.Helper()
+
+	kContext, err := store.GetContext("test-context")
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/namespaces", nil)
+	require.NoError(t, kContext.ProxyRequest(rr, req))
+
+	return rr.Code
+}
+
+// TestCredentialReloadTrustsRotatedCertificateAuthority checks that once the
+// watcher reloads the contexts after the CA file changes, the proxy trusts the
+// new CA rather than reusing a transport client-go cached with the old one.
+func TestCredentialReloadTrustsRotatedCertificateAuthority(t *testing.T) {
+	kubeConfigPath, rotate := startCARotationServer(t)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store))
+
+	rotate()
+
+	// The watcher reloads the contexts like this when the CA file changes.
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store))
+}
+
+// TestWatcherReloadsChangedCertificateAuthorityFile checks that the watcher
+// watches the CA file of a cluster, so the proxy trusts a new CA written to it.
+func TestWatcherReloadsChangedCertificateAuthorityFile(t *testing.T) {
+	kubeConfigPath, rotate := startCARotationServer(t)
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	kubeconfig.LoadAndWatchFiles(ctx, store, kubeConfigPath, kubeconfig.KubeConfig, nil)
+	require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store))
+
+	rotate()
+
+	require.Eventually(t, func() bool {
+		return proxyStatusThroughContext(t, store) == http.StatusOK
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 // TestCredentialReloadSendsRotatedToken checks that once the watcher reloads
