@@ -3594,12 +3594,46 @@ func setupLiveTestConnectionWithBackoff(
 	return m, conn
 }
 
+func registerUpgradedSocketCleanup(t *testing.T, server *httptest.Server) func(*websocket.Conn) {
+	t.Helper()
+
+	var (
+		mu       sync.Mutex
+		upgraded []*websocket.Conn
+	)
+
+	t.Cleanup(func() {
+		server.Close()
+
+		mu.Lock()
+
+		conns := append([]*websocket.Conn(nil), upgraded...)
+		mu.Unlock()
+
+		for _, ws := range conns {
+			_ = ws.Close()
+		}
+	})
+
+	return func(ws *websocket.Conn) {
+		mu.Lock()
+
+		upgraded = append(upgraded, ws)
+		mu.Unlock()
+	}
+}
+
 func createCapturingUpgradeServer(
+	t *testing.T,
 	serverFail *atomic.Bool,
 	upgrades *atomic.Int32,
 	onFailedRequest ...func(time.Time),
 ) (*httptest.Server, <-chan *websocket.Conn) {
+	t.Helper()
+
 	serverSockets := make(chan *websocket.Conn, 10)
+
+	var trackSocket func(*websocket.Conn)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serverFail.Load() {
@@ -3623,6 +3657,8 @@ func createCapturingUpgradeServer(
 			return
 		}
 
+		trackSocket(ws)
+
 		upgrades.Add(1)
 
 		select {
@@ -3631,6 +3667,8 @@ func createCapturingUpgradeServer(
 			_ = ws.Close()
 		}
 	}))
+
+	trackSocket = registerUpgradedSocketCleanup(t, server)
 
 	return server, serverSockets
 }
@@ -3689,7 +3727,7 @@ func TestMonitorConnection_ReconnectFailureAppliesBackoff(t *testing.T) {
 		failedReqs []time.Time
 	)
 
-	server, _ := createCapturingUpgradeServer(&serverFail, &upgrades, func(reqTime time.Time) {
+	server, _ := createCapturingUpgradeServer(t, &serverFail, &upgrades, func(reqTime time.Time) {
 		requestMu.Lock()
 		defer requestMu.Unlock()
 
@@ -3910,7 +3948,7 @@ func TestMonitorConnection_ResetBackoffOnSuccess(t *testing.T) {
 		upgrades   atomic.Int32
 	)
 
-	server, _ := createCapturingUpgradeServer(&serverFail, &upgrades)
+	server, _ := createCapturingUpgradeServer(t, &serverFail, &upgrades)
 	defer server.Close()
 
 	clientConn, clientServer := createTestWebSocketConnection()
@@ -3968,7 +4006,7 @@ func TestMonitorConnection_ReconnectRestartsMessageReader(t *testing.T) {
 		upgrades   atomic.Int32
 	)
 
-	server, serverSockets := createCapturingUpgradeServer(&serverFail, &upgrades)
+	server, serverSockets := createCapturingUpgradeServer(t, &serverFail, &upgrades)
 	defer server.Close()
 
 	clientConn, clientServer := createTestWebSocketConnection()
@@ -4077,7 +4115,7 @@ func TestHandleClusterMessages_StateClosedNotOverwrittenByStateError(t *testing.
 	wsConn, wsServer := createTestWebSocketConnection()
 	defer wsServer.Close()
 
-	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "", clientConn)
+	conn := createTestConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn)
 	conn.WSConn = wsConn.conn
 
 	conn.mu.Lock()
@@ -4090,10 +4128,13 @@ func TestHandleClusterMessages_StateClosedNotOverwrittenByStateError(t *testing.
 
 	conn.mu.RLock()
 	finalState := conn.Status.State
+	finalError := conn.Status.Error
 	conn.mu.RUnlock()
 
 	assert.Equal(t, StateClosed, finalState,
 		"handleClusterMessages defer must not overwrite StateClosed with StateError")
+	assert.Empty(t, finalError,
+		"handleClusterMessages must not record a read error on a closed watch connection")
 }
 
 func TestHandleClusterMessages_ClosesUpstreamSocketOnReaderExit(t *testing.T) {
@@ -4102,7 +4143,7 @@ func TestHandleClusterMessages_ClosesUpstreamSocketOnReaderExit(t *testing.T) {
 		upgrades   atomic.Int32
 	)
 
-	server, serverSockets := createCapturingUpgradeServer(&serverFail, &upgrades)
+	server, serverSockets := createCapturingUpgradeServer(t, &serverFail, &upgrades)
 	defer server.Close()
 
 	clientConn, clientServer := createTestWebSocketConnection()
@@ -4137,7 +4178,7 @@ func TestHandleClusterMessages_OldReaderDoesNotCloseReplacementConnection(t *tes
 		upgrades   atomic.Int32
 	)
 
-	server, serverSockets := createCapturingUpgradeServer(&serverFail, &upgrades)
+	server, serverSockets := createCapturingUpgradeServer(t, &serverFail, &upgrades)
 	defer server.Close()
 
 	clientConn, clientServer := createTestWebSocketConnection()
@@ -4283,13 +4324,19 @@ func TestUpdateStatusIfNotClosed_ConcurrentWithClose(t *testing.T) {
 }
 
 func createGatedUpgradeServer(
+	t *testing.T,
 	upgradeArrived chan<- struct{},
 	releaseUpgrade <-chan struct{},
 	receivedTokens ...chan<- string,
 ) (*httptest.Server, <-chan *websocket.Conn) {
+	t.Helper()
+
 	serverSockets := make(chan *websocket.Conn, 1)
 
-	var closeOnce sync.Once
+	var (
+		closeOnce   sync.Once
+		trackSocket func(*websocket.Conn)
+	)
 
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
@@ -4327,8 +4374,12 @@ func createGatedUpgradeServer(
 			return
 		}
 
+		trackSocket(ws)
+
 		serverSockets <- ws
 	}))
+
+	trackSocket = registerUpgradedSocketCleanup(t, server)
 
 	return server, serverSockets
 }
@@ -4345,20 +4396,30 @@ func closeReleaseUpgrade(releaseUpgrade chan struct{}) {
 	}
 }
 
-func TestCreateGatedUpgradeServer_ShutdownWhileGatedDoesNotHang(t *testing.T) {
-	upgradeArrived := make(chan struct{}, 1)
-	releaseUpgrade := make(chan struct{})
+func startCancellableTestDial(ctx context.Context, serverURL string) <-chan struct{} {
+	dialer := websocket.Dialer{
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
 
-	server, _ := createGatedUpgradeServer(upgradeArrived, releaseUpgrade)
+			context.AfterFunc(ctx, func() {
+				_ = conn.Close()
+			})
+
+			return conn, nil
+		},
+	}
 
 	dialDone := make(chan struct{})
 
 	go func() {
 		defer close(dialDone)
 
-		wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+		wsURL := "ws" + strings.TrimPrefix(serverURL, "http")
 
-		ws, resp, _ := websocket.DefaultDialer.Dial(wsURL, nil)
+		ws, resp, _ := dialer.DialContext(ctx, wsURL, nil)
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
@@ -4368,19 +4429,48 @@ func TestCreateGatedUpgradeServer_ShutdownWhileGatedDoesNotHang(t *testing.T) {
 		}
 	}()
 
+	return dialDone
+}
+
+func TestCreateGatedUpgradeServer_ShutdownWhileGatedDoesNotHang(t *testing.T) {
+	upgradeArrived := make(chan struct{}, 1)
+	releaseUpgrade := make(chan struct{})
+
+	server, serverSockets := createGatedUpgradeServer(t, upgradeArrived, releaseUpgrade)
+
+	t.Cleanup(func() {
+		closeReleaseUpgrade(releaseUpgrade)
+		server.Close()
+	})
+
+	dialCtx, cancelDial := context.WithCancel(t.Context())
+	defer cancelDial()
+
+	dialDone := startCancellableTestDial(dialCtx, server.URL)
+
 	select {
 	case <-upgradeArrived:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for upgrade request to reach gated server")
 	}
 
-	// Shut down server while releaseUpgrade has NOT been released.
-	// Because createGatedUpgradeServer selects on r.Context().Done(), server.Close()
-	// terminates promptly without hanging on <-releaseUpgrade.
+	// Cancel the dial while releaseUpgrade remains closed to verify r.Context().Done()
+	// exits the gated handler cleanly without upgrading.
+	cancelDial()
+
+	select {
+	case srvWs, ok := <-serverSockets:
+		require.False(t, ok, "cancelled dial must exit handler without upgrading")
+		require.Nil(t, srvWs)
+	case <-time.After(2 * time.Second):
+		t.Fatal("gated handler did not exit after dial cancellation while gate remained closed")
+	}
+
+	<-dialDone
+
 	shutdownDone := make(chan struct{})
 
 	go func() {
-		closeReleaseUpgrade(releaseUpgrade)
 		server.Close()
 		close(shutdownDone)
 	}()
@@ -4388,10 +4478,8 @@ func TestCreateGatedUpgradeServer_ShutdownWhileGatedDoesNotHang(t *testing.T) {
 	select {
 	case <-shutdownDone:
 	case <-time.After(2 * time.Second):
-		t.Fatal("server.Close hung waiting for unreleased upgrade gate")
+		t.Fatal("server.Close hung after cancelled gated request")
 	}
-
-	<-dialDone
 }
 
 type reconnectResult struct {
@@ -4472,7 +4560,7 @@ func TestVerifyReplacementServerSocketClosed_RejectsTimeout(t *testing.T) {
 		upgrades   atomic.Int32
 	)
 
-	server, serverSockets := createCapturingUpgradeServer(&serverFail, &upgrades)
+	server, serverSockets := createCapturingUpgradeServer(t, &serverFail, &upgrades)
 	defer server.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
@@ -4565,7 +4653,7 @@ func TestReconnect_ClosedConnectionDoesNotLeak(t *testing.T) {
 	upgradeArrived := make(chan struct{}, 1)
 	releaseUpgrade := make(chan struct{})
 
-	server, serverSockets := createGatedUpgradeServer(upgradeArrived, releaseUpgrade)
+	server, serverSockets := createGatedUpgradeServer(t, upgradeArrived, releaseUpgrade)
 
 	t.Cleanup(func() {
 		closeReleaseUpgrade(releaseUpgrade)
@@ -4662,7 +4750,7 @@ func TestReconnect_RejectsWhenClientModifiedDuringReconnect(t *testing.T) {
 	upgradeArrived := make(chan struct{}, 1)
 	releaseUpgrade := make(chan struct{})
 
-	server, serverSockets := createGatedUpgradeServer(upgradeArrived, releaseUpgrade)
+	server, serverSockets := createGatedUpgradeServer(t, upgradeArrived, releaseUpgrade)
 
 	t.Cleanup(func() {
 		closeReleaseUpgrade(releaseUpgrade)
@@ -4796,7 +4884,7 @@ func TestReconnect_TokenSnapshotRace(t *testing.T) {
 	releaseUpgrade := make(chan struct{})
 	receivedTokens := make(chan string, 1)
 
-	server, serverSockets := createGatedUpgradeServer(upgradeArrived, releaseUpgrade, receivedTokens)
+	server, serverSockets := createGatedUpgradeServer(t, upgradeArrived, releaseUpgrade, receivedTokens)
 
 	t.Cleanup(func() {
 		closeReleaseUpgrade(releaseUpgrade)
@@ -4896,7 +4984,7 @@ func TestCloseClientConnections_AtomicRemovalAndStateTransition(t *testing.T) {
 	upgradeArrived := make(chan struct{}, 1)
 	releaseUpgrade := make(chan struct{})
 
-	server, serverSockets := createGatedUpgradeServer(upgradeArrived, releaseUpgrade)
+	server, serverSockets := createGatedUpgradeServer(t, upgradeArrived, releaseUpgrade)
 
 	t.Cleanup(func() {
 		closeReleaseUpgrade(releaseUpgrade)
