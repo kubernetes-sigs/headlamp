@@ -19,8 +19,10 @@ import type { RecursivePartial } from '../../lib/k8s/api/v1/factories';
 import type { KubeCronJob } from '../../lib/k8s/cronJob';
 import CreateResourceForm, {
   FormSection,
+  FormTextField,
   metadataSection,
 } from '../common/Resource/CreateResourceForm';
+import { isValidSchedule } from './cronJobValidation';
 
 /** Draft CronJob being edited. */
 export type CronJobDraft = RecursivePartial<KubeCronJob>;
@@ -52,6 +54,26 @@ export default function CreateCronJobForm(props: CreateCronJobFormProps) {
           label: t('translation|Schedule'),
           helperText: t('translation|Cron expression, e.g. "*/5 * * * *".'),
           required: true,
+          validate: isValidSchedule,
+          render: ({ value, onChange: onScheduleChange }) => {
+            const invalid = !!value && !isValidSchedule(value);
+            return (
+              <FormTextField
+                value={value ?? ''}
+                onChange={e => onScheduleChange(e.target.value)}
+                required
+                error={invalid}
+                helperText={
+                  invalid
+                    ? t(
+                        'translation|Enter a valid cron expression with five fields, or a macro like "@daily".'
+                      )
+                    : undefined
+                }
+                inputProps={{ 'aria-label': t('translation|Schedule') }}
+              />
+            );
+          },
         },
         {
           key: 'timeZone',

@@ -18,6 +18,7 @@ import '../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { isValidSchedule } from './cronJobValidation';
 
 // See CreateResourceForm.test.tsx: avoid the lib/k8s barrel cycle.
 vi.mock('../../lib/k8s/namespace', () => ({
@@ -78,5 +79,71 @@ describe('CreateCronJobForm schedule', () => {
     fireEvent.change(scheduleInput(), { target: { value: '0 2 * * *' } });
     expect(latest.valid).toBe(true);
     expect(scheduleInput()).toBeRequired();
+  });
+
+  it('shows an error and is not valid until Kubernetes would accept the schedule', () => {
+    const latest = renderForm(filledCronJob);
+    const error = /^Enter a valid cron expression/;
+    expect(screen.queryByText(error)).toBeNull();
+
+    // Six fields, the first one for seconds, like some other schedulers use.
+    fireEvent.change(scheduleInput(), { target: { value: '0 0 12 * * ?' } });
+    expect(latest.valid).toBe(false);
+    expect(scheduleInput()).toBeInvalid();
+    expect(screen.getByText(error)).toBeVisible();
+
+    fireEvent.change(scheduleInput(), { target: { value: '0 12 * * ?' } });
+    expect(latest.valid).toBe(true);
+    expect(scheduleInput()).toBeValid();
+    expect(screen.queryByText(error)).toBeNull();
+  });
+});
+
+describe('isValidSchedule', () => {
+  it.each([
+    '*/5 * * * *',
+    '05 08 1,15 * *',
+    '5/15 9-17/2 * * *',
+    '0 0 ? jan-mar MON-FRI',
+    ' 0  2 * * 0 ',
+    '@daily',
+    '@every 1h30m',
+    '@every 2562047h47m16.854775807s',
+    '@every -9223372036854775808ns',
+    '@every +0',
+    '@every .5µs.5μs',
+    '+5/+15 * * * *',
+    '*/9223372036854775807 * * * *',
+  ])('accepts %s', schedule => {
+    expect(isValidSchedule(schedule)).toBe(true);
+  });
+
+  it.each([
+    'not a cron expression',
+    '* * * *',
+    '0 0 12 * * ?',
+    '60 * * * *',
+    '0 24 * * *',
+    '0 0 0 * *',
+    '0 0 * 13 *',
+    '0 0 * * 7',
+    '30-10 * * * *',
+    '*/0 * * * *',
+    '1e1 * * * *',
+    '0 0 L * *',
+    '@everyday',
+    '@every 5',
+    '@every 3000000h',
+    '@every 2562047h47m16.854775808s',
+    '@every -9223372036854775809ns',
+    '@every 9223372036854775807ns1ns',
+    '@every 1h-30m',
+    '@every +',
+    '*/9223372036854775808 * * * *',
+    'TZ=UTC 0 2 * * *',
+    5,
+    undefined,
+  ])('rejects %s', schedule => {
+    expect(isValidSchedule(schedule)).toBe(false);
   });
 });
