@@ -282,8 +282,10 @@ Use `["*"]` only when discovery has equivalent cluster-wide permissions.
 | fullnameOverride | string | `""` | Override the full name of the chart |
 | namespaceOverride | string | `""` | Override the deployment namespace; defaults to .Release.Namespace |
 | initContainers | list | `[]` | Init containers to run before main container |
+| extraContainers | list | `[]` | Optional list of extra containers to run alongside the main container |
 | deploymentLabels | object | `{}` | Labels to add to the deployment, supports templated values. |
 | deploymentAnnotations | object | `{}` | Annotations to add to the deployment |
+| extraManifests | list | `[]` | Additional templated Kubernetes manifests to deploy as nested YAML |
 
 ### Security Configuration
 
@@ -562,6 +564,7 @@ volumeMounts:
 | topologySpreadConstraints | list | `[]` | Topology spread constraints for pod assignment |
 | podAnnotations | object | `{}` | Pod annotations |
 | podLabels | object | `{}` | Pod labels |
+| priorityClassName | string | `""` | Pod priority class name |
 | env | list | `[]` | Additional environment variables |
 
 Example resource configuration:

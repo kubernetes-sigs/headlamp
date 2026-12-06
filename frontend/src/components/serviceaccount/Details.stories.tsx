@@ -100,6 +100,92 @@ const demoClusterRoleBinding = {
   subjects: [{ kind: 'ServiceAccount', name: 'my-sa', namespace: 'default' }],
 };
 
+// Kubernetes puts every service account in the system:serviceaccounts group and in
+// system:serviceaccounts:<namespace>, so bindings to those groups apply to my-sa too.
+const namespaceServiceAccountsGroupBinding = {
+  kind: 'RoleBinding',
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  metadata: {
+    name: 'all-sa-view',
+    namespace: 'default',
+    uid: 'rb-group-ns-uid',
+    resourceVersion: '7',
+    creationTimestamp: '2026-06-14T14:31:50Z',
+  },
+  roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' },
+  subjects: [
+    {
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind: 'Group',
+      name: 'system:serviceaccounts:default',
+    },
+  ],
+};
+
+const allServiceAccountsGroupClusterBinding = {
+  kind: 'ClusterRoleBinding',
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  metadata: {
+    name: 'system:service-account-issuer-discovery',
+    uid: 'crb-group-all-uid',
+    resourceVersion: '8',
+    creationTimestamp: '2026-06-14T14:31:50Z',
+  },
+  roleRef: {
+    apiGroup: 'rbac.authorization.k8s.io',
+    kind: 'ClusterRole',
+    name: 'system:service-account-issuer-discovery',
+  },
+  subjects: [
+    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Group', name: 'system:serviceaccounts' },
+  ],
+};
+
+// my-sa authenticates as the user system:serviceaccount:default:my-sa, so a User subject with
+// that name grants the role to it as well.
+const serviceAccountUsernameBinding = {
+  kind: 'RoleBinding',
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  metadata: {
+    name: 'my-sa-as-user',
+    namespace: 'default',
+    uid: 'rb-sa-user-uid',
+    resourceVersion: '10',
+    creationTimestamp: '2026-06-14T14:31:50Z',
+  },
+  roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'edit' },
+  subjects: [
+    {
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind: 'User',
+      name: 'system:serviceaccount:default:my-sa',
+    },
+  ],
+};
+
+// Bound to the service accounts of another namespace, or to an unrelated group; both must be
+// left out.
+const otherNamespaceServiceAccountsGroupBinding = {
+  kind: 'RoleBinding',
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  metadata: {
+    name: 'other-ns-sa-view',
+    namespace: 'other-ns',
+    uid: 'rb-group-other-ns-uid',
+    resourceVersion: '9',
+    creationTimestamp: '2026-06-14T14:31:50Z',
+  },
+  roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' },
+  subjects: [
+    {
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind: 'Group',
+      name: 'system:serviceaccounts:other-ns',
+    },
+    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Group', name: 'developers' },
+  ],
+};
+
 const SA_LIST_URL = `${API_BASE}/api/v1/namespaces/default/serviceaccounts`;
 const SA_URL = `${API_BASE}/api/v1/namespaces/default/serviceaccounts/my-sa`;
 // Fetched cluster-wide (no namespace segment) — see the comment on RoleBinding.useList in Details.tsx.
@@ -236,6 +322,48 @@ WithBindings.parameters = {
             kind: 'ClusterRoleBindingList',
             apiVersion: 'rbac.authorization.k8s.io/v1',
             items: [demoClusterRoleBinding],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
+
+// Bindings that reach my-sa through the service account groups or its username, next to a
+// direct one.
+export const WithGroupBindings = Template.bind({});
+WithGroupBindings.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(SA_LIST_URL, () =>
+          HttpResponse.json({
+            kind: 'ServiceAccountList',
+            apiVersion: 'v1',
+            items: [BASE_SERVICE_ACCOUNT],
+            metadata: {},
+          })
+        ),
+        http.get(SA_URL, () => HttpResponse.json(BASE_SERVICE_ACCOUNT)),
+        http.get(ROLE_BINDINGS_URL, () =>
+          HttpResponse.json({
+            kind: 'RoleBindingList',
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            items: [
+              demoRoleBinding,
+              namespaceServiceAccountsGroupBinding,
+              serviceAccountUsernameBinding,
+              otherNamespaceServiceAccountsGroupBinding,
+            ],
+            metadata: {},
+          })
+        ),
+        http.get(CLUSTER_ROLE_BINDINGS_URL, () =>
+          HttpResponse.json({
+            kind: 'ClusterRoleBindingList',
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            items: [allServiceAccountsGroupClusterBinding],
             metadata: {},
           })
         ),

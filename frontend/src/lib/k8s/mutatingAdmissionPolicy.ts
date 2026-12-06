@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { KubeCondition } from './cluster';
+import type { KubeCondition, LabelSelector } from './cluster';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import type { KubeRuleWithOperations } from './mutatingWebhookConfiguration';
@@ -28,6 +28,12 @@ export interface KubeMutatingAdmissionPolicy extends KubeObjectInterface {
     }[];
     matchConstraints?: {
       excludeResourceRules?: KubeRuleWithOperations[];
+      /** "Exact" or "Equivalent": whether a request for another version of a listed resource matches. */
+      matchPolicy?: string;
+      /** Only requests for objects in namespaces with matching labels are mutated. */
+      namespaceSelector?: LabelSelector;
+      /** Only requests for objects with matching labels are mutated. */
+      objectSelector?: LabelSelector;
       resourceRules?: KubeRuleWithOperations[];
     };
     mutations?: {
@@ -44,6 +50,11 @@ export interface KubeMutatingAdmissionPolicy extends KubeObjectInterface {
       kind?: string;
     };
     reinvocationPolicy?: string;
+    /** Named CEL expressions that the mutations can use as variables.<name>. */
+    variables?: {
+      name: string;
+      expression: string;
+    }[];
   };
   status?: {
     conditions?: KubeCondition[];

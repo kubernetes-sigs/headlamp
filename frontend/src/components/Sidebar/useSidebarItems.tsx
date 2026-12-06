@@ -29,6 +29,7 @@ import DeviceClass from '../../lib/k8s/deviceClass';
 import DeviceTaintRule from '../../lib/k8s/deviceTaintRule';
 import { useGatewayL4RouteAvailability } from '../../lib/k8s/gatewayL4RouteAvailability';
 import { useIsResourceServed } from '../../lib/k8s/resourceAvailability';
+import ResourcePoolStatusRequest from '../../lib/k8s/resourcePoolStatusRequest';
 import {
   useCompositePodGroupClusters,
   useSchedulingApisEnabled,
@@ -99,6 +100,7 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
   // Devices section on clusters that serve resource.k8s.io/v1.
   const devicesEnabled = useIsResourceServed(DeviceClass);
   const deviceTaintRulesEnabled = useIsResourceServed(DeviceTaintRule);
+  const poolStatusEnabled = useIsResourceServed(ResourcePoolStatusRequest);
 
   // CompositePodGroup needs its own feature gate on top, and unlike the flat resources
   // it is only ever served by v1alpha3, so ask for the resource itself.
@@ -536,6 +538,14 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
                 },
               ]
             : []),
+          ...(poolStatusEnabled
+            ? [
+                {
+                  name: 'poolAvailability',
+                  label: t('glossary|Pool Availability'),
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -697,6 +707,7 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
     clusterTrustBundlesEnabled,
     devicesEnabled,
     deviceTaintRulesEnabled,
+    poolStatusEnabled,
     schedulingWorkloadsEnabled,
     compositePodGroupsEnabled,
     t,

@@ -95,6 +95,19 @@ func TestLockRepositoryFile_NoExtension(t *testing.T) {
 	assert.FileExists(t, repoPath+".lock")
 }
 
+func TestLockRepositoryFile_ExtensionInParentDir(t *testing.T) {
+	parentDir := filepath.Join(t.TempDir(), "helm.yaml.d")
+	require.NoError(t, os.MkdirAll(parentDir, 0o700))
+
+	repoPath := filepath.Join(parentDir, "repositories.yaml")
+
+	locked, fileLock, err := lockRepositoryFile(context.Background(), repoPath)
+	require.NoError(t, err)
+	assert.True(t, locked)
+	require.NoError(t, fileLock.Unlock())
+	assert.FileExists(t, filepath.Join(parentDir, "repositories.lock"))
+}
+
 func TestApplyRequestFields_OptionalBooleans(t *testing.T) {
 	entry := &repo.Entry{
 		Name:                  "test",

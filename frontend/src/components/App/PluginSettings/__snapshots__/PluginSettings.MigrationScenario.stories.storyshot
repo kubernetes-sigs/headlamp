@@ -196,7 +196,7 @@
                 >
                   <th
                     aria-sort="none"
-                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-542uyz-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-pksupb-MuiTableCell-root"
                     colspan="1"
                     data-can-sort="true"
                     data-index="-1"
@@ -417,16 +417,16 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
                         class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
-                        href="/settings/plugins/prometheus/user"
+                        href="/settings/plugins/default-dashboard/shipped"
                       >
-                        prometheus
+                        default-dashboard
                       </a>
                     </div>
                     <span
@@ -436,18 +436,18 @@
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
                   >
-                    Prometheus monitoring plugin (catalog-installed in old location, has isManagedByHeadlampPlugin=true)
+                    Default dashboard plugin
                   </td>
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
                   >
                     <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorInfo MuiChip-filledInfo css-17z0rci-MuiChip-root"
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-148jm2l-MuiChip-root"
                     >
                       <span
                         class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
                       >
-                        User-installed
+                        Shipped
                       </span>
                     </div>
                   </td>
@@ -456,7 +456,7 @@
                   >
                     <a
                       class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="https://artifacthub.io/packages/headlamp/headlamp/prometheus"
+                      href="https://headlamp.dev/plugins/dashboard"
                     >
                       Unknown
                     </a>
@@ -480,7 +480,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -543,7 +543,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -606,16 +606,16 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
                         class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
-                        href="/settings/plugins/default-dashboard/shipped"
+                        href="/settings/plugins/prometheus/user"
                       >
-                        default-dashboard
+                        prometheus
                       </a>
                     </div>
                     <span
@@ -625,18 +625,18 @@
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-2wxm0s-MuiTableCell-root"
                   >
-                    Default dashboard plugin
+                    Prometheus monitoring plugin (catalog-installed in old location, has isManagedByHeadlampPlugin=true)
                   </td>
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1qzqemr-MuiTableCell-root"
                   >
                     <div
-                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-148jm2l-MuiChip-root"
+                      class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorInfo MuiChip-filledInfo css-17z0rci-MuiChip-root"
                     >
                       <span
                         class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
                       >
-                        Shipped
+                        User-installed
                       </span>
                     </div>
                   </td>
@@ -645,7 +645,7 @@
                   >
                     <a
                       class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
-                      href="https://headlamp.dev/plugins/dashboard"
+                      href="https://artifacthub.io/packages/headlamp/headlamp/prometheus"
                     >
                       Unknown
                     </a>

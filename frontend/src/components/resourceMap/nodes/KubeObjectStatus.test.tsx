@@ -16,9 +16,14 @@
 
 import App from '../../../App';
 import CertificateSigningRequest from '../../../lib/k8s/certificateSigningRequest';
+import { KubeObject } from '../../../lib/k8s/cluster';
 import CompositePodGroup, {
   COMPOSITE_POD_GROUP_INITIALLY_SCHEDULED_CONDITION,
 } from '../../../lib/k8s/compositePodGroup';
+import CronJob from '../../../lib/k8s/cronJob';
+import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
 import PodGroup, {
   POD_GROUP_INITIALLY_SCHEDULED_CONDITION,
   POD_GROUP_SCHEDULED_CONDITION,
@@ -139,5 +144,100 @@ describe('getStatus for a CompositePodGroup', () => {
         ])
       )
     ).toBe('success');
+  });
+});
+
+describe('getStatus for workloads that classify their own health', () => {
+  const job = (conditions: Record<string, any>[] = []) =>
+    new Job({
+      apiVersion: 'batch/v1',
+      kind: 'Job',
+      metadata: { uid: 'job', name: 'job', namespace: 'namespace-a' },
+      spec: {},
+      status: { conditions },
+    } as any);
+
+  it.each([
+    [[{ type: 'Failed', status: 'True' }], 'error'],
+    [[{ type: 'Complete', status: 'True' }], 'success'],
+    [[{ type: 'Suspended', status: 'True' }], 'success'],
+    [[], 'success'],
+  ])('maps a Job with conditions %j to %s', (conditions, status) => {
+    expect(getStatus(job(conditions))).toBe(status);
+  });
+
+  it('does not take a Job of another API group for a batch Job', () => {
+    class VolcanoJob extends KubeObject {
+      static kind = 'Job';
+      static apiName = 'jobs';
+      static apiVersion = 'batch.volcano.sh/v1alpha1';
+    }
+    const volcanoJob = new VolcanoJob({
+      apiVersion: 'batch.volcano.sh/v1alpha1',
+      kind: 'Job',
+      metadata: { uid: 'volcano', name: 'volcano', namespace: 'namespace-a' },
+      status: { conditions: [{ type: 'Failed', status: 'True' }] },
+    } as any);
+
+    expect(getStatus(volcanoJob)).toBe('success');
+  });
+
+  it('reports a failed JobSet listed with a generic custom resource class as an error', () => {
+    class CustomJobSet extends KubeObject {
+      static kind = 'JobSet';
+      static apiName = 'jobsets';
+      static apiVersion = 'jobset.x-k8s.io/v1alpha2';
+    }
+    const jobSet = new CustomJobSet({
+      apiVersion: 'jobset.x-k8s.io/v1alpha2',
+      kind: 'JobSet',
+      metadata: { uid: 'jobset', name: 'jobset', namespace: 'namespace-a' },
+      status: { conditions: [{ type: 'Failed', status: 'True' }] },
+    } as any);
+
+    expect(getStatus(jobSet)).toBe('error');
+  });
+
+  it('reports a CronJob whose last run failed as an error', () => {
+    const cronJob = new CronJob({
+      apiVersion: 'batch/v1',
+      kind: 'CronJob',
+      metadata: { uid: 'cronjob', name: 'cronjob', namespace: 'namespace-a' },
+      spec: { schedule: '* * * * *' },
+      status: {
+        lastScheduleTime: '2026-01-02T00:00:00Z',
+        lastSuccessfulTime: '2026-01-01T00:00:00Z',
+      },
+    } as any);
+
+    expect(getStatus(cronJob)).toBe('error');
+  });
+
+  it('reports a failed JobSet as an error', () => {
+    const jobSet = new JobSet({
+      apiVersion: 'jobset.x-k8s.io/v1alpha2',
+      kind: 'JobSet',
+      metadata: { uid: 'jobset', name: 'jobset', namespace: 'namespace-a' },
+      spec: { replicatedJobs: [] },
+      status: { conditions: [{ type: 'Failed', status: 'True' }] },
+    } as any);
+
+    expect(getStatus(jobSet)).toBe('error');
+  });
+
+  it.each([
+    [0, 'error'],
+    [1, 'warning'],
+    [2, 'success'],
+  ])('maps a LeaderWorkerSet with %d of 2 groups ready to %s', (readyReplicas, status) => {
+    const leaderWorkerSet = new LeaderWorkerSet({
+      apiVersion: 'leaderworkerset.x-k8s.io/v1',
+      kind: 'LeaderWorkerSet',
+      metadata: { uid: 'lws', name: 'lws', namespace: 'namespace-a' },
+      spec: { replicas: 2 },
+      status: { readyReplicas },
+    } as any);
+
+    expect(getStatus(leaderWorkerSet)).toBe(status);
   });
 });

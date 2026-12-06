@@ -17,7 +17,7 @@
     "@playwright/test": "^1.42.1",
     "@types/node": "^20.12.2",
     "@vitest/coverage-istanbul": "4.1.12",
-    "vite": "6.4.4",
+    "vite": "6.4.5",
     "vitest": "4.1.12"
   },
   "dependencies": {

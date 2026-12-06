@@ -18,7 +18,12 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { TestContext } from '../../test';
 import Details from './Details';
-import { BASE_URL, CLUSTER_ROLE_DUMMY_DATA, ROLE_DUMMY_DATA } from './storyHelper';
+import {
+  AGGREGATED_CLUSTER_ROLE,
+  BASE_URL,
+  CLUSTER_ROLE_DUMMY_DATA,
+  ROLE_DUMMY_DATA,
+} from './storyHelper';
 
 const emptyEvents = { kind: 'EventList', items: [], metadata: {} };
 
@@ -80,6 +85,36 @@ ClusterRole.parameters = {
           HttpResponse.json({
             kind: 'ClusterRoleList',
             items: CLUSTER_ROLE_DUMMY_DATA,
+            metadata: {},
+          })
+        ),
+        http.get(`${BASE_URL}/api/v1/events`, () => HttpResponse.json(emptyEvents)),
+      ],
+    },
+  },
+};
+
+// An aggregated ClusterRole shows the selectors that pick the ClusterRoles it
+// combines.
+export const AggregatedClusterRole = Template.bind({});
+AggregatedClusterRole.decorators = [
+  Story => (
+    <TestContext routerMap={{ name: 'monitoring' }}>
+      <Story />
+    </TestContext>
+  ),
+];
+AggregatedClusterRole.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${BASE_URL}/apis/rbac.authorization.k8s.io/v1/clusterroles/monitoring`, () =>
+          HttpResponse.json(AGGREGATED_CLUSTER_ROLE)
+        ),
+        http.get(`${BASE_URL}/apis/rbac.authorization.k8s.io/v1/clusterroles`, () =>
+          HttpResponse.json({
+            kind: 'ClusterRoleList',
+            items: [AGGREGATED_CLUSTER_ROLE],
             metadata: {},
           })
         ),

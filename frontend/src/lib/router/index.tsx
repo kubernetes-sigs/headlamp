@@ -47,6 +47,7 @@ import DeviceClassDetails from '../../components/device/DeviceClassDetails';
 import DeviceClassList from '../../components/device/DeviceClassList';
 import DeviceTaintRuleDetails from '../../components/device/DeviceTaintRuleDetails';
 import DeviceTaintRuleList from '../../components/device/DeviceTaintRuleList';
+import PoolAvailability from '../../components/device/PoolAvailability';
 import ResourceClaimDetails from '../../components/device/ResourceClaimDetails';
 import ResourceClaimList from '../../components/device/ResourceClaimList';
 import ResourceClaimTemplateDetails from '../../components/device/ResourceClaimTemplateDetails';
@@ -906,6 +907,13 @@ const defaultRoutes: { [routeName: string]: Route } = {
     name: 'Device Taint Rule',
     sidebar: 'deviceTaintRules',
     component: () => <DeviceTaintRuleDetails />,
+  },
+  poolAvailability: {
+    path: '/poolavailability',
+    exact: true,
+    name: 'Pool Availability',
+    sidebar: 'poolAvailability',
+    component: () => <PoolAvailability />,
   },
   priorityclasses: {
     path: '/priorityclasses',

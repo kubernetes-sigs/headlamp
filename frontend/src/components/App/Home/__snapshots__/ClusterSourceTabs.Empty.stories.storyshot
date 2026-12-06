@@ -74,7 +74,7 @@
       class="MuiTypography-root MuiTypography-body1 css-13gio71-MuiTypography-root"
       id=":mock-test-id:"
       role="tabpanel"
-      tabindex="-1"
+      tabindex="0"
     >
       <div
         class="MuiBox-root css-1pr5e03"
