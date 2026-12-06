@@ -19,8 +19,15 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
-import { createReleaseTag, isReleaseTagSigned } from './git.js';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import {
+  assertCleanReleasePreflight,
+  assertNoStagedChanges,
+  commitVersionChange,
+  createReleaseTag,
+  getGitStatusEntries,
+  isReleaseTagSigned,
+} from './git.js';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf-8', stdio: 'pipe' });
 
@@ -83,5 +90,301 @@ describe('release tag signing', () => {
 
   it('does not treat a missing tag as signed', () => {
     assert.equal(isReleaseTagSigned('9.9.9'), false);
+  });
+});
+
+describe('commitVersionChange staged-change guard', () => {
+  const originalCwd = process.cwd();
+  const originalGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  const originalNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  let tmp: string;
+  let repo: string;
+
+  const gitInRepo = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: 'pipe' });
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'releaser-git-guard-'));
+    const emptyConfig = path.join(tmp, 'empty-gitconfig');
+    fs.writeFileSync(emptyConfig, '');
+    process.env.GIT_CONFIG_GLOBAL = emptyConfig;
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+    repo = path.join(tmp, 'repo');
+    fs.mkdirSync(repo);
+    process.chdir(repo);
+    gitInRepo('init', '-q', '--initial-branch=main');
+    gitInRepo('config', 'user.name', 'Test');
+    gitInRepo('config', 'user.email', 'test@example.com');
+    fs.mkdirSync(path.join(repo, 'app'));
+    fs.mkdirSync(path.join(repo, 'charts', 'headlamp', 'tests', 'expected_templates'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(repo, 'app', 'package.json'),
+      JSON.stringify({ version: '1.0.0' }) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(repo, 'app', 'package-lock.json'),
+      JSON.stringify({ version: '1.0.0' }) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(repo, 'charts', 'headlamp', 'Chart.yaml'),
+      'version: 1.0.0\nappVersion: 1.0.0\n'
+    );
+    fs.writeFileSync(
+      path.join(repo, 'charts', 'headlamp', 'tests', 'expected_templates', 'deploy.yaml'),
+      'version: 1.0.0\n'
+    );
+    fs.writeFileSync(path.join(repo, 'unrelated file.txt'), 'initial\n');
+    gitInRepo('add', '.');
+    gitInRepo('commit', '-q', '-m', 'init');
+  });
+
+  after(() => {
+    process.chdir(originalCwd);
+    if (originalGlobalConfig === undefined) {
+      delete process.env.GIT_CONFIG_GLOBAL;
+    } else {
+      process.env.GIT_CONFIG_GLOBAL = originalGlobalConfig;
+    }
+    if (originalNoSystem === undefined) {
+      delete process.env.GIT_CONFIG_NOSYSTEM;
+    } else {
+      process.env.GIT_CONFIG_NOSYSTEM = originalNoSystem;
+    }
+  });
+
+  for (const marker of ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+    it(`rejects active ${marker} with no staged diff`, () => {
+      const target = path.resolve(repo, gitInRepo('rev-parse', '--git-path', marker).trim());
+      if (marker.endsWith('HEAD')) fs.writeFileSync(target, gitInRepo('rev-parse', 'HEAD'));
+      else fs.mkdirSync(target);
+      assert.throws(() => assertNoStagedChanges(repo), /operation is in progress/);
+      assert.throws(() => assertCleanReleasePreflight(repo), /operation is in progress/);
+      assert.ok(fs.existsSync(target));
+    });
+  }
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    it(`rejects hidden edits marked ${flag}`, () => {
+      gitInRepo('update-index', `--${flag}`, 'app/package.json');
+      fs.writeFileSync('app/package.json', 'local edit');
+      assert.throws(() => assertCleanReleasePreflight(repo), /index flags can hide edits/);
+      assert.equal(fs.readFileSync('app/package.json', 'utf8'), 'local edit');
+    });
+  }
+  it('rejects staged gitlinks hidden by diff.ignoreSubmodules', () => {
+    const head = gitInRepo('rev-parse', 'HEAD').trim();
+    gitInRepo('update-index', '--add', '--cacheinfo', `160000,${head},submodule`);
+    gitInRepo('config', 'diff.ignoreSubmodules', 'all');
+    assert.throws(() => assertNoStagedChanges(repo), /Staged changes.*submodule/);
+  });
+
+  for (const name of ['GNUmakefile', 'makefile', 'Makefile']) {
+    for (const tracked of [false, true]) {
+      it(`rejects ${tracked ? 'modified' : 'untracked'} ${name} without changing files`, () => {
+        fs.writeFileSync(name, 'original');
+        if (tracked) {
+          gitInRepo('add', name);
+          gitInRepo('commit', '-qm', 'Track makefile');
+        }
+        fs.writeFileSync(name, 'local override');
+        assert.throws(() => assertCleanReleasePreflight(repo), new RegExp(name));
+        assert.equal(fs.readFileSync(name, 'utf8'), 'local override');
+        assert.equal(gitInRepo('diff', '--cached', '--name-only'), '');
+      });
+    }
+  }
+  for (const tracked of [false, true]) {
+    it(`rejects ${tracked ? 'tracked' : 'untracked'} npm shrinkwrap`, () => {
+      fs.writeFileSync('app/npm-shrinkwrap.json', '{}');
+      if (tracked) {
+        gitInRepo('add', 'app/npm-shrinkwrap.json');
+        gitInRepo('commit', '-qm', 'Track shrinkwrap');
+      }
+      const before = fs.readFileSync('app/package.json', 'utf8');
+      assert.throws(() => assertCleanReleasePreflight(repo), /npm-shrinkwrap.json takes precedence/);
+      assert.equal(fs.readFileSync('app/package.json', 'utf8'), before);
+      assert.equal(fs.readFileSync('app/npm-shrinkwrap.json', 'utf8'), '{}');
+    });
+  }
+
+  for (const kind of ['directory', 'symlink', 'fifo']) {
+    it(`rejects a nonregular .helmignore (${kind}) without reading it`, { skip: process.platform === 'win32' && kind !== 'directory' }, () => {
+      const file = 'charts/headlamp/.helmignore';
+      if (kind === 'directory') fs.mkdirSync(file);
+      else if (kind === 'fifo') execFileSync('mkfifo', [file]);
+      else fs.symlinkSync('values.yaml', file);
+      if (kind === 'fifo') {
+        const script = `import assert from 'node:assert/strict';
+          import { assertCleanReleasePreflight } from ${JSON.stringify(new URL('./git.js', import.meta.url).href)};
+          assert.throws(() => assertCleanReleasePreflight(${JSON.stringify(repo)}), /helmignore to be a regular file/);`;
+        execFileSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 3000, stdio: 'pipe' });
+      } else {
+        assert.throws(() => assertCleanReleasePreflight(repo), /helmignore to be a regular file/);
+      }
+    });
+  }
+  it('matches Helm question marks by Unicode characters rather than UTF-16 units', () => {
+    fs.writeFileSync('charts/headlamp/.helmignore', 'scratch-??.yaml\n');
+    gitInRepo('add', 'charts/headlamp/.helmignore');
+    gitInRepo('commit', '-qm', 'Ignore two-character scratch names');
+    fs.mkdirSync('charts/headlamp/templates', { recursive: true });
+    fs.writeFileSync('charts/headlamp/templates/scratch-🧪a.yaml', 'excluded');
+    assert.doesNotThrow(() => assertCleanReleasePreflight(repo));
+    fs.writeFileSync('charts/headlamp/templates/scratch-🧪.yaml', 'rendered');
+    assert.throws(() => assertCleanReleasePreflight(repo), /scratch-🧪/);
+  });
+  it('rejects empty test-case directories which Git cannot report', () => {
+    fs.mkdirSync('charts/headlamp/tests/test_cases/empty', { recursive: true });
+    assert.throws(() => assertCleanReleasePreflight(repo), /test_cases\/empty/);
+    assert.ok(fs.statSync('charts/headlamp/tests/test_cases/empty').isDirectory());
+  });
+
+  it('allows Helm default template dotfiles without an ignore file', () => {
+    fs.mkdirSync('charts/headlamp/templates', { recursive: true });
+    fs.writeFileSync('charts/headlamp/templates/.scratch', 'not rendered');
+    assert.doesNotThrow(() => assertCleanReleasePreflight(repo));
+  });
+  it('still rejects tracked chart changes even if Helm ignores them', () => {
+    fs.mkdirSync('charts/headlamp/templates', { recursive: true });
+    fs.writeFileSync('charts/headlamp/templates/.scratch', 'original');
+    gitInRepo('add', 'charts/headlamp/templates/.scratch');
+    gitInRepo('commit', '-qm', 'Track hidden file');
+    fs.writeFileSync('charts/headlamp/templates/.scratch', 'local change');
+    assert.throws(() => assertCleanReleasePreflight(repo), /templates\/.scratch/);
+  });
+  it('allows ignored chart directories but not lookalike filenames', () => {
+    fs.writeFileSync('charts/headlamp/.helmignore', 'cache/\n.DS_Store\n');
+    gitInRepo('add', 'charts/headlamp/.helmignore');
+    gitInRepo('commit', '-qm', 'Ignore chart scratch directory');
+    fs.mkdirSync('charts/headlamp/templates/cache', { recursive: true });
+    fs.writeFileSync('charts/headlamp/templates/cache/note', 'keep');
+    assert.doesNotThrow(() => assertCleanReleasePreflight(repo));
+    fs.writeFileSync('charts/headlamp/templates/xDS_Store', 'rendered');
+    assert.throws(() => assertCleanReleasePreflight(repo), /xDS_Store/);
+  });
+
+  it('allows Helm-excluded scratch files while protecting direct inputs and outputs', () => {
+    fs.writeFileSync('charts/headlamp/.helmignore', '.DS_Store\n*.tmp\n/cache/\n');
+    fs.writeFileSync('.gitignore', '.DS_Store\n*.tmp\n');
+    gitInRepo('add', '.gitignore', 'charts/headlamp/.helmignore');
+    gitInRepo('commit', '-qm', 'Ignore chart scratch files');
+    fs.mkdirSync('charts/headlamp/templates', { recursive: true });
+    fs.writeFileSync('charts/headlamp/templates/.DS_Store', 'keep');
+    fs.writeFileSync('charts/headlamp/templates/local.tmp', 'keep');
+    assert.doesNotThrow(() => assertCleanReleasePreflight(repo));
+    fs.writeFileSync('charts/headlamp/tests/expected_templates/local.tmp', 'output');
+    assert.throws(() => assertCleanReleasePreflight(repo), /expected_templates/);
+    fs.unlinkSync('charts/headlamp/tests/expected_templates/local.tmp');
+    fs.mkdirSync('charts/headlamp/tests/test_cases', { recursive: true });
+    fs.writeFileSync('charts/headlamp/tests/test_cases/local.tmp', 'direct input');
+    assert.throws(() => assertCleanReleasePreflight(repo), /test_cases/);
+  });
+
+  it('rejects files beneath a directory blocking the lockfile path', () => {
+    gitInRepo('rm', 'app/package-lock.json');
+    gitInRepo('commit', '-qm', 'Remove lockfile');
+    fs.mkdirSync('app/package-lock.json');
+    fs.writeFileSync('app/package-lock.json/note', 'keep');
+    assert.throws(() => assertCleanReleasePreflight(repo), /app\/package-lock.json\/note/);
+    assert.equal(fs.readFileSync('app/package-lock.json/note', 'utf8'), 'keep');
+  });
+  for (const input of ['values.yaml', 'templates/deployment.yaml', 'tests/test_cases/custom.yaml']) {
+    it(`rejects unstaged Helm input edits in ${input}`, () => {
+      const file = path.join('charts/headlamp', input);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'original');
+      gitInRepo('add', file);
+      gitInRepo('commit', '-qm', 'Add Helm input');
+      fs.writeFileSync(file, 'local change');
+      assert.throws(() => assertCleanReleasePreflight(repo), /Helm inputs/);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'local change');
+      assert.equal(gitInRepo('diff', '--cached', '--name-only'), '');
+    });
+  }
+
+  it('rejects direct invocation with staged unrelated changes before git add', t => {
+    try {
+      const stagedPath = path.join(repo, 'unrelated file.txt');
+      fs.writeFileSync(stagedPath, 'staged content\n');
+      gitInRepo('add', 'unrelated file.txt');
+      fs.writeFileSync(
+        path.join(repo, 'app', 'package.json'),
+        JSON.stringify({ version: '1.2.3' }) + '\n'
+      );
+
+      const headBefore = gitInRepo('rev-parse', 'HEAD').trim();
+      const cachedDiffBefore = gitInRepo('diff', '--cached', '--binary');
+
+      const errors = t.mock.method(console, 'error', () => {});
+      const stopped = new Error('exit');
+      const exit = t.mock.method(process, 'exit', () => {
+        throw stopped;
+      });
+
+      assert.throws(() => commitVersionChange('1.2.3'), error => error === stopped);
+      assert.deepEqual(exit.mock.calls[0].arguments, [1]);
+      assert.match(
+        errors.mock.calls.map(c => c.arguments.join(' ')).join('\n'),
+        /unrelated file\.txt/
+      );
+      assert.equal(gitInRepo('rev-parse', 'HEAD').trim(), headBefore);
+      assert.equal(gitInRepo('diff', '--cached', '--binary'), cachedDiffBefore);
+      assert.equal(fs.readFileSync(stagedPath, 'utf-8'), 'staged content\n');
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('commits only release paths when index is clean', t => {
+    try {
+      t.mock.method(console, 'log', () => {});
+      fs.writeFileSync(
+        path.join(repo, 'app', 'package.json'),
+        JSON.stringify({ version: '1.2.3' }) + '\n'
+      );
+      fs.writeFileSync(path.join(repo, 'unrelated file.txt'), 'unstaged\n');
+      fs.writeFileSync(path.join(repo, 'untracked note.txt'), 'untracked\n');
+
+      commitVersionChange('1.2.3');
+
+      const committed = gitInRepo(
+        'diff-tree',
+        '--no-commit-id',
+        '--name-status',
+        '-r',
+        '-z',
+        'HEAD'
+      );
+      assert.equal(committed, 'M\0app/package.json\0');
+      assert.equal(fs.readFileSync(path.join(repo, 'unrelated file.txt'), 'utf-8'), 'unstaged\n');
+      assert.equal(fs.readFileSync(path.join(repo, 'untracked note.txt'), 'utf-8'), 'untracked\n');
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('parses filenames with spaces using NUL-delimited git status', () => {
+    try {
+      fs.writeFileSync(
+        path.join(repo, 'charts', 'headlamp', 'tests', 'expected_templates', 'extra file.yaml'),
+        'extra\n'
+      );
+      const entries = getGitStatusEntries(repo);
+      assert.ok(
+        entries.some(
+          e =>
+            e.path === 'charts/headlamp/tests/expected_templates/extra file.yaml' &&
+            e.indexStatus === '?'
+        )
+      );
+      assert.throws(() => assertCleanReleasePreflight(repo), /extra file\.yaml/);
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
