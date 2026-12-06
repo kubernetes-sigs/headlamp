@@ -4072,10 +4072,26 @@ func (c *HeadlampConfig) drainNodePods(
 			fmt.Sprintf("node drain: failed to evict %d pod(s): %s",
 				len(evictErrors), strings.Join(evictErrors, "; ")))
 
-		finish(fmt.Sprintf("error: failed to evict %d pod(s)", len(evictErrors)))
+		finish(evictErrorStatus(evictErrors))
 	} else {
 		finish("success")
 	}
+}
+
+// maxPodsInDrainStatus is how many of the pods that could not be evicted the drain status names.
+const maxPodsInDrainStatus = 5
+
+// evictErrorStatus is the final status of a drain that could not evict some pods. The status ends up
+// in a notification, so when there are many pods it only names the first ones. The log has them all.
+func evictErrorStatus(evictErrors []string) string {
+	named := evictErrors[:min(len(evictErrors), maxPodsInDrainStatus)]
+	status := fmt.Sprintf("error: failed to evict %d pod(s): %s", len(evictErrors), strings.Join(named, "; "))
+
+	if rest := len(evictErrors) - len(named); rest > 0 {
+		status += fmt.Sprintf("; and %d more", rest)
+	}
+
+	return status
 }
 
 func filterDrainPods(pods []corev1.Pod) ([]*corev1.Pod, []string) {

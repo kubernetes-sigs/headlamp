@@ -1685,7 +1685,8 @@ func TestDrainNodePodDeletionFailure(t *testing.T) {
 
 	assert.True(t, strings.HasPrefix(status, "error:"),
 		"expected error status, got: %s", status)
-	assert.Contains(t, status, "failed to evict")
+	assert.Contains(t, status,
+		"failed to evict 1 pod(s): kube-system/pod-fail: eviction webhook denied the request")
 }
 
 func TestDrainNodeAllPodsDeletedSuccessfully(t *testing.T) {
@@ -2132,7 +2133,20 @@ func TestDrainNodeFailsWhenPDBBlocksUntilTimeout(t *testing.T) {
 	})
 
 	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
-	assert.Equal(t, "error: failed to evict 1 pod(s)", waitForDrainStatus(t, testCache, cacheKey))
+	assert.Equal(t,
+		"error: failed to evict 1 pod(s): default/pdb-pod: would violate the pod's disruption budget",
+		waitForDrainStatus(t, testCache, cacheKey))
+}
+
+func TestEvictErrorStatusNamesTheFirstPods(t *testing.T) {
+	podErrors := []string{"a/1: x", "a/2: x", "a/3: x", "a/4: x", "a/5: x", "a/6: x", "a/7: x"}
+
+	assert.Equal(t,
+		"error: failed to evict 5 pod(s): a/1: x; a/2: x; a/3: x; a/4: x; a/5: x",
+		evictErrorStatus(podErrors[:5]))
+	assert.Equal(t,
+		"error: failed to evict 7 pod(s): a/1: x; a/2: x; a/3: x; a/4: x; a/5: x; and 2 more",
+		evictErrorStatus(podErrors))
 }
 
 //nolint:funlen // Test verifies cluster cookie resolution with custom-named contexts
@@ -2272,7 +2286,9 @@ func TestDrainNodeFailsWhenEvictedPodNeverTerminates(t *testing.T) {
 	})
 
 	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
-	assert.Equal(t, "error: failed to evict 1 pod(s)", waitForDrainStatus(t, testCache, cacheKey))
+	assert.Equal(t,
+		"error: failed to evict 1 pod(s): default/pdb-pod: still terminating after 100ms",
+		waitForDrainStatus(t, testCache, cacheKey))
 }
 
 // A pod that was recreated under the same name, with a different UID, is not the pod being drained:
@@ -2454,7 +2470,11 @@ func TestDrainNodeStopsEvictingAtTheDeadline(t *testing.T) {
 	})
 
 	c.drainNode(context.Background(), fakeClient, "test-node", "test-cluster")
-	assert.Equal(t, "error: failed to evict 3 pod(s)", waitForDrainStatus(t, testCache, cacheKey))
+	assert.Equal(t,
+		"error: failed to evict 3 pod(s): default/pdb-pod: would violate the pod's disruption budget; "+
+			"default/second: timed out before the eviction was attempted; "+
+			"default/third: timed out before the eviction was attempted",
+		waitForDrainStatus(t, testCache, cacheKey))
 	assert.Equal(t, int32(1), attempts.Load(), "no eviction may be started after the deadline")
 }
 
@@ -2491,7 +2511,7 @@ func TestDrainNodeReportsInProgressWhileBlocked(t *testing.T) {
 	}, 150*time.Millisecond, 10*time.Millisecond, "the status must stay in progress while evictions are blocked")
 
 	// let the drain finish, so that it is not still running when the timings are restored
-	assert.Equal(t, "error: failed to evict 1 pod(s)", waitForDrainStatus(t, testCache, cacheKey))
+	assert.Contains(t, waitForDrainStatus(t, testCache, cacheKey), "failed to evict 1 pod(s)")
 }
 
 // A request to the API server can take longer than the cache TTL, so the status is renewed on its own
