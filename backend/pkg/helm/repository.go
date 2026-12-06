@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -249,13 +250,44 @@ func writeJSONResponse(w http.ResponseWriter, status int, data interface{}) {
 	}
 }
 
+const maxRepoRequestBodySize int64 = 1 * 1024 * 1024
+
+func decodeRepoRequestBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRepoRequestBodySize)
+	decoder := json.NewDecoder(r.Body)
+
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+
+	// Read through EOF so trailing whitespace cannot bypass the body limit.
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+
+		return errors.New("request body must contain a single JSON value")
+	}
+
+	return nil
+}
+
+func repoBodyDecodeStatus(err error) int {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+
+	return http.StatusBadRequest
+}
+
 func (h *Handler) AddRepo(w http.ResponseWriter, r *http.Request) {
 	var request AddUpdateRepoRequest
 
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := decodeRepoRequestBody(w, r, &request)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "parsing request")
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), repoBodyDecodeStatus(err))
 
 		return
 	}
@@ -485,10 +517,10 @@ func updateRepositoryWithRequest(request AddUpdateRepoRequest, settings *cli.Env
 func (h *Handler) UpdateRepository(w http.ResponseWriter, r *http.Request) {
 	var request AddUpdateRepoRequest
 
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := decodeRepoRequestBody(w, r, &request)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "parsing request")
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), repoBodyDecodeStatus(err))
 
 		return
 	}
