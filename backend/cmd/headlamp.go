@@ -1672,29 +1672,18 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		if err := auth.CacheRefreshTokenWithBinding(
+		if err := auth.CacheRefreshTokenWithBindingAndOwner(
 			context.Background(),
 			config.Cache,
 			rawUserToken,
 			oauth2Token.RefreshToken,
 			oauthConfig.Binding,
-		); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
-			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
-
-			return
-		}
-
-		if err := auth.CacheOIDCRefreshOwner(
-			context.Background(),
-			config.Cache,
-			rawUserToken,
 			oauthConfig.Config.ClientID,
 			oauthConfig.IssuerURL,
 			time.Duration(config.SessionTTL)*time.Second,
 		); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
-			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)
+			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
+			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
 
 			return
 		}
