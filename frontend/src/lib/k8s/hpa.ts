@@ -23,18 +23,21 @@ export interface CrossVersionObjectReference {
   name: string;
 }
 
+/** A metric's label selector, in the shape `metricIdentifierKey` serializes. */
+interface MetricSelector {
+  matchLabels?: {
+    [key: string]: string;
+  };
+  matchExpressions?: {
+    key: string;
+    operator: string;
+    values?: string[];
+  }[];
+}
+
 interface MetricIdentifier {
   name: string;
-  selector: {
-    matchLabels: {
-      [key: string]: string;
-    };
-    matchExpressions: {
-      key: string;
-      operator: string;
-      values: string[];
-    };
-  };
+  selector?: MetricSelector;
 }
 
 interface MetricValueStatus {
@@ -201,6 +204,127 @@ interface HPAMetrics {
   shortValue: string;
 }
 
+type HpaCurrentMetric = NonNullable<HpaStatus['currentMetrics']>[number];
+
+interface MetricIdentifierKey {
+  name: string;
+  container: string;
+  selector: string | undefined;
+  describedObject: string | undefined;
+}
+
+/**
+ * Serialize a label selector so that two metric sources can be compared.
+ *
+ * The order of a selector's fields is not significant, so labels and
+ * expressions are sorted before they are compared.
+ */
+function labelSelectorKey(selector?: MetricSelector): string | undefined {
+  if (!selector) {
+    return undefined;
+  }
+
+  const labels = Object.entries(selector.matchLabels ?? {})
+    .map(([key, value]) => `${key}=${value}`)
+    .sort();
+  const expressions = (selector.matchExpressions ?? [])
+    .map(expression => {
+      const values = [...(expression.values ?? [])].sort().join(',');
+      return `${expression.key} ${expression.operator} ${values}`;
+    })
+    .sort();
+
+  return [...labels, ...expressions].join(';');
+}
+
+/**
+ * Read the identity of a metric from either side of the HPA object.
+ *
+ * `spec.metrics[]` and `status.currentMetrics[]` carry the same identifiers in
+ * different shapes, so both are flattened to one comparable key. A name alone
+ * does not identify a metric: External and Pods metrics of the same name can
+ * watch different selectors, and Object metrics can describe different objects,
+ * so the selector and the described object are part of the identity as well.
+ */
+function metricIdentifierKey(source: {
+  external?: { metric?: MetricIdentifier };
+  object?: { metric?: MetricIdentifier; describedObject?: CrossVersionObjectReference };
+  pods?: { metric?: MetricIdentifier };
+  resource?: { name?: string };
+  containerResource?: { container?: string; name?: string };
+}): MetricIdentifierKey {
+  if (source.resource) {
+    return {
+      name: source.resource.name ?? '',
+      container: '',
+      selector: undefined,
+      describedObject: undefined,
+    };
+  }
+  if (source.containerResource) {
+    return {
+      name: source.containerResource.name ?? '',
+      container: source.containerResource.container ?? '',
+      selector: undefined,
+      describedObject: undefined,
+    };
+  }
+
+  const metric = source.pods?.metric ?? source.object?.metric ?? source.external?.metric;
+  const described = source.object?.describedObject;
+
+  return {
+    name: metric?.name ?? '',
+    container: '',
+    selector: labelSelectorKey(metric?.selector),
+    describedObject: described ? `${described.apiVersion}/${described.kind}/${described.name}` : undefined,
+  };
+}
+
+/**
+ * Find the status entry that belongs to a spec metric.
+ *
+ * The API does not keep `status.currentMetrics` in the order of `spec.metrics`,
+ * and it omits entries whose provider is not ready, so pairing them by array
+ * index reports one metric's value under another metric's target.
+ */
+export function findCurrentMetric(
+  spec: HpaSpec['metrics'][number],
+  currentMetrics: HpaStatus['currentMetrics'] | undefined
+): HpaCurrentMetric | undefined {
+  const wanted = metricIdentifierKey(spec);
+
+  return (currentMetrics ?? []).find(entry => {
+    if (entry.type !== spec.type) {
+      return false;
+    }
+    const candidate = metricIdentifierKey(entry);
+
+    if (candidate.name !== wanted.name || candidate.container !== wanted.container) {
+      return false;
+    }
+    /* Older objects and hand-written fixtures can omit a discriminator, so it
+     * only decides between entries when both sides describe one. An explicitly
+     * empty selector is a discriminator too: it selects every series. */
+    if (
+      candidate.selector !== undefined &&
+      wanted.selector !== undefined &&
+      candidate.selector !== wanted.selector
+    ) {
+      return false;
+    }
+    if (
+      candidate.describedObject !== undefined &&
+      wanted.describedObject !== undefined &&
+      candidate.describedObject !== wanted.describedObject
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
 class HPA extends KubeObject<KubeHPA> {
   static kind = 'HorizontalPodAutoscaler';
   static apiName = 'horizontalpodautoscalers';
@@ -233,7 +357,7 @@ class HPA extends KubeObject<KubeHPA> {
     const specMetrics = this.spec?.metrics || [];
     for (let iter = 0; iter < specMetrics.length; iter++) {
       const spec = specMetrics[iter];
-      const status = this.status?.currentMetrics?.[iter];
+      const status = findCurrentMetric(spec, this.status?.currentMetrics);
       switch (spec.type) {
         case 'External':
           {
