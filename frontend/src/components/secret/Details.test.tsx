@@ -91,13 +91,20 @@ function makeSecret(
   update: (updated: KubeSecret) => Promise<unknown> = vi
     .fn<(updated: KubeSecret) => Promise<unknown>>()
     .mockResolvedValue({}),
-  resourceVersion?: string
+  resourceVersion?: string,
+  identity?: { name?: string; namespace?: string; cluster?: string; uid?: string }
 ) {
-  const metadata = resourceVersion
-    ? { name: 'my-secret', namespace: 'default', resourceVersion }
-    : { name: 'my-secret', namespace: 'default' };
+  const name = identity?.name ?? 'my-secret';
+  const namespace = identity?.namespace ?? 'default';
+  const metadata = {
+    name,
+    namespace,
+    ...(resourceVersion ? { resourceVersion } : {}),
+    ...(identity?.uid ? { uid: identity.uid } : {}),
+  };
 
   return {
+    ...(identity?.cluster ? { cluster: identity.cluster } : {}),
     metadata,
     type: 'Opaque',
     data,
@@ -875,5 +882,205 @@ describe('SecretDetails', () => {
       </TestContext>
     );
     expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-A');
+  });
+
+  it('resets editor state when switching to a different Secret so unsaved edits from A cannot be saved to B', async () => {
+    const updateA = vi.fn<(updated: KubeSecret) => Promise<unknown>>().mockResolvedValue({});
+    const updateB = vi.fn<(updated: KubeSecret) => Promise<unknown>>().mockResolvedValue({});
+
+    const secretA = makeSecret({ apiKey: Base64.encode('secret-a-val') }, updateA, 'rv-a1', {
+      cluster: 'cluster-a',
+      namespace: 'ns-a',
+      name: 'secret-a',
+    });
+    const view = renderSecretSection(secretA);
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'unsaved-from-a' } });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('unsaved-from-a');
+
+    // Switch to Secret B (different namespace/name)
+    const secretB = makeSecret({ apiKey: Base64.encode('secret-b-val') }, updateB, 'rv-b1', {
+      cluster: 'cluster-a',
+      namespace: 'ns-b',
+      name: 'secret-b',
+    });
+    view.rerender(
+      <TestContext>
+        <SectionHost item={secretB} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('secret-b-val');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await Promise.resolve();
+    });
+    expect(updateA).not.toHaveBeenCalled();
+    expect(updateB).toHaveBeenCalledTimes(1);
+    expect(updateB.mock.calls[0][0].data.apiKey).toBe(Base64.encode('secret-b-val'));
+
+    // Also verify switching clusters with same namespace/name remounts cleanly
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'unsaved-cluster-a' } });
+    const secretBCluster2 = makeSecret(
+      { apiKey: Base64.encode('cluster-b-val') },
+      updateB,
+      'rv-b2',
+      {
+        cluster: 'cluster-b',
+        namespace: 'ns-b',
+        name: 'secret-b',
+      }
+    );
+    view.rerender(
+      <TestContext>
+        <SectionHost item={secretBCluster2} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('cluster-b-val');
+  });
+
+  it('ignores delayed watch A by saved revision after B watch confirmation, while accepting external rollback to A', async () => {
+    const resolvers: Array<(res: KubeSecret) => void> = [];
+    const update = vi.fn<(updated: KubeSecret) => Promise<KubeSecret>>(
+      () =>
+        new Promise<KubeSecret>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old-value') }, update, 'rv-0')
+    );
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Ordering 1: Save A succeeds first (returning rv-save-a), then Save B succeeds (rv-save-b)
+    await act(async () => {
+      resolvers[0](makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-save-a').jsonData);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolvers[1](makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b').jsonData);
+      await Promise.resolve();
+    });
+
+    // Watch confirms B
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // Delayed watch A with its superseded revision rv-save-a must be ignored
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-save-a')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // Genuine external rollback to value-A with a new revision rv-ext-a must be accepted
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-ext-a')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-A');
+  });
+
+  it('ignores delayed watch A when B watch confirmation arrives before A callback resolves, while accepting external rollback to A', async () => {
+    const resolvers: Array<(res: KubeSecret) => void> = [];
+    const update = vi.fn<(updated: KubeSecret) => Promise<KubeSecret>>(
+      () =>
+        new Promise<KubeSecret>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old-value') }, update, 'rv-0')
+    );
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Ordering 2: Save B succeeds and Watch confirms B BEFORE Save A callback resolves
+    await act(async () => {
+      resolvers[1](makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b').jsonData);
+      await Promise.resolve();
+    });
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // Save A callback resolves afterward with rv-save-a
+    await act(async () => {
+      resolvers[0](makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-save-a').jsonData);
+      await Promise.resolve();
+    });
+
+    // Delayed watch A with rv-save-a arrives after A's callback: must be ignored
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-save-a')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // Genuine external rollback to value-A with a new revision rv-ext-a must be accepted
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-A') }, update, 'rv-ext-a')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-A');
+  });
+
+  it('does not let pre-submission external snapshot C overwrite newly saved B before watch confirmation', async () => {
+    let resolveSave!: () => void;
+    const update = vi.fn<(updated: KubeSecret) => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolveSave = resolve;
+        })
+    );
+
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old-value') }, update, 'rv-0')
+    );
+
+    // User edits to B
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // External value C arrives while user is editing B
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('external-C') }, update, 'rv-ext-c')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // User saves B, and save B succeeds before watch delivers B
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await act(async () => {
+      resolveSave();
+      await Promise.resolve();
+    });
+
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
   });
 });

@@ -35,7 +35,18 @@ interface SecretDataSectionProps {
   resource: Secret;
 }
 
+function getSecretIdentityKey(item: Secret): string {
+  const cluster = (item as Secret & { cluster?: string }).cluster ?? '';
+  return `${cluster}\0${item.metadata?.namespace ?? ''}\0${item.metadata?.name ?? ''}\0${
+    item.metadata?.uid ?? ''
+  }`;
+}
+
 function SecretDataSection({ resource: item }: SecretDataSectionProps) {
+  return <SecretDataSectionContent key={getSecretIdentityKey(item)} resource={item} />;
+}
+
+function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
   const { t } = useTranslation();
   const dispatch: AppDispatch = useDispatch();
 
@@ -48,8 +59,9 @@ function SecretDataSection({ resource: item }: SecretDataSectionProps) {
   const lastItemDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
   const lastResourceVersionRef = React.useRef<string | undefined>(item.metadata?.resourceVersion);
   const pendingSavedDataRef = React.useRef<Record<string, string> | null>(null);
+  const pendingSavedRVRef = React.useRef<string | undefined>(undefined);
   const inFlightSavesRef = React.useRef<Map<number, Record<string, string>>>(new Map());
-  const supersededSavesRef = React.useRef<Map<number, Record<string, string>>>(new Map());
+  const supersededRevisionsRef = React.useRef<Set<string>>(new Set());
   const saveSeqRef = React.useRef(0);
 
   React.useEffect(() => {
@@ -63,17 +75,24 @@ function SecretDataSection({ resource: item }: SecretDataSectionProps) {
       return;
     }
 
-    if (newRV) {
-      lastResourceVersionRef.current = newRV;
-    }
-
     if (_.isEqual(newData, lastItemDataRef.current)) {
       return;
     }
 
-    if (pendingSavedDataRef.current !== null && _.isEqual(newData, pendingSavedDataRef.current)) {
+    if (newRV && supersededRevisionsRef.current.has(newRV)) {
+      return;
+    }
+
+    if (
+      pendingSavedDataRef.current !== null &&
+      (_.isEqual(newData, pendingSavedDataRef.current) ||
+        (newRV !== undefined && newRV === pendingSavedRVRef.current))
+    ) {
       pendingSavedDataRef.current = null;
-      supersededSavesRef.current.clear();
+      pendingSavedRVRef.current = undefined;
+      if (newRV) {
+        lastResourceVersionRef.current = newRV;
+      }
       lastItemDataRef.current = _.cloneDeep(newData);
       if (!isDirty) {
         dataRef.current = newData;
@@ -85,26 +104,21 @@ function SecretDataSection({ resource: item }: SecretDataSectionProps) {
 
     for (const [seq, prev] of inFlightSavesRef.current.entries()) {
       if (seq < saveSeqRef.current && _.isEqual(newData, prev)) {
-        lastItemDataRef.current = _.cloneDeep(newData);
         return;
       }
     }
 
-    for (const [seq, prev] of supersededSavesRef.current.entries()) {
-      if (_.isEqual(newData, prev)) {
-        supersededSavesRef.current.delete(seq);
-        lastItemDataRef.current = _.cloneDeep(newData);
-        return;
-      }
+    if (newRV) {
+      lastResourceVersionRef.current = newRV;
     }
+    lastItemDataRef.current = _.cloneDeep(newData);
 
     if (!isDirty) {
       pendingSavedDataRef.current = null;
-      supersededSavesRef.current.clear();
+      pendingSavedRVRef.current = undefined;
       dataRef.current = newData;
       setData(newData);
       lastDataRef.current = newData;
-      lastItemDataRef.current = _.cloneDeep(newData);
     }
   }, [item, isDirty]);
 
@@ -123,47 +137,65 @@ function SecretDataSection({ resource: item }: SecretDataSectionProps) {
     const savedData = _.cloneDeep(dataRef.current);
     inFlightSavesRef.current.set(seq, savedData);
     pendingSavedDataRef.current = savedData;
+    pendingSavedRVRef.current = undefined;
     const updatedSecret: KubeSecret = { ...item.jsonData, data: savedData };
+    let updatedResourceVersion: string | undefined;
     dispatch(
-      clusterAction(() => item.update(updatedSecret), {
-        startMessage: t('translation|Applying changes to {{ itemName }}…', {
-          itemName: item.metadata.name,
-        }),
-        cancelledMessage: t('translation|Cancelled changes to {{ itemName }}.', {
-          itemName: item.metadata.name,
-        }),
-        successMessage: t('translation|Applied changes to {{ itemName }}.', {
-          itemName: item.metadata.name,
-        }),
-        errorMessage: t('translation|Failed to apply changes to {{ itemName }}.', {
-          itemName: item.metadata.name,
-        }),
-        onSuccess: () => {
-          inFlightSavesRef.current.delete(seq);
-          if (seq !== saveSeqRef.current) {
-            supersededSavesRef.current.set(seq, savedData);
-            return;
-          }
-          lastDataRef.current = savedData;
-          setIsDirty(!_.isEqual(dataRef.current, savedData));
+      clusterAction(
+        async () => {
+          const result = (await item.update(updatedSecret)) as KubeSecret | undefined;
+          updatedResourceVersion = result?.metadata?.resourceVersion;
+          return result;
         },
-        onError: () => {
-          inFlightSavesRef.current.delete(seq);
-          supersededSavesRef.current.delete(seq);
-          if (seq === saveSeqRef.current) {
-            pendingSavedDataRef.current = null;
-            setIsDirty(computeIsDirty(dataRef.current));
-          }
-        },
-        onCancelled: () => {
-          inFlightSavesRef.current.delete(seq);
-          supersededSavesRef.current.delete(seq);
-          if (seq === saveSeqRef.current) {
-            pendingSavedDataRef.current = null;
-            setIsDirty(computeIsDirty(dataRef.current));
-          }
-        },
-      })
+        {
+          startMessage: t('translation|Applying changes to {{ itemName }}…', {
+            itemName: item.metadata.name,
+          }),
+          cancelledMessage: t('translation|Cancelled changes to {{ itemName }}.', {
+            itemName: item.metadata.name,
+          }),
+          successMessage: t('translation|Applied changes to {{ itemName }}.', {
+            itemName: item.metadata.name,
+          }),
+          errorMessage: t('translation|Failed to apply changes to {{ itemName }}.', {
+            itemName: item.metadata.name,
+          }),
+          onSuccess: () => {
+            inFlightSavesRef.current.delete(seq);
+            if (seq !== saveSeqRef.current) {
+              if (updatedResourceVersion) {
+                supersededRevisionsRef.current.add(updatedResourceVersion);
+                if (supersededRevisionsRef.current.size > 50) {
+                  const oldest = supersededRevisionsRef.current.values().next().value;
+                  if (oldest !== undefined) {
+                    supersededRevisionsRef.current.delete(oldest);
+                  }
+                }
+              }
+              return;
+            }
+            lastDataRef.current = savedData;
+            pendingSavedRVRef.current = updatedResourceVersion;
+            setIsDirty(!_.isEqual(dataRef.current, savedData));
+          },
+          onError: () => {
+            inFlightSavesRef.current.delete(seq);
+            if (seq === saveSeqRef.current) {
+              pendingSavedDataRef.current = null;
+              pendingSavedRVRef.current = undefined;
+              setIsDirty(computeIsDirty(dataRef.current));
+            }
+          },
+          onCancelled: () => {
+            inFlightSavesRef.current.delete(seq);
+            if (seq === saveSeqRef.current) {
+              pendingSavedDataRef.current = null;
+              pendingSavedRVRef.current = undefined;
+              setIsDirty(computeIsDirty(dataRef.current));
+            }
+          },
+        }
+      )
     );
   };
 
