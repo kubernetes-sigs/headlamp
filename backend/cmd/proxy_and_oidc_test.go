@@ -1357,11 +1357,12 @@ users:
 
 		store := kubeconfig.NewContextStore()
 		require.NoError(t, store.AddContext(&kubeconfig.Context{
-			Name:           "ctx1",
-			Source:         kubeconfig.DynamicCluster,
-			KubeConfigPath: kcPath,
-			KubeContext:    &api.Context{Cluster: "c1", AuthInfo: "u1"},
-			Cluster:        &api.Cluster{Server: "https://example.com"},
+			Name:                  "ctx1",
+			Source:                kubeconfig.DynamicCluster,
+			KubeConfigPath:        kcPath,
+			KubeConfigContextName: "ctx1",
+			KubeContext:           &api.Context{Cluster: "c1", AuthInfo: "u1"},
+			Cluster:               &api.Cluster{Server: "https://example.com"},
 		}))
 
 		hc2 := &HeadlampConfig{
@@ -1608,7 +1609,7 @@ func TestOIDCLogoutAndTokenHelpers(t *testing.T) {
 		kCtx := &kubeconfig.Context{Name: "c1", AuthInfo: &api.AuthInfo{}}
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", "Bearer my-tok")
-		applyRequestTokenToContext(req, "c1", kCtx)
+		(&HeadlampConfig{}).applyRequestTokenToContext(req, "c1", kCtx)
 		assert.Equal(t, "my-tok", kCtx.AuthInfo.Token)
 	})
 

@@ -1,0 +1,397 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package portforward //nolint:testpackage // Exercises unexported upgrade construction.
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	gwebsocket "github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/util/httpstream"                     //nolint:staticcheck // client-go compatibility test server.
+	httpstreamspdy "k8s.io/apimachinery/pkg/util/httpstream/spdy" //nolint:staticcheck // client-go compatibility test server.
+	"k8s.io/client-go/rest"
+	clientportforward "k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/transport/spdy"
+)
+
+func TestValidatedUpgradeTransportsUseConfigDialer(t *testing.T) {
+	dialErr := errors.New("validated dialer called")
+	config := &rest.Config{
+		Host: "https://public.example",
+		TLSClientConfig: rest.TLSClientConfig{
+			Insecure: true,
+		},
+	}
+	config.Dial = func(context.Context, string, string) (net.Conn, error) {
+		return nil, dialErr
+	}
+
+	t.Run("SPDY", func(t *testing.T) {
+		roundTripper, _, err := validatedSPDYRoundTripperFor(config)
+		require.NoError(t, err)
+		request, err := http.NewRequestWithContext(
+			t.Context(), http.MethodPost,
+			"https://public.example/api/v1/namespaces/default/pods/p/portforward", nil)
+		require.NoError(t, err)
+
+		response, err := roundTripper.RoundTrip(request)
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
+
+		require.ErrorIs(t, err, dialErr)
+	})
+
+	t.Run("WebSocket", func(t *testing.T) {
+		roundTripper, _, err := validatedWebSocketRoundTripperFor(config)
+		require.NoError(t, err)
+		request, err := http.NewRequestWithContext(
+			t.Context(), http.MethodGet,
+			"https://public.example/api/v1/namespaces/default/pods/p/portforward", nil)
+		require.NoError(t, err)
+		request.Header.Set("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
+
+		response, err := roundTripper.RoundTrip(request)
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
+
+		require.ErrorIs(t, err, dialErr)
+	})
+}
+
+func TestValidatedSPDYUpgradeUsesDialAndAuthorization(t *testing.T) {
+	var authorization string
+
+	upgraded := make(chan httpstream.Connection, 1)
+	upgrader := httpstreamspdy.NewResponseUpgrader()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		if _, err := httpstream.Handshake(
+			r, w, []string{clientportforward.PortForwardProtocolV1Name},
+		); err != nil {
+			t.Errorf("SPDY handshake failed: %v", err)
+			return
+		}
+
+		upgraded <- upgrader.UpgradeResponse(w, r, nil)
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, streamUpgrader, err := validatedSPDYRoundTripperFor(config)
+	require.NoError(t, err)
+	fullURL, err := url.Parse(
+		server.URL + "/api/v1/namespaces/default/pods/pod/portforward")
+	require.NoError(t, err)
+
+	dialer := spdy.NewDialer(
+		streamUpgrader, &http.Client{Transport: roundTripper}, http.MethodPost, fullURL)
+
+	connection, protocol, err := dialer.Dial(clientportforward.PortForwardProtocolV1Name)
+	require.NoError(t, err)
+	require.Equal(t, clientportforward.PortForwardProtocolV1Name, protocol)
+
+	_ = connection.Close()
+
+	require.Equal(t, "Bearer connection-token", authorization)
+
+	select {
+	case serverConnection := <-upgraded:
+		_ = serverConnection.Close()
+	case <-time.After(time.Second):
+		t.Fatal("SPDY server did not complete upgrade")
+	}
+}
+
+func TestValidatedWebSocketUpgradeUsesDialAndAuthentication(t *testing.T) {
+	authorization := ""
+	wsUpgrader := gwebsocket.Upgrader{
+		Subprotocols: []string{"v5.channel.k8s.io"},
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		conn, err := wsUpgrader.Upgrade(w, r, nil)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, holder, err := validatedWebSocketRoundTripperFor(config)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet,
+		server.URL+"/gateway/api/v1/namespaces/default/pods/pod/portforward", nil)
+	require.NoError(t, err)
+	request.Header.Set("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
+
+	response, err := roundTripper.RoundTrip(request)
+	require.NoError(t, err)
+
+	if response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	require.NotNil(t, holder.Connection())
+	_ = holder.Connection().Close()
+
+	require.Equal(t, "Bearer connection-token", authorization)
+}
+
+func TestValidatedWebSocketRejectsUnnegotiatedSubprotocol(t *testing.T) {
+	wsUpgrader := gwebsocket.Upgrader{
+		Subprotocols: []string{"other.protocol"},
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := wsUpgrader.Upgrade(w, r, nil)
+		require.NoError(t, err)
+
+		_ = conn.Close()
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, _, err := validatedWebSocketRoundTripperFor(config)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, server.URL+"/gateway", nil)
+	require.NoError(t, err)
+	request.Header.Set("Sec-WebSocket-Protocol", "expected.protocol")
+
+	response, err := roundTripper.RoundTrip(request)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	require.Error(t, err)
+}
+
+func TestValidatedWebSocketUpgradeHasHandshakeTimeout(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(
+		_ http.ResponseWriter, r *http.Request,
+	) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, _, err := validatedWebSocketRoundTripperForTimeout(
+		config, 100*time.Millisecond)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, server.URL+"/gateway", nil)
+	require.NoError(t, err)
+	request.Header.Set("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
+
+	response, err := roundTripper.RoundTrip(request)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	require.Error(t, err)
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("stalled upgrade did not reach the server")
+	}
+}
+
+func TestValidatedWebSocketFallbackUsesSPDY(t *testing.T) {
+	upgraded := make(chan httpstream.Connection, 1)
+	spdyUpgrader := httpstreamspdy.NewResponseUpgrader()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "websocket" {
+			http.Error(w, "websocket unavailable", http.StatusForbidden)
+			return
+		}
+
+		if _, err := httpstream.Handshake(
+			r, w, []string{clientportforward.PortForwardProtocolV1Name},
+		); err != nil {
+			t.Errorf("SPDY handshake failed: %v", err)
+			return
+		}
+
+		upgraded <- spdyUpgrader.UpgradeResponse(w, r, nil)
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, streamUpgrader, err := validatedSPDYRoundTripperFor(config)
+	require.NoError(t, err)
+	fullURL, err := url.Parse(
+		server.URL + "/gateway/api/v1/namespaces/default/pods/pod/portforward")
+	require.NoError(t, err)
+
+	dialer := buildPortForwardDialer(
+		config, fullURL, streamUpgrader, roundTripper)
+
+	connection, protocol, err := dialer.Dial(clientportforward.PortForwardProtocolV1Name)
+	require.NoError(t, err)
+	require.Equal(t, clientportforward.PortForwardProtocolV1Name, protocol)
+
+	_ = connection.Close()
+
+	select {
+	case serverConnection := <-upgraded:
+		_ = serverConnection.Close()
+	case <-time.After(time.Second):
+		t.Fatal("SPDY fallback did not complete")
+	}
+}
+
+func TestValidatedSPDYOverWebSocketUpgradeUsesDialAndAuthorization(t *testing.T) {
+	const protocol = "portforward.k8s.io"
+
+	authorization := ""
+	upgraded := make(chan httpstream.Connection, 1)
+	wsUpgrader := gwebsocket.Upgrader{
+		Subprotocols: []string{
+			"SPDY/3.1+" + protocol,
+		},
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		websocketConn, err := wsUpgrader.Upgrade(w, r, nil)
+		require.NoError(t, err)
+
+		tunnel := clientportforward.NewTunnelingConnection("server", websocketConn)
+		connection, err := httpstreamspdy.NewServerConnection(tunnel, nil)
+		require.NoError(t, err)
+
+		upgraded <- connection
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	fullURL, err := url.Parse(
+		server.URL + "/gateway/api/v1/namespaces/default/pods/pod/portforward")
+	require.NoError(t, err)
+	dialer, err := newValidatedSPDYOverWebsocketDialer(fullURL, config)
+	require.NoError(t, err)
+
+	connection, selected, err := dialer.Dial(protocol)
+	require.NoError(t, err)
+	require.Equal(t, protocol, selected)
+
+	_ = connection.Close()
+
+	require.Equal(t, "Bearer connection-token", authorization)
+
+	select {
+	case serverConnection := <-upgraded:
+		_ = serverConnection.Close()
+	case <-time.After(time.Second):
+		t.Fatal("SPDY-over-WebSocket server did not complete")
+	}
+}
+
+func TestValidatedSPDYUpgradeHasHandshakeTimeout(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(
+		_ http.ResponseWriter, r *http.Request,
+	) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	config := validatedUpgradeConfig(server.URL)
+	roundTripper, _, err := validatedSPDYRoundTripperForTimeout(
+		config, 100*time.Millisecond)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost,
+		server.URL+"/api/v1/namespaces/default/pods/pod/portforward", nil)
+	require.NoError(t, err)
+
+	response, err := roundTripper.RoundTrip(request)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	require.Error(t, err)
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("stalled SPDY upgrade did not reach the server")
+	}
+}
+
+func TestValidatedSPDYUpgradeBoundsDialByHandshakeTimeout(t *testing.T) {
+	config := validatedUpgradeConfig("https://public.example")
+	dialContext := make(chan context.Context, 1)
+	config.Dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		dialContext <- ctx
+
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
+
+	roundTripper, _, err := validatedSPDYRoundTripperForTimeout(
+		config, 100*time.Millisecond)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost,
+		"https://public.example/api/v1/namespaces/default/pods/pod/portforward", nil)
+	require.NoError(t, err)
+
+	start := time.Now()
+	response, err := roundTripper.RoundTrip(request)
+	elapsed := time.Since(start)
+
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, elapsed, time.Second)
+
+	ctx := <-dialContext
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	require.WithinDuration(t, start.Add(100*time.Millisecond), deadline, 20*time.Millisecond)
+}
+
+func validatedUpgradeConfig(host string) *rest.Config {
+	return &rest.Config{
+		Host:        host,
+		BearerToken: "connection-token",
+		TLSClientConfig: rest.TLSClientConfig{
+			Insecure: true,
+		},
+		Proxy: func(*http.Request) (*url.URL, error) { return nil, nil },
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			var dialer net.Dialer
+
+			return dialer.DialContext(ctx, network, address)
+		},
+	}
+}

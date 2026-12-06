@@ -250,7 +250,7 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 	defined := lastDefinitions(definitions, ignoreFunc)
 	reloaded := lastLoaded(loaded, defined)
 
-	removeUnloadedContexts(kubeConfigStore, stored, defined, reloaded)
+	removeUnloadedContexts(kubeConfigStore, stored, source, defined, reloaded)
 
 	var errs []error
 
@@ -261,7 +261,9 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 		}
 
 		s := storedByName[name]
-		if s != nil && (s.Source == DynamicCluster || keepStoredContext(s, defined[name])) {
+		if s != nil && (s.Source != source ||
+			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
+			keepStoredContext(s, defined[name])) {
 			continue
 		}
 
@@ -284,9 +286,16 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
 // longer defined, or whose definition no longer loads, unless that is only
 // because a credential file it needs can't be used yet; see keepStoredContext.
-func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, defined, reloaded map[string]*Context) {
+func removeUnloadedContexts(
+	kubeConfigStore ContextStore,
+	stored []*Context,
+	source int,
+	defined, reloaded map[string]*Context,
+) {
 	for _, s := range stored {
-		if s.Source != KubeConfig || reloaded[s.Name] != nil {
+		if s.Source != source ||
+			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
+			reloaded[s.Name] != nil {
 			continue
 		}
 
@@ -437,7 +446,7 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 // any other change, such as a new server or credential file, is replaced, or
 // removed if it can't load, so the change applies and its files get watched.
 func keepStoredContext(stored, definition *Context) bool {
-	return stored.Source == KubeConfig && definition != nil &&
+	return stored.usesPersistedFileTransport() && definition != nil &&
 		sameConfig(stored, definition) && credentialFileUnavailable(definition)
 }
 

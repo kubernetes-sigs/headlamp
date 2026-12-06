@@ -22,7 +22,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -583,6 +585,81 @@ func TestHandleMultiplexerAuthAllowsUserScopedBackendCredentials(t *testing.T) {
 
 	_, err := cfg.KubeConfigStore.GetContext(statelessContextKey(cluster, userID))
 	require.NoError(t, err)
+}
+
+//nolint:funlen // Covers stateless bootstrap, trusted transition, cookie jar, and later bootstrap.
+func TestHandleMultiplexerAuthRequestsReconnectForStatelessOwnerCookie(t *testing.T) {
+	const cluster = "stateless"
+
+	cfg := newCmdTestConfig(t)
+	cfg.UseInCluster = true
+	cfg.EnableDynamicClusters = true
+	cfg.KubeConfigStore = kubeconfig.NewContextStore()
+	userKubeconfig := userKubeconfigFor(t, cluster, "https://user-scoped.example")
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(userKubeconfig))
+
+	rr := httptest.NewRecorder()
+	router := mux.NewRouter()
+	router.Handle("/clusters/{clusterName}/multiplexer-auth",
+		cfg.authenticatedHandler(http.HandlerFunc(cfg.handleMultiplexerAuth)))
+	router.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "cookie", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.NotEmpty(t, rr.Result().Cookies())
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	authURL, err := url.Parse(
+		"http://headlamp.local/clusters/" + cluster + "/multiplexer-auth")
+	require.NoError(t, err)
+	stateURL, err := url.Parse(
+		"http://headlamp.local/clusters/" + cluster + "/state")
+	require.NoError(t, err)
+	jar.SetCookies(authURL, rr.Result().Cookies())
+
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        cluster,
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{Cluster: cluster},
+	}))
+
+	router.Handle("/clusters/{clusterName}/state", cfg.authenticatedHandler(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})))
+
+	globalRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/state", nil)
+	for _, cookie := range jar.Cookies(stateURL) {
+		globalRequest.AddCookie(cookie)
+	}
+
+	globalResponse := httptest.NewRecorder()
+	router.ServeHTTP(globalResponse, globalRequest)
+	require.Equal(t, http.StatusNoContent, globalResponse.Code)
+	require.Equal(t, "1", globalResponse.Header().Get("X-Headlamp-Auth-Changed"))
+	jar.SetCookies(stateURL, globalResponse.Result().Cookies())
+
+	bootstrapRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+
+	for _, cookie := range jar.Cookies(authURL) {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-reconnect-") &&
+			cookie.Value == "true" {
+			bootstrapRequest.AddCookie(cookie)
+		}
+	}
+
+	bootstrapResponse := httptest.NewRecorder()
+	router.ServeHTTP(bootstrapResponse, bootstrapRequest)
+	require.Equal(t, http.StatusNoContent, bootstrapResponse.Code)
+	require.Equal(t, "true", bootstrapResponse.Header().Get("X-Headlamp-Multiplexer-Reconnect"))
+	require.NotEmpty(t, bootstrapResponse.Header().Values("Set-Cookie"))
 }
 
 func TestHandleSetTokenEdgeCases(t *testing.T) {

@@ -75,6 +75,8 @@ func TestStatelessClustersKubeConfig(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+
 			cache := cache.New[interface{}]()
 			kubeConfigStore := kubeconfig.NewContextStore()
 			c := HeadlampConfig{
@@ -82,12 +84,14 @@ func TestStatelessClustersKubeConfig(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
 					Cache: cache,
 				},
 			}
+			c.KubeConfigDir = t.TempDir()
 			handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
 
 			for _, clusterReq := range tc.clusters {
@@ -122,6 +126,7 @@ func TestParseKubeConfigInvalidJSONReturnsBadRequest(t *testing.T) {
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster:          false,
 				KubeConfigPath:        "",
+				KubeConfigDir:         t.TempDir(),
 				EnableDynamicClusters: true,
 				KubeConfigStore:       kubeConfigStore,
 			},
@@ -216,6 +221,7 @@ func TestParseKubeConfigRequiresKubeconfigs(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
@@ -248,6 +254,7 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 				UseInCluster:          false,
 				KubeConfigPath:        "",
 				EnableDynamicClusters: true,
+				KubeConfigDir:         t.TempDir(),
 				KubeConfigStore:       kubeConfigStore,
 			},
 			Cache: cache,
@@ -298,6 +305,7 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
@@ -327,19 +335,15 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 
 			configuredClusters := c.getClusters()
 
-			var cluster *Cluster
-
-			// Get cluster we created
-			for i, val := range configuredClusters {
-				if val.Name == tc.name {
-					cluster = &configuredClusters[i]
-					break
-				}
+			for _, cluster := range configuredClusters {
+				assert.NotEqual(t, tc.name, cluster.Name,
+					"stateless connections must not become global configuration")
 			}
 
-			// Assert the response as needed
-			assert.NotNil(t, cluster)
-			assert.Equal(t, tc.name, cluster.Name)
+			stored, err := kubeConfigStore.GetContext(statelessContextKey(tc.name, tc.userID))
+			require.NoError(t, err)
+			assert.True(t, stored.Internal)
+			assert.Equal(t, kubeconfig.DynamicCluster, stored.Source)
 		})
 	}
 }

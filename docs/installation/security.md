@@ -18,9 +18,13 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 - **In-cluster (`-in-cluster`):** Runs as a web service inside Kubernetes. Users
   authenticate per request with their own credentials (bearer token, OIDC, or
-  an authenticating proxy). Keep `-enable-dynamic-clusters`,
-  `-allow-kubeconfig-changes`, and `-enable-helm` disabled unless explicitly
-  needed, and do not expose an unauthenticated instance to untrusted networks.
+  an authenticating proxy). `-enable-dynamic-clusters` enables only stateless,
+  per-request kubeconfig use. The shared `POST /cluster`, `DELETE /cluster`,
+  rename, and tag mutations are disabled in this mode because the backend
+  token is a desktop credential, not a multi-user authorization policy.
+  Keep `-allow-kubeconfig-changes` and `-enable-helm` disabled unless
+  explicitly needed, and do not expose an unauthenticated instance to
+  untrusted networks.
 - **Desktop / local (`headlamp-server`):** Runs locally for a single user. The
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).
@@ -43,6 +47,22 @@ Headlamp has two primary deployment models with different trust boundaries:
   Kubernetes-accepted user token via `-proxy-auth-token-header` (default
   `X-Forwarded-Id-Token`), rather than relying on the pod's shared
   ServiceAccount.
+- **Dynamic cluster separation:** In shared mode, `/config` publishes trusted
+  server-discovered bootstrap connections and does not publish global dynamic
+  destinations. Stateless kubeconfig state is scoped to its authenticated
+  caller. Client-supplied identity headers are routing hints only and are not
+  accepted as proof of identity. Headlamp validates the request bearer token
+  against a trusted Kubernetes connection with a `SelfSubjectReview`, hashes
+  the returned identity for cache isolation, and rejects anonymous or invalid
+  identities. That login token is not forwarded to a dynamic upstream; a
+  kubeconfig's own embedded connection credentials remain connection-bound.
+  Browser-delivered kubeconfigs must contain inline tokens, certificates, and
+  CA data; file paths and executable credential plugins are rejected because
+  they otherwise name secrets or programs on the Headlamp host. Shared
+  deployments also reject kubeconfig OIDC providers until their discovery and
+  token transports can share the dynamic destination policy. Operator-loaded
+  trusted kubeconfigs and persisted desktop kubeconfigs retain file-backed and
+  plugin-based credential support.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token
@@ -72,6 +92,19 @@ Headlamp has two primary deployment models with different trust boundaries:
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
   loopback, link-local/metadata, or cluster-internal services.
+- **Shared in-cluster dynamic cluster destination policy:** Stateless dynamic
+  connections supplied through `-enable-dynamic-clusters` in shared in-cluster
+  mode may dial only public unicast addresses by default. Loopback, private,
+  link-local, metadata, carrier-grade NAT, and special-use destinations are
+  rejected at connection time after DNS resolution. For a legitimate private
+  Kubernetes API, set
+  `-dynamic-cluster-allowed-networks` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_NETWORKS`) to narrow comma-separated
+  CIDRs or individual IP addresses. Prefer the smallest possible prefixes;
+  each resolved IP is checked and the validated IP, not the hostname, is
+  dialed to prevent DNS rebinding. This policy does not constrain persisted
+  desktop dynamic connections, which retain the destination and credential
+  behavior of the locally managed kubeconfig.
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from registered repositories, but does not

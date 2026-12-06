@@ -869,6 +869,79 @@ func TestOIDCRefreshMiddlewareUsesUserScopedKubeconfig(t *testing.T) {
 	require.Equal(t, renewedToken, refreshedCookie)
 }
 
+//nolint:funlen // Covers trusted renewal and the complete shared ownership path.
+func TestOIDCRefreshMiddlewareRenewsBeforeSharedOwnerValidation(t *testing.T) {
+	srv := newOIDCTestServer(t, nil)
+	tokenCache := cache.New[interface{}]()
+	config, cluster := newOIDCTestConfig(t, srv, withCache(tokenCache), withAccessToken())
+	config.UseInCluster = true
+	config.EnableDynamicClusters = true
+	expiredToken, renewedToken := configureBaseURLRefreshTokens(t, srv, tokenCache)
+
+	review := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t,
+			"/apis/authentication.k8s.io/v1/selfsubjectreviews", r.URL.Path)
+		require.Equal(t, "Bearer "+renewedToken, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{
+			"apiVersion":"authentication.k8s.io/v1",
+			"kind":"SelfSubjectReview",
+			"status":{"userInfo":{"username":"alice","uid":"alice-id"}}
+		}`))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(review.Close)
+
+	trusted, err := config.KubeConfigStore.GetContext(cluster)
+	require.NoError(t, err)
+
+	trusted.Cluster.Server = review.URL
+
+	userConfig, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			cluster: {Server: "https://destination.example"},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			cluster: {Token: "destination-token"},
+		},
+		Contexts: map[string]*api.Context{
+			cluster: {Cluster: cluster, AuthInfo: cluster},
+		},
+		CurrentContext: cluster,
+	})
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(userConfig)
+	downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, ownerErr := config.handleStatelessReq(r, encoded)
+		require.NoError(t, ownerErr)
+
+		owned, contextErr := config.KubeConfigStore.GetContext(key)
+		require.NoError(t, contextErr)
+		assert.True(t, strings.HasPrefix(owned.OwnerID, "auth-"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := config.OIDCTokenRefreshMiddleware(downstream)
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/api/v1/pods", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+	req.Header.Set("KUBECONFIG", encoded)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    expiredToken,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, req)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.Equal(t, "1", response.Header().Get("X-Headlamp-Auth-Changed"))
+}
+
 func TestOIDCRefreshMiddlewarePreservesWebSocketIdentityHeaders(t *testing.T) {
 	const userID = "websocket-user"
 

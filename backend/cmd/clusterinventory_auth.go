@@ -30,12 +30,25 @@ import (
 
 var errUserAuthRequired = errors.New("user authentication is required for this OIDC connection")
 
-type requestCredentialSourceKey struct{}
+type (
+	requestCredentialSourceKey   struct{}
+	staleStatelessOwnerCookieKey struct{}
+)
 
 func isBrowserCookieCredential(r *http.Request) bool {
 	source, ok := r.Context().Value(requestCredentialSourceKey{}).(string)
 
 	return !ok || source == "cookie"
+}
+
+func requestRequiresStatelessOwnerCookie(r *http.Request) bool {
+	resolved, ok := r.Context().Value(
+		resolvedClusterContextKey{},
+	).(resolvedClusterContext)
+
+	return ok && resolved.context != nil &&
+		resolved.context.SharedDynamicCluster &&
+		resolved.context.ConnectionID != ""
 }
 
 // authenticatedHandler validates the desktop credential before resolving a
@@ -66,34 +79,44 @@ func requestClusterName(r *http.Request, pathTemplate string) string {
 func (c *HeadlampConfig) resolveRequestContext(
 	r *http.Request,
 	clusterName string,
-) (*http.Request, *kubeconfig.Context) {
+) (*http.Request, *kubeconfig.Context, error) {
 	if mux.Vars(r)["clusterName"] == "" {
 		// The legacy drain status route names its cluster in the query.
 		kContext, err := c.KubeConfigStore.GetContext(clusterName)
 		if err != nil {
-			return r, nil
+			return r, nil, nil
 		}
 
-		return r, kContext
+		return r, kContext, nil
 	}
 
 	contextKey, err := c.getContextKeyForRequest(r)
 	if err != nil {
-		return r, nil
+		return r, nil, err
 	}
 
 	contextKey, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
-		return r, nil
+		if explicit, _ := r.Context().Value(
+			explicitWebSocketCapabilityKey{},
+		).(bool); explicit {
+			return r, nil, err
+		}
+
+		return r, nil, nil
 	}
+
+	kContext = c.revalidateDynamicCredentialBinding(kContext, clusterName)
 
 	resolved := resolvedClusterContext{key: contextKey, context: kContext}
 
-	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), kContext
+	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), kContext, nil
 }
 
 // requireUserAuthentication runs before cluster handlers and the response
 // cache. Kubernetes validates the user's token and applies that user's RBAC.
+//
+//nolint:funlen // The authenticated resolution, normalization, and error mapping are one boundary.
 func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathTemplate, _ := mux.CurrentRoute(r).GetPathTemplate()
@@ -109,14 +132,56 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 			return
 		}
 
-		r, kContext := c.resolveRequestContext(r, clusterName)
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			processWebSocketProtocolHeader(r)
 		}
 
+		resolvedRequest, kContext, err := c.resolveRequestContext(r, clusterName)
+		r = resolvedRequest
+
+		if err != nil {
+			switch {
+			case errors.Is(err, errDynamicOwnerUnavailable):
+				http.Error(w, "authentication service unavailable", http.StatusServiceUnavailable)
+			case errors.Is(err, errDynamicOwnerAuthentication),
+				errors.Is(err, errDynamicOwnerTokenRequired):
+				http.Error(w, "authentication required", http.StatusUnauthorized)
+			default:
+				http.Error(w, "invalid request context", http.StatusBadRequest)
+			}
+
+			return
+		}
+
+		reconnectRequired := auth.MultiplexerReconnectRequired(r, clusterName)
+
+		if kContext != nil && kContext.SharedDynamicCluster && kContext.OwnerID != "" {
+			connectionID := kContext.ConnectionID
+			if connectionID == "" {
+				connectionID = kContext.OwnerID
+			}
+
+			auth.SetMultiplexerOwnerCookie(
+				w, r, clusterName, connectionID, c.BaseURL, c.SessionTTL)
+		} else if auth.GetMultiplexerOwnerCookie(r, clusterName) != "" {
+			reconnectRequired = true
+
+			auth.ClearMultiplexerOwnerCookie(w, r, clusterName, c.BaseURL)
+		}
+
+		if reconnectRequired {
+			*r = *r.WithContext(context.WithValue(
+				r.Context(), staleStatelessOwnerCookieKey{}, true))
+		}
+
 		c.normalizeClusterCredentials(r, clusterName, kContext)
 
-		if kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
+		sharedDynamic := kContext != nil &&
+			kContext.Source == kubeconfig.DynamicCluster &&
+			kContext.SharedDynamicCluster &&
+			c.UseInCluster
+
+		if !sharedDynamic && kContext.RequiresUserAuthentication() && requestBearerToken(r) == "" {
 			http.Error(w, errUserAuthRequired.Error(), http.StatusUnauthorized)
 			return
 		}
@@ -143,13 +208,22 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 		auth.PreserveSessionExpiry(r, k.Name)
 	}
 
-	if c.shouldUseUnsafeServiceAccountTokenForContext(k) {
+	switch {
+	case c.UseInCluster && k != nil && k.Source == kubeconfig.DynamicCluster &&
+		k.SharedDynamicCluster &&
+		!k.ForwardRequestCredentials:
+		// Dynamic destinations are selected by the caller (and, in shared
+		// mode, scoped by an independently authenticated owner). Never attach
+		// the trusted Headlamp login credential to that untrusted authority.
 		clearRequestAuthorization(r)
-	} else {
+	case c.shouldUseUnsafeServiceAccountTokenForContext(k):
+		clearRequestAuthorization(r)
+	default:
 		c.setNormalizedRequestToken(r, cluster, k)
 	}
 
 	clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
+	r.Header.Del("KUBECONFIG")
 	r.Header.Del("Cookie")
 }
 

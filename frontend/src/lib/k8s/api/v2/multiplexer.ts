@@ -30,6 +30,7 @@ const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
 const MAX_WATCH_RECOVERIES = 3;
 const multiplexerAuthBootstraps = new Map<string, Promise<boolean>>();
 const multiplexerCookieBootstraps = new Set<string>();
+const multiplexerAuthGenerations = new Map<string, number>();
 const multiplexerCredentialVersions = new Map<string, number>();
 let allMultiplexerCredentialVersion = 0;
 
@@ -49,6 +50,13 @@ function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   }).then(
     response => {
       if (credentialVersion === multiplexerCredentialVersion(cluster)) {
+        if (response.headers?.get('X-Headlamp-Multiplexer-Reconnect') === 'true') {
+          multiplexerAuthGenerations.set(
+            cluster,
+            (multiplexerAuthGenerations.get(cluster) ?? 0) + 1
+          );
+        }
+
         const usesCookie = response.headers?.get('X-Headlamp-Multiplexer-Auth') === 'cookie';
         if (usesCookie) multiplexerCookieBootstraps.add(cluster);
         else multiplexerCookieBootstraps.delete(cluster);
@@ -82,6 +90,7 @@ async function refreshMultiplexerAuth(clusters: Iterable<string>): Promise<void>
 export function resetMultiplexerAuthForTesting(): void {
   multiplexerAuthBootstraps.clear();
   multiplexerCookieBootstraps.clear();
+  multiplexerAuthGenerations.clear();
   multiplexerCredentialVersions.clear();
   allMultiplexerCredentialVersion = 0;
 }
@@ -135,6 +144,8 @@ const createWebSocketManager = (
   staleCredentialClusters: new Set<string>(),
   socketCookieClusters: new Set<string>(),
   connectionCookieClusters: new Set<string>(),
+  socketAuthGenerations: new Map<string, number>(),
+  connectionAuthGenerations: new Map<string, number>(),
 
   /** Only known watch callers opt in; arbitrary/exec subscriptions never retry here. */
   retryableWatches: new Set<string>(),
@@ -199,6 +210,7 @@ const createWebSocketManager = (
     }
     const generation = ++this.connectionGeneration;
     this.connectionCookieClusters = new Set(multiplexerCookieBootstraps);
+    this.connectionAuthGenerations = new Map(multiplexerAuthGenerations);
     this.connecting = true;
     const wsUrl = `${getBaseWsUrl()}${MULTIPLEXER_ENDPOINT}`;
 
@@ -226,6 +238,7 @@ const createWebSocketManager = (
         this.cancelWatchRecovery();
         this.socketMultiplexer = socket;
         this.socketCookieClusters = new Set(this.connectionCookieClusters);
+        this.socketAuthGenerations = new Map(this.connectionAuthGenerations);
         this.connecting = false;
         this.staleCredentialClusters.clear();
         const pendingCredentialReconnect = this.pendingCredentialReconnect;
@@ -338,13 +351,22 @@ const createWebSocketManager = (
     options: { retryWatch?: boolean; onReady?: () => void } = {}
   ): Promise<() => void> {
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    const authGeneration = multiplexerAuthGenerations.get(clusterId) ?? 0;
+    const handshakeAuthGeneration =
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+        ? this.socketAuthGenerations.get(clusterId) ?? 0
+        : this.connectionAuthGenerations.get(clusterId) ?? 0;
+    const reconnectRequired = authGeneration > handshakeAuthGeneration;
     const handshakeHasCookie =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
         ? this.socketCookieClusters.has(clusterId)
         : this.connectionPromise
         ? this.connectionCookieClusters.has(clusterId)
         : true;
-    if (usesCookie && !handshakeHasCookie && (this.socketMultiplexer || this.connectionPromise)) {
+    if (
+      (reconnectRequired || (usesCookie && !handshakeHasCookie)) &&
+      (this.socketMultiplexer || this.connectionPromise)
+    ) {
       this.reconnectForCredentials(clusterId);
     }
     if (
@@ -957,6 +979,7 @@ const createWebSocketManager = (
 });
 
 export const WebSocketManager = createWebSocketManager();
+export const createWebSocketManagerForTesting = createWebSocketManager;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('headlamp-credentials-changed', event => {

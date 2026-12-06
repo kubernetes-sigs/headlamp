@@ -17,19 +17,29 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const statelessContextKeySep = "\x00"
+
+var errInvalidPublicClusterName = errors.New("invalid public cluster name")
+
+type explicitWebSocketCapabilityKey struct{}
 
 func statelessContextKey(clusterName, userID string) string {
 	if userID == "" {
@@ -37,6 +47,49 @@ func statelessContextKey(clusterName, userID string) string {
 	}
 
 	return clusterName + statelessContextKeySep + userID
+}
+
+func statelessConnectionID(ownerID, kubeConfig string) string {
+	if isKubeconfigOwnerCapability(ownerID) {
+		return ownerID
+	}
+
+	digest := sha256.Sum256([]byte(ownerID + "\x00" + kubeConfig))
+
+	return "connection-" + hex.EncodeToString(digest[:])
+}
+
+func applySharedStatelessConnection(
+	clusterName, kubeConfig, ownerID string,
+	context *kubeconfig.Context,
+) string {
+	connectionID := statelessConnectionID(ownerID, kubeConfig)
+	context.ConnectionID = connectionID
+	context.Name = clusterName
+
+	return statelessContextKey(clusterName, connectionID)
+}
+
+func validatePublicClusterName(clusterName string) error {
+	if strings.Contains(clusterName, statelessContextKeySep) {
+		return fmt.Errorf("%w: internal separator is reserved", errInvalidPublicClusterName)
+	}
+
+	return nil
+}
+
+func publicStatelessClusterName(context *kubeconfig.Context) string {
+	if context == nil {
+		return ""
+	}
+
+	if context.Source == kubeconfig.DynamicCluster && context.Internal {
+		if public, _, found := strings.Cut(context.Name, statelessContextKeySep); found {
+			return public
+		}
+	}
+
+	return context.Name
 }
 
 // MarshalCustomObject marshals the runtime.Unknown object into a CustomObject.
@@ -98,10 +151,37 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) e
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
-	key, context, err := resolveStatelessRequestContext(r, kubeConfig)
+	if err := validatePublicClusterName(mux.Vars(r)["clusterName"]); err != nil {
+		return "", err
+	}
+
+	ownerID, err := c.statelessRequestOwner(r, kubeConfig)
 	if err != nil {
 		return "", err
 	}
+
+	key, context, err := resolveStatelessRequestContextForOwner(r, kubeConfig, ownerID)
+	if err != nil {
+		return "", err
+	}
+
+	allowed, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks)
+	if err != nil {
+		return "", err
+	}
+
+	if c.UseInCluster {
+		if err := context.ConfigureSharedDynamic(allowed); err != nil {
+			return "", err
+		}
+
+		key = applySharedStatelessConnection(
+			mux.Vars(r)["clusterName"], kubeConfig, ownerID, context)
+	}
+
+	context.OwnerID = ownerID
+	context.ForwardRequestCredentials = c.mayForwardRequestCredentials(
+		ownerID, context, mux.Vars(r)["clusterName"])
 
 	if err := c.setKeyInCache(key, *context); err != nil {
 		return "", err
@@ -110,10 +190,18 @@ func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) 
 	return key, nil
 }
 
-//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
 func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string, *kubeconfig.Context, error) {
-	userID := r.Header.Get("X-HEADLAMP-USER-ID")
+	return resolveStatelessRequestContextForOwner(r, kubeConfig, r.Header.Get("X-HEADLAMP-USER-ID"))
+}
+
+//nolint:funlen // Resolves the selected context while preserving load errors and custom-name handling.
+func resolveStatelessRequestContextForOwner(
+	r *http.Request, kubeConfig, ownerID string,
+) (string, *kubeconfig.Context, error) {
 	targetClusterName := mux.Vars(r)["clusterName"]
+	if err := validatePublicClusterName(targetClusterName); err != nil {
+		return "", nil, err
+	}
 
 	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, kubeconfig.DynamicCluster)
 	if len(contextLoadErrors) > 0 {
@@ -167,7 +255,7 @@ func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string,
 			continue
 		}
 
-		cacheKey := statelessContextKey(effectiveContextName, userID)
+		cacheKey := statelessContextKey(effectiveContextName, ownerID)
 
 		if selected == nil {
 			contextKey = cacheKey
@@ -238,9 +326,7 @@ func (c *HeadlampConfig) parseKubeConfig(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-// websocketConnContextKey extracts the user identity from websocket subprotocols
-// and builds the same cache key shape used by HTTP stateless requests.
-func websocketConnContextKey(r *http.Request, clusterName string) string {
+func consumeWebSocketOwnerCapability(r *http.Request) string {
 	// Expected number of submatches in the regular expression
 	const expectedSubmatches = 2
 
@@ -282,11 +368,18 @@ func websocketConnContextKey(r *http.Request, clusterName string) string {
 		r.Header.Del("Sec-Websocket-Protocol")
 	}
 
-	if userID == "" {
+	return userID
+}
+
+// websocketConnContextKey extracts the user identity from websocket subprotocols
+// and builds the same cache key shape used by HTTP stateless requests.
+func websocketConnContextKey(r *http.Request, clusterName string) string {
+	ownerID := consumeWebSocketOwnerCapability(r)
+	if ownerID == "" {
 		return clusterName
 	}
 
-	return statelessContextKey(clusterName, userID)
+	return statelessContextKey(clusterName, ownerID)
 }
 
 // getContextKeyForRequest handles every requests. It returns context key
@@ -302,6 +395,9 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	var contextKey string
 
 	clusterName := mux.Vars(r)["clusterName"]
+	if err := validatePublicClusterName(clusterName); err != nil {
+		return "", err
+	}
 
 	// checking if kubeConfig exists, if not check if the request headers for kubeConfig information
 	kubeConfig := r.Header.Get("KUBECONFIG")
@@ -321,11 +417,123 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	}
 
 	// This means the connection is from websocket so there won't be kubeconfig header.
-	// We get the value of X-HEADLAMP-USER-ID from the parameter and append it to the cluster name
-	// to get the context key. This is to ensure that the context key is unique for each user.
+	// Local desktop mode preserves the client-provided routing hint. Shared mode
+	// derives the key from a server-validated trusted-cluster identity instead.
 	if r.Header.Get("Upgrade") == "websocket" {
-		contextKey = websocketConnContextKey(r, clusterName)
+		if kubeConfig != "" {
+			consumeWebSocketOwnerCapability(r)
+		} else {
+			contextKey = c.websocketContextKey(r, clusterName)
+		}
 	}
 
 	return contextKey, nil
+}
+
+func (c *HeadlampConfig) websocketContextKey(r *http.Request, clusterName string) string {
+	if !c.UseInCluster {
+		return websocketConnContextKey(r, clusterName)
+	}
+
+	capability := consumeWebSocketOwnerCapability(r)
+
+	ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
+	if isStatelessConnectionCapability(ownerCookie) {
+		key := statelessContextKey(clusterName, ownerCookie)
+		*r = *r.WithContext(context.WithValue(
+			r.Context(), explicitWebSocketCapabilityKey{}, true))
+
+		if context, err := c.KubeConfigStore.GetContext(key); err == nil &&
+			context.SharedDynamicCluster {
+			return key
+		}
+
+		return key
+	}
+
+	if isStatelessConnectionCapability(capability) {
+		key := statelessContextKey(clusterName, capability)
+		*r = *r.WithContext(context.WithValue(
+			r.Context(), explicitWebSocketCapabilityKey{}, true))
+
+		if context, err := c.KubeConfigStore.GetContext(key); err == nil &&
+			context.SharedDynamicCluster {
+			return key
+		}
+
+		return key
+	}
+
+	return clusterName
+}
+
+func isKubeconfigOwnerCapability(ownerID string) bool {
+	const prefix = "kubeconfig-"
+
+	if !strings.HasPrefix(ownerID, prefix) || len(ownerID) != len(prefix)+64 {
+		return false
+	}
+
+	_, err := hex.DecodeString(strings.TrimPrefix(ownerID, prefix))
+
+	return err == nil
+}
+
+func isStatelessConnectionCapability(connectionID string) bool {
+	if isKubeconfigOwnerCapability(connectionID) {
+		return true
+	}
+
+	const prefix = "connection-"
+
+	if !strings.HasPrefix(connectionID, prefix) ||
+		len(connectionID) != len(prefix)+64 {
+		return false
+	}
+
+	_, err := hex.DecodeString(strings.TrimPrefix(connectionID, prefix))
+
+	return err == nil
+}
+
+func (c *HeadlampConfig) multiplexerOwnerResolver(r *http.Request) multiplexerOwnerResolver {
+	capability := consumeWebSocketOwnerCapability(r)
+
+	return func(clusterName, clientUserID string) (string, error) {
+		if !c.UseInCluster {
+			return clientUserID, nil
+		}
+
+		if err := validatePublicClusterName(clusterName); err != nil {
+			return "", err
+		}
+
+		ownerCookie := auth.GetMultiplexerOwnerCookie(r, clusterName)
+		if isStatelessConnectionCapability(ownerCookie) {
+			key := statelessContextKey(clusterName, ownerCookie)
+
+			context, err := c.KubeConfigStore.GetContext(key)
+			if err == nil && context.SharedDynamicCluster {
+				return ownerCookie, nil
+			}
+
+			return "", errors.New("expired stateless WebSocket capability")
+		}
+
+		// Older v1/v2 clients also carry a hash of the kubeconfig in a
+		// subprotocol. It is accepted only after matching an already-cached
+		// complete capability; the arbitrary client routing ID never is.
+		if isStatelessConnectionCapability(capability) {
+			key := statelessContextKey(clusterName, capability)
+
+			context, err := c.KubeConfigStore.GetContext(key)
+			if err == nil && context.SharedDynamicCluster {
+				return capability, nil
+			}
+
+			return "", errors.New("invalid stateless WebSocket capability")
+		}
+
+		return "", nil
+	}
 }
