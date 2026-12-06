@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -449,7 +450,32 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 // removed if it can't load, so the change applies and its files get watched.
 func keepStoredContext(stored, definition *Context) bool {
 	return stored.usesPersistedFileTransport() && definition != nil &&
-		sameConfig(stored, definition) && credentialFileUnavailable(definition)
+		sameConfig(stored, definition) &&
+		(credentialFileUnavailable(definition) || certificateAuthorityFileUnavailable(definition))
+}
+
+// certificateAuthorityFileUnavailable reports whether the CA file of the
+// context's cluster can't be used: it is missing or can't be read, which fails
+// loading the context, or it holds no certificate, as while it is being
+// rewritten, which fails setting up its transport. A cluster with inline CA
+// data doesn't use the file, and a context with an API proxy uses the proxy's
+// CA instead, so only reading the file matters for it.
+func certificateAuthorityFileUnavailable(ctx *Context) bool {
+	caPath, ok := certificateAuthorityPath(ctx)
+	if !ok {
+		return false
+	}
+
+	data, err := os.ReadFile(filepath.Clean(caPath))
+	if err != nil {
+		return true
+	}
+
+	if apiProxy, apiProxyErr := ctx.APIProxy(); apiProxyErr == nil && apiProxy != nil {
+		return false
+	}
+
+	return !x509.NewCertPool().AppendCertsFromPEM(data)
 }
 
 // sameConfig reports whether the kubeconfig contexts stored and reloaded are
