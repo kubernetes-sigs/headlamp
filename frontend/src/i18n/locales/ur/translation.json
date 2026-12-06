@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "کوڈ پارس کرنے میں خرابی، براہ کرم تصدیق کریں کہ یہ درست YAML یا JSON ہے",
   "Error parsing the code: {{error}}": "کوڈ پارس کرنے میں خرابی: {{error}}",
   "Error processing files: {{error}}": "فائلوں پر عملدرآمد میں خرابی: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "کلسٹرز ترتیب دینے میں خرابی، براہ کرم درست kubeconfig فائل لوڈ کریں",
   "Error starting port forward": "پورٹ فارورڈ شروع کرنے میں خرابی",
   "Error: All of the files are empty.": "خرابی: تمام فائلیں خالی ہیں",

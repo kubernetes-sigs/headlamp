@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Error al analizar el código: {{error}}. ¡Por favor verifique que es YAML o JSON válidos!",
   "Error parsing the code: {{error}}": "Error al analizar el código: {{error}}",
   "Error processing files: {{error}}": "",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Error al configurar los clusters, por favor cargue un archivo kubeconfig válido",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "",

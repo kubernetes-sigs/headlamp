@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Fel vid parsning av koden. Kontrollera att det är giltigt YAML eller JSON!",
   "Error parsing the code: {{error}}": "Fel vid parsning av koden: {{error}}",
   "Error processing files: {{error}}": "Fel vid bearbetning av filer: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Fel vid konfiguration av kluster. Läs in en giltig kubeconfig-fil",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "Fel: Alla filer är tomma.",

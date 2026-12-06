@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "குறியீட்டை பாகுபடுத்துவதில் பிழை. அது சரியான YAML அல்லது JSON என்பதை சரிபார்க்கவும்!",
   "Error parsing the code: {{error}}": "குறியீட்டை பாகுபடுத்துவதில் பிழை: {{error}}",
   "Error processing files: {{error}}": "",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "க்ளஸ்டர்களை அமைப்பதில் பிழை, தயவுசெய்து சரியான கியூப்கான்ஃபிக் கோப்பை ஏற்றவும்",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "",
