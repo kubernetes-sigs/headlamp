@@ -1295,6 +1295,7 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Node Affinity": "",
   "Controlled Resources": "受控资源",
   "Controlled Values": "受控值",
   "Min Allowed": "最小允许",

@@ -1319,6 +1319,7 @@
   "No StorageClass (static provisioning)": "Aucune StorageClass (provisionnement statique)",
   "Specify StorageClass": "Indiquer une StorageClass",
   "Enter a StorageClass name": "",
+  "Node Affinity": "",
   "Controlled Resources": "Ressources contrôlées",
   "Controlled Values": "Valeurs contrôlées",
   "Min Allowed": "Min autorisé",

@@ -1331,6 +1331,7 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Node Affinity": "",
   "Controlled Resources": "Контролируемые ресурсы",
   "Controlled Values": "Контролируемые значения",
   "Min Allowed": "Минимально разрешено",
