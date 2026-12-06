@@ -319,15 +319,22 @@ separate origin.
 
 `GET /clusters/<cluster>/serviceproxy/<namespace>/<name>?request=<path>` reaches
 the Service port named `https` when present, otherwise the port named `http`.
-Add `port=<name>` or `port=<number>` to select another port declared in the
-Service spec. The number is the Service `port`, not its `targetPort`; a selector
-that matches no declared port returns 404. Matching ignores the port's
-`protocol`, so a UDP- or SCTP-only port does not serve HTTP. `https` and
-`http` take precedence over the number: `https` is reached over HTTPS and
-`http` is always plain HTTP, even on port 443. Any other port uses HTTPS when
-numbered 443 and HTTP otherwise.
-Encode an inner query string in `request` (for example `%26` instead of `&`) so
-that `port` is not mistaken for a parameter of the proxied request.
+Add `servicePort=<name>` or `servicePort=<number>` to select another port
+declared in the Service spec. The number is the Service `port`, not its
+`targetPort`. Only TCP ports are considered, with an empty `protocol` meaning
+TCP; a selector that matches no declared TCP port returns 404. The same 404 is
+returned without a selector when the Service declares neither an `http` nor an
+`https` port.
+
+Port names keep their historical precedence: `https` is reached over HTTPS and
+`http` is always plain HTTP, even on port 443. For any other port, a declared
+`appProtocol` of `https` or `http` decides the scheme; without one the proxy
+uses HTTPS when the port is numbered 443 and HTTP otherwise. A TLS endpoint on
+another port therefore needs `appProtocol: https` to be reached over TLS.
+
+The `servicePort` key is reserved at the outer query level. Encode `&` inside
+`request` as `%26` so inner query parameters are proxied intact; otherwise they
+are split off and ignored.
 
 ## Persistent cluster deletion
 
