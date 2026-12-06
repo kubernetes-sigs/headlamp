@@ -40,8 +40,12 @@ const watchInterval = 10 * time.Second
 const logFieldPath = "path"
 
 // fileWatcher is an fsnotify watcher that remembers the file each watched path
-// resolved to when it was added. A watch follows symlinks to the target file,
-// so a symlink retargeted to another file needs a new watch.
+// resolved to when it was added. On Linux and macOS, a watch follows symlinks
+// to the target file, so a retargeted symlink needs a new watch.
+// On Windows, fsnotify v1.10.1 watches the parent directory and matches
+// notified filenames against registered filenames without resolving symlinks.
+// As a result, watching a symlink does not detect writes to its target.
+// See https://github.com/fsnotify/fsnotify/blob/v1.10.1/backend_windows.go.
 type fileWatcher struct {
 	*fsnotify.Watcher
 	files map[string]os.FileInfo
@@ -202,6 +206,9 @@ func reAddMissingFiles(
 // isEventTrigger returns true if the fsnotify operation is one of the triggers we care about.
 func isEventTrigger(op fsnotify.Op) bool {
 	// Chmod, as restoring a credential file's read permission fires nothing else.
+	// fsnotify v1.10.1 does not support Chmod events on Windows, so permission
+	// changes alone do not trigger a reload there.
+	// See https://github.com/fsnotify/fsnotify/blob/v1.10.1/README.md.
 	triggers := []fsnotify.Op{fsnotify.Create, fsnotify.Write, fsnotify.Remove, fsnotify.Rename, fsnotify.Chmod}
 	for _, trigger := range triggers {
 		if op.Has(trigger) {
@@ -694,8 +701,8 @@ func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
 			continue
 		}
 
-		// A retargeted symlink still stats fine, but its watch is on the old
-		// file, which no longer gets the events for this path. Compare by file
+		// On backends that follow symlinks, a retargeted symlink still stats
+		// fine, but its watch is on the old file. Compare by file
 		// rather than by the watch list, which leaves out paths that share
 		// another path's watch.
 		if watched, ok := watcher.files[absPath]; ok && os.SameFile(watched, info) && watcher.watches(info) {
