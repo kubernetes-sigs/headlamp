@@ -1831,6 +1831,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			methods,
 			handlers.ExposedHeaders([]string{
 				"X-Headlamp-Multiplexer-Auth",
+				"X-Headlamp-Multiplexer-Reconnect",
 				"X-Headlamp-Auth-Changed",
 			}),
 			handlers.AllowCredentials(),

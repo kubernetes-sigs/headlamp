@@ -7527,6 +7527,8 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
 					"X-Headlamp-Multiplexer-Auth")
 				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
+					"X-Headlamp-Multiplexer-Reconnect")
+				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
 					"X-Headlamp-Auth-Changed")
 			}
 		})
