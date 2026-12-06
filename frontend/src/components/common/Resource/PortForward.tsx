@@ -103,23 +103,41 @@ function getPodsSelectorFilter(service?: Service) {
   return '';
 }
 
+// Only a running, ready pod that isn't being deleted can serve the service's traffic,
+// the same rule the backend uses when it reconnects through the service's endpoints.
+function isPodReadyForPortForward(pod: Pod) {
+  return (
+    pod.status?.phase === 'Running' &&
+    !pod.metadata.deletionTimestamp &&
+    (pod.status?.conditions || []).some(
+      condition => condition.type === 'Ready' && condition.status === 'True'
+    )
+  );
+}
+
+// A saved port forward. A named target port is saved with it, so the forward is still
+// found while the Service has no pod to resolve the name to a number.
+type StoredPortForward = PortForwardState & { targetPortName?: string };
+
 function checkIfPodPortForwarding(portforwardParam: {
-  item: PortForwardState;
+  item: StoredPortForward;
   namespace: string;
   name: string;
   cluster: string;
   numericContainerPort: string | number;
+  targetPortName: string;
 }) {
-  const { item, namespace, name, cluster, numericContainerPort } = portforwardParam;
+  const { item, namespace, name, cluster, numericContainerPort, targetPortName } = portforwardParam;
   return (
     (item.namespace === namespace || item.serviceNamespace === namespace) &&
     (item.pod === name || item.service === name) &&
     item.cluster === cluster &&
-    item.targetPort === numericContainerPort.toString()
+    (item.targetPort === numericContainerPort.toString() ||
+      (!!targetPortName && item.targetPortName === targetPortName))
   );
 }
 
-function getPortForwardsFromStorage(): PortForwardState[] {
+function getPortForwardsFromStorage(): StoredPortForward[] {
   try {
     const portForwardsInStorage = localStorage.getItem(PORT_FORWARDS_STORAGE_KEY);
     if (!portForwardsInStorage) {
@@ -129,7 +147,7 @@ function getPortForwardsFromStorage(): PortForwardState[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return parsed.filter((pf: unknown): pf is PortForwardState => {
+    return parsed.filter((pf: unknown): pf is StoredPortForward => {
       if (pf === null || typeof pf !== 'object' || Array.isArray(pf)) {
         return false;
       }
@@ -144,7 +162,8 @@ function getPortForwardsFromStorage(): PortForwardState[] {
         typeof r.port === 'string' &&
         typeof r.targetPort === 'string' &&
         (r.status === undefined || typeof r.status === 'string') &&
-        (r.error === undefined || typeof r.error === 'string')
+        (r.error === undefined || typeof r.error === 'string') &&
+        (r.targetPortName === undefined || typeof r.targetPortName === 'string')
       );
     });
   } catch (err) {
@@ -183,24 +202,36 @@ function PortForwardContent(props: PortForwardProps) {
     return getCluster();
   }, [resource]);
 
+  // A service without a selector has no pods of its own, so an empty filter would list every
+  // pod in the namespace and the port forward could land on an unrelated one.
+  const serviceHasSelector = !isPod && getPodsSelectorFilter(service) !== '';
+  const servicePod = React.useMemo(
+    () => (serviceHasSelector ? pods?.find(isPodReadyForPortForward) : undefined),
+    [serviceHasSelector, pods]
+  );
+
+  const portSourcePod = isPod ? pods?.[0] : servicePod ?? pods?.[0];
+  const canStart = isPod || !!servicePod;
+
   const isNamedPort = typeof containerPort === 'string' && !/^\d+$/.test(containerPort.trim());
 
   const numericContainerPort = isNamedPort
-    ? !pods || pods.length === 0
+    ? !portSourcePod
       ? 0
-      : getPortNumberFromPortName(pods[0]?.spec?.containers, containerPort)
+      : getPortNumberFromPortName(portSourcePod.spec?.containers, containerPort)
     : typeof containerPort === 'string'
     ? parseInt(containerPort, 10)
     : containerPort;
+  const targetPortName = isNamedPort ? String(containerPort) : '';
 
   const displayPodName = React.useMemo(() => {
-    return isPod ? name : pods && pods.length > 0 ? pods[0].metadata.name : '';
-  }, [isPod, name, pods]);
+    return isPod ? name : servicePod?.metadata.name || '';
+  }, [isPod, name, servicePod]);
 
   const shouldRender =
     isElectron() &&
     !(!isPod && podsFetchError) &&
-    !(!isPod && (!pods || pods.length === 0)) &&
+    !(!isPod && (!serviceHasSelector || !pods)) &&
     !(isPod && (!resource || (resource as Pod).status.phase === 'Failed'));
 
   React.useEffect(() => {
@@ -216,10 +247,14 @@ function PortForwardContent(props: PortForwardProps) {
           return;
         }
         const portForwards = result || [];
-        const serverAndStoragePortForwards = [...portForwards];
         const parsedPortForwards = getPortForwardsFromStorage();
+        // The server doesn't know the target port names, so keep the saved ones.
+        const serverAndStoragePortForwards: StoredPortForward[] = portForwards.map(pf => {
+          const saved = parsedPortForwards.find(stored => stored.id === pf.id);
+          return saved?.targetPortName ? { ...pf, targetPortName: saved.targetPortName } : pf;
+        });
 
-        parsedPortForwards.forEach((portforward: PortForwardState) => {
+        parsedPortForwards.forEach((portforward: StoredPortForward) => {
           const isStoragePortForwardAvailableInServer = portForwards.find(
             (pf: PortForwardState) => pf.id === portforward.id
           );
@@ -237,6 +272,7 @@ function PortForwardContent(props: PortForwardProps) {
               name,
               cluster,
               numericContainerPort,
+              targetPortName,
             })
           ) {
             setPortForward(item);
@@ -262,24 +298,24 @@ function PortForwardContent(props: PortForwardProps) {
     return () => {
       cancelled = true;
     };
-  }, [cluster, namespace, name, numericContainerPort, shouldRender]);
+  }, [cluster, namespace, name, numericContainerPort, targetPortName, shouldRender]);
 
   if (!shouldRender) {
     return null;
   }
 
   function startPortForwardWithSelection(chosenPort?: string) {
-    if (!namespace || !cluster || !pods) {
+    if (!namespace || !cluster || !canStart) {
       return;
     }
 
     setError(null);
 
     const resourceName = name || '';
-    const podNamespace = isPod ? namespace : pods[0].metadata.namespace!;
+    const podNamespace = isPod ? namespace : servicePod!.metadata.namespace!;
     const serviceNamespace = namespace;
     const serviceName = !isPod ? resourceName : '';
-    const podName = isPod ? resourceName : pods![0].metadata.name;
+    const podName = isPod ? resourceName : servicePod!.metadata.name;
     let port = chosenPort || portForward?.port;
 
     let address = 'localhost';
@@ -333,7 +369,7 @@ function PortForwardContent(props: PortForwardProps) {
         setPortForward(data);
 
         const parsedPortForwards = getPortForwardsFromStorage();
-        parsedPortForwards.push(data);
+        parsedPortForwards.push(targetPortName ? { ...data, targetPortName } : data);
         localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify(parsedPortForwards));
       })
       .catch(error => {
@@ -438,7 +474,7 @@ function PortForwardContent(props: PortForwardProps) {
               style={{
                 textTransform: 'none',
               }}
-              disabled={loading}
+              disabled={loading || !canStart}
             >
               <InlineIcon icon="mdi:fast-forward" width={20} />
               <Typography>{t('translation|Forward port')}</Typography>
@@ -462,7 +498,7 @@ function PortForwardContent(props: PortForwardProps) {
                 iconButtonProps={{
                   size: 'small',
                   color: 'primary',
-                  disabled: loading,
+                  disabled: loading || !canStart,
                 }}
                 width={'25'}
               />
