@@ -60,6 +60,7 @@ import {
   SIMPLIFIED_NODE_LIMIT,
   simplifyGraph,
 } from './graph/graphSimplification';
+import { defaultGraphHeight } from './graphConstants';
 import { GraphControlButton } from './GraphControls';
 import { GraphRenderer } from './GraphRenderer';
 import { FullGraphContext, GraphViewContext } from './graphViewContext';
@@ -480,7 +481,7 @@ function GraphViewContent({
         <Box
           sx={{
             position: 'relative',
-            height: height ?? '800px',
+            height: height ?? defaultGraphHeight,
             display: 'flex',
             flexDirection: 'row',
             flex: 1,
