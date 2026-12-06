@@ -176,6 +176,7 @@
   "Tags for {{ cluster }}": "",
   "Choose Accent Color": "অ্যাক্সেন্ট রঙ চয়ন করুন",
   "Use custom color": "কাস্টম রঙ ব্যবহার করুন",
+  "Select custom color": "",
   "Custom color": "কাস্টম রঙ",
   "Hex, rgb(), or rgba()": "Hex, rgb(), বা rgba()",
   "Right": "",
