@@ -19,6 +19,8 @@ import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { migrateClusterAuthCookie } from '../../../authMigration';
+import { encodeClusterRoute } from '../../../clusterRoute';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
@@ -131,13 +133,22 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
 
   // Set stateless kubeconfig if exists
   const kubeconfig = await findKubeconfigByClusterName(init.cluster);
+  if (
+    init.cluster &&
+    kubeconfig === null &&
+    !init.headers.has('Authorization') &&
+    !init.headers.has('KUBECONFIG')
+  ) {
+    await migrateClusterAuthCookie(init.cluster, init.signal ?? undefined);
+  }
+
   if (kubeconfig !== null) {
     const userID = getUserIdFromLocalStorage();
     init.headers.set('KUBECONFIG', kubeconfig);
     init.headers.set('X-HEADLAMP-USER-ID', userID);
   }
 
-  const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
+  const urlParts = init.cluster ? ['clusters', encodeClusterRoute(init.cluster), url] : [url];
 
   try {
     const response = await backendFetch(makeUrl(urlParts), init);

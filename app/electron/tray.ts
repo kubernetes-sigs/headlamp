@@ -335,7 +335,24 @@ async function navigateToCluster(options: HeadlampTrayOptions, clusterName: stri
     return;
   }
 
-  executeWhenReady(mainWindow, `window.location.hash = '#/c/${encodeURIComponent(clusterName)}';`);
+  executeWhenReady(mainWindow, buildTrayClusterNavigationScript(clusterName));
+}
+
+export function buildTrayClusterNavigationScript(clusterName: string): string {
+  return `window.location.hash = ${JSON.stringify(`#/c/${encodeTrayClusterRoute(clusterName)}`)};`;
+}
+
+export function encodeTrayClusterRoute(clusterName: string): string {
+  if (
+    clusterName === '.' ||
+    clusterName === '..' ||
+    clusterName.startsWith('~hl-') ||
+    encodeURIComponent(clusterName) !== clusterName
+  ) {
+    return `~hl-v1-${Buffer.from(clusterName, 'utf8').toString('base64url')}`;
+  }
+
+  return clusterName;
 }
 
 async function navigateToSettings(options: HeadlampTrayOptions): Promise<void> {

@@ -20,11 +20,112 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+//nolint:funlen // Table covers all terminal startup dependency and trust validations.
+func TestValidateClusterTerminal(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "issuer.key")
+	require.NoError(t, os.WriteFile(keyFile, []byte(strings.Repeat("k", 32)), 0o600))
+	shortKeyFile := filepath.Join(t.TempDir(), "short-issuer.key")
+	require.NoError(t, os.WriteFile(shortKeyFile, []byte("short"), 0o600))
+
+	tests := []struct {
+		name    string
+		config  Config
+		wantErr string
+	}{
+		{
+			name: "local terminal needs no backend URL",
+			config: Config{
+				EnableClusterTerminal: true,
+			},
+		},
+		{
+			name: "in cluster terminal requires HTTPS endpoint",
+			config: Config{
+				EnableClusterTerminal: true,
+				InCluster:             true,
+			},
+			wantErr: "cluster-terminal-backend-url",
+		},
+		{
+			name: "valid in cluster configuration",
+			config: Config{
+				EnableClusterTerminal:               true,
+				InCluster:                           true,
+				ClusterTerminalBackendURL:           "https://headlamp.default.svc:4466",
+				ClusterTerminalTrustedIssuerURLs:    "https://headlamp-0.default.svc:4466",
+				ClusterTerminalIssuerSigningKeyFile: keyFile,
+				ClusterTerminalCACertFile:           "test_data/valid_ca.pem",
+			},
+		},
+		{
+			name: "terminal options require feature",
+			config: Config{
+				ClusterTerminalBackendURL: "https://headlamp.example",
+			},
+			wantErr: "require --enable-cluster-terminal",
+		},
+		{
+			name: "backend URL rejects credentials",
+			config: Config{ //nolint:gosec,nolintlint // Rejection fixture contains fake URL credentials.
+				EnableClusterTerminal:     true,
+				ClusterTerminalBackendURL: "https://user:secret@headlamp.example",
+			},
+			wantErr: "absolute https URL",
+		},
+		{
+			name: "trusted issuers reject HTTP",
+			config: Config{
+				EnableClusterTerminal:               true,
+				ClusterTerminalTrustedIssuerURLs:    "http://headlamp.example",
+				ClusterTerminalIssuerSigningKeyFile: keyFile,
+			},
+			wantErr: "absolute https URLs",
+		},
+		{
+			name: "short issuer key",
+			config: Config{
+				EnableClusterTerminal:               true,
+				ClusterTerminalIssuerSigningKeyFile: shortKeyFile,
+			},
+			wantErr: "at least 32 bytes",
+		},
+		{
+			name: "trusted issuers require shared key",
+			config: Config{
+				EnableClusterTerminal:            true,
+				ClusterTerminalTrustedIssuerURLs: "https://headlamp.example",
+			},
+			wantErr: "requires --cluster-terminal-issuer-signing-key-file",
+		},
+		{
+			name: "invalid CA file",
+			config: Config{
+				EnableClusterTerminal:     true,
+				ClusterTerminalCACertFile: "test_data/invalid_ca.pem",
+			},
+			wantErr: "cluster-terminal-ca-file",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := testCase.config.validateClusterTerminal()
+			if testCase.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+
+			require.ErrorContains(t, err, testCase.wantErr)
+		})
+	}
+}
 
 func TestConfigParseAndDirHelpers(t *testing.T) {
 	t.Run("parseFlags returns error on unknown flag", func(t *testing.T) {

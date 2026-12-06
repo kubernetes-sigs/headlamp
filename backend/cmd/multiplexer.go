@@ -326,7 +326,7 @@ func checkWebSocketOrigin(r *http.Request) bool {
 	}
 
 	expectedScheme := "http"
-	if r.TLS != nil || auth.GetForwardedProto(r) == "https" {
+	if r.TLS != nil || auth.GetForwardedProto(r) == httpsScheme {
 		expectedScheme = "https"
 	}
 

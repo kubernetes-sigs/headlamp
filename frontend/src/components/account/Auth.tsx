@@ -27,7 +27,7 @@ import React from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { generatePath, useHistory, useLocation } from 'react-router-dom';
 import { setToken } from '../../lib/auth';
-import { getCluster, getClusterPrefixedPath } from '../../lib/cluster';
+import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { testAuth } from '../../lib/k8s/api/v1/clusterApi';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
@@ -54,7 +54,7 @@ export default function AuthToken() {
         } else {
           history.replace(
             generatePath(getClusterPrefixedPath(), {
-              cluster: getCluster() as string,
+              cluster: formatClusterPathParam([getCluster() as string]),
             })
           );
         }
@@ -173,7 +173,7 @@ export function PureAuthToken({
         <Box overflow="hidden" textAlign="center">
           <HeadlampLink
             routeName="settingsClusterHomeContext"
-            search={cluster ? { c: cluster } : ''}
+            search={cluster ? { c: formatClusterPathParam([cluster]) } : ''}
           >
             {t('translation|Cluster settings')}
           </HeadlampLink>

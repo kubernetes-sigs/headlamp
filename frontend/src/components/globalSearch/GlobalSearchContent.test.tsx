@@ -103,6 +103,57 @@ describe('GlobalSearchContent virtualized navigation', () => {
     localStorage.clear();
   });
 
+  describe('GlobalSearchContent terminal routes', () => {
+    afterEach(() => {
+      store.dispatch(
+        setConfig({
+          clusters: null,
+          clusterTerminalEnabled: false,
+        })
+      );
+    });
+
+    it('does not advertise terminal navigation without backend capability', async () => {
+      store.dispatch(
+        setConfig({
+          clusters: {
+            test: {
+              name: 'test',
+              auth_type: 'oidc',
+              terminal_enabled: false,
+            },
+          },
+          clusterTerminalEnabled: true,
+        })
+      );
+      renderSearch(true);
+
+      await userEvent.type(screen.getByRole('combobox'), 'Terminal');
+
+      expect(screen.queryByRole('option', { name: 'Page Terminal' })).not.toBeInTheDocument();
+    });
+
+    it('advertises terminal navigation for a capable cluster', async () => {
+      store.dispatch(
+        setConfig({
+          clusters: {
+            test: {
+              name: 'test',
+              auth_type: 'oidc',
+              terminal_enabled: true,
+            },
+          },
+          clusterTerminalEnabled: true,
+        })
+      );
+      renderSearch(true);
+
+      await userEvent.type(screen.getByRole('combobox'), 'Terminal');
+
+      expect(await screen.findByRole('option', { name: 'Page Terminal' })).toBeInTheDocument();
+    });
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();

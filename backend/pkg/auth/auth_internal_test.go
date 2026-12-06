@@ -35,6 +35,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -44,6 +45,213 @@ import (
 type testStringer struct{ val string }
 
 func (s testStringer) String() string { return s.val }
+
+func TestResolveCurrentTokenFollowsLongChains(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+	ctx := context.Background()
+
+	previous := "token-0"
+
+	for index := 1; index <= 20; index++ {
+		current := fmt.Sprintf("token-%d", index)
+		require.NoError(t, tokenCache.Set(ctx, oidcCurrentTokenPrefix+previous, current))
+		require.NoError(t, tokenCache.Set(ctx, oidcPreviousTokenPrefix+current, previous))
+		previous = current
+	}
+
+	assert.Equal(t, "token-20", ResolveCurrentToken(ctx, tokenCache, "token-0"))
+	assert.Equal(t, 21, len(PreviousTokenChain(ctx, tokenCache, "token-20")))
+
+	RevokeCurrentToken(ctx, tokenCache, "token-20")
+	assert.Equal(t, "token-0", ResolveCurrentToken(ctx, tokenCache, "token-0"))
+	assert.Equal(t, []string{"token-20"}, PreviousTokenChain(ctx, tokenCache, "token-20"))
+}
+
+func TestClusterTokenRevocationPreservesOtherClusters(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+	ctx := context.Background()
+	require.NoError(t, tokenCache.Set(ctx, oidcCurrentTokenPrefix+"old-token", "new-token"))
+	require.NoError(t, tokenCache.Set(ctx, oidcPreviousTokenPrefix+"new-token", "old-token"))
+
+	RevokeTokenLineageForCluster(ctx, tokenCache, "logged-out", "old-token", "new-token")
+
+	assert.True(t, IsTokenLineageRevokedForCluster(ctx, tokenCache, "logged-out", "old-token"))
+	assert.True(t, IsTokenLineageRevokedForCluster(ctx, tokenCache, "logged-out", "new-token"))
+	assert.False(t, IsTokenLineageRevokedForCluster(ctx, tokenCache, "active", "old-token"))
+
+	AllowTokenLineageForCluster(ctx, tokenCache, "logged-out", "old-token")
+	assert.False(t, IsTokenLineageRevokedForCluster(ctx, tokenCache, "logged-out", "old-token"))
+	assert.False(t, IsTokenLineageRevokedForCluster(ctx, tokenCache, "logged-out", "new-token"))
+}
+
+func TestOIDCResumeCookieUsesServerSideRotation(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "c1",
+		Cluster: &api.Cluster{Server: "https://cluster.example"},
+	}))
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		oidcCurrentTokenPrefix+"old-cookie-token",
+		"new-cookie-token",
+	))
+
+	var authorization string
+
+	var resumed bool
+
+	handler := NewOIDCTokenRefreshMiddleware(OIDCTokenRefreshConfig{
+		KubeConfigStore:  store,
+		Cache:            tokenCache,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		SessionTTL:       3600,
+	})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		resumed = IsOIDCRefreshedRequest(r)
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/c1/api", nil)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-c1.0",
+		Value:    "old-cookie-token",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	assert.Equal(t, "Bearer new-cookie-token", authorization)
+	assert.True(t, resumed)
+	assert.Equal(t, "1", rec.Header().Get(authChangeHeader))
+	require.NotEmpty(t, rec.Result().Cookies())
+	assert.Equal(t, "new-cookie-token", rec.Result().Cookies()[0].Value)
+}
+
+func TestOIDCResumeCookieRejectsRevokedClusterLineage(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "c1",
+		Cluster: &api.Cluster{Server: "https://cluster.example"},
+	}))
+	require.NoError(t, tokenCache.Set(
+		context.Background(),
+		oidcCurrentTokenPrefix+"old-cookie-token",
+		"new-cookie-token",
+	))
+	RevokeTokenLineageForCluster(
+		context.Background(),
+		tokenCache,
+		"c1",
+		"old-cookie-token",
+		"new-cookie-token",
+	)
+
+	nextCalled := false
+	handler := NewOIDCTokenRefreshMiddleware(OIDCTokenRefreshConfig{
+		KubeConfigStore:  store,
+		Cache:            tokenCache,
+		TelemetryHandler: &telemetry.RequestHandler{},
+	})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		nextCalled = true
+	}))
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/c1/api",
+		nil,
+	)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-c1.0",
+		Value:    "old-cookie-token",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.False(t, nextCalled)
+}
+
+//nolint:funlen // Exercises POST retry and proxied-path rejection as one boundary regression.
+func TestOIDCTokenManagementAllowsRevokedClusterLineage(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "c1",
+		Cluster: &api.Cluster{Server: "https://cluster.example"},
+	}))
+	RevokeTokenLineageForCluster(
+		context.Background(),
+		tokenCache,
+		"c1",
+		"old-cookie-token",
+	)
+
+	nextCalled := false
+	handler := NewOIDCTokenRefreshMiddleware(OIDCTokenRefreshConfig{
+		KubeConfigStore:  store,
+		Cache:            tokenCache,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		BaseURL:          "/headlamp",
+	})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		nextCalled = true
+	}))
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/headlamp/clusters/c1/set-token",
+		nil,
+	)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-c1.0",
+		Value:    "old-cookie-token",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	rec := httptest.NewRecorder()
+
+	router := mux.NewRouter()
+	router.Handle("/headlamp/clusters/{clusterName:.+}/set-token", handler).Methods(http.MethodPost)
+	router.ServeHTTP(rec, req)
+
+	assert.True(t, nextCalled)
+
+	nextCalled = false
+	getReq := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/headlamp/clusters/c1/api/set-token",
+		nil,
+	)
+	getReq.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-c1.0",
+		Value:    "old-cookie-token",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	getRec := httptest.NewRecorder()
+	proxyRouter := mux.NewRouter()
+	proxyRouter.PathPrefix("/headlamp/clusters/{clusterName}/{api:.*}").
+		Handler(handler).
+		Methods(http.MethodGet)
+
+	proxyRouter.ServeHTTP(getRec, getReq)
+
+	assert.Equal(t, http.StatusUnauthorized, getRec.Code)
+	assert.False(t, nextCalled)
+}
 
 func TestJMESPathHelpers(t *testing.T) {
 	t.Run("compileJMESPaths handles empty, invalid, and valid expressions", func(t *testing.T) {

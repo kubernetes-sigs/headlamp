@@ -15,6 +15,7 @@
  */
 
 import { Icon } from '@iconify/react';
+import Alert from '@mui/material/Alert';
 import AppBar from '@mui/material/AppBar';
 import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
@@ -23,6 +24,8 @@ import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Portal from '@mui/material/Portal';
+import Snackbar from '@mui/material/Snackbar';
 import { useTheme } from '@mui/material/styles';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
@@ -132,12 +135,10 @@ export default function TopBar({}: TopBarProps) {
         clustersToLogout.map(clusterName => logout(clusterName, true))
       );
 
-      const failures = results.flatMap((result, index) =>
-        result.status === 'rejected' && clustersToLogout[index] !== oidcClusterToRedirect
-          ? [result.reason]
-          : []
+      const failures = results.flatMap(result =>
+        result.status === 'rejected' ? [result.reason] : []
       );
-      if (!oidcClusterToRedirect && failures.length > 0) {
+      if (failures.length > 0) {
         throw new AggregateError(failures, 'Failed to clear one or more cluster tokens');
       }
 
@@ -146,10 +147,7 @@ export default function TopBar({}: TopBarProps) {
       );
 
       if (oidcClusterToRedirect) {
-        await redirectToOIDCLogout(oidcClusterToRedirect);
-      }
-      if (failures.length > 0) {
-        throw new AggregateError(failures, 'Failed to clear one or more cluster tokens');
+        await redirectToOIDCLogout(oidcClusterToRedirect, true);
       }
     },
     [cluster, selectedClusters, history]
@@ -309,6 +307,7 @@ export const PureTopBar = memo(
 
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
     const [mobileMoreAnchorEl, setMobileMoreAnchorEl] = React.useState<null | HTMLElement>(null);
+    const [logoutError, setLogoutError] = React.useState(false);
     const isClusterContext = !!cluster;
     const isClusterTitleVisible = useClusterTitleVisible(cluster, clusters);
 
@@ -316,6 +315,7 @@ export const PureTopBar = memo(
     const isMobileMenuOpen = Boolean(mobileMoreAnchorEl);
 
     const handleProfileMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+      setLogoutError(false);
       setAnchorEl(event.currentTarget);
     };
 
@@ -324,6 +324,7 @@ export const PureTopBar = memo(
     };
 
     const handleMenuClose = () => {
+      setLogoutError(false);
       setAnchorEl(null);
       handleMobileMenuClose();
     };
@@ -355,81 +356,90 @@ export const PureTopBar = memo(
     const showUserMenu = (!!selectedClusters && selectedClusters.length > 0) || isClusterContext;
 
     const renderUserMenu = showUserMenu && (
-      <Menu
-        anchorEl={anchorEl}
-        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-        id={userMenuId}
-        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        open={isMenuOpen}
-        onClose={() => {
-          handleMenuClose();
-          handleMobileMenuClose();
-        }}
-        style={{ zIndex: 1400 }}
-        sx={{
-          '& .MuiMenu-list': {
-            paddingBottom: 0,
-          },
-        }}
-      >
-        <MenuItem
-          onClick={async () => {
-            await onLogout();
+      <>
+        <Menu
+          anchorEl={anchorEl}
+          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+          id={userMenuId}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          open={isMenuOpen}
+          onClose={() => {
             handleMenuClose();
+            handleMobileMenuClose();
+          }}
+          style={{ zIndex: 1400 }}
+          sx={{
+            '& .MuiMenu-list': {
+              paddingBottom: 0,
+            },
           }}
         >
-          <ListItemIcon>
-            <Icon icon="mdi:logout" />
-          </ListItemIcon>
-          <ListItemText
-            primary={
-              selectedClusters && selectedClusters.length > 1 ? (
-                t('Log out from all')
-              ) : cluster ? (
-                <Box display="flex" flexDirection="column">
-                  <Typography variant="body2" component="span">
-                    {t('Log out')}: {getUserDisplayName(cluster, clusterUserInfoMap)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" component="span">
-                    {cluster}
-                  </Typography>
-                </Box>
-              ) : (
-                t('Log out')
-              )
-            }
-          />
-        </MenuItem>
+          <MenuItem
+            onClick={() => {
+              setLogoutError(false);
+              void Promise.resolve(onLogout()).then(handleMenuClose, () => setLogoutError(true));
+            }}
+          >
+            <ListItemIcon>
+              <Icon icon="mdi:logout" />
+            </ListItemIcon>
+            <ListItemText
+              primary={
+                selectedClusters && selectedClusters.length > 1 ? (
+                  t('Log out from all')
+                ) : cluster ? (
+                  <Box display="flex" flexDirection="column">
+                    <Typography variant="body2" component="span">
+                      {t('Log out')}: {getUserDisplayName(cluster, clusterUserInfoMap)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" component="span">
+                      {cluster}
+                    </Typography>
+                  </Box>
+                ) : (
+                  t('Log out')
+                )
+              }
+            />
+          </MenuItem>
 
-        <Divider />
+          <Divider />
 
-        <MenuItem
-          component="a"
-          onClick={() => {
-            history.push(createRouteURL('settings'));
-            handleMenuClose();
-          }}
-        >
-          <ListItemIcon>
-            <Icon icon="mdi:cog-box" />
-          </ListItemIcon>
-          <ListItemText>{t('translation|General Settings')}</ListItemText>
-        </MenuItem>
-        <MenuItem
-          component="a"
-          onClick={() => {
-            dispatch(uiSlice.actions.setVersionDialogOpen(true));
-            handleMenuClose();
-          }}
-        >
-          <ListItemIcon>
-            <Icon icon="mdi:information-outline" />
-          </ListItemIcon>
-          <ListItemText>
-            {getProductName()} {getDisplayVersion()}
-          </ListItemText>
-        </MenuItem>
-      </Menu>
+          <MenuItem
+            component="a"
+            onClick={() => {
+              history.push(createRouteURL('settings'));
+              handleMenuClose();
+            }}
+          >
+            <ListItemIcon>
+              <Icon icon="mdi:cog-box" />
+            </ListItemIcon>
+            <ListItemText>{t('translation|General Settings')}</ListItemText>
+          </MenuItem>
+          <MenuItem
+            component="a"
+            onClick={() => {
+              dispatch(uiSlice.actions.setVersionDialogOpen(true));
+              handleMenuClose();
+            }}
+          >
+            <ListItemIcon>
+              <Icon icon="mdi:information-outline" />
+            </ListItemIcon>
+            <ListItemText>
+              {getProductName()} {getDisplayVersion()}
+            </ListItemText>
+          </MenuItem>
+        </Menu>
+        <Portal>
+          <Snackbar open={logoutError}>
+            <Alert severity="error">
+              {t('Logout failed. Your session may still be active; retry to revoke it.')}
+            </Alert>
+          </Snackbar>
+        </Portal>
+      </>
     );
 
     const mobileMenuId = 'primary-menu-mobile';

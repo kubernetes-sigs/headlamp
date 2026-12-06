@@ -127,7 +127,7 @@ export default function RecentClusters(props: RecentClustersProps) {
     setRecentCluster(cluster);
     history.push({
       pathname: generatePath(getClusterPrefixedPath(), {
-        cluster: cluster.name,
+        cluster: formatClusterPathParam([cluster.name]),
       }),
     });
   }

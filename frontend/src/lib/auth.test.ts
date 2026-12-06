@@ -97,7 +97,7 @@ describe('auth', () => {
 
       expect(result).toBe(true);
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`,
+        `/clusters/${encodeURIComponent(cluster)}/set-token`,
         {
           method: 'POST',
           headers: {
@@ -120,6 +120,139 @@ describe('auth', () => {
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       await expect(setToken(cluster, token)).rejects.toThrow('Failed to set cookie token');
+    });
+
+    it('revokes plugin credentials through the backend before clearing them', async () => {
+      const cluster = 'team/cluster';
+      const pluginClear = vi.fn().mockResolvedValue(true);
+      mockStore.getState.mockReturnValue({
+        ui: {
+          functionsToOverride: {
+            getToken: vi.fn(() => 'plugin-token'),
+            setToken: pluginClear,
+          },
+        },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValueOnce({ ok: false, status: 401 })
+          .mockResolvedValueOnce({ ok: true })
+      );
+
+      await setToken(cluster, null);
+
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        `/clusters/team%2Fcluster/set-token`,
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer plugin-token' }),
+          body: JSON.stringify({ token: null }),
+        })
+      );
+      expect(pluginClear).toHaveBeenCalledWith(cluster, null);
+      vi.unstubAllGlobals();
+    });
+
+    it('revokes getter-only plugin credentials as bearer tokens', async () => {
+      mockStore.getState.mockReturnValue({
+        ui: {
+          functionsToOverride: {
+            getToken: vi.fn(() => 'getter-token'),
+          },
+        },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+      vi.stubGlobal('fetch', vi.fn());
+
+      await setToken('prod/@@', null);
+
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        '/clusters/prod%2F%40%40/set-token',
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer getter-token' }),
+          body: JSON.stringify({ token: null }),
+        })
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+
+    it('revokes cookie credentials when a plugin overrides only the setter', async () => {
+      const pluginClear = vi.fn().mockResolvedValue(true);
+      mockStore.getState.mockReturnValue({
+        ui: { functionsToOverride: { setToken: pluginClear } },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+
+      await setToken('prod:eu', null);
+
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        '/clusters/prod:eu/set-token',
+        expect.objectContaining({
+          headers: expect.not.objectContaining({ Authorization: expect.anything() }),
+          body: JSON.stringify({ token: null }),
+        })
+      );
+      expect(pluginClear).toHaveBeenCalledWith('prod:eu', null);
+    });
+
+    it('restores the backend session without storing a plugin-owned token in cookies', async () => {
+      const pluginSet = vi.fn().mockResolvedValue(true);
+      mockStore.getState.mockReturnValue({
+        ui: { functionsToOverride: { setToken: pluginSet } },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+
+      await setToken('prod/cluster', 'plugin-token');
+
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        '/clusters/prod%2Fcluster/set-token',
+        expect.objectContaining({
+          body: JSON.stringify({ token: 'plugin-token', skipCookie: true }),
+        })
+      );
+      expect(pluginSet).toHaveBeenCalledWith('prod/cluster', 'plugin-token');
+    });
+
+    it('reads the current plugin token inside a queued logout lock', async () => {
+      let storedToken = 'old-token';
+      let finishLogin!: () => void;
+      const loginBlocked = new Promise<void>(resolve => {
+        finishLogin = resolve;
+      });
+      const pluginSet = vi.fn(async (_cluster: string, token: string | null) => {
+        if (token === 'new-token') {
+          await loginBlocked;
+        }
+        storedToken = token ?? '';
+        return true;
+      });
+      mockStore.getState.mockReturnValue({
+        ui: {
+          functionsToOverride: {
+            getToken: () => storedToken,
+            setToken: pluginSet,
+          },
+        },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+
+      const login = setToken('cluster', 'new-token');
+      await vi.waitFor(() => expect(pluginSet).toHaveBeenCalledWith('cluster', 'new-token'));
+      const logout = setToken('cluster', null);
+      finishLogin();
+      await Promise.all([login, logout]);
+
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        '/clusters/cluster/set-token',
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer new-token' }),
+          body: JSON.stringify({ token: null }),
+        })
+      );
     });
   });
 
@@ -191,27 +324,32 @@ describe('auth', () => {
     it.each([false, true])(
       'keeps stateless OIDC logout local-only (same-named global context=%s)',
       async sameName => {
-        const actual = await vi.importActual<typeof import('./k8s/clusterAuthType')>(
-          './k8s/clusterAuthType'
-        );
-        mockProviderLogout.mockImplementation(actual.canLogoutFromProvider);
-        const realStore = await vi.importActual<typeof import('../redux/stores/store')>(
-          '../redux/stores/store'
-        );
-        const state = realStore.default.getState();
+        const state = {
+          ui: { functionsToOverride: {} },
+          config: {
+            allClusters: {},
+            clusters: sameName ? { sample: { name: 'sample', auth_type: 'oidc' } } : {},
+            statelessClusters: { sample: { name: 'sample', auth_type: 'oidc' } },
+          },
+        };
         mockStore.getState.mockReturnValue({
           ...state,
           ui: { ...state.ui, functionsToOverride: {} },
           config: {
             ...state.config,
-            clusters: sameName ? { sample: { name: 'sample', auth_type: 'oidc' } } : {},
-            statelessClusters: { sample: { name: 'sample', auth_type: 'oidc' } },
           },
+        } as any);
+        mockProviderLogout.mockImplementation(cluster => {
+          const config = mockStore.getState().config;
+          return (
+            !config.statelessClusters?.[cluster] &&
+            (config.clusters?.[cluster] ?? config.allClusters?.[cluster])?.auth_type === 'oidc'
+          );
         });
         mockBackendFetch.mockResolvedValue({ ok: true } as Response);
         await logout('sample');
         expect(mockBackendFetch).toHaveBeenCalledExactlyOnceWith(
-          `/encoded-clusters/${encodeClusterPath('sample')}/clear-token`,
+          `/clusters/${encodeURIComponent('sample')}/set-token`,
           expect.any(Object)
         );
       }
@@ -243,7 +381,7 @@ describe('auth', () => {
         exact: true,
       });
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`,
+        `/clusters/team%2F..%2Fprod/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
@@ -259,6 +397,22 @@ describe('auth', () => {
         }
       );
       expect(mockLocation.href).toBe('https://idp.example/logout');
+    });
+
+    it('preserves dot-only cluster contexts during token clearing', async () => {
+      const cluster = '..';
+      mockStore.getState.mockReturnValue({
+        ui: { functionsToOverride: {} },
+        config: { allClusters: {} },
+      } as any);
+      mockBackendFetch.mockResolvedValue({ ok: true } as Response);
+
+      await setToken(cluster, null);
+
+      expect(mockBackendFetch).toHaveBeenCalledWith(
+        '/clusters/~hl-v1-Li4/set-token',
+        expect.objectContaining({ body: JSON.stringify({ token: null }) })
+      );
     });
 
     it('should preserve the void result when skipping an OIDC redirect', async () => {
@@ -287,7 +441,7 @@ describe('auth', () => {
         exact: true,
       });
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`,
+        `/clusters/${encodeURIComponent(cluster)}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
@@ -308,7 +462,7 @@ describe('auth', () => {
       expect(mockBackendFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('should still redirect to oidc-logout when setToken fails for OIDC cluster', async () => {
+    it('does not redirect to oidc-logout when setToken fails for OIDC cluster', async () => {
       const cluster = 'test-cluster';
       mockProviderLogout.mockReturnValue(true);
 
@@ -328,9 +482,7 @@ describe('auth', () => {
       const mockLocation = { href: '' };
       vi.stubGlobal('location', mockLocation);
 
-      const result = await logout(cluster);
-
-      expect(result).toBeUndefined();
+      await expect(logout(cluster)).rejects.toThrow();
       expect(mockQueryClient.removeQueries).toHaveBeenCalledWith({
         queryKey: ['auth'],
         exact: false,
@@ -339,7 +491,7 @@ describe('auth', () => {
         queryKey: ['clusterMe', cluster],
         exact: true,
       });
-      expect(mockLocation.href).toBe('https://idp.example/logout');
+      expect(mockLocation.href).toBe('');
     });
 
     it('should clear token and queries for non-OIDC cluster', async () => {
@@ -360,7 +512,7 @@ describe('auth', () => {
 
       expect(result).toBeUndefined();
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`,
+        `/clusters/${encodeURIComponent(cluster)}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
@@ -414,7 +566,7 @@ describe('auth', () => {
         exact: true,
       });
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath('oidc-cluster')}/clear-token`,
+        `/clusters/${encodeURIComponent('oidc-cluster')}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
@@ -432,7 +584,7 @@ describe('auth', () => {
       expect(mockLocation.href).toBe('https://idp.example/logout');
     });
 
-    it('should still redirect when the selected OIDC cluster clear fails', async () => {
+    it('does not redirect when the selected OIDC cluster clear fails', async () => {
       mockStore.getState.mockReturnValue({
         ui: { functionsToOverride: {} },
         config: { allClusters: { 'oidc-cluster': {} } },
@@ -440,25 +592,14 @@ describe('auth', () => {
       mockProviderLogout.mockReturnValue(true);
 
       const failedClearResponse: Partial<Response> = { ok: false, status: 500 };
-      const logoutResponse: Partial<Response> = {
-        ok: true,
-        status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
-      };
-      mockBackendFetch
-        .mockResolvedValueOnce(failedClearResponse as Response)
-        .mockResolvedValueOnce(logoutResponse as Response);
+      mockBackendFetch.mockResolvedValueOnce(failedClearResponse as Response);
 
       const mockLocation = { href: '' };
       vi.stubGlobal('location', mockLocation);
 
-      await expect(deleteTokens()).resolves.toEqual([undefined]);
-
-      expect(mockBackendFetch).toHaveBeenLastCalledWith(
-        `/encoded-clusters/${encodeClusterPath('oidc-cluster')}/oidc-logout`,
-        expect.objectContaining({ method: 'POST' })
-      );
-      expect(mockLocation.href).toBe('https://idp.example/logout');
+      await expect(deleteTokens()).rejects.toThrow(AggregateError);
+      expect(mockBackendFetch).toHaveBeenCalledTimes(1);
+      expect(mockLocation.href).toBe('');
     });
 
     it('should redirect to the OIDC cluster logout when there are mixed clusters', async () => {
@@ -487,13 +628,13 @@ describe('auth', () => {
 
       expect(mockBackendFetch).toHaveBeenCalledTimes(4);
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath('oidc-cluster')}/clear-token`,
+        `/clusters/${encodeURIComponent('oidc-cluster')}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
       );
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath('non-oidc-cluster')}/clear-token`,
+        `/clusters/${encodeURIComponent('non-oidc-cluster')}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })
@@ -531,7 +672,7 @@ describe('auth', () => {
       await deleteTokens();
 
       expect(mockBackendFetch).toHaveBeenCalledWith(
-        `/encoded-clusters/${encodeClusterPath('non-oidc-cluster')}/clear-token`,
+        `/clusters/${encodeURIComponent('non-oidc-cluster')}/set-token`,
         expect.objectContaining({
           body: JSON.stringify({ token: null }),
         })

@@ -19,7 +19,9 @@ import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { migrateClusterAuthCookie } from '../../../authMigration';
 import { getCluster } from '../../../cluster';
+import { encodeClusterRoute } from '../../../clusterRoute';
 import { makeUrl } from './makeUrl';
 
 /**
@@ -156,17 +158,26 @@ export async function openWebSocket<T>(
   }
 
   if (cluster) {
-    path.unshift('clusters', cluster);
+    path.unshift('clusters', encodeClusterRoute(cluster));
 
+    let hasStatelessKubeconfig = false;
     try {
       const kubeconfig = await findKubeconfigByClusterName(cluster);
 
       if (kubeconfig !== null) {
+        hasStatelessKubeconfig = true;
         const userID = getUserIdFromLocalStorage();
         protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
       }
     } catch (error) {
       console.error('Error while finding kubeconfig:', error);
+    }
+
+    const hasBearerProtocol = protocols.some(protocol =>
+      protocol.startsWith('base64url.bearer.authorization.k8s.io.')
+    );
+    if (!hasStatelessKubeconfig && !hasBearerProtocol) {
+      await migrateClusterAuthCookie(cluster);
     }
   }
 

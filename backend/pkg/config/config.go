@@ -69,29 +69,36 @@ type Config struct {
 	// NoBrowser disables automatically opening the default browser when running
 	// a locally embedded Headlamp binary (non in-cluster with spa.UseEmbeddedFiles == true).
 	// It has no effect in in-cluster mode or when running without embedded frontend.
-	NoBrowser                  bool   `koanf:"no-browser"`
-	CacheEnabled               bool   `koanf:"cache-enabled"`
-	CacheMaxClientsets         int    `koanf:"cache-max-clientsets"`
-	CacheMaxClientsetsExplicit bool   `koanf:"-"`
-	EnableHelm                 bool   `koanf:"enable-helm"`
-	EnableDynamicClusters      bool   `koanf:"enable-dynamic-clusters"`
-	AllowKubeconfigChanges     bool   `koanf:"allow-kubeconfig-changes"`
-	ListenAddr                 string `koanf:"listen-addr"`
-	WatchPluginsChanges        bool   `koanf:"watch-plugins-changes"`
-	Port                       uint   `koanf:"port"`
-	KubeConfigPath             string `koanf:"kubeconfig"`
-	KubeConfigDir              string `koanf:"kubeconfig-dir"`
-	SkippedKubeContexts        string `koanf:"skipped-kube-contexts"`
-	StaticDir                  string `koanf:"html-static-dir"`
-	PluginsDir                 string `koanf:"plugins-dir"`
-	UserPluginsDir             string `koanf:"user-plugins-dir"`
-	BaseURL                    string `koanf:"base-url"`
-	SessionTTL                 int    `koanf:"session-ttl"`
-	PodDebugImage              string `koanf:"pod-debug-image"`
-	NodeShellImage             string `koanf:"node-shell-image"`
-	NodeShellNamespace         string `koanf:"node-shell-namespace"`
-	ProxyURLs                  string `koanf:"proxy-urls"`
-	BackstageOrigin            string `koanf:"backstage-origin"`
+	NoBrowser                           bool   `koanf:"no-browser"`
+	CacheEnabled                        bool   `koanf:"cache-enabled"`
+	CacheMaxClientsets                  int    `koanf:"cache-max-clientsets"`
+	CacheMaxClientsetsExplicit          bool   `koanf:"-"`
+	EnableHelm                          bool   `koanf:"enable-helm"`
+	EnableClusterTerminal               bool   `koanf:"enable-cluster-terminal"`
+	ClusterTerminalNamespace            string `koanf:"cluster-terminal-namespace"`
+	ClusterTerminalImage                string `koanf:"cluster-terminal-image"`
+	ClusterTerminalBackendURL           string `koanf:"cluster-terminal-backend-url"`
+	ClusterTerminalCACertFile           string `koanf:"cluster-terminal-ca-file"`
+	ClusterTerminalTrustedIssuerURLs    string `koanf:"cluster-terminal-trusted-issuer-urls"`
+	ClusterTerminalIssuerSigningKeyFile string `koanf:"cluster-terminal-issuer-signing-key-file"`
+	EnableDynamicClusters               bool   `koanf:"enable-dynamic-clusters"`
+	AllowKubeconfigChanges              bool   `koanf:"allow-kubeconfig-changes"`
+	ListenAddr                          string `koanf:"listen-addr"`
+	WatchPluginsChanges                 bool   `koanf:"watch-plugins-changes"`
+	Port                                uint   `koanf:"port"`
+	KubeConfigPath                      string `koanf:"kubeconfig"`
+	KubeConfigDir                       string `koanf:"kubeconfig-dir"`
+	SkippedKubeContexts                 string `koanf:"skipped-kube-contexts"`
+	StaticDir                           string `koanf:"html-static-dir"`
+	PluginsDir                          string `koanf:"plugins-dir"`
+	UserPluginsDir                      string `koanf:"user-plugins-dir"`
+	BaseURL                             string `koanf:"base-url"`
+	SessionTTL                          int    `koanf:"session-ttl"`
+	PodDebugImage                       string `koanf:"pod-debug-image"`
+	NodeShellImage                      string `koanf:"node-shell-image"`
+	NodeShellNamespace                  string `koanf:"node-shell-namespace"`
+	ProxyURLs                           string `koanf:"proxy-urls"`
+	BackstageOrigin                     string `koanf:"backstage-origin"`
 
 	ClusterInventoryProviderFile string `koanf:"cluster-inventory-provider-file"`
 
@@ -244,6 +251,10 @@ func (c *Config) Validate() error {
 	c.warnRedundantThemeDefaults()
 
 	if err := c.validateServiceAccountTokenFlags(); err != nil {
+		return err
+	}
+
+	if err := c.validateClusterTerminal(); err != nil {
 		return err
 	}
 
@@ -414,6 +425,81 @@ func (c *Config) validateOptionValues() error {
 	}
 
 	return validateTLSPaths(c.TLSCertPath, c.TLSKeyPath)
+}
+
+func (c *Config) validateClusterTerminal() error {
+	if c.ClusterTerminalBackendURL == "" && c.ClusterTerminalCACertFile == "" &&
+		c.ClusterTerminalTrustedIssuerURLs == "" && c.ClusterTerminalIssuerSigningKeyFile == "" {
+		if c.EnableClusterTerminal && c.InCluster && (c.TLSCertPath == "" || c.TLSKeyPath == "") {
+			return errors.New("--cluster-terminal-backend-url must be set when the backend does not terminate TLS")
+		}
+
+		return nil
+	}
+
+	if !c.EnableClusterTerminal {
+		return errors.New("--cluster-terminal-backend-url and --cluster-terminal-ca-file require --enable-cluster-terminal")
+	}
+
+	if c.ClusterTerminalTrustedIssuerURLs != "" && c.ClusterTerminalIssuerSigningKeyFile == "" {
+		return errors.New("--cluster-terminal-trusted-issuer-urls requires --cluster-terminal-issuer-signing-key-file")
+	}
+
+	if c.ClusterTerminalIssuerSigningKeyFile != "" {
+		if err := validateTerminalIssuerSigningKey(c.ClusterTerminalIssuerSigningKeyFile); err != nil {
+			return err
+		}
+	}
+
+	if err := validateTerminalIssuerURLs(c.ClusterTerminalTrustedIssuerURLs); err != nil {
+		return err
+	}
+
+	if c.InCluster && c.ClusterTerminalBackendURL == "" && (c.TLSCertPath == "" || c.TLSKeyPath == "") {
+		return errors.New("--cluster-terminal-backend-url must be set when the backend does not terminate TLS")
+	}
+
+	if c.ClusterTerminalBackendURL != "" {
+		u, err := url.Parse(c.ClusterTerminalBackendURL)
+		if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" ||
+			u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("cluster-terminal-backend-url must be an absolute https URL without a query or fragment")
+		}
+	}
+
+	return validateCAFile(c.ClusterTerminalCACertFile, "cluster-terminal-ca-file")
+}
+
+func validateTerminalIssuerSigningKey(path string) error {
+	key, err := os.ReadFile(path) //nolint:gosec,nolintlint // Operator-configured signing key path.
+	if err != nil {
+		return fmt.Errorf("reading cluster-terminal-issuer-signing-key-file: %w", err)
+	}
+
+	if len(key) < 32 {
+		return errors.New("cluster-terminal-issuer-signing-key-file must contain at least 32 bytes")
+	}
+
+	return nil
+}
+
+func validateTerminalIssuerURLs(rawURLs string) error {
+	if rawURLs == "" {
+		return nil
+	}
+
+	for _, rawIssuerURL := range strings.Split(rawURLs, ",") {
+		u, err := url.Parse(strings.TrimSpace(rawIssuerURL))
+		if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" ||
+			u.RawQuery != "" || u.Fragment != "" {
+			return errors.New(
+				"cluster-terminal-trusted-issuer-urls must contain only absolute https URLs " +
+					"without credentials, a query, or a fragment",
+			)
+		}
+	}
+
+	return nil
 }
 
 func isValidLogLevel(logLevel string) bool {
@@ -828,6 +914,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.String("backstage-origin", "",
 		"Comma-separated list of trusted Backstage origins for postMessage integration")
 	f.Bool("enable-helm", false, "Enable Helm operations")
+	addClusterTerminalFlags(f)
 	addClusterDiscoveryFlags(f)
 	f.String("default-light-theme", "", "Default theme to use when user prefers light mode")
 	f.String("default-dark-theme", "", "Default theme to use when user prefers dark mode")
@@ -839,6 +926,21 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 		"Path to the service account token. "+
 			"Only used when --unsafe-use-service-account-token is set and in-cluster")
 	f.String("settings", "", "Path to admin settings JSON file")
+}
+
+func addClusterTerminalFlags(f *flag.FlagSet) {
+	f.Bool("enable-cluster-terminal", false,
+		"Enable the in-cluster Pod terminal or Electron-only local PTY terminal")
+	f.String("cluster-terminal-namespace", "headlamp-terminals", "Namespace for in-cluster terminal pods")
+	f.String("cluster-terminal-image", "alpine/k8s:1.31.4", "Container image for in-cluster terminal pods")
+	f.String("cluster-terminal-backend-url", "",
+		"Issuer-specific Headlamp HTTPS URL for in-cluster terminal pods; must resolve to the issuing pod")
+	f.String("cluster-terminal-ca-file", "",
+		"CA certificate file for a private TLS certificate on --cluster-terminal-backend-url")
+	f.String("cluster-terminal-trusted-issuer-urls", "",
+		"Comma-separated issuer-specific HTTPS URLs allowed for cross-replica terminal revocation")
+	f.String("cluster-terminal-issuer-signing-key-file", "",
+		"Random shared secret key file (at least 32 bytes) for authenticating terminal issuers across replicas")
 }
 
 func addOIDCFlags(f *flag.FlagSet) {

@@ -32,6 +32,7 @@ import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router';
 import { FixedSizeList, ListChildComponentProps } from 'react-window';
 import { getAutoConnectClusterNames } from '../../../helpers/clusterAutoConnect';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf } from '../../../lib/k8s';
 import Event, { useEventWarningList } from '../../../lib/k8s/event';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
@@ -203,7 +204,8 @@ export default function Notifications() {
         const notification = new Notification({ message, date, cluster });
         notification.id = event.metadata.uid;
         notification.url =
-          createRouteURL('cluster', { cluster }) + `?eventsFilter=${notification.id}`;
+          createRouteURL('cluster', { cluster: formatClusterPathParam([cluster]) }) +
+          `?eventsFilter=${notification.id}`;
 
         changed = true;
 

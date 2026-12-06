@@ -309,7 +309,7 @@ func TestGetCookiePath(t *testing.T) {
 			name:     "slash-containing cluster",
 			baseURL:  "/headlamp",
 			cluster:  "team/cluster",
-			wantPath: "/headlamp/clusters/team/cluster",
+			wantPath: "/headlamp/clusters/team%2Fcluster",
 		},
 	}
 
@@ -347,11 +347,34 @@ func TestGetCookiePathPercentEncodesCluster(t *testing.T) {
 	for _, tt := range []struct{ baseURL, cluster, wantPath string }{
 		{"", "my cluster", "/clusters/my%20cluster"},
 		{"/headlamp", "café", "/headlamp/clusters/caf%C3%A9"},
+		{"", ".", "/clusters/~hl-v1-Lg"},
+		{"", "..", "/clusters/~hl-v1-Li4"},
+		{"", "%2E", "/clusters/%252E"},
+		{"", "~hl-Lg", "/clusters/~hl-v1-fmhsLUxn"},
 		{"", "prod:eu(1)!", "/clusters/prod:eu(1)!"},
 	} {
 		if got := auth.GetCookiePath(tt.baseURL, tt.cluster); got != tt.wantPath {
 			t.Errorf("GetCookiePath(%q, %q) = %q, want %q", tt.baseURL, tt.cluster, got, tt.wantPath)
 		}
+	}
+}
+
+func TestClearLegacyTokenCookieSkipsCanonicalPath(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-main.0",
+		Value:    "token",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	rr := httptest.NewRecorder()
+
+	auth.ClearLegacyTokenCookieBounded(rr, req, "main", "")
+
+	if cookies := rr.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("expected no canonical cookies to be cleared, got %d", len(cookies))
 	}
 }
 

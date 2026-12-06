@@ -70,6 +70,7 @@ vi.mock('./ProjectList', () => ({
 }));
 
 import App from '../../App';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { HeadlampEventType } from '../../redux/headlampEventSlice';
 import {
   addDetailsTab,
@@ -476,6 +477,21 @@ describe('ProjectDetailsContent', () => {
         getDefaultMiddleware({ serializableCheck: false, immutableCheck: false }),
     });
   }
+
+  it('encodes reserved-prefix cluster links', () => {
+    const store = createStore();
+    const cluster = '~hl-Lg';
+    render(
+      <TestContext store={store}>
+        <ProjectDetailsContent project={{ ...actionProject, clusters: [cluster] }} />
+      </TestContext>
+    );
+
+    expect(screen.getByRole('link', { name: cluster })).toHaveAttribute(
+      'href',
+      expect.stringContaining(`/c/${formatClusterPathParam([cluster])}`)
+    );
+  });
 
   it('lets a project header action select a registered tab', async () => {
     const store = createStore();

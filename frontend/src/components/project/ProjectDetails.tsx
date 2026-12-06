@@ -27,6 +27,7 @@ import React, {
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import ResourceQuota from '../../lib/k8s/resourceQuota';
 import Role from '../../lib/k8s/role';
@@ -237,7 +238,11 @@ function ProjectOverview({
               </Typography>
               <Box display="flex" flexWrap="wrap" gap={1} sx={{ mt: 0.5 }}>
                 {project.clusters.map(cluster => (
-                  <Link key={cluster} routeName="cluster" params={{ cluster }}>
+                  <Link
+                    key={cluster}
+                    routeName="cluster"
+                    params={{ cluster: formatClusterPathParam([cluster]) }}
+                  >
                     {cluster}
                   </Link>
                 ))}

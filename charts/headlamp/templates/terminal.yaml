@@ -1,0 +1,95 @@
+{{- if .Values.clusterTerminal.enabled }}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- fail "clusterTerminal.enabled requires replicaCount 1; terminal session aliases are replica-local" }}
+{{- end }}
+{{- if and .Values.clusterTerminal.networkPolicy.create (empty .Values.clusterTerminal.networkPolicy.backendPorts) }}
+{{- fail "clusterTerminal.networkPolicy.backendPorts must not be empty when networkPolicy.create is true" }}
+{{- end }}
+{{- if .Values.clusterTerminal.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.clusterTerminal.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+{{- end -}}
+{{- if .Values.clusterTerminal.rbac.create }}
+{{- if empty .Values.clusterTerminal.rbac.user }}
+{{- fail "clusterTerminal.rbac.create requires one explicit user" }}
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "headlamp.fullname" . }}-terminal
+  namespace: {{ .Values.clusterTerminal.namespace }}
+  labels:
+    {{- include "headlamp.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "headlamp.fullname" . }}-terminal
+  namespace: {{ .Values.clusterTerminal.namespace }}
+  labels:
+    {{- include "headlamp.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "headlamp.fullname" . }}-terminal
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ .Values.clusterTerminal.rbac.user | quote }}
+---
+{{- end }}
+{{- if .Values.clusterTerminal.networkPolicy.create }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "headlamp.fullname" . }}-terminal
+  namespace: {{ .Values.clusterTerminal.namespace }}
+  labels:
+    {{- include "headlamp.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "headlamp.namespace" . }}
+          podSelector:
+            matchLabels:
+              {{- include "headlamp.selectorLabels" . | nindent 14 }}
+      ports:
+        {{- range .Values.clusterTerminal.networkPolicy.backendPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+        {{- end -}}
+{{- end -}}
