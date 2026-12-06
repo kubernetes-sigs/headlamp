@@ -43,7 +43,7 @@ render_templates() {
 }
 
 # Check if versions need updating and update the expected template if needed
-check_and_update_template() {
+check_and_update_template() (
     case_name="$1"
     values_file="$2"
     
@@ -75,8 +75,8 @@ check_and_update_template() {
         echo "${case_name}: Updating to version ${CURRENT_CHART_VERSION}..."
         
         # Create temporary output directory
-        output_dir="${CHART_DIR}/tests/update_${case_name}"
-        mkdir -p "${output_dir}"
+        output_dir=$(mktemp -d)
+        trap 'rm -rf -- "$output_dir"' EXIT
         
         # Render the template
         render_templates "${values_file}" "${output_dir}"
@@ -84,12 +84,11 @@ check_and_update_template() {
         # Update the expected template
         cp "${output_dir}/rendered_templates.yaml" "${expected_file}"
         
-        # Clean up
-        rm -rf "${output_dir}"
+        # The EXIT trap removes only this invocation's unique scratch directory.
     else
         echo "${case_name}: Version ${CURRENT_CHART_VERSION} already up to date"  
     fi
-}
+)
 
 # Check and update default template
 check_and_update_template "default.yaml" "${CHART_DIR}/values.yaml"

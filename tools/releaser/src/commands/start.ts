@@ -19,6 +19,7 @@ import path from 'path';
 import fs from 'fs';
 import { execSync } from 'child_process';
 import {
+  assertCleanReleasePreflight,
   getRepoRoot,
   commitVersionChange,
   branchExists,
@@ -29,6 +30,7 @@ import { sanitizeVersion, isValidVersion } from '../utils/version.js';
 
 interface StartOptions {
   branch?: boolean;
+  runCommand?: (command: string, cwd: string) => void;
 }
 
 export function startRelease(
@@ -50,8 +52,18 @@ export function startRelease(
 
   const repoRoot = getRepoRoot();
   const packageJsonPath = path.join(repoRoot, 'app', 'package.json');
+  const runCommand =
+    options.runCommand ??
+    ((command: string, cwd: string) => {
+      execSync(command, {
+        stdio: 'inherit',
+        cwd,
+      });
+    });
 
   try {
+    assertCleanReleasePreflight(repoRoot);
+
     // Create branch unless --no-branch is specified
     if (options.branch !== false) {
       if (branchExists(branchName)) {
@@ -117,10 +129,16 @@ export function startRelease(
 
     // Run npm install in app directory
     console.log(chalk.blue('Running npm install in app directory...'));
-    execSync('npm install', {
-      stdio: 'inherit',
-      cwd: path.join(repoRoot, 'app'),
-    });
+    runCommand('npm install --package-lock=true', path.join(repoRoot, 'app'));
+    const lockfilePath = path.join(repoRoot, 'app', 'package-lock.json');
+    const lockfileStat = fs.lstatSync(lockfilePath, { throwIfNoEntry: false });
+    if (!lockfileStat?.isFile()) {
+      throw new Error('npm did not produce a regular app/package-lock.json. Check npm configuration before retrying.');
+    }
+    const lockfile = JSON.parse(fs.readFileSync(lockfilePath, 'utf8'));
+    if (lockfile?.version !== version || lockfile?.packages?.['']?.version !== version) {
+      throw new Error(`npm did not update app/package-lock.json to ${version}. Check npm dry-run and lockfile configuration before retrying.`);
+    }
     console.log(chalk.green('✅ npm install completed'));
 
     // Regenerate expected templates
@@ -130,10 +148,7 @@ export function startRelease(
       ),
     );
     try {
-      execSync('make helm-update-template-version', {
-        stdio: 'inherit',
-        cwd: repoRoot,
-      });
+      runCommand('make helm-update-template-version', repoRoot);
     } catch (err) {
       const e = new Error(
         'Failed to update Helm expected templates. Ensure ' +

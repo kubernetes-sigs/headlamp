@@ -22,6 +22,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Command } from 'commander';
 import { startRelease } from './start.js';
+import { assertNoStagedChanges } from '../utils/git.js';
 
 const releaseBranch = 'hl-rc-1.2.3';
 const scenarios = [
@@ -87,5 +88,366 @@ for (const scenario of scenarios) {
       process.chdir(originalCwd);
       fs.rmSync(temporaryRepo, { recursive: true, force: true });
     }
+  });
+}
+
+function setupReleaseFixtureRepo(
+  t: { after: (fn: () => void) => void },
+  initialBranch = 'main'
+) {
+  const originalCwd = process.cwd();
+  const originalGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  const originalNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'releaser-start-real-'));
+  const emptyConfig = path.join(tmp, 'empty-gitconfig');
+  fs.writeFileSync(emptyConfig, '');
+  process.env.GIT_CONFIG_GLOBAL = emptyConfig;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+  const repo = path.join(tmp, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' });
+
+  t.after(() => {
+    process.chdir(originalCwd);
+    if (originalGlobalConfig === undefined) {
+      delete process.env.GIT_CONFIG_GLOBAL;
+    } else {
+      process.env.GIT_CONFIG_GLOBAL = originalGlobalConfig;
+    }
+    if (originalNoSystem === undefined) {
+      delete process.env.GIT_CONFIG_NOSYSTEM;
+    } else {
+      process.env.GIT_CONFIG_NOSYSTEM = originalNoSystem;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  process.chdir(repo);
+  git('init', '-q', `--initial-branch=${initialBranch}`);
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  fs.mkdirSync(path.join(repo, 'app'));
+  fs.mkdirSync(path.join(repo, 'charts', 'headlamp', 'tests', 'expected_templates'), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(repo, 'app', 'package.json'),
+    JSON.stringify({ version: '1.0.0' }, null, 2) + '\n'
+  );
+  fs.writeFileSync(
+    path.join(repo, 'app', 'package-lock.json'),
+    JSON.stringify({ version: '1.0.0' }, null, 2) + '\n'
+  );
+  fs.writeFileSync(
+    path.join(repo, 'charts', 'headlamp', 'Chart.yaml'),
+    'name: headlamp\nversion: 1.0.0\nappVersion: 1.0.0\n'
+  );
+  fs.writeFileSync(
+    path.join(repo, 'charts', 'headlamp', 'tests', 'expected_templates', 'deploy.yaml'),
+    'version: 1.0.0\n'
+  );
+  fs.writeFileSync(path.join(repo, 'unrelated note.txt'), 'original\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'Initial fixture');
+
+  return { repo, git };
+}
+
+test('start rejects unrelated staged changes before branch, writes, or preparation commands', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  const unrelatedPath = path.join(repo, 'unrelated note.txt');
+  fs.writeFileSync(unrelatedPath, 'staged unrelated work\n');
+  git('add', 'unrelated note.txt');
+
+  const headBefore = git('rev-parse', 'HEAD').trim();
+  const branchBefore = git('branch', '--show-current').trim();
+  const cachedDiffBefore = git('diff', '--cached', '--binary');
+  const pkgBefore = fs.readFileSync(path.join(repo, 'app', 'package.json'), 'utf8');
+
+  t.mock.method(console, 'log', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  const stopped = new Error('exit');
+  const exit = t.mock.method(process, 'exit', () => {
+    throw stopped;
+  });
+
+  let runCommandCalls = 0;
+  assert.throws(
+    () =>
+      startRelease('1.2.3', {
+        runCommand: () => {
+          runCommandCalls += 1;
+        },
+      }),
+    error => error === stopped
+  );
+
+  assert.deepEqual(exit.mock.calls[0].arguments, [1]);
+  assert.equal(runCommandCalls, 0);
+  assert.equal(git('rev-parse', 'HEAD').trim(), headBefore);
+  assert.equal(git('branch', '--show-current').trim(), branchBefore);
+  assert.equal(git('diff', '--cached', '--binary'), cachedDiffBefore);
+  assert.equal(fs.readFileSync(unrelatedPath, 'utf8'), 'staged unrelated work\n');
+  assert.equal(fs.readFileSync(path.join(repo, 'app', 'package.json'), 'utf8'), pkgBefore);
+  assert.match(
+    errors.mock.calls.map(c => c.arguments.join(' ')).join('\n'),
+    /unrelated note\.txt/
+  );
+});
+
+test('start rejects partially staged unrelated work and preserves both index blob and working tree', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  const unrelatedPath = path.join(repo, 'unrelated note.txt');
+  fs.writeFileSync(unrelatedPath, 'staged v1\n');
+  git('add', 'unrelated note.txt');
+  fs.writeFileSync(unrelatedPath, 'unstaged v2\n');
+
+  const cachedDiffBefore = git('diff', '--cached', '--binary');
+  const workingDiffBefore = git('diff', '--binary');
+
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const stopped = new Error('exit');
+  t.mock.method(process, 'exit', () => {
+    throw stopped;
+  });
+
+  assert.throws(
+    () =>
+      startRelease('1.2.3', {
+        runCommand: () => {
+          throw new Error('runCommand must not execute');
+        },
+      }),
+    error => error === stopped
+  );
+
+  assert.equal(git('diff', '--cached', '--binary'), cachedDiffBefore);
+  assert.equal(git('diff', '--binary'), workingDiffBefore);
+  assert.equal(fs.readFileSync(unrelatedPath, 'utf8'), 'unstaged v2\n');
+});
+
+test('start rejects pre-existing changes or untracked files under release-managed paths', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  const unexpectedTemplate = path.join(
+    repo,
+    'charts',
+    'headlamp',
+    'tests',
+    'expected_templates',
+    'extra.yaml'
+  );
+  fs.writeFileSync(unexpectedTemplate, 'custom user template\n');
+
+  const headBefore = git('rev-parse', 'HEAD').trim();
+  t.mock.method(console, 'log', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  const stopped = new Error('exit');
+  t.mock.method(process, 'exit', () => {
+    throw stopped;
+  });
+
+  assert.throws(
+    () =>
+      startRelease('1.2.3', {
+        runCommand: () => {
+          throw new Error('runCommand must not execute');
+        },
+      }),
+    error => error === stopped
+  );
+
+  assert.equal(git('rev-parse', 'HEAD').trim(), headBefore);
+  assert.equal(git('branch', '--show-current').trim(), 'main');
+  assert.equal(fs.readFileSync(unexpectedTemplate, 'utf8'), 'custom user template\n');
+  assert.match(errors.mock.calls.map(c => c.arguments.join(' ')).join('\n'), /expected_templates/);
+});
+
+test('start succeeds with clean index and leaves unrelated unstaged and untracked files untouched', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  const unrelatedTracked = path.join(repo, 'unrelated note.txt');
+  const unrelatedUntracked = path.join(repo, 'scratch notes.txt');
+  fs.writeFileSync(unrelatedTracked, 'local unstaged edit\n');
+  fs.writeFileSync(unrelatedUntracked, 'local untracked file\n');
+
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const executed: string[] = [];
+  startRelease('1.2.3', {
+    runCommand: (command, cwd) => {
+      executed.push(command);
+      if (command === 'npm install --package-lock=true') {
+        fs.writeFileSync(
+          path.join(cwd, 'package-lock.json'),
+          JSON.stringify({ version: '1.2.3', lockfileVersion: 3, packages: { '': { version: '1.2.3' } } }, null, 2) + '\n'
+        );
+      } else if (command === 'make helm-update-template-version') {
+        fs.writeFileSync(
+          path.join(cwd, 'charts', 'headlamp', 'tests', 'expected_templates', 'deploy.yaml'),
+          'version: 1.2.3\n'
+        );
+      }
+    },
+  });
+
+  assert.deepEqual(executed, ['npm install --package-lock=true', 'make helm-update-template-version']);
+  assert.equal(git('branch', '--show-current').trim(), 'hl-rc-1.2.3');
+  const committed = git('diff-tree', '--no-commit-id', '--name-status', '-r', '-z', 'HEAD')
+    .split('\0')
+    .filter(Boolean);
+  assert.deepEqual(committed, [
+    'M',
+    'app/package-lock.json',
+    'M',
+    'app/package.json',
+    'M',
+    'charts/headlamp/Chart.yaml',
+    'M',
+    'charts/headlamp/tests/expected_templates/deploy.yaml',
+  ]);
+  assert.equal(fs.readFileSync(unrelatedTracked, 'utf8'), 'local unstaged edit\n');
+  assert.equal(fs.readFileSync(unrelatedUntracked, 'utf8'), 'local untracked file\n');
+  const statusEntries = git('status', '--porcelain=v1', '-z').split('\0').filter(Boolean);
+  assert.deepEqual(statusEntries, [' M unrelated note.txt', '?? scratch notes.txt']);
+});
+
+test('start refuses to commit if unrelated work is staged during preparation', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  const headBefore = git('rev-parse', 'HEAD').trim();
+  const lateFile = path.join(repo, 'unrelated note.txt');
+
+  t.mock.method(console, 'log', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  const stopped = new Error('exit');
+  const exit = t.mock.method(process, 'exit', () => {
+    throw stopped;
+  });
+
+  assert.throws(
+    () =>
+      startRelease('1.2.3', {
+        runCommand: (command, cwd) => {
+          if (command === 'npm install --package-lock=true') {
+            fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ version: '1.2.3', packages: { '': { version: '1.2.3' } } }));
+            fs.writeFileSync(lateFile, 'staged mid-release\n');
+            git('add', 'unrelated note.txt');
+          }
+        },
+      }),
+    error => error === stopped
+  );
+
+  assert.deepEqual(exit.mock.calls[0].arguments, [1]);
+  assert.equal(git('rev-parse', 'HEAD').trim(), headBefore);
+  assert.match(git('diff', '--cached', '--binary'), /staged mid-release/);
+  assert.match(errors.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /Staged changes detected/);
+});
+
+for (const conflict of ['merge', 'ignored template']) {
+  test(`start and guard preserve repository with ${conflict}`, t => {
+    const { repo, git } = setupReleaseFixtureRepo(t);
+    if (conflict === 'merge') {
+      git('checkout', '-q', '-b', 'side');
+      git('commit', '-q', '--allow-empty', '-m', 'Side');
+      git('checkout', '-q', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'Main');
+      git('merge', '--no-ff', '--no-commit', 'side');
+      assert.equal(git('diff', '--cached'), '');
+      assert.throws(() => assertNoStagedChanges(repo), /merge is in progress/);
+    } else {
+      fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\nextra.yaml\n');
+      fs.writeFileSync(path.join(repo, 'charts/headlamp/tests/expected_templates/extra.yaml'), 'local note');
+    }
+    const before = [git('rev-parse', 'HEAD'), git('branch', '--show-current'),
+      git('diff', '--cached', '--binary'), git('diff', '--binary')];
+    const pkg = fs.readFileSync('app/package.json', 'utf8');
+    const stopped = new Error('exit');
+    t.mock.method(process, 'exit', () => { throw stopped; });
+    t.mock.method(console, 'log', () => {});
+    const errors = t.mock.method(console, 'error', () => {});
+    assert.throws(() => startRelease('1.2.3', {
+      branch: false,
+      runCommand: () => { assert.fail('preparation must not run'); },
+    }), error => error === stopped);
+    assert.deepEqual([git('rev-parse', 'HEAD'), git('branch', '--show-current'),
+      git('diff', '--cached', '--binary'), git('diff', '--binary')], before);
+    assert.equal(fs.readFileSync('app/package.json', 'utf8'), pkg);
+    assert.match(errors.mock.calls.map(c => c.arguments.join(' ')).join('\n'),
+      conflict === 'merge' ? /merge is in progress/ : /extra.yaml/);
+    if (conflict === 'merge') {
+      assert.equal(fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD')), true);
+    } else {
+      assert.equal(fs.readFileSync('charts/headlamp/tests/expected_templates/extra.yaml', 'utf8'), 'local note');
+    }
+  });
+}
+
+test('preflight ignores more than one MiB of unrelated untracked paths', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  fs.mkdirSync('scratch');
+  for (let i = 0; i < 9000; i++) {
+    fs.writeFileSync(path.join('scratch', `${i}-${'x'.repeat(120)}`), 'note');
+  }
+  // Establish that the old whole-repository status query really exceeds its buffer.
+  assert.throws(() => git('status', '--porcelain=v1', '-z', '-uall'),
+    (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOBUFS');
+  assert.doesNotThrow(() => assertNoStagedChanges(repo));
+  // Stop before writes; reaching the first write proves preflight accepted the scratch directory.
+  const stopped = new Error('first write');
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  let writes = 0;
+  t.mock.method(fs, 'writeFileSync', () => { writes += 1; throw stopped; });
+  t.mock.method(process, 'exit', () => { throw stopped; });
+  assert.throws(() => startRelease('1.2.3', { branch: false }), error => error === stopped);
+  assert.equal(writes, 1, 'preflight must reach the first release write');
+  assert.equal(fs.readFileSync(path.join('scratch', `0-${'x'.repeat(120)}`), 'utf8'), 'note');
+});
+
+
+test('start overrides package-lock=false when updating the real npm lockfile', t => {
+  const { repo, git } = setupReleaseFixtureRepo(t);
+  fs.writeFileSync(path.join(repo, 'app/.npmrc'), 'package-lock=false\n');
+  t.mock.method(console, 'log', () => {});
+  startRelease('1.2.3', { runCommand: (command, cwd) => {
+    if (command.startsWith('npm ')) {
+      assert.equal(command, 'npm install --package-lock=true');
+      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--ignore-scripts', '--offline'], {
+        cwd, stdio: 'pipe', shell: process.platform === 'win32',
+      });
+    }
+  }});
+  const lock = JSON.parse(fs.readFileSync(path.join(repo, 'app/package-lock.json'), 'utf8'));
+  assert.equal(lock.version, '1.2.3');
+  assert.equal(lock.packages[''].version, '1.2.3');
+  assert.equal(git('ls-tree', '--name-only', 'HEAD', 'app/.npmrc'), '');
+});
+
+
+for (const stale of ['unchanged', 'root package', 'dry-run']) {
+  test(`start refuses a successful npm command leaving a stale ${stale} lockfile`, t => {
+    const { repo, git } = setupReleaseFixtureRepo(t);
+    const before = git('rev-parse', 'HEAD');
+    t.mock.method(console, 'log', () => {});
+    const errors = t.mock.method(console, 'error', () => {});
+    const stopped = new Error('exit');
+    t.mock.method(process, 'exit', () => { throw stopped; });
+    const commands: string[] = [];
+    if (stale === 'dry-run') fs.writeFileSync(path.join(repo, 'app/.npmrc'), 'dry-run=true\n');
+    assert.throws(() => startRelease('1.2.3', { runCommand: (command, cwd) => {
+      commands.push(command);
+      if (stale === 'dry-run') {
+        execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--ignore-scripts', '--offline'], { cwd, stdio: 'pipe', shell: process.platform === 'win32' });
+      }
+      if (stale === 'root package') {
+        fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ version: '1.2.3', packages: { '': { version: '1.0.0' } } }));
+      }
+    }}), error => error === stopped);
+    assert.deepEqual(commands, ['npm install --package-lock=true']);
+    assert.equal(git('rev-parse', 'HEAD'), before);
+    assert.match(errors.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /did not update app\/package-lock.json/);
   });
 }
