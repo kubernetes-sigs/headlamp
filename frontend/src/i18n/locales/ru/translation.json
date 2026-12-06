@@ -1077,6 +1077,8 @@
   "No cluster selected": "Кластер не выбран",
   "Failed to create node shell pod": "",
   "Failed to open node shell: {{message}}": "",
+  "Recursive Read-Only Mounts": "",
+  "User Namespaces": "",
   "Cordon": "",
   "Drain": "",
   "Reimage": "",

@@ -204,6 +204,7 @@
   "Debug Node": "تصحيح العقدة",
   "Debug node is not supported in this OS: {{ nodeOS }}": "تصحيح العقدة غير مدعوم في هذا النظام: {{ nodeOS }}",
   "Shell: {{ itemName }}": "الطرفية: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "ثوانٍ",
   "State": "الحالة",
   "Host IP": "IP المضيف",

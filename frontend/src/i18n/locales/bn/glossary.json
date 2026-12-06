@@ -204,6 +204,7 @@
   "Debug Node": "নোড ডিবাগ",
   "Debug node is not supported in this OS: {{ nodeOS }}": "এই OS-এ নোড ডিবাগ সমর্থিত নয়: {{ nodeOS }}",
   "Shell: {{ itemName }}": "শেল: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "সেকেন্ড",
   "State": "স্টেট",
   "Host IP": "হোস্ট IP",

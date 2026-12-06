@@ -204,6 +204,7 @@
   "Debug Node": "Felsökningsnod",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Felsökningsnoden stöds inte i det här operativsystemet: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Gränssnitt: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Sekunder",
   "State": "Region",
   "Host IP": "Värd-IP",

@@ -204,6 +204,7 @@
   "Debug Node": "Debug Node",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Debug Node tidak didukung di OS ini: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Detik",
   "State": "Negara bagian",
   "Host IP": "IP Host",

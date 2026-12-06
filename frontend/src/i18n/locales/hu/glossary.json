@@ -204,6 +204,7 @@
   "Debug Node": "Csomópont hibakeresése",
   "Debug node is not supported in this OS: {{ nodeOS }}": "A hibakeresési csomópont nem támogatott ebben az operációs rendszerben: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Felület: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Másodperc",
   "State": "Állam",
   "Host IP": "Gazdagép IP-címe",
