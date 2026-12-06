@@ -180,11 +180,45 @@ func downloadRepositoryIndexTo(entry *repo.Entry, settings *cli.EnvSettings, cac
 
 	if _, err = r.DownloadIndexFile(); err != nil {
 		logger.Log(logger.LevelError, nil, err, "downloading index file")
+
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
 			return err
 		}
+
 		return fmt.Errorf("%w: %w", errRepositoryIndexDownload, err)
+	}
+
+	return nil
+}
+
+func stageRepositoryIndex(entry *repo.Entry, settings *cli.EnvSettings) (string, error) {
+	if err := os.MkdirAll(settings.RepositoryCache, 0o750); err != nil {
+		return "", err
+	}
+
+	stagedCache, err := os.MkdirTemp(settings.RepositoryCache, ".headlamp-index-")
+	if err != nil {
+		return "", err
+	}
+
+	if err = downloadRepositoryIndexTo(entry, settings, stagedCache); err != nil {
+		_ = os.RemoveAll(stagedCache)
+
+		return "", err
+	}
+
+	return stagedCache, nil
+}
+
+func promoteRepositoryIndex(stagedCache, cachePath, name string) error {
+	for _, file := range []string{
+		helmpath.CacheChartsFile(name),
+		helmpath.CacheIndexFile(name),
+	} {
+		if err := os.Rename(filepath.Join(stagedCache, file), filepath.Join(cachePath, file)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -512,36 +546,30 @@ func updateRepositoryWithRequest(request AddUpdateRepoRequest, settings *cli.Env
 	// saving the entry. A URL that is not a chart repository fails here and
 	// leaves the configuration untouched.
 	var stagedCache string
+
 	if updated.URL != existing.URL {
-		if err = os.MkdirAll(settings.RepositoryCache, 0o755); err != nil {
-			return err
-		}
-		stagedCache, err = os.MkdirTemp(settings.RepositoryCache, ".headlamp-index-")
+		stagedCache, err = stageRepositoryIndex(updated, settings)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(stagedCache)
-
-		if err = downloadRepositoryIndexTo(updated, settings, stagedCache); err != nil {
-			return err
-		}
+		defer func() { _ = os.RemoveAll(stagedCache) }()
 	}
 
 	repoFile.Update(updated)
 
-	err = repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode)
+	return saveUpdatedRepository(repoFile, settings, stagedCache, request.Name)
+}
+
+func saveUpdatedRepository(repoFile *repo.File, settings *cli.EnvSettings, stagedCache, name string) error {
+	err := repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "writing repo file")
 		return err
 	}
+
 	if stagedCache != "" {
-		for _, name := range []string{
-			helmpath.CacheChartsFile(request.Name),
-			helmpath.CacheIndexFile(request.Name),
-		} {
-			if err = os.Rename(filepath.Join(stagedCache, name), filepath.Join(settings.RepositoryCache, name)); err != nil {
-				return err
-			}
+		if err = promoteRepositoryIndex(stagedCache, settings.RepositoryCache, name); err != nil {
+			return err
 		}
 	}
 

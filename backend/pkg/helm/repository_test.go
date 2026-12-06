@@ -1057,12 +1057,13 @@ func TestUpdateRepositoryCacheWriteFailureIsInternal(t *testing.T) {
 
 	tsA := newChartIndexServer(t, "chart-a")
 	defer tsA.Close()
+
 	tsB := newChartIndexServer(t, "chart-b")
 	defer tsB.Close()
 
 	testAddRepo(t, helmHandler, "cache_failure_repo", tsA.URL)
 	cacheFile := filepath.Join(t.TempDir(), "not-a-directory")
-	require.NoError(t, os.WriteFile(cacheFile, []byte("blocked"), 0o644))
+	require.NoError(t, os.WriteFile(cacheFile, []byte("blocked"), 0o600))
 	helmHandler.RepositoryCache = cacheFile
 
 	assert.Equal(t, http.StatusInternalServerError,
@@ -1074,6 +1075,7 @@ func TestUpdateRepositoryConfigWriteFailureKeepsCache(t *testing.T) {
 
 	tsA := newChartIndexServer(t, "chart-a")
 	defer tsA.Close()
+
 	tsB := newChartIndexServer(t, "chart-b")
 	defer tsB.Close()
 
@@ -1084,14 +1086,15 @@ func TestUpdateRepositoryConfigWriteFailureKeepsCache(t *testing.T) {
 		"config_failure_repo-index.yaml"))
 	require.NoError(t, err)
 
-	require.NoError(t, os.Chmod(helmHandler.RepositoryConfig, 0o444))
-	t.Cleanup(func() { _ = os.Chmod(helmHandler.RepositoryConfig, 0o644) })
+	require.NoError(t, os.Chmod(helmHandler.RepositoryConfig, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(helmHandler.RepositoryConfig, 0o600) })
 
 	assert.Equal(t, http.StatusInternalServerError,
 		updateRepoURL(t, helmHandler, "config_failure_repo", tsB.URL))
 	afterConfig, err := os.ReadFile(helmHandler.RepositoryConfig)
 	require.NoError(t, err)
 	assert.Equal(t, beforeConfig, afterConfig)
+
 	afterIndex, err := os.ReadFile(filepath.Join(helmHandler.RepositoryCache,
 		"config_failure_repo-index.yaml"))
 	require.NoError(t, err)
