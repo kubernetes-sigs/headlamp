@@ -99,7 +99,15 @@ func ParseAllowedNetworks(value string) ([]netip.Prefix, error) {
 // Allows reports whether the address is explicitly allowed or is a public
 // unicast address allowed by the default policy.
 func (p Policy) Allows(address netip.Addr) bool {
-	address = address.WithZone("").Unmap()
+	original := address.WithZone("")
+
+	for _, prefix := range p.Allowed {
+		if prefix.Contains(original) {
+			return true
+		}
+	}
+
+	address = original.Unmap()
 
 	for _, prefix := range p.Allowed {
 		if prefix.Contains(address) {
