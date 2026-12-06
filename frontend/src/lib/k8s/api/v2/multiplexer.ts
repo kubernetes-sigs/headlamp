@@ -335,9 +335,12 @@ const createWebSocketManager = (
     query: string,
     onMessage: (data: any) => void,
     onError?: (err: Error) => void,
-    options: { retryWatch?: boolean; onReady?: () => void } = {}
+    options: { retryWatch?: boolean; onReady?: () => void; signal?: AbortSignal } = {}
   ): Promise<() => void> {
+    const { onReady, signal } = options;
+    signal?.throwIfAborted();
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    signal?.throwIfAborted();
     const handshakeHasCookie =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
         ? this.socketCookieClusters.has(clusterId)
@@ -388,12 +391,16 @@ const createWebSocketManager = (
       this.errorListeners.set(key, errListeners);
     }
 
-    const { onReady } = options;
     if (onReady) subscription.readyListeners.add(onReady);
+    let unsubscribed = false;
     const cleanup = () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      signal?.removeEventListener('abort', cleanup);
       if (onReady) subscription.readyListeners.delete(onReady);
       this.unsubscribe(key, clusterId, path, query, onMessage, onError);
     };
+    signal?.addEventListener('abort', cleanup, { once: true });
 
     if (
       (subscription.missedUpdate || subscription.needsSnapshot) &&
@@ -409,6 +416,7 @@ const createWebSocketManager = (
       cleanup();
       throw error;
     });
+    signal?.throwIfAborted();
     if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
       onReady?.();
       return cleanup;
@@ -1060,6 +1068,7 @@ export function useWebSocket<T>({
 
     let cleanup: (() => void) | undefined;
     let isCancelled = false;
+    const subscriptionAbort = retryWatch ? new AbortController() : undefined;
 
     const connectWebSocket = async () => {
       try {
@@ -1076,7 +1085,11 @@ export function useWebSocket<T>({
           subscriptionQuery,
           stableOnMessage,
           stableOnError,
-          onReady ? { retryWatch, onReady } : { retryWatch }
+          {
+            retryWatch,
+            ...(onReady && { onReady }),
+            ...(subscriptionAbort && { signal: subscriptionAbort.signal }),
+          }
         );
         if (isCancelled) {
           unsubscribe();
@@ -1105,6 +1118,7 @@ export function useWebSocket<T>({
 
     return () => {
       isCancelled = true;
+      subscriptionAbort?.abort();
       if (manager !== WebSocketManager) {
         window.removeEventListener('headlamp-credentials-changed', handleCredentialChange);
       }

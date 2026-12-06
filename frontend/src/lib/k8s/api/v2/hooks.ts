@@ -32,6 +32,11 @@ import type { KubeList, KubeListUpdateEvent } from './KubeList';
 import { KubeObjectEndpoint } from './KubeObjectEndpoint';
 import { makeUrl } from './makeUrl';
 import { useWebSocket } from './multiplexer';
+import {
+  getResourceWatchVisibility,
+  refreshWatchOnResume,
+  useResourceWatchVisibility,
+} from './resourceWatchVisibility';
 import { kubeRequestRetry } from './retry';
 import { getWebsocketMultiplexerEnabled } from './useKubeObjectList';
 import { useWebSockets } from './webSocket';
@@ -118,6 +123,7 @@ interface ObjectWatchState {
   latestLegacyResourceVersion?: string;
   transportError?: ApiError;
   generation: number;
+  visibilityGeneration: number;
   /** Advances on watch events to fence responses from older in-flight reads. */
   revision: number;
   /** Unlike revision, this resets when the stream generation changes. */
@@ -202,6 +208,7 @@ export function useKubeObject<K extends KubeObject>({
   const [seededInitialData, setSeededInitialData] = useState<K | null>(null);
   // All observers must join the same ordered watch, even when only one runs the fetch.
   const watchQueryKey = useMemo(() => ['object-watch', ...queryKey], [queryKey]);
+  const { paused, generation: visibilityGeneration } = useResourceWatchVisibility();
   const { data: watchState } = useQuery<ObjectWatchState>({
     queryKey: watchQueryKey,
     enabled: false,
@@ -210,13 +217,19 @@ export function useKubeObject<K extends KubeObject>({
     initialData: {
       resourceVersion: null,
       generation: 0,
+      visibilityGeneration,
       revision: 0,
       expired: false,
       missing: false,
     },
   });
   const setWatchSnapshot = useCallback(
-    (resourceVersion: string | undefined, missing = false, renew = false) => {
+    (
+      resourceVersion: string | undefined,
+      missing = false,
+      renew = false,
+      snapshotGeneration?: number
+    ) => {
       client.setQueryData<ObjectWatchState>(watchQueryKey, previous => ({
         resourceVersion: resourceVersion ?? '',
         generation:
@@ -224,6 +237,10 @@ export function useKubeObject<K extends KubeObject>({
           (!renew && previous?.resourceVersion === (resourceVersion ?? '') && !previous.expired
             ? 0
             : 1),
+        visibilityGeneration:
+          snapshotGeneration ??
+          previous?.visibilityGeneration ??
+          getResourceWatchVisibility().generation,
         expired: false,
         missing,
         revision: previous?.revision ?? 0,
@@ -242,6 +259,7 @@ export function useKubeObject<K extends KubeObject>({
       if (client.getQueryData<ObjectWatchState>(watchQueryKey)?.expired) {
         // An unchanged object's own version can remain expired after a GET.
         // A name-filtered collection snapshot supplies a fresh watch cursor.
+        const snapshotGeneration = getResourceWatchVisibility().generation;
         const recoveryParams = { ...cleanedUpQueryParams };
         delete recoveryParams.limit;
         delete recoveryParams.continue;
@@ -257,7 +275,7 @@ export function useKubeObject<K extends KubeObject>({
         }).then(it => it.json());
         signal.throwIfAborted();
         const obj = list.items[0];
-        setWatchSnapshot(list.metadata.resourceVersion, !obj);
+        setWatchSnapshot(list.metadata.resourceVersion, !obj, false, snapshotGeneration);
         return obj
           ? (new kubeObjectClass(
               {
@@ -416,7 +434,30 @@ export function useKubeObject<K extends KubeObject>({
     watchState.resourceVersion,
     setWatchSnapshot,
   ]);
-  const watchReady = watchState.resourceVersion !== null && !watchState.expired && !query.error;
+  const needsResumeSnapshot = watchState.visibilityGeneration !== visibilityGeneration;
+  useEffect(() => {
+    if (paused || !endpoint || !needsResumeSnapshot) return;
+    refreshWatchOnResume(client, queryKey, visibilityGeneration, () => {
+      client.setQueryData<ObjectWatchState>(watchQueryKey, current =>
+        current ? { ...current, expired: true } : undefined
+      );
+    });
+  }, [
+    client,
+    endpoint,
+    needsResumeSnapshot,
+    paused,
+    queryKey,
+    visibilityGeneration,
+    watchQueryKey,
+  ]);
+
+  const watchReady =
+    !paused &&
+    !needsResumeSnapshot &&
+    watchState.resourceVersion !== null &&
+    !watchState.expired &&
+    !query.error;
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
   const watchResourceVersion = watchState.resourceVersion ?? '';
 

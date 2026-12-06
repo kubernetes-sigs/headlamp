@@ -451,6 +451,38 @@ describe('useKubeObject watch wiring', () => {
     vi.unstubAllGlobals();
   });
 
+  it('resumes a hidden object watch with a name-filtered LIST that can detect deletion', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    mockClusterFetch.mockResolvedValueOnce(mockJsonResponse(watchPod('1')));
+    const hook = renderWatchedPod();
+    onTestFinished(() => {
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      visibility.mockRestore();
+      vi.useRealTimers();
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(hook.result.current.data?.jsonData.metadata.resourceVersion).toBe('1');
+    expect(hook.watch().enabled).toBe(false);
+
+    mockClusterFetch.mockResolvedValueOnce(
+      mockJsonResponse({ items: [], metadata: { resourceVersion: '20' } })
+    );
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+    expect(mockClusterFetch.mock.calls[1][0]).toContain('fieldSelector=metadata.name%3Dmy-pod');
+    expect(hook.result.current.error?.status).toBe(404);
+    expect(hook.watch().enabled).toBe(true);
+    expect(hook.watch().url()).toContain('resourceVersion=20');
+  });
+
   describe.each([true, false])('ordered watch reconciliation (multiplexer=%s)', multiplexer => {
     const watchFor = (hook: ReturnType<typeof renderWatchedPod>) => {
       if (multiplexer) return hook.watch();
