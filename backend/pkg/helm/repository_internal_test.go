@@ -29,8 +29,31 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/repo"
 )
+
+func TestSaveUpdatedRepositoryWriteFailureKeepsCache(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = t.TempDir() // A directory makes WriteFile fail even when tests run as root.
+	repoFile := repo.NewFile()
+	repoFile.Update(&repo.Entry{Name: "example", URL: "https://example.test/charts"})
+
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, 0o750))
+
+	indexName := helmpath.CacheIndexFile("example")
+	liveIndex := filepath.Join(settings.RepositoryCache, indexName)
+	require.NoError(t, os.WriteFile(liveIndex, []byte("old index"), 0o600))
+	stagedCache := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(stagedCache, indexName), []byte("new index"), 0o600))
+
+	err := saveUpdatedRepository(repoFile, settings, stagedCache, "example")
+	require.Error(t, err)
+
+	index, err := os.ReadFile(liveIndex) //nolint:gosec // This path is created by the test in a temporary directory.
+	require.NoError(t, err)
+	assert.Equal(t, []byte("old index"), index)
+}
 
 func TestRemoveRepositoryReturnsNotFoundError(t *testing.T) {
 	settings := cli.New()
@@ -255,16 +278,21 @@ func TestRemoveRepository_Errors(t *testing.T) {
 
 func TestUpdateRepository_DirectAndErrors(t *testing.T) {
 	t.Run("direct_update_success_and_not_found", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+		}))
+		defer server.Close()
+
 		settings := newIsolatedEnvSettings(t)
 		repoFile := repo.NewFile()
 		repoFile.Update(&repo.Entry{Name: "myrepo", URL: "https://old.example.test"})
 		require.NoError(t, repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode))
 
-		require.NoError(t, UpdateRepository("myrepo", "https://new.example.test", settings))
+		require.NoError(t, UpdateRepository("myrepo", server.URL, settings))
 
 		loaded, err := repo.LoadFile(settings.RepositoryConfig)
 		require.NoError(t, err)
-		assert.Equal(t, "https://new.example.test", loaded.Get("myrepo").URL)
+		assert.Equal(t, server.URL, loaded.Get("myrepo").URL)
 
 		err = UpdateRepository("missing", "https://new.example.test", settings)
 		require.ErrorIs(t, err, errRepositoryNotFound)
