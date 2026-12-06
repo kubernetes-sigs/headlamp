@@ -5304,7 +5304,7 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 	metricsBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		metricsHits.Add(1)
 
-		if r.URL.Query().Has("port") {
+		if r.URL.Query().Has("servicePort") {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("port selector leaked upstream"))
 
