@@ -226,7 +226,7 @@ export function AuthRoute(props: AuthRouteProps) {
       return children;
     }
 
-    if (query.isError) {
+    if (query.isError || !cluster) {
       return (
         <Redirect
           to={{

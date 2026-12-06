@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { setConfig } from '../../redux/configSlice';
+import { setRoute } from '../../redux/routesSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { setTheme } from '../App/themeSlice';
@@ -95,6 +96,23 @@ describe('GlobalSearchContent theme actions', () => {
       screen.findByRole('option', { name: 'Theme Lights Out' }, { timeout: 500 })
     ).rejects.toThrow();
     expect(localStorage.getItem(PREFERRED_DARK_THEME_KEY)).toBeNull();
+  });
+
+  it('includes noCluster routes in search when no cluster is selected', async () => {
+    store.dispatch(
+      setRoute({
+        path: '/public-plugin-page',
+        name: 'Public Plugin Page',
+        noCluster: true,
+        noAuthRequired: true,
+        component: () => null,
+      })
+    );
+    renderSearch();
+
+    await userEvent.type(screen.getByRole('combobox'), 'Public Plugin Page');
+
+    expect(await screen.findByRole('option', { name: /Public Plugin Page/ })).toBeInTheDocument();
   });
 });
 
