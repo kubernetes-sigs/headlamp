@@ -40,6 +40,8 @@ import {
   registerAppTheme,
   registerClusterEmptyState,
   registerClusterProviderDeleteHandler,
+  registerDetailsViewHeaderAction,
+  registerDetailsViewHeaderActionButton,
   registerResourceRelationProvider,
 } from './registry';
 
@@ -424,5 +426,55 @@ describe('registerAppBarAction', () => {
     }
 
     expect(seen).toEqual([[ConsoleLogger]]);
+  });
+});
+
+describe('details view header action registration', () => {
+  beforeEach(() => {
+    activeStore = configureStore({
+      reducer: reducers,
+    });
+  });
+
+  it('registers props-factory actions via registerDetailsViewHeaderActionButton with isLegacy: false', () => {
+    const actionFactory = ({ item }: { item: any }) => ({
+      description: `Inspect ${item?.metadata?.name ?? ''}`,
+      icon: 'mdi:eye',
+      onClick: () => {},
+    });
+
+    registerDetailsViewHeaderActionButton('my-plugin-action', actionFactory);
+
+    const { headerActions } = activeStore.getState().actionButtons;
+    expect(headerActions).toHaveLength(1);
+    expect(headerActions[0]).toEqual({
+      id: 'my-plugin-action',
+      action: actionFactory,
+      isLegacy: false,
+    });
+  });
+
+  it('registers legacy component and element actions via registerDetailsViewHeaderAction with isLegacy: true', () => {
+    const LegacyComponent = () => null;
+    const legacyElement = {
+      $$typeof: Symbol.for('react.element'),
+      type: 'button',
+      key: null,
+      ref: null,
+      props: {},
+      _owner: null,
+    } as any;
+
+    registerDetailsViewHeaderAction(LegacyComponent);
+    registerDetailsViewHeaderAction(legacyElement);
+
+    const { headerActions } = activeStore.getState().actionButtons;
+    expect(headerActions).toHaveLength(2);
+    expect(headerActions[0].id).toMatch(/^generated-id-/);
+    expect(headerActions[0].action).toBe(LegacyComponent);
+    expect(headerActions[0].isLegacy).toBe(true);
+    expect(headerActions[1].id).toMatch(/^generated-id-/);
+    expect(headerActions[1].action).toBe(legacyElement);
+    expect(headerActions[1].isLegacy).toBe(true);
   });
 });
