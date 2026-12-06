@@ -32,6 +32,7 @@ import { SxProps } from '@mui/system';
 import { visuallyHidden } from '@mui/utils';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
 import { getTablesRowsPerPage, setTablesRowsPerPage } from '../../helpers/tablesRowsPerPage';
 import { useURLState } from '../../lib/util';
 import { useSettings } from '../App/Settings/hook';
@@ -133,6 +134,17 @@ function usePageURLState(
 ): ReturnType<typeof useURLState> {
   const [page, setPage] = useURLState(key, { defaultValue: initialPage + 1, prefix });
   const [zeroIndexPage, setZeroIndexPage] = React.useState(page - 1);
+  const { search } = useLocation();
+  const pageParam = new URLSearchParams(search).get(prefix ? `${prefix}.${key}` : key);
+
+  React.useEffect(() => {
+    if (!key) {
+      return;
+    }
+
+    const nextPage = pageParam === null ? initialPage + 1 : Number(pageParam);
+    setPage(Number.isNaN(nextPage) ? initialPage + 1 : nextPage);
+  }, [pageParam, key, initialPage, setPage]);
 
   React.useEffect(() => {
     setZeroIndexPage((zeroIndexPage: number) => {
@@ -146,8 +158,7 @@ function usePageURLState(
 
   React.useEffect(() => {
     setPage(zeroIndexPage + 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zeroIndexPage]);
+  }, [zeroIndexPage, setPage]);
 
   return [zeroIndexPage, setZeroIndexPage];
 }
@@ -173,10 +184,16 @@ export default function SimpleTable(props: SimpleTableProps) {
   const [page, setPage] = usePageURLState(shouldReflectInURL ? 'p' : '', prefix, initialPage);
   const [currentData, setCurrentData] = React.useState(data);
   const [displayData, setDisplayData] = React.useState(data);
+  const filteredData =
+    displayData && filterFunction ? displayData.filter(filterFunction) : displayData;
+  const filteredCount = filteredData?.length;
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const rowsPerPageOptions = props.rowsPerPage || storeRowsPerPageOptions;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const defaultRowsPerPage = React.useMemo(() => getTablesRowsPerPage(rowsPerPageOptions[0]), []);
+  const firstRowsPerPageOption = rowsPerPageOptions[0];
+  const defaultRowsPerPage = React.useMemo(
+    () => getTablesRowsPerPage(firstRowsPerPageOption),
+    [firstRowsPerPageOption]
+  );
   const [rowsPerPage, setRowsPerPage] = useURLState(shouldReflectInURL ? 'perPage' : '', {
     defaultValue: defaultRowsPerPage,
     prefix,
@@ -214,11 +231,10 @@ export default function SimpleTable(props: SimpleTableProps) {
       return;
     }
 
-    if (displayData && page * rowsPerPage > displayData.length) {
-      setPage(Math.floor(displayData.length / rowsPerPage));
+    if (filteredCount !== undefined && page > 0 && page * rowsPerPage >= filteredCount) {
+      setPage(Math.max(0, Math.ceil(filteredCount / rowsPerPage) - 1));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, displayData, rowsPerPage]);
+  }, [page, filteredCount, rowsPerPage, setPage]);
 
   function handleChangeRowsPerPage(
     event: React.ChangeEvent<HTMLTextAreaElement> | React.ChangeEvent<HTMLInputElement>
@@ -344,21 +360,9 @@ export default function SimpleTable(props: SimpleTableProps) {
       content = <Loader title={t('Loading table data')} />;
     }
   } else {
-    let filteredData = displayData;
-    if (filterFunction) {
-      filteredData = displayData?.filter(filterFunction);
-    }
-
     function getPagedRows() {
       const startIndex = page * rowsPerPage;
       return filteredData!.slice(startIndex, startIndex + rowsPerPage);
-    }
-
-    if (
-      (filteredData?.length === 0 || (filteredData?.length ?? 0) < page * rowsPerPage) &&
-      page !== 0
-    ) {
-      setPage(0);
     }
 
     function sortClickHandler(isIncreasingOrder: boolean, index: number) {
