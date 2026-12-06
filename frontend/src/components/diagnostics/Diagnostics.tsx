@@ -613,7 +613,9 @@ function workloadReplicaDiagnostics(workload: Workload, t: Translate): Diagnosti
   const status = workload.status || {};
   const unavailableReplicas = status.unavailableReplicas;
   const availableReplicas = status.availableReplicas;
-  const readyReplicas = status.readyReplicas;
+  // The API omits readyReplicas when it is 0, so read a missing count as 0.
+  // availableReplicas is left alone: some kinds (e.g. LeaderWorkerSet) do not have it.
+  const readyReplicas = status.readyReplicas ?? 0;
 
   if (desiredReplicas === undefined) {
     return [];
@@ -622,7 +624,7 @@ function workloadReplicaDiagnostics(workload: Workload, t: Translate): Diagnosti
   const hasUnavailable =
     (unavailableReplicas !== undefined && unavailableReplicas > 0) ||
     (availableReplicas !== undefined && availableReplicas < desiredReplicas) ||
-    (readyReplicas !== undefined && readyReplicas < desiredReplicas);
+    readyReplicas < desiredReplicas;
 
   if (!hasUnavailable) {
     return [];
@@ -638,7 +640,7 @@ function workloadReplicaDiagnostics(workload: Workload, t: Translate): Diagnosti
         availableReplicas !== undefined
           ? t('Available: {{ replicas }}', { replicas: availableReplicas })
           : '',
-        readyReplicas !== undefined ? t('Ready: {{ replicas }}', { replicas: readyReplicas }) : '',
+        t('Ready: {{ replicas }}', { replicas: readyReplicas }),
         unavailableReplicas !== undefined
           ? t('Unavailable: {{ replicas }}', { replicas: unavailableReplicas })
           : '',
