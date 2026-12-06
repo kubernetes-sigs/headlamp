@@ -16,6 +16,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { resetAccessibleNamespaces } from '../queryClient';
 import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
 import StatefulSet from './statefulSet';
@@ -553,6 +554,25 @@ describe('StatefulSet class', () => {
 
       expect(await sts.getRevisionHistory()).toBe(history);
       expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    it('does not reuse the cached revision history after the identity changes', async () => {
+      const sts = new StatefulSet(JSON.parse(JSON.stringify(mockStatefulSetData)), 'my-cluster');
+      const listing = (items: ControllerRevision[]) => (cb: any) => async () => {
+        setTimeout(() => cb(items), 0);
+        return vi.fn();
+      };
+      const spy = vi
+        .spyOn(ControllerRevision, 'apiList')
+        .mockImplementation(listing([makeControllerRevision('r1', 'sts-uid-123', 1)]));
+      expect(await sts.getRevisionHistory()).toHaveLength(1);
+
+      resetAccessibleNamespaces('my-cluster');
+      spy.mockImplementation(listing([]));
+
+      expect(await sts.getRevisionHistory()).toEqual([]);
+      expect(spy).toHaveBeenCalledTimes(2);
       spy.mockRestore();
     });
 

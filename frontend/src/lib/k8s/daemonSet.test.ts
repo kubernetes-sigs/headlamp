@@ -16,6 +16,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { resetAccessibleNamespaces } from '../queryClient';
 import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
 import DaemonSet from './daemonSet';
@@ -574,6 +575,25 @@ describe('DaemonSet class', () => {
 
       expect(await ds.getRevisionHistory()).toBe(history);
       expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    it('does not reuse the cached revision history after the identity changes', async () => {
+      const ds = new DaemonSet(JSON.parse(JSON.stringify(mockDaemonSetData)), 'my-cluster');
+      const listing = (items: ControllerRevision[]) => (cb: any) => async () => {
+        setTimeout(() => cb(items), 0);
+        return vi.fn();
+      };
+      const spy = vi
+        .spyOn(ControllerRevision, 'apiList')
+        .mockImplementation(listing([makeControllerRevision('r1', 'ds-uid-123', 1)]));
+      expect(await ds.getRevisionHistory()).toHaveLength(1);
+
+      resetAccessibleNamespaces('my-cluster');
+      spy.mockImplementation(listing([]));
+
+      expect(await ds.getRevisionHistory()).toEqual([]);
+      expect(spy).toHaveBeenCalledTimes(2);
       spy.mockRestore();
     });
 

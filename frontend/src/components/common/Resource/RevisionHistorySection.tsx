@@ -23,10 +23,12 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import type { RevisionInfo } from '../../../lib/k8s/rollback';
+import { registerIdentityQueryClient } from '../../../lib/queryClient';
 import { DateLabel } from '../Label';
 import SectionBox from '../SectionBox';
 
@@ -55,48 +57,33 @@ export default function RevisionHistorySection(props: RevisionHistorySectionProp
   const { resource } = props;
   const { t } = useTranslation(['translation']);
 
-  const [revisions, setRevisions] = useState<RevisionInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  // The history depends on what the current user may read, so it is dropped when
+  // their identity changes.
+  useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
 
   const getHistory = getRevisionHistoryFn(resource);
-
-  useEffect(() => {
-    const historyGetter = getRevisionHistoryFn(resource);
-    let isActive = true;
-
-    if (!historyGetter) {
-      setRevisions([]);
-      setError(null);
-      setLoading(false);
-      return () => {
-        isActive = false;
-      };
-    }
-
-    setLoading(true);
-    setError(null);
-    historyGetter()
-      .then(history => {
-        if (!isActive) {
-          return;
-        }
-        setRevisions(history);
-        setLoading(false);
-      })
-      .catch(err => {
-        if (!isActive) {
-          return;
-        }
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resource?.metadata?.uid, resource?.metadata?.resourceVersion]);
+  const cluster = resource.cluster;
+  const uid = resource.metadata?.uid;
+  const {
+    data: revisions = [],
+    isLoading: loading,
+    error: queryError,
+  } = useQuery({
+    queryKey: ['revisionHistory', cluster, uid, resource.metadata?.resourceVersion],
+    queryFn: () => getHistory!(),
+    enabled: !!getHistory,
+    // Keep showing this resource's history while the one for its newer version loads.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === cluster && previousQuery?.queryKey[2] === uid
+        ? previous
+        : undefined,
+  });
+  const error = queryError
+    ? queryError instanceof Error
+      ? queryError.message
+      : String(queryError)
+    : null;
 
   if (!getHistory) {
     return null;
