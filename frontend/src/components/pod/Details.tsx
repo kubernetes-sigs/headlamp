@@ -598,6 +598,29 @@ function TolerationsSection(props: { tolerations: any[] }) {
   );
 }
 
+export function SchedulingGatesSection(props: { schedulingGates: { name: string }[] }) {
+  const { schedulingGates } = props;
+  const { t } = useTranslation(['glossary', 'translation']);
+
+  if (!schedulingGates || schedulingGates.length === 0) {
+    return null;
+  }
+
+  return (
+    <SectionBox title={t('Scheduling Gates')}>
+      <SimpleTable
+        data={schedulingGates}
+        columns={[
+          {
+            label: t('translation|Name'),
+            getter: gate => gate.name,
+          },
+        ]}
+      />
+    </SectionBox>
+  );
+}
+
 export interface PodDetailsProps {
   showLogsDefault?: boolean;
   name?: string;
@@ -957,6 +980,14 @@ export default function PodDetails(props: PodDetailsProps) {
             id: 'headlamp.pod-tolerations',
             section: <TolerationsSection tolerations={item?.spec?.tolerations || []} />,
           },
+          ...(item?.spec?.schedulingGates?.length
+            ? [
+                {
+                  id: 'headlamp.pod-scheduling-gates',
+                  section: <SchedulingGatesSection schedulingGates={item.spec.schedulingGates} />,
+                },
+              ]
+            : []),
           {
             id: 'headlamp.pod-conditions',
             section: <ConditionsSection resource={item?.jsonData} />,

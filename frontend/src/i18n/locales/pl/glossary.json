@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "Węzeł debugowania nie jest obsługiwany w tym systemie operacyjnym: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Powłoka: {{ itemName }}",
   "Seconds": "Sekundy",
+  "Scheduling Gates": "",
   "State": "Stan",
   "Host IP": "Adres IP hosta",
   "Host IPs": "Adresy IP hosta",

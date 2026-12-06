@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "Le débogage de nœud n'est pas pris en charge dans ce système d'exploitation : {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell : {{ itemName }}",
   "Seconds": "Secondes",
+  "Scheduling Gates": "",
   "State": "État",
   "Host IP": "IP de l'hôte",
   "Host IPs": "IPs de l'hôte",
