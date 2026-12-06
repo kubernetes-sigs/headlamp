@@ -62,7 +62,10 @@ type oidcRefreshResult struct {
 	notification atomic.Bool
 }
 
-var oidcRefreshGroup singleflight.Group
+var (
+	oidcRefreshGroup          singleflight.Group
+	beforeOwnerUpdateTestHook func()
+)
 
 func oidcRefreshOwnerValue(clientID, issuerURL string) string {
 	return clientID + "\x00" + issuerURL
@@ -70,6 +73,20 @@ func oidcRefreshOwnerValue(clientID, issuerURL string) string {
 
 // CacheOIDCRefreshOwner binds a cached refresh token to trusted OIDC settings.
 func CacheOIDCRefreshOwner(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	authToken string,
+	clientID string,
+	issuerURL string,
+	sessionTTL ...time.Duration,
+) error {
+	oidcCacheMu.Lock()
+	defer oidcCacheMu.Unlock()
+
+	return cacheOIDCRefreshOwnerLocked(ctx, tokenCache, authToken, clientID, issuerURL, sessionTTL...)
+}
+
+func cacheOIDCRefreshOwnerLocked(
 	ctx context.Context,
 	tokenCache cache.Cache[interface{}],
 	authToken string,
@@ -101,6 +118,19 @@ func requireOIDCRefreshOwner(
 	clientID string,
 	issuerURL string,
 ) error {
+	oidcCacheMu.RLock()
+	defer oidcCacheMu.RUnlock()
+
+	return requireOIDCRefreshOwnerLocked(ctx, tokenCache, authToken, clientID, issuerURL)
+}
+
+func requireOIDCRefreshOwnerLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	authToken string,
+	clientID string,
+	issuerURL string,
+) error {
 	value, err := tokenCache.Get(ctx, oidcOwnerKeyPrefix+authToken)
 	if err != nil {
 		return fmt.Errorf("getting OIDC refresh owner: %w", err)
@@ -114,7 +144,7 @@ func requireOIDCRefreshOwner(
 	return nil
 }
 
-func expireOIDCRefreshOwner(
+func expireOIDCRefreshOwnerLocked(
 	ctx context.Context,
 	tokenCache cache.Cache[interface{}],
 	authToken string,
@@ -381,6 +411,32 @@ func (b RefreshTokenBinding) Matches(expected RefreshTokenBinding) bool {
 }
 
 var oidcCacheMu sync.RWMutex
+
+// CacheRefreshTokenWithBindingAndOwner atomically stores the OIDC binding,
+// refresh token, and refresh owner under oidcCacheMu.
+func CacheRefreshTokenWithBindingAndOwner(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	authToken, refreshToken string,
+	binding RefreshTokenBinding,
+	clientID, issuerURL string,
+	sessionTTL ...time.Duration,
+) error {
+	if authToken == "" {
+		return nil
+	}
+
+	oidcCacheMu.Lock()
+	defer oidcCacheMu.Unlock()
+
+	if err := cacheRefreshTokenWithBindingTTLLocked(
+		ctx, tokenCache, authToken, refreshToken, binding, 0,
+	); err != nil {
+		return err
+	}
+
+	return cacheOIDCRefreshOwnerLocked(ctx, tokenCache, authToken, clientID, issuerURL, sessionTTL...)
+}
 
 // CacheRefreshTokenWithBinding stores the trusted OIDC binding and refresh token
 // in the cache. The binding is written first, and if writing the refresh token
@@ -785,7 +841,7 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 	}
 
 	if err := updateRefreshedTokenOwner(
-		ctx, cache, newToken, tokenType, token, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
+		ctx, cache, newToken, tokenType, token, rToken, binding, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
 	); err != nil {
 		return nil, err
 	}
@@ -797,20 +853,43 @@ func updateRefreshedTokenOwner(
 	ctx context.Context,
 	tokenCache cache.Cache[interface{}],
 	newToken *oauth2.Token,
-	tokenType, oldToken, clientID, issuerURL string,
+	tokenType, oldToken, oldRefreshToken string,
+	expectedBinding RefreshTokenBinding,
+	clientID, issuerURL string,
 	sessionTTL time.Duration,
 ) error {
+	if beforeOwnerUpdateTestHook != nil {
+		beforeOwnerUpdateTestHook()
+	}
+
 	newAuthToken := oauthTokenValue(newToken, tokenType)
 	if newAuthToken == "" {
 		return nil
 	}
 
-	if err := CacheOIDCRefreshOwner(ctx, tokenCache, newAuthToken, clientID, issuerURL, sessionTTL); err != nil {
+	expectedRefreshToken := oldRefreshToken
+	if newAuthToken == oldToken {
+		expectedRefreshToken = newToken.RefreshToken
+	}
+
+	oidcCacheMu.Lock()
+	defer oidcCacheMu.Unlock()
+
+	liveBinding, liveRefreshToken, err := getRefreshTokenAndBindingLocked(ctx, tokenCache, oldToken)
+	if err != nil || !liveBinding.Matches(expectedBinding) || liveRefreshToken != expectedRefreshToken {
+		return errors.New("refresh token state changed during refresh")
+	}
+
+	if err := requireOIDCRefreshOwnerLocked(ctx, tokenCache, oldToken, clientID, issuerURL); err != nil {
+		return errors.New("refresh token state changed during refresh")
+	}
+
+	if err := cacheOIDCRefreshOwnerLocked(ctx, tokenCache, newAuthToken, clientID, issuerURL, sessionTTL); err != nil {
 		return fmt.Errorf("binding refreshed token: %w", err)
 	}
 
 	if newAuthToken != oldToken {
-		if err := expireOIDCRefreshOwner(ctx, tokenCache, oldToken); err != nil {
+		if err := expireOIDCRefreshOwnerLocked(ctx, tokenCache, oldToken); err != nil {
 			return fmt.Errorf("expiring previous refresh owner: %w", err)
 		}
 	}

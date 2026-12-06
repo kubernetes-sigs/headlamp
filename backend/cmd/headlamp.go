@@ -235,8 +235,8 @@ type OauthConfig struct {
 	CodeVerifier string // PKCE code verifier
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
-	IssuerURL string
-	Binding   auth.RefreshTokenBinding
+	IssuerURL    string
+	Binding      auth.RefreshTokenBinding
 	// PreviousOwnerID is the signed stateless owner present when login began.
 	// The cross-site callback may omit its SameSite=Strict source cookie.
 	PreviousOwnerID string
@@ -1746,29 +1746,18 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		if err := auth.CacheRefreshTokenWithBinding(
+		if err := auth.CacheRefreshTokenWithBindingAndOwner(
 			context.Background(),
 			config.Cache,
 			rawUserToken,
 			oauth2Token.RefreshToken,
 			oauthConfig.Binding,
-		); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
-			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
-
-			return
-		}
-
-		if err := auth.CacheOIDCRefreshOwner(
-			context.Background(),
-			config.Cache,
-			rawUserToken,
 			oauthConfig.Config.ClientID,
 			oauthConfig.IssuerURL,
 			time.Duration(config.SessionTTL)*time.Second,
 		); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
-			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)
+			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
+			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
 
 			return
 		}
@@ -1974,6 +1963,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 			authenticated.Header.Del("Authorization")
 			authenticated.Header.Del("Cookie")
 			next.ServeHTTP(w, authenticated)
+
 			return
 		}
 
