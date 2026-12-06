@@ -45,6 +45,33 @@ func TestMakeTransportForAndSourceStr(t *testing.T) {
 	})
 }
 
+func TestOIDCConfigRejectsUnsafeCAFiles(t *testing.T) {
+	largeCA := filepath.Join(t.TempDir(), "large-ca.crt")
+	require.NoError(t, os.WriteFile(largeCA, make([]byte, maxOIDCCertificateAuthorityFileSize+1), 0o600))
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "non-regular", path: t.TempDir()},
+		{name: "oversized", path: largeCA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			context := &Context{
+				AuthInfo: &clientcmdapi.AuthInfo{
+					AuthProvider: &clientcmdapi.AuthProviderConfig{
+						Name:   "oidc",
+						Config: map[string]string{"idp-certificate-authority": tc.path},
+					},
+				},
+			}
+
+			_, err := context.OidcConfig()
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestWriteAndRemoveContextFromFile(t *testing.T) {
 	dir := t.TempDir()
 
