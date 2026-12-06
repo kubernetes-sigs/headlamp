@@ -18,7 +18,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClusterSettings } from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import type { AdminSettingsState, DisplayMode } from '../../../settings/adminSettingsSlice';
@@ -26,9 +26,17 @@ import { initialAdminSettingsState } from '../../../settings/adminSettingsSlice'
 import { lightTheme } from '../defaultAppThemes';
 import NodeShellSettings from './NodeShellSettings';
 
+// Fake translations that tests can fill in. When empty, t() returns the English key.
+const { testTranslations } = vi.hoisted(() => ({
+  testTranslations: {} as Record<string, string>,
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key.split('|')[1] || key,
+    t: (key: string) => {
+      const name = key.split('|')[1] || key;
+      return testTranslations[name] ?? name;
+    },
   }),
 }));
 
@@ -138,5 +146,23 @@ describe('NodeShellSettings admin-managed settings', () => {
     });
 
     expect(linuxImageInput()).toHaveValue('cluster-image:3');
+  });
+});
+
+describe('NodeShellSettings translations', () => {
+  afterEach(() => {
+    Object.keys(testTranslations).forEach(key => delete testTranslations[key]);
+  });
+
+  it('translates the visible row labels', () => {
+    testTranslations['Linux image'] = 'Linux image (test)';
+    testTranslations['Namespace'] = 'Namespace (test)';
+
+    renderSettings({});
+
+    expect(screen.getByText('Linux image (test)')).toBeInTheDocument();
+    expect(screen.getByText('Namespace (test)')).toBeInTheDocument();
+    expect(screen.queryByText('Linux Image')).not.toBeInTheDocument();
+    expect(screen.queryByText('Namespace')).not.toBeInTheDocument();
   });
 });
