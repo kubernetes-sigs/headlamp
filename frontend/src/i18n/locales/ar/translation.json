@@ -1409,5 +1409,16 @@
   "Go to Pods": "",
   "Navigate to the Pods list": "",
   "Go to Deployments": "",
-  "Navigate to the Deployments list": ""
+  "Navigate to the Deployments list": "",
+  "Time Added": "",
+  "Eviction message": "",
+  "Device selector": "",
+  "This rule has no device selector, so it matches no device.": "",
+  "This rule matches every device.": "",
+  "Field": "",
+  "Device Taint Rules": "",
+  "No devices": "",
+  "Taint": "",
+  "Eviction in progress": "",
+  "No eviction in progress": ""
 }

@@ -1361,5 +1361,16 @@
   "Go to Pods": "Podlara Git",
   "Navigate to the Pods list": "Pod listesine git",
   "Go to Deployments": "Dağıtımlara Git",
-  "Navigate to the Deployments list": "Dağıtım listesine git"
+  "Navigate to the Deployments list": "Dağıtım listesine git",
+  "Time Added": "",
+  "Eviction message": "",
+  "Device selector": "",
+  "This rule has no device selector, so it matches no device.": "",
+  "This rule matches every device.": "",
+  "Field": "",
+  "Device Taint Rules": "",
+  "No devices": "",
+  "Taint": "",
+  "Eviction in progress": "",
+  "No eviction in progress": ""
 }
