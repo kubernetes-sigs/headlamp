@@ -558,6 +558,18 @@ func TestGetServiceFromCluster(t *testing.T) {
 			expectError:    true,
 		},
 		{
+			name:         "udp port selector is not found",
+			namespace:    "default",
+			serviceName:  "metrics-service",
+			setupService: true,
+			ports: []corev1.ServicePort{
+				{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolUDP},
+			},
+			portSelector:   "metrics",
+			expectedStatus: http.StatusNotFound,
+			expectError:    true,
+		},
+		{
 			name:           "no default port without http or https",
 			namespace:      "default",
 			serviceName:    "metrics-service",
@@ -798,10 +810,10 @@ func TestParseInfoFromRequest(t *testing.T) {
 			expectedRequestURI:  "/api/v2/search?q=test&limit=10&offset=0",
 		},
 		{
-			name: "port selected by name",
+			name: "servicePort selected by name",
 			setupRequest: func() *http.Request {
 				req := httptest.NewRequestWithContext(context.Background(), "GET",
-					"/proxy?request=/metrics&port=metrics", nil)
+					"/proxy?request=/metrics&servicePort=metrics", nil)
 				req = mux.SetURLVars(req, map[string]string{
 					"clusterName": "my-cluster",
 					"namespace":   "default",
@@ -817,10 +829,10 @@ func TestParseInfoFromRequest(t *testing.T) {
 			expectedPort:        "metrics",
 		},
 		{
-			name: "port selected by number",
+			name: "servicePort selected by number",
 			setupRequest: func() *http.Request {
 				req := httptest.NewRequestWithContext(context.Background(), "GET",
-					"/proxy?request=/&port=8080", nil)
+					"/proxy?request=/&servicePort=8080", nil)
 				req = mux.SetURLVars(req, map[string]string{
 					"clusterName": "my-cluster",
 					"namespace":   "default",
@@ -836,10 +848,10 @@ func TestParseInfoFromRequest(t *testing.T) {
 			expectedPort:        "8080",
 		},
 		{
-			name: "port specified before request",
+			name: "servicePort specified before request",
 			setupRequest: func() *http.Request {
 				req := httptest.NewRequestWithContext(context.Background(), "GET",
-					"/proxy?port=metrics&request=/metrics", nil)
+					"/proxy?servicePort=metrics&request=/metrics", nil)
 				req = mux.SetURLVars(req, map[string]string{
 					"clusterName": "my-cluster",
 					"namespace":   "default",
@@ -855,10 +867,10 @@ func TestParseInfoFromRequest(t *testing.T) {
 			expectedPort:        "metrics",
 		},
 		{
-			name: "empty port parameter",
+			name: "empty servicePort parameter",
 			setupRequest: func() *http.Request {
 				req := httptest.NewRequestWithContext(context.Background(), "GET",
-					"/proxy?request=/&port=", nil)
+					"/proxy?request=/&servicePort=", nil)
 				req = mux.SetURLVars(req, map[string]string{
 					"clusterName": "my-cluster",
 					"namespace":   "default",
@@ -874,10 +886,29 @@ func TestParseInfoFromRequest(t *testing.T) {
 			expectedPort:        "",
 		},
 		{
-			name: "encoded request query next to port",
+			name: "legacy port parameter is not a selector",
 			setupRequest: func() *http.Request {
 				req := httptest.NewRequestWithContext(context.Background(), "GET",
-					"/proxy?request=/api?a=b%26c=d&port=metrics", nil)
+					"/proxy?request=/metrics&port=metrics", nil)
+				req = mux.SetURLVars(req, map[string]string{
+					"clusterName": "my-cluster",
+					"namespace":   "default",
+					"name":        "my-service",
+				})
+
+				return req
+			},
+			expectedClusterName: "my-cluster",
+			expectedNamespace:   "default",
+			expectedName:        "my-service",
+			expectedRequestURI:  "/metrics",
+			expectedPort:        "",
+		},
+		{
+			name: "encoded request query next to servicePort",
+			setupRequest: func() *http.Request {
+				req := httptest.NewRequestWithContext(context.Background(), "GET",
+					"/proxy?request=/api?a=b%26c=d&servicePort=metrics", nil)
 				req = mux.SetURLVars(req, map[string]string{
 					"clusterName": "my-cluster",
 					"namespace":   "default",

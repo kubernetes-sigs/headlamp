@@ -2930,9 +2930,9 @@ func TestRestrictedEndpointsRequireToken(t *testing.T) {
 			body:   nil,
 		},
 		{
-			name:   "GET /clusters/{name}/serviceproxy/{namespace}/{name} with port",
+			name:   "GET /clusters/{name}/serviceproxy/{namespace}/{name} with servicePort",
 			method: http.MethodGet,
-			path:   "/clusters/" + minikubeName + "/serviceproxy/default/test?request=/metrics&port=metrics",
+			path:   "/clusters/" + minikubeName + "/serviceproxy/default/test?request=/metrics&servicePort=metrics",
 			body:   nil,
 		},
 		{
@@ -5402,14 +5402,14 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Empty(t, rr.Header().Get("Cache-Control"))
 	}
 
-	// Case 2: ?request and ?port present but missing Authorization => 401,
+	// Case 2: ?request and ?servicePort present but missing Authorization => 401,
 	// headers set, and the selector cannot bypass the credential check or
 	// cause any upstream to be contacted first.
 	{
 		backendBefore, metricsBefore := backendHits.Load(), metricsHits.Load()
 
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz&port=metrics", nil)
+			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz&servicePort=metrics", nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 
 		rr := httptest.NewRecorder()
@@ -5442,10 +5442,10 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Equal(t, "OK", rr.Body.String())
 	}
 
-	// Case 4: ?port=<name> selects a Service port that is not http/https
+	// Case 4: ?servicePort=<name> selects a Service port that is not http/https
 	{
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/metrics&port=metrics", nil)
+			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/metrics&servicePort=metrics", nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 		req.Header.Set("Authorization", "Bearer test-token")
 
@@ -5458,11 +5458,11 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Equal(t, "sandbox", rr.Header().Get("Content-Security-Policy"))
 	}
 
-	// Case 5: ?port=<number> selects the same port
+	// Case 5: ?servicePort=<number> selects the same port
 	{
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+
-				"?request=/metrics&port="+strconv.Itoa(metricsPortNum), nil)
+				"?request=/metrics&servicePort="+strconv.Itoa(metricsPortNum), nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 		req.Header.Set("Authorization", "Bearer test-token")
 
@@ -5473,13 +5473,13 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Equal(t, "METRICS", rr.Body.String())
 	}
 
-	// Case 6: unknown ?port => 404 with the usual headers, and no upstream is
+	// Case 6: unknown ?servicePort => 404 with the usual headers, and no upstream is
 	// contacted even though the default port would have served this path.
 	{
 		backendBefore, metricsBefore := backendHits.Load(), metricsHits.Load()
 
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz&port=missing", nil)
+			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz&servicePort=missing", nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 		req.Header.Set("Authorization", "Bearer test-token")
 
@@ -5492,10 +5492,10 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Equal(t, metricsBefore, metricsHits.Load(), "metrics upstream must not be contacted")
 	}
 
-	// Case 7: ?port alone does not satisfy the required ?request => router 404
+	// Case 7: ?servicePort alone does not satisfy the required ?request => router 404
 	{
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?port=metrics", nil)
+			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?servicePort=metrics", nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 		req.Header.Set("Authorization", "Bearer test-token")
 

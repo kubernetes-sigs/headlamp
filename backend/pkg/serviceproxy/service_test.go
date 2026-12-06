@@ -29,6 +29,10 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func stringPtr(value string) *string {
+	return &value
+}
+
 func TestGetServiceInternal(t *testing.T) {
 	// Test GetService() for internal services
 	cs := fake.NewClientset()
@@ -148,6 +152,31 @@ func TestGetPort(t *testing.T) {
 			wantErr:  true,
 		},
 		{
+			name: "udp https port is skipped",
+			ports: []corev1.ServicePort{
+				{Name: "https", Port: 443, Protocol: corev1.ProtocolUDP},
+			},
+			wantPort: 0,
+			wantErr:  true,
+		},
+		{
+			name: "sctp http port is skipped",
+			ports: []corev1.ServicePort{
+				{Name: "http", Port: 80, Protocol: corev1.ProtocolSCTP},
+			},
+			wantPort: 0,
+			wantErr:  true,
+		},
+		{
+			name: "tcp https port is preferred over udp http port",
+			ports: []corev1.ServicePort{
+				{Name: "http", Port: 80, Protocol: corev1.ProtocolUDP},
+				{Name: "https", Port: 443, Protocol: corev1.ProtocolTCP},
+			},
+			wantPort: 443,
+			wantErr:  false,
+		},
+		{
 			name:     "empty ports list",
 			ports:    []corev1.ServicePort{},
 			wantPort: 0,
@@ -253,6 +282,54 @@ func TestGetServiceWithPort(t *testing.T) {
 			ports:         []corev1.ServicePort{{Name: "web", Port: 8443}},
 			selector:      "web",
 			wantURIPrefix: "http://my-service.default:8443",
+		},
+		{
+			name: "appProtocol https uses https on a non-443 port",
+			ports: []corev1.ServicePort{
+				{Name: "web", Port: 8443, AppProtocol: stringPtr("https")},
+			},
+			selector:      "web",
+			wantURIPrefix: "https://my-service.default:8443",
+		},
+		{
+			name: "appProtocol http overrides the 443 default",
+			ports: []corev1.ServicePort{
+				{Name: "web", Port: 443, AppProtocol: stringPtr("http")},
+			},
+			selector:      "web",
+			wantURIPrefix: "http://my-service.default:443",
+		},
+		{
+			name: "port name takes precedence over appProtocol",
+			ports: []corev1.ServicePort{
+				{Name: "http", Port: 443, AppProtocol: stringPtr("https")},
+			},
+			selector:      "http",
+			wantURIPrefix: "http://my-service.default:443",
+		},
+		{
+			name: "unknown appProtocol falls back to the port number",
+			ports: []corev1.ServicePort{
+				{Name: "web", Port: 8080, AppProtocol: stringPtr("kubernetes.io/h2c")},
+			},
+			selector:      "web",
+			wantURIPrefix: "http://my-service.default:8080",
+		},
+		{
+			name: "udp port is not selected by name",
+			ports: []corev1.ServicePort{
+				{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolUDP},
+			},
+			selector: "metrics",
+			wantErr:  true,
+		},
+		{
+			name: "sctp port is not selected by number",
+			ports: []corev1.ServicePort{
+				{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolSCTP},
+			},
+			selector: "9090",
+			wantErr:  true,
 		},
 		{
 			name:          "http port stays http on 443",

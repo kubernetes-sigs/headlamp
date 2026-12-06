@@ -34,9 +34,9 @@ const (
 	HTTPSSchemeName = "https"
 )
 
-// ErrPortNotFound indicates that the Service does not declare a port matching
-// the requested selector or, without a selector, that it has no port named
-// http or https.
+// ErrPortNotFound indicates that the Service does not declare a TCP port
+// matching the requested selector or, without a selector, that it has no TCP
+// port named http or https.
 var ErrPortNotFound = errors.New("service port not found")
 
 type proxyService struct {
@@ -48,16 +48,17 @@ type proxyService struct {
 	URIPrefix  string `yaml:"URIPrefix"`
 }
 
-// GetService returns the requested service, using the first port named "https"
-// or, failing that, the first port named "http".
+// GetService returns the requested service, using the first TCP port named
+// "https" or, failing that, the first TCP port named "http".
 func GetService(ctx context.Context, cs kubernetes.Interface, namespace string, name string) (*proxyService, error) {
 	return GetServiceWithPort(ctx, cs, namespace, name, "")
 }
 
 // GetServiceWithPort returns the requested service and resolves the port used
 // to reach it. An empty portSelector keeps the historical behaviour of
-// selecting a port named "https" or "http"; otherwise portSelector has to match
-// a port name or a port number declared in the Service spec.
+// selecting a TCP port named "https" or "http"; otherwise portSelector has to
+// match the name or number of a declared TCP port. The scheme follows the port
+// name, then the port's appProtocol, then the port number.
 func GetServiceWithPort(
 	ctx context.Context,
 	cs kubernetes.Interface,
@@ -90,17 +91,17 @@ func GetServiceWithPort(
 	return ps, nil
 }
 
-// GetPort returns the first port named "https" or, failing that, the first port
-// named "http".
+// GetPort returns the first TCP port named "https" or, failing that, the first
+// TCP port named "http".
 func GetPort(ports []corev1.ServicePort) (*corev1.ServicePort, error) {
 	for i, port := range ports {
-		if port.Name == HTTPSSchemeName {
+		if port.Name == HTTPSSchemeName && isTCPPort(port) {
 			return &ports[i], nil
 		}
 	}
 
 	for i, port := range ports {
-		if port.Name == HTTPSchemeName {
+		if port.Name == HTTPSchemeName && isTCPPort(port) {
 			return &ports[i], nil
 		}
 	}
@@ -108,10 +109,17 @@ func GetPort(ports []corev1.ServicePort) (*corev1.ServicePort, error) {
 	return nil, fmt.Errorf("%w: no port found with the name http or https", ErrPortNotFound)
 }
 
+// isTCPPort reports whether the port can carry the HTTP requests the proxy
+// sends. An empty protocol means the Kubernetes default, TCP.
+func isTCPPort(port corev1.ServicePort) bool {
+	return port.Protocol == "" || port.Protocol == corev1.ProtocolTCP
+}
+
 // resolvePort selects the Service port identified by portSelector. An empty
 // selector preserves the historical http/https behaviour. A numeric selector
 // matches a Service port number - the port the Service exposes, not its
-// targetPort - and any other value has to match a port name exactly.
+// targetPort - and any other value has to match a port name exactly. Only TCP
+// ports are eligible, since the proxy sends HTTP requests over TCP.
 func resolvePort(ports []corev1.ServicePort, portSelector string) (*corev1.ServicePort, error) {
 	if portSelector == "" {
 		return GetPort(ports)
@@ -120,7 +128,7 @@ func resolvePort(ports []corev1.ServicePort, portSelector string) (*corev1.Servi
 	// Try a port number first so a numeric selector never falls back to a name.
 	if number, err := strconv.ParseInt(portSelector, 10, 32); err == nil {
 		for i := range ports {
-			if ports[i].Port == int32(number) {
+			if ports[i].Port == int32(number) && isTCPPort(ports[i]) {
 				return &ports[i], nil
 			}
 		}
@@ -129,7 +137,7 @@ func resolvePort(ports []corev1.ServicePort, portSelector string) (*corev1.Servi
 	}
 
 	for i := range ports {
-		if ports[i].Name == portSelector {
+		if ports[i].Name == portSelector && isTCPPort(ports[i]) {
 			return &ports[i], nil
 		}
 	}
@@ -138,7 +146,8 @@ func resolvePort(ports []corev1.ServicePort, portSelector string) (*corev1.Servi
 }
 
 // portScheme chooses the scheme used to reach the selected port. Ports named
-// "https" use HTTPS and ports named "http" use HTTP; any other port uses HTTPS
+// "https" use HTTPS and ports named "http" use HTTP. Otherwise a declared
+// appProtocol of "https" or "http" decides, and any remaining port uses HTTPS
 // when numbered 443 and HTTP otherwise.
 func portScheme(port *corev1.ServicePort) string {
 	switch port.Name {
@@ -146,13 +155,22 @@ func portScheme(port *corev1.ServicePort) string {
 		return HTTPSSchemeName
 	case HTTPSchemeName:
 		return HTTPSchemeName
-	default:
-		if port.Port == 443 {
-			return HTTPSSchemeName
-		}
-
-		return HTTPSchemeName
 	}
+
+	if port.AppProtocol != nil {
+		switch *port.AppProtocol {
+		case HTTPSSchemeName:
+			return HTTPSSchemeName
+		case HTTPSchemeName:
+			return HTTPSchemeName
+		}
+	}
+
+	if port.Port == 443 {
+		return HTTPSSchemeName
+	}
+
+	return HTTPSchemeName
 }
 
 // getServiceURLPrefix generates a URL prefix for a Kubernetes service based on the provided proxyService and service

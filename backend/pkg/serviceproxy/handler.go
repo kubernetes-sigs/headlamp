@@ -99,7 +99,7 @@ func parseInfoFromRequest(r *http.Request) (string, string, string, string, stri
 	namespace := mux.Vars(r)["namespace"]
 	name := mux.Vars(r)["name"]
 	requestURI := r.URL.Query().Get("request")
-	portSelector := r.URL.Query().Get("port")
+	portSelector := r.URL.Query().Get("servicePort")
 
 	return clusterName, namespace, name, requestURI, portSelector
 }
