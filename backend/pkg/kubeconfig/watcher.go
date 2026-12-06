@@ -319,6 +319,10 @@ func loadKubeConfigs(
 			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
 		}
 
+		if len(bytes.TrimSpace(data)) == 0 {
+			return nil, nil, nil, fmt.Errorf("kubeconfig file %s is empty, it may be being written", path)
+		}
+
 		contexts, errs, err := loadContextsFromFileData(data, path, source)
 		if err != nil {
 			return nil, nil, nil, err
