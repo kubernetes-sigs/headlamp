@@ -1023,6 +1023,11 @@ func TestCredentialReloadSendsRotatedToken(t *testing.T) {
 
 	store := kubeconfig.NewContextStore()
 	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	before, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	generation := before[0].ConnectionGeneration()
+	require.NotEmpty(t, generation)
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "Bearer token-1", <-seen)
@@ -1031,6 +1036,10 @@ func TestCredentialReloadSendsRotatedToken(t *testing.T) {
 
 	// The watcher reloads the contexts like this when the token file changes.
 	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	after, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	require.NotEqual(t, generation, after[0].ConnectionGeneration())
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "Bearer token-2", <-seen)
@@ -1057,6 +1066,11 @@ func TestCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
 
 	store := kubeconfig.NewContextStore()
 	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	before, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	generation := before[0].ConnectionGeneration()
+	require.NotEmpty(t, generation)
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "user-1", <-seen)
@@ -1065,6 +1079,10 @@ func TestCredentialReloadPresentsRotatedClientCertificate(t *testing.T) {
 
 	// The watcher reloads the contexts like this when the files change.
 	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	after, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	require.NotEqual(t, generation, after[0].ConnectionGeneration())
 
 	proxyThroughContext(t, store)
 	require.Equal(t, "user-2", <-seen)

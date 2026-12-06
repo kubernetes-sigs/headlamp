@@ -14,18 +14,22 @@
  * limitations under the License.
  */
 
+import * as jsyaml from 'js-yaml';
 import _ from 'lodash';
 import { addBackstageAuthHeaders } from '../helpers/addBackstageAuthHeaders';
+import { decodeBase64 } from '../helpers/base64';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
+import { broadcastSchemaInvalidation, invalidateSchemaCache } from '../lib/schemaCacheInvalidation';
 import { ConfigState, setStatelessConfig } from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
+import { getContextSchemaNames } from './getContextSchemaNames';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
@@ -161,6 +165,23 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
   reject(event.target ? event.target.error : 'An error occurred while opening IndexedDB');
 }
 
+function invalidateKubeconfigSchemaCache(kubeconfig: string, broadcast = false): void {
+  try {
+    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject | null;
+    const contextNames = (parsed?.contexts ?? []).flatMap(getContextSchemaNames);
+    if (contextNames.length > 0) {
+      contextNames.forEach(name =>
+        (broadcast ? broadcastSchemaInvalidation : invalidateSchemaCache)(name)
+      );
+      return;
+    }
+  } catch {
+    // Fall back to resetting all cluster caches if the kubeconfig cannot be parsed.
+  }
+
+  (broadcast ? broadcastSchemaInvalidation : invalidateSchemaCache)();
+}
+
 /**
  * Store the kubeconfig for a stateless cluster in IndexedDB.
  * @param kubeconfig - The kubeconfig to store.
@@ -169,6 +190,7 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
  * @throws Error if the kubeconfig is invalid.
  */
 export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
+  invalidateKubeconfigSchemaCache(kubeconfig);
   return new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('kubeconfigs', 1) as any;
 
@@ -193,9 +215,14 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
 
         // The onsuccess event is fired when the request has succeeded.
         // This is where you handle the results of the request.
+        transaction.oncomplete = () => {
+          invalidateKubeconfigSchemaCache(kubeconfig, true);
+          resolve();
+        };
+        transaction.onabort = () =>
+          reject(transaction.error ?? new Error('Kubeconfig transaction aborted'));
         addRequest.onsuccess = function requestSuccess() {
           console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
         };
 
         // The onerror event is fired when the request has failed.
@@ -214,6 +241,8 @@ export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<voi
     // The onerror event is fired when the database is opened.
     // This is where you handle errors.
     request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
+  }).finally(() => {
+    invalidateKubeconfigSchemaCache(kubeconfig);
   });
 }
 
@@ -346,6 +375,7 @@ export async function findAndReplaceKubeconfig(
   kubeconfig: string,
   create: boolean = false
 ): Promise<void> {
+  invalidateSchemaCache(clusterName);
   try {
     // First try to find the existing kubeconfig
     const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
@@ -373,9 +403,12 @@ export async function findAndReplaceKubeconfig(
         `No existing kubeconfig found for cluster ${clusterName} and create is false`
       );
     }
+    broadcastSchemaInvalidation(clusterName);
   } catch (error) {
     console.error('Error in findAndReplaceKubeconfig:', error);
     throw error;
+  } finally {
+    invalidateSchemaCache(clusterName);
   }
 }
 

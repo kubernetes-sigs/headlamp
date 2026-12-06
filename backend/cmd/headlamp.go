@@ -2901,10 +2901,61 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
 			UsesServiceAccountToken: c.shouldUseUnsafeServiceAccountTokenForContext(context),
+			ConnectionRevision:      connectionRevision(context),
 		})
 	}
 
 	return clusters
+}
+
+// Keep this key private to the server process. Revisions must not expose an
+// unkeyed digest that could be used to verify credential guesses offline.
+var connectionRevisionKey = []byte(rand.Text())
+
+// This public identifier scopes revisions to the private key's lifetime. Clients
+// compare each replica with itself; they must not compare HMACs from different keys.
+var connectionRevisionSource = rand.Text()
+
+// connectionRevision detects connection changes using a server-keyed digest.
+// The process-local key also makes revisions change after a backend restart.
+func connectionRevision(context *kubeconfig.Context) string {
+	if context == nil {
+		return ""
+	}
+
+	return connectionRevisionSource + ":" + connectionRevisionWithKey(context, connectionRevisionKey)
+}
+
+func connectionRevisionWithKey(context *kubeconfig.Context, key []byte) string {
+	if context == nil {
+		return ""
+	}
+
+	payload, err := json.Marshal(struct {
+		Name           string                 `json:"name"`
+		Cluster        interface{}            `json:"cluster,omitempty"`
+		AuthInfo       interface{}            `json:"auth_info,omitempty"`
+		OidcConf       *kubeconfig.OidcConfig `json:"oidc_conf,omitempty"`
+		KubeConfigPath string                 `json:"kubeconfig_path,omitempty"`
+		ClusterID      string                 `json:"cluster_id,omitempty"`
+		Generation     string                 `json:"generation,omitempty"`
+	}{
+		Name:           context.Name,
+		Cluster:        context.Cluster,
+		AuthInfo:       context.AuthInfo,
+		OidcConf:       context.OidcConf,
+		KubeConfigPath: context.KubeConfigPath,
+		ClusterID:      context.ClusterID,
+		Generation:     context.ConnectionGeneration(),
+	})
+	if err != nil {
+		return ""
+	}
+
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write(payload)
+
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }
 
 // parseCustomNameClusters parses the custom name clusters from the kubeconfig.
@@ -3783,7 +3834,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctxtProxy, err := c.KubeConfigStore.GetContext(contextKey)
+	_, ctxtProxy, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "Cluster not found", http.StatusNotFound)
 

@@ -17,7 +17,9 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
+import { broadcastSchemaInvalidation, invalidateSchemaCache } from '../lib/schemaCacheInvalidation';
 import { findMatchingContexts } from '.';
+import { getContextSchemaNames } from './getContextSchemaNames';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -28,50 +30,63 @@ export async function deleteClusterKubeconfig(
   clusterName: string,
   clusterID?: string
 ): Promise<string | null> {
-  return visitKubeconfigRows<string | null>('readwrite', cursor => {
-    if (!cursor) {
-      return { value: null };
-    }
-    const row = cursor.value;
-    const kubeconfig64 = row.kubeconfig;
-    const parsed = jsyaml.load(decodeBase64(kubeconfig64)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(
-      clusterName,
-      parsed,
-      clusterID
-    );
-    if (!matchingKubeconfig && !matchingContext) {
-      return;
-    }
-    const contextName = matchingContext?.name ?? matchingKubeconfig?.name;
-    parsed.contexts = (parsed.contexts || []).filter(context => context.name !== contextName);
-    if (parsed['current-context'] === contextName) {
-      const nextContext = parsed.contexts[0]?.name;
-      if (nextContext) {
-        parsed['current-context'] = nextContext;
-      } else {
-        Reflect.deleteProperty(parsed, 'current-context');
+  const invalidatedNames = new Set([clusterName]);
+  invalidateSchemaCache(clusterName);
+  try {
+    const deleted = await visitKubeconfigRows<string | null>('readwrite', cursor => {
+      if (!cursor) {
+        return { value: null };
       }
-    }
-    const remainingRefs = new Set<string>(
-      parsed.contexts.flatMap(c => {
-        const refs: string[] = [];
-        if (c.context.cluster) refs.push(c.context.cluster);
-        if (c.context.user) refs.push(c.context.user);
-        return refs;
-      })
-    );
-    if (parsed.clusters) {
-      parsed.clusters = parsed.clusters.filter(c => remainingRefs.has(c.name));
-    }
-    if (parsed.users) {
-      parsed.users = parsed.users.filter(u => remainingRefs.has(u.name));
-    }
-    if (parsed.contexts.length === 0) {
-      cursor.delete();
-    } else {
-      cursor.update({ ...row, kubeconfig: encodeBase64(jsyaml.dump(parsed)) });
-    }
-    return { value: kubeconfig64 };
-  });
+      const row = cursor.value;
+      const kubeconfig64 = row.kubeconfig;
+      const parsed = jsyaml.load(decodeBase64(kubeconfig64)) as KubeconfigObject;
+      const { matchingKubeconfig, matchingContext } = findMatchingContexts(
+        clusterName,
+        parsed,
+        clusterID
+      );
+      if (!matchingKubeconfig && !matchingContext) {
+        return;
+      }
+      const matched = matchingContext ?? matchingKubeconfig!;
+      const contextName = matched.name;
+      for (const name of getContextSchemaNames(matched)) {
+        invalidatedNames.add(name);
+        invalidateSchemaCache(name);
+      }
+      parsed.contexts = (parsed.contexts || []).filter(context => context.name !== contextName);
+      if (parsed['current-context'] === contextName) {
+        const nextContext = parsed.contexts[0]?.name;
+        if (nextContext) {
+          parsed['current-context'] = nextContext;
+        } else {
+          Reflect.deleteProperty(parsed, 'current-context');
+        }
+      }
+      const remainingRefs = new Set<string>(
+        parsed.contexts.flatMap(c => {
+          const refs: string[] = [];
+          if (c.context.cluster) refs.push(c.context.cluster);
+          if (c.context.user) refs.push(c.context.user);
+          return refs;
+        })
+      );
+      if (parsed.clusters) {
+        parsed.clusters = parsed.clusters.filter(c => remainingRefs.has(c.name));
+      }
+      if (parsed.users) {
+        parsed.users = parsed.users.filter(u => remainingRefs.has(u.name));
+      }
+      if (parsed.contexts.length === 0) {
+        cursor.delete();
+      } else {
+        cursor.update({ ...row, kubeconfig: encodeBase64(jsyaml.dump(parsed)) });
+      }
+      return { value: kubeconfig64 };
+    });
+    if (deleted !== null) invalidatedNames.forEach(name => broadcastSchemaInvalidation(name));
+    return deleted;
+  } finally {
+    invalidatedNames.forEach(name => invalidateSchemaCache(name));
+  }
 }

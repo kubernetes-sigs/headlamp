@@ -17,16 +17,21 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/apimachinery/pkg/runtime"
+	api "k8s.io/client-go/tools/clientcmd/api"
 )
 
 const statelessContextKeySep = "\x00"
@@ -64,48 +69,83 @@ func MarshalCustomObject(info runtime.Object, contextName string) (kubeconfig.Cu
 	return customObj, nil
 }
 
-// setKeyInCache sets the context in the cache with the given key.
-func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) error {
+func normalizedAuthInfo(info *api.AuthInfo) api.AuthInfo {
+	if info == nil {
+		return api.AuthInfo{}
+	}
+
+	return *info
+}
+
+// setKeyInCache registers a context and returns the exact selected pointer while
+// registration is locked. Later requests may replace the same store key.
+func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) (*kubeconfig.Context, error) {
 	// Concurrent requests for the same key must not both see it missing and each add a context,
 	// as the later add replaces the first context and discards its already set up proxy.
 	c.statelessCacheMu.Lock()
 	defer c.statelessCacheMu.Unlock()
 
-	// check context is present
-	_, err := c.KubeConfigStore.GetContext(key)
-	if err != nil && err.Error() == "key not found" {
+	stored, err := c.KubeConfigStore.GetContext(key)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return nil, err
+	}
+
+	if stored != nil && !stored.Internal {
+		return nil, fmt.Errorf("stateless connection key conflicts with a configured cluster")
+	}
+
+	// Keep an unchanged context and its initialized proxy. Renewing only the TTL
+	// for a replacement would route new requests using the old server or credentials.
+	changed := stored == nil || !reflect.DeepEqual(stored.Cluster, context.Cluster) ||
+		!reflect.DeepEqual(normalizedAuthInfo(stored.AuthInfo), normalizedAuthInfo(context.AuthInfo)) ||
+		!reflect.DeepEqual(stored.KubeContext, context.KubeContext) ||
+		!reflect.DeepEqual(stored.OidcConf, context.OidcConf)
+	if changed {
 		// To ensure stateless clusters are not visible to other users, they are marked as internal clusters.
 		// They are stored in the proxy cache and accessed through the /config endpoint.
 		context.Internal = true
+		// ClientConfig otherwise initializes AuthInfo after publication, racing
+		// with another request comparing this shared context.
+		if context.AuthInfo == nil {
+			context.AuthInfo = &api.AuthInfo{}
+		}
+
 		if err = c.KubeConfigStore.AddContextWithKeyAndTTL(&context, key, ContextCacheTTL); err != nil {
 			logger.Log(logger.LevelError, map[string]string{"key": key},
 				err, "adding context to cache")
 
-			return err
+			return nil, err
 		}
+
+		return &context, nil
 	} else {
 		if err = c.KubeConfigStore.UpdateTTL(key, ContextUpdateCacheTTL); err != nil {
 			logger.Log(logger.LevelError, map[string]string{"key": key},
 				err, "updating context ttl")
 
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return stored, nil
 }
 
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.
 // It returns context key which is used to store the context in the cache.
 func (c *HeadlampConfig) handleStatelessReq(r *http.Request, kubeConfig string) (string, error) {
-	key, context, err := resolveStatelessRequestContext(r, kubeConfig)
+	key, incoming, err := resolveStatelessRequestContext(r, kubeConfig)
 	if err != nil {
 		return "", err
 	}
 
-	if err := c.setKeyInCache(key, *context); err != nil {
+	selected, err := c.setKeyInCache(key, *incoming)
+	if err != nil {
 		return "", err
 	}
+	// This request owns r. Bind the selected pointer before any subsequent
+	// authentication, cache or proxy stage can look up a replaced store entry.
+	resolved := resolvedClusterContext{key: key, context: selected}
+	*r = *r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 
 	return key, nil
 }
@@ -315,7 +355,7 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 			return "", err
 		}
 
-		contextKey = key
+		return key, nil
 	} else {
 		contextKey = clusterName
 	}

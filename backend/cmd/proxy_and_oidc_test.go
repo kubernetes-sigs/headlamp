@@ -382,8 +382,10 @@ func TestMarshalCustomObjectAndSetKeyInCache(t *testing.T) {
 			KubeContext: &api.Context{Cluster: "c1"},
 			Cluster:     &api.Cluster{Server: "https://example.com"},
 		}
-		require.NoError(t, c.setKeyInCache("k1", kCtx))
-		require.NoError(t, c.setKeyInCache("k1", kCtx))
+		_, err = c.setKeyInCache("k1", kCtx)
+		require.NoError(t, err)
+		_, err = c.setKeyInCache("k1", kCtx)
+		require.NoError(t, err)
 	})
 }
 

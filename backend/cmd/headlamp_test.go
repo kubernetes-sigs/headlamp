@@ -989,6 +989,42 @@ func TestGetClustersUsesServiceAccountToken(t *testing.T) {
 	}
 }
 
+func TestGetClustersConnectionRevisionChangesOnCredentialOrTLSUpdate(t *testing.T) {
+	makeConfig := func(token string, insecure bool) *HeadlampConfig {
+		store := kubeconfig.NewContextStore()
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:        "rev-cluster",
+			KubeContext: &api.Context{Cluster: "rev-cluster", AuthInfo: "rev-user"},
+			Cluster:     &api.Cluster{Server: "https://rev.example.com", InsecureSkipTLSVerify: insecure},
+			AuthInfo:    &api.AuthInfo{Token: token},
+			Source:      kubeconfig.KubeConfig,
+		}))
+
+		return &HeadlampConfig{
+			HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					KubeConfigStore: store,
+				},
+			},
+		}
+	}
+
+	base := makeConfig("secret-token-a", false).getClusters()
+	same := makeConfig("secret-token-a", false).getClusters()
+	tokenRotated := makeConfig("secret-token-b", false).getClusters()
+	tlsUpdated := makeConfig("secret-token-a", true).getClusters()
+
+	require.Len(t, base, 1)
+	require.NotEmpty(t, base[0].ConnectionRevision)
+	assert.NotContains(t, base[0].ConnectionRevision, "secret-token-a")
+	assert.Equal(t, base[0].ConnectionRevision, same[0].ConnectionRevision)
+	assert.NotEqual(t, base[0].ConnectionRevision, tokenRotated[0].ConnectionRevision)
+	assert.NotEqual(t, base[0].ConnectionRevision, tlsUpdated[0].ConnectionRevision)
+	assert.Equal(t, base[0].Name, tokenRotated[0].Name)
+	assert.Equal(t, base[0].Server, tokenRotated[0].Server)
+	assert.Equal(t, base[0].AuthType, tokenRotated[0].AuthType)
+}
+
 // clusterInventoryConfigContext returns a minimal discovered context with Cluster Inventory metadata.
 func clusterInventoryConfigContext() *kubeconfig.Context {
 	return &kubeconfig.Context{
@@ -7570,4 +7606,145 @@ func TestClusterMetadataSeparatesResourceAndContextNamespaces(t *testing.T) {
 	require.Equal(t, "inventory-team", presentation.Fields["namespace"])
 	require.Equal(t, "workload", presentation.DisplayName)
 	require.Equal(t, connection.Name, c.getClusters()[0].Name)
+}
+
+// Known configuration must not provide an offline verifier without the server key.
+func TestConnectionRevisionUsesServerKey(t *testing.T) {
+	ctx := &kubeconfig.Context{
+		Name: "same", Cluster: &api.Cluster{Server: "https://same"},
+		AuthInfo: &api.AuthInfo{Username: "user", Password: "guessable-password"},
+	}
+	first := connectionRevisionWithKey(ctx, []byte("first-private-server-key"))
+	require.NotEmpty(t, first)
+	require.Equal(t, first, connectionRevisionWithKey(ctx, []byte("first-private-server-key")))
+	require.NotEqual(t, first, connectionRevisionWithKey(ctx, []byte("second-private-server-key")))
+	require.NotEqual(t, first, connectionRevisionWithKey(ctx, nil))
+	require.NotContains(t, first, ctx.AuthInfo.Password)
+	require.Empty(t, connectionRevision(nil))
+}
+
+func TestConnectionRevisionFileRotation(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	keyDER, err := x509.MarshalPKCS8PrivateKey(server.TLS.Certificates[0].PrivateKey)
+	require.NoError(t, err)
+
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	for _, field := range []string{"token", "certificate", "key", "CA"} {
+		t.Run(field, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "credential")
+			ctx := &kubeconfig.Context{
+				Name: "same", KubeContext: &api.Context{Cluster: "same", AuthInfo: "user"},
+				Cluster:  &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: field != "CA"},
+				AuthInfo: &api.AuthInfo{}, Source: kubeconfig.KubeConfig,
+			}
+			data := []byte("original-token")
+
+			switch field {
+			case "token":
+				ctx.AuthInfo.TokenFile = file
+			case "certificate":
+				data = cert
+				ctx.AuthInfo.ClientCertificate = file
+				ctx.AuthInfo.ClientKeyData = key
+			case "key":
+				data = key
+				ctx.AuthInfo.ClientKey = file
+				ctx.AuthInfo.ClientCertificateData = cert
+			case "CA":
+				data = cert
+				ctx.Cluster.CertificateAuthority = file
+			}
+
+			require.NoError(t, os.WriteFile(file, data, 0o600))
+			require.NoError(t, ctx.SetupProxy())
+			first := connectionRevision(ctx)
+			require.NotEmpty(t, ctx.ConnectionGeneration())
+			require.Equal(t, first, connectionRevision(ctx.Copy()))
+			require.NoError(t, os.WriteFile(file, append(data, '\n'), 0o600))
+			// Polling does not inspect changed files. Successful reload/setup is the
+			// boundary at which the effective connection and its revision change.
+			require.Equal(t, first, connectionRevision(ctx))
+			require.NoError(t, ctx.SetupProxy())
+			replacement := connectionRevision(ctx)
+			require.NotEqual(t, first, replacement)
+			require.Equal(t, replacement, connectionRevision(ctx))
+		})
+	}
+}
+
+func TestConnectionRevisionInlineTLSOverridesFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "unused")
+	require.NoError(t, os.WriteFile(file, []byte("unused-old"), 0o600))
+	ctx := &kubeconfig.Context{
+		Name: "same",
+		Cluster: &api.Cluster{
+			Server: "https://same", CertificateAuthority: file, CertificateAuthorityData: []byte("inline-ca"),
+		},
+		AuthInfo: &api.AuthInfo{
+			ClientCertificate: file, ClientCertificateData: []byte("inline-cert"),
+			ClientKey: file, ClientKeyData: []byte("inline-key"),
+		},
+	}
+	first := connectionRevision(ctx)
+
+	require.NoError(t, os.WriteFile(file, []byte("unused-new"), 0o600))
+	require.Equal(t, first, connectionRevision(ctx))
+	require.NoError(t, os.Remove(file))
+	require.Equal(t, first, connectionRevision(ctx))
+}
+
+func TestConnectionRevisionFileAvailability(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(file, []byte("original"), 0o600))
+	ctx := &kubeconfig.Context{
+		Name: "same", KubeContext: &api.Context{Cluster: "same", AuthInfo: "user"},
+		Cluster:  &api.Cluster{Server: "https://same", InsecureSkipTLSVerify: true},
+		AuthInfo: &api.AuthInfo{TokenFile: file},
+	}
+	require.NoError(t, ctx.SetupProxy())
+	first := connectionRevision(ctx)
+
+	require.NoError(t, os.Remove(file))
+	require.Error(t, ctx.SetupProxy())
+	require.Equal(t, first, connectionRevision(ctx))
+	require.NoError(t, os.WriteFile(file, []byte("original"), 0o600))
+	require.NoError(t, ctx.SetupProxy())
+	require.NotEqual(t, first, connectionRevision(ctx))
+}
+
+// Repeated config polling should allocate small metadata, not repeatedly load
+// and serialize a shared credential file once per context.
+func TestConfigPollingDoesNotReadCredentialFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "shared-token")
+	require.NoError(t, os.WriteFile(file, bytes.Repeat([]byte("a"), 1<<20), 0o600))
+
+	store := kubeconfig.NewContextStore()
+
+	for i := range 4 {
+		name := fmt.Sprintf("poll-%d", i)
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name: name, KubeContext: &api.Context{Cluster: name, AuthInfo: "user"},
+			Cluster: &api.Cluster{Server: "https://same"}, AuthInfo: &api.AuthInfo{TokenFile: file},
+		}))
+	}
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+	}}
+
+	runtime.GC()
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	for range 2 {
+		require.Len(t, c.getClusters(), 4)
+	}
+
+	runtime.ReadMemStats(&after)
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(2<<20), "config polling allocated credential-sized buffers")
 }
