@@ -109,6 +109,20 @@ describe('settings load/save', () => {
 
     expect(loadSettings(filePath)).toEqual({ developmentPlugins: true });
   });
+  it.skipIf(process.platform === 'win32')('keeps settings.json readable only by its owner', () => {
+    fs.writeFileSync(filePath, '{}', { mode: 0o600 });
+    fs.chmodSync(filePath, 0o600);
+    const previousUmask = process.umask(0o022);
+
+    try {
+      saveSettings(filePath, { mcp: { servers: { example: { env: { TOKEN: 'secret' } } } } });
+    } finally {
+      process.umask(previousUmask);
+    }
+
+    expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
+  });
+
   it('keeps the existing settings when writing new settings fails', () => {
     const saved = { confirmedCommands: { 'plugin-a': { minikube: true } } };
     saveSettings(filePath, saved);

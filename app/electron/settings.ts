@@ -49,7 +49,7 @@ export function loadSettings(settingsPath: string): Record<string, any> {
 export function saveSettings(settingsPath: string, settings: Record<string, any>) {
   const temporaryFile = `${settingsPath}.${crypto.randomBytes(8).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(temporaryFile, JSON.stringify(settings), 'utf-8');
+    fs.writeFileSync(temporaryFile, JSON.stringify(settings), { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(temporaryFile, settingsPath);
   } finally {
     fs.rmSync(temporaryFile, { force: true });
