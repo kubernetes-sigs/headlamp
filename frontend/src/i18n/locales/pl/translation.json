@@ -1331,6 +1331,8 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Min Replicas": "",
+  "Recommenders": "",
   "Controlled Resources": "Zasoby kontrolowane",
   "Controlled Values": "Wartości kontrolowane",
   "Min Allowed": "Minimalna dozwolona",

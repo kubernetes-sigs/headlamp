@@ -1307,6 +1307,8 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Min Replicas": "",
+  "Recommenders": "",
   "Controlled Resources": "கண்ட்ரோல்ட் ரிசோர்ஸ்கள்",
   "Controlled Values": "கண்ட்ரோல்ட் வேல்யூகள்",
   "Min Allowed": "மின் அனுமதிக்கப்பட்டது",

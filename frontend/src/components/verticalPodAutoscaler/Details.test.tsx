@@ -77,4 +77,37 @@ describe('VpaDetails', () => {
 
     expect(reference.value).toBe('Deployment/custom-deployment');
   });
+
+  it('shows the update policy minReplicas and the recommenders only when set', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-vpa' }}>
+        <VpaDetails />
+      </TestContext>
+    );
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const rowsByName = (spec: any) =>
+      Object.fromEntries(
+        props
+          .extraInfo({ referenceObject: null, spec })
+          .map((field: any) => [String(field.name).split('|').pop(), field])
+      );
+    const targetRef = { apiVersion: 'apps/v1', kind: 'Deployment', name: 'web' };
+
+    const withBoth = rowsByName({
+      targetRef,
+      updatePolicy: { updateMode: 'Off', minReplicas: 2 },
+      recommenders: [{ name: 'custom-recommender' }, { name: 'backup-recommender' }],
+    });
+    const { container } = render(withBoth['Update Policy'].value);
+    expect(container.textContent).toBe('Update Mode:OffMin Replicas: 2');
+    expect(withBoth['Recommenders']).toMatchObject({
+      value: 'custom-recommender, backup-recommender',
+      hide: false,
+    });
+
+    const withNeither = rowsByName({ targetRef, updatePolicy: { updateMode: 'Auto' } });
+    const { container: noMinReplicas } = render(withNeither['Update Policy'].value);
+    expect(noMinReplicas.textContent).toBe('Update Mode:Auto');
+    expect(withNeither['Recommenders'].hide).toBe(true);
+  });
 });

@@ -1307,6 +1307,8 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Min Replicas": "",
+  "Recommenders": "",
   "Controlled Resources": "Denetimli Kaynaklar",
   "Controlled Values": "Denetimli Değerler",
   "Min Allowed": "İzin Verilen Minimum",

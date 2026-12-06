@@ -1295,6 +1295,8 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Min Replicas": "",
+  "Recommenders": "",
   "Controlled Resources": "受控資源",
   "Controlled Values": "受控值",
   "Min Allowed": "最小允許",
