@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/gorilla/mux"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -147,10 +148,14 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 
 		wrapper := newResponseWriter(w)
 
+		// Read the route before the handler runs: handlers such as the cluster
+		// proxy rewrite r.URL.Path.
+		route := routeTemplate(r)
+
 		defer func() {
 			attrs := []attribute.KeyValue{
 				attribute.String("http.method", r.Method),
-				attribute.String("http.target", r.URL.Path),
+				attribute.String("http.route", route),
 				attribute.Int("http.status_code", wrapper.statusCode),
 			}
 
@@ -172,6 +177,27 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(wrapper, r)
 	})
+}
+
+// unmatchedRoute is the http.route value of a request that matched no route.
+const unmatchedRoute = "unmatched"
+
+// routeTemplate returns the template of the route that matched r, such as
+// "/clusters/{clusterName}/{api:.*}". Request paths contain resource and
+// cluster names, so labelling metrics with them would create a series for every
+// path; the templates are a fixed set.
+func routeTemplate(r *http.Request) string {
+	route := mux.CurrentRoute(r)
+	if route == nil {
+		return unmatchedRoute
+	}
+
+	template, err := route.GetPathTemplate()
+	if err != nil {
+		return unmatchedRoute
+	}
+
+	return template
 }
 
 // responseWriter is a custom implementation of http.ResponseWriter that

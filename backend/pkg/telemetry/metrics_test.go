@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gorilla/mux"
 	tel "github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -472,4 +473,70 @@ func TestInitApplicationMetrics(t *testing.T) {
 	require.NotNil(t, metrics.PluginLoadCount, "PluginLoadCount should be initialized")
 	require.NotNil(t, metrics.PluginDeleteCount, "PluginDeleteCount should be initialized")
 	require.NotNil(t, metrics.ErrorCounter, "ErrorCounter should be initialized")
+}
+
+// requestCountRoutes sends the requests through router and returns the
+// http.route value of each request count data point.
+func requestCountRoutes(t *testing.T, router http.Handler, reader *sdkmetric.ManualReader, paths ...string) []string {
+	t.Helper()
+
+	for _, path := range paths {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		router.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	var data metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &data))
+
+	var routes []string
+
+	for _, scopeMetrics := range data.ScopeMetrics {
+		for _, m := range scopeMetrics.Metrics {
+			if m.Name != metricRequestCount {
+				continue
+			}
+
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			require.True(t, ok)
+
+			for _, point := range sum.DataPoints {
+				route, found := point.Attributes.Value("http.route")
+				require.True(t, found, "request count should carry http.route")
+				assert.Equal(t, int64(len(paths)), point.Value)
+
+				routes = append(routes, route.AsString())
+			}
+		}
+	}
+
+	return routes
+}
+
+// TestRequestCounterMiddlewareLabelsRouteTemplate checks that requests are
+// counted by route template rather than by path, so different resources share
+// one series, and that a handler rewriting the path does not change the label.
+func TestRequestCounterMiddlewareLabelsRouteTemplate(t *testing.T) {
+	provider, reader := setupTestMeter(t)
+	t.Cleanup(func() {
+		_ = provider.Shutdown(context.Background())
+	})
+
+	metrics, err := tel.NewMetrics()
+	require.NoError(t, err)
+
+	router := mux.NewRouter()
+	router.Use(metrics.RequestCounterMiddleware)
+	router.PathPrefix("/clusters/{clusterName}/{api:.*}").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Like the cluster proxy, strip the prefix before handling the request.
+		r.URL.Path = mux.Vars(r)["api"]
+		_, _ = w.Write([]byte("OK"))
+	})
+
+	routes := requestCountRoutes(t, router, reader,
+		"/clusters/minikube/api/v1/namespaces/default/pods/web-1",
+		"/clusters/minikube/api/v1/namespaces/default/pods/web-2",
+		"/clusters/kind/api/v1/nodes",
+	)
+
+	assert.Equal(t, []string{"/clusters/{clusterName}/{api:.*}"}, routes)
 }
