@@ -175,24 +175,45 @@ describe('KubeList.applyUpdate', () => {
     expect(updatedList.metadata.resourceVersion).toBe('9007199254740993');
   });
 
-  it('should log an error on ERROR event', () => {
+  it('should log an error on ERROR event without clearing list resourceVersion', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
       type: 'ERROR',
       object: {
         apiVersion: 'v1',
-        kind: 'MockKubeObject',
-        metadata: { uid: '1', resourceVersion: '2' },
-      },
+        kind: 'Status',
+        metadata: {},
+      } as any,
     };
 
-    KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
+    const updatedList = KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
 
     expect(consoleErrorSpy).toHaveBeenCalledWith('Error in update', updateEvent);
+    expect(updatedList).toBe(initialList);
+    expect(updatedList.metadata.resourceVersion).toBe('1');
     consoleErrorSpy.mockRestore();
   });
 
-  it('should log an error on unknown event type', () => {
+  it('should update resourceVersion on BOOKMARK event without copying items', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
+      type: 'BOOKMARK',
+      object: {
+        apiVersion: 'v1',
+        kind: 'MockKubeObject',
+        metadata: { resourceVersion: '5' },
+      },
+    };
+
+    const updatedList = KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
+
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+    expect(updatedList.metadata.resourceVersion).toBe('5');
+    expect(updatedList.items).toBe(initialList.items);
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('should log an error on unknown event type without clearing resourceVersion', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
       type: 'UNKNOWN' as any,
@@ -203,9 +224,121 @@ describe('KubeList.applyUpdate', () => {
       },
     };
 
-    KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
+    const updatedList = KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
 
     expect(consoleErrorSpy).toHaveBeenCalledWith('Unknown update type', updateEvent);
+    expect(updatedList).toBe(initialList);
     consoleErrorSpy.mockRestore();
+  });
+
+  it('preserves precision for large opaque resource versions above Number.MAX_SAFE_INTEGER', () => {
+    const largeInitialList: KubeList<any> = {
+      kind: 'MockKubeList',
+      apiVersion: 'v1',
+      items: [
+        {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { uid: '1', resourceVersion: '18014398509481984' },
+        },
+      ],
+      metadata: {
+        resourceVersion: '18014398509481984',
+      },
+    };
+
+    const modified = KubeList.applyUpdate(
+      largeInitialList,
+      {
+        type: 'MODIFIED',
+        object: {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { uid: '1', resourceVersion: '18014398509481985' } as any,
+        },
+      },
+      itemClass,
+      cluster
+    );
+
+    expect(modified).not.toBe(largeInitialList);
+    expect(modified.metadata.resourceVersion).toBe('18014398509481985');
+    expect(modified.items[0].metadata.resourceVersion).toBe('18014398509481985');
+
+    const bookmarked = KubeList.applyUpdate(
+      modified,
+      {
+        type: 'BOOKMARK',
+        object: {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { resourceVersion: '18014398509481986' } as any,
+        },
+      },
+      itemClass,
+      cluster
+    );
+
+    expect(bookmarked.metadata.resourceVersion).toBe('18014398509481986');
+  });
+
+  it('rejects stale decimal resource versions during replay while allowing newer opaque tokens', () => {
+    const listAt10: KubeList<any> = {
+      ...initialList,
+      metadata: { resourceVersion: '10' },
+    };
+
+    const staleDecimal = KubeList.applyUpdate(
+      listAt10,
+      {
+        type: 'MODIFIED',
+        object: {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { uid: '1', resourceVersion: '9' } as any,
+        },
+      },
+      itemClass,
+      cluster
+    );
+    expect(staleDecimal).toBe(listAt10);
+
+    const largeList: KubeList<any> = {
+      ...initialList,
+      metadata: { resourceVersion: '18014398509481984' },
+    };
+    const staleLargeDecimal = KubeList.applyUpdate(
+      largeList,
+      {
+        type: 'BOOKMARK',
+        object: {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { resourceVersion: '18014398509481983' } as any,
+        },
+      },
+      itemClass,
+      cluster
+    );
+    expect(staleLargeDecimal).toBe(largeList);
+
+    const opaqueList: KubeList<any> = {
+      ...initialList,
+      metadata: { resourceVersion: 'rv-b' },
+    };
+    const differentOpaque = KubeList.applyUpdate(
+      opaqueList,
+      {
+        type: 'BOOKMARK',
+        object: {
+          apiVersion: 'v1',
+          kind: 'MockKubeObject',
+          metadata: { resourceVersion: 'rv-a' } as any,
+        },
+      },
+      itemClass,
+      cluster
+    );
+    expect(differentOpaque.metadata.resourceVersion).toBe('rv-a');
   });
 });

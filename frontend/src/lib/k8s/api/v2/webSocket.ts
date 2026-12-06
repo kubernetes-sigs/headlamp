@@ -82,6 +82,8 @@ export type WebSocketConnectionRequest<T> = {
 interface LegacyConnection {
   socket: WebSocket | symbol;
   timer?: ReturnType<typeof setTimeout>;
+  failures: number;
+  onlineRetry?: () => void;
 }
 
 interface RecoveryBudget {
@@ -279,9 +281,21 @@ export function useWebSockets<T>({
       observers.add(observer);
       listeners.set(connectionKey, observers);
       const existing = sockets.get(connectionKey);
-      const connection: LegacyConnection = existing ?? { socket: Symbol('pendingWebSocket') };
-      let failures = 0;
-      let onlineRetry: (() => void) | undefined;
+      const connection: LegacyConnection = existing ?? {
+        socket: Symbol('pendingWebSocket'),
+        failures: 0,
+      };
+
+      function activeObserver() {
+        return listeners.get(connectionKey)?.values().next().value ?? observer;
+      }
+
+      function clearOnlineRetry() {
+        if (connection.onlineRetry) {
+          window.removeEventListener('online', connection.onlineRetry);
+          connection.onlineRetry = undefined;
+        }
+      }
 
       function current(socket: WebSocket | symbol) {
         return (
@@ -316,11 +330,13 @@ export function useWebSockets<T>({
         console.error('Kubernetes watch recovery stopped:', error);
         sockets.delete(connectionKey);
         if (connection.timer) clearTimeout(connection.timer);
+        clearOnlineRetry();
         notifyError(error);
       }
 
       function retry(socket: WebSocket | symbol, error: Error) {
         if (!current(socket)) return;
+        const targetObserver = activeObserver();
         if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
           stop(
             new Error(
@@ -329,11 +345,14 @@ export function useWebSockets<T>({
           );
           return;
         }
-        if (!observer.reconnectUrl || (failures >= 3 && !observer.onRecoveryNeeded)) {
+        if (
+          !targetObserver.reconnectUrl ||
+          (connection.failures >= 3 && !targetObserver.onRecoveryNeeded)
+        ) {
           stop(error);
           return;
         }
-        if (failures >= 3 && observer.onRecoveryNeeded) {
+        if (connection.failures >= 3 && targetObserver.onRecoveryNeeded) {
           const pendingRecovery = Symbol('recoveringWebSocket');
           connection.socket = pendingRecovery;
           if (budget) budget.recoveries++;
@@ -341,7 +360,7 @@ export function useWebSockets<T>({
           Promise.resolve()
             .then(() => {
               if (!current(pendingRecovery)) return;
-              return observer.onRecoveryNeeded?.();
+              return activeObserver().onRecoveryNeeded?.();
             })
             .then(nextUrl => {
               if (!current(pendingRecovery)) return;
@@ -355,11 +374,12 @@ export function useWebSockets<T>({
             });
           return;
         }
-        const delay = 1000 * 2 ** failures;
-        failures++;
+        const delay = 1000 * 2 ** connection.failures;
+        connection.failures++;
         connection.timer = setTimeout(() => {
           connection.timer = undefined;
-          if (current(socket) && observer.reconnectUrl) dial(observer.reconnectUrl());
+          const nextUrl = activeObserver().reconnectUrl?.();
+          if (current(socket) && nextUrl) dial(nextUrl);
         }, delay);
       }
 
@@ -376,11 +396,8 @@ export function useWebSockets<T>({
           listenerKey: connectionKey,
           onOpen: () => {
             if (!current(connection.socket)) return;
-            failures = 0;
-            if (onlineRetry) {
-              window.removeEventListener('online', onlineRetry);
-              onlineRetry = undefined;
-            }
+            connection.failures = 0;
+            clearOnlineRetry();
             if (budget) {
               budget.recoveries = 0;
               budget.error = undefined;
@@ -398,12 +415,13 @@ export function useWebSockets<T>({
               return;
             const failedSocket = Symbol('failedWebSocket');
             connection.socket = failedSocket;
-            if (observer.reconnectUrl) {
+            const targetObserver = activeObserver();
+            if (targetObserver.reconnectUrl) {
               retry(failedSocket, new Error('Kubernetes watch handshake failed'));
               return;
             }
-            failures++;
-            if (failures >= 3 && observer.onRecoveryNeeded) {
+            connection.failures++;
+            if (connection.failures >= 3 && targetObserver.onRecoveryNeeded) {
               if ((budget?.recoveries ?? 0) >= MAX_SNAPSHOT_RECOVERIES) {
                 stop(
                   new Error(
@@ -420,7 +438,7 @@ export function useWebSockets<T>({
               Promise.resolve()
                 .then(() => {
                   if (!current(pendingRecovery)) return;
-                  return observer.onRecoveryNeeded?.();
+                  return activeObserver().onRecoveryNeeded?.();
                 })
                 .then(nextUrl => {
                   if (!current(pendingRecovery)) return;
@@ -433,25 +451,29 @@ export function useWebSockets<T>({
                 });
               return;
             }
-            if (failures >= 3 && [...(listeners.get(connectionKey) ?? [])].some(it => it.onClose)) {
+            if (
+              connection.failures >= 3 &&
+              [...(listeners.get(connectionKey) ?? [])].some(it => it.onClose)
+            ) {
               notifyClose(event);
               sockets.delete(connectionKey);
               return;
             }
             if (connection.timer) clearTimeout(connection.timer);
+            clearOnlineRetry();
             connection.timer = setTimeout(() => {
               connection.timer = undefined;
-              if (current(failedSocket)) dial(observer.reconnectUrl?.() ?? url);
+              clearOnlineRetry();
+              if (current(failedSocket)) dial(activeObserver().reconnectUrl?.() ?? url);
             }, 5000);
-            onlineRetry = () => {
+            connection.onlineRetry = () => {
               if (!current(failedSocket)) return;
               if (connection.timer) clearTimeout(connection.timer);
               connection.timer = undefined;
-              window.removeEventListener('online', onlineRetry!);
-              onlineRetry = undefined;
-              dial(observer.reconnectUrl?.() ?? url);
+              clearOnlineRetry();
+              dial(activeObserver().reconnectUrl?.() ?? url);
             };
-            window.addEventListener('online', onlineRetry, { once: true });
+            window.addEventListener('online', connection.onlineRetry, { once: true });
           },
           onClose: event => {
             notifyClose(event);
@@ -500,7 +522,10 @@ export function useWebSockets<T>({
           if (maybeExisting) {
             sockets.delete(connectionKey);
             if (maybeExisting.timer) clearTimeout(maybeExisting.timer);
-            if (onlineRetry) window.removeEventListener('online', onlineRetry);
+            if (maybeExisting.onlineRetry) {
+              window.removeEventListener('online', maybeExisting.onlineRetry);
+              maybeExisting.onlineRetry = undefined;
+            }
             if (typeof maybeExisting.socket !== 'symbol') maybeExisting.socket.close();
           }
         }
@@ -542,6 +567,10 @@ export function useWebSockets<T>({
 export function resetWebSocketsForTesting(): void {
   for (const connection of sockets.values()) {
     if (connection.timer) clearTimeout(connection.timer);
+    if (connection.onlineRetry) {
+      window.removeEventListener('online', connection.onlineRetry);
+      connection.onlineRetry = undefined;
+    }
     if (typeof connection.socket !== 'symbol') connection.socket.close();
   }
   sockets.clear();

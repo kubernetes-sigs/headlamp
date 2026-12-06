@@ -1211,6 +1211,139 @@ describe('useWebSockets', () => {
       // No new connection attempt should occur
       expect(WebSocketMock).toHaveBeenCalledTimes(1);
     });
+
+    it('preserves handshake retry and online recovery when creator unmounts while another subscriber remains', async () => {
+      const createdSockets: any[] = [];
+      const WebSocketMock = vi.fn(function () {
+        const listenersMap: Record<string, Function> = {};
+        const mockSocket = {
+          binaryType: '',
+          readyState: 0,
+          addEventListener: vi.fn((event: string, handler: Function) => {
+            listenersMap[event] = handler;
+          }),
+          close: vi.fn(),
+          listenersMap,
+        };
+        createdSockets.push(mockSocket);
+        return mockSocket;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+
+      const firstHook = renderHook(() =>
+        useWebSockets({
+          connections: [{ cluster: '', url: '/api/v1/pods', onMessage: vi.fn() }],
+        })
+      );
+      const secondHook = renderHook(() =>
+        useWebSockets({
+          connections: [{ cluster: '', url: '/api/v1/pods', onMessage: vi.fn() }],
+        })
+      );
+
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(1));
+
+      // Creator unmounts before handshake completes/fails
+      firstHook.unmount();
+
+      // Simulate failed handshake
+      createdSockets[0].listenersMap.close(new CloseEvent('close'));
+
+      // Retry timer still fires for remaining subscriber
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(2));
+
+      // Second handshake fails, then remaining subscriber unmounts; online event must not reconnect
+      createdSockets[1].listenersMap.close(new CloseEvent('close'));
+      secondHook.unmount();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('preserves handshake retry when a second subscriber joins after handshake failure before creator unmounts', async () => {
+      const createdSockets: any[] = [];
+      const WebSocketMock = vi.fn(function () {
+        const listenersMap: Record<string, Function> = {};
+        const mockSocket = {
+          binaryType: '',
+          readyState: 0,
+          addEventListener: vi.fn((event: string, handler: Function) => {
+            listenersMap[event] = handler;
+          }),
+          close: vi.fn(),
+          listenersMap,
+        };
+        createdSockets.push(mockSocket);
+        return mockSocket;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+
+      const firstHook = renderHook(() =>
+        useWebSockets({
+          connections: [{ cluster: '', url: '/api/v1/pods', onMessage: vi.fn() }],
+        })
+      );
+
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(1));
+
+      // Simulate failed handshake while creator is mounted
+      createdSockets[0].listenersMap.close(new CloseEvent('close'));
+
+      // Second subscriber joins before retry timer fires, then creator unmounts
+      const secondHook = renderHook(() =>
+        useWebSockets({
+          connections: [{ cluster: '', url: '/api/v1/pods', onMessage: vi.fn() }],
+        })
+      );
+      firstHook.unmount();
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(2));
+
+      secondHook.unmount();
+    });
+
+    it('cancels pending 5s handshake retry timer when online event triggers immediate reconnect', async () => {
+      const createdSockets: any[] = [];
+      const WebSocketMock = vi.fn(function () {
+        const listenersMap: Record<string, Function> = {};
+        const mockSocket = {
+          binaryType: '',
+          readyState: 0,
+          addEventListener: vi.fn((event: string, handler: Function) => {
+            listenersMap[event] = handler;
+          }),
+          close: vi.fn(),
+          listenersMap,
+        };
+        createdSockets.push(mockSocket);
+        return mockSocket;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+
+      const hook = renderHook(() =>
+        useWebSockets({
+          connections: [{ cluster: '', url: '/api/v1/pods', onMessage: vi.fn() }],
+        })
+      );
+
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(1));
+
+      // Simulate failed handshake
+      createdSockets[0].listenersMap.close(new CloseEvent('close'));
+
+      // Browser comes back online immediately -> triggers reconnect #2 and must cancel the 5s timer
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(WebSocketMock).toHaveBeenCalledTimes(2));
+
+      // Advancing past 5s must NOT create a duplicate socket from the old timer
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(WebSocketMock).toHaveBeenCalledTimes(2);
+
+      hook.unmount();
+    });
   });
 
   it('replaces socket instead of reusing when type or protocols change', async () => {
