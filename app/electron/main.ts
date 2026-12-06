@@ -71,6 +71,7 @@ import {
   getPluginBinDirectories,
   isExistingDirectory,
   isPathWithinDirectory,
+  listDefaultPlugins,
   PluginManager,
   setAppConfigDirName,
 } from './plugin-management';
@@ -670,49 +671,11 @@ class PluginManagerEventListeners {
 
     // Otherwise, list from all three directories
     try {
-      const allPlugins: any[] = [];
-
-      // List from shipped plugins (.plugins)
-      const shippedDir = path.join(__dirname, '.plugins');
-      try {
-        const shippedPlugins = PluginManager.list(shippedDir);
-        if (shippedPlugins) {
-          allPlugins.push(...shippedPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing shipped plugins:', error);
-        }
-      }
-
-      // List from user-installed plugins (user-plugins)
-      const userDir = defaultUserPluginsDir();
-      try {
-        const userPlugins = PluginManager.list(userDir);
-        if (userPlugins) {
-          allPlugins.push(...userPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing user plugins:', error);
-        }
-      }
-
-      // List from development plugins (plugins)
-      const devDir = defaultPluginsDir();
-      try {
-        const devPlugins = PluginManager.list(devDir);
-        if (devPlugins) {
-          allPlugins.push(...devPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing development plugins:', error);
-        }
-      }
+      const allPlugins = listDefaultPlugins({
+        isDev,
+        resourcesPath: process.resourcesPath,
+        buildDir: __dirname,
+      });
 
       // Send combined results
       event.sender.send(
