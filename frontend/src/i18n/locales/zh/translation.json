@@ -978,7 +978,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "目标",
-  "more…": "更多…",
+  "{{count}} more…_other": "{{count}} 更多…",
   "Default": "默认",
   "(default host)": "",
   "Host": "主机",

@@ -978,7 +978,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "目標",
-  "more…": "更多…",
+  "{{count}} more…_other": "{{count}} 更多…",
   "Default": "預設",
   "(default host)": "",
   "Host": "主機",

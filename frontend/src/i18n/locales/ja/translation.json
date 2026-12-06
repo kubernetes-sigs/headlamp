@@ -978,7 +978,7 @@
   "Select Policy": "",
   "Policies": "",
   "Targets": "ターゲット",
-  "more…": "もっと…",
+  "{{count}} more…_other": "{{count}} もっと…",
   "Default": "デフォルト",
   "(default host)": "",
   "Host": "ホスト",
