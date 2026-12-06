@@ -203,11 +203,11 @@ func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
+		defer func() { watchWalkHook = nil }()
+
 		cancel()
 		release()
-		<-done
-
-		watchWalkHook = nil
+		requireClosed(t, done, "timed out waiting for Watch cleanup")
 	})
 
 	go func() {
