@@ -111,6 +111,14 @@ export interface GraphViewProps {
    * Defaults to true.
    */
   includePluginSources?: boolean;
+
+  /**
+   * Show the toolbar above the graph, with the namespace selector, the source
+   * picker, the grouping chips and the filters.
+   *
+   * Set it to false to show only the graph. Defaults to true.
+   */
+  showToolbar?: boolean;
 }
 
 const defaultFiltersValue: GraphFilter[] = [];
@@ -138,6 +146,7 @@ function GraphViewContent({
   defaultNodeSelection,
   sources,
   defaultFilters = defaultFiltersValue,
+  showToolbar = true,
 }: GraphViewInternalProps) {
   const { t } = useTranslation();
 
@@ -497,98 +506,102 @@ function GraphViewContent({
                 background: '#00000002',
               }}
             >
-              <Box
-                padding={2}
-                pb={0}
-                display="flex"
-                gap={1}
-                alignItems="center"
-                mb={1}
-                flexWrap="wrap"
-              >
-                <NamespacesAutocomplete />
+              {showToolbar && (
+                <Box
+                  padding={2}
+                  pb={0}
+                  display="flex"
+                  gap={1}
+                  alignItems="center"
+                  mb={1}
+                  flexWrap="wrap"
+                >
+                  <NamespacesAutocomplete />
 
-                <GraphSourcesView
-                  sources={sources}
-                  selectedSources={selectedSources}
-                  toggleSource={toggleSelection}
-                  sourceData={sourceData ?? new Map()}
-                />
-                <Box sx={{ fontSize: '14px', marginLeft: 1 }}>{t('Group By')}</Box>
-                <ChipGroup>
-                  {namespaces.size !== 1 && (
+                  <GraphSourcesView
+                    sources={sources}
+                    selectedSources={selectedSources}
+                    toggleSource={toggleSelection}
+                    sourceData={sourceData ?? new Map()}
+                  />
+                  <Box sx={{ fontSize: '14px', marginLeft: 1 }}>{t('Group By')}</Box>
+                  <ChipGroup>
+                    {namespaces.size !== 1 && (
+                      <ChipToggleButton
+                        label={t('Namespace')}
+                        isActive={groupBy === 'namespace'}
+                        onClick={() =>
+                          setGroupBy(groupBy === 'namespace' ? undefined : 'namespace')
+                        }
+                      />
+                    )}
                     <ChipToggleButton
-                      label={t('Namespace')}
-                      isActive={groupBy === 'namespace'}
-                      onClick={() => setGroupBy(groupBy === 'namespace' ? undefined : 'namespace')}
+                      label={t('Instance')}
+                      isActive={groupBy === 'instance'}
+                      onClick={() => setGroupBy(groupBy === 'instance' ? undefined : 'instance')}
+                    />
+                    <ChipToggleButton
+                      label={t('Node')}
+                      isActive={groupBy === 'node'}
+                      onClick={() => setGroupBy(groupBy === 'node' ? undefined : 'node')}
+                    />
+                  </ChipGroup>
+                  <ChipToggleButton
+                    label={t('Status: Error or Warning')}
+                    isActive={hasErrorsFilter}
+                    onClick={() => setHasErrorsFilter(!hasErrorsFilter)}
+                  />
+
+                  {filteredGraph.nodes.length > SIMPLIFICATION_THRESHOLD && (
+                    <ChipToggleButton
+                      label={t('Simplify ({{count}} most important)', {
+                        count:
+                          filteredGraph.nodes.length > EXTREME_SIMPLIFICATION_THRESHOLD
+                            ? EXTREME_SIMPLIFIED_NODE_LIMIT
+                            : SIMPLIFIED_NODE_LIMIT,
+                      })}
+                      isActive={simplificationEnabled}
+                      onClick={() => setSimplificationEnabled(!simplificationEnabled)}
                     />
                   )}
-                  <ChipToggleButton
-                    label={t('Instance')}
-                    isActive={groupBy === 'instance'}
-                    onClick={() => setGroupBy(groupBy === 'instance' ? undefined : 'instance')}
-                  />
-                  <ChipToggleButton
-                    label={t('Node')}
-                    isActive={groupBy === 'node'}
-                    onClick={() => setGroupBy(groupBy === 'node' ? undefined : 'node')}
-                  />
-                </ChipGroup>
-                <ChipToggleButton
-                  label={t('Status: Error or Warning')}
-                  isActive={hasErrorsFilter}
-                  onClick={() => setHasErrorsFilter(!hasErrorsFilter)}
-                />
 
-                {filteredGraph.nodes.length > SIMPLIFICATION_THRESHOLD && (
-                  <ChipToggleButton
-                    label={t('Simplify ({{count}} most important)', {
-                      count:
-                        filteredGraph.nodes.length > EXTREME_SIMPLIFICATION_THRESHOLD
-                          ? EXTREME_SIMPLIFIED_NODE_LIMIT
-                          : SIMPLIFIED_NODE_LIMIT,
-                    })}
-                    isActive={simplificationEnabled}
-                    onClick={() => setSimplificationEnabled(!simplificationEnabled)}
-                  />
-                )}
+                  {simplifiedGraph.simplified && (
+                    <Chip
+                      label={t('Showing {{shown}} of {{total}} nodes', {
+                        shown: simplifiedGraph.nodes.length,
+                        total: filteredGraph.nodes.length,
+                      })}
+                      size="small"
+                      color="warning"
+                      variant="outlined"
+                    />
+                  )}
 
-                {simplifiedGraph.simplified && (
-                  <Chip
-                    label={t('Showing {{shown}} of {{total}} nodes', {
-                      shown: simplifiedGraph.nodes.length,
-                      total: filteredGraph.nodes.length,
-                    })}
-                    size="small"
-                    color="warning"
-                    variant="outlined"
-                  />
-                )}
+                  {MAP_PERFORMANCE_FEATURES_ENABLED && (
+                    <ChipToggleButton
+                      label={t('Incremental Updates')}
+                      isActive={useIncrementalUpdates}
+                      onClick={() => setUseIncrementalUpdates(!useIncrementalUpdates)}
+                    />
+                  )}
 
-                {MAP_PERFORMANCE_FEATURES_ENABLED && (
-                  <ChipToggleButton
-                    label={t('Incremental Updates')}
-                    isActive={useIncrementalUpdates}
-                    onClick={() => setUseIncrementalUpdates(!useIncrementalUpdates)}
-                  />
-                )}
+                  {graphSize < 50 && (
+                    <ChipToggleButton
+                      label={t('Expand All')}
+                      isActive={expandAll}
+                      onClick={() => setExpandAll(it => !it)}
+                    />
+                  )}
 
-                {graphSize < 50 && (
-                  <ChipToggleButton
-                    label={t('Expand All')}
-                    isActive={expandAll}
-                    onClick={() => setExpandAll(it => !it)}
-                  />
-                )}
-
-                {MAP_PERFORMANCE_FEATURES_ENABLED && (
-                  <ChipToggleButton
-                    label={t('Performance Stats')}
-                    isActive={showPerformanceStats}
-                    onClick={() => setShowPerformanceStats(!showPerformanceStats)}
-                  />
-                )}
-              </Box>
+                  {MAP_PERFORMANCE_FEATURES_ENABLED && (
+                    <ChipToggleButton
+                      label={t('Performance Stats')}
+                      isActive={showPerformanceStats}
+                      onClick={() => setShowPerformanceStats(!showPerformanceStats)}
+                    />
+                  )}
+                </Box>
+              )}
 
               <div style={{ flexGrow: 1 }}>
                 <GraphRenderer
@@ -742,6 +755,7 @@ function GraphViewWithDefinitions({
  * @param props.defaultRelations - Relations to use instead of built-in discovery.
  * @param props.defaultFilters - Filters applied before user-selected filters.
  * @param props.includePluginSources - Set to false to leave out sources registered by plugins.
+ * @param props.showToolbar - Set to false to hide the toolbar above the graph.
  * @returns The rendered Kubernetes resource map.
  */
 export function GraphView(props: GraphViewProps) {
