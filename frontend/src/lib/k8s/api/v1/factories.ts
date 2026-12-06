@@ -22,7 +22,15 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
-import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
+import {
+  clusterRequest,
+  jsonPatch,
+  patch,
+  post,
+  put,
+  type PutPayload,
+  remove,
+} from './clusterRequests';
 import type { DeleteParameters } from './deleteParameters';
 import { asQuery, getApiRoot } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
@@ -54,6 +62,10 @@ export type RecursivePartial<T> = {
     : T[P];
 };
 
+type FactoryPutPayload<T extends KubeObjectInterface> = PutPayload<T> & {
+  metadata: RecursivePartial<T['metadata']> & { name: string; namespace?: string };
+};
+
 export interface ApiClient<ResourceType extends KubeObjectInterface> {
   list: (
     cb: StreamResultsCb<ResourceType>,
@@ -74,7 +86,7 @@ export interface ApiClient<ResourceType extends KubeObjectInterface> {
     cluster?: string
   ) => Promise<ResourceType>;
   put: (
-    body: ResourceType,
+    body: FactoryPutPayload<ResourceType>,
     queryParams?: QueryParameters,
     cluster?: string
   ) => Promise<ResourceType>;
@@ -123,7 +135,7 @@ export interface ApiWithNamespaceClient<ResourceType extends KubeObjectInterface
     cluster?: string
   ) => Promise<any>;
   put: (
-    body: KubeObjectInterface,
+    body: FactoryPutPayload<ResourceType>,
     queryParams?: QueryParameters,
     cluster?: string
   ) => Promise<ResourceType>;
@@ -324,7 +336,7 @@ export function multipleApiFactory<T extends KubeObjectInterface>(
     console.debug('k8s/apiProxy@multipleApiFactory', { args });
   }
 
-  const apiEndpoints = args.map(apiArgs => singleApiFactory(...apiArgs));
+  const apiEndpoints = args.map(apiArgs => singleApiFactory<T>(...apiArgs));
 
   return {
     list: (cb, errCb, queryParams, cluster) => {
@@ -386,7 +398,7 @@ export function singleApiFactory<T extends KubeObjectInterface>(
       streamResult(url, name, cb, errCb, queryParams, cluster),
     post: (body, queryParams, cluster) => post(url + asQuery(queryParams), body, true, { cluster }),
     put: (body, queryParams, cluster) =>
-      put(`${url}/${body.metadata.name}` + asQuery(queryParams), body, true, { cluster }),
+      put<T>(`${url}/${body.metadata.name}` + asQuery(queryParams), body, true, { cluster }),
     patch: (body, name, queryParams, cluster) =>
       patch(`${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }), body, true, {
         cluster,
@@ -420,7 +432,7 @@ export function apiFactoryWithNamespace<T extends KubeObjectInterface>(
 function multipleApiFactoryWithNamespace<T extends KubeObjectInterface>(
   ...args: MultipleApiFactoryWithNamespaceArguments
 ): ApiWithNamespaceClient<T> {
-  const apiEndpoints = args.map(apiArgs => simpleApiFactoryWithNamespace(...apiArgs));
+  const apiEndpoints = args.map(apiArgs => simpleApiFactoryWithNamespace<T>(...apiArgs));
 
   return {
     list: (namespace, cb, errCb, queryParams, cluster) => {
@@ -482,7 +494,7 @@ function simpleApiFactoryWithNamespace<T extends KubeObjectInterface>(
         { cluster }
       ),
     put: (body, queryParams, cluster) =>
-      put(
+      put<T>(
         `${url(body.metadata.namespace!)}/${body.metadata.name}` + asQuery(queryParams),
         body,
         true,
