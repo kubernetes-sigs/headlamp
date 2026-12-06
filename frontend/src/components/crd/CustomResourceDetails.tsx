@@ -294,7 +294,16 @@ function AppliedVersionLastAppliedDiff(
   );
 
   if (appliedVersionItem) {
-    return <LastAppliedDiff item={appliedVersionItem.jsonData} />;
+    return (
+      <>
+        {error && (
+          <SectionBox>
+            <Alert severity="warning">{error.toString()}</Alert>
+          </SectionBox>
+        )}
+        <LastAppliedDiff item={appliedVersionItem.jsonData} />
+      </>
+    );
   }
   // Without the object in the applied version, LastAppliedDiff shows that they cannot be compared.
   return error ? <LastAppliedDiff item={item.jsonData} /> : null;

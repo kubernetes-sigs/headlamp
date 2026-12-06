@@ -269,7 +269,11 @@
             </div>
           </div>
           <div
+            aria-label="Diff content"
             class="MuiBox-root css-bx30gx"
+            data-testid="diff-scroll-container"
+            role="region"
+            tabindex="0"
           >
             <table
               aria-label="Resource YAML diff"
@@ -295,6 +299,66 @@
                   style="width: calc(50% - 68px);"
                 />
               </colgroup>
+              <thead
+                class="MuiBox-root css-j0x2c7"
+              >
+                <tr>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment line number
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment change
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment content
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment line number
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment change
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment content
+                    </span>
+                  </th>
+                </tr>
+              </thead>
               <tbody>
                 <tr
                   class="MuiBox-root css-rimknj"
@@ -338,7 +402,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -382,7 +456,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -431,7 +515,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -475,7 +569,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -524,7 +628,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -553,7 +667,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -587,7 +711,17 @@
                   <td
                     class="MuiBox-root css-5l0m63"
                   >
-                    -
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      -
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Removed
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-gmyfw2"
@@ -631,7 +765,17 @@
                   <td
                     class="MuiBox-root css-1uulltp"
                   >
-                    +
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      +
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Added
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-koattw"
@@ -680,7 +824,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -714,7 +868,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -753,7 +917,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -787,7 +961,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -826,7 +1010,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -870,7 +1064,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -948,7 +1152,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -992,7 +1206,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -1041,7 +1265,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -1075,7 +1309,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -1114,7 +1358,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -1148,7 +1402,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"
@@ -1187,7 +1451,17 @@
                   <td
                     class="MuiBox-root css-5l0m63"
                   >
-                    -
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      -
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Removed
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-gmyfw2"
@@ -1241,7 +1515,17 @@
                   <td
                     class="MuiBox-root css-1uulltp"
                   >
-                    +
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      +
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Added
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-koattw"
@@ -1300,7 +1584,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-ixttz3"
@@ -1344,7 +1638,17 @@
                   <td
                     class="MuiBox-root css-1fdn7t8"
                   >
-                     
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
                   </td>
                   <td
                     class="MuiBox-root css-1ig37h8"

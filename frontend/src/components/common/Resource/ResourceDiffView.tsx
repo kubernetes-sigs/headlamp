@@ -33,13 +33,16 @@ import {
   buildDiffViewItems,
   computeLineDiff,
   type DiffGap,
+  type DiffLine,
   type DiffLineType,
   formatUnifiedPatch,
   type InlineSegment,
   mergeTokensWithSegments,
   prepareAnnotatedDiff,
   type SplitDiffCell,
+  type SplitViewItem,
   tokenizeYamlLine,
+  type UnifiedViewItem,
   type YamlTokenType,
 } from './yamlDiff';
 
@@ -100,6 +103,25 @@ interface DiffPalette {
   searchText: string;
   syntax: Record<YamlTokenType, string>;
 }
+
+const VIRTUALIZE_THRESHOLD = 200;
+const DEFAULT_LINE_ROW_HEIGHT = 20;
+const DEFAULT_GAP_ROW_HEIGHT = 30;
+const DEFAULT_VIEWPORT_HEIGHT = 600;
+const DEFAULT_CONTAINER_WIDTH = 800;
+const VIRTUAL_OVERSCAN = 15;
+
+const VISUALLY_HIDDEN_SX = {
+  border: 0,
+  clip: 'rect(0 0 0 0)',
+  height: '1px',
+  margin: '-1px',
+  overflow: 'hidden',
+  padding: 0,
+  position: 'absolute',
+  whiteSpace: 'nowrap',
+  width: '1px',
+} as const;
 
 function getDiffPalette(theme: Theme): DiffPalette {
   const isDark = theme.palette.mode === 'dark';
@@ -237,7 +259,7 @@ function renderCodeContent(
   const matchIntervals: Array<{ start: number; end: number }> = [];
   if (trimmedQuery) {
     const escaped = trimmedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(escaped, 'gi');
+    const regex = new RegExp(escaped, 'giu');
     let match: RegExpExecArray | null = regex.exec(text);
     while (match !== null) {
       if (match[0].length === 0) {
@@ -309,6 +331,138 @@ function renderCodeContent(
   });
 }
 
+function getViewItemKey(item: SplitViewItem | UnifiedViewItem, mode: DiffViewMode): string {
+  if (item.kind === 'gap') {
+    return item.id;
+  }
+  return `${mode === 'split' ? 's' : 'u'}-${item.index}`;
+}
+
+function findRowIndexAtOffset(offsets: Float64Array, offset: number): number {
+  const lastRow = offsets.length - 2;
+  if (lastRow <= 0 || offset <= 0) {
+    return 0;
+  }
+  let low = 0;
+  let high = lastRow;
+  while (low < high) {
+    const mid = Math.floor((low + high + 1) / 2);
+    if (offsets[mid] <= offset) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low;
+}
+
+const EMPTY_HEIGHTS: Record<string, number> = {};
+
+function computeVirtualOffsets(
+  items: Array<SplitViewItem | UnifiedViewItem>,
+  viewMode: DiffViewMode,
+  wrapLines: boolean,
+  containerWidth: number,
+  measuredHeights: Record<string, number>
+): Float64Array {
+  const arr = new Float64Array(items.length + 1);
+  const width = containerWidth > 0 ? containerWidth : DEFAULT_CONTAINER_WIDTH;
+  const codeColWidth =
+    viewMode === 'split'
+      ? Math.max(120, Math.floor((width - 136) / 2) - 16)
+      : Math.max(160, width - 132);
+  const charsPerLine = Math.max(20, Math.floor(codeColWidth / 7.5));
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const itemKey = getViewItemKey(item, viewMode);
+    const measured = measuredHeights[itemKey];
+    let rowHeight: number;
+    if (measured !== undefined) {
+      rowHeight = measured;
+    } else if (item.kind === 'gap') {
+      rowHeight = DEFAULT_GAP_ROW_HEIGHT;
+    } else if (!wrapLines) {
+      rowHeight = DEFAULT_LINE_ROW_HEIGHT;
+    } else {
+      const textLength =
+        item.kind === 'row'
+          ? Math.max(item.left?.text.length ?? 0, item.right?.text.length ?? 0)
+          : item.line.text.length;
+      const wrappedLines = Math.max(1, Math.ceil(textLength / charsPerLine));
+      rowHeight = wrappedLines * DEFAULT_LINE_ROW_HEIGHT;
+    }
+    arr[i + 1] = arr[i] + rowHeight;
+  }
+  return arr;
+}
+
+function computeCenteredScrollTop(
+  offsets: Float64Array,
+  itemIndex: number,
+  container: HTMLDivElement | null,
+  viewportHeight: number
+): number {
+  const rowTop = offsets[itemIndex];
+  const rowBottom = offsets[itemIndex + 1];
+  const effectiveViewport =
+    (container?.clientHeight ?? 0) > 0
+      ? container!.clientHeight
+      : viewportHeight > 0
+      ? viewportHeight
+      : DEFAULT_VIEWPORT_HEIGHT;
+  return Math.max(
+    0,
+    rowTop - Math.max(0, Math.floor((effectiveViewport - (rowBottom - rowTop)) / 2))
+  );
+}
+
+function computeExpandedGapIdsForSearch(
+  baseExpandedGapIds: Set<string>,
+  unifiedItems: UnifiedViewItem[],
+  query: string
+): Set<string> {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return baseExpandedGapIds;
+  }
+  const next = new Set(baseExpandedGapIds);
+  for (const item of unifiedItems) {
+    if (item.kind === 'gap' && item.lines.some(l => l.text.toLowerCase().includes(q))) {
+      next.add(item.id);
+    }
+  }
+  return next;
+}
+
+function computeSearchMatches(
+  items: Array<SplitViewItem | UnifiedViewItem>,
+  query: string
+): Array<{ key: string; itemIndex: number }> {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [];
+  }
+  const matches: Array<{ key: string; itemIndex: number }> = [];
+  items.forEach((item, idx) => {
+    if (item.kind === 'gap') {
+      return;
+    }
+    if (item.kind === 'line') {
+      if (item.line.text.toLowerCase().includes(q)) {
+        matches.push({ key: `u-${item.index}`, itemIndex: idx });
+      }
+      return;
+    }
+    const leftMatch = item.left?.text.toLowerCase().includes(q);
+    const rightMatch = item.right?.text.toLowerCase().includes(q);
+    if (leftMatch || rightMatch) {
+      matches.push({ key: `s-${item.index}`, itemIndex: idx });
+    }
+  });
+  return matches;
+}
+
 const MONOSPACE_FONT =
   'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
@@ -344,14 +498,50 @@ export default function ResourceDiffView({
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const changeRowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
-  const searchRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
+  const [containerWidth, setContainerWidth] = useState(DEFAULT_CONTAINER_WIDTH);
+  const layoutWidthScope = wrapLines ? containerWidth : 0;
+  const [measuredState, setMeasuredState] = useState<{
+    diffLines: DiffLine[];
+    viewMode: DiffViewMode;
+    wrapLines: boolean;
+    widthScope: number;
+    heights: Record<string, number>;
+  }>(() => ({
+    diffLines: [],
+    viewMode: defaultViewMode,
+    wrapLines: false,
+    widthScope: 0,
+    heights: EMPTY_HEIGHTS,
+  }));
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const rowElementRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
+  const knownHeightsScopeRef = useRef<{
+    diffLines: DiffLine[];
+    viewMode: DiffViewMode;
+    wrapLines: boolean;
+    widthScope: number;
+  }>({
+    diffLines: [],
+    viewMode: defaultViewMode,
+    wrapLines: false,
+    widthScope: 0,
+  });
+  const knownHeightsRef = useRef<Record<string, number>>({});
+  const pendingHeightBatchRef = useRef<Record<string, number>>({});
+  const rafMeasureRef = useRef<number | null>(null);
+  const pendingScrollRowIndexRef = useRef<number | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
+      }
+      if (rafMeasureRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafMeasureRef.current);
       }
     };
   }, []);
@@ -370,19 +560,10 @@ export default function ResourceDiffView({
   );
 
   // Auto-expand gaps whose hidden lines match an active search query.
-  const effectiveExpandedGapIds = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
-      return expandedGapIds;
-    }
-    const next = new Set(expandedGapIds);
-    for (const item of rawModel.unifiedItems) {
-      if (item.kind === 'gap' && item.lines.some(l => l.text.toLowerCase().includes(q))) {
-        next.add(item.id);
-      }
-    }
-    return next;
-  }, [expandedGapIds, rawModel.unifiedItems, searchQuery]);
+  const effectiveExpandedGapIds = useMemo(
+    () => computeExpandedGapIdsForSearch(expandedGapIds, rawModel.unifiedItems, searchQuery),
+    [expandedGapIds, rawModel.unifiedItems, searchQuery]
+  );
 
   const model = useMemo(
     () =>
@@ -403,31 +584,107 @@ export default function ResourceDiffView({
     [rawModel.unifiedItems]
   );
 
-  const searchMatchKeys = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
-      return [] as string[];
+  const activeItems = viewMode === 'split' ? model.splitItems : model.unifiedItems;
+  const isVirtualized = activeItems.length > VIRTUALIZE_THRESHOLD;
+  const isScrollableViewport = isVirtualized || Boolean(maxHeight) || Boolean(height);
+  const effectiveMaxHeight = maxHeight ?? (!height && isVirtualized ? '70vh' : undefined);
+
+  const measuredHeights = useMemo(
+    () =>
+      measuredState.diffLines === diffLines &&
+      measuredState.viewMode === viewMode &&
+      measuredState.wrapLines === wrapLines &&
+      measuredState.widthScope === layoutWidthScope
+        ? measuredState.heights
+        : EMPTY_HEIGHTS,
+    [diffLines, layoutWidthScope, measuredState, viewMode, wrapLines]
+  );
+
+  useEffect(() => {
+    if (!showTable) {
+      return;
     }
-    const keys: string[] = [];
-    if (viewMode === 'unified') {
-      model.unifiedItems.forEach(item => {
-        if (item.kind === 'line' && item.line.text.toLowerCase().includes(q)) {
-          keys.push(`u-${item.index}`);
-        }
-      });
-    } else {
-      model.splitItems.forEach(item => {
-        if (item.kind === 'row') {
-          const leftMatch = item.left?.text.toLowerCase().includes(q);
-          const rightMatch = item.right?.text.toLowerCase().includes(q);
-          if (leftMatch || rightMatch) {
-            keys.push(`s-${item.index}`);
-          }
-        }
-      });
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
     }
-    return keys;
-  }, [model.splitItems, model.unifiedItems, searchQuery, viewMode]);
+    const updateSize = () => {
+      if (container.clientHeight > 0) {
+        setViewportHeight(container.clientHeight);
+      }
+      if (container.clientWidth > 0) {
+        setContainerWidth(prev => (prev !== container.clientWidth ? container.clientWidth : prev));
+      }
+    };
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [showTable]);
+
+  const offsets = useMemo(() => {
+    if (!isVirtualized) {
+      return null;
+    }
+    return computeVirtualOffsets(activeItems, viewMode, wrapLines, containerWidth, measuredHeights);
+  }, [activeItems, containerWidth, isVirtualized, measuredHeights, viewMode, wrapLines]);
+
+  const { startIndex, endIndex, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
+    if (activeItems.length === 0) {
+      return {
+        startIndex: 0,
+        endIndex: -1,
+        topSpacerHeight: 0,
+        bottomSpacerHeight: 0,
+      };
+    }
+    if (!isVirtualized || !offsets) {
+      return {
+        startIndex: 0,
+        endIndex: activeItems.length - 1,
+        topSpacerHeight: 0,
+        bottomSpacerHeight: 0,
+      };
+    }
+    const totalHeight = offsets[activeItems.length];
+    const effectiveViewport = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+    const clampedScrollTop = Math.min(scrollTop, Math.max(0, totalHeight - effectiveViewport));
+    const firstVisible = findRowIndexAtOffset(offsets, clampedScrollTop);
+    const lastVisible = findRowIndexAtOffset(offsets, clampedScrollTop + effectiveViewport);
+    const start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN);
+    const end = Math.min(activeItems.length - 1, lastVisible + VIRTUAL_OVERSCAN);
+    return {
+      startIndex: start,
+      endIndex: end,
+      topSpacerHeight: offsets[start],
+      bottomSpacerHeight: Math.max(0, totalHeight - offsets[end + 1]),
+    };
+  }, [activeItems.length, isVirtualized, offsets, scrollTop, viewportHeight]);
+
+  const visibleItems = useMemo(() => {
+    if (endIndex < startIndex) {
+      return [];
+    }
+    return activeItems.slice(startIndex, endIndex + 1);
+  }, [activeItems, endIndex, startIndex]);
+
+  const changeGroupRowIndices = useMemo(() => {
+    const map = new Map<number, number>();
+    activeItems.forEach((item, idx) => {
+      if (item.kind !== 'gap' && item.isChangeGroupStart && item.changeGroupIndex !== null) {
+        map.set(item.changeGroupIndex, idx);
+      }
+    });
+    return map;
+  }, [activeItems]);
+
+  const searchMatches = useMemo(
+    () => computeSearchMatches(activeItems, searchQuery),
+    [activeItems, searchQuery]
+  );
 
   const boundedActiveChangeIdx =
     model.stats.changeGroupCount > 0
@@ -435,24 +692,66 @@ export default function ResourceDiffView({
       : 0;
 
   const boundedSearchMatchIdx =
-    searchMatchKeys.length > 0 ? Math.min(activeSearchMatchIdx, searchMatchKeys.length - 1) : 0;
-
-  const searchMatchSet = useMemo(() => new Set(searchMatchKeys), [searchMatchKeys]);
+    searchMatches.length > 0 ? Math.min(activeSearchMatchIdx, searchMatches.length - 1) : 0;
 
   const currentSearchMatchKey =
-    searchMatchKeys.length > 0 ? searchMatchKeys[boundedSearchMatchIdx] : null;
+    searchMatches.length > 0 ? searchMatches[boundedSearchMatchIdx].key : null;
 
   const diffStatBlocks = useMemo(
     () => getDiffStatBlocks(model.stats.additions, model.stats.deletions),
     [model.stats.additions, model.stats.deletions]
   );
 
-  const scrollToChangeGroup = useCallback((groupIdx: number) => {
-    const row = changeRowRefs.current.get(groupIdx);
-    if (row && typeof row.scrollIntoView === 'function') {
-      row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const scrollToRowIndex = useCallback(
+    (itemIndex: number | undefined) => {
+      if (itemIndex === undefined || itemIndex < 0 || itemIndex >= activeItems.length) {
+        return;
+      }
+      if (isVirtualized && offsets) {
+        const container = scrollContainerRef.current;
+        const nextTop = computeCenteredScrollTop(offsets, itemIndex, container, viewportHeight);
+        pendingScrollRowIndexRef.current = itemIndex;
+        if (container) {
+          container.scrollTop = nextTop;
+        }
+        setScrollTop(nextTop);
+        return;
+      }
+      const row = rowElementRefs.current.get(itemIndex);
+      if (row && typeof row.scrollIntoView === 'function') {
+        row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } else {
+        pendingScrollRowIndexRef.current = itemIndex;
+      }
+    },
+    [activeItems.length, isVirtualized, offsets, viewportHeight]
+  );
+
+  useEffect(() => {
+    const targetIdx = pendingScrollRowIndexRef.current;
+    if (targetIdx === null) {
+      return;
     }
-  }, []);
+    const row = rowElementRefs.current.get(targetIdx);
+    if (row) {
+      pendingScrollRowIndexRef.current = null;
+      if (typeof row.scrollIntoView === 'function') {
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }, [endIndex, startIndex, visibleItems]);
+
+  // Keep DOM scrollTop within bounds if the diff shrinks (render clamping already handles state).
+  useEffect(() => {
+    if (!isVirtualized || !offsets) {
+      return;
+    }
+    const effectiveViewport = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+    const maxScroll = Math.max(0, offsets[activeItems.length] - effectiveViewport);
+    if (scrollContainerRef.current && scrollContainerRef.current.scrollTop > maxScroll) {
+      scrollContainerRef.current.scrollTop = maxScroll;
+    }
+  }, [activeItems.length, isVirtualized, offsets, viewportHeight]);
 
   const handleStepChange = useCallback(
     (delta: number) => {
@@ -463,25 +762,77 @@ export default function ResourceDiffView({
         (boundedActiveChangeIdx + delta + model.stats.changeGroupCount) %
         model.stats.changeGroupCount;
       setActiveChangeIdx(nextIdx);
-      scrollToChangeGroup(nextIdx);
+      scrollToRowIndex(changeGroupRowIndices.get(nextIdx));
     },
-    [boundedActiveChangeIdx, model.stats.changeGroupCount, scrollToChangeGroup]
+    [boundedActiveChangeIdx, changeGroupRowIndices, model.stats.changeGroupCount, scrollToRowIndex]
   );
 
   const handleStepSearchMatch = useCallback(
     (delta: number) => {
-      if (searchMatchKeys.length === 0) {
+      if (searchMatches.length === 0) {
         return;
       }
-      const nextIdx =
-        (boundedSearchMatchIdx + delta + searchMatchKeys.length) % searchMatchKeys.length;
+      const nextIdx = (boundedSearchMatchIdx + delta + searchMatches.length) % searchMatches.length;
       setActiveSearchMatchIdx(nextIdx);
-      const row = searchRowRefs.current.get(searchMatchKeys[nextIdx]);
-      if (row && typeof row.scrollIntoView === 'function') {
-        row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }
+      scrollToRowIndex(searchMatches[nextIdx].itemIndex);
     },
-    [boundedSearchMatchIdx, searchMatchKeys]
+    [boundedSearchMatchIdx, scrollToRowIndex, searchMatches]
+  );
+
+  const handleSearchChange = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery);
+      setActiveSearchMatchIdx(0);
+      if (!nextQuery.trim()) {
+        return;
+      }
+      const nextExpandedGapIds = computeExpandedGapIdsForSearch(
+        expandedGapIds,
+        rawModel.unifiedItems,
+        nextQuery
+      );
+      const nextModel = buildDiffViewItems(diffLines, {
+        contextLines: 3,
+        expandAll,
+        expandedGapIds: nextExpandedGapIds,
+        prepared: preparedDiff,
+      });
+      const nextItems = viewMode === 'split' ? nextModel.splitItems : nextModel.unifiedItems;
+      if (nextItems.length <= VIRTUALIZE_THRESHOLD) {
+        return;
+      }
+      const nextMatches = computeSearchMatches(nextItems, nextQuery);
+      if (nextMatches.length === 0) {
+        return;
+      }
+      const nextOffsets = computeVirtualOffsets(
+        nextItems,
+        viewMode,
+        wrapLines,
+        containerWidth,
+        measuredHeights
+      );
+      const itemIndex = nextMatches[0].itemIndex;
+      const container = scrollContainerRef.current;
+      const nextTop = computeCenteredScrollTop(nextOffsets, itemIndex, container, viewportHeight);
+      pendingScrollRowIndexRef.current = itemIndex;
+      if (container) {
+        container.scrollTop = nextTop;
+      }
+      setScrollTop(nextTop);
+    },
+    [
+      containerWidth,
+      diffLines,
+      expandAll,
+      expandedGapIds,
+      measuredHeights,
+      preparedDiff,
+      rawModel.unifiedItems,
+      viewMode,
+      viewportHeight,
+      wrapLines,
+    ]
   );
 
   const handleExpandGap = useCallback((gapId: string) => {
@@ -520,31 +871,89 @@ export default function ResourceDiffView({
     }
   }, [hasChanges, modified, modifiedLabel, original, originalLabel]);
 
-  const setChangeRowRef = useCallback(
-    (groupIdx: number | null, isStart: boolean, el: HTMLTableRowElement | null) => {
-      if (groupIdx !== null && isStart) {
-        if (el) {
-          changeRowRefs.current.set(groupIdx, el);
-        } else {
-          changeRowRefs.current.delete(groupIdx);
+  const setRenderedRowRef = useCallback(
+    (itemIndex: number, itemKey: string, el: HTMLTableRowElement | null) => {
+      if (el) {
+        rowElementRefs.current.set(itemIndex, el);
+        if (isVirtualized && wrapLines) {
+          const scope = knownHeightsScopeRef.current;
+          if (
+            scope.diffLines !== diffLines ||
+            scope.viewMode !== viewMode ||
+            scope.wrapLines !== wrapLines ||
+            scope.widthScope !== layoutWidthScope
+          ) {
+            if (rafMeasureRef.current !== null && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(rafMeasureRef.current);
+              rafMeasureRef.current = null;
+            }
+            knownHeightsScopeRef.current = {
+              diffLines,
+              viewMode,
+              wrapLines,
+              widthScope: layoutWidthScope,
+            };
+            knownHeightsRef.current = {};
+            pendingHeightBatchRef.current = {};
+          }
+          const measuredHeight = el.getBoundingClientRect().height;
+          if (measuredHeight > 0) {
+            const prev = knownHeightsRef.current[itemKey];
+            if (prev === undefined || Math.abs(prev - measuredHeight) > 0.5) {
+              knownHeightsRef.current[itemKey] = measuredHeight;
+              pendingHeightBatchRef.current[itemKey] = measuredHeight;
+              if (rafMeasureRef.current === null && typeof requestAnimationFrame === 'function') {
+                const captureScope = knownHeightsScopeRef.current;
+                rafMeasureRef.current = requestAnimationFrame(() => {
+                  rafMeasureRef.current = null;
+                  if (knownHeightsScopeRef.current !== captureScope) {
+                    return;
+                  }
+                  const batch = pendingHeightBatchRef.current;
+                  pendingHeightBatchRef.current = {};
+                  if (Object.keys(batch).length > 0) {
+                    setMeasuredState(prevState => {
+                      const sameScope =
+                        prevState.diffLines === captureScope.diffLines &&
+                        prevState.viewMode === captureScope.viewMode &&
+                        prevState.wrapLines === captureScope.wrapLines &&
+                        prevState.widthScope === captureScope.widthScope;
+                      return {
+                        ...captureScope,
+                        heights: sameScope ? { ...prevState.heights, ...batch } : batch,
+                      };
+                    });
+                  }
+                });
+              }
+            }
+          }
         }
+      } else {
+        rowElementRefs.current.delete(itemIndex);
       }
     },
-    []
+    [diffLines, isVirtualized, layoutWidthScope, viewMode, wrapLines]
   );
 
-  const setSearchRowRef = useCallback((rowKey: string, el: HTMLTableRowElement | null) => {
-    if (el) {
-      searchRowRefs.current.set(rowKey, el);
-    } else {
-      searchRowRefs.current.delete(rowKey);
-    }
-  }, []);
+  const origSideLabel = originalLabel || t('translation|Original');
+  const modSideLabel = modifiedLabel || t('translation|Modified');
 
-  const renderGapRow = (gap: DiffGap, colSpan: number) => (
+  const getChangeLabel = (type: DiffLineType) =>
+    type === 'add'
+      ? t('translation|Added')
+      : type === 'remove'
+      ? t('translation|Removed')
+      : t('translation|Unchanged');
+
+  const renderGapRow = (gap: DiffGap, colSpan: number, itemIndex: number) => (
     <Box
       component="tr"
       key={gap.id}
+      aria-rowindex={isVirtualized ? itemIndex + 2 : undefined}
+      ref={(el: HTMLTableRowElement | null) =>
+        setRenderedRowRef(itemIndex, getViewItemKey(gap, viewMode), el)
+      }
       sx={{
         backgroundColor: palette.hunkBg,
         borderTop: `1px solid ${palette.border}`,
@@ -707,7 +1116,12 @@ export default function ResourceDiffView({
             userSelect: 'none',
           }}
         >
-          {marker}
+          <Box component="span" aria-hidden="true">
+            {marker}
+          </Box>
+          <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+            {getChangeLabel(cell.type)}
+          </Box>
         </Box>
         <Box
           component="td"
@@ -885,6 +1299,10 @@ export default function ResourceDiffView({
             onChange={(_e, next: DiffViewMode | null) => {
               if (next) {
                 setViewMode(next);
+                setScrollTop(0);
+                if (scrollContainerRef.current) {
+                  scrollContainerRef.current.scrollTop = 0;
+                }
               }
             }}
             aria-label={t('translation|Diff view mode')}
@@ -1004,10 +1422,7 @@ export default function ResourceDiffView({
           <TextField
             size="small"
             value={searchQuery}
-            onChange={e => {
-              setSearchQuery(e.target.value);
-              setActiveSearchMatchIdx(0);
-            }}
+            onChange={e => handleSearchChange(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -1034,10 +1449,10 @@ export default function ResourceDiffView({
               variant="caption"
               sx={{ fontVariantNumeric: 'tabular-nums', color: 'text.secondary' }}
             >
-              {searchMatchKeys.length > 0
+              {searchMatches.length > 0
                 ? t('translation|{{current}} of {{total}}', {
                     current: boundedSearchMatchIdx + 1,
-                    total: searchMatchKeys.length,
+                    total: searchMatches.length,
                   })
                 : t('translation|No matches')}
             </Typography>
@@ -1045,7 +1460,7 @@ export default function ResourceDiffView({
           <IconButton
             size="small"
             onClick={() => handleStepSearchMatch(-1)}
-            disabled={searchMatchKeys.length === 0}
+            disabled={searchMatches.length === 0}
             aria-label={t('translation|Previous match')}
           >
             <Icon icon="mdi:chevron-up" width="1rem" height="1rem" aria-hidden />
@@ -1053,7 +1468,7 @@ export default function ResourceDiffView({
           <IconButton
             size="small"
             onClick={() => handleStepSearchMatch(1)}
-            disabled={searchMatchKeys.length === 0}
+            disabled={searchMatches.length === 0}
             aria-label={t('translation|Next match')}
           >
             <Icon icon="mdi:chevron-down" width="1rem" height="1rem" aria-hidden />
@@ -1266,10 +1681,20 @@ export default function ResourceDiffView({
         </Box>
       ) : (
         <Box
+          ref={scrollContainerRef}
+          data-testid="diff-scroll-container"
+          tabIndex={isScrollableViewport ? 0 : undefined}
+          role={isScrollableViewport ? 'region' : undefined}
+          aria-label={isScrollableViewport ? t('translation|Diff content') : undefined}
+          onScroll={e => {
+            if (isVirtualized) {
+              setScrollTop(e.currentTarget.scrollTop);
+            }
+          }}
           sx={{
             flexGrow: 1,
             minHeight: 0,
-            maxHeight,
+            maxHeight: effectiveMaxHeight,
             overflow: 'auto',
           }}
         >
@@ -1296,6 +1721,7 @@ export default function ResourceDiffView({
           <Box
             component="table"
             aria-label={t('translation|Resource YAML diff')}
+            aria-rowcount={isVirtualized ? activeItems.length + 1 : undefined}
             sx={{
               width: '100%',
               borderCollapse: 'collapse',
@@ -1319,186 +1745,270 @@ export default function ResourceDiffView({
                 <col />
               </colgroup>
             )}
+            <Box
+              component="thead"
+              sx={{
+                '& th': {
+                  p: 0,
+                  border: 0,
+                  height: 0,
+                  lineHeight: 0,
+                  fontSize: 0,
+                },
+              }}
+            >
+              {viewMode === 'split' ? (
+                <tr aria-rowindex={isVirtualized ? 1 : undefined}>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} line number', { side: origSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} change', { side: origSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} content', { side: origSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} line number', { side: modSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} change', { side: modSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} content', { side: modSideLabel })}
+                    </Box>
+                  </th>
+                </tr>
+              ) : (
+                <tr aria-rowindex={isVirtualized ? 1 : undefined}>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} line number', { side: origSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|{{side}} line number', { side: modSideLabel })}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|Line change')}
+                    </Box>
+                  </th>
+                  <th scope="col">
+                    <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                      {t('translation|Code')}
+                    </Box>
+                  </th>
+                </tr>
+              )}
+            </Box>
             <tbody>
-              {viewMode === 'split'
-                ? model.splitItems.map(item => {
-                    if (item.kind === 'gap') {
-                      return renderGapRow(item, 6);
+              {topSpacerHeight > 0 && (
+                <tr aria-hidden="true" style={{ height: `${topSpacerHeight}px` }}>
+                  <td
+                    colSpan={viewMode === 'split' ? 6 : 4}
+                    style={{ padding: 0, border: 0, height: `${topSpacerHeight}px` }}
+                  />
+                </tr>
+              )}
+              {visibleItems.map((item, visibleOffset) => {
+                const itemIndex = startIndex + visibleOffset;
+                const itemKey = getViewItemKey(item, viewMode);
+
+                if (item.kind === 'gap') {
+                  return renderGapRow(item, viewMode === 'split' ? 6 : 4, itemIndex);
+                }
+
+                if (item.kind === 'row') {
+                  const isActiveHunk =
+                    hasChanges &&
+                    item.changeGroupIndex !== null &&
+                    item.changeGroupIndex === boundedActiveChangeIdx;
+                  const isCurrentSearchLine = currentSearchMatchKey === itemKey;
+
+                  return (
+                    <Box
+                      component="tr"
+                      key={itemKey}
+                      data-testid="diff-split-row"
+                      aria-rowindex={isVirtualized ? itemIndex + 2 : undefined}
+                      ref={(el: HTMLTableRowElement | null) =>
+                        setRenderedRowRef(itemIndex, itemKey, el)
+                      }
+                      sx={{
+                        boxShadow: isActiveHunk
+                          ? `inset 3px 0 0 ${palette.activeHunkRing}`
+                          : undefined,
+                        '&:hover': {
+                          backgroundColor: palette.rowHoverBg,
+                        },
+                      }}
+                    >
+                      {renderSplitCell(item.left, isCurrentSearchLine, true)}
+                      {renderSplitCell(item.right, isCurrentSearchLine, false)}
+                    </Box>
+                  );
+                }
+
+                const { line } = item;
+                const isActiveHunk =
+                  hasChanges &&
+                  item.changeGroupIndex !== null &&
+                  item.changeGroupIndex === boundedActiveChangeIdx;
+                const isCurrentSearchLine = currentSearchMatchKey === itemKey;
+
+                const rowBg =
+                  line.type === 'add'
+                    ? palette.addBg
+                    : line.type === 'remove'
+                    ? palette.removeBg
+                    : 'transparent';
+                const gutterBg =
+                  line.type === 'add'
+                    ? palette.addGutterBg
+                    : line.type === 'remove'
+                    ? palette.removeGutterBg
+                    : 'transparent';
+                const marker = line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';
+                const markerColor =
+                  line.type === 'add'
+                    ? palette.addAccent
+                    : line.type === 'remove'
+                    ? palette.removeAccent
+                    : palette.gutterText;
+
+                return (
+                  <Box
+                    component="tr"
+                    key={itemKey}
+                    data-testid="diff-unified-row"
+                    aria-rowindex={isVirtualized ? itemIndex + 2 : undefined}
+                    ref={(el: HTMLTableRowElement | null) =>
+                      setRenderedRowRef(itemIndex, itemKey, el)
                     }
-                    const rowKey = `s-${item.index}`;
-                    const isActiveHunk =
-                      hasChanges &&
-                      item.changeGroupIndex !== null &&
-                      item.changeGroupIndex === boundedActiveChangeIdx;
-                    const isCurrentSearchLine = currentSearchMatchKey === rowKey;
-                    const isSearchMatch = searchMatchSet.has(rowKey);
-
-                    return (
-                      <Box
-                        component="tr"
-                        key={rowKey}
-                        data-testid="diff-split-row"
-                        ref={(el: HTMLTableRowElement | null) => {
-                          setChangeRowRef(item.changeGroupIndex, item.isChangeGroupStart, el);
-                          if (isSearchMatch) {
-                            setSearchRowRef(rowKey, el);
-                          }
-                        }}
-                        sx={{
-                          boxShadow: isActiveHunk
-                            ? `inset 3px 0 0 ${palette.activeHunkRing}`
-                            : undefined,
-                          '&:hover': {
-                            backgroundColor: palette.rowHoverBg,
-                          },
-                        }}
-                      >
-                        {renderSplitCell(item.left, isCurrentSearchLine, true)}
-                        {renderSplitCell(item.right, isCurrentSearchLine, false)}
+                    sx={{
+                      boxShadow: isActiveHunk
+                        ? `inset 3px 0 0 ${palette.activeHunkRing}`
+                        : undefined,
+                      '&:hover': {
+                        backgroundColor: palette.rowHoverBg,
+                      },
+                    }}
+                  >
+                    <Box
+                      component="td"
+                      data-old-line={line.oldLineNumber ?? ''}
+                      sx={{
+                        width: '48px',
+                        minWidth: '48px',
+                        px: 1,
+                        textAlign: 'right',
+                        verticalAlign: 'top',
+                        fontFamily: MONOSPACE_FONT,
+                        fontSize: '0.75rem',
+                        lineHeight: '20px',
+                        fontVariantNumeric: 'tabular-nums',
+                        color: palette.gutterText,
+                        backgroundColor: gutterBg,
+                        borderRight: `1px solid ${palette.border}`,
+                        userSelect: 'none',
+                      }}
+                    >
+                      {line.oldLineNumber ?? ''}
+                    </Box>
+                    <Box
+                      component="td"
+                      data-new-line={line.newLineNumber ?? ''}
+                      sx={{
+                        width: '48px',
+                        minWidth: '48px',
+                        px: 1,
+                        textAlign: 'right',
+                        verticalAlign: 'top',
+                        fontFamily: MONOSPACE_FONT,
+                        fontSize: '0.75rem',
+                        lineHeight: '20px',
+                        fontVariantNumeric: 'tabular-nums',
+                        color: palette.gutterText,
+                        backgroundColor: gutterBg,
+                        borderRight: `1px solid ${palette.border}`,
+                        userSelect: 'none',
+                      }}
+                    >
+                      {line.newLineNumber ?? ''}
+                    </Box>
+                    <Box
+                      component="td"
+                      sx={{
+                        width: '20px',
+                        minWidth: '20px',
+                        textAlign: 'center',
+                        verticalAlign: 'top',
+                        fontFamily: MONOSPACE_FONT,
+                        fontSize: '0.75rem',
+                        lineHeight: '20px',
+                        fontWeight: line.type === 'context' ? 400 : 700,
+                        color: markerColor,
+                        backgroundColor: rowBg,
+                        userSelect: 'none',
+                      }}
+                    >
+                      <Box component="span" aria-hidden="true">
+                        {marker}
                       </Box>
-                    );
-                  })
-                : model.unifiedItems.map(item => {
-                    if (item.kind === 'gap') {
-                      return renderGapRow(item, 4);
-                    }
-                    const { line } = item;
-                    const rowKey = `u-${item.index}`;
-                    const isActiveHunk =
-                      hasChanges &&
-                      item.changeGroupIndex !== null &&
-                      item.changeGroupIndex === boundedActiveChangeIdx;
-                    const isCurrentSearchLine = currentSearchMatchKey === rowKey;
-                    const isSearchMatch = searchMatchSet.has(rowKey);
-
-                    const rowBg =
-                      line.type === 'add'
-                        ? palette.addBg
-                        : line.type === 'remove'
-                        ? palette.removeBg
-                        : 'transparent';
-                    const gutterBg =
-                      line.type === 'add'
-                        ? palette.addGutterBg
-                        : line.type === 'remove'
-                        ? palette.removeGutterBg
-                        : 'transparent';
-                    const marker = line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';
-                    const markerColor =
-                      line.type === 'add'
-                        ? palette.addAccent
-                        : line.type === 'remove'
-                        ? palette.removeAccent
-                        : palette.gutterText;
-
-                    return (
-                      <Box
-                        component="tr"
-                        key={rowKey}
-                        data-testid="diff-unified-row"
-                        ref={(el: HTMLTableRowElement | null) => {
-                          setChangeRowRef(item.changeGroupIndex, item.isChangeGroupStart, el);
-                          if (isSearchMatch) {
-                            setSearchRowRef(rowKey, el);
-                          }
-                        }}
-                        sx={{
-                          boxShadow: isActiveHunk
-                            ? `inset 3px 0 0 ${palette.activeHunkRing}`
-                            : undefined,
-                          '&:hover': {
-                            backgroundColor: palette.rowHoverBg,
-                          },
-                        }}
-                      >
-                        <Box
-                          component="td"
-                          data-old-line={line.oldLineNumber ?? ''}
-                          sx={{
-                            width: '48px',
-                            minWidth: '48px',
-                            px: 1,
-                            textAlign: 'right',
-                            verticalAlign: 'top',
-                            fontFamily: MONOSPACE_FONT,
-                            fontSize: '0.75rem',
-                            lineHeight: '20px',
-                            fontVariantNumeric: 'tabular-nums',
-                            color: palette.gutterText,
-                            backgroundColor: gutterBg,
-                            borderRight: `1px solid ${palette.border}`,
-                            userSelect: 'none',
-                          }}
-                        >
-                          {line.oldLineNumber ?? ''}
-                        </Box>
-                        <Box
-                          component="td"
-                          data-new-line={line.newLineNumber ?? ''}
-                          sx={{
-                            width: '48px',
-                            minWidth: '48px',
-                            px: 1,
-                            textAlign: 'right',
-                            verticalAlign: 'top',
-                            fontFamily: MONOSPACE_FONT,
-                            fontSize: '0.75rem',
-                            lineHeight: '20px',
-                            fontVariantNumeric: 'tabular-nums',
-                            color: palette.gutterText,
-                            backgroundColor: gutterBg,
-                            borderRight: `1px solid ${palette.border}`,
-                            userSelect: 'none',
-                          }}
-                        >
-                          {line.newLineNumber ?? ''}
-                        </Box>
-                        <Box
-                          component="td"
-                          sx={{
-                            width: '20px',
-                            minWidth: '20px',
-                            textAlign: 'center',
-                            verticalAlign: 'top',
-                            fontFamily: MONOSPACE_FONT,
-                            fontSize: '0.75rem',
-                            lineHeight: '20px',
-                            fontWeight: line.type === 'context' ? 400 : 700,
-                            color: markerColor,
-                            backgroundColor: rowBg,
-                            userSelect: 'none',
-                          }}
-                        >
-                          {marker}
-                        </Box>
-                        <Box
-                          component="td"
-                          sx={{
-                            pr: 1.5,
-                            py: 0,
-                            verticalAlign: 'top',
-                            fontFamily: MONOSPACE_FONT,
-                            fontSize: '0.75rem',
-                            lineHeight: '20px',
-                            color: palette.codeText,
-                            backgroundColor: rowBg,
-                            whiteSpace: wrapLines ? 'pre-wrap' : 'pre',
-                            wordBreak: wrapLines ? 'break-word' : 'normal',
-                            overflowWrap: wrapLines ? 'anywhere' : 'normal',
-                          }}
-                        >
-                          {renderCodeContent(
-                            line.text,
-                            line.type,
-                            item.segments,
-                            palette,
-                            searchQuery,
-                            isCurrentSearchLine
-                          )}
-                        </Box>
+                      <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                        {getChangeLabel(line.type)}
                       </Box>
-                    );
-                  })}
+                    </Box>
+                    <Box
+                      component="td"
+                      sx={{
+                        pr: 1.5,
+                        py: 0,
+                        verticalAlign: 'top',
+                        fontFamily: MONOSPACE_FONT,
+                        fontSize: '0.75rem',
+                        lineHeight: '20px',
+                        color: palette.codeText,
+                        backgroundColor: rowBg,
+                        whiteSpace: wrapLines ? 'pre-wrap' : 'pre',
+                        wordBreak: wrapLines ? 'break-word' : 'normal',
+                        overflowWrap: wrapLines ? 'anywhere' : 'normal',
+                      }}
+                    >
+                      {renderCodeContent(
+                        line.text,
+                        line.type,
+                        item.segments,
+                        palette,
+                        searchQuery,
+                        isCurrentSearchLine
+                      )}
+                    </Box>
+                  </Box>
+                );
+              })}
+              {bottomSpacerHeight > 0 && (
+                <tr aria-hidden="true" style={{ height: `${bottomSpacerHeight}px` }}>
+                  <td
+                    colSpan={viewMode === 'split' ? 6 : 4}
+                    style={{ padding: 0, border: 0, height: `${bottomSpacerHeight}px` }}
+                  />
+                </tr>
+              )}
             </tbody>
           </Box>
         </Box>

@@ -78,6 +78,15 @@ function makeObject(
     apiVersion = 'apps/v1',
     namespace = 'default' as string | null,
     extraJsonData = {} as Record<string, unknown>,
+    allowed = true,
+    getAuthorization,
+  }: {
+    kind?: string;
+    apiVersion?: string;
+    namespace?: string | null;
+    extraJsonData?: Record<string, unknown>;
+    allowed?: boolean;
+    getAuthorization?: KubeObject['getAuthorization'];
   } = {}
 ) {
   const metadata = { name, namespace: namespace ?? undefined, uid: `${cluster}-${name}` };
@@ -86,7 +95,9 @@ function makeObject(
     kind,
     metadata,
     jsonData: { apiVersion, kind, metadata, ...extraJsonData },
-  } as KubeObject;
+    getAuthorization:
+      getAuthorization ?? vi.fn().mockResolvedValue({ status: { allowed, reason: '' } }),
+  } as unknown as KubeObject;
 }
 
 describe('canCompareResources', () => {
@@ -146,10 +157,10 @@ describe('CompareMultipleButton', () => {
     mockFetchLatestKubeObject.mockReset();
   });
 
-  it('opens a comparison of the latest versions of both objects', async () => {
-    const staging = makeObject('web', 'staging');
-    const prod = makeObject('web', 'prod');
-    const latestProd = makeObject('web', 'prod');
+  it('opens a comparison of the latest versions of both objects after checking get authorization', async () => {
+    const staging = makeObject('web', 'staging', { namespace: 'team-a' });
+    const prod = makeObject('web', 'prod', { namespace: 'team-b' });
+    const latestProd = makeObject('web', 'prod', { namespace: 'team-b' });
     mockFetchLatestKubeObject.mockImplementation(async (item: KubeObject) =>
       item === prod ? latestProd : item
     );
@@ -158,6 +169,8 @@ describe('CompareMultipleButton', () => {
     fireEvent.click(screen.getByText('Compare'));
 
     await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    expect(staging.getAuthorization).toHaveBeenCalledWith('get', undefined, 'staging');
+    expect(prod.getAuthorization).toHaveBeenCalledWith('get', undefined, 'prod');
     const activity = mockActivityLaunch.mock.calls[0][0];
     expect(activity.id).toBe('compare-staging-web-prod-web');
     // Both objects are named web, so the title names it once.
@@ -168,8 +181,8 @@ describe('CompareMultipleButton', () => {
     expect(activity.content.props).toMatchObject({
       original: staging.jsonData,
       modified: latestProd.jsonData,
-      originalLabel: 'staging / default / web',
-      modifiedLabel: 'prod / default / web',
+      originalLabel: 'staging / team-a / web',
+      modifiedLabel: 'prod / team-b / web',
     });
   });
 
@@ -186,6 +199,27 @@ describe('CompareMultipleButton', () => {
     expect(mockActivityLaunch.mock.calls[0][0].title).toBe(
       'translation|Compare {{first}} and {{second}}'
     );
+  });
+
+  it('falls back to complete row data without calling fetchLatestKubeObject when get is denied', async () => {
+    const first = makeObject('a', 'staging', { allowed: false });
+    const second = makeObject('b', 'prod', { allowed: true });
+    const latestSecond = makeObject('b', 'prod', { extraJsonData: { refreshed: true } });
+    mockFetchLatestKubeObject.mockResolvedValue(latestSecond);
+
+    render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByText('Compare'));
+
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    expect(first.getAuthorization).toHaveBeenCalledWith('get', undefined, 'staging');
+    expect(second.getAuthorization).toHaveBeenCalledWith('get', undefined, 'prod');
+    expect(mockFetchLatestKubeObject).toHaveBeenCalledTimes(1);
+    expect(mockFetchLatestKubeObject).toHaveBeenCalledWith(second);
+    expect(mockActivityLaunch.mock.calls[0][0].content.props).toMatchObject({
+      original: first.jsonData,
+      modified: latestSecond.jsonData,
+    });
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it('compares the selected version when the latest one cannot be fetched', async () => {
@@ -206,16 +240,18 @@ describe('CompareMultipleButton', () => {
     consoleErrorSpy.mockRestore();
   });
 
-  it('compares complete Secret objects even if refreshing fails', async () => {
+  it('compares complete Secret objects when get is denied or refreshing fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const first = makeObject('creds', 'staging', {
       kind: 'Secret',
       apiVersion: 'v1',
+      allowed: false,
       extraJsonData: { data: { token: 'c3RhZ2luZw==' } },
     });
     const second = makeObject('creds', 'prod', {
       kind: 'Secret',
       apiVersion: 'v1',
+      allowed: true,
       extraJsonData: { data: { token: 'cHJvZA==' } },
     });
     mockFetchLatestKubeObject.mockRejectedValue(new Error('forbidden'));
@@ -224,7 +260,38 @@ describe('CompareMultipleButton', () => {
     fireEvent.click(screen.getByText('Compare'));
 
     await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    expect(mockFetchLatestKubeObject).toHaveBeenCalledTimes(1);
+    expect(mockFetchLatestKubeObject).toHaveBeenCalledWith(second);
     expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('shows an error without fetching when get is denied for a compact Secret row', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = makeObject('creds', 'staging', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      allowed: false,
+      extraJsonData: { data: {}, dataCount: 2 },
+    });
+    const second = makeObject('creds', 'prod', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      allowed: true,
+      extraJsonData: { data: {}, dataCount: 2 },
+    });
+    mockFetchLatestKubeObject.mockResolvedValue(second);
+
+    render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('translation|Failed to load resources', {
+        variant: 'error',
+      })
+    );
+    expect(mockFetchLatestKubeObject).not.toHaveBeenCalledWith(first);
+    expect(mockActivityLaunch).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
 
@@ -295,6 +362,44 @@ describe('CompareMultipleButton', () => {
     consoleErrorSpy.mockRestore();
   });
 
+  it('handles getAuthorization failure safely for complete vs compact Secret rows', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = makeObject('a', 'staging', {
+      getAuthorization: vi.fn().mockRejectedValue(new Error('auth check failed')),
+    });
+    const second = makeObject('b', 'staging', {
+      getAuthorization: vi.fn().mockRejectedValue(new Error('auth check failed')),
+    });
+
+    const { rerender } = render(<CompareMultipleButton items={[first, second]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    expect(mockFetchLatestKubeObject).not.toHaveBeenCalled();
+
+    const compactSecret = makeObject('s', 'staging', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: {}, dataCount: 1 },
+      getAuthorization: vi.fn().mockRejectedValue(new Error('auth check failed')),
+    });
+    const otherSecret = makeObject('s2', 'prod', {
+      kind: 'Secret',
+      apiVersion: 'v1',
+      extraJsonData: { data: {}, dataCount: 1 },
+    });
+
+    rerender(<CompareMultipleButton items={[compactSecret, otherSecret]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('translation|Failed to load resources', {
+        variant: 'error',
+      })
+    );
+    consoleErrorSpy.mockRestore();
+  });
+
   it('disables the button while fetching and re-enables once resolved', async () => {
     const resolvers: Array<(val: KubeObject) => void> = [];
     const first = makeObject('a', 'staging');
@@ -310,7 +415,7 @@ describe('CompareMultipleButton', () => {
     const btn = screen.getByRole('button', { name: 'Compare' });
     fireEvent.click(btn);
     expect(btn).toBeDisabled();
-    expect(resolvers).toHaveLength(2);
+    await waitFor(() => expect(resolvers).toHaveLength(2));
 
     resolvers[0](first);
     resolvers[1](second);
@@ -331,7 +436,7 @@ describe('CompareMultipleButton', () => {
 
     const { unmount } = render(<CompareMultipleButton items={[first, second]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    expect(resolvers).toHaveLength(2);
+    await waitFor(() => expect(resolvers).toHaveLength(2));
 
     unmount();
     resolvers[0](first);

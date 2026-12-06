@@ -349,6 +349,21 @@ describe('CustomResourceDetails', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText(/fields? differs? from/)).not.toBeInTheDocument();
     });
+
+    it('retains the applied-version diff and warns when its watch reports an error', async () => {
+      setupMultiVersionMocks(['v1alpha1', 'v1']);
+      const watchError = new ApiError('Cannot recover the applied version watch', { status: 403 });
+      (makeCustomResourceClass as any).mockReturnValue({
+        useGet: vi.fn(() => [kubeObject(resource('example.com/v1', annotations)), watchError]),
+      });
+
+      renderDetails();
+
+      expect(
+        await screen.findByText('In sync with the last applied configuration')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(watchError.message);
+    });
   });
 
   it('renders an empty state when makeCRClassOrNull() returns null (incomplete CRD spec, #4824)', async () => {

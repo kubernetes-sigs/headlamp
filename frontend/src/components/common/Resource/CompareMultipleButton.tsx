@@ -50,11 +50,21 @@ function isPartialSecretRow(item: KubeObject): boolean {
 }
 
 /**
- * Returns the latest version of the item, or the item itself if it could not be fetched and is
- * already complete. Compact Secret list rows omit `data`, so failing to fetch them throws.
+ * Checks `get` permission for the item's cluster and namespace before refreshing via `apiGet`.
+ * When `get` is denied or refreshing fails, falls back only to complete row data; compact Secret
+ * list rows omit `data`, so they throw to avoid an incomplete comparison or forbidden request.
  */
 async function fetchLatestOrCurrent(item: KubeObject): Promise<KubeObject> {
   try {
+    if (typeof item.getAuthorization === 'function') {
+      const auth = await item.getAuthorization('get', undefined, item.cluster);
+      if (!auth?.status?.allowed) {
+        if (isPartialSecretRow(item)) {
+          throw new Error('Not authorized to get compact Secret resource');
+        }
+        return item;
+      }
+    }
     return await fetchLatestKubeObject(item);
   } catch (err) {
     console.error(

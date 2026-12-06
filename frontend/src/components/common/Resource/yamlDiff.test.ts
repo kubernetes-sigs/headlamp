@@ -146,6 +146,18 @@ describe('computeIntraLineDiff', () => {
     expect(oldSegments).toEqual([{ text: 'replicas: 2', changed: false }]);
     expect(newSegments).toEqual([{ text: 'progressDeadlineSeconds: 600', changed: false }]);
   });
+
+  it('preserves full emoji code points instead of splitting surrogate pairs', () => {
+    const { oldSegments, newSegments } = computeIntraLineDiff('message: 😀', 'message: 😁');
+    expect(oldSegments).toEqual([
+      { text: 'message: ', changed: false },
+      { text: '😀', changed: true },
+    ]);
+    expect(newSegments).toEqual([
+      { text: 'message: ', changed: false },
+      { text: '😁', changed: true },
+    ]);
+  });
 });
 
 describe('buildDiffViewItems', () => {
@@ -316,7 +328,81 @@ describe('formatUnifiedPatch', () => {
     expect(patch.endsWith('\n\n')).toBe(false);
   });
 
-  it('returns empty string for identical inputs', () => {
+  it('returns empty string for identical inputs with or without a trailing newline', () => {
     expect(formatUnifiedPatch('a: 1\n', 'a: 1\n')).toBe('');
+    expect(formatUnifiedPatch('a: 1', 'a: 1')).toBe('');
+  });
+
+  it('marks missing final newlines on removed and added EOF lines', () => {
+    const patch = formatUnifiedPatch('a: 1', 'a: 2', 'orig', 'mod');
+    expect(patch).toBe(
+      [
+        '--- orig',
+        '+++ mod',
+        '@@ -1,1 +1,1 @@',
+        '-a: 1',
+        '\\ No newline at end of file',
+        '+a: 2',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    );
+  });
+
+  it('emits patches for EOF newline-only changes', () => {
+    expect(formatUnifiedPatch('a: 1\n', 'a: 1', 'orig', 'mod')).toBe(
+      [
+        '--- orig',
+        '+++ mod',
+        '@@ -1,1 +1,1 @@',
+        '-a: 1',
+        '+a: 1',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    );
+
+    expect(formatUnifiedPatch('a: 1', 'a: 1\n', 'orig', 'mod')).toBe(
+      [
+        '--- orig',
+        '+++ mod',
+        '@@ -1,1 +1,1 @@',
+        '-a: 1',
+        '\\ No newline at end of file',
+        '+a: 1',
+        '',
+      ].join('\n')
+    );
+  });
+
+  it('marks missing final newline on trailing context lines and splits appended EOF lines accurately', () => {
+    expect(formatUnifiedPatch('1\n2\n3', '1x\n2\n3', 'orig', 'mod')).toBe(
+      [
+        '--- orig',
+        '+++ mod',
+        '@@ -1,3 +1,3 @@',
+        '-1',
+        '+1x',
+        ' 2',
+        ' 3',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    );
+
+    expect(formatUnifiedPatch('1\n2', '1\n2\n3', 'orig', 'mod')).toBe(
+      [
+        '--- orig',
+        '+++ mod',
+        '@@ -1,2 +1,3 @@',
+        ' 1',
+        '-2',
+        '\\ No newline at end of file',
+        '+2',
+        '+3',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    );
   });
 });

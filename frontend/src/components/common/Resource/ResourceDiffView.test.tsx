@@ -77,6 +77,7 @@ describe('ResourceDiffView', () => {
       delete (navigator as unknown as { clipboard?: unknown }).clipboard;
     }
   });
+
   it('renders GitHub-style split diff by default with diffstat and side labels', () => {
     renderDiffView();
 
@@ -86,6 +87,41 @@ describe('ResourceDiffView', () => {
     expect(screen.getByText('prod / default / web')).toBeInTheDocument();
     expect(screen.getAllByTestId('diff-split-row').length).toBeGreaterThan(0);
     expect(screen.queryAllByTestId('diff-unified-row')).toHaveLength(0);
+  });
+
+  it('provides accessible scoped column headers and hides decorative gutters in split and unified views', () => {
+    renderDiffView();
+
+    const splitHeaders = screen.getAllByRole('columnheader');
+    expect(splitHeaders.map(h => h.textContent)).toEqual([
+      'staging / default / web line number',
+      'staging / default / web change',
+      'staging / default / web content',
+      'prod / default / web line number',
+      'prod / default / web change',
+      'prod / default / web content',
+    ]);
+    splitHeaders.forEach(header => expect(header).toHaveAttribute('scope', 'col'));
+
+    const firstRow = screen.getAllByTestId('diff-split-row')[0];
+    const cells = firstRow.querySelectorAll('td');
+    expect(cells).toHaveLength(6);
+    expect(cells[1].querySelector('[aria-hidden="true"]')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unified' }));
+    const unifiedHeaders = screen.getAllByRole('columnheader');
+    expect(unifiedHeaders.map(h => h.textContent)).toEqual([
+      'staging / default / web line number',
+      'prod / default / web line number',
+      'Line change',
+      'Code',
+    ]);
+    unifiedHeaders.forEach(header => expect(header).toHaveAttribute('scope', 'col'));
+
+    const firstUnifiedRow = screen.getAllByTestId('diff-unified-row')[0];
+    const unifiedCells = firstUnifiedRow.querySelectorAll('td');
+    expect(unifiedCells).toHaveLength(4);
+    expect(unifiedCells[2].querySelector('[aria-hidden="true"]')).toBeInTheDocument();
   });
 
   it('switches between Split and Unified view modes and supports defaultViewMode unified', () => {
@@ -198,6 +234,51 @@ describe('ResourceDiffView', () => {
     expect(screen.queryByLabelText('Find in diff')).not.toBeInTheDocument();
   });
 
+  it('virtualizes large split and unified diffs while retaining full search and patch copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const count = 600;
+    const orig = Array.from({ length: count }, (_, i) => `key${i}: old-${i}`).join('\n');
+    const mod = Array.from({ length: count }, (_, i) =>
+      i === 550 ? 'key550: special-target' : `key${i}: new-${i}`
+    ).join('\n');
+
+    renderDiffView({ original: orig, modified: mod });
+
+    expect(screen.getByText('+600')).toBeInTheDocument();
+    expect(screen.getByText('\u2212600')).toBeInTheDocument();
+
+    // Split view virtualizes DOM rows instead of mounting all 600 rows synchronously.
+    const initialSplitRows = screen.getAllByTestId('diff-split-row');
+    expect(initialSplitRows.length).toBeLessThan(100);
+    expect(screen.getByRole('table', { name: 'Resource YAML diff' })).toHaveAttribute(
+      'aria-rowcount',
+      String(count + 1)
+    );
+
+    // Search searches the full model and jumps into view for off-screen matches.
+    fireEvent.click(screen.getByRole('button', { name: 'Search in diff' }));
+    const searchInput = screen.getByLabelText('Find in diff');
+    fireEvent.change(searchInput, { target: { value: 'special-target' } });
+    expect(screen.getByText('1 of 1')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('special-target')).toBeInTheDocument());
+
+    // Unified mode also virtualizes its 1,200 rows.
+    fireEvent.click(screen.getByRole('button', { name: 'Unified' }));
+    expect(screen.getAllByTestId('diff-unified-row').length).toBeLessThan(100);
+    const scroller = screen.getByTestId('diff-scroll-container');
+    fireEvent.scroll(scroller, { target: { scrollTop: 20000 } });
+    expect(screen.getAllByTestId('diff-unified-row').length).toBeLessThan(100);
+
+    // Patch copy still exports the entire unrendered diff.
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain('-key0: old-0');
+    expect(writeText.mock.calls[0][0]).toContain('+key550: special-target');
+    expect(writeText.mock.calls[0][0]).toContain('+key599: new-599');
+  });
+
   it('calls onSwapSides when the swap button is clicked', () => {
     const onSwapSides = vi.fn();
     renderDiffView({ onSwapSides });
@@ -279,9 +360,16 @@ describe('ResourceDiffView', () => {
     expect(screen.queryAllByTestId('diff-split-row')).toHaveLength(0);
   });
 
-  it('renders changes properly under dark theme', () => {
-    renderDiffView({}, true);
+  it('renders changes and Unicode emoji tokens properly under dark theme', () => {
+    renderDiffView(
+      {
+        original: 'message: 😀',
+        modified: 'message: 😁',
+      },
+      true
+    );
     expect(screen.getAllByTestId('diff-split-row').length).toBeGreaterThan(0);
-    expect(screen.getByText('+3')).toBeInTheDocument();
+    expect(screen.getByText('😀')).toBeInTheDocument();
+    expect(screen.getByText('😁')).toBeInTheDocument();
   });
 });

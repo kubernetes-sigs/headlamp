@@ -113,6 +113,10 @@ export function splitLines(text: string): string[] {
   return trimmed === '' ? [''] : trimmed.split('\n');
 }
 
+function hasTrailingNewline(text: string): boolean {
+  return text.endsWith('\n') || text.endsWith('\r');
+}
+
 interface RawOp {
   type: DiffLineType;
   oldIndex: number | null;
@@ -325,7 +329,7 @@ export function computeLineDiff(original: string, modified: string): DiffLine[] 
 }
 
 function tokenizeForInlineDiff(line: string): string[] {
-  return line.match(/[A-Za-z0-9_.-]+|\s+|./g) ?? [];
+  return line.match(/[A-Za-z0-9_.-]+|\s+|./gu) ?? [];
 }
 
 function coalesceSegments(segments: InlineSegment[]): InlineSegment[] {
@@ -714,8 +718,13 @@ export function buildDiffViewItems(
   return { unifiedItems, splitItems, stats };
 }
 
+interface PatchLine extends DiffLine {
+  hasNewline: boolean;
+}
+
 /**
- * Generates a standard unified diff string for copying/exporting.
+ * Generates a standard unified diff string for copying/exporting, preserving missing final
+ * newlines via `\ No newline at end of file` markers and reporting newline-only EOF changes.
  */
 export function formatUnifiedPatch(
   original: string,
@@ -724,7 +733,42 @@ export function formatUnifiedPatch(
   modifiedLabel = 'modified',
   contextLines = 3
 ): string {
-  const lines = computeLineDiff(original, modified);
+  const oldLines = splitLines(original);
+  const newLines = splitLines(modified);
+  const oldHasNewline = hasTrailingNewline(original);
+  const newHasNewline = hasTrailingNewline(modified);
+
+  // Include each line's terminator in the comparison key so EOF newline-only edits and
+  // last-line splits (e.g. `"a\nb"` vs `"a\nb\nc"`) produce accurate unified diff hunks.
+  const oldTagged = oldLines.map((line, i) =>
+    i < oldLines.length - 1 || oldHasNewline ? `${line}\n` : line
+  );
+  const newTagged = newLines.map((line, i) =>
+    i < newLines.length - 1 || newHasNewline ? `${line}\n` : line
+  );
+
+  const ops = diffSequences(oldTagged, newTagged);
+  const lines: PatchLine[] = ops.map(op => {
+    if (op.type === 'add') {
+      const idx = op.newIndex!;
+      return {
+        type: op.type,
+        text: newLines[idx],
+        oldLineNumber: null,
+        newLineNumber: idx + 1,
+        hasNewline: idx < newLines.length - 1 || newHasNewline,
+      };
+    }
+    const idx = op.oldIndex!;
+    return {
+      type: op.type,
+      text: oldLines[idx],
+      oldLineNumber: idx + 1,
+      newLineNumber: op.newIndex === null ? null : op.newIndex + 1,
+      hasNewline: idx < oldLines.length - 1 || oldHasNewline,
+    };
+  });
+
   const hasChanges = lines.some(l => l.type !== 'context');
   if (!hasChanges) {
     return '';
@@ -757,6 +801,9 @@ export function formatUnifiedPatch(
     for (const l of slice) {
       const prefix = l.type === 'add' ? '+' : l.type === 'remove' ? '-' : ' ';
       out.push(`${prefix}${l.text}`);
+      if (!l.hasNewline) {
+        out.push('\\ No newline at end of file');
+      }
     }
   }
   return `${out.join('\n')}\n`;
