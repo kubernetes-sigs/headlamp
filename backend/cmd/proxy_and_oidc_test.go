@@ -37,6 +37,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1539,6 +1540,56 @@ func TestRunListPlugins(t *testing.T) {
 	}
 
 	runListPlugins()
+}
+
+func TestRunListPluginsListsShippedPluginsFromStaticPluginsDir(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+
+	for _, env := range os.Environ() {
+		key, val, ok := strings.Cut(env, "=")
+		if ok && strings.HasPrefix(key, "HEADLAMP_CONFIG_") {
+			origKey, origVal := key, val
+			require.NoError(t, os.Unsetenv(origKey))
+			t.Cleanup(func() { _ = os.Setenv(origKey, origVal) })
+		}
+	}
+
+	writePlugin := func(dir, name string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, name), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name, "main.js"), []byte("plugin"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name, "package.json"),
+			[]byte(`{"name":"`+name+`","version":"1.0.0"}`), 0o600))
+	}
+
+	staticPluginsDir := filepath.Join(tmpDir, "static-plugins")
+	htmlStaticDir := filepath.Join(tmpDir, "frontend")
+
+	writePlugin(staticPluginsDir, "shipped-plugin")
+	writePlugin(htmlStaticDir, "not-a-plugin")
+
+	t.Setenv("HEADLAMP_STATIC_PLUGINS_DIR", staticPluginsDir)
+	t.Setenv("HEADLAMP_CONFIG_HTML_STATIC_DIR", htmlStaticDir)
+	t.Setenv("HEADLAMP_CONFIG_PLUGINS_DIR", filepath.Join(tmpDir, "plugins"))
+	t.Setenv("HEADLAMP_CONFIG_USER_PLUGINS_DIR", filepath.Join(tmpDir, "user-plugins"))
+
+	var shipped []string
+
+	originalLogFunc := logger.SetLogFunc(func(_ uint, fields map[string]string, _ interface{}, msg string) {
+		if msg == "Found plugin" && fields["type"] == "shipped" {
+			shipped = append(shipped, fields["plugin"])
+		}
+	})
+	defer logger.SetLogFunc(originalLogFunc)
+
+	os.Args = []string{"headlamp", "list-plugins"}
+
+	runListPlugins()
+
+	assert.Equal(t, []string{"shipped-plugin"}, shipped)
 }
 
 func TestOidcCallbackAndLogoutProviderURLHelpers(t *testing.T) {
