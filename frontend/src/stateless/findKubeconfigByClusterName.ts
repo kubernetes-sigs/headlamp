@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { findMatchingContexts } from './findMatchingContexts';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**

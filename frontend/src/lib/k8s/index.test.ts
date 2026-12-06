@@ -39,6 +39,26 @@ import { Cluster, LabelSelector } from './cluster';
 import { KubeObjectClass } from './KubeObject';
 import Namespace from './namespace';
 
+it('preserves __proto__ as an ordinary cluster map key', () => {
+  const prototypeCluster: Cluster = {
+    name: '__proto__',
+    auth_type: '',
+    server: 'https://prototype.example',
+  };
+  const statelessClusters = Object.fromEntries([['__proto__', prototypeCluster]]);
+  const store = configureStore({ reducer: { config: configReducer } });
+  store.dispatch(setConfig({ clusters: {} }));
+  store.dispatch(setStatelessConfig({ statelessClusters }));
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(Provider, { store, children });
+
+  const { result } = renderHook(() => useClustersConf(), { wrapper });
+
+  expect(Object.keys(result.current ?? {})).toContain('__proto__');
+  expect(Object.hasOwn(result.current ?? {}, '__proto__')).toBe(true);
+  expect(result.current?.__proto__).toEqual(prototypeCluster);
+});
+
 it('refreshes Home and Settings tags after a context save with unchanged names', async () => {
   const { useClusterTagStorage } = await import(
     '../../components/App/Settings/useClusterTagStorage'
@@ -418,6 +438,53 @@ describe('Label selector', () => {
       ],
     });
     expect(query).toBe('!label2');
+  });
+});
+
+describe('useClustersConf', () => {
+  const cluster = (name: string, resourceGroup: string) =>
+    ({ name, auth_type: '', meta_data: { resourceGroup } } as Cluster);
+
+  it('updates when metadata changes without changing the cluster name', async () => {
+    const store = configureStore({ reducer: { config: configReducer } });
+    store.dispatch(setConfig({ clusters: { 'test-cluster': cluster('test-cluster', 'old-rg') } }));
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store, children });
+
+    const { result } = renderHook(() => useClustersConf(), { wrapper });
+    expect(result.current?.['test-cluster'].meta_data?.resourceGroup).toBe('old-rg');
+
+    act(() => {
+      store.dispatch(
+        setConfig({ clusters: { 'test-cluster': cluster('test-cluster', 'new-rg') } })
+      );
+    });
+
+    await waitFor(() =>
+      expect(result.current?.['test-cluster'].meta_data?.resourceGroup).toBe('new-rg')
+    );
+  });
+
+  it('waits for config and combines configured and stateless clusters', async () => {
+    const store = configureStore({ reducer: { config: configReducer } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store, children });
+    const { result } = renderHook(() => useClustersConf(), { wrapper });
+
+    expect(result.current).toBeNull();
+
+    act(() => {
+      store.dispatch(setConfig({ clusters: { configured: cluster('configured', 'config-rg') } }));
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: { stateless: cluster('stateless', 'stateless-rg') },
+        })
+      );
+    });
+
+    await waitFor(() =>
+      expect(Object.keys(result.current || {})).toEqual(['configured', 'stateless'])
+    );
   });
 });
 
