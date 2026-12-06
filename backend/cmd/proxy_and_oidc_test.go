@@ -1036,7 +1036,7 @@ func testDispatchHelmListCharts(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/c1/helm/charts", nil)
 	ctx, span := telemetry.CreateSpan(context.Background(), req, "helm", "test")
 	rec := httptest.NewRecorder()
-	cfg.dispatchHelmRoute(ctx, span, rec, req, "/clusters/c1/helm/charts", "c1", helmHandler)
+	cfg.dispatchHelmRoute(ctx, span, rec, req, "/clusters/c1/helm/charts", "c1", "c1", helmHandler)
 	span.End()
 
 	wantJSON := `{"charts":[{"name":"test-repo/demo","description":"demo chart",` +
