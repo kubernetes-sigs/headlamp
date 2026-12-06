@@ -30,6 +30,7 @@ import {
   getTrustedBackstageOrigins,
   setupBackstageMessageReceiver,
 } from '../../helpers/backstageMessageReceiver';
+import { getCombinedAllowedNamespaces } from '../../helpers/clusterSettings';
 import { isBackstage } from '../../helpers/isBackstage';
 import { getCluster } from '../../lib/cluster';
 import { getSelectedClusters } from '../../lib/cluster';
@@ -170,7 +171,14 @@ export default function Layout({}: LayoutProps) {
   useEffect(() => {
     if (cluster) {
       const saved = getSavedNamespaces(cluster);
-      dispatch(setNamespaceFilter(saved));
+      // Don't restore namespaces the cluster no longer allows. Ones that were deleted
+      // are removed by the namespaces filter once the cluster lists its namespaces.
+      const allowedNamespaces = getCombinedAllowedNamespaces(cluster);
+      dispatch(
+        setNamespaceFilter(
+          allowedNamespaces.length > 0 ? saved.filter(ns => allowedNamespaces.includes(ns)) : saved
+        )
+      );
     }
   }, [cluster, dispatch]);
 

@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDiscoveredNamespaces, storeClusterSettings } from '../../helpers/clusterSettings';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
+import { getSavedNamespaces } from '../../lib/storage';
 import { setConfig } from '../../redux/configSlice';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import store from '../../redux/stores/store';
@@ -224,5 +225,83 @@ describe('NamespacesAutocomplete', () => {
         expect([...store.getState().filter.namespaces]).toEqual([]);
       }
     );
+  });
+
+  describe('when the selected namespaces are no longer available', () => {
+    /** Selects (and saves) these namespaces for the cluster, as a restore from storage would. */
+    function selectNamespaces(cluster: string, namespaces: string[]) {
+      window.history.pushState({}, '', `/c/${cluster}/pods`);
+      store.dispatch(setNamespaceFilter(namespaces));
+    }
+
+    function renderFilter(cluster: string) {
+      render(
+        <TestContext routerMap={{ cluster }} urlPrefix="/c">
+          <NamespacesAutocomplete />
+        </TestContext>
+      );
+    }
+
+    const selected = () => [...store.getState().filter.namespaces].sort();
+
+    it('removes the ones the cluster no longer lists', () => {
+      selectNamespaces('cluster-b', ['deleted', 'default']);
+      listNamespaces(['default', 'kube-system']);
+      renderFilter('cluster-b');
+
+      expect(selected()).toEqual(['default']);
+      expect(getSavedNamespaces('cluster-b')).toEqual(['default']);
+    });
+
+    it('removes all of them when the cluster lists no namespaces', () => {
+      selectNamespaces('cluster-b', ['deleted-1', 'deleted-2']);
+      listNamespaces([]);
+      renderFilter('cluster-b');
+
+      expect(selected()).toEqual([]);
+    });
+
+    it('removes the ones the cluster no longer allows', () => {
+      storeClusterSettings('cluster-a', { allowedNamespaces: ['team-a', 'team-b'] });
+      selectNamespaces('cluster-a', ['team-a', 'not-allowed']);
+      listNamespaces(['team-a', 'team-b', 'not-allowed']);
+      renderFilter('cluster-a');
+
+      expect(selected()).toEqual(['team-a']);
+    });
+
+    it('keeps them while the namespace list is loading', () => {
+      selectNamespaces('cluster-b', ['my-namespace']);
+      vi.spyOn(Namespace, 'useList').mockReturnValue(
+        Object.assign([null, null], { isLoading: true }) as unknown as ReturnType<
+          typeof Namespace.useList
+        >
+      );
+      renderFilter('cluster-b');
+
+      expect(selected()).toEqual(['my-namespace']);
+    });
+
+    it("keeps them when the namespaces can't be listed", () => {
+      selectNamespaces('cluster-b', ['my-namespace']);
+      vi.spyOn(Namespace, 'useList').mockReturnValue([
+        [],
+        { status: 403, message: 'forbidden' },
+      ] as unknown as ReturnType<typeof Namespace.useList>);
+      renderFilter('cluster-b');
+
+      expect(selected()).toEqual(['my-namespace']);
+    });
+
+    it("doesn't overwrite a cluster's saved namespaces with the previous cluster's ones", () => {
+      selectNamespaces('cluster-b', ['team-b']);
+      selectNamespaces('cluster-a', ['team-a']);
+      // Back to cluster-b, before its saved namespaces are restored.
+      window.history.pushState({}, '', '/c/cluster-b/pods');
+      listNamespaces(['team-b']);
+      renderFilter('cluster-b');
+
+      expect(getSavedNamespaces('cluster-b')).toEqual(['team-b']);
+    });
   });
 });
