@@ -1541,7 +1541,7 @@ export function ContainerInfo(props: ContainerInfoProps) {
         stateDetails = state.terminated;
         if (state.terminated.exitCode === 0) {
           statusType = '';
-          label = state.terminated.reason;
+          label = state.terminated.reason || t('translation|Terminated');
         } else {
           statusType = 'error';
           label = t('translation|Error');
@@ -1564,7 +1564,10 @@ export function ContainerInfo(props: ContainerInfoProps) {
             status={statusType}
             aria-describedby={!!stateDetails?.message ? tooltipID : undefined}
           >
-            {label + (stateDetails?.reason ? ` (${stateDetails.reason})` : '')}
+            {/* The reason is often the label itself ("Completed", "Error"), so don't repeat it. */}
+            {stateDetails?.reason && stateDetails.reason !== label
+              ? `${label} (${stateDetails.reason})`
+              : label}
           </StatusLabel>
           {!!stateDetails && stateDetails.message && (
             <LightTooltip role="tooltip" title={stateDetails.message} interactive id={tooltipID}>
