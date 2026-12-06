@@ -228,6 +228,7 @@
   "Request": "অনুরোধ",
   "Limit": "সীমা",
   "Readiness Gates": "রেডিনেস গেট",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Pod Disruption বাজেট",
   "Port Forwarding": "পোর্ট ফরোয়ার্ডিং",
   "PriorityClass": "PriorityClass",

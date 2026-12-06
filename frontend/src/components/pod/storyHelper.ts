@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { KubePod } from '../../lib/k8s/pod';
+import { KubePod, KubeTopologySpreadConstraint } from '../../lib/k8s/pod';
 
 const creationTimestamp = new Date('2022-01-01').toISOString();
 const stateDate = new Date(new Date(creationTimestamp).getTime() + 1000 * 60 * 5).toISOString();
@@ -803,3 +803,27 @@ export const podWithResourceClaims: KubePod = {
     },
   },
 } as KubePod;
+
+/**
+ * Topology spread constraints of a web pod: spread evenly across zones (the pod waits if
+ * that is not possible, and at least three zones count), and if possible across nodes
+ * too, counting only the pods of the same release.
+ */
+export const TOPOLOGY_SPREAD_CONSTRAINTS: KubeTopologySpreadConstraint[] = [
+  {
+    topologyKey: 'topology.kubernetes.io/zone',
+    maxSkew: 1,
+    whenUnsatisfiable: 'DoNotSchedule',
+    labelSelector: { matchLabels: { app: 'web' } },
+    minDomains: 3,
+  },
+  {
+    topologyKey: 'kubernetes.io/hostname',
+    maxSkew: 2,
+    whenUnsatisfiable: 'ScheduleAnyway',
+    labelSelector: {
+      matchLabels: { app: 'web' },
+      matchExpressions: [{ key: 'release', operator: 'In', values: ['stable', 'canary'] }],
+    },
+  },
+];

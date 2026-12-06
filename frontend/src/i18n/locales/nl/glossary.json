@@ -228,6 +228,7 @@
   "Request": "Aanvraag",
   "Limit": "Limiet",
   "Readiness Gates": "Gereedheidspoorten",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Podonderbrekingsbudget",
   "Port Forwarding": "Doorsturen van poort",
   "PriorityClass": "PriorityClass",

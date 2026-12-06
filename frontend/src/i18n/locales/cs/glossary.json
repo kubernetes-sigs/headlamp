@@ -228,6 +228,7 @@
   "Request": "Požadavek",
   "Limit": "Omezit",
   "Readiness Gates": "Brány připravenosti",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Rozpočet na přerušení podu",
   "Port Forwarding": "Přesměrování portů",
   "PriorityClass": "PriorityClass",
