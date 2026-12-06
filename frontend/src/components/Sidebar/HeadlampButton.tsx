@@ -21,7 +21,6 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { styled } from '@mui/system';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { getThemeName } from '../../lib/themes';
 import { AppLogo } from '../App/AppLogo';
 
 export interface HeadlampButtonProps {
@@ -78,7 +77,6 @@ export default function HeadlampButton({
       >
         <AppLogo
           logoType={'large'}
-          themeName={getThemeName()}
           sx={{
             height: '32px',
             width: 'auto',
