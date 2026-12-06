@@ -1272,6 +1272,7 @@
   "No pod group templates in this workload.": "এই ওয়ার্কলোডে কোনো পড গ্রুপ টেমপ্লেট নেই।",
   "Composite Pod Group Templates": "যৌগিক পড গ্রুপ টেমপ্লেট",
   "No data in this secret": "এই secret এর মধ্যে কোনও Data নেই",
+  "Immutable": "",
   "Hide Helm Secrets": "Helm Secret লুকান",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",

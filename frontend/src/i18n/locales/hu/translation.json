@@ -1272,6 +1272,7 @@
   "No pod group templates in this workload.": "",
   "Composite Pod Group Templates": "",
   "No data in this secret": "Nincs adat ebben a titkos kódban",
+  "Immutable": "",
   "Hide Helm Secrets": "Helm titkos kódok elrejtése",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",
