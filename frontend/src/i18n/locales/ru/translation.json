@@ -1033,6 +1033,7 @@
   "Preferred Holder": "",
   "Holder": "Держатель",
   "Container Limits": "Ограничения контейнера",
+  "{{ type }} Limits": "",
   "Default Request": "Запрос по умолчанию",
   "Max": "Макс",
   "Min": "Мин",

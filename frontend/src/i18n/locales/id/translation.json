@@ -1012,6 +1012,7 @@
   "Preferred Holder": "",
   "Holder": "Pemegang",
   "Container Limits": "Batas Kontainer",
+  "{{ type }} Limits": "",
   "Default Request": "Permintaan Default",
   "Max": "Maks",
   "Min": "Min",

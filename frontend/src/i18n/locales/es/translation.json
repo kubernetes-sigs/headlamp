@@ -1026,6 +1026,7 @@
   "Preferred Holder": "",
   "Holder": "Titular",
   "Container Limits": "Límites del Contenedor",
+  "{{ type }} Limits": "",
   "Default Request": "Solicitud por defecto",
   "Max": "Máx.",
   "Min": "Mín.",

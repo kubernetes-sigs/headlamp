@@ -1019,6 +1019,7 @@
   "Preferred Holder": "",
   "Holder": "Inhaber",
   "Container Limits": "Containergrenzen",
+  "{{ type }} Limits": "",
   "Default Request": "Standardanforderung",
   "Max": "Max",
   "Min": "Min",
