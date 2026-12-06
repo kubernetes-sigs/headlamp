@@ -3549,7 +3549,8 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	duplicateName := errors.New("cluster name already in use")
 
 	err = kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
-		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) {
+		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) ||
+			c.nameUsedByOtherContext(clusterName, reqBody.NewClusterName) {
 			return duplicateName
 		}
 
@@ -3586,6 +3587,21 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	c.getConfig(w, r)
 
 	return nil
+}
+
+// nameUsedByOtherContext reports whether another context in the store is
+// stored under newName. CheckUniqueName only sees the contexts of the
+// kubeconfig file being changed, while the store also holds the contexts of
+// other kubeconfig files and dynamic clusters, and the renamed context is
+// stored under its new name, which would replace that context.
+func (c *HeadlampConfig) nameUsedByOtherContext(clusterName, newName string) bool {
+	if newName == "" || newName == clusterName {
+		return false
+	}
+
+	_, err := c.KubeConfigStore.GetContext(newName)
+
+	return err == nil
 }
 
 // findMatchingContextName checks all contexts, returning the key for whichever

@@ -3693,6 +3693,61 @@ func TestHandleClusterRename_NameCollision(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestHandleClusterRename_NameOfContextOutsideFile renames a kubeconfig cluster
+// to the name of a dynamic cluster, which is not in the kubeconfig file. The
+// rename must be rejected rather than replace the dynamic cluster in the store.
+func TestHandleClusterRename_NameOfContextOutsideFile(t *testing.T) {
+	kubeConfigData, err := os.ReadFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	kubeConfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	//nolint:gosec // Writing test kubeconfig into isolated temporary test directory
+	require.NoError(t, os.WriteFile(kubeConfigPath, kubeConfigData, 0o600))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "staging",
+		Source:  kubeconfig.DynamicCluster,
+		Cluster: &api.Cluster{Server: "https://staging.example.com"},
+	}))
+
+	c := HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigPath:        kubeConfigPath,
+				EnableDynamicClusters: true,
+				KubeConfigStore:       store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+
+	ctx, span := otel.Tracer("test").Start(context.Background(), "TestHandleClusterRename_NameOfContextOutsideFile")
+	defer span.End()
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/cluster/minikube", nil)
+
+	err = c.handleClusterRename(w, r, "minikube", RenameClusterRequest{
+		NewClusterName: "staging",
+		Source:         "kubeconfig",
+	}, ctx, span)
+
+	require.Error(t, err, "a name used by a dynamic cluster must be rejected")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	staging, err := store.GetContext("staging")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, staging.Source)
+	assert.Equal(t, "https://staging.example.com", staging.Cluster.Server)
+
+	_, err = store.GetContext("minikube")
+	require.NoError(t, err, "the cluster that was not renamed must keep its name")
+}
+
 // TestHandleClusterRename_BackToOriginalName renames a cluster and then renames
 // it back to its original context name. The second rename must succeed and
 // clear the custom name instead of saving one that matches the original.
