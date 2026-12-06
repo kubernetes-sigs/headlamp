@@ -297,4 +297,93 @@ describe('PodLogViewer', () => {
       }
     });
   });
+
+  describe('log streaming', () => {
+    // LogViewer may replace its xterm instance when it re-renders, so always look up
+    // the terminal that is current at the time of the assertion.
+    function terminals(): any[] {
+      return vi.mocked(Terminal).mock.results.map(result => result.value);
+    }
+
+    function currentTerminal() {
+      const all = terminals();
+      return all[all.length - 1];
+    }
+
+    function clearTerminalMocks() {
+      terminals().forEach(terminal => {
+        terminal.write.mockClear();
+        terminal.clear.mockClear();
+      });
+    }
+
+    function allWrites() {
+      return terminals().flatMap(terminal => terminal.write.mock.calls.map((c: any[]) => c[0]));
+    }
+
+    function renderViewer(getLogs: (...args: any[]) => any) {
+      render(
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
+        </TestContext>
+      );
+    }
+
+    it('writes only newly-appended lines on successive callbacks', () => {
+      let logsCb: (arg: { logs: string[]; hasJsonLogs: boolean }) => void = () => {};
+      const getLogs = vi.fn((_container: string, cb: typeof logsCb) => {
+        logsCb = cb;
+        return () => {};
+      });
+
+      renderViewer(getLogs);
+      expect(currentTerminal()).toBeTruthy();
+
+      act(() => logsCb({ logs: ['line-a\n'], hasJsonLogs: false }));
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-a\r\n');
+
+      clearTerminalMocks();
+      act(() => logsCb({ logs: ['line-a\n', 'line-b\n'], hasJsonLogs: false }));
+      expect(allWrites()).toEqual(['line-b\r\n']);
+    });
+
+    it('repaints from scratch when the stream resets to the same length', () => {
+      let logsCb: (arg: { logs: string[]; hasJsonLogs: boolean }) => void = () => {};
+      const getLogs = vi.fn((_container: string, cb: typeof logsCb) => {
+        logsCb = cb;
+        return () => {};
+      });
+
+      renderViewer(getLogs);
+
+      act(() => logsCb({ logs: ['line-a\n'], hasJsonLogs: false }));
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-a\r\n');
+
+      clearTerminalMocks();
+      act(() => logsCb({ logs: ['line-z\n'], hasJsonLogs: false }));
+      expect(currentTerminal().clear).toHaveBeenCalled();
+      expect(currentTerminal().write).toHaveBeenLastCalledWith('line-z\r\n');
+    });
+
+    it('clears the terminal on reconnect so old logs are not duplicated', () => {
+      let logsCb: (arg: { logs: string[]; hasJsonLogs: boolean }) => void = () => {};
+      let streamOpts: any = {};
+      const getLogs = vi.fn((_container: string, cb: typeof logsCb, opts: any) => {
+        logsCb = cb;
+        streamOpts = opts;
+        return () => {};
+      });
+
+      renderViewer(getLogs);
+
+      act(() => logsCb({ logs: ['line-a\n', 'line-b\n'], hasJsonLogs: false }));
+      act(() => streamOpts.onReconnectStop?.());
+
+      const term = currentTerminal();
+      term.clear.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /reconnect/i }));
+      expect(term.clear).toHaveBeenCalled();
+      expect(getLogs).toHaveBeenCalledTimes(2);
+    });
+  });
 });
