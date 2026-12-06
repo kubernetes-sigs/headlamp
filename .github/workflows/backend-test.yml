@@ -16,14 +16,13 @@ on:
 permissions:
   contents: read
 
-env:
-  HEADLAMP_RUN_INTEGRATION_TESTS: true
-
 jobs:
-  build:
+  build-linux:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      HEADLAMP_RUN_INTEGRATION_TESTS: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -83,4 +82,28 @@ jobs:
         with:
           name: backend-coverage-report
           path: ./backend/backend_coverage.html
+
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.*'
+          cache-dependency-path: backend/go.sum
+
+      - name: Install dependencies
+        run: |
+          cd backend
+          go mod download
+        shell: bash
+
+      - name: Run tests
+        run: |
+          cd backend
+          go test -v ./...
+        shell: bash
 
