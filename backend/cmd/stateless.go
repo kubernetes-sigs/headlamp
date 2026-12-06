@@ -452,6 +452,37 @@ func (c *HeadlampConfig) sharedDynamicKubeconfigs(kubeconfigs []string) ([]strin
 	return accepted, rejected
 }
 
+func formatKubeconfigSetupErrors(setupErrors []error) string {
+	seen := make(map[string]struct{}, len(setupErrors))
+	messages := make([]string, 0, len(setupErrors))
+
+	for _, setupErr := range setupErrors {
+		if setupErr == nil {
+			continue
+		}
+
+		for _, line := range strings.Split(setupErr.Error(), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+
+			seen[trimmed] = struct{}{}
+			messages = append(messages, trimmed)
+		}
+	}
+
+	if len(messages) == 0 {
+		return "setting up contexts from kubeconfig"
+	}
+
+	return strings.Join(messages, "\n")
+}
+
 // parseKubeConfig parses the kubeconfig and returns a list of contexts and errors.
 // Input is a list of base64 encoded kubeconfigs. Output is a list of clusters.
 // Input: {"kubeconfigs": ["base64 encoded kubeconfig 1", "base64 encoded kubeconfig 2"]}
@@ -492,7 +523,13 @@ func (c *HeadlampConfig) parseKubeConfig(w http.ResponseWriter, r *http.Request)
 		// Partial failures (some entries invalid, others valid) still return the valid clusters.
 		logger.Log(logger.LevelError, nil, setupErrors, "setting up contexts from kubeconfig")
 
-		http.Error(w, "setting up contexts from kubeconfig", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+
+		if err := json.NewEncoder(w).Encode(map[string]string{
+			"message": formatKubeconfigSetupErrors(setupErrors),
+		}); err != nil {
+			logger.Log(logger.LevelError, nil, err, "encoding error response")
+		}
 
 		return
 	}
