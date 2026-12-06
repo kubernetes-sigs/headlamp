@@ -2382,8 +2382,6 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 
 	defer span.End()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	clusterName := mux.Vars(r)["clusterName"]
 	telemetry.AddSpanAttributes(ctx, attribute.String("clusterName", clusterName))
 
@@ -2429,8 +2427,6 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 			c.TelemetryHandler.RecordEvent(span, "Starting Helm operation request")
 			defer span.End()
 
-			c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
-
 			helmHandler, err := getHelmHandler(c, w, r)
 			if err != nil {
 				c.handleError(w, ctx, span, err, "failed to get helm handler", http.StatusForbidden)
@@ -2452,7 +2448,6 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
@@ -2487,7 +2482,6 @@ func (c *HeadlampConfig) helmRouteRepositoryHandler(
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	context, err := c.KubeConfigStore.GetContext(clusterName)
 	unsafeUseServiceAccountToken := err == nil && c.shouldUseUnsafeServiceAccountTokenForContext(context)
@@ -2654,7 +2648,6 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		)
 		defer span.End()
 
-		c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", mux.Vars(r)["clusterName"]))
 		c.TelemetryHandler.RecordEvent(span, "Cluster API request started")
 
 		// A deferred function to record duration metrics & log the request completion
@@ -3040,8 +3033,6 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	// Defer recording the duration and logging when the request is complete.
 	defer recordRequestCompletion(c, ctx, start, r)
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	if err := auth.CheckBackendToken(c.UseInCluster, w, r); err != nil {
 		c.TelemetryHandler.RecordError(span, err, "invalid backend token")
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "invalid token"))
@@ -3254,8 +3245,6 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-management", "deleteCluster")
 	defer span.End()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	defer func() {
 		duration := time.Since(start).Milliseconds()
 
@@ -3348,7 +3337,6 @@ func (c *HeadlampConfig) handleStatelessClusterRename(w http.ResponseWriter, r *
 	ctx := r.Context()
 	start := time.Now()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-rename", "handleStatelessClusterRename",
 		attribute.String("cluster", clusterName),
 	)
@@ -3497,7 +3485,6 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	defer span.End()
 
 	c.TelemetryHandler.RecordEvent(span, "Rename cluster request started")
-	c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
 
 	// Parse request and validate
 	var reqBody RenameClusterRequest
@@ -3750,7 +3737,6 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 	ctx := r.Context()
 	_, span := telemetry.CreateSpan(ctx, r, "node-management", "handleNodeDrain")
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 	c.TelemetryHandler.RecordEvent(span, "node drain request started")
 
 	defer span.End()
@@ -4330,7 +4316,6 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		attribute.String("nodeName", r.URL.Query().Get("nodeName")),
 	)
 	c.TelemetryHandler.RecordEvent(span, "handleNodeDrainStatus request started")
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	defer span.End()
 

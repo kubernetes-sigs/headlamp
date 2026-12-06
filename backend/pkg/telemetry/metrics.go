@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/gorilla/mux"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -152,6 +153,13 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 				attribute.String("http.method", r.Method),
 				attribute.String("http.target", r.URL.Path),
 				attribute.Int("http.status_code", wrapper.statusCode),
+			}
+
+			// Cluster routes also carry the cluster name, so requests can be
+			// counted per cluster. This middleware is the only place that counts
+			// requests; handlers must not add to RequestCounter again.
+			if cluster := mux.Vars(r)["clusterName"]; cluster != "" {
+				attrs = append(attrs, attribute.String("cluster", cluster))
 			}
 
 			if rec := recover(); rec != nil {

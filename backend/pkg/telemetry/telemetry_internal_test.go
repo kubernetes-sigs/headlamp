@@ -142,7 +142,6 @@ func TestRequestHandlerRecordingMethods(t *testing.T) {
 	rh.RecordDuration(ctx, time.Now().Add(-time.Millisecond), attribute.String("status", "ok"))
 	rh.RecordErrorCount(ctx, attribute.String("err", "test"))
 	rh.RecordClusterProxyRequestsCount(ctx, attribute.String("cluster", "c1"))
-	rh.RecordRequestCount(ctx, req, attribute.String("route", "pods"))
 
 	var nilRH *RequestHandler
 	nilRH.RecordEvent(span, "noop")
@@ -150,5 +149,4 @@ func TestRequestHandlerRecordingMethods(t *testing.T) {
 	nilRH.RecordDuration(ctx, time.Now())
 	nilRH.RecordErrorCount(ctx)
 	nilRH.RecordClusterProxyRequestsCount(ctx)
-	nilRH.RecordRequestCount(ctx, req)
 }
