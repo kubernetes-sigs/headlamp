@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "الطرفية: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "ثوانٍ",
+  "Scheduling Gates": "",
   "State": "الحالة",
   "Host IP": "IP المضيف",
   "Host IPs": "IPs المضيف",

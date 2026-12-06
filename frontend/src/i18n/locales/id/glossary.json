@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Detik",
+  "Scheduling Gates": "",
   "State": "Negara bagian",
   "Host IP": "IP Host",
   "Host IPs": "IP Host",

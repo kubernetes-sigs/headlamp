@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Prostředí: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Sekundy",
+  "Scheduling Gates": "",
   "State": "Stav",
   "Host IP": "IP adresa hostitele",
   "Host IPs": "IP adresy hostitele",

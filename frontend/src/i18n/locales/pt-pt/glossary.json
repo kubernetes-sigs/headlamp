@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "",
   "Pod Resources": "",
   "Seconds": "Segundos",
+  "Scheduling Gates": "",
   "State": "Estado",
   "Host IP": "IP do Host",
   "Host IPs": "",

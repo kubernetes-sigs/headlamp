@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Gränssnitt: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Sekunder",
+  "Scheduling Gates": "",
   "State": "Region",
   "Host IP": "Värd-IP",
   "Host IPs": "Värd-IP-adresser",

@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "ஷெல்: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "வினாடிகள்",
+  "Scheduling Gates": "",
   "State": "நிலை",
   "Host IP": "ஹோஸ்ட் ஐபி",
   "Host IPs": "ஹோஸ்ட் ஐபிக்கள்",

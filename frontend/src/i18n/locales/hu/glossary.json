@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Felület: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Másodperc",
+  "Scheduling Gates": "",
   "State": "Állam",
   "Host IP": "Gazdagép IP-címe",
   "Host IPs": "Gazdagép IP-címei",

@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Kabuk: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Saniye",
+  "Scheduling Gates": "",
   "State": "Durum",
   "Host IP": "Konak IP'si",
   "Host IPs": "Konak IP'leri",

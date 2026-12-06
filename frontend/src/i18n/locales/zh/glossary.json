@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "",
   "Pod Resources": "",
   "Seconds": "秒",
+  "Scheduling Gates": "",
   "State": "状态",
   "Host IP": "主机 IP",
   "Host IPs": "",

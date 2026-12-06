@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Powłoka: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Sekundy",
+  "Scheduling Gates": "",
   "State": "Stan",
   "Host IP": "Adres IP hosta",
   "Host IPs": "Adresy IP hosta",

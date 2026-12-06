@@ -207,6 +207,7 @@
   "Shell: {{ itemName }}": "Оболочка: {{ itemName }}",
   "Pod Resources": "",
   "Seconds": "Секунды",
+  "Scheduling Gates": "",
   "State": "Состояние",
   "Host IP": "IP-адрес хоста",
   "Host IPs": "IP-адреса хостов",
