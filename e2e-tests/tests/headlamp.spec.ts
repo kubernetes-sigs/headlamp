@@ -113,6 +113,7 @@ test('404 page is present', async () => {
 test('pagination goes to next page', async () => {
   await securityPage.navigateToSecurity();
   await securityPage.clickOnRolesSection();
+  await securityPage.clickOnClusterRolesTab();
 
   // Check if there is text "Rows per page" on the page
   await headlampPage.checkPageContent('Rows per page');
