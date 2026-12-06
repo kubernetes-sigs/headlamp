@@ -15,13 +15,35 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
-import { SAVED_ADVANCED_SEARCHES_KEY } from './savedAdvancedSearches';
+import {
+  readSavedAdvancedSearches,
+  SAVED_ADVANCED_SEARCHES_KEY,
+  writeSavedAdvancedSearches,
+} from './savedAdvancedSearches';
 import { SavedSearches } from './SavedSearches';
+
+function failNextStorageWrite() {
+  vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Storage is full', 'QuotaExceededError');
+  });
+}
+
+function submitName(input: HTMLElement, method: 'click' | 'Enter') {
+  if (method === 'Enter') {
+    fireEvent.keyDown(input, { key: 'Enter' });
+  } else {
+    const button = screen
+      .getAllByRole<HTMLButtonElement>('button', { name: 'Save' })
+      .find(button => !button.disabled);
+    fireEvent.click(button!);
+  }
+}
 
 describe('SavedSearches', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -37,6 +59,73 @@ describe('SavedSearches', () => {
     expect(screen.getByText('Save current search')).toBeInTheDocument();
     expect(screen.getByText('No saved searches yet.')).toBeInTheDocument();
   });
+
+  it.each(['click', 'Enter'] as const)('keeps the new name after a failed save via %s', method => {
+    render(
+      <TestContext>
+        <SavedSearches rawQuery="true" resourcesValue="all" onSearchSelected={() => {}} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Saved Searches' }));
+    const input = screen.getByRole('textbox', { name: 'Name' });
+    fireEvent.change(input, { target: { value: 'My query' } });
+    failNextStorageWrite();
+
+    submitName(input, method);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not save searches in local storage.'
+    );
+    expect(input).toHaveValue('My query');
+    expect(readSavedAdvancedSearches()).toEqual([]);
+
+    submitName(input, method);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(readSavedAdvancedSearches()).toMatchObject([{ name: 'My query', query: 'true' }]);
+  });
+
+  it.each(['click', 'Enter'] as const)(
+    'keeps the rename field open after a failed save via %s',
+    method => {
+      writeSavedAdvancedSearches([
+        {
+          id: 'saved-1',
+          name: 'Existing',
+          query: 'true',
+          resources: 'all',
+          namespaces: [],
+          createdAt: 1,
+        },
+      ]);
+      render(
+        <TestContext>
+          <SavedSearches rawQuery="" resourcesValue="all" onSearchSelected={() => {}} />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Saved Searches' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      const input = screen.getByDisplayValue('Existing');
+      fireEvent.change(input, { target: { value: 'New name' } });
+      failNextStorageWrite();
+
+      submitName(input, method);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not save searches in local storage.'
+      );
+      expect(screen.getByDisplayValue('New name')).toBeInTheDocument();
+      expect(readSavedAdvancedSearches()).toMatchObject([{ name: 'Existing' }]);
+
+      submitName(input, method);
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('New name')).not.toBeInTheDocument();
+      expect(screen.getByText('New name')).toBeInTheDocument();
+      expect(readSavedAdvancedSearches()).toMatchObject([{ name: 'New name' }]);
+    }
+  );
 
   it('clears transient popover state when dismissed', async () => {
     localStorage.setItem(
