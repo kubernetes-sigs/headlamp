@@ -18,7 +18,7 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { API_BASE, TestContext } from '../../test';
 import SecretDetails from './Details';
-import { BASE_EMPTY_SECRET, BASE_SECRET } from './storyHelper';
+import { BASE_EMPTY_SECRET, BASE_IMMUTABLE_SECRET, BASE_SECRET } from './storyHelper';
 
 export default {
   title: 'Secret/DetailsView',
@@ -73,6 +73,19 @@ Empty.parameters = {
       story: [
         http.get(`${API_BASE}/api/v1/secrets/my-secret`, () =>
           HttpResponse.json(BASE_EMPTY_SECRET)
+        ),
+      ],
+    },
+  },
+};
+
+export const Immutable = Template.bind({});
+Immutable.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/secrets/my-secret`, () =>
+          HttpResponse.json(BASE_IMMUTABLE_SECRET)
         ),
       ],
     },
