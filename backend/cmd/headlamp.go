@@ -3176,9 +3176,14 @@ func parseClusterFromKubeConfig(kubeConfigs []string) ([]Cluster, []error) {
 func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
+	ownerID := ""
+	if c.EnableDynamicClusters {
+		ownerID = c.dynamicOwnerIDBestEffort(r)
+	}
+
 	cc := clientConfig{
 		ClusterSources:            clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources),
-		Clusters:                  c.getClustersForOwner(c.dynamicOwnerIDBestEffort(r)),
+		Clusters:                  c.getClustersForOwner(ownerID),
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,
 		AllowKubeconfigChanges:    c.AllowKubeconfigChanges && !c.UseInCluster,

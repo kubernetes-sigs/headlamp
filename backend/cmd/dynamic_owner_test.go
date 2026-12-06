@@ -887,6 +887,26 @@ func TestConfigExposesOnlyAuthenticatedCallersDynamicContext(t *testing.T) {
 	assert.NotContains(t, resp.Body.String(), "bob.internal")
 }
 
+func TestConfigSkipsOwnerReviewWhenDynamicClustersDisabled(t *testing.T) {
+	reviews := 0
+	review := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reviews++
+	}))
+	t.Cleanup(review.Close)
+
+	c := dynamicOwnerConfig(t, review.URL)
+	c.EnableDynamicClusters = false
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+
+	resp := httptest.NewRecorder()
+	c.getConfig(resp, req)
+
+	assert.Equal(t, http.StatusOK, resp.Code)
+	assert.Zero(t, reviews, "disabled dynamic state must not require an owner lookup")
+}
+
 func TestDynamicProxyUsesOnlyConnectionBoundCredentials(t *testing.T) {
 	var (
 		authorization       string
