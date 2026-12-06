@@ -25,6 +25,7 @@ import {
   hasAllowedNamespacesRestriction,
   isResolvedAllowedNamespacesStale,
   loadClusterSettings,
+  loadRawClusterSettings,
   loadResolvedAllowedNamespaces,
   resetDiscoveredNamespaces,
   setDiscoveredNamespaces,
@@ -205,6 +206,20 @@ describe('clusterSettings', () => {
       expect(loadClusterSettings('prod')).toEqual({});
       expect(consoleWarnSpy).toHaveBeenCalledTimes(3);
 
+      consoleWarnSpy.mockRestore();
+    });
+
+    it('returns empty object and logs console warning when storage can not be read', () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const getItemSpy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+        throw new DOMException('Access is denied', 'SecurityError');
+      });
+
+      expect(loadRawClusterSettings('prod')).toBeNull();
+      expect(loadClusterSettings('prod')).toEqual({});
+      expect(consoleWarnSpy).toHaveBeenCalledTimes(2);
+
+      getItemSpy.mockRestore();
       consoleWarnSpy.mockRestore();
     });
   });
