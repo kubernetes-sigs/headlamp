@@ -2779,7 +2779,7 @@ func recordRequestCompletion(c *HeadlampConfig, ctx context.Context,
 	duration := time.Since(start).Seconds() * 1000 // duration in ms
 	c.TelemetryHandler.RecordDuration(ctx, start,
 		attribute.String("http.method", r.Method),
-		attribute.String("http.path", r.URL.Path),
+		attribute.String("http.route", telemetry.RouteTemplate(r)),
 		attribute.String("cluster", mux.Vars(r)["clusterName"]))
 	logger.Log(logger.LevelInfo,
 		map[string]string{logFieldDurationMs: fmt.Sprintf("%.2f", duration)},
