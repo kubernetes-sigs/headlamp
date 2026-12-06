@@ -34,6 +34,7 @@ func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
 	for _, address := range []string{
 		"127.0.0.1",
 		"10.0.0.4",
+		"168.63.129.16",
 		"169.254.169.254",
 		"192.168.1.4",
 		"0.0.0.0",
@@ -56,13 +57,14 @@ func TestPolicyRejectsNonPublicDestinationsByDefault(t *testing.T) {
 
 func TestPolicyOperatorAllowances(t *testing.T) {
 	allowed, err := networkpolicy.ParseAllowedNetworks(
-		"10.0.0.0/8, 100.64.0.4,fd00::/8,::ffff:172.20.0.0/112")
+		"10.0.0.0/8, 100.64.0.4,168.63.129.16,fd00::/8,::ffff:172.20.0.0/112")
 	require.NoError(t, err)
 
 	policy := networkpolicy.Policy{Allowed: allowed}
 
 	assert.True(t, policy.Allows(netip.MustParseAddr("10.20.30.40")))
 	assert.True(t, policy.Allows(netip.MustParseAddr("100.64.0.4")))
+	assert.True(t, policy.Allows(netip.MustParseAddr("168.63.129.16")))
 	assert.True(t, policy.Allows(netip.MustParseAddr("fd01::12")))
 	assert.True(t, policy.Allows(netip.MustParseAddr("::ffff:172.20.2.3")))
 	assert.False(t, policy.Allows(netip.MustParseAddr("100.64.0.5")))
