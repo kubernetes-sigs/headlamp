@@ -29,8 +29,31 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/repo"
 )
+
+func TestSaveUpdatedRepositoryWriteFailureKeepsCache(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = t.TempDir() // A directory makes WriteFile fail even when tests run as root.
+	repoFile := repo.NewFile()
+	repoFile.Update(&repo.Entry{Name: "example", URL: "https://example.test/charts"})
+
+	require.NoError(t, os.MkdirAll(settings.RepositoryCache, 0o750))
+
+	indexName := helmpath.CacheIndexFile("example")
+	liveIndex := filepath.Join(settings.RepositoryCache, indexName)
+	require.NoError(t, os.WriteFile(liveIndex, []byte("old index"), 0o600))
+	stagedCache := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(stagedCache, indexName), []byte("new index"), 0o600))
+
+	err := saveUpdatedRepository(repoFile, settings, stagedCache, "example")
+	require.Error(t, err)
+
+	index, err := os.ReadFile(liveIndex) //nolint:gosec // This path is created by the test in a temporary directory.
+	require.NoError(t, err)
+	assert.Equal(t, []byte("old index"), index)
+}
 
 func TestRemoveRepositoryReturnsNotFoundError(t *testing.T) {
 	settings := cli.New()
