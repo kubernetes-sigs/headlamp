@@ -1083,6 +1083,58 @@ func TestMultiplexerExpiredScopedConnectionDoesNotFallbackToGlobal(t *testing.T)
 	require.ErrorContains(t, err, "getting scoped cluster context")
 }
 
+func TestMultiplexerRevalidatesTrustedCredentialBinding(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}
+	dynamic := &kubeconfig.Context{
+		Name:                      "shared\x00connection-owner",
+		OwnerID:                   "auth-owner",
+		Source:                    kubeconfig.DynamicCluster,
+		SharedDynamicCluster:      true,
+		ForwardRequestCredentials: true,
+		Cluster:                   trusted.Cluster.DeepCopy(),
+		KubeContext:               &api.Context{Cluster: "shared"},
+		AuthInfo:                  &api.AuthInfo{Token: "connection-token"},
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	resolved := revalidateMultiplexerDynamicBinding(store, dynamic, "shared")
+	require.True(t, resolved.ForwardRequestCredentials)
+	require.Same(t, dynamic, resolved)
+
+	replacement := trusted.Copy()
+	replacement.Cluster.Server = "https://replacement.example"
+	replaced, err := store.ReplaceContext("shared", trusted, replacement)
+	require.NoError(t, err)
+	require.True(t, replaced)
+
+	resolved = revalidateMultiplexerDynamicBinding(store, dynamic, "shared")
+	require.False(t, resolved.ForwardRequestCredentials)
+	require.NotSame(t, dynamic, resolved)
+
+	token := "login-token"
+	requestToken, err := NewMultiplexer(store, false).clusterConnectionToken(resolved, &token)
+	require.NoError(t, err)
+	assert.Nil(t, requestToken)
+
+	denied := dynamic.Copy()
+	denied.ForwardRequestCredentials = false
+	restored := trusted.Copy()
+	restoredDone, err := store.ReplaceContext("shared", replacement, restored)
+	require.NoError(t, err)
+	require.True(t, restoredDone)
+
+	allowed := revalidateMultiplexerDynamicBinding(store, denied, "shared")
+	require.True(t, allowed.ForwardRequestCredentials)
+	require.NotSame(t, denied, allowed)
+	assert.Equal(t, restored.Cluster, allowed.Cluster)
+}
+
 func TestMultiplexerDynamicExecHelper(t *testing.T) {
 	marker := os.Getenv("HEADLAMP_DYNAMIC_EXEC_MARKER")
 	if marker == "" {

@@ -198,13 +198,20 @@ func dynamicOwnerToken(
 }
 
 func (c *HeadlampConfig) trustedAuthenticationContext(clusterName string) (*kubeconfig.Context, error) {
-	contexts, err := c.KubeConfigStore.GetContexts()
+	return trustedAuthenticationContextFromStore(c.KubeConfigStore, clusterName)
+}
+
+func trustedAuthenticationContextFromStore(
+	store kubeconfig.ContextStore,
+	clusterName string,
+) (*kubeconfig.Context, error) {
+	contexts, err := store.GetContexts()
 	if err != nil {
 		return nil, err
 	}
 
 	if clusterName != "" {
-		if selected, err := c.KubeConfigStore.GetContext(clusterName); err == nil &&
+		if selected, err := store.GetContext(clusterName); err == nil &&
 			isTrustedDynamicAuthenticationSource(selected) {
 			return selected.Copy(), nil
 		}
@@ -247,6 +254,89 @@ func (c *HeadlampConfig) mayForwardRequestCredentials(
 	}
 
 	return dynamicConnectionsMatch(dynamic, trusted)
+}
+
+func currentDynamicCredentialBinding(
+	store kubeconfig.ContextStore,
+	ownerID string,
+	dynamic *kubeconfig.Context,
+	clusterName string,
+) (*kubeconfig.Context, bool) {
+	if !strings.HasPrefix(ownerID, "auth-") {
+		return nil, false
+	}
+
+	trusted, err := trustedAuthenticationContextFromStore(store, clusterName)
+	if err != nil || trusted == nil {
+		return nil, false
+	}
+
+	binding := dynamic.Copy()
+	if !dynamicConnectionsMatch(binding, trusted) {
+		return nil, false
+	}
+
+	binding.ForwardRequestCredentials = true
+
+	return binding, true
+}
+
+func (c *HeadlampConfig) revalidateDynamicCredentialBinding(
+	context *kubeconfig.Context,
+	clusterName string,
+) *kubeconfig.Context {
+	if context == nil || !context.SharedDynamicCluster {
+		return context
+	}
+
+	binding, forwardRequestCredentials := currentDynamicCredentialBinding(
+		c.KubeConfigStore, context.OwnerID, context, clusterName)
+	if (forwardRequestCredentials == context.ForwardRequestCredentials) &&
+		(binding == nil || sameTrustedBinding(context, binding)) {
+		return context
+	}
+
+	resolved := binding
+	if resolved == nil {
+		resolved = context.Copy()
+	}
+
+	resolved.ForwardRequestCredentials = forwardRequestCredentials
+
+	return resolved
+}
+
+func sameTrustedBinding(
+	current, candidate *kubeconfig.Context,
+) bool {
+	if current == nil || candidate == nil ||
+		current.Cluster == nil || candidate.Cluster == nil {
+		return false
+	}
+
+	a := current.Cluster
+
+	b := candidate.Cluster
+	if a.InsecureSkipTLSVerify != b.InsecureSkipTLSVerify ||
+		a.TLSServerName != b.TLSServerName ||
+		a.CertificateAuthority != b.CertificateAuthority ||
+		!bytes.Equal(a.CertificateAuthorityData, b.CertificateAuthorityData) {
+		return false
+	}
+
+	currentProxy := current.TrustedDynamicAPIProxy
+	candidateProxy := candidate.TrustedDynamicAPIProxy
+
+	switch {
+	case currentProxy == nil && candidateProxy == nil:
+		return true
+	case currentProxy == nil || candidateProxy == nil:
+		return false
+	default:
+		return currentProxy.URL == candidateProxy.URL &&
+			currentProxy.CACert == candidateProxy.CACert &&
+			currentProxy.SkipTLSVerify == candidateProxy.SkipTLSVerify
+	}
 }
 
 //nolint:gocyclo,funlen // URL, proxy, TLS, and CA checks form one trust decision.

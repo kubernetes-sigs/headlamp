@@ -555,6 +555,7 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		ctx, clusterID, userID, userID, path, query, dialQuery, clientConn, token)
 }
 
+//nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, ownerID, path, query, dialQuery string,
@@ -566,6 +567,9 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
 		return nil, err
 	}
+
+	clusterContext = revalidateMultiplexerDynamicBinding(
+		m.kubeConfigStore, clusterContext, clusterID)
 
 	config, err := clusterContext.RESTConfig()
 	if err != nil {
@@ -616,6 +620,32 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	connection.Status.State = StateConnected
 
 	return connection, nil
+}
+
+func revalidateMultiplexerDynamicBinding(
+	store kubeconfig.ContextStore,
+	context *kubeconfig.Context,
+	clusterID string,
+) *kubeconfig.Context {
+	if context == nil || !context.SharedDynamicCluster {
+		return context
+	}
+
+	binding, forwardRequestCredentials := currentDynamicCredentialBinding(
+		store, context.OwnerID, context, clusterID)
+	if (forwardRequestCredentials == context.ForwardRequestCredentials) &&
+		(binding == nil || sameTrustedBinding(context, binding)) {
+		return context
+	}
+
+	resolved := binding
+	if resolved == nil {
+		resolved = context.Copy()
+	}
+
+	resolved.ForwardRequestCredentials = forwardRequestCredentials
+
+	return resolved
 }
 
 type credentialCaptureTransport struct {

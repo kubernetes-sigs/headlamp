@@ -106,6 +106,8 @@ func (c *HeadlampConfig) resolveRequestContext(
 		return r, nil, nil
 	}
 
+	kContext = c.revalidateDynamicCredentialBinding(kContext, clusterName)
+
 	resolved := resolvedClusterContext{key: contextKey, context: kContext}
 
 	return r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved)), kContext, nil

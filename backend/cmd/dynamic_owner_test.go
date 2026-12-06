@@ -388,6 +388,81 @@ func TestDynamicMatchingAPIProxyInheritsProxyTLSIdentity(t *testing.T) {
 	assert.Equal(t, proxyCA, config.CAData)
 }
 
+//nolint:funlen // Covers HTTP CA and reconnect proxy transitions separately.
+func TestTrustedBindingTransitionPreservesCAAndProxySettings(t *testing.T) {
+	t.Run("CA over HTTP resolution", func(t *testing.T) {
+		store := kubeconfig.NewContextStore()
+		trusted := &kubeconfig.Context{
+			Name:        "shared",
+			Source:      kubeconfig.KubeConfig,
+			Cluster:     &api.Cluster{Server: "https://old.example"},
+			KubeContext: &api.Context{Cluster: "shared"},
+		}
+		require.NoError(t, store.AddContext(trusted))
+		config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster: true, KubeConfigStore: store,
+			},
+		}}
+		dynamic := &kubeconfig.Context{
+			OwnerID:              "auth-owner",
+			Source:               kubeconfig.DynamicCluster,
+			SharedDynamicCluster: true,
+			Cluster:              &api.Cluster{Server: "https://trusted.example"},
+			KubeContext:          &api.Context{Cluster: "shared"},
+		}
+		matching := trusted.Copy()
+		matching.Cluster.Server = dynamic.Cluster.Server
+		matching.Cluster.CertificateAuthorityData = []byte("trusted-private-ca")
+		replaced, err := store.ReplaceContext("shared", trusted, matching)
+		require.NoError(t, err)
+		require.True(t, replaced)
+
+		resolved := config.revalidateDynamicCredentialBinding(dynamic, "shared")
+		require.True(t, resolved.ForwardRequestCredentials)
+		restConfig, err := resolved.RESTConfig()
+		require.NoError(t, err)
+		assert.Equal(t, matching.Cluster.CertificateAuthorityData, restConfig.CAData)
+	})
+
+	t.Run("proxy over reconnect", func(t *testing.T) {
+		store := kubeconfig.NewContextStore()
+		trusted := &kubeconfig.Context{
+			Name:        "shared",
+			Source:      kubeconfig.KubeConfig,
+			Cluster:     &api.Cluster{Server: "https://old.example"},
+			KubeContext: &api.Context{Cluster: "shared"},
+		}
+		require.NoError(t, store.AddContext(trusted))
+
+		proxy := &kubeconfig.APIProxySettings{
+			URL:    "https://proxy.example/gateway",
+			CACert: "proxy-private-ca",
+		}
+		matching := trusted.Copy()
+		matching.OidcConf = &kubeconfig.OidcConfig{APIProxy: proxy}
+		replaced, err := store.ReplaceContext("shared", trusted, matching)
+		require.NoError(t, err)
+		require.True(t, replaced)
+
+		dynamic := &kubeconfig.Context{
+			OwnerID:              "auth-owner",
+			Source:               kubeconfig.DynamicCluster,
+			SharedDynamicCluster: true,
+			Cluster:              &api.Cluster{Server: proxy.URL},
+			KubeContext:          &api.Context{Cluster: "shared"},
+		}
+
+		resolved := revalidateMultiplexerDynamicBinding(store, dynamic, "shared")
+		require.True(t, resolved.ForwardRequestCredentials)
+		require.NotNil(t, resolved.TrustedDynamicAPIProxy)
+		restConfig, err := resolved.RESTConfig()
+		require.NoError(t, err)
+		assert.Equal(t, proxy.URL, restConfig.Host)
+		assert.Equal(t, []byte(proxy.CACert), restConfig.CAData)
+	})
+}
+
 func TestMultiplexerOwnerComesFromServerAuthenticatedPrincipal(t *testing.T) {
 	review := dynamicOwnerReviewServer(t)
 	t.Cleanup(review.Close)
