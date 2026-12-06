@@ -1164,6 +1164,7 @@ export function useKubeObjectList<K extends KubeObject>({
   refetchInterval,
   asTable = false,
   emptyWhenNoRequests = false,
+  apiVersionByCluster,
 }: {
   requests: Array<{ cluster: string; namespaces?: string[] }>;
   /** Class to instantiate the object with */
@@ -1177,6 +1178,11 @@ export function useKubeObjectList<K extends KubeObject>({
   asTable?: boolean;
   /** Return an empty list instead of a loading state when requests were intentionally suppressed. */
   emptyWhenNoRequests?: boolean;
+  /**
+   * The group version each cluster is known to serve the resource under. Those clusters are
+   * listed through that version without probing the others.
+   */
+  apiVersionByCluster?: Record<string, string | undefined>;
 }): [Array<K> | null, ApiError | null] &
   QueryListResponse<Array<ListResponse<K> | undefined | null>, K, ApiError> & {
     /** Oldest successful query update in the combined list, or zero while unresolved. */
@@ -1202,7 +1208,8 @@ export function useKubeObjectList<K extends KubeObject>({
   const { endpointByCluster, errorByCluster } = useClusterEndpoints(
     requests.length === 0 ? [] : kubeObjectClass.apiEndpoint.apiInfo,
     clusters,
-    namespacesByCluster
+    namespacesByCluster,
+    apiVersionByCluster
   );
 
   const endpointFor = useCallback(
@@ -1416,6 +1423,9 @@ export function useKubeObjectList<K extends KubeObject>({
         errors: results.map(result => result.error).filter(Boolean),
         isError: results.some(result => result.isError),
         isLoading: results.some(result => result.isLoading),
+        // A pending list shows its placeholder, which React Query reports as a success
+        // and not as loading.
+        isPlaceholderData: results.some(result => result.isPlaceholderData),
         isFetching: results.some(result => result.isFetching),
         isSuccess: results.every(result => result.isSuccess),
         // Whether any result set has more items available via pagination.
@@ -1739,7 +1749,7 @@ export function useKubeObjectList<K extends KubeObject>({
     error,
     clusterResults,
     isError: query.isError || !!error,
-    isLoading: query.isLoading || isResolvingEndpoints,
+    isLoading: query.isLoading || query.isPlaceholderData || isResolvingEndpoints,
     isFetching: query.isFetching,
     isSuccess: query.isSuccess && !error && !isResolvingEndpoints,
     status: error ? 'error' : query.isSuccess ? 'success' : 'pending',

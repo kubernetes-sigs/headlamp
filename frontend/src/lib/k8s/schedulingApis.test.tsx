@@ -26,7 +26,6 @@ import {
   usePodGroupClustersByVersion,
   useSchedulingApiClusters,
   useSchedulingApisEnabled,
-  withApiVersion,
 } from './schedulingApis';
 
 const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
@@ -139,67 +138,71 @@ describe('useSchedulingApisEnabled', () => {
   });
 });
 
-describe('withApiVersion', () => {
-  it('declares only the given version and resolves its endpoint without racing', () => {
-    const Beta = withApiVersion(PodGroup, V1BETA1);
-
-    expect(Beta.apiVersion).toBe(V1BETA1);
-    expect(Beta.kind).toBe('PodGroup');
-    expect(Beta.apiEndpoint.apiInfo).toEqual([
-      { group: 'scheduling.k8s.io', version: 'v1beta1', resource: 'podgroups' },
-    ]);
-  });
-
-  it('leaves the class it was made from, and its endpoint, untouched', () => {
-    const endpoint = PodGroup.apiEndpoint;
-
-    expect(withApiVersion(PodGroup, V1ALPHA2).apiEndpoint).not.toBe(endpoint);
-    expect(PodGroup.apiVersion).toEqual([V1BETA1, V1ALPHA3, V1ALPHA2]);
-    expect(PodGroup.apiEndpoint).toBe(endpoint);
-  });
-
-  it('returns the same class for the same version', () => {
-    expect(withApiVersion(PodGroup, V1ALPHA3)).toBe(withApiVersion(PodGroup, V1ALPHA3));
-  });
-});
-
 describe('useListPerVersion', () => {
-  it('asks each cluster only for the version it serves', () => {
-    const useList = vi.spyOn(PodGroup, 'useList').mockReturnValue([[]] as any);
+  it('lists every serving cluster in one list, each through the version it serves', () => {
+    const useList = vi
+      .spyOn(PodGroup, 'useList')
+      .mockReturnValue({ items: [], isLoading: false } as any);
 
     renderHook(() =>
       useListPerVersion(PodGroup, { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] }, ['default'])
     );
 
-    const asked = useList.mock.calls.map((call, index) => [
-      (useList.mock.contexts[index] as typeof PodGroup).apiVersion,
-      (call[0] as { clusters: string[] }).clusters,
-    ]);
-    expect(asked).toEqual([
-      [V1BETA1, ['beta']],
-      [V1ALPHA3, []],
-      [V1ALPHA2, ['older']],
+    expect(useList.mock.calls.map(call => call[0])).toEqual([
+      {
+        namespace: ['default'],
+        clusters: ['beta', 'older'],
+        apiVersionByCluster: { beta: V1BETA1, older: V1ALPHA2 },
+      },
     ]);
   });
 
-  it('is null while a version is loading, then holds the items of every version', () => {
+  it('keeps a cluster named __proto__', () => {
+    const useList = vi
+      .spyOn(PodGroup, 'useList')
+      .mockReturnValue({ items: [], isLoading: false } as any);
+
+    renderHook(() => useListPerVersion(PodGroup, { [V1BETA1]: ['__proto__'] }));
+
+    const { clusters, apiVersionByCluster } = useList.mock.calls[0][0] as any;
+    expect(clusters).toEqual(['__proto__']);
+    expect(Object.hasOwn(apiVersionByCluster, '__proto__')).toBe(true);
+    expect(apiVersionByCluster['__proto__']).toBe(V1BETA1);
+  });
+
+  it('is null while the list is loading, then holds its items', () => {
     const beta = { metadata: { uid: 'beta' } };
     const older = { metadata: { uid: 'older' } };
-    let olderItems: unknown[] | null = null;
-    vi.spyOn(PodGroup, 'useList').mockImplementation(function (this: { apiVersion: string }) {
-      if (this.apiVersion === V1BETA1) return [[beta]] as any;
-      if (this.apiVersion === V1ALPHA2) return [olderItems] as any;
-      return [null] as any;
-    });
+    let list: { items: unknown[] | null; isLoading: boolean } = { items: null, isLoading: true };
+    vi.spyOn(PodGroup, 'useList').mockImplementation(() => list as any);
     const clustersByVersion = { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] };
 
     const { result, rerender } = renderHook(() => useListPerVersion(PodGroup, clustersByVersion));
 
     expect(result.current).toBeNull();
 
-    olderItems = [older];
+    list = { items: [beta, older], isLoading: false };
     rerender();
 
     expect(result.current).toEqual([beta, older]);
+  });
+
+  it('stays null while one cluster has its items and another is still loading', () => {
+    const beta = { metadata: { uid: 'beta' } };
+    vi.spyOn(PodGroup, 'useList').mockReturnValue({ items: [beta], isLoading: true } as any);
+
+    const { result } = renderHook(() =>
+      useListPerVersion(PodGroup, { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] })
+    );
+
+    expect(result.current).toBeNull();
+  });
+
+  it('is empty, not loading, while no cluster serves the resource', () => {
+    vi.spyOn(PodGroup, 'useList').mockReturnValue({ items: null, isLoading: true } as any);
+
+    const { result } = renderHook(() => useListPerVersion(PodGroup, {}));
+
+    expect(result.current).toEqual([]);
   });
 });
