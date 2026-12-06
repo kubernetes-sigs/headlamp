@@ -1167,6 +1167,55 @@ func TestWatcherReloadsChangedCertificateAuthorityFile(t *testing.T) {
 	}, 5*time.Second, 50*time.Millisecond)
 }
 
+// TestCredentialReloadKeepsProxyWhileCertificateAuthorityFileUnusable checks
+// that a reload while the CA file is missing, empty or only partly written,
+// as in an interrupted rotation, keeps the context and its working proxy
+// rather than removing it, and that the next reload uses the new CA.
+func TestCredentialReloadKeepsProxyWhileCertificateAuthorityFileUnusable(t *testing.T) {
+	tests := []struct {
+		name  string
+		spoil func(t *testing.T, caPath string)
+	}{
+		{name: "missing", spoil: func(t *testing.T, caPath string) {
+			t.Helper()
+			require.NoError(t, os.Remove(caPath))
+		}},
+		{name: "empty", spoil: func(t *testing.T, caPath string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(caPath, nil, 0o600))
+		}},
+		{name: "partly written", spoil: func(t *testing.T, caPath string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMIIB"), 0o600))
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kubeConfigPath, rotate := startCARotationServer(t)
+			caPath := filepath.Join(filepath.Dir(kubeConfigPath), "ca.crt")
+
+			store := kubeconfig.NewContextStore()
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+			require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store))
+
+			tt.spoil(t, caPath)
+
+			// The watcher reloads the contexts like this when the CA file changes.
+			// The reload may report that the context can't load from the file now,
+			// which the watcher logs.
+			_ = kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil)
+			require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store),
+				"the context and its proxy must be kept while the CA file can't be used")
+
+			rotate()
+
+			require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+			require.Equal(t, http.StatusOK, proxyStatusThroughContext(t, store))
+		})
+	}
+}
+
 // TestCredentialReloadSendsRotatedToken checks that once the watcher reloads
 // the contexts after a token file changes, the proxy sends the new token.
 func TestCredentialReloadSendsRotatedToken(t *testing.T) {
