@@ -35,6 +35,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -74,6 +75,14 @@ func TestClusterScopedDrainStatelessUserIsolation(t *testing.T) { //nolint:funle
 		require.Equal(t, "Bearer user-a-token", token)
 
 		switch r.URL.Path {
+		case "/api/v1/nodes":
+			w.WriteHeader(http.StatusOK)
+
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+
+			<-r.Context().Done()
 		case "/api/v1/nodes/test-node":
 			require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-node"},
@@ -152,6 +161,17 @@ func TestClusterScopedDrainStatelessUserIsolation(t *testing.T) { //nolint:funle
 
 			return result.ID == user.wantStatus
 		}, 2*time.Second, 10*time.Millisecond)
+		require.Eventually(t, func() bool {
+			running := false
+
+			cfg.activeDrains.Range(func(_, _ any) bool {
+				running = true
+
+				return false
+			})
+
+			return !running
+		}, 2*time.Second, 10*time.Millisecond)
 	}
 
 	// Check both results after both drains finish so a shared cache key cannot pass.
@@ -168,14 +188,27 @@ func TestClusterScopedDrainStatelessUserIsolation(t *testing.T) { //nolint:funle
 		require.Equal(t, "main", result.Cluster)
 	}
 
-	require.Len(t, requests, 4)
-	require.Equal(t, "Bearer user-a-token", <-requests)
-	require.Equal(t, "Bearer user-a-token", <-requests)
-	require.Equal(t, "Bearer user-a-token", <-requests)
-	require.Equal(t, "Bearer user-b-token", <-requests)
+	require.Eventually(t, func() bool { return len(requests) == 8 },
+		2*time.Second, 10*time.Millisecond)
+
+	credentials := make([]string, 0, 8)
+	for range 8 {
+		credentials = append(credentials, <-requests)
+	}
+
+	assert.ElementsMatch(t, []string{
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-a-token",
+		"Bearer user-b-token",
+	}, credentials)
 }
 
-func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // credential boundary integration table.
+func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen,gocognit // credential boundary integration.
 	for _, tc := range []struct {
 		name        string
 		source      int
@@ -207,6 +240,14 @@ func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // creden
 				w.Header().Set("Content-Type", "application/json")
 
 				switch r.URL.Path {
+				case "/api/v1/nodes":
+					w.WriteHeader(http.StatusOK)
+
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+
+					<-r.Context().Done()
 				case "/api/v1/nodes/test-node":
 					require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{
 						ObjectMeta: metav1.ObjectMeta{Name: "test-node"},
@@ -279,7 +320,10 @@ func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // creden
 				return err == nil && value == "success"
 			}, 2*time.Second, 10*time.Millisecond)
 
-			for range 3 {
+			require.Eventually(t, func() bool { return len(requests) >= 5 },
+				2*time.Second, 10*time.Millisecond)
+
+			for range 5 {
 				require.Equal(t, "Bearer "+tc.wantToken, <-requests)
 			}
 
@@ -365,10 +409,25 @@ func TestClusterScopedDrainRefreshesUserToken(t *testing.T) { //nolint:funlen //
 		require.Equal(t, "Bearer renewed-user-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 
-		if r.URL.Path == "/api/v1/pods" {
+		switch {
+		case r.URL.Path == "/api/v1/pods":
 			require.NoError(t, json.NewEncoder(w).Encode(corev1.PodList{}))
-		} else {
-			require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node"}}))
+		case r.URL.Query().Get("watch") == "true":
+			w.WriteHeader(http.StatusOK)
+
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+
+			<-r.Context().Done()
+		case r.Method == http.MethodPut:
+			require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-node", ResourceVersion: "2"},
+			}))
+		default:
+			require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-node", ResourceVersion: "1"},
+			}))
 		}
 	}))
 	t.Cleanup(kubeAPI.Close)
