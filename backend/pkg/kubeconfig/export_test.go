@@ -72,3 +72,15 @@ func (rt *ExecCredentialRetryRoundTripper) RoundTrip(req *http.Request) (*http.R
 
 	return retryRT.RoundTrip(req)
 }
+
+// ImpersonatingRoundTripper is exported for testing.
+type ImpersonatingRoundTripper struct {
+	Base roundTripperInterface
+}
+
+// RoundTrip implements the http.RoundTripper interface.
+func (rt *ImpersonatingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	irt := &impersonatingRoundTripper{base: rt.Base}
+
+	return irt.RoundTrip(req)
+}

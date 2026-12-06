@@ -2178,6 +2178,42 @@ func TestIdentityFromClaims_FiltersSystemPrefixedGroups(t *testing.T) {
 	assert.NotContains(t, identity.Groups, "system:masters")
 }
 
+func TestIdentityFromClaims_RejectsWhitespacePaddedSystemUsername(t *testing.T) {
+	t.Parallel()
+
+	// A leading space defeats a raw strings.HasPrefix(username, "system:") check, but an HTTP
+	// header value (Impersonate-User) has its surrounding whitespace stripped on the wire, so an
+	// unfiltered " system:serviceaccount:..." claim would still arrive at the API server as the
+	// exact reserved identity. The claim must be rejected after trimming, not before.
+	claims := map[string]interface{}{
+		"preferred_username": " system:serviceaccount:kube-system:cluster-admin-sa",
+		"groups":             []interface{}{"dev"},
+		"exp":                float64(time.Now().Add(time.Hour).Unix()),
+	}
+
+	_, err := auth.IdentityFromClaims(
+		claims, auth.CompileJMESPaths("preferred_username"), auth.CompileJMESPaths("groups"))
+	require.Error(t, err, "a leading space must not let a reserved username claim through")
+}
+
+func TestIdentityFromClaims_FiltersWhitespacePaddedSystemGroup(t *testing.T) {
+	t.Parallel()
+
+	// Same gap as the username case above, for the groups claim: " system:masters" must be
+	// filtered exactly like "system:masters", because the header value it would otherwise
+	// become (Impersonate-Group) loses the leading space on the wire.
+	claims := map[string]interface{}{
+		"email":  "alice@example.com",
+		"groups": []interface{}{" system:masters", "dev"},
+		"exp":    float64(time.Now().Add(time.Hour).Unix()),
+	}
+
+	identity, err := auth.IdentityFromClaims(claims, auth.CompileJMESPaths("email"), auth.CompileJMESPaths("groups"))
+	require.NoError(t, err)
+	assert.NotContains(t, identity.Groups, "system:masters")
+	assert.NotContains(t, identity.Groups, " system:masters")
+}
+
 func TestIdentityFromClaims_MissingUsernameClaim(t *testing.T) {
 	t.Parallel()
 

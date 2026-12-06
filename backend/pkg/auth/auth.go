@@ -733,7 +733,15 @@ const reservedAuthenticatedGroup = "system:authenticated"
 func IdentityFromClaims(
 	claims map[string]interface{}, usernamePaths, groupsPaths CompiledPaths,
 ) (kubeconfig.Impersonation, error) {
-	username := stringValueFromJMESPaths(claims, usernamePaths)
+	// Trimmed before the reserved-prefix check, and the trimmed value is what gets returned:
+	// an HTTP header value (Impersonate-User/-Group, both on a plain proxied request and on a
+	// WebSocket dial) has its surrounding whitespace stripped on the wire by net/http's own
+	// header writer, so an untrimmed claim like " system:masters" would pass this check (it
+	// does not have the raw "system:" prefix) but still arrive at the API server as the exact
+	// reserved identity once serialized -- granting it if Headlamp's own service account has
+	// RBAC permission to impersonate that name. Checking and returning the same, trimmed string
+	// closes that gap for every caller that serializes this Impersonation value.
+	username := strings.TrimSpace(stringValueFromJMESPaths(claims, usernamePaths))
 	if username == "" {
 		return kubeconfig.Impersonation{}, errors.New("could not resolve username claim")
 	}
@@ -761,7 +769,12 @@ func IdentityFromClaims(
 	deduplicatedGroups := make([]string, 0, len(groups)+1)
 	hasAuthenticatedGroup := false
 
-	for _, group := range groups {
+	for _, rawGroup := range groups {
+		group := strings.TrimSpace(rawGroup)
+		if group == "" {
+			continue
+		}
+
 		if group != reservedAuthenticatedGroup && strings.HasPrefix(group, reservedIdentityPrefix) {
 			continue
 		}
