@@ -27,7 +27,9 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/internal/testutil"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
@@ -251,6 +253,145 @@ func TestAccessibleNamespacesInvalidUserToken(t *testing.T) {
 	router := setupAccessibleNamespacesTest(t, true, kubeconfig.InCluster, server.URL)
 
 	rr := getAccessibleNamespaces(router, "wrong-token")
+
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+}
+
+// fakeImpersonatedSSARServer answers SelfSubjectAccessReviews for the impersonation path: it
+// only accepts Headlamp's own service-account bearer token (a raw OIDC token passed straight
+// through is rejected, exactly as the real API server would reject it -- there is no OIDC
+// authenticator configured for it under --oidc-use-impersonation) and authorizes "list pods" in
+// team-a only for the exact impersonated identity this test verifies.
+func fakeImpersonatedSSARServer(t *testing.T, sawWrongCredential *atomic.Bool) *httptest.Server {
+	t.Helper()
+
+	// Uses TLS (not a plain httptest.NewServer): client-go's clientcmd deliberately refuses to
+	// send a TokenFile-resolved bearer token over a non-TLS connection, so a plain HTTP fake
+	// server here would make every request arrive with no Authorization header at all,
+	// regardless of whether the handler code is correct.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testServiceAccountToken {
+			sawWrongCredential.Store(true)
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		if r.Method != http.MethodPost || r.URL.Path != "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		obj, _, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		review, ok := obj.(*authorizationv1.SelfSubjectAccessReview)
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		attrs := review.Spec.ResourceAttributes
+		review.Status.Allowed = attrs != nil && attrs.Namespace == "team-a" && attrs.Resource == "pods" &&
+			r.Header.Get("Impersonate-User") == "alice@example.com"
+
+		review.APIVersion = "authorization.k8s.io/v1"
+		review.Kind = "SelfSubjectAccessReview"
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(review)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// TestAccessibleNamespaces_UsesImpersonatedIdentityWhenEnabled locks in a fix for a gap where
+// enabling --oidc-use-impersonation broke this endpoint entirely: requireUserAuthentication
+// stopped normalizing the request's credentials for an impersonation-eligible context (see its
+// own doc comment), so requestBearerToken(r) found nothing and every request -- cookie-backed or
+// not -- was rejected with 401 before namespace discovery ever ran. This verifies discovery now
+// resolves the verified impersonated identity itself and checks access AS that identity, on
+// Headlamp's own service-account credential, never passing the caller's raw OIDC token to the
+// API server directly.
+func TestAccessibleNamespaces_UsesImpersonatedIdentityWhenEnabled(t *testing.T) {
+	var sawWrongCredential atomic.Bool
+
+	server := fakeImpersonatedSSARServer(t, &sawWrongCredential)
+	issuer := testutil.NewFakeOIDCIssuer(t)
+
+	router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, server.URL,
+		func(cfg *HeadlampConfig) {
+			cfg.OidcUseImpersonation = true
+			cfg.OidcClientID = testOidcClientID
+			cfg.OidcIdpIssuerURL = issuer.URL
+			cfg.MeUsernamePaths = "email"
+			cfg.MeGroupsPaths = "groups"
+			cfg.Cache = cache.New[interface{}]()
+		},
+		"team-a", "team-b")
+
+	token := issuer.Sign(t, impersonationTestClaims(issuer.URL, map[string]interface{}{
+		"email":  "alice@example.com",
+		"groups": []interface{}{"dev"},
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/accessible-namespaces", nil)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName("main") + ".0",
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var result nsdiscovery.Result
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+	assert.Equal(t, nsdiscovery.StatusRestricted, result.Status)
+	assert.Equal(t, []string{"team-a"}, result.Namespaces)
+	assert.False(t, sawWrongCredential.Load(),
+		"discovery must use Headlamp's own service account, never the caller's raw token")
+}
+
+// TestAccessibleNamespaces_ImpersonationVerificationFailureIsUnauthorized locks in the strict
+// side of the same fix: when impersonation applies but the identity cannot be verified (unlike
+// the port-forward list/by-id routes, this is identity-scoped from the start), the request must
+// be rejected outright rather than falling back to using the caller's raw token directly.
+func TestAccessibleNamespaces_ImpersonationVerificationFailureIsUnauthorized(t *testing.T) {
+	issuer := testutil.NewFakeOIDCIssuer(t)
+
+	router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, "https://unused.invalid",
+		func(cfg *HeadlampConfig) {
+			cfg.OidcUseImpersonation = true
+			cfg.OidcClientID = testOidcClientID
+			cfg.OidcIdpIssuerURL = issuer.URL
+			cfg.MeUsernamePaths = "email"
+			cfg.MeGroupsPaths = "groups"
+			cfg.Cache = cache.New[interface{}]()
+		},
+		"team-a", "team-b")
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/accessible-namespaces", nil)
+	req.Header.Set("Authorization", "Bearer not-a-valid-oidc-token")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
 
 	assert.Equal(t, http.StatusUnauthorized, rr.Code)
 }

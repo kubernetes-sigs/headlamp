@@ -114,26 +114,6 @@ func userClientForContext(kContext *kubeconfig.Context, token string, qps float6
 	return kubernetes.NewForConfig(conf)
 }
 
-// accessibleNamespacesClients returns the service account client that lists
-// namespace names and the client that checks access with the user's token.
-func accessibleNamespacesClients(
-	kContext *kubeconfig.Context,
-	token string,
-	qps float64,
-) (kubernetes.Interface, kubernetes.Interface, error) {
-	userClient, err := newUserClient(kContext, token, qps)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	lister, err := namespaceListerClient()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return lister, userClient, nil
-}
-
 // handleAccessibleNamespaces returns the namespaces the requesting user can
 // access. Only namespace names are read with the service account; access is
 // checked per namespace with the user's token.
@@ -165,18 +145,15 @@ func (c *HeadlampConfig) handleAccessibleNamespaces(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// authenticatedHandler already put the token the cluster API proxy would
-	// use (proxy-auth header, Authorization, then cookie) into Authorization,
-	// so discovery evaluates the identity the following Kubernetes requests use.
-	token := requestBearerToken(r)
-	if token == "" {
-		http.Error(w, "user authentication is required", http.StatusUnauthorized)
+	userClient, cacheKeyIdentity, err := c.accessibleNamespacesUserClient(w, r, clusterName, kContext)
+	if err != nil {
+		// The response (401/400, as appropriate) is already written.
 		return
 	}
 
-	lister, userClient, err := accessibleNamespacesClients(kContext, token, c.namespaceDiscoveryQPS())
+	lister, err := namespaceListerClient()
 	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err, "creating discovery clients")
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName}, err, "creating discovery clients")
 		http.Error(w, "namespace discovery is not available", http.StatusInternalServerError)
 
 		return
@@ -187,13 +164,72 @@ func (c *HeadlampConfig) handleAccessibleNamespaces(w http.ResponseWriter, r *ht
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), c.namespaceDiscoveryTimeout())
 	defer cancel()
 
-	result, err := namespaceDiscoverer.Discover(ctx, nsdiscovery.CacheKey(contextKey, token), lister, userClient)
+	cacheKey := nsdiscovery.CacheKey(contextKey, cacheKeyIdentity)
+
+	result, err := namespaceDiscoverer.Discover(ctx, cacheKey, lister, userClient)
 	if err != nil {
 		writeAccessibleNamespacesError(ctx, w, clusterName, err)
 		return
 	}
 
 	writeAccessibleNamespaces(w, result)
+}
+
+// accessibleNamespacesUserClient returns the client namespace discovery uses to check each
+// namespace's access, and a value identifying the caller for Discover's result cache.
+//
+// For an impersonation-eligible context it verifies the identity the same way the cluster API
+// proxy does (c.impersonationForRequest) and builds a client that authenticates with Headlamp's
+// own service-account credential while impersonating that verified identity. It never passes the
+// caller's own OIDC token straight to the API server: under --oidc-use-impersonation the API
+// server has no reason to trust that token directly (there is no OIDC authenticator configured
+// for it at all -- Headlamp's own verified identity plus its service account's "impersonate"
+// RBAC grant is what authorizes acting as the user), so doing that would fail every such request
+// outright, exactly the gap this fixes. Every other context keeps the previous behavior: the
+// caller's own bearer token, and nothing else, matching what the cluster API proxy sends
+// upstream for it.
+//
+// On failure the response is already written and the returned error is non-nil only to tell the
+// caller to stop.
+func (c *HeadlampConfig) accessibleNamespacesUserClient(
+	w http.ResponseWriter, r *http.Request, clusterName string, kContext *kubeconfig.Context,
+) (kubernetes.Interface, string, error) {
+	impersonation, err := c.impersonationForRequest(w, r, clusterName, kContext)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+		return nil, "", err
+	}
+
+	if impersonation != nil {
+		userClient, err := kContext.WithImpersonation(*impersonation).ClientSetWithToken("")
+		if err != nil {
+			http.Error(w, "namespace discovery is not available", http.StatusInternalServerError)
+
+			return nil, "", err
+		}
+
+		return userClient, impersonation.Username + "\x00" + strings.Join(impersonation.Groups, ","), nil
+	}
+
+	// authenticatedHandler already put the token the cluster API proxy would
+	// use (proxy-auth header, Authorization, then cookie) into Authorization,
+	// so discovery evaluates the identity the following Kubernetes requests use.
+	token := requestBearerToken(r)
+	if token == "" {
+		http.Error(w, "user authentication is required", http.StatusUnauthorized)
+
+		return nil, "", errUserAuthRequired
+	}
+
+	userClient, err := newUserClient(kContext, token, c.namespaceDiscoveryQPS())
+	if err != nil {
+		http.Error(w, "namespace discovery is not available", http.StatusInternalServerError)
+
+		return nil, "", err
+	}
+
+	return userClient, token, nil
 }
 
 // writeAccessibleNamespacesError maps a discovery error to an HTTP status and
@@ -205,13 +241,13 @@ func writeAccessibleNamespacesError(ctx context.Context, w http.ResponseWriter, 
 	if timedOut {
 		status = http.StatusGatewayTimeout
 
-		logger.Log(logger.LevelWarn, map[string]string{"cluster": clusterName}, err,
+		logger.Log(logger.LevelWarn, map[string]string{logFieldCluster: clusterName}, err,
 			"namespace discovery hit its time limit; a run needs up to 5 access reviews per namespace, "+
 				"raise -namespace-discovery-qps or -namespace-discovery-timeout for clusters with many namespaces")
 	}
 
 	if status >= http.StatusInternalServerError && !timedOut {
-		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err, "discovering namespaces")
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName}, err, "discovering namespaces")
 	}
 
 	http.Error(w, http.StatusText(status), status)
