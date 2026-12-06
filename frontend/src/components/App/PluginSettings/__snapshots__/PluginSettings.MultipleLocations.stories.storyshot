@@ -423,7 +423,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/awesome-plugin/development"
                       >
                         awesome-plugin
@@ -464,7 +464,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/awesome-plugin"
                     >
                       Unknown
@@ -495,7 +495,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/awesome-plugin/user"
                       >
                         awesome-plugin
@@ -536,7 +536,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/awesome-plugin"
                     >
                       Unknown
@@ -569,7 +569,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/awesome-plugin/shipped"
                       >
                         awesome-plugin
@@ -610,7 +610,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/awesome-plugin"
                     >
                       Unknown
@@ -643,7 +643,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/custom-plugin/user"
                       >
                         custom-plugin
@@ -675,7 +675,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/custom-plugin"
                     >
                       Unknown
@@ -706,7 +706,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/default-plugin/shipped"
                       >
                         default-plugin
@@ -738,7 +738,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://headlamp.dev/plugins/default"
                     >
                       Unknown
@@ -769,7 +769,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/dev-only-plugin/development"
                       >
                         dev-only-plugin
@@ -801,7 +801,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/dev-only"
                     >
                       Unknown
@@ -832,7 +832,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/flexible-plugin/development"
                       >
                         flexible-plugin
@@ -873,7 +873,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/flexible-plugin"
                     >
                       Unknown
@@ -904,7 +904,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/flexible-plugin/user"
                       >
                         flexible-plugin
@@ -945,7 +945,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/flexible-plugin"
                     >
                       Unknown
@@ -976,7 +976,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/flexible-plugin/shipped"
                       >
                         flexible-plugin
@@ -1017,7 +1017,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/flexible-plugin"
                     >
                       Unknown
@@ -1050,7 +1050,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/monitoring-plugin/user"
                       >
                         monitoring-plugin
@@ -1091,7 +1091,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/monitoring-plugin"
                     >
                       Unknown
@@ -1122,7 +1122,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/monitoring-plugin/shipped"
                       >
                         monitoring-plugin
@@ -1163,7 +1163,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/monitoring-plugin"
                     >
                       Unknown
