@@ -235,6 +235,34 @@ func TestHandlePortForwardReadiness(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, RUNNING, pfDetails.Status)
 	})
+
+	// TestHandlePortForwardReadiness/ready_but_identity_already_expired locks in a fix for the
+	// gap the periodic ticker alone could not close: readyChan is already signalled (buffered,
+	// sent before the call) and the identity's expiry is already in the past, so the two can
+	// race in the select with no tick having fired yet. Before the fix, the readyChan case
+	// never checked expiry at all, so this would have returned success and flipped the tunnel to
+	// RUNNING despite the identity being expired from the very start of the wait.
+	t.Run("ready_but_identity_already_expired", func(t *testing.T) {
+		pfDetails := &portForward{
+			ID:                   "id",
+			Cluster:              "cluster",
+			closeChan:            make(chan struct{}, 1),
+			Status:               RUNNING,
+			impersonationExpiry:  time.Now().Add(-time.Minute),
+			impersonatedUsername: "alice@example.com",
+		}
+
+		readyChan := make(chan struct{}, 1)
+		readyChan <- struct{}{}
+
+		forwardErrChan := make(chan error, 1)
+
+		err := handlePortForwardReadiness(c, pfDetails, readyChan, errOut, logParams, forwardErrChan)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "expired")
+		assert.Equal(t, STOPPED, pfDetails.Status)
+	})
 }
 
 // TestPortforwardKeyGenerator tests portforwardKeyGenerator function.
