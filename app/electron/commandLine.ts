@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import fs from 'node:fs';
 import yargs from 'yargs';
 import { isProtocolUrl } from './protocol';
 
@@ -56,12 +57,22 @@ export function parseCommandLine(argv: string[], onListPlugins: () => void) {
 }
 
 export function kubeconfigFromCommandLine(
-  kubeconfig: unknown,
+  args: { kubeconfig?: unknown; _?: unknown[] },
   protocolScheme: string
 ): string | undefined {
-  if (typeof kubeconfig !== 'string' || kubeconfig === '') {
-    return undefined;
-  }
+  return [args.kubeconfig, ...(args._ ?? [])].find(
+    (value): value is string =>
+      typeof value === 'string' &&
+      value !== '' &&
+      !isProtocolUrl(value, protocolScheme) &&
+      !isDirectory(value)
+  );
+}
 
-  return isProtocolUrl(kubeconfig, protocolScheme) ? undefined : kubeconfig;
+function isDirectory(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).isDirectory();
+  } catch {
+    return false;
+  }
 }

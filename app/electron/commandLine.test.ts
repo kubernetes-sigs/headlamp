@@ -51,18 +51,36 @@ describe('parseCommandLine', () => {
 });
 
 describe('kubeconfigFromCommandLine', () => {
-  it('returns a kubeconfig path', () => {
-    expect(kubeconfigFromCommandLine('/tmp/my-kubeconfig', 'headlamp')).toBe('/tmp/my-kubeconfig');
+  function kubeconfigFor(argv: string[]) {
+    return kubeconfigFromCommandLine(parseCommandLine(argv, vi.fn()), 'headlamp');
+  }
+
+  it('returns a kubeconfig path given as an argument or with --kubeconfig', () => {
+    expect(kubeconfigFor(['/tmp/my-kubeconfig'])).toBe('/tmp/my-kubeconfig');
+    expect(kubeconfigFor(['--kubeconfig', '/tmp/my-kubeconfig'])).toBe('/tmp/my-kubeconfig');
   });
 
   it('ignores a protocol URL that launched the app', () => {
-    expect(
-      kubeconfigFromCommandLine('headlamp://oauth/callback?code=abc', 'headlamp')
-    ).toBeUndefined();
+    expect(kubeconfigFor(['headlamp://oauth/callback?code=abc'])).toBeUndefined();
   });
 
-  it('ignores a missing or empty value', () => {
-    expect(kubeconfigFromCommandLine(undefined, 'headlamp')).toBeUndefined();
-    expect(kubeconfigFromCommandLine('', 'headlamp')).toBeUndefined();
+  it('ignores the app directory when electron is started with flags before it', () => {
+    expect(kubeconfigFor(['--remote-debugging-port=0', '.'])).toBeUndefined();
+    expect(kubeconfigFor([__dirname])).toBeUndefined();
+  });
+
+  it('uses the kubeconfig path that follows the app directory', () => {
+    expect(kubeconfigFor(['--remote-debugging-port=0', '.', '/tmp/my-kubeconfig'])).toBe(
+      '/tmp/my-kubeconfig'
+    );
+  });
+
+  it('keeps a kubeconfig path that does not exist yet, so the backend reports it', () => {
+    expect(kubeconfigFor(['/tmp/missing-kubeconfig'])).toBe('/tmp/missing-kubeconfig');
+  });
+
+  it('returns nothing when no path is given', () => {
+    expect(kubeconfigFor([])).toBeUndefined();
+    expect(kubeconfigFor(['--headless'])).toBeUndefined();
   });
 });

@@ -838,7 +838,7 @@ async function startServer(
     '--app-name',
     productMetadata?.backendAppName ?? app.getName(),
   ];
-  const kubeconfig = kubeconfigFromCommandLine(args.kubeconfig, protocolScheme);
+  const kubeconfig = kubeconfigFromCommandLine(args, protocolScheme);
   if (kubeconfig) {
     serverArgs = serverArgs.concat(['--kubeconfig', kubeconfig]);
   }
