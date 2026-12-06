@@ -135,9 +135,12 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
 
     if (item.spec.strategy.type === 'RollingUpdate') {
       const rollingUpdate = item.spec.strategy.rollingUpdate;
+      if (rollingUpdate?.maxUnavailable === undefined && rollingUpdate?.maxSurge === undefined) {
+        return item.spec.strategy.type;
+      }
       return t('RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}', {
-        maxUnavailable: rollingUpdate.maxUnavailable,
-        maxSurge: rollingUpdate.maxSurge,
+        maxUnavailable: rollingUpdate?.maxUnavailable ?? '-',
+        maxSurge: rollingUpdate?.maxSurge ?? '-',
       });
     }
 
@@ -147,7 +150,7 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
   function showReplicas(item: Workload) {
     return (
       item.kind === 'Deployment' &&
-      (item.spec?.status?.replicas !== undefined || item.spec?.replicas !== undefined)
+      (item.status?.replicas !== undefined || item.spec?.replicas !== undefined)
     );
   }
 
@@ -158,11 +161,11 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
 
     // The API omits status counts that are 0, so read a missing count as 0.
     let values: { [key: string]: string } = {
-      [t('translation|Desired', { context: 'replicas' })]: item.spec.replicas,
-      [t('translation|Ready', { context: 'replicas' })]: item.status.readyReplicas ?? 0,
-      [t('translation|Up to date', { context: 'replicas' })]: item.status.updatedReplicas ?? 0,
-      [t('translation|Available', { context: 'replicas' })]: item.status.availableReplicas ?? 0,
-      [t('translation|Total')]: item.status.replicas ?? 0,
+      [t('translation|Desired', { context: 'replicas' })]: item.spec?.replicas,
+      [t('translation|Ready', { context: 'replicas' })]: item.status?.readyReplicas ?? 0,
+      [t('translation|Up to date', { context: 'replicas' })]: item.status?.updatedReplicas ?? 0,
+      [t('translation|Available', { context: 'replicas' })]: item.status?.availableReplicas ?? 0,
+      [t('translation|Total')]: item.status?.replicas ?? 0,
     };
 
     const validEntries = Object.entries(values).filter(
@@ -238,11 +241,11 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
           {
             name: t('Strategy Type'),
             value: renderUpdateStrategy(item),
-            hide: !item.spec.strategy,
+            hide: !item.spec?.strategy,
           },
           {
             name: t('Selector'),
-            value: item.spec.selector && (
+            value: item.spec?.selector?.matchLabels && (
               <MetadataDictGrid
                 dict={item.spec.selector.matchLabels as { [key: string]: string }}
               />
