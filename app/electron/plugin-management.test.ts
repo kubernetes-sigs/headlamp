@@ -36,11 +36,13 @@ import {
   isExistingDirectory,
   isPathWithinDirectory,
   normalizeChecksum,
+  PLUGIN_INSTALLATION_RECEIPTS_PATH,
   PluginManager,
   preparePluginExecutable,
   preparePluginScript,
   recordPluginExecutableIntegrity,
   recordPluginInstallationIntegrity,
+  removePluginInstallationReceipt,
   removePreparedPluginExecutable,
   removePreparedPluginScript,
   resolveExtraFilePath,
@@ -128,6 +130,26 @@ describe('plugin installation integrity', () => {
     expect(
       JSON.parse(fs.readFileSync(path.join(bundle, 'package.json'), 'utf8')).headlampPluginIntegrity
     ).toBeUndefined();
+  });
+
+  it('removes a receipt via a symlinked path even after the bundle is deleted', async () => {
+    const { root, receiptFile } = fixture();
+    const realInventory = path.join(root, 'real-inventory');
+    const symlinkInventory = path.join(root, 'link-inventory');
+    const realBundle = path.join(realInventory, 'sample-plugin');
+    const symlinkBundle = path.join(symlinkInventory, 'sample-plugin');
+
+    fs.mkdirSync(realBundle, { recursive: true });
+    fs.writeFileSync(path.join(realBundle, 'package.json'), '{"name":"@headlamp-k8s/minikube"}');
+    fs.symlinkSync(realInventory, symlinkInventory, 'junction');
+
+    await recordPluginInstallationIntegrity(symlinkBundle, identity, receiptFile);
+    expect(JSON.parse(fs.readFileSync(receiptFile, 'utf8')).receipts).toHaveLength(1);
+
+    fs.rmSync(symlinkBundle, { recursive: true, force: true });
+    removePluginInstallationReceipt(symlinkBundle, receiptFile);
+
+    expect(JSON.parse(fs.readFileSync(receiptFile, 'utf8')).receipts).toEqual([]);
   });
 
   it('rejects modified files and receipt-less legacy installations', async () => {
@@ -648,6 +670,49 @@ describe('PluginManager', () => {
     }
     if (fs.existsSync(testDataDir)) {
       fs.rmSync(testDataDir, { recursive: true });
+    }
+  }, 30000);
+
+  it('removes the installation receipt when uninstalling from a symlinked directory', async () => {
+    const testDataDir = getUniqueTestDir(TEST_DATA_BASE_DIR, 'uninstall-symlink-data');
+    const realPluginsDir = getUniqueTestDir(PLUGIN_DEST_BASE_DIR, 'uninstall-symlink-real');
+    const symlinkPluginsDir = `${realPluginsDir}-link`;
+
+    fs.mkdirSync(realPluginsDir, { recursive: true });
+    fs.symlinkSync(realPluginsDir, symlinkPluginsDir, 'junction');
+
+    try {
+      await createMinimalPluginTarball(testDataDir);
+      mockArtifactHubAPIWithoutPlatformSpecific(testDataDir);
+
+      const pluginURL = 'https://artifacthub.io/packages/headlamp/test-repo/headlamp_minikube';
+      await PluginManager.install(pluginURL, symlinkPluginsDir, HEADLAMP_VERSION, null, null);
+
+      const pluginDir = path.join(symlinkPluginsDir, 'headlamp_minikube');
+      const canonicalInventory = fs.realpathSync(realPluginsDir);
+
+      const readMatchingReceipts = () => {
+        if (!fs.existsSync(PLUGIN_INSTALLATION_RECEIPTS_PATH)) {
+          return [];
+        }
+        const parsed = JSON.parse(fs.readFileSync(PLUGIN_INSTALLATION_RECEIPTS_PATH, 'utf8'));
+        return (parsed.receipts || []).filter(
+          (receipt: { inventoryPath: string; bundleName: string }) =>
+            receipt.inventoryPath === canonicalInventory &&
+            receipt.bundleName === 'headlamp_minikube'
+        );
+      };
+
+      expect(readMatchingReceipts()).toHaveLength(1);
+
+      PluginManager.uninstall('headlamp_minikube', symlinkPluginsDir, null);
+
+      expect(fs.existsSync(pluginDir)).toBe(false);
+      expect(readMatchingReceipts()).toHaveLength(0);
+    } finally {
+      fs.rmSync(symlinkPluginsDir, { recursive: true, force: true });
+      fs.rmSync(realPluginsDir, { recursive: true, force: true });
+      fs.rmSync(testDataDir, { recursive: true, force: true });
     }
   }, 30000);
 
