@@ -20,9 +20,10 @@ import _ from 'lodash';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import { labelSelectorToQuery, useCluster } from '../../lib/k8s';
+import { useCluster } from '../../lib/k8s';
 import Endpoint from '../../lib/k8s/endpoints';
 import EndpointSlice from '../../lib/k8s/endpointSlices';
+import { labelSelectorToQuery } from '../../lib/k8s/labelSelector';
 import Service, { KubeServicePort } from '../../lib/k8s/service';
 import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Empty from '../common/EmptyContent';
@@ -153,7 +154,15 @@ export default function ServiceDetails(props: {
           },
           {
             name: t('Selector'),
-            value: <MetadataDictGrid dict={item.spec?.selector} />,
+            value: (
+              <MetadataDictGrid
+                activeCluster={item.cluster}
+                dict={item.spec?.selector}
+                labelFilterNamespace={item.metadata.namespace}
+                labelFilterRoute="pods"
+                labelSelector={labelSelectorToQuery({ matchLabels: item.spec?.selector })}
+              />
+            ),
           },
         ]
       }

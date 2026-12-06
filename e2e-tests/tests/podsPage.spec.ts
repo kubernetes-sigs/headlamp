@@ -90,6 +90,10 @@ test('loads the next page of pods', async ({ page }) => {
     });
   });
 
+  await page.routeWebSocket('**', () => {
+    // Keep watches open without sending mocked resource versions to the live cluster.
+  });
+
   await headlampPage.navigateTopage('/c/test/pods', /Pods/);
 
   await expect(page.getByRole('link', { name: 'pod-0', exact: true })).toBeVisible();
