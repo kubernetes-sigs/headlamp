@@ -1030,19 +1030,8 @@ func (m *Multiplexer) processClientMessage(
 	lockClientConn *WSConnLock,
 	msg Message,
 ) {
-	// Check if it's a close message
 	if msg.Type == "CLOSE" {
-		if !m.CloseConnection(msg.ClusterID, msg.Path, msg.UserID, msg.Query) {
-			statusData := []byte(`{"state":"closed","error":""}`)
-			_ = lockClientConn.WriteJSON(Message{
-				ClusterID: msg.ClusterID,
-				Path:      msg.Path,
-				Query:     msg.Query,
-				UserID:    msg.UserID,
-				Data:      string(statusData),
-				Type:      "STATUS",
-			})
-		}
+		m.handleCloseMessage(lockClientConn, msg)
 
 		return
 	}
@@ -1060,20 +1049,61 @@ func (m *Multiplexer) processClientMessage(
 		return
 	}
 
+	tokenPtr, impersonation, ok := m.resolveMessageIdentity(r, lockClientConn, msg)
+	if !ok {
+		return
+	}
+
+	conn, err := m.getOrCreateConnection(msg, lockClientConn, tokenPtr, impersonation)
+	if err != nil {
+		m.handleConnectionError(lockClientConn, msg, err)
+
+		return
+	}
+
+	if conn.Status.State == StateConnected {
+		_ = m.writeMessageToCluster(conn, []byte(msg.Data))
+	}
+}
+
+// handleCloseMessage closes the connection msg names, telling the client only when it was not
+// already gone (CloseConnection returning false).
+func (m *Multiplexer) handleCloseMessage(lockClientConn *WSConnLock, msg Message) {
+	if m.CloseConnection(msg.ClusterID, msg.Path, msg.UserID, msg.Query) {
+		return
+	}
+
+	statusData := []byte(`{"state":"closed","error":""}`)
+	_ = lockClientConn.WriteJSON(Message{
+		ClusterID: msg.ClusterID,
+		Path:      msg.Path,
+		Query:     msg.Query,
+		UserID:    msg.UserID,
+		Data:      string(statusData),
+		Type:      "STATUS",
+	})
+}
+
+// resolveMessageIdentity resolves the token and impersonated identity to connect msg's cluster
+// under. On failure it reports the error to the client itself (and, for an impersonation
+// failure, closes the socket -- see below) and returns ok=false, so the caller only needs to
+// return.
+func (m *Multiplexer) resolveMessageIdentity(
+	r *http.Request, lockClientConn *WSConnLock, msg Message,
+) (tokenPtr *string, impersonation *kubeconfig.Impersonation, ok bool) {
 	token, err := auth.GetTokenFromCookie(r, msg.ClusterID)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: msg.ClusterID}, err, "getting token from cookie")
 		m.sendClientError(lockClientConn, msg.ClusterID, msg.Path, msg.Query, msg.UserID, err)
 
-		return
+		return nil, nil, false
 	}
 
-	var tokenPtr *string
 	if token != "" {
 		tokenPtr = &token
 	}
 
-	impersonation, err := m.impersonationForMessage(r, msg)
+	impersonation, err = m.impersonationForMessage(r, msg)
 	if err != nil {
 		m.sendClientError(lockClientConn, msg.ClusterID, msg.Path, msg.Query, msg.UserID, err)
 
@@ -1088,19 +1118,10 @@ func (m *Multiplexer) processClientMessage(
 
 		_ = lockClientConn.Close()
 
-		return
+		return nil, nil, false
 	}
 
-	conn, err := m.getOrCreateConnection(msg, lockClientConn, tokenPtr, impersonation)
-	if err != nil {
-		m.handleConnectionError(lockClientConn, msg, err)
-
-		return
-	}
-
-	if msg.Type == "REQUEST" && conn.Status.State == StateConnected {
-		_ = m.writeMessageToCluster(conn, []byte(msg.Data))
-	}
+	return tokenPtr, impersonation, true
 }
 
 // closeClientConnections closes all connections associated with a specific client.
@@ -1187,38 +1208,52 @@ func (m *Multiplexer) getOrCreateConnection(
 	m.mutex.RUnlock()
 
 	if !exists {
-		var (
-			err     error
-			created bool
+		return m.establishNewConnection(connKey, msg, clientConn, token, impersonation)
+	}
+
+	return m.reuseExistingConnection(conn, token, impersonation)
+}
+
+// establishNewConnection dials connKey (or waits for another goroutine's in-flight dial of it,
+// via establishSharedConnection) and prepares the result for use: starting its read loop if this
+// call is the one that created it, or otherwise running it through the same
+// identity-check-then-reuse path an already-mapped connection goes through, since a connection
+// this call merely waited for is just as capable of having been established under a different
+// identity as one found already in m.connections.
+func (m *Multiplexer) establishNewConnection(
+	connKey string,
+	msg Message,
+	clientConn *WSConnLock,
+	token *string,
+	impersonation *kubeconfig.Impersonation,
+) (*Connection, error) {
+	conn, created, err := m.establishSharedConnection(connKey, msg, clientConn, token, impersonation)
+	if err != nil {
+		logger.Log(
+			logger.LevelError,
+			map[string]string{logFieldClusterID: msg.ClusterID, "UserID": msg.UserID},
+			err,
+			"establishing cluster connection",
 		)
 
-		conn, created, err = m.establishSharedConnection(connKey, msg, clientConn, token, impersonation)
-		if err != nil {
-			logger.Log(
-				logger.LevelError,
-				map[string]string{logFieldClusterID: msg.ClusterID, "UserID": msg.UserID},
-				err,
-				"establishing cluster connection",
-			)
+		return nil, err
+	}
 
-			return nil, err
-		}
+	if created {
+		go m.handleClusterMessages(conn, clientConn)
 
-		if created {
-			go m.handleClusterMessages(conn, clientConn)
-		} else if err := checkConnectionIdentity(conn, impersonation); err != nil {
-			// The dial this call waited on (or the connection that appeared between this
-			// call's initial lookup and its lock in establishSharedConnection) may have been
-			// established for a different identity, since connKey does not encode it. Reusing
-			// it here would be the same cross-identity leak the exists-from-the-start branch
-			// below guards against, so apply the identical teardown.
-			m.removeConnection(conn)
+		return conn, nil
+	}
 
-			return nil, err
-		} else if err := m.refreshConnectionToken(conn, token); err != nil {
-			return nil, err
-		}
-	} else if err := checkConnectionIdentity(conn, impersonation); err != nil {
+	return m.reuseExistingConnection(conn, token, impersonation)
+}
+
+// reuseExistingConnection verifies conn is still authorized for impersonation/token before
+// handing it back for reuse.
+func (m *Multiplexer) reuseExistingConnection(
+	conn *Connection, token *string, impersonation *kubeconfig.Impersonation,
+) (*Connection, error) {
+	if err := checkConnectionIdentity(conn, impersonation); err != nil {
 		// The existing connection's upstream watch must not be left running under the old
 		// identity: left alone, handleClusterMessages keeps reading from it and forwarding
 		// its events to the client indefinitely, continuing to expose data under privileges
@@ -1230,7 +1265,9 @@ func (m *Multiplexer) getOrCreateConnection(
 		m.removeConnection(conn)
 
 		return nil, err
-	} else if err := m.refreshConnectionToken(conn, token); err != nil {
+	}
+
+	if err := m.refreshConnectionToken(conn, token); err != nil {
 		return nil, err
 	}
 

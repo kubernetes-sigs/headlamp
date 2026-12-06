@@ -435,7 +435,6 @@ var oidcHTTPClientTimeout = 30 * time.Second
 // re-enabling verification while trusting the supplied certificate bundle.
 func ConfigureTLSContext(ctx context.Context, skipTLSVerify *bool, caCert *string) context.Context {
 	if skipTLSVerify != nil && *skipTLSVerify {
-		//nolint:gosec // Insecure skip verify explicitly requested by configuration
 		ctx = configureTLSClientContext(ctx, func(config *tls.Config) {
 			config.InsecureSkipVerify = true
 		})

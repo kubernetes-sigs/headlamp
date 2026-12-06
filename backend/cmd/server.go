@@ -231,7 +231,6 @@ func splitOIDCScopes(scopes string) []string {
 	return result
 }
 
-//nolint:funlen // Function initializes server dependencies, proxy settings, and cache limits.
 func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	cache := cache.New[interface{}]()
 	kubeConfigStore := kubeconfig.NewContextStore()
