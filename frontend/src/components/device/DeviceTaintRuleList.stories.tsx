@@ -22,6 +22,12 @@ import DeviceTaintRuleList from './DeviceTaintRuleList';
 import { DEVICE_TAINT_RULE_DUMMY_DATA } from './storyHelper';
 
 const listUrl = `${API_BASE}/apis/resource.k8s.io/v1/devicetaintrules`;
+const unavailableVersions = ['v1beta2', 'v1alpha3'].map(version =>
+  http.get(
+    `${API_BASE}/apis/resource.k8s.io/${version}/devicetaintrules`,
+    () => new HttpResponse(null, { status: 404 })
+  )
+);
 
 const deviceTaintRuleList = (items: typeof DEVICE_TAINT_RULE_DUMMY_DATA) =>
   HttpResponse.json({
@@ -46,7 +52,10 @@ export default {
   parameters: {
     msw: {
       handlers: {
-        story: [http.get(listUrl, () => deviceTaintRuleList(DEVICE_TAINT_RULE_DUMMY_DATA))],
+        story: [
+          http.get(listUrl, () => deviceTaintRuleList(DEVICE_TAINT_RULE_DUMMY_DATA)),
+          ...unavailableVersions,
+        ],
       },
     },
   },
@@ -67,7 +76,7 @@ Loading.parameters = {
   storyshots: { disable: true },
   msw: {
     handlers: {
-      story: [http.get(listUrl, () => new Promise(() => {}))],
+      story: [http.get(listUrl, () => new Promise(() => {})), ...unavailableVersions],
     },
   },
 };
@@ -76,7 +85,7 @@ export const Empty = Template.bind({});
 Empty.parameters = {
   msw: {
     handlers: {
-      story: [http.get(listUrl, () => deviceTaintRuleList([]))],
+      story: [http.get(listUrl, () => deviceTaintRuleList([])), ...unavailableVersions],
     },
   },
 };
@@ -85,7 +94,7 @@ export const Error = Template.bind({});
 Error.parameters = {
   msw: {
     handlers: {
-      story: [http.get(listUrl, () => HttpResponse.error())],
+      story: [http.get(listUrl, () => HttpResponse.error()), ...unavailableVersions],
     },
   },
 };

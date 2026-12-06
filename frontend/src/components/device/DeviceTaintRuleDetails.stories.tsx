@@ -26,6 +26,12 @@ const noDevicesRule = DEVICE_TAINT_RULE_DUMMY_DATA[2];
 
 const collectionUrl = `${API_BASE}/apis/resource.k8s.io/v1/devicetaintrules`;
 const detailsUrl = (name: string) => `${collectionUrl}/${name}`;
+const unavailableVersions = ['v1beta2', 'v1alpha3'].flatMap(version => {
+  const url = `${API_BASE}/apis/resource.k8s.io/${version}/devicetaintrules`;
+  const notFound = () => new HttpResponse(null, { status: 404 });
+
+  return [http.get(url, notFound), http.get(`${url}/:name`, notFound)];
+});
 
 /** The details view also watches the collection for the object it shows. */
 const collectionWatch = http.get(collectionUrl, () => HttpResponse.error());
@@ -61,6 +67,7 @@ Configured.parameters = {
         http.get(detailsUrl(configuredRule.metadata.name), () => HttpResponse.json(configuredRule)),
         collectionWatch,
         emptyEvents,
+        ...unavailableVersions,
       ],
     },
   },
@@ -75,6 +82,7 @@ MatchesAllDevices.parameters = {
         http.get(detailsUrl(allDevicesRule.metadata.name), () => HttpResponse.json(allDevicesRule)),
         collectionWatch,
         emptyEvents,
+        ...unavailableVersions,
       ],
     },
   },
@@ -89,6 +97,7 @@ MatchesNoDevices.parameters = {
         http.get(detailsUrl(noDevicesRule.metadata.name), () => HttpResponse.json(noDevicesRule)),
         collectionWatch,
         emptyEvents,
+        ...unavailableVersions,
       ],
     },
   },
@@ -104,6 +113,7 @@ Loading.parameters = {
         http.get(detailsUrl(configuredRule.metadata.name), () => new Promise(() => {})),
         collectionWatch,
         emptyEvents,
+        ...unavailableVersions,
       ],
     },
   },
@@ -118,6 +128,7 @@ Error.parameters = {
         http.get(detailsUrl(configuredRule.metadata.name), () => HttpResponse.error()),
         collectionWatch,
         emptyEvents,
+        ...unavailableVersions,
       ],
     },
   },
