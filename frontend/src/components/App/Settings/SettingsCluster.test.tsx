@@ -138,6 +138,7 @@ describe('SettingsCluster appearance controls', () => {
   });
 
   it('emits a view event once per selected cluster', async () => {
+    mockState.activeCluster = null;
     mockState.clustersConf['another-cluster'] = {
       name: 'another-cluster',
       meta_data: { namespace: 'default', source: 'kubeconfig' },
