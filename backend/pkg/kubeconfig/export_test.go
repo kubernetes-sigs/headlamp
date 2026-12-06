@@ -61,6 +61,10 @@ func (rt *UserAgentRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	return urt.RoundTrip(req)
 }
 
+func (rt *UserAgentRoundTripper) CloseIdleConnections() {
+	(&userAgentRoundTripper{base: rt.Base}).CloseIdleConnections()
+}
+
 // ExecCredentialRetryRoundTripper is exported for testing.
 type ExecCredentialRetryRoundTripper struct {
 	Base roundTripperInterface
@@ -71,4 +75,8 @@ func (rt *ExecCredentialRetryRoundTripper) RoundTrip(req *http.Request) (*http.R
 	retryRT := &execCredentialRetryRoundTripper{base: rt.Base}
 
 	return retryRT.RoundTrip(req)
+}
+
+func (rt *ExecCredentialRetryRoundTripper) CloseIdleConnections() {
+	(&execCredentialRetryRoundTripper{base: rt.Base}).CloseIdleConnections()
 }

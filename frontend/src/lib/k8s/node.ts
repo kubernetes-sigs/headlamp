@@ -70,7 +70,8 @@ export interface KubeNode extends KubeObjectInterface {
  */
 function usePolling<T>(
   key: string,
-  poll: (onData: (data: T) => void, onError: (err: ApiError) => void) => CancellablePromise
+  poll: (onData: (data: T) => void, onError: (err: ApiError) => void) => CancellablePromise,
+  cluster?: string
 ): [T | null, ApiError | null] {
   const [result, setResult] = React.useState<{
     key: string;
@@ -99,7 +100,8 @@ function usePolling<T>(
         });
       },
     ],
-    [key]
+    [key],
+    cluster
   );
 
   return result?.key === key ? [result.data, result.error] : [null, null];
@@ -121,8 +123,11 @@ class Node extends KubeObject<KubeNode> {
 
   static useMetrics(cluster?: string): [KubeMetrics[] | null, ApiError | null] {
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    return usePolling(cluster ?? '', (onMetrics, onError) =>
-      metrics('/apis/metrics.k8s.io/v1beta1/nodes', onMetrics, onError, cluster)
+    return usePolling(
+      cluster ?? '',
+      (onMetrics, onError) =>
+        metrics('/apis/metrics.k8s.io/v1beta1/nodes', onMetrics, onError, cluster),
+      cluster
     );
   }
 
@@ -131,8 +136,10 @@ class Node extends KubeObject<KubeNode> {
     cluster?: string
   ): [KubeNodeSummaryStats | null, ApiError | null] {
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    return usePolling(JSON.stringify([cluster ?? '', nodeName ?? '']), (onStats, onError) =>
-      nodeSummaryStats(nodeName || '', onStats, onError, cluster)
+    return usePolling(
+      JSON.stringify([cluster ?? '', nodeName ?? '']),
+      (onStats, onError) => nodeSummaryStats(nodeName || '', onStats, onError, cluster),
+      cluster
     );
   }
 

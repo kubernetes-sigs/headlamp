@@ -17,11 +17,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-//nolint:funlen,gochecknoinits,gocritic,gosec,govet,lll,noctx,staticcheck,wsl_v5 // Preserve the adapted client-go implementation to ease upstream comparison.
+//nolint:funlen,gochecknoinits,gocritic,gosec,govet,lll,staticcheck,wsl_v5 // Preserve the adapted client-go implementation to ease upstream comparison.
 package exec
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -35,6 +36,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -279,9 +281,11 @@ type Authenticator struct {
 	//
 	// The mutex also guards calling the plugin. Since the plugin could be
 	// interactive we want to make sure it's only called once.
-	mu          sync.Mutex
-	cachedCreds *credentials
-	exp         time.Time
+	refreshMuOnce sync.Once
+	refreshMu     chan struct{}
+	cachedCreds   *credentials
+	atomicCreds   atomic.Pointer[credentials]
+	exp           time.Time
 
 	// getCert makes Authenticator.cert comparable to support TLS config caching
 	getCert *transport.GetCertHolder
@@ -331,6 +335,27 @@ func (a *Authenticator) UpdateTransportConfig(c *transport.Config) error {
 	return nil
 }
 
+// WrapRoundTripper applies exec bearer authentication to an existing
+// connection-specific transport, such as the SPDY upgrade transport.
+func (a *Authenticator) WrapRoundTripper(rt http.RoundTripper) http.RoundTripper {
+	return &roundTripper{a: a, base: rt}
+}
+
+// CachedClientCertificate returns the most recently acquired exec
+// certificate. Upgrade transports call this after the request wrapper has
+// acquired credentials, so cancellation never waits behind a TLS callback.
+func (a *Authenticator) CachedClientCertificate() (*tls.Certificate, error) {
+	creds := a.atomicCreds.Load()
+	if creds == nil {
+		return &tls.Certificate{}, nil
+	}
+	if creds.cert == nil {
+		return &tls.Certificate{}, nil
+	}
+
+	return creds.cert, nil
+}
+
 var _ utilnet.RoundTripperWrapper = &roundTripper{}
 
 type roundTripper struct {
@@ -348,7 +373,7 @@ func (r *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get("Authorization") != "" {
 		return r.base.RoundTrip(req)
 	}
-	creds, err := r.a.getCreds()
+	creds, err := r.a.getCredsWithContext(req.Context())
 	if err != nil {
 		return nil, fmt.Errorf("getting credentials: %w", err)
 	}
@@ -361,7 +386,7 @@ func (r *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if res.StatusCode == http.StatusUnauthorized {
-		if err := r.a.maybeRefreshCreds(creds); err != nil {
+		if err := r.a.maybeRefreshCreds(req.Context(), creds); err != nil {
 			klog.Errorf("refreshing credentials: %v", err)
 		}
 	}
@@ -376,22 +401,28 @@ func (a *Authenticator) credsExpired() bool {
 }
 
 func (a *Authenticator) cert() (*tls.Certificate, error) {
-	creds, err := a.getCreds()
+	creds, err := a.getCredsWithContext(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	return creds.cert, nil
 }
 
-func (a *Authenticator) getCreds() (*credentials, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+func (a *Authenticator) getCredsWithContext(ctx context.Context) (*credentials, error) {
+	if err := a.lockRefresh(ctx); err != nil {
+		return nil, err
+	}
+	defer a.unlockRefresh()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	if a.cachedCreds != nil && !a.credsExpired() {
 		return a.cachedCreds, nil
 	}
 
-	if err := a.refreshCredsLocked(); err != nil {
+	if err := a.refreshCredsLockedWithContext(ctx); err != nil {
 		return nil, err
 	}
 
@@ -400,9 +431,11 @@ func (a *Authenticator) getCreds() (*credentials, error) {
 
 // maybeRefreshCreds executes the plugin to force a rotation of the
 // credentials, unless they were rotated already.
-func (a *Authenticator) maybeRefreshCreds(creds *credentials) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+func (a *Authenticator) maybeRefreshCreds(ctx context.Context, creds *credentials) error {
+	if err := a.lockRefresh(ctx); err != nil {
+		return err
+	}
+	defer a.unlockRefresh()
 
 	// Since we're not making a new pointer to a.cachedCreds in getCreds, no
 	// need to do deep comparison.
@@ -411,12 +444,34 @@ func (a *Authenticator) maybeRefreshCreds(creds *credentials) error {
 		return nil
 	}
 
-	return a.refreshCredsLocked()
+	return a.refreshCredsLockedWithContext(ctx)
+}
+
+func (a *Authenticator) lockRefresh(ctx context.Context) error {
+	a.refreshMuOnce.Do(func() {
+		a.refreshMu = make(chan struct{}, 1)
+		a.refreshMu <- struct{}{}
+	})
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.refreshMu:
+		return nil
+	}
+}
+
+func (a *Authenticator) unlockRefresh() {
+	a.refreshMu <- struct{}{}
 }
 
 // refreshCredsLocked executes the plugin and reads the credentials from
 // stdout. It must be called while holding the Authenticator's mutex.
 func (a *Authenticator) refreshCredsLocked() error {
+	return a.refreshCredsLockedWithContext(context.Background())
+}
+
+func (a *Authenticator) refreshCredsLockedWithContext(ctx context.Context) error {
 	interactive, err := a.interactiveFunc()
 	if err != nil {
 		return fmt.Errorf("exec plugin cannot support interactive mode: %w", err)
@@ -439,7 +494,8 @@ func (a *Authenticator) refreshCredsLocked() error {
 	env = append(env, fmt.Sprintf("%s=%s", execInfoEnv, data))
 
 	stdout := &bytes.Buffer{}
-	cmd := exec.Command(a.cmd, a.args...)
+	cmd := exec.CommandContext(ctx, a.cmd, a.args...)
+	configureCommandCancellation(cmd, !interactive)
 	cmd.Env = env
 	cmd.Stderr = a.stderr
 	cmd.Stdout = stdout
@@ -507,6 +563,7 @@ func (a *Authenticator) refreshCredsLocked() error {
 
 	oldCreds := a.cachedCreds
 	a.cachedCreds = newCreds
+	a.atomicCreds.Store(newCreds)
 	// Only close all connections when TLS cert rotates. Token rotation doesn't
 	// need the extra noise.
 	if oldCreds != nil && !reflect.DeepEqual(oldCreds.cert, a.cachedCreds.cert) {

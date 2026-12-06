@@ -173,6 +173,45 @@ describe('WebSocket Multiplexer', () => {
       expect(mockClusterFetch).toHaveBeenCalledTimes(2);
     });
 
+    it('does not resubscribe an aborted watch while the reconnect is opening', async () => {
+      let finishConnect!: (socket: WebSocket) => void;
+      vi.spyOn(WebSocketManager, 'connect').mockReturnValue(
+        new Promise(resolve => {
+          finishConnect = resolve;
+        })
+      );
+      const controller = new AbortController();
+      const subscribing = WebSocketManager.subscribe(
+        clusterName,
+        '/pods',
+        'watch=1',
+        onMessage,
+        onError,
+        { signal: controller.signal }
+      );
+
+      await waitFor(() => expect(WebSocketManager.activeSubscriptions.size).toBe(1));
+      controller.abort();
+      expect(WebSocketManager.activeSubscriptions.size).toBe(0);
+
+      const replacement = WebSocketManager.subscribe(
+        clusterName,
+        '/pods',
+        'watch=1',
+        onMessage,
+        onError
+      );
+      await waitFor(() => expect(WebSocketManager.activeSubscriptions.size).toBe(1));
+
+      finishConnect({ send: vi.fn(), protocol: '' } as unknown as WebSocket);
+      await expect(subscribing).rejects.toThrow();
+      await replacement;
+      expect(WebSocketManager.activeSubscriptions.size).toBe(1);
+      expect(
+        WebSocketManager.listeners.get(WebSocketManager.createKey(clusterName, '/pods', 'watch=1'))
+      ).toContain(onMessage);
+    });
+
     it('reconnects before subscribing a newly bootstrapped cluster', async () => {
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
         retryWatch: true,

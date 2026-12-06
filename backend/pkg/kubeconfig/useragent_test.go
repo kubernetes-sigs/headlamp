@@ -34,6 +34,30 @@ type mockRoundTripper struct {
 	err             error
 }
 
+type wrappingRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (w *wrappingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return w.base.RoundTrip(req)
+}
+
+func (w *wrappingRoundTripper) WrappedRoundTripper() http.RoundTripper {
+	return w.base
+}
+
+type idleClosingRoundTripper struct {
+	closed int
+}
+
+func (rt *idleClosingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, nil
+}
+
+func (rt *idleClosingRoundTripper) CloseIdleConnections() {
+	rt.closed++
+}
+
 func (m *mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	m.capturedRequest = req
 
@@ -122,6 +146,28 @@ func TestUserAgentRoundTripper_RoundTrip(t *testing.T) {
 	t.Run("propagates errors from base round tripper", func(t *testing.T) {
 		testPropagatesErrors(t)
 	})
+}
+
+func TestConnectionWrappersCloseDeeplyWrappedTransport(t *testing.T) {
+	for name, closeIdle := range map[string]func(http.RoundTripper) func(){
+		"user agent": func(base http.RoundTripper) func() {
+			return (&kubeconfig.UserAgentRoundTripper{Base: base}).CloseIdleConnections
+		},
+		"exec retry": func(base http.RoundTripper) func() {
+			return (&kubeconfig.ExecCredentialRetryRoundTripper{Base: base}).CloseIdleConnections
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := &idleClosingRoundTripper{}
+			wrapped := &wrappingRoundTripper{
+				base: &wrappingRoundTripper{base: transport},
+			}
+
+			closeIdle(wrapped)()
+
+			assert.Equal(t, 1, transport.closed)
+		})
+	}
 }
 
 func testAddsUserAgentHeader(t *testing.T) {

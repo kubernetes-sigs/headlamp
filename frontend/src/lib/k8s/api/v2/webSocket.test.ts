@@ -39,6 +39,7 @@ function captureLegacySockets() {
   const created: ControlledSocket[] = [];
   class ControlledSocket extends EventTarget {
     static OPEN = 1;
+    static CLOSED = 3;
     binaryType = '';
     readyState = 0;
     constructor(public url: string) {
@@ -62,6 +63,142 @@ function captureLegacySockets() {
 }
 
 describe('useWebSockets', () => {
+  it('redials when an aborted watch receives a fresh connection signal', async () => {
+    const created = captureLegacySockets();
+    const first = new AbortController();
+    const hook = renderHook(
+      ({ signal }) =>
+        useWebSockets({
+          connections: [
+            {
+              cluster: 'cluster-a',
+              url: 'api/v1/pods?watch=1&resourceVersion=1',
+              reconnectUrl: () => 'api/v1/pods?watch=1&resourceVersion=1',
+              onMessage: vi.fn(),
+              signal,
+            },
+          ],
+        }),
+      {
+        initialProps: { signal: first.signal },
+      }
+    );
+
+    await act(async () => {});
+    created[0].open();
+
+    act(() => first.abort());
+    await act(async () => {});
+    const second = new AbortController();
+    hook.rerender({ signal: second.signal });
+    await act(async () => {});
+
+    expect(created).toHaveLength(2);
+  });
+
+  it('rebinds a replacement signal before the previous signal is aborted', async () => {
+    const created = captureLegacySockets();
+    const first = new AbortController();
+    const hook = renderHook(
+      ({ signal }) =>
+        useWebSockets({
+          connections: [
+            {
+              cluster: 'cluster-a',
+              url: 'api/v1/pods?watch=1&resourceVersion=1',
+              reconnectUrl: () => 'api/v1/pods?watch=1&resourceVersion=1',
+              onMessage: vi.fn(),
+              signal,
+            },
+          ],
+        }),
+      { initialProps: { signal: first.signal } }
+    );
+
+    await act(async () => {});
+    created[0].open();
+
+    const second = new AbortController();
+    hook.rerender({ signal: second.signal });
+    await act(async () => {});
+    created[1].open();
+    expect(created[0].readyState).toBe(WebSocket.CLOSED);
+
+    act(() => first.abort());
+    expect(created[1].readyState).toBe(WebSocket.OPEN);
+
+    act(() => second.abort());
+    expect(created[1].readyState).toBe(WebSocket.CLOSED);
+  });
+
+  it('does not open a socket when disconnected during kubeconfig lookup', async () => {
+    const created = captureLegacySockets();
+    const controller = new AbortController();
+    let resolveLookup!: (value: null) => void;
+    const lookup = new Promise<null>(resolve => {
+      resolveLookup = resolve;
+    });
+    (findKubeconfigByClusterName as Mock).mockReturnValueOnce(lookup);
+
+    const hook = renderHook(() =>
+      useWebSockets({
+        connections: [
+          {
+            cluster: 'cluster-a',
+            url: 'api/v1/pods?watch=1&resourceVersion=1',
+            reconnectUrl: () => 'api/v1/pods?watch=1&resourceVersion=1',
+            onMessage: vi.fn(),
+            signal: controller.signal,
+          },
+        ],
+      })
+    );
+
+    await waitFor(() => expect(findKubeconfigByClusterName).toHaveBeenCalled());
+    act(() => controller.abort());
+    await act(async () => resolveLookup(null));
+
+    expect(created).toHaveLength(0);
+    hook.unmount();
+  });
+
+  it('reconnects a shared watch after its creator disconnects', async () => {
+    vi.useFakeTimers();
+    try {
+      const created = captureLegacySockets();
+      const creator = new AbortController();
+      const survivor = new AbortController();
+      const request = {
+        cluster: 'cluster-a',
+        url: 'api/v1/pods?watch=1&resourceVersion=1',
+        reconnectUrl: () => 'api/v1/pods?watch=1&resourceVersion=1',
+        onMessage: vi.fn(),
+      };
+      const hook = renderHook(() =>
+        useWebSockets({
+          connections: [
+            { ...request, signal: creator.signal },
+            { ...request, signal: survivor.signal },
+          ],
+        })
+      );
+
+      await act(async () => {});
+      expect(created).toHaveLength(1);
+      created[0].open();
+
+      act(() => creator.abort());
+      expect(created[0].readyState).toBe(WebSocket.OPEN);
+      act(() => created[0].close());
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+      expect(created).toHaveLength(2);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

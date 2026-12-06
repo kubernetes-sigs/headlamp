@@ -210,6 +210,163 @@ func TestDiscoverListError(t *testing.T) {
 	assert.Contains(t, err.Error(), "Headlamp service account")
 }
 
+func TestCancelStopsActiveDiscoveriesForCredential(t *testing.T) {
+	d := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelDone := make(chan struct{})
+
+	runID, _ := d.registerActive("credential", func() {
+		cancel()
+		close(cancelDone)
+	})
+
+	t.Cleanup(func() { d.unregisterActive("credential", runID) })
+
+	d.Cancel("credential")
+
+	select {
+	case <-cancelDone:
+	case <-time.After(time.Second):
+		t.Fatal("discovery cancellation was not invoked")
+	}
+
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+func TestCancelAllowsReconnectWithoutReusingCanceledDiscovery(t *testing.T) {
+	d := New()
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+
+	oldLister := fake.NewClientset()
+	oldLister.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+		close(oldStarted)
+		<-releaseOld
+
+		return true, &corev1.NamespaceList{
+			Items: []corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "old"}}},
+		}, nil
+	})
+
+	user := userClient(func(attrs authorizationv1.ResourceAttributes) bool {
+		return attrs.Namespace != ""
+	}, nil)
+	oldDone := make(chan Result, 1)
+
+	go func() {
+		result, _ := d.Discover(context.Background(), "credential", oldLister, user)
+		oldDone <- result
+	}()
+
+	<-oldStarted
+	d.Cancel("credential")
+
+	type discoveryOutcome struct {
+		result Result
+		err    error
+	}
+
+	newDone := make(chan discoveryOutcome, 1)
+
+	go func() {
+		result, err := d.Discover(
+			context.Background(),
+			"credential",
+			namespaceLister("new"),
+			user,
+		)
+		newDone <- discoveryOutcome{result: result, err: err}
+	}()
+
+	select {
+	case outcome := <-newDone:
+		require.NoError(t, outcome.err)
+		assert.Equal(t, []string{"new"}, outcome.result.Namespaces)
+	case <-time.After(time.Second):
+		t.Fatal("reconnected discovery joined the canceled operation")
+	}
+
+	close(releaseOld)
+	<-oldDone
+
+	result, err := d.Discover(context.Background(), "credential", namespaceLister("third"), user)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new"}, result.Namespaces)
+	assert.NotContains(t, d.generation, "credential")
+}
+
+//nolint:funlen // Keeps the pre-registration cancellation interleaving together.
+func TestCancelBeforeSingleflightRegistrationUsesNewGeneration(t *testing.T) {
+	d := New()
+	beforeGroup := make(chan struct{})
+	releaseGroup := make(chan struct{})
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+
+	var registrations atomic.Int32
+
+	d.beforeGroupDo = func() {
+		if registrations.Add(1) == 1 {
+			close(beforeGroup)
+			<-releaseGroup
+		}
+	}
+
+	oldLister := fake.NewClientset()
+	oldLister.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+		close(oldStarted)
+		<-releaseOld
+
+		return true, &corev1.NamespaceList{
+			Items: []corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "old"}}},
+		}, nil
+	})
+
+	user := userClient(func(attrs authorizationv1.ResourceAttributes) bool {
+		return attrs.Namespace != ""
+	}, nil)
+	oldDone := make(chan struct{})
+
+	go func() {
+		_, _ = d.Discover(context.Background(), "credential", oldLister, user)
+
+		close(oldDone)
+	}()
+
+	<-beforeGroup
+	d.Cancel("credential")
+	close(releaseGroup)
+	<-oldStarted
+
+	type discoveryOutcome struct {
+		result Result
+		err    error
+	}
+
+	newDone := make(chan discoveryOutcome, 1)
+
+	go func() {
+		result, err := d.Discover(
+			context.Background(),
+			"credential",
+			namespaceLister("new"),
+			user,
+		)
+		newDone <- discoveryOutcome{result: result, err: err}
+	}()
+
+	select {
+	case outcome := <-newDone:
+		require.NoError(t, outcome.err)
+		assert.Equal(t, []string{"new"}, outcome.result.Namespaces)
+	case <-time.After(time.Second):
+		t.Fatal("reconnect joined discovery registered after cancellation")
+	}
+
+	close(releaseOld)
+	<-oldDone
+}
+
 func TestDiscoverReviewErrorIsNotCached(t *testing.T) {
 	d := New()
 

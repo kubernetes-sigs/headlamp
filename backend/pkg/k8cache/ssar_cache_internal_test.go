@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -473,6 +474,118 @@ func TestSSARCacheSharedRequestOutlivesInitiator(t *testing.T) {
 	require.NoError(t, <-result)
 }
 
+func TestEvictSSARCacheForPrefixCancelsBlockedRequest(t *testing.T) {
+	resetSSARCache()
+
+	key := "context-revision\x00token\x00pods"
+	_, _, entry, leader := acquireSSARRequest(key)
+	require.True(t, leader)
+
+	requestCancelled := make(chan struct{})
+
+	startSSARRequest(t.Context(), key, entry, ssarRequestTimeout, func(ctx context.Context) (bool, error) {
+		<-ctx.Done()
+		close(requestCancelled)
+
+		return false, ctx.Err()
+	})
+
+	evictSSARCacheForPrefix("context-revision")
+
+	select {
+	case <-requestCancelled:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel the in-flight authorization request")
+	}
+
+	allowed, err := waitForSSARRequest(t.Context(), entry)
+	assert.False(t, allowed)
+	assert.Error(t, err)
+}
+
+func TestEvictSSARCacheForTokenCancelsOnlyMatchingCaller(t *testing.T) {
+	resetSSARCache()
+
+	connection := "shared-context\x00revision"
+	aliceKey := buildSSARCacheKey(connection, "alice", &authorizationv1.ResourceAttributes{Verb: "get"})
+	bobKey := buildSSARCacheKey(connection, "bob", &authorizationv1.ResourceAttributes{Verb: "get"})
+	_, _, aliceEntry, aliceLeader := acquireSSARRequest(aliceKey)
+	_, _, bobEntry, bobLeader := acquireSSARRequest(bobKey)
+
+	require.True(t, aliceLeader)
+	require.True(t, bobLeader)
+
+	aliceCancelled := make(chan struct{})
+	bobRelease := make(chan struct{})
+
+	startSSARRequest(t.Context(), aliceKey, aliceEntry, ssarRequestTimeout,
+		func(ctx context.Context) (bool, error) {
+			<-ctx.Done()
+			close(aliceCancelled)
+
+			return false, ctx.Err()
+		})
+	startSSARRequest(t.Context(), bobKey, bobEntry, ssarRequestTimeout,
+		func(ctx context.Context) (bool, error) {
+			select {
+			case <-bobRelease:
+				return true, nil
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+		})
+
+	EvictSSARCacheForToken(connection, "alice")
+
+	select {
+	case <-aliceCancelled:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel the caller's authorization request")
+	}
+
+	select {
+	case <-bobEntry.waitCh:
+		t.Fatal("disconnect cancelled another caller's authorization request")
+	default:
+	}
+
+	close(bobRelease)
+
+	allowed, err := waitForSSARRequest(t.Context(), bobEntry)
+	require.NoError(t, err)
+	assert.True(t, allowed)
+}
+
+func TestEvictedSSARLeaderDoesNotStartAfterCancellation(t *testing.T) {
+	resetSSARCache()
+
+	key := buildSSARCacheKey("shared-context", "alice", &authorizationv1.ResourceAttributes{
+		Verb: "get",
+	})
+	_, _, entry, leader := acquireSSARRequest(key)
+	require.True(t, leader)
+
+	defaultClientsetCache.evictSSARCacheForToken("shared-context", "alice")
+
+	started := make(chan struct{}, 1)
+
+	startSSARRequest(t.Context(), key, entry, ssarRequestTimeout, func(context.Context) (bool, error) {
+		started <- struct{}{}
+
+		return true, nil
+	})
+
+	allowed, err := waitForSSARRequest(t.Context(), entry)
+	assert.False(t, allowed)
+	assert.Error(t, err)
+
+	select {
+	case <-started:
+		t.Fatal("evicted authorization work started after cancellation")
+	default:
+	}
+}
+
 func TestSSARCacheDeadlineDetachesStalledClientAcquisition(t *testing.T) {
 	resetSSARCache()
 	ResetInFlight()
@@ -602,6 +715,58 @@ func TestSSARCacheEvictionDetachesInFlightRequest(t *testing.T) {
 	assert.Same(t, replacement, current)
 
 	finishSSARRequest(key, replacement, false, errors.New("replacement failed"))
+}
+
+func TestConnectionEvictionCancelsTrackedTokenlessSSAR(t *testing.T) {
+	resetSSARCache()
+
+	creatorStarted, creatorRelease := holdSSARClientCreation(t)
+	t.Cleanup(func() { close(creatorRelease) })
+
+	k := &kubeconfig.Context{
+		Name:        "tokenless",
+		ClusterID:   "tokenless",
+		KubeContext: &api.Context{Cluster: "tokenless", AuthInfo: "tokenless"},
+		Cluster:     &api.Cluster{Server: "https://example.test"},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	connection := defaultClientsetCache.CaptureClientsetConnection("tokenless", "")
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/pods", nil)
+	request = mux.SetURLVars(request, map[string]string{"api": "api/v1/pods"})
+
+	type result struct {
+		allowed bool
+		err     error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		allowed, err := defaultClientsetCache.IsAllowedForConnection(
+			"tokenless", connection, k, request,
+		)
+		done <- result{allowed: allowed, err: err}
+	}()
+
+	<-creatorStarted
+	defaultClientsetCache.evictSSARCacheForPrefix(connection)
+
+	select {
+	case result := <-done:
+		assert.False(t, result.allowed)
+		assert.ErrorIs(t, result.err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("tokenless SSAR did not stop after connection eviction")
+	}
+
+	defaultClientsetCache.ssarMu.RLock()
+	_, cached := defaultClientsetCache.ssarCache[buildSSARCacheKey(
+		connection,
+		"",
+		&authorizationv1.ResourceAttributes{Resource: "pods", Verb: "list"},
+	)]
+	defaultClientsetCache.ssarMu.RUnlock()
+	assert.False(t, cached, "tokenless review must not be cached")
 }
 
 func TestIsSSARCacheable(t *testing.T) {

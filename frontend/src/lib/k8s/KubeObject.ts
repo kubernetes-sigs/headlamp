@@ -20,6 +20,10 @@ import cloneDeep from 'lodash/cloneDeep';
 import unset from 'lodash/unset';
 import React, { useMemo } from 'react';
 import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../helpers/clusterAutoConnect';
+import {
   getCombinedAllowedNamespaces,
   getDiscoveredNamespacesVersion,
   getDiscoveryGeneration,
@@ -440,6 +444,10 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     const cluster = opts?.cluster;
     const currentCluster = getCluster();
     const requestCluster = cluster || currentCluster;
+    const targetConnectionCluster = requestCluster || currentCluster || undefined;
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const connectionRevision = useClusterConnectionRevision(targetConnectionCluster);
+    const connectionSignal = getClusterConnectionSignal(targetConnectionCluster ?? '');
 
     if (!!opts?.namespace) {
       if (typeof opts.namespace === 'string') {
@@ -464,6 +472,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     const permissionKey = discoveryOnly
       ? JSON.stringify([
           requestCluster,
+          connectionRevision,
           discoveryGeneration,
           discoveredNamespacesVersion,
           this.apiGroupName ?? '',
@@ -485,20 +494,27 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
         return;
       }
       let active = true;
+      const requestController = new AbortController();
+      const requestSignal = AbortSignal.any([requestController.signal, connectionSignal]);
       const check = async () => {
+        if (connectionSignal.aborted) {
+          return;
+        }
+
         try {
           const review = await kind.fetchAuthorization(
             { verb: 'list', group: kind.apiGroupName ?? '', resource: kind.apiName },
-            requestCluster ?? undefined
+            requestCluster ?? undefined,
+            requestSignal
           );
-          if (active) {
+          if (active && !connectionSignal.aborted) {
             setClusterWidePermission({
               key: permissionKey,
               allowed: review?.status?.allowed === true,
             });
           }
         } catch {
-          if (active) {
+          if (active && !connectionSignal.aborted) {
             setClusterWidePermission({ key: permissionKey, allowed: false });
           }
         }
@@ -507,9 +523,10 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       const interval = window.setInterval(check, 60 * 1000);
       return () => {
         active = false;
+        requestController.abort();
         window.clearInterval(interval);
       };
-    }, [kind, permissionKey, requestCluster]);
+    }, [connectionSignal, kind, permissionKey, requestCluster]);
     const canListClusterWide =
       clusterWidePermission?.key === permissionKey && clusterWidePermission.allowed;
 
@@ -651,7 +668,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     // Context updates recalculate restrictions, but only an actual request change
     // should reconnect the streams.
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useConnectApi(connectedCalls, [connectionKey]);
+    useConnectApi(connectedCalls, [connectionKey], requestCluster || currentCluster || undefined);
   }
 
   static useList<K extends KubeObject>(
@@ -705,28 +722,36 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       isNamespaced && !requestedLists ? clusterList.filter(isRestrictedOnlyByDiscovery) : [];
     const kind = this;
     // eslint-disable-next-line react-hooks/rules-of-hooks
+    const connectionRevision = useClusterConnectionRevision(clusterList);
+    void connectionRevision;
+    // eslint-disable-next-line react-hooks/rules-of-hooks
     const clusterWideListQueries = useQueries({
-      queries: discoveryOnlyClusters.map(currentCluster => ({
-        queryKey: [
-          'clusterWideList',
-          currentCluster,
-          discoveryGeneration,
-          kind.apiGroupName ?? '',
-          kind.apiName,
-        ],
-        queryFn: async () => {
-          const review = await kind.fetchAuthorization(
-            { verb: 'list', group: kind.apiGroupName ?? '', resource: kind.apiName },
-            currentCluster
-          );
-          return review?.status?.allowed === true;
-        },
-        // Re-check periodically so granted or revoked access changes routing
-        // while the list stays mounted.
-        staleTime: 60 * 1000,
-        refetchInterval: 60 * 1000,
-        retry: false,
-      })),
+      queries: discoveryOnlyClusters.map(currentCluster => {
+        const connectionSignal = getClusterConnectionSignal(currentCluster);
+        return {
+          queryKey: [
+            'clusterWideList',
+            currentCluster,
+            discoveryGeneration,
+            kind.apiGroupName ?? '',
+            kind.apiName,
+          ],
+          enabled: !connectionSignal.aborted,
+          queryFn: async ({ signal }: { signal: AbortSignal }) => {
+            const review = await kind.fetchAuthorization(
+              { verb: 'list', group: kind.apiGroupName ?? '', resource: kind.apiName },
+              currentCluster,
+              AbortSignal.any([signal, connectionSignal])
+            );
+            return review?.status?.allowed === true;
+          },
+          // Re-check periodically so granted or revoked access changes routing
+          // while the list stays mounted.
+          staleTime: 60 * 1000,
+          refetchInterval: 60 * 1000,
+          retry: false,
+        };
+      }),
     });
     const clusterWideListKey = discoveryOnlyClusters
       .filter((_, index) => clusterWideListQueries[index]?.data === true)
@@ -873,7 +898,11 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     // the exact signature as get callbacks.
     const getCallback = onGet as (item: K) => void;
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useConnectApi([this.apiGet(getCallback, name, namespace, onError, opts)]);
+    useConnectApi(
+      [this.apiGet(getCallback, name, namespace, onError, opts)],
+      undefined,
+      opts?.cluster
+    );
   }
 
   _class() {
@@ -1001,7 +1030,11 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
    * @param reResourceAttrs The attributes describing this access request. See https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/self-subject-access-review-v1/#SelfSubjectAccessReviewSpec .
    * @returns The result of the access request.
    */
-  static async fetchAuthorization(reqResourseAttrs?: AuthRequestResourceAttrs, cluster?: string) {
+  static async fetchAuthorization(
+    reqResourseAttrs?: AuthRequestResourceAttrs,
+    cluster?: string,
+    signal?: AbortSignal
+  ) {
     // @todo: We should get the API info from the API endpoint.
     const authApiVersions = ['v1', 'v1beta1'];
     for (let j = 0; j < authApiVersions.length; j++) {
@@ -1018,7 +1051,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
             },
           },
           false,
-          { cluster }
+          { cluster, ...(signal ? { signal } : {}) }
         );
       } catch (err) {
         // If this is the last attempt or the error is not 404, let it throw.

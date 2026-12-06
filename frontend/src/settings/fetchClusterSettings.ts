@@ -18,6 +18,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { useDispatch, useStore } from 'react-redux';
 import { decodeBase64 } from '../helpers/base64';
+import { getClusterConnectionSignal } from '../helpers/clusterAutoConnect';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
 import {
@@ -79,7 +80,8 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>): Re
  */
 async function fetchSourceResult(
   clusterName: string,
-  source: SettingsSource
+  source: SettingsSource,
+  signal?: AbortSignal
 ): Promise<SettingsFetchResult> {
   const ns = source.namespace ?? 'headlamp-tools';
   const isSecret = source.type?.toLowerCase() === 'secret';
@@ -87,7 +89,7 @@ async function fetchSourceResult(
   const url = `/api/v1/namespaces/${ns}/${resourceType}/${source.name}`;
 
   try {
-    const response = await clusterFetch(url, { cluster: clusterName, method: 'GET' });
+    const response = await clusterFetch(url, { cluster: clusterName, method: 'GET', signal });
     const resource = await response.json();
 
     let raw: string | undefined;
@@ -115,9 +117,10 @@ async function fetchSourceResult(
 
 export async function fetchSource(
   clusterName: string,
-  source: SettingsSource
+  source: SettingsSource,
+  signal?: AbortSignal
 ): Promise<Record<string, any> | null> {
-  return (await fetchSourceResult(clusterName, source)).data;
+  return (await fetchSourceResult(clusterName, source, signal)).data;
 }
 
 /**
@@ -126,12 +129,13 @@ export async function fetchSource(
  */
 async function fetchClusterSources(
   clusterName: string,
-  sources: SettingsSource[]
+  sources: SettingsSource[],
+  signal?: AbortSignal
 ): Promise<SettingsFetchResult> {
   let merged: Record<string, any> | null = null;
 
   for (const source of sources) {
-    const { data, failed } = await fetchSourceResult(clusterName, source);
+    const { data, failed } = await fetchSourceResult(clusterName, source, signal);
     if (failed) {
       return { data: null, failed: true };
     }
@@ -174,7 +178,8 @@ function resolveClusterNames(
  */
 export async function fetchAllClusterSettings(
   sources: Record<string, SettingsSource[]>,
-  knownClusters: string[]
+  knownClusters: string[],
+  signal?: AbortSignal
 ): Promise<ClusterSettingsSnapshot> {
   const targets = resolveClusterNames(sources, knownClusters);
   if (targets.length === 0) {
@@ -184,7 +189,10 @@ export async function fetchAllClusterSettings(
   const entries = await Promise.all(
     targets.map(async ({ clusterName, clusterSources }) => {
       const identityGeneration = getClusterIdentityGeneration(clusterName);
-      const result = await fetchClusterSources(clusterName, clusterSources);
+      const requestSignal = signal
+        ? AbortSignal.any([signal, getClusterConnectionSignal(clusterName)])
+        : getClusterConnectionSignal(clusterName);
+      const result = await fetchClusterSources(clusterName, clusterSources, requestSignal);
       return [clusterName, result, identityGeneration] as const;
     })
   );
@@ -206,7 +214,7 @@ export async function fetchAllClusterSettings(
  * Hook that fetches cluster-defined settings and dispatches them to Redux.
  * Only active when admin settings include sources.
  */
-export function useClusterDefinedSettings() {
+export function useClusterDefinedSettings(connectedClusters?: ReadonlySet<string>) {
   const dispatch = useDispatch();
   const queryClient = useQueryClient();
   const settingsStore = useStore();
@@ -215,15 +223,22 @@ export function useClusterDefinedSettings() {
   const currentClusterSettings = useTypedSelector(state => state.adminSettings.clusterSettings);
 
   const knownClusterNames = useMemo(() => (clusters ? Object.keys(clusters) : []), [clusters]);
+  const fetchClusterNames = useMemo(
+    () =>
+      knownClusterNames.filter(
+        clusterName => !connectedClusters || connectedClusters.has(clusterName)
+      ),
+    [connectedClusters, knownClusterNames]
+  );
 
   const hasSources = Object.keys(sources).length > 0;
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
   useEffect(() => registerIdentitySettingsStore(settingsStore), [settingsStore]);
 
   const { data: snapshot } = useQuery({
-    queryKey: ['cluster-defined-settings', sources, knownClusterNames],
-    queryFn: () => fetchAllClusterSettings(sources, knownClusterNames),
-    enabled: hasSources && knownClusterNames.length > 0,
+    queryKey: ['cluster-defined-settings', sources, fetchClusterNames],
+    queryFn: ({ signal }) => fetchAllClusterSettings(sources, fetchClusterNames, signal),
+    enabled: hasSources && fetchClusterNames.length > 0,
     refetchInterval: REFETCH_INTERVAL,
     structuralSharing: false,
   });

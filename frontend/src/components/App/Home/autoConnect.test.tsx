@@ -20,6 +20,14 @@ import React from 'react';
 import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { TestContext } from '../../../test';
 
+const useSettingMock = vi.hoisted(() =>
+  vi.fn(() => ({ value: 'none', disabled: false, hidden: false }))
+);
+
+vi.mock('../../../settings/useAdminSettings', () => ({
+  useSetting: useSettingMock,
+}));
+
 // Mock the data-fetching hooks so we can assert exactly which clusters Home
 // auto-connects to. Home must only poll recently-used clusters, not all.
 vi.mock('../../../lib/k8s', () => ({
@@ -60,6 +68,7 @@ describe('Home auto-connect gating', () => {
     localStorage.clear();
     sessionStorage.clear();
     vi.clearAllMocks();
+    useSettingMock.mockReturnValue({ value: 'none', disabled: false, hidden: false });
     (useClustersConf as Mock).mockReturnValue({
       c1: { name: 'c1' },
       c2: { name: 'c2' },
@@ -78,6 +87,7 @@ describe('Home auto-connect gating', () => {
   });
 
   it('only polls versions and warnings for recently-used clusters', () => {
+    useSettingMock.mockReturnValue({ value: 'recent', disabled: false, hidden: false });
     localStorage.setItem('recent_clusters', JSON.stringify(['c2']));
 
     renderHome();

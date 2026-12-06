@@ -15,6 +15,7 @@
  */
 
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
+import { getClusterConnectionSignal } from '../../../../helpers/clusterAutoConnect';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
@@ -122,30 +123,42 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
  * @returns fetch Response
  */
 export async function clusterFetch(url: string | URL, init: RequestInit & { cluster: string }) {
-  init.headers = new Headers(init.headers);
-  if (init.cluster) {
+  const requestInit = { ...init };
+  const connectionSignal = requestInit.cluster
+    ? getClusterConnectionSignal(requestInit.cluster)
+    : undefined;
+  if (connectionSignal && requestInit.signal) {
+    requestInit.signal = AbortSignal.any([connectionSignal, requestInit.signal]);
+  } else if (connectionSignal) {
+    requestInit.signal = connectionSignal;
+  }
+
+  requestInit.signal?.throwIfAborted();
+  requestInit.headers = new Headers(requestInit.headers);
+  if (requestInit.cluster) {
     for (const [name, value] of Object.entries(getHeadlampAPIHeaders())) {
-      init.headers.set(name, value);
+      requestInit.headers.set(name, value);
     }
   }
 
   // Set stateless kubeconfig if exists
-  const kubeconfig = await findKubeconfigByClusterName(init.cluster);
+  const kubeconfig = await findKubeconfigByClusterName(requestInit.cluster);
   if (kubeconfig !== null) {
     const userID = getUserIdFromLocalStorage();
-    init.headers.set('KUBECONFIG', kubeconfig);
-    init.headers.set('X-HEADLAMP-USER-ID', userID);
+    requestInit.headers.set('KUBECONFIG', kubeconfig);
+    requestInit.headers.set('X-HEADLAMP-USER-ID', userID);
   }
+  requestInit.signal?.throwIfAborted();
 
-  const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
+  const urlParts = requestInit.cluster ? ['clusters', requestInit.cluster, url] : [url];
 
   try {
-    const response = await backendFetch(makeUrl(urlParts), init);
+    const response = await backendFetch(makeUrl(urlParts), requestInit);
 
     return response;
   } catch (e) {
     if (e instanceof ApiError) {
-      e.cluster = init.cluster;
+      e.cluster = requestInit.cluster;
     }
     throw e;
   }

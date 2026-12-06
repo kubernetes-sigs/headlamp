@@ -19,6 +19,7 @@ package exec
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,6 +29,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -128,6 +130,221 @@ func testOutputEnvString(output string) string {
 	}
 
 	return "TEST_OUTPUT=" + output
+}
+
+func TestExecCredentialCancellationAllowsLaterAuthentication(t *testing.T) {
+	const output = `{
+		"kind": "ExecCredential",
+		"apiVersion": "client.authentication.k8s.io/v1",
+		"status": {"token": "fresh-token"}
+	}`
+	config := api.ExecConfig{
+		APIVersion:      "client.authentication.k8s.io/v1",
+		InteractiveMode: api.IfAvailableExecInteractiveMode,
+		Env: []api.ExecEnvVar{
+			testOutputEnv(output),
+			{Name: "TEST_SLEEP", Value: "10"},
+		},
+	}
+	setTestPluginCommand(&config)
+
+	authenticator, err := newAuthenticator(newCache(), func(int) bool { return false }, &config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator.environ = func() []string { return nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := authenticator.getCredsWithContext(ctx)
+		result <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("expected cancelled credential acquisition")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("credential plugin did not exit after cancellation")
+	}
+
+	for index := range authenticator.env {
+		if strings.HasPrefix(authenticator.env[index], "TEST_SLEEP=") {
+			authenticator.env[index] = "TEST_SLEEP=0"
+		}
+	}
+
+	creds, err := authenticator.getCredsWithContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.token != "fresh-token" {
+		t.Fatalf("unexpected token %q", creds.token)
+	}
+	cachedCert, err := authenticator.CachedClientCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cachedCert == nil {
+		t.Fatal("token-only authentication must return an empty TLS certificate")
+	}
+
+	for index := range authenticator.env {
+		if strings.HasPrefix(authenticator.env[index], "TEST_SLEEP=") {
+			authenticator.env[index] = "TEST_SLEEP=10"
+		}
+	}
+
+	refreshContext, cancelRefresh := context.WithCancel(context.Background())
+	refreshResult := make(chan error, 1)
+	go func() {
+		refreshResult <- authenticator.maybeRefreshCreds(refreshContext, creds)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancelRefresh()
+
+	select {
+	case err := <-refreshResult:
+		if err == nil {
+			t.Fatal("expected cancelled credential refresh")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("credential refresh did not exit after cancellation")
+	}
+
+	for index := range authenticator.env {
+		if strings.HasPrefix(authenticator.env[index], "TEST_SLEEP=") {
+			authenticator.env[index] = "TEST_SLEEP=0"
+		}
+	}
+
+	if err := authenticator.maybeRefreshCreds(context.Background(), creds); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecCredentialSuccessfulExitWithOpenPipe(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Unix shell holds an inherited stdout pipe after exiting")
+	}
+
+	const output = `{
+		"kind": "ExecCredential",
+		"apiVersion": "client.authentication.k8s.io/v1",
+		"status": {"token": "fresh-token"}
+	}`
+	config := api.ExecConfig{
+		APIVersion:      "client.authentication.k8s.io/v1",
+		InteractiveMode: api.IfAvailableExecInteractiveMode,
+		Command:         "sh",
+		Args: []string{
+			"-c",
+			`(sleep 5) & printf '%s' "$TEST_OUTPUT"`,
+		},
+		Env: []api.ExecEnvVar{testOutputEnv(output)},
+	}
+	authenticator, err := newAuthenticator(newCache(), func(int) bool { return false }, &config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator.environ = func() []string { return nil }
+
+	creds, err := authenticator.getCredsWithContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.token != "fresh-token" {
+		t.Fatalf("expected fresh credential token, got %q", creds.token)
+	}
+}
+
+func TestExecCredentialCancellationWhileWaitingForRefresh(t *testing.T) {
+	const output = `{
+		"kind": "ExecCredential",
+		"apiVersion": "client.authentication.k8s.io/v1",
+		"status": {"token": "fresh-token"}
+	}`
+	config := api.ExecConfig{
+		APIVersion:      "client.authentication.k8s.io/v1",
+		InteractiveMode: api.IfAvailableExecInteractiveMode,
+		Env: []api.ExecEnvVar{
+			testOutputEnv(output),
+			{Name: "TEST_SLEEP", Value: "10"},
+		},
+	}
+	setTestPluginCommand(&config)
+
+	authenticator, err := newAuthenticator(newCache(), func(int) bool { return false }, &config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator.environ = func() []string { return nil }
+
+	firstContext, cancelFirst := context.WithCancel(context.Background())
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := authenticator.getCredsWithContext(firstContext)
+		firstResult <- err
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	secondContext, cancelSecond := context.WithCancel(context.Background())
+	secondResult := make(chan error, 1)
+	go func() {
+		_, err := authenticator.getCredsWithContext(secondContext)
+		secondResult <- err
+	}()
+	cancelSecond()
+
+	select {
+	case err := <-secondResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context cancellation, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled credential request stayed blocked behind another refresh")
+	}
+
+	cancelFirst()
+	<-firstResult
+}
+
+func TestCachedClientCertificateFromExecCredentials(t *testing.T) {
+	output := fmt.Sprintf(`{
+		"kind": "ExecCredential",
+		"apiVersion": "client.authentication.k8s.io/v1",
+		"status": {
+			"clientCertificateData": %q,
+			"clientKeyData": %q
+		}
+	}`, string(certData), string(keyData))
+	config := api.ExecConfig{
+		APIVersion:      "client.authentication.k8s.io/v1",
+		InteractiveMode: api.IfAvailableExecInteractiveMode,
+		Env:             []api.ExecEnvVar{testOutputEnv(output)},
+	}
+	setTestPluginCommand(&config)
+
+	authenticator, err := newAuthenticator(newCache(), func(int) bool { return false }, &config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator.environ = func() []string { return nil }
+
+	if _, err := authenticator.getCredsWithContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := authenticator.CachedClientCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert == nil || cert.Leaf == nil {
+		t.Fatal("exec client certificate was not retained for upgrade transport")
+	}
 }
 
 func init() {

@@ -601,6 +601,51 @@ describe('ClusterContextMenu', () => {
     fireEvent.click(screen.getByText('Delete'));
   }
 
+  it('connects a disconnected cluster and closes the menu', async () => {
+    const onConnect = vi.fn();
+
+    render(
+      <SnackbarProvider>
+        <MemoryRouter>
+          <ClusterContextMenu
+            cluster={{ name: 'dev', auth_type: '' } as Cluster}
+            isConnected={false}
+            onConnect={onConnect}
+          />
+        </MemoryRouter>
+      </SnackbarProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByText('Connect'));
+
+    expect(onConnect).toHaveBeenCalledWith('dev');
+    await waitFor(() => expect(screen.queryByText('Connect')).not.toBeInTheDocument());
+  });
+
+  it('disconnects a connected cluster and closes the menu', async () => {
+    const onDisconnect = vi.fn();
+
+    render(
+      <SnackbarProvider>
+        <MemoryRouter>
+          <ClusterContextMenu
+            cluster={{ name: 'dev', auth_type: '' } as Cluster}
+            isConnected
+            onDisconnect={onDisconnect}
+          />
+        </MemoryRouter>
+      </SnackbarProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(screen.queryByText('Connect')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Disconnect'));
+
+    expect(onDisconnect).toHaveBeenCalledWith('dev');
+    await waitFor(() => expect(screen.queryByText('Disconnect')).not.toBeInTheDocument());
+  });
+
   it('opens only the plugin dialog for a cluster a delete handler owns', () => {
     // Plugin menu items hide Headlamp's Delete; an owning handler still offers it.
     ClusterMenuItems = [() => <div role="menuitem">Start proxy</div>];

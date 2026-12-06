@@ -19,7 +19,13 @@ limitations under the License.
 package exec
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
 	"syscall"
+	"time"
 )
 
 func GetSysProcAttr() *syscall.SysProcAttr {
@@ -27,5 +33,33 @@ func GetSysProcAttr() *syscall.SysProcAttr {
 	// since we do not want it flashing when the exec plugin is running.
 	return &syscall.SysProcAttr{
 		HideWindow: true,
+	}
+}
+
+func configureCommandCancellation(cmd *exec.Cmd, _ bool) {
+	cmd.Cancel = func() error {
+		// Bound pipe-handle cleanup only after the command is actually cancelled.
+		cmd.WaitDelay = time.Second
+
+		killTreeCmd := exec.CommandContext(
+			context.Background(),
+			"taskkill.exe",
+			"/PID", strconv.Itoa(cmd.Process.Pid),
+			"/T",
+			"/F",
+		)
+		killTreeCmd.SysProcAttr = GetSysProcAttr()
+
+		killTree := killTreeCmd.Run()
+		if killTree == nil {
+			return nil
+		}
+
+		killProcess := cmd.Process.Kill()
+		if errors.Is(killProcess, os.ErrProcessDone) {
+			return os.ErrProcessDone
+		}
+
+		return errors.Join(killTree, killProcess)
 	}
 }

@@ -18,6 +18,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  connectCluster,
+  disconnectCluster,
+  getClusterConnectionSignal,
+} from '../../../../helpers/clusterAutoConnect';
 import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { KubeObject } from '../../KubeObject';
@@ -174,6 +179,40 @@ const mockClass = class {
 
   constructor(public jsonData: any) {}
 } as any;
+
+describe('kubeObjectListQuery', () => {
+  it('aborts a pagination request when its cluster disconnects', async () => {
+    const disconnectFetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    let requestSignal: AbortSignal | undefined;
+    mockClusterFetch.mockImplementation((_url, init) => {
+      requestSignal = init.signal ?? undefined;
+      return new Promise(() => {});
+    });
+
+    const query = kubeObjectListQuery(
+      mockClass,
+      { version: 'v1', resource: 'pods' },
+      'default',
+      'disconnect-list',
+      {}
+    );
+    const connectionSignal = getClusterConnectionSignal('disconnect-list');
+    await connectCluster('disconnect-list');
+    expect(getClusterConnectionSignal('disconnect-list')).toBe(connectionSignal);
+
+    void (query.queryFn as any)({});
+
+    await waitFor(() => expect(requestSignal).toBeDefined());
+    disconnectCluster('disconnect-list');
+
+    expect(requestSignal?.aborted).toBe(true);
+    expect(getClusterConnectionSignal('disconnect-list').aborted).toBe(true);
+    mockClusterFetch.mockReset();
+    disconnectFetch.mockRestore();
+  });
+});
 
 const mockNodeClass = class {
   static apiVersion = 'v1';
@@ -385,6 +424,31 @@ describe('useWatchKubeObjectLists', () => {
     expect(spy.mock.calls[0][0].connections[1].url).toBe(
       'api/v1/namespaces/b/pods?watch=1&resourceVersion=1'
     );
+  });
+
+  it('removes legacy watches immediately when the cluster disconnects', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    const spy = vi.spyOn(websocket, 'useWebSockets');
+    await connectCluster('default');
+
+    renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          lists: [{ cluster: 'default', resourceVersion: '1' }],
+          endpointByCluster: podsEndpointEverywhere,
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    act(() => disconnectCluster('default'));
+
+    await waitFor(() => expect(spy.mock.calls.at(-1)?.[0].connections).toEqual([]));
+    await connectCluster('default');
+    await waitFor(() => expect(spy.mock.calls.at(-1)?.[0].connections).not.toEqual([]));
+    fetchSpy.mockRestore();
   });
 
   it('should update query data on ADDED message', () => {
@@ -975,9 +1039,11 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenNthCalledWith(1, 'api/v1/namespaces/team-a', {
       cluster: 'restricted',
+      signal: expect.any(AbortSignal),
     });
     expect(mockClusterFetch).toHaveBeenNthCalledWith(2, 'api/v1/namespaces/team-b', {
       cluster: 'restricted',
+      signal: expect.any(AbortSignal),
     });
     expect(items.map(item => item.jsonData.metadata.name)).toEqual(['team-a', 'team-b']);
     expect(items[0].jsonData.metadata.managedFields).toBeUndefined();
@@ -1055,6 +1121,7 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces', {
       cluster: 'unrestricted',
+      signal: expect.any(AbortSignal),
     });
     expect(response.skipWatch).toBeUndefined();
   });
@@ -1091,6 +1158,7 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenCalledWith('apis/tenancy.example.com/v1/namespaces', {
       cluster: 'restricted',
+      signal: expect.any(AbortSignal),
     });
     expect(response.list.items.map((item: CustomNamespace) => item.metadata.name)).toEqual([
       'custom-team',
@@ -1135,7 +1203,7 @@ describe('useKubeObjectList', () => {
     expect(response.skipWatch).toBe(true);
     expect(mockClusterFetch).toHaveBeenCalledWith(
       'api/v1/namespaces?labelSelector=team%3Dfrontend',
-      { cluster: 'restricted' }
+      { cluster: 'restricted', signal: expect.any(AbortSignal) }
     );
   });
 
@@ -1181,7 +1249,7 @@ describe('useKubeObjectList', () => {
     expect(mockClusterFetch).toHaveBeenCalledTimes(1);
     expect(mockClusterFetch).toHaveBeenCalledWith(
       'api/v1/namespaces?labelSelector=team%3Dfrontend',
-      { cluster: 'restricted' }
+      { cluster: 'restricted', signal: expect.any(AbortSignal) }
     );
     expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual(['team-a']);
   });
@@ -1216,7 +1284,7 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenCalledWith(
       'api/v1/namespaces?labelSelector=team%3Dfrontend',
-      { cluster: 'restricted' }
+      { cluster: 'restricted', signal: expect.any(AbortSignal) }
     );
   });
 
@@ -1263,10 +1331,11 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces/manual', {
       cluster: 'restricted',
+      signal: expect.any(AbortSignal),
     });
     expect(mockClusterFetch).toHaveBeenCalledWith(
       'api/v1/namespaces?labelSelector=team%3Dfrontend%2Cheadlamp.dev%2Fproject-id',
-      { cluster: 'restricted' }
+      { cluster: 'restricted', signal: expect.any(AbortSignal) }
     );
     expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
       'manual',
@@ -1323,6 +1392,7 @@ describe('useKubeObjectList', () => {
 
     expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/pods', {
       cluster: 'default',
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -1362,6 +1432,7 @@ describe('useKubeObjectList', () => {
     expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/namespaces/default/secrets', {
       cluster: 'my-cluster',
       headers: { Accept: 'application/json;as=Table;g=meta.k8s.io;v=v1,application/json;q=0.9' },
+      signal: expect.any(AbortSignal),
     });
     expect(response.list.metadata.resourceVersion).toBe('12');
     expect(response.list.items[0].jsonData).toEqual({
@@ -1718,7 +1789,10 @@ describe('useKubeObjectList', () => {
     const fullQuery = kubeObjectListQuery(...args);
     const tableQuery = kubeObjectListQuery(...args, undefined, true);
     await (fullQuery.queryFn as any)();
-    expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/secrets', { cluster: 'my-cluster' });
+    expect(mockClusterFetch).toHaveBeenCalledWith('api/v1/secrets', {
+      cluster: 'my-cluster',
+      signal: expect.any(AbortSignal),
+    });
     expect(fullQuery.queryKey).not.toEqual(tableQuery.queryKey);
   });
 
@@ -2664,6 +2738,33 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       expect.any(Function),
       expect.objectContaining({ retryWatch: true })
     );
+  });
+
+  it('unsubscribes a multiplexed watch when the cluster disconnects', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    const cleanup = vi.fn();
+    mockSubscribe.mockResolvedValueOnce(cleanup);
+    await connectCluster('cluster-a');
+
+    renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpointByCluster: podsEndpointEverywhere,
+          lists: [{ cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' }],
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect(mockSubscribe).toHaveBeenCalledTimes(1));
+    act(() => disconnectCluster('cluster-a'));
+
+    await waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+    await connectCluster('cluster-a');
+    await waitFor(() => expect(mockSubscribe).toHaveBeenCalledTimes(2));
+    fetchSpy.mockRestore();
   });
 
   it('should handle non-namespaced resources', () => {
