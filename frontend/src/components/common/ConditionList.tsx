@@ -60,9 +60,8 @@ export interface ConditionListProps {
  * crd/CustomResourceDetails.tsx, which currently derive status colour in different ways.
  * The rules used here are:
  *
- * - status === 'True'  -> 'success'
- * - status === 'False' -> 'error'
- * - for negative conditions (e.g. ReplicaFailure): 'False' -> 'success', 'True' -> 'error'
+ * - status === 'True'  -> 'success' (except for negative-polarity conditions like 'ReplicaFailure' -> 'error')
+ * - status === 'False' -> 'error' (except for negative-polarity conditions like 'ReplicaFailure' -> 'success')
  * - anything else      -> '' (neutral chip)
  *
  * @example
@@ -85,10 +84,11 @@ export function ConditionList({
   }
 
   function statusFromCondition(condition: KubeCondition): StatusLabelProps['status'] {
-    const type = condition.type?.toLowerCase();
-    // ReplicaFailure is True when the controller cannot create pods.
-    if (type === 'replicafailure') {
-      return condition.status === 'False' ? 'success' : condition.status === 'True' ? 'error' : '';
+    // ReplicaFailure has negative polarity: True indicates the controller cannot create pods.
+    if (condition.type?.toLowerCase() === 'replicafailure') {
+      if (condition.status === 'True') return 'error';
+      if (condition.status === 'False') return 'success';
+      return '';
     }
 
     if (condition.status === 'True')
