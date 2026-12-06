@@ -591,6 +591,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} 재시작됨.",
   "Failed to restart {{ itemName }}.": "{{ itemName }} 재시작 실패.",
   "Restart": "재시작",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "{{ itemName }}을(를) 재시작하시겠습니까?",
   "Are you sure you want to restart the following items?": "다음 항목들을 재시작하시겠습니까?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} 항목 재시작 중…",

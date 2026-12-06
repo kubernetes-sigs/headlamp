@@ -596,6 +596,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} पुनरारंभ किया गया।",
   "Failed to restart {{ itemName }}.": "{{ itemName }} पुनरारंभ करने में विफल।",
   "Restart": "पुनरारंभ करें",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "क्या आप वाकई {{ itemName }} को पुनरारंभ करना चाहते हैं?",
   "Are you sure you want to restart the following items?": "क्या आप वाकई निम्नलिखित आइटम्स को पुनरारंभ करना चाहते हैं?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} आइटम पुनः आरंभ कर रहे हैं...",

@@ -591,6 +591,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} を再起動しました。",
   "Failed to restart {{ itemName }}.": "{{ itemName }} の再起動に失敗しました。",
   "Restart": "再起動",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "{{ itemName }} を再起動してもよろしいですか？",
   "Are you sure you want to restart the following items?": "以下のアイテムを再起動してもよろしいですか？",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} 個のアイテムを再起動中…",

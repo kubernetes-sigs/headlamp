@@ -616,6 +616,7 @@
   "Restarted {{ itemName }}.": "تمت إعادة تشغيل {{ itemName }}",
   "Failed to restart {{ itemName }}.": "فشلت إعادة تشغيل {{ itemName }}",
   "Restart": "إعادة التشغيل",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "هل أنت متأكد أنك تريد إعادة تشغيل {{ itemName }}؟",
   "Are you sure you want to restart the following items?": "هل أنت متأكد أنك تريد إعادة تشغيل العناصر التالية؟",
   "Restarting {{ itemsLength }} items…": "جارٍ إعادة تشغيل {{ itemsLength }} عنصر…",

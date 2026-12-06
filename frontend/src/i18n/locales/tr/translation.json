@@ -596,6 +596,7 @@
   "Restarted {{ itemName }}.": "{{ itemName }} yeniden başlatıldı.",
   "Failed to restart {{ itemName }}.": "{{ itemName }} yeniden başlatılamadı.",
   "Restart": "Yeniden Başlat",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Are you sure you want to restart {{ itemName }}?": "{{ itemName }} cihazını yeniden başlatmak istediğinizden emin misiniz?",
   "Are you sure you want to restart the following items?": "Aşağıdaki öğeleri yeniden başlatmak istediğinizden emin misiniz?",
   "Restarting {{ itemsLength }} items…": "{{ itemsLength }} öğe yeniden başlatılıyor…",
