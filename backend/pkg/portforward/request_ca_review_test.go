@@ -197,7 +197,7 @@ func TestPortForwardCreationPinsCABytes(t *testing.T) {
 
 	response := httptest.NewRecorder()
 	RequestHandler(store, sessions, false, false, "shared", response, request)
-	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.Equal(t, http.StatusForbidden, response.Code)
 	require.Contains(t, response.Body.String(), "creation reached the original authority")
 	require.EqualValues(t, 1, permissionCalls.Load())
 	require.Empty(t, kContext.Cluster.CertificateAuthorityData)

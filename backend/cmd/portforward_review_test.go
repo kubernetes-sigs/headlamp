@@ -312,7 +312,7 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 					require.Equal(t, before+1, identityCalls.Load()+permissionCalls.Load())
 				default:
-					require.Equal(t, http.StatusInternalServerError, response.Code)
+					require.Equal(t, http.StatusForbidden, response.Code)
 					require.Contains(t, response.Body.String(), "desktop credential permission check reached")
 					require.Equal(t, before+2, identityCalls.Load()+permissionCalls.Load())
 				}
