@@ -19,6 +19,7 @@ import React from 'react';
 import { TestContext } from '../../test';
 import JobDetails from './Details';
 import JobSuspendButton from './JobSuspendButton';
+import PodFailurePolicySection from './PodFailurePolicySection';
 
 const { mockDetailsGrid } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
@@ -216,6 +217,51 @@ describe('JobDetails', () => {
         props.onResourceUpdate({ ...fakeJob, metadata: { ...fakeJob.metadata, uid: 'new-uid' } })
       )
     ).not.toThrow();
+  });
+
+  it('adds a pod failure policy section for a Job that sets one', () => {
+    const jobWithPolicy: any = {
+      ...fakeJob,
+      spec: {
+        ...fakeJob.spec,
+        podFailurePolicy: {
+          rules: [
+            {
+              action: 'FailJob',
+              onExitCodes: { containerName: 'main', operator: 'In', values: [42] },
+            },
+            {
+              action: 'Ignore',
+              onPodConditions: [{ type: 'DisruptionTarget' }],
+            },
+          ],
+        },
+      },
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const sections = mockDetailsGrid.mock.calls[0][0].extraSections(jobWithPolicy);
+    const policySection = sections.find((s: any) => s.id === 'headlamp.job-pod-failure-policy');
+
+    expect(policySection).toBeDefined();
+    expect(policySection.section.type).toBe(PodFailurePolicySection);
+    expect(policySection.section.props.job).toBe(jobWithPolicy);
+  });
+
+  it('omits the pod failure policy section for a Job without one', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const sections = mockDetailsGrid.mock.calls[0][0].extraSections(fakeJob);
+    expect(sections.some((s: any) => s.id === 'headlamp.job-pod-failure-policy')).toBe(false);
   });
 
   it('adds a suspend action for running jobs', () => {
