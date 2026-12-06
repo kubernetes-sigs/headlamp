@@ -26,6 +26,43 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 )
 
+// serviceTransport limits how long a service may take to send its response
+// headers. The body is streamed to the client and may take longer, so there is
+// no limit on reading it.
+var serviceTransport = newServiceTransport(10 * time.Second)
+
+func newServiceTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+
+	return transport
+}
+
+const maxRedirects = 10
+
+// newServiceClient returns a client with no whole-request timeout, so long
+// response bodies are not truncated. Redirect response bodies are closed
+// before the client drains them, so a redirect that stalls its body cannot
+// block the follow-up request. The body is closed before the redirect limit is
+// checked, because the client also drains a redirect body after CheckRedirect
+// returns an error.
+func newServiceClient() *http.Client {
+	return &http.Client{
+		Transport: serviceTransport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.Response != nil {
+				_ = req.Response.Body.Close()
+			}
+
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+
+			return nil
+		},
+	}
+}
+
 // HTTPGetStream sends an HTTP GET request to the specified URI and forwards the
 // upstream status code, Content-Type, and response body into w. The body is
 // never fully buffered, so an upstream that returns an arbitrarily large
@@ -33,7 +70,7 @@ import (
 func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error {
 	setResponseSecurityHeaders(w)
 
-	cli := &http.Client{Timeout: 10 * time.Second}
+	cli := newServiceClient()
 
 	logger.Log(logger.LevelInfo, nil, nil, fmt.Sprintf("make request to %s", uri))
 
