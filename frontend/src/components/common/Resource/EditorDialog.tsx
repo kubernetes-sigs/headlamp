@@ -745,11 +745,38 @@ export default function EditorDialog(props: EditorDialogProps) {
   const dialogTitleId = useId('editor-dialog-title-');
   const editorId = useId('editor-textarea-');
 
+  const handleUploadedCode: React.Dispatch<
+    React.SetStateAction<{ code: string; format: string }>
+  > = next => {
+    window.clearTimeout(lastCodeCheckHandler.current);
+    const nextCode = typeof next === 'function' ? next(codeRef.current) : next;
+    const { error: err, format } = getObjectsFromCode({
+      code: nextCode.code || '',
+      format: nextCode.format || originalCodeRef.current.format,
+    });
+    if (!useSimpleEditor && monacoRef.current && editorRef.current) {
+      const model =
+        typeof editorRef.current.getModel === 'function' ? editorRef.current.getModel() : null;
+      if (model) {
+        monacoRef.current.editor.setModelMarkers(model, 'headlamp-yaml-parse', []);
+      }
+    }
+    setError(err?.message || '');
+    setCode({ code: nextCode.code, format });
+    if (onEditorChanged) {
+      onEditorChanged(nextCode.code);
+    }
+  };
+
   const content = !item ? (
     <Loader title={t('Loading editor')} />
   ) : (
     <React.Fragment>
-      {uploadFiles ? <UploadDialog setUploadFiles={setUploadFiles} setCode={setCode} /> : ''}
+      {uploadFiles ? (
+        <UploadDialog setUploadFiles={setUploadFiles} setCode={handleUploadedCode} />
+      ) : (
+        ''
+      )}
       <DialogContent
         sx={{
           minHeight: noDialog ? 0 : '400px',
