@@ -15,12 +15,13 @@
  */
 
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createInstance } from 'i18next';
 import React from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { describe, expect, test, vi } from 'vitest';
 import i18n from '../../../i18n/config';
-import ColorPicker from './ColorPicker';
+import ColorPicker, { PRESET_COLORS } from './ColorPicker';
 
 const renderComponent = (props = {}) => {
   const defaultProps = {
@@ -198,5 +199,41 @@ describe('ColorPicker', () => {
 
     expect(onSelectColor).toHaveBeenCalledWith('rgba(255, 0, 0, 0.5)');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  test('translates the tooltip of each preset color', async () => {
+    // A separate i18n instance with a fake language, so the shared instance
+    // used by the other tests is never switched away from English.
+    const testI18n = createInstance();
+    await testI18n.init({
+      lng: 'test',
+      fallbackLng: 'en',
+      resources: {
+        test: {
+          translation: Object.fromEntries(
+            PRESET_COLORS.map(color => [color.name, `${color.name} (test)`])
+          ),
+        },
+      },
+      nsSeparator: '|',
+      keySeparator: false,
+      interpolation: { escapeValue: false },
+      react: { useSuspense: false },
+    });
+
+    render(
+      <I18nextProvider i18n={testI18n}>
+        <ColorPicker open currentColor="" onClose={vi.fn()} onSelectColor={vi.fn()} />
+      </I18nextProvider>
+    );
+
+    for (const color of PRESET_COLORS) {
+      const button = screen.getByRole('button', { name: `${color.name} (test)` });
+      act(() => button.focus());
+
+      expect(
+        await screen.findByRole('tooltip', { name: `${color.name} (test)` })
+      ).toBeInTheDocument();
+    }
   });
 });
