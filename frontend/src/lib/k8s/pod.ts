@@ -102,6 +102,9 @@ export interface KubePodSpec {
   readinessGates?: {
     conditionType: string;
   }[];
+  schedulingGates?: {
+    name: string;
+  }[];
   volumes?: KubeVolume[];
   serviceAccountName?: string;
   serviceAccount?: string;
