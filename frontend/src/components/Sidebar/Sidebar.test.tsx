@@ -18,14 +18,18 @@
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { render, screen } from '@testing-library/react';
+import { render, renderHook, screen } from '@testing-library/react';
+import { Provider } from 'react-redux';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import defaultAppThemes, { lightTheme } from '../App/defaultAppThemes';
 import themeReducer, { initialState as themeInitialState } from '../App/themeSlice';
-import { SidebarToggleButton } from './Sidebar';
-import sidebarReducer, { initialState as sidebarInitialState } from './sidebarSlice';
+import { SidebarToggleButton, useSidebarItem } from './Sidebar';
+import sidebarReducer, {
+  DefaultSidebars,
+  initialState as sidebarInitialState,
+} from './sidebarSlice';
 
 const TEMPORARY_QUERY = '(max-width:599px)';
 const NARROW_ONLY_QUERY = '(max-width:960px) and (min-width:600px)';
@@ -82,5 +86,36 @@ describe('SidebarToggleButton', () => {
     matchingQueries = new Set([NARROW_ONLY_QUERY]);
     renderToggle({ forceTheme: lightTheme.name });
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('useSidebarItem', () => {
+  function renderSidebarItem(initialDesc: { item: string | null; sidebar?: string }) {
+    const store = configureStore({ reducer: { sidebar: sidebarReducer } });
+    const hook = renderHook(({ desc }) => useSidebarItem(desc, undefined), {
+      initialProps: { desc: initialDesc },
+      wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+    });
+    return { store, ...hook };
+  }
+
+  it('selects the item and sidebar it is given', () => {
+    const { store } = renderSidebarItem({ item: 'pods', sidebar: DefaultSidebars.IN_CLUSTER });
+    expect(store.getState().sidebar.selected).toEqual({
+      item: 'pods',
+      sidebar: DefaultSidebars.IN_CLUSTER,
+    });
+  });
+
+  it('updates the selected sidebar when only the sidebar changes', () => {
+    const { store, rerender } = renderSidebarItem({
+      item: 'settings',
+      sidebar: DefaultSidebars.HOME,
+    });
+    rerender({ desc: { item: 'settings', sidebar: DefaultSidebars.IN_CLUSTER } });
+    expect(store.getState().sidebar.selected).toEqual({
+      item: 'settings',
+      sidebar: DefaultSidebars.IN_CLUSTER,
+    });
   });
 });
