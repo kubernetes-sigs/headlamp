@@ -3259,6 +3259,12 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
+		return
+	}
+
+	setupErrors = nil
+
 	setupErrors = c.addContextsToStore(contexts, setupErrors)
 	if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
 		return

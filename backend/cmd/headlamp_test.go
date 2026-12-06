@@ -797,6 +797,50 @@ func TestDynamicClusters(t *testing.T) {
 	}
 }
 
+func TestDynamicClusterUploadRejectsBatchAtomically(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster: false, EnableDynamicClusters: true,
+			KubeConfigStore: store, KubeConfigDir: t.TempDir(),
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	handler := createHeadlampHandler(newTestHandlerCtx(t), config)
+
+	upload := api.NewConfig()
+	upload.Clusters["valid"] = &api.Cluster{Server: "https://valid.example"}
+	upload.AuthInfos["valid"] = &api.AuthInfo{Token: "valid-token"}
+	upload.Contexts["valid"] = &api.Context{Cluster: "valid", AuthInfo: "valid"}
+	upload.Contexts["broken"] = &api.Context{Cluster: "missing", AuthInfo: "valid"}
+	upload.CurrentContext = "valid"
+	invalidData, err := clientcmd.Write(*upload)
+	require.NoError(t, err)
+
+	invalid := base64.StdEncoding.EncodeToString(invalidData)
+
+	response, err := getResponseFromRestrictedEndpoint(
+		handler, http.MethodPost, "/cluster", ClusterReq{KubeConfig: &invalid})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, response.Code)
+	assert.Empty(t, config.getClusters())
+
+	delete(upload.Contexts, "broken")
+	validData, err := clientcmd.Write(*upload)
+	require.NoError(t, err)
+
+	valid := base64.StdEncoding.EncodeToString(validData)
+	response, err = getResponseFromRestrictedEndpoint(
+		handler, http.MethodPost, "/cluster", ClusterReq{KubeConfig: &valid})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+
+	_, err = store.GetContext("valid")
+	require.NoError(t, err, "a corrected retry must not encounter an unpersisted cache entry")
+}
+
 // TestDynamicClusterRejectsBlankNameOrServer checks that adding a cluster by name and server
 // fails when either is blank, instead of adding a cluster that cannot be opened by name.
 func TestDynamicClusterRejectsBlankNameOrServer(t *testing.T) {
