@@ -158,8 +158,7 @@ func (c *HeadlampConfig) setNormalizedRequestToken(
 	cluster string,
 	k *kubeconfig.Context,
 ) {
-	token := c.proxyAuthToken(r)
-	proxyCredential := token != ""
+	proxyCredential := c.proxyAuthToken(r) != ""
 
 	hasCookie := tokenFromCookie(r, cluster) != ""
 	if k != nil && k.Name != cluster {
@@ -172,12 +171,7 @@ func (c *HeadlampConfig) setNormalizedRequestToken(
 	headerCredential := proxyCredential ||
 		(!cookieCredential && strings.TrimSpace(r.Header.Get("Authorization")) != "")
 
-	// The refresh middleware sets Authorization while the request cookie
-	// still holds the old token. Only use the cookie as a fallback.
-	if token == "" {
-		token = c.requestTokenForContext(r, cluster, k)
-	}
-
+	token := c.clusterRequestToken(r, cluster, k)
 	if token == "" {
 		return
 	}
@@ -192,4 +186,21 @@ func (c *HeadlampConfig) setNormalizedRequestToken(
 	}
 
 	r.Header.Set("Authorization", "Bearer "+token)
+}
+
+// clusterRequestToken returns the user's token for a request to cluster, through
+// context k: the auth proxy's token, then a Bearer Authorization header, then the
+// cluster's cookie. It returns "" when k uses the service account token instead.
+func (c *HeadlampConfig) clusterRequestToken(r *http.Request, cluster string, k *kubeconfig.Context) string {
+	if c.shouldUseUnsafeServiceAccountTokenForContext(k) {
+		return ""
+	}
+
+	if token := c.proxyAuthToken(r); token != "" {
+		return token
+	}
+
+	// The refresh middleware sets Authorization while the request cookie
+	// still holds the old token. Only use the cookie as a fallback.
+	return c.requestTokenForContext(r, cluster, k)
 }
