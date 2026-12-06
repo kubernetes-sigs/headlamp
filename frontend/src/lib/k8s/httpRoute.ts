@@ -29,6 +29,18 @@ export interface HTTPRouteRule {
   name?: string;
   backendRefs?: any[];
   matches?: any[];
+  /**
+   * Durations in Gateway API format, e.g. "10s" or "1m30s". "0s" turns the
+   * timeout off.
+   *
+   * @see {@link https://gateway-api.sigs.k8s.io/reference/api-spec/main/spec/#httproutetimeouts} Gateway API reference for HTTPRouteTimeouts
+   */
+  timeouts?: {
+    /** How long the gateway waits for the whole request to complete. */
+    request?: string;
+    /** How long the gateway waits for one request to a backend. */
+    backendRequest?: string;
+  };
   [key: string]: any;
 }
 

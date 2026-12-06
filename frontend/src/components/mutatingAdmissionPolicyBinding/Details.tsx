@@ -16,9 +16,11 @@
 
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import type { LabelSelector } from '../../lib/k8s/cluster';
 import MutatingAdmissionPolicyBinding from '../../lib/k8s/mutatingAdmissionPolicyBinding';
 import type { KubeRuleWithOperations } from '../../lib/k8s/mutatingWebhookConfiguration';
 import { DetailsGrid } from '../common/Resource';
+import { MatchExpressions } from '../common/Resource/MatchExpressions';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
@@ -39,6 +41,15 @@ function formatSelector(selector: ParamRef['selector']) {
   );
 
   return [...labels, ...expressions].join(', ') || '-';
+}
+
+// The API server defaults both selectors to {}, which matches everything, so
+// only a selector with labels or expressions narrows what the binding mutates.
+function isRestrictive(selector?: LabelSelector) {
+  return (
+    Object.keys(selector?.matchLabels ?? {}).length > 0 ||
+    (selector?.matchExpressions?.length ?? 0) > 0
+  );
 }
 
 function ruleRows(
@@ -90,6 +101,31 @@ export default function MutatingAdmissionPolicyBindingDetails(props: {
           {
             name: t('translation|Parameter Not Found Action'),
             value: item.spec?.paramRef?.parameterNotFoundAction || '-',
+          },
+          {
+            name: t('Match Policy'),
+            value: item.spec?.matchResources?.matchPolicy,
+            hide: !item.spec?.matchResources?.matchPolicy,
+          },
+          {
+            name: t('Namespace Selector'),
+            value: (
+              <MatchExpressions
+                matchLabels={item.spec?.matchResources?.namespaceSelector?.matchLabels}
+                matchExpressions={item.spec?.matchResources?.namespaceSelector?.matchExpressions}
+              />
+            ),
+            hide: !isRestrictive(item.spec?.matchResources?.namespaceSelector),
+          },
+          {
+            name: t('Object Selector'),
+            value: (
+              <MatchExpressions
+                matchLabels={item.spec?.matchResources?.objectSelector?.matchLabels}
+                matchExpressions={item.spec?.matchResources?.objectSelector?.matchExpressions}
+              />
+            ),
+            hide: !isRestrictive(item.spec?.matchResources?.objectSelector),
           },
         ]
       }

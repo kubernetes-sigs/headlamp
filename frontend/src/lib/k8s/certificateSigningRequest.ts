@@ -119,8 +119,21 @@ class CertificateSigningRequest extends KubeObject<KubeCertificateSigningRequest
     return this.spec?.username ?? '';
   }
 
+  /** The UID of the user that asked for the certificate. */
+  get requestorUid(): string {
+    return this.spec?.uid ?? '';
+  }
+
   get groups(): string[] {
     return this.spec?.groups ?? [];
+  }
+
+  /**
+   * Extra attributes of the user that asked for the certificate, as set by the
+   * authenticator (for example the ID of the credential that was used).
+   */
+  get extra(): Record<string, string[]> {
+    return this.spec?.extra ?? {};
   }
 
   get usages(): string[] {

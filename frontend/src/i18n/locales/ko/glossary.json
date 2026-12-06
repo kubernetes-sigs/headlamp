@@ -274,6 +274,7 @@
   "Services": "서비스",
   "No role bindings reference this service account.": "이 서비스 계정을 참조하는 역할 바인딩이 없습니다.",
   "Unable to list the role bindings for this service account.": "이 서비스 계정의 역할 바인딩 목록을 가져올 수 없습니다.",
+  "Subject": "",
   "Image Pull Secrets": "이미지 풀 시크릿",
   "Automount Service Account Token": "서비스 계정 토큰 자동 마운트",
   "Map": "맵",

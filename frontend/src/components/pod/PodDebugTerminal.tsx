@@ -125,8 +125,13 @@ async function debugPod(
 
       // Refresh pod data
       const updatedPod: Pod = await new Promise<Pod>((resolve, reject) => {
+        // apiGet keeps watching the pod after the first read, so cancel it once the pod is read.
+        let cancel: (() => void) | undefined;
+        let isRead = false;
         Pod.apiGet(
           (pod: Pod) => {
+            isRead = true;
+            cancel?.();
             resolve(pod);
           },
           item.getName(),
@@ -137,7 +142,10 @@ async function debugPod(
           {
             cluster: item.cluster || undefined,
           }
-        )();
+        )().then(cancelStream => {
+          cancel = cancelStream;
+          if (isRead) cancelStream();
+        });
       });
 
       // Check if ephemeral container is running

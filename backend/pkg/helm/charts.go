@@ -48,7 +48,7 @@ func listCharts(filter string, settings *cli.EnvSettings) ([]chartInfo, error) {
 		return nil, err
 	}
 
-	var chartInfos []chartInfo
+	chartInfos := []chartInfo{}
 
 	for _, re := range repoFile.Repositories {
 		index := search.NewIndex()

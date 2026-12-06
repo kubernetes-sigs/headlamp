@@ -19,6 +19,8 @@ import React from 'react';
 import { labelSelectorToQuery } from '../../../lib/k8s';
 import Deployment from '../../../lib/k8s/deployment';
 import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../lib/k8s/pod';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { TestContext } from '../../../test';
@@ -125,6 +127,24 @@ vi.mock('../../../lib/k8s/job', () => {
     static kind = 'Job';
   }
   return { default: Job, __esModule: true };
+});
+
+vi.mock('../../../lib/k8s/jobSet', () => {
+  class JobSet extends MockKubeObject {
+    static kind = 'JobSet';
+  }
+  return { default: JobSet, __esModule: true };
+});
+
+vi.mock('../../../lib/k8s/leaderWorkerSet', () => {
+  class LeaderWorkerSet extends MockKubeObject {
+    static kind = 'LeaderWorkerSet';
+  }
+  return {
+    default: LeaderWorkerSet,
+    LEADER_WORKER_SET_NAME_LABEL: 'leaderworkerset.sigs.k8s.io/name',
+    __esModule: true,
+  };
 });
 
 // launchWorkloadLogs calls i18next's t() directly (outside any React tree), so
@@ -373,6 +393,129 @@ describe('LogsButton', () => {
     });
 
     expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+  });
+
+  // Neither kind has a pod selector, so their pods are found by the label their
+  // controllers set to the set's name.
+  it.each([
+    ['JobSet', JobSet, 'jobset.sigs.k8s.io/jobset-name=training'],
+    ['LeaderWorkerSet', LeaderWorkerSet, 'leaderworkerset.sigs.k8s.io/name=training'],
+  ])('lists the pods of a %s by its name label', async (kind, WorkloadClass, labelSelector) => {
+    mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
+
+    render(
+      <TestContext>
+        <LogsButton
+          item={
+            new WorkloadClass({
+              kind,
+              metadata: { name: 'training', namespace: 'default', uid: `${kind}-123` },
+              spec: {},
+              status: {},
+            } as any)
+          }
+        />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByLabelText('Show logs'));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+
+    await waitFor(() => {
+      expect(mockClusterFetch).toHaveBeenCalledWith(
+        expect.stringContaining(`labelSelector=${encodeURIComponent(labelSelector)}`),
+        expect.anything()
+      );
+    });
+    expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+  });
+
+  describe('with pods that run different containers', () => {
+    // A leader worker set's leader and worker pods, like a job set's replicated jobs,
+    // can run different containers.
+    const leaderPod = {
+      ...mockPodData,
+      metadata: { name: 'leader', namespace: 'default', uid: 'leader' },
+      spec: { containers: [{ name: 'leader', image: 'busybox' }] },
+    };
+    const workerPod = {
+      ...mockPodData,
+      metadata: { name: 'worker', namespace: 'default', uid: 'worker' },
+      spec: { containers: [{ name: 'worker', image: 'busybox' }] },
+    };
+    let streams: Array<[string, string]>;
+    let previousStreams: Array<[string, string]>;
+
+    async function openLogs(pods: object[] = [leaderPod, workerPod]) {
+      mockClusterFetch.mockResolvedValue({ json: async () => ({ items: pods }) });
+      streams = [];
+      previousStreams = [];
+      Pod.prototype.getLogs = vi.fn(function (
+        this: Pod,
+        container: string,
+        _onLogs: unknown,
+        options: { showPrevious?: boolean }
+      ) {
+        (options.showPrevious ? previousStreams : streams).push([this.getName(), container]);
+        return () => {};
+      }) as any;
+
+      render(
+        <TestContext>
+          <LogsButton
+            item={
+              new LeaderWorkerSet({
+                kind: 'LeaderWorkerSet',
+                metadata: { name: 'serving', namespace: 'default', uid: 'lws-123' },
+                spec: {},
+                status: {},
+              } as any)
+            }
+          />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByLabelText('Show logs'));
+      render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+      await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+    }
+
+    it('streams all pods only from those that run the selected container', async () => {
+      await openLogs();
+
+      expect(streams).toEqual([['leader', 'leader']]);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker' }));
+
+      await waitFor(() => expect(streams).toContainEqual(['worker', 'worker']));
+      expect(streams).not.toContainEqual(['leader', 'worker']);
+    });
+
+    it('offers the previous logs of a container that a pod other than the first restarted', async () => {
+      const restartedWorkerPod = {
+        ...workerPod,
+        metadata: { name: 'restarted-worker', namespace: 'default', uid: 'restarted-worker' },
+        status: { phase: 'Running', containerStatuses: [{ name: 'worker', restartCount: 1 }] },
+      };
+      await openLogs([leaderPod, workerPod, restartedWorkerPod]);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker (Restarted)' }));
+      const previousSwitch = await screen.findByRole('checkbox', { name: 'Show previous' });
+      expect(previousSwitch).toBeEnabled();
+      fireEvent.click(previousSwitch);
+
+      await waitFor(() => expect(previousStreams).toContainEqual(['restarted-worker', 'worker']));
+    });
+
+    it("switches to the selected pod's container when it lacks the selected one", async () => {
+      await openLogs();
+      streams.length = 0;
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker' }));
+
+      await waitFor(() => expect(streams).toEqual([['worker', 'worker']]));
+    });
   });
 
   it('launches activity with correct metadata on click', () => {
@@ -842,6 +985,59 @@ describe('LogsButton', () => {
     const written = mockXTermWrite.mock.calls[0][0];
     expect(written).toContain('[pod-1] 2023-01-01T00:00:01Z pod1 log');
     expect(written).toContain('[pod-2] 2023-01-01T00:00:02Z pod2 log');
+
+    vi.useRealTimers();
+  });
+
+  it('orders entries of all pods within the same second', async () => {
+    vi.useFakeTimers();
+    mockClusterFetch.mockResolvedValue({
+      json: async () => ({
+        items: [
+          { ...mockPodData, metadata: { name: 'pod-1', uid: 'u1' } },
+          { ...mockPodData, metadata: { name: 'pod-2', uid: 'u2' } },
+        ],
+      }),
+    });
+
+    const callbacks: Record<string, (result: { logs: string[] }) => void> = {};
+
+    Pod.prototype.getLogs = vi.fn(function (this: any, ...args: any[]) {
+      callbacks[this.getName()] = args.find(arg => typeof arg === 'function');
+      return () => {};
+    }) as any;
+
+    render(
+      <TestContext>
+        <WorkloadLogs item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+
+    await waitFor(() => expect(Object.keys(callbacks)).toEqual(['pod-1', 'pod-2']));
+
+    act(() => {
+      callbacks['pod-1']({
+        logs: ['2023-01-01T00:00:01.100000000Z first\n', '2023-01-01T00:00:01.300000000Z third\n'],
+      });
+      callbacks['pod-2']({
+        logs: [
+          '2023-01-01T00:00:01.200000000Z second\n',
+          '2023-01-01T00:00:01.300000001Z fourth\n',
+        ],
+      });
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+
+    const written: string = mockXTermWrite.mock.calls[0][0];
+    expect(written.match(/first|second|third|fourth/g)).toEqual([
+      'first',
+      'second',
+      'third',
+      'fourth',
+    ]);
 
     vi.useRealTimers();
   });
