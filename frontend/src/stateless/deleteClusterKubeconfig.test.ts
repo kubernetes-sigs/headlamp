@@ -19,11 +19,15 @@ import * as jsyaml from 'js-yaml';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
+import * as schemaInvalidation from '../lib/schemaCacheInvalidation';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function document(names: string[]) {
   return encodeBase64(
@@ -63,3 +67,52 @@ it('retains other contexts, updates current-context and removes unreferenced clu
   expect(parsed.users?.map(user => user.name)).toEqual(['second']);
   expect(parsed['current-context']).toBe('second');
 });
+
+it.each(['original', 'alias'])(
+  'invalidates original and effective alias when deleting by %s',
+  async requested => {
+    const parsed = jsyaml.load(decodeBase64(document(['original', 'other']))) as KubeconfigObject;
+    parsed.contexts[0].context.extensions = [
+      { name: 'headlamp_info', extension: { customName: 'alias' } },
+    ];
+    const encoded = encodeBase64(jsyaml.dump(parsed));
+    await storeStatelessClusterKubeconfig(encoded);
+    const broadcast = vi.spyOn(schemaInvalidation, 'broadcastSchemaInvalidation');
+    const local = vi.fn();
+    const unsubscribe = schemaInvalidation.onSchemaCacheInvalidation(local);
+    try {
+      expect(await deleteClusterKubeconfig(requested)).toBe(encoded);
+      expect(broadcast).toHaveBeenCalledWith('original');
+      expect(broadcast).toHaveBeenCalledWith('alias');
+      expect(broadcast).not.toHaveBeenCalledWith('other');
+      expect(local).toHaveBeenCalledWith('alias');
+      const remaining = await getStatelessClusterKubeConfigs();
+      expect(
+        (jsyaml.load(decodeBase64(remaining[0])) as KubeconfigObject).contexts.map(c => c.name)
+      ).toEqual(['other']);
+    } finally {
+      unsubscribe();
+    }
+  }
+);
+
+it.each([undefined, 'custom/alias name'])(
+  'invalidates normalized context names without normalizing aliases (%s)',
+  async alias => {
+    const raw = 'team/prod cluster';
+    const parsed = jsyaml.load(decodeBase64(document([raw, 'other']))) as KubeconfigObject;
+    if (alias)
+      parsed.contexts[0].context.extensions = [
+        { name: 'headlamp_info', extension: { customName: alias } },
+      ];
+    await storeStatelessClusterKubeconfig(encodeBase64(jsyaml.dump(parsed)));
+    const broadcast = vi.spyOn(schemaInvalidation, 'broadcastSchemaInvalidation');
+    await deleteClusterKubeconfig(raw);
+    expect(broadcast).toHaveBeenCalledWith(raw);
+    expect(broadcast).toHaveBeenCalledWith('team--prod__cluster');
+    if (alias) {
+      expect(broadcast).toHaveBeenCalledWith(alias);
+      expect(broadcast).not.toHaveBeenCalledWith('custom--alias__name');
+    }
+  }
+);

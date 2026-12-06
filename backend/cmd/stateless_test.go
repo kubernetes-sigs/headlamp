@@ -27,6 +27,9 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -272,7 +275,6 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 	assert.Greater(t, len(config.Clusters), 0, "expected valid clusters to be returned despite the invalid entry")
 }
 
-//nolint:funlen // Test covers setup, request dispatch, and response assertions
 func TestStatelessClusterApiRequest(t *testing.T) {
 	kubeConfigByte, err := os.ReadFile("./headlamp_testdata/kubeconfig")
 	require.NoError(t, err)
@@ -293,6 +295,10 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cache := cache.New[interface{}]()
 			kubeConfigStore := kubeconfig.NewContextStore()
+			require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+				Name: "existing-configured", Cluster: &api.Cluster{Server: "https://configured"},
+				KubeContext: &api.Context{Cluster: "existing-configured"},
+			}))
 			c := HeadlampConfig{
 				HeadlampConfig: &headlampconfig.HeadlampConfig{
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
@@ -307,39 +313,27 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 				},
 			}
 			handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
-			headers := map[string]string{
-				"KUBECONFIG":         kubeConfig,
-				"X-HEADLAMP-USER-ID": tc.userID,
-			}
+			globalBefore := c.getClusters()
+			require.NotEmpty(t, globalBefore)
+
 			requestPath := fmt.Sprintf("/clusters/%s/version/", tc.name)
 			//nolint:noctx // Test HTTP request does not require context cancellation
 			req, err := http.NewRequest("GET", requestPath, nil)
 			require.NoError(t, err)
 
-			// Add headers to the request
-			for key, value := range headers {
-				req.Header.Add(key, value)
-			}
+			req.Header.Set("KUBECONFIG", kubeConfig)
+			req.Header.Set("X-HEADLAMP-USER-ID", tc.userID)
 
 			// Perform the request
 			resp := httptest.NewRecorder()
 			handler.ServeHTTP(resp, req)
 
-			configuredClusters := c.getClusters()
-
-			var cluster *Cluster
-
-			// Get cluster we created
-			for i, val := range configuredClusters {
-				if val.Name == tc.name {
-					cluster = &configuredClusters[i]
-					break
-				}
-			}
-
-			// Assert the response as needed
-			assert.NotNil(t, cluster)
-			assert.Equal(t, tc.name, cluster.Name)
+			registered, err := c.KubeConfigStore.GetContext(statelessContextKey(tc.name, tc.userID))
+			require.NoError(t, err)
+			require.Equal(t, statelessContextKey(tc.name, tc.userID), registered.Name)
+			require.Equal(t, tc.name, registered.KubeContext.Cluster)
+			require.True(t, registered.Internal)
+			require.Equal(t, globalBefore, c.getClusters(), "stateless registration must not change global clusters")
 		})
 	}
 }
@@ -497,4 +491,181 @@ func TestMarshalCustomObject_InvalidJSON(t *testing.T) {
 
 	_, err := MarshalCustomObject(mockInfo, "test-context")
 	assert.Error(t, err)
+}
+
+// Test real routing after same-name connection replacement, not only store state.
+//
+//nolint:funlen // Table-driven routing covers endpoint, credentials, and TLS changes.
+func TestStatelessConnectionReplacement(t *testing.T) {
+	for _, change := range []string{"endpoint", "credentials", "TLS"} {
+		t.Run(change, func(t *testing.T) {
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"host": r.Host, "authorization": r.Header.Get("Authorization"),
+				})
+			})
+			first := httptest.NewTLSServer(upstream)
+			second := httptest.NewTLSServer(upstream)
+
+			defer first.Close()
+			defer second.Close()
+
+			store := kubeconfig.NewContextStore()
+			c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{EnableDynamicClusters: true, KubeConfigStore: store},
+				Cache:       cache.New[interface{}](), TelemetryConfig: GetDefaultTestTelemetryConfig(),
+				TelemetryHandler: &telemetry.RequestHandler{},
+			}}
+			handler := createHeadlampHandler(newTestHandlerCtx(t), c)
+			kubeConfig := func(server, token string, insecure bool) string {
+				data, err := clientcmd.Write(api.Config{
+					Clusters:       map[string]*api.Cluster{"same": {Server: server, InsecureSkipTLSVerify: insecure}},
+					AuthInfos:      map[string]*api.AuthInfo{"user": {Token: token}},
+					Contexts:       map[string]*api.Context{"same": {Cluster: "same", AuthInfo: "user"}},
+					CurrentContext: "same",
+				})
+				require.NoError(t, err)
+
+				return base64.StdEncoding.EncodeToString(data)
+			}
+			request := func(config string) *httptest.ResponseRecorder {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/same/version", nil)
+				req.Header.Set("KUBECONFIG", config)
+				req.Header.Set("X-HEADLAMP-USER-ID", "replacement-user")
+
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+
+				return resp
+			}
+			require.Equal(t, http.StatusOK, request(kubeConfig(first.URL, "old-token", true)).Code)
+
+			old, err := store.GetContext(statelessContextKey("same", "replacement-user"))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, request(kubeConfig(first.URL, "old-token", true)).Code)
+
+			unchanged, err := store.GetContext(statelessContextKey("same", "replacement-user"))
+			require.NoError(t, err)
+			require.Same(t, old, unchanged)
+
+			server, token, insecure := first.URL, "old-token", true
+
+			switch change {
+			case "endpoint":
+				server = second.URL
+			case "credentials":
+				token = "new-token"
+			case "TLS":
+				insecure = false
+			}
+
+			result := request(kubeConfig(server, token, insecure))
+			updated, err := store.GetContext(statelessContextKey("same", "replacement-user"))
+			require.NoError(t, err)
+			require.NotSame(t, old, updated)
+			assert.Equal(t, server, updated.Cluster.Server)
+			assert.Equal(t, token, updated.AuthInfo.Token)
+			assert.Equal(t, insecure, updated.Cluster.InsecureSkipTLSVerify)
+			assert.True(t, updated.Internal)
+
+			if change == "TLS" {
+				// Reusing the previous insecure proxy would incorrectly succeed.
+				assert.Equal(t, http.StatusBadGateway, result.Code)
+			} else {
+				assert.Equal(t, http.StatusOK, result.Code)
+
+				var received map[string]string
+				require.NoError(t, json.Unmarshal(result.Body.Bytes(), &received))
+				assert.Equal(t, strings.TrimPrefix(server, "https://"), received["host"])
+				assert.Equal(t, "Bearer "+token, received["authorization"])
+			}
+		})
+	}
+}
+
+func TestStatelessUnchangedConnection(t *testing.T) {
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: kubeconfig.NewContextStore()},
+	}}
+	context := kubeconfig.Context{
+		Name: "same", KubeContext: &api.Context{Cluster: "same", AuthInfo: "user"},
+		Cluster: &api.Cluster{Server: "https://same"}, AuthInfo: &api.AuthInfo{Token: "token"},
+	}
+	key := statelessContextKey("same", "user")
+	_, registerErr := c.setKeyInCache(key, context)
+	require.NoError(t, registerErr)
+
+	first, err := c.KubeConfigStore.GetContext(key)
+	require.NoError(t, err)
+
+	_, registerErr = c.setKeyInCache(key, context)
+	require.NoError(t, registerErr)
+
+	second, err := c.KubeConfigStore.GetContext(key)
+	require.NoError(t, err)
+	require.Same(t, first, second)
+}
+
+func TestStatelessUnchangedConnectionWithoutUser(t *testing.T) {
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: kubeconfig.NewContextStore()},
+	}}
+	incoming := kubeconfig.Context{
+		Name:        "anonymous",
+		KubeContext: &api.Context{Cluster: "anonymous"},
+		Cluster:     &api.Cluster{Server: "https://same"},
+	}
+	key := statelessContextKey("anonymous", "")
+	first, err := c.setKeyInCache(key, incoming)
+	require.NoError(t, err)
+	require.NotNil(t, first.ClientConfig())
+	require.NotNil(t, first.AuthInfo)
+
+	for range 3 {
+		selected, err := c.setKeyInCache(key, incoming)
+		require.NoError(t, err)
+		require.Same(t, first, selected)
+	}
+}
+
+func TestStatelessConfiguredConnectionCollision(t *testing.T) {
+	for _, server := range []string{"https://configured", "https://supplied"} {
+		t.Run(server, func(t *testing.T) {
+			store := kubeconfig.NewContextStore()
+			configured := &kubeconfig.Context{
+				Name: "shared", KubeContext: &api.Context{Cluster: "shared", AuthInfo: "user"},
+				Cluster: &api.Cluster{Server: "https://configured"}, AuthInfo: &api.AuthInfo{Token: "configured-token"},
+			}
+			require.NoError(t, store.AddContext(configured))
+			c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{EnableDynamicClusters: true, KubeConfigStore: store},
+			}}
+
+			token := "configured-token"
+			if server != "https://configured" {
+				token = "supplied-token"
+			}
+
+			data, err := clientcmd.Write(api.Config{
+				Clusters:  map[string]*api.Cluster{"shared": {Server: server}},
+				AuthInfos: map[string]*api.AuthInfo{"user": {Token: token}},
+				Contexts:  map[string]*api.Context{"shared": {Cluster: "shared", AuthInfo: "user"}}, CurrentContext: "shared",
+			})
+			require.NoError(t, err)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/shared/version", nil)
+			req = mux.SetURLVars(req, map[string]string{"clusterName": "shared"})
+			key, err := c.handleStatelessReq(req, base64.StdEncoding.EncodeToString(data))
+			require.ErrorContains(t, err, "conflicts with a configured cluster")
+			require.Empty(t, key)
+
+			preserved, err := store.GetContext("shared")
+			require.NoError(t, err)
+			require.Same(t, configured, preserved)
+			require.False(t, preserved.Internal)
+			require.Equal(t, "https://configured", preserved.Cluster.Server)
+			require.Equal(t, "configured-token", preserved.AuthInfo.Token)
+		})
+	}
 }

@@ -18,6 +18,7 @@ import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cluster } from '../lib/k8s/cluster';
+import * as schemaInvalidation from '../lib/schemaCacheInvalidation';
 import { setStatelessConfig } from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
@@ -87,6 +88,52 @@ describe('IndexedDB failures', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(operation()).rejects.toMatchObject({ name: 'VersionError' });
     expect(logged).toHaveBeenCalledWith(expect.objectContaining({ name: 'VersionError' }));
+  });
+
+  it.each([undefined, 'custom/alias name'])(
+    'invalidates exposed names on upload (%s)',
+    async alias => {
+      const broadcast = vi.spyOn(schemaInvalidation, 'broadcastSchemaInvalidation');
+      const notify = vi.fn();
+      const unsubscribe = schemaInvalidation.onSchemaCacheInvalidation(notify);
+      try {
+        const context = {
+          name: 'team/prod cluster',
+          context: {
+            extensions: alias ? [{ name: 'headlamp_info', extension: { customName: alias } }] : [],
+          },
+        };
+        await storeStatelessClusterKubeconfig(btoa(JSON.stringify({ contexts: [context] })));
+        expect(notify).toHaveBeenCalledWith('team--prod__cluster');
+        expect(broadcast).toHaveBeenCalledWith('team--prod__cluster');
+        if (alias) {
+          expect(broadcast).toHaveBeenCalledWith(alias);
+          expect(broadcast).not.toHaveBeenCalledWith('custom--alias__name');
+        }
+      } finally {
+        unsubscribe();
+      }
+    }
+  );
+
+  it('broadcasts only after a kubeconfig transaction commits', async () => {
+    const broadcast = vi.spyOn(schemaInvalidation, 'broadcastSchemaInvalidation');
+    await storeStatelessClusterKubeconfig(btoa('contexts:\n  - name: committed\n'));
+    expect(broadcast).toHaveBeenCalledWith('committed');
+    broadcast.mockClear();
+    const transaction = IDBDatabase.prototype.transaction;
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(function (
+      this: IDBDatabase,
+      ...args
+    ) {
+      const writing = transaction.apply(this, args);
+      queueMicrotask(() => writing.abort());
+      return writing;
+    });
+    await expect(
+      storeStatelessClusterKubeconfig(btoa('contexts:\n  - name: aborted\n'))
+    ).rejects.toBeDefined();
+    expect(broadcast).not.toHaveBeenCalled();
   });
 
   it('rejects a synchronous open failure instead of leaving an async executor pending', async () => {
@@ -407,6 +454,77 @@ extensions:
     expect(configs).toContain(kubeconfig1);
     expect(configs).toContain(kubeconfig2);
     expect(configs).toContain(kubeconfig3);
+  });
+
+  it('invalidates raw and aliased context names around credential uploads', async () => {
+    const kubeconfig = btoa(`apiVersion: v1
+kind: Config
+contexts:
+- name: original-context
+  context:
+    cluster: same
+    user: user
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: alias-context
+users:
+- name: user
+  user:
+    token: rotated-token`);
+    const invalidateSpy = vi.spyOn(schemaInvalidation, 'invalidateSchemaCache');
+    try {
+      const pending = storeStatelessClusterKubeconfig(kubeconfig);
+      expect(invalidateSpy.mock.calls).toEqual([['original-context'], ['alias-context']]);
+      invalidateSpy.mockClear();
+      await pending;
+      expect(invalidateSpy.mock.calls).toEqual([['original-context'], ['alias-context']]);
+    } finally {
+      invalidateSpy.mockRestore();
+    }
+  });
+  it('invalidates schema cache before and after credential-only or TLS-only kubeconfig replacement', async () => {
+    const initialKubeconfig = btoa(`apiVersion: v1
+kind: Config
+clusters:
+- name: rev-cluster
+  cluster:
+    server: https://rev-cluster.example.com
+contexts:
+- name: rev-cluster
+  context:
+    cluster: rev-cluster
+    user: rev-user
+users:
+- name: rev-user
+  user:
+    token: old-token`);
+
+    const rotatedKubeconfig = btoa(`apiVersion: v1
+kind: Config
+clusters:
+- name: rev-cluster
+  cluster:
+    server: https://rev-cluster.example.com
+    insecure-skip-tls-verify: true
+contexts:
+- name: rev-cluster
+  context:
+    cluster: rev-cluster
+    user: rev-user
+users:
+- name: rev-user
+  user:
+    token: rotated-token`);
+
+    await storeStatelessClusterKubeconfig(initialKubeconfig);
+    const invalidateSpy = vi.spyOn(schemaInvalidation, 'invalidateSchemaCache');
+
+    await findAndReplaceKubeconfig('rev-cluster', rotatedKubeconfig);
+
+    expect(invalidateSpy).toHaveBeenCalledWith('rev-cluster');
+    expect(invalidateSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    invalidateSpy.mockRestore();
   });
 });
 
