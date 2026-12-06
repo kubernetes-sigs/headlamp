@@ -1700,7 +1700,7 @@ describe('apiProxy', () => {
           finish();
           if (failed) expect(await outcome).toBeInstanceOf(Error);
           else await importing;
-          expect(parsed.isDone()).toBe(!failed);
+          expect(parsed.isDone()).toBe(true);
           expect(queryClient.getQueryData(['auth', name])).toBe(failed ? 'old-success' : undefined);
           expect(queryClient.getQueryData(['pods', name])).toBe('keep-resources');
         }
