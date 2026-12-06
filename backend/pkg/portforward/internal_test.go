@@ -1414,6 +1414,10 @@ func TestResolveServicePod_ReturnsReadyPod(t *testing.T) {
 		},
 		Endpoints: []discoveryv1.Endpoint{
 			{
+				Conditions: discoveryv1.EndpointConditions{Ready: new(true), Terminating: new(true)},
+				TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: "terminating-pod"},
+			},
+			{
 				Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 				TargetRef: &corev1.ObjectReference{
 					Kind:      "Pod",
@@ -1444,6 +1448,10 @@ func TestResolveServicePod_NoReadyEndpoints(t *testing.T) {
 		},
 		Endpoints: []discoveryv1.Endpoint{
 			{
+				Conditions: discoveryv1.EndpointConditions{Ready: new(true), Terminating: new(true)},
+				TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: "terminating-pod"},
+			},
+			{
 				Conditions: discoveryv1.EndpointConditions{Ready: &notReady},
 				TargetRef: &corev1.ObjectReference{
 					Kind:      "Pod",
@@ -1457,8 +1465,7 @@ func TestResolveServicePod_NoReadyEndpoints(t *testing.T) {
 	clientset := fake.NewClientset(slice)
 
 	_, _, err := resolveServicePod(clientset, "default", "my-service")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no ready endpoints")
+	require.ErrorContains(t, err, "no ready endpoints")
 }
 
 func TestResolveServicePod_ServiceNotFound(t *testing.T) {
