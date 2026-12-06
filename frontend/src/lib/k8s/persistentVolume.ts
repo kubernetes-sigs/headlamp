@@ -28,7 +28,11 @@ export interface KubeClaimRef {
 /**
  * Volume source keys recognized on a PersistentVolume spec, in the order they should be reported.
  *
+ * Removed in-tree plugins stay listed while their fields remain in the API, since volumes
+ * created with them can still exist.
+ *
  * @see {@link https://kubernetes.io/docs/concepts/storage/persistent-volumes/#types-of-persistent-volumes}
+ * @see {@link https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-v1/}
  */
 export const PV_SOURCE_TYPES = [
   'csi',
@@ -43,11 +47,13 @@ export const PV_SOURCE_TYPES = [
   'gcePersistentDisk',
   'azureDisk',
   'azureFile',
+  'cinder',
   'fc',
   'flexVolume',
   'flocker',
   'photonPersistentDisk',
   'portworxVolume',
+  'quobyte',
   'scaleIO',
   'storageos',
   'vsphereVolume',
