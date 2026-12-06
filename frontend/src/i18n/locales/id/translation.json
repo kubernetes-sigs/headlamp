@@ -715,6 +715,7 @@
   "No data in this config map": "Tidak ada data dalam peta konfigurasi ini",
   "Binary Data": "",
   "No binary data in this config map": "",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "Kesalahan saat mendapatkan definisi sumber daya kustom {{ crdName }}: {{ errorMessage }}",
   "Loading custom resource details": "Memuat detail sumber daya kustom",
   "This CustomResourceDefinition has an incomplete spec.": "",

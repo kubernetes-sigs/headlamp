@@ -721,6 +721,7 @@
   "No data in this config map": "Bu yapılandırma eşlemesinde veri yok",
   "Binary Data": "",
   "No binary data in this config map": "",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "{{ crdName }} özel kaynak tanımı alma hatası: {{ errorMessage }}",
   "Loading custom resource details": "Özel kaynak ayrıntıları yükleniyor",
   "This CustomResourceDefinition has an incomplete spec.": "",

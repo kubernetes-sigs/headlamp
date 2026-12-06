@@ -721,6 +721,7 @@
   "No data in this config map": "A konfigurációs térkép nem tartalmaz adatokat",
   "Binary Data": "",
   "No binary data in this config map": "",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "Hiba történt a(z) {{ crdName }} egyéni erőforrás-definíció beolvasása során: {{ errorMessage }}",
   "Loading custom resource details": "Egyéni erőforrás részleteinek betöltése",
   "This CustomResourceDefinition has an incomplete spec.": "",
