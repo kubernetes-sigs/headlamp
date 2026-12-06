@@ -335,6 +335,7 @@
   "Finish": "완료",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "중복된 클러스터: {{ clusterNames }}. 컨텍스트 이름을 수정하세요.",
   "Error setting up clusters, please load a valid kubeconfig file": "클러스터 설정 중 오류 발생, 유효한 kubeconfig 파일을 불러오세요",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",
