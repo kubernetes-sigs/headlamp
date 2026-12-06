@@ -69,6 +69,57 @@ describe('CreateServiceForm', () => {
       );
       expect((getByLabelText('External IPs') as HTMLInputElement).value).toBe('10.0.0.1, 10.0.0.2');
     });
+
+    it('adopts externalIPs replaced from outside, including after typing', () => {
+      const { getByLabelText, rerender } = render(
+        <CreateServiceForm resource={{ spec: { externalIPs: ['10.0.0.1'] } }} onChange={() => {}} />
+      );
+      const input = getByLabelText('External IPs') as HTMLInputElement;
+
+      rerender(
+        <CreateServiceForm resource={{ spec: { externalIPs: ['10.0.0.9'] } }} onChange={() => {}} />
+      );
+      expect(input.value).toBe('10.0.0.9');
+
+      fireEvent.change(input, { target: { value: '10.0.0.9, 10.0.0.10' } });
+      rerender(<CreateServiceForm resource={{ spec: {} }} onChange={() => {}} />);
+      expect(input.value).toBe('');
+    });
+
+    it('clears typed IPs when externalIPs changes from null to unset', () => {
+      const { getByLabelText, rerender } = render(
+        <CreateServiceForm resource={{ spec: { externalIPs: null as any } }} onChange={() => {}} />
+      );
+      const input = getByLabelText('External IPs') as HTMLInputElement;
+
+      fireEvent.change(input, { target: { value: '10.0.0.1' } });
+      rerender(<CreateServiceForm resource={{ spec: {} }} onChange={() => {}} />);
+
+      expect(input.value).toBe('');
+    });
+
+    it('shows the list as the parent changed it in place', () => {
+      let last: Record<string, any> = {};
+      function Harness() {
+        return (
+          <CreateServiceForm
+            resource={last}
+            onChange={next => {
+              next.spec?.externalIPs?.sort();
+              last = next;
+            }}
+          />
+        );
+      }
+      const { getByLabelText, rerender } = render(<Harness />);
+      const input = getByLabelText('External IPs') as HTMLInputElement;
+
+      fireEvent.change(input, { target: { value: '10.0.0.2, 10.0.0.1' } });
+      rerender(<Harness />);
+
+      expect(last.spec.externalIPs).toEqual(['10.0.0.1', '10.0.0.2']);
+      expect(input.value).toBe('10.0.0.1, 10.0.0.2');
+    });
   });
 
   describe('Target Port field', () => {
