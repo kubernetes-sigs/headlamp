@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "இந்த ஓஎஸ் இல் பிழைத்திருத்த முனை ஆதரிக்கப்படவில்லை: {{ nodeOS }}",
   "Shell: {{ itemName }}": "ஷெல்: {{ itemName }}",
   "Seconds": "வினாடிகள்",
+  "Scheduling Gates": "",
   "State": "நிலை",
   "Host IP": "ஹோஸ்ட் ஐபி",
   "Host IPs": "ஹோஸ்ட் ஐபிக்கள்",

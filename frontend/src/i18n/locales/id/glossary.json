@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "Debug Node tidak didukung di OS ini: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
   "Seconds": "Detik",
+  "Scheduling Gates": "",
   "State": "Negara bagian",
   "Host IP": "IP Host",
   "Host IPs": "IP Host",
