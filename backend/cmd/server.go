@@ -143,7 +143,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 func buildTelemetryConfig(conf *config.Config) config.Config {
 	return config.Config{
 		ServiceName:        conf.ServiceName,
-		ServiceVersion:     conf.ServiceVersion,
+		ServiceVersion:     serviceVersionTag(conf.ServiceVersion),
 		TracingEnabled:     conf.TracingEnabled,
 		MetricsEnabled:     conf.MetricsEnabled,
 		JaegerEndpoint:     conf.JaegerEndpoint,
@@ -152,6 +152,21 @@ func buildTelemetryConfig(conf *config.Config) config.Config {
 		StdoutTraceEnabled: conf.StdoutTraceEnabled,
 		SamplingRate:       conf.SamplingRate,
 	}
+}
+
+// serviceVersionTag picks the value for the telemetry `service.version` attribute.
+//
+// The flag is empty unless the operator sets it, and the build stamps the released version
+// into kubeconfig.Version (that is what the User-Agent reports), so an unset flag advertises
+// the running version instead of a stale literal.
+func serviceVersionTag(flagValue *string) *string {
+	if flagValue != nil && *flagValue != "" {
+		return flagValue
+	}
+
+	version := kubeconfig.Version
+
+	return &version
 }
 
 // setupKubeConfigStoreWatcher sets up a listener on the kubeConfigStore to sync watchers
