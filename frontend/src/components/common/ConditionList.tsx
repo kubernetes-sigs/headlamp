@@ -37,6 +37,25 @@ export function getReadyCondition(
   return conditions?.find(c => c.type === 'Ready');
 }
 
+/**
+ * Condition types whose polarity is negative: a status of 'True' indicates a
+ * problem, while 'False' indicates the healthy state. This is the inverse of
+ * the default rule (where 'True' is a success). Matching is case-insensitive.
+ *
+ * These are standard Kubernetes condition types that report pressure or
+ * failure, so 'True' means something is wrong:
+ * - MemoryPressure, DiskPressure, PIDPressure (node conditions)
+ * - NetworkUnavailable (node condition)
+ * - ReplicaFailure (workload condition)
+ */
+const negativePolarityConditionTypes = new Set([
+  'memorypressure',
+  'diskpressure',
+  'pidpressure',
+  'networkunavailable',
+  'replicafailure',
+]);
+
 export interface ConditionListProps {
   /**
    * The conditions array, typically from resource.status.conditions.
@@ -62,7 +81,9 @@ export interface ConditionListProps {
  *
  * - status === 'True'  -> 'success'
  * - status === 'False' -> 'error'
- * - for negative conditions (e.g. ReplicaFailure): 'False' -> 'success', 'True' -> 'error'
+ * - for negative-polarity conditions (e.g. ReplicaFailure, MemoryPressure,
+ *   DiskPressure, PIDPressure, NetworkUnavailable): 'False' -> 'success',
+ *   'True' -> 'error'
  * - anything else      -> '' (neutral chip)
  *
  * @example
@@ -86,8 +107,9 @@ export function ConditionList({
 
   function statusFromCondition(condition: KubeCondition): StatusLabelProps['status'] {
     const type = condition.type?.toLowerCase();
-    // ReplicaFailure is True when the controller cannot create pods.
-    if (type === 'replicafailure') {
+    // Negative-polarity conditions are True when something is wrong, so invert
+    // the usual mapping: 'False' is healthy (success) and 'True' is an error.
+    if (type !== undefined && negativePolarityConditionTypes.has(type)) {
       return condition.status === 'False' ? 'success' : condition.status === 'True' ? 'error' : '';
     }
 
