@@ -930,6 +930,29 @@ func handlePortForwardSuccess(
 	logger.Log(logger.LevelInfo, logParams, nil, "Port forward ready and running.")
 }
 
+// handlePortForwardReady finalizes a tunnel that just reached readyChan. The handshake becoming
+// ready proves nothing about timing: it can land after the impersonated identity's expiry passed
+// but before impersonationCheck's next tick (up to impersonationExpiryCheckInterval later) would
+// have caught it. Without this check, such a tunnel would be marked RUNNING and stay usable until
+// the pod monitor's own, much coarser check catches it.
+func handlePortForwardReady(
+	cache cache.Cache[interface{}], pfDetails *portForward, errOut *bytes.Buffer, logParams map[string]string,
+) error {
+	if errOut.String() != "" {
+		return handlePortForwardError(cache, pfDetails, logParams,
+			fmt.Sprintf("portforward failed, stderr: %s", errOut.String()))
+	}
+
+	if (kubeconfig.Impersonation{Expiry: pfDetails.impersonationExpirySnapshot()}).Expired() {
+		return handlePortForwardError(cache, pfDetails, logParams,
+			"impersonated identity expired while waiting for portforward to become ready")
+	}
+
+	handlePortForwardSuccess(cache, pfDetails, logParams)
+
+	return nil
+}
+
 // handlePortForwardReadiness waits for the port forward to be ready, handling potential
 // errors from errOut, timeouts, premature stop signals, or an impersonation deadline passing.
 // It updates the portForward details in the cache based on the outcome.
@@ -973,14 +996,7 @@ func handlePortForwardReadiness(
 	for {
 		select {
 		case <-readyChan:
-			if errOut.String() != "" {
-				return handlePortForwardError(cache, pfDetails, logParams,
-					fmt.Sprintf("portforward failed, stderr: %s", errOut.String()))
-			}
-
-			handlePortForwardSuccess(cache, pfDetails, logParams)
-
-			return nil
+			return handlePortForwardReady(cache, pfDetails, errOut, logParams)
 		case err, ok := <-forwardErrChan:
 			if !ok {
 				return handlePortForwardError(cache, pfDetails, logParams, "portforward stopped before ready")
