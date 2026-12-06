@@ -71,7 +71,8 @@ export default function VolumeClaimDetails(props: {
           },
           {
             name: t('Capacity'),
-            value: item.status?.capacity?.storage ?? item.spec?.resources?.requests?.storage,
+            // Only what the bound volume reports. Before that, Requested is the only size there is.
+            value: item.status?.capacity?.storage,
             hide: value => !value,
           },
           {
