@@ -2348,6 +2348,7 @@ func TestRefreshAndCacheNewToken_AtomicBindingAndTokenSnapshot(t *testing.T) {
 		releaseDiscovery := make(chan struct{})
 
 		var (
+			discoveryOnce    sync.Once
 			srvURL           string
 			seenRefreshToken string
 		)
@@ -2356,7 +2357,7 @@ func TestRefreshAndCacheNewToken_AtomicBindingAndTokenSnapshot(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 
 			if r.URL.Path == "/.well-known/openid-configuration" {
-				close(discoveryStarted)
+				discoveryOnce.Do(func() { close(discoveryStarted) })
 				<-releaseDiscovery
 
 				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
@@ -2407,10 +2408,92 @@ func TestRefreshAndCacheNewToken_AtomicBindingAndTokenSnapshot(t *testing.T) {
 		close(releaseDiscovery)
 
 		res := <-resCh
-		require.NoError(t, res.err)
-		require.NotNil(t, res.tok)
+		require.ErrorContains(t, res.err, "refresh token state changed during refresh")
+		assert.Nil(t, res.tok)
 		assert.Equal(t, "REFRESH_GEN_A", seenRefreshToken,
 			"refresh must use the token from the same generation as the validated binding")
+
+		gotToken, getTokErr := tokenCache.Get(context.Background(), "oidc-token-TOK_SNAP")
+		require.NoError(t, getTokErr)
+		assert.Equal(t, "REFRESH_GEN_B", gotToken, "newer refresh token must not be overwritten by stale refresh")
+
+		gotBinding, getBindErr := tokenCache.Get(context.Background(), "oidc-token-binding-TOK_SNAP")
+		require.NoError(t, getBindErr)
+		assert.Equal(t, bindingB, gotBinding, "newer binding must not be overwritten by stale refresh")
+
+		// Verify the stale refresh did not schedule 10s expiry on the newer binding/token by completing a refresh with cfgB.
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, "TOK_SNAP", cfgB.ClientID, srv.URL))
+
+		tokB, errB := auth.RefreshAndCacheNewToken(
+			context.Background(), cfgB, tokenCache, "id_token", "TOK_SNAP", srv.URL, "", time.Hour)
+		require.NoError(t, errB)
+		require.NotNil(t, tokB)
+		assert.Equal(t, "REFRESH_GEN_B", seenRefreshToken)
+	})
+
+	t.Run("same-token refresh does not overwrite newer binding after concurrent rebind", func(t *testing.T) {
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		exchangeStarted := make(chan struct{})
+		releaseExchange := make(chan struct{})
+
+		srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+			close(exchangeStarted)
+			<-releaseExchange
+			w.Header().Set("Content-Type", "application/json")
+			// #nosec G101 -- test fixture token payload
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "AT_SAME",
+				"token_type":    "Bearer",
+				"expires_in":    3600,
+				"refresh_token": "REFRESH_STALE_RESULT",
+				"id_token":      "TOK_SAME",
+			}))
+		})
+
+		cfgA := &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret"}
+		bindingA := auth.NewRefreshTokenBinding(srv.URL, "", cfgA)
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, "TOK_SAME", "REFRESH_A", bindingA))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, "TOK_SAME", cfgA.ClientID, srv.URL))
+
+		errCh := make(chan error, 1)
+
+		go func() {
+			_, err := auth.RefreshAndCacheNewToken(
+				context.Background(), cfgA, tokenCache, "id_token", "TOK_SAME", srv.URL, "", time.Hour)
+			errCh <- err
+		}()
+
+		<-exchangeStarted
+
+		skipTLS := true
+		cfgB := &kubeconfig.OidcConfig{ClientID: "cid-new", ClientSecret: "secret", SkipTLSVerify: &skipTLS}
+		bindingB := auth.NewRefreshTokenBinding(srv.URL, "", cfgB)
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, "TOK_SAME", "REFRESH_B", bindingB))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, "TOK_SAME", cfgB.ClientID, srv.URL))
+
+		close(releaseExchange)
+
+		require.ErrorContains(t, <-errCh, "refresh token state changed during refresh")
+
+		gotToken, getTokErr := tokenCache.Get(context.Background(), "oidc-token-TOK_SAME")
+		require.NoError(t, getTokErr)
+		assert.Equal(t, "REFRESH_B", gotToken)
+
+		gotBinding, getBindErr := tokenCache.Get(context.Background(), "oidc-token-binding-TOK_SAME")
+		require.NoError(t, getBindErr)
+		assert.Equal(t, bindingB, gotBinding)
+
+		gotOwner, getOwnerErr := tokenCache.Get(context.Background(), "oidc-token-owner-TOK_SAME")
+		require.NoError(t, getOwnerErr)
+		assert.Contains(t, gotOwner, "cid-new")
 	})
 
 	t.Run("concurrent rebind never pairs binding generation with mismatched refresh token", func(t *testing.T) {

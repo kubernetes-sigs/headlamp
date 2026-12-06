@@ -409,6 +409,20 @@ func cacheRefreshTokenWithBindingTTL(
 	oidcCacheMu.Lock()
 	defer oidcCacheMu.Unlock()
 
+	return cacheRefreshTokenWithBindingTTLLocked(ctx, tokenCache, authToken, refreshToken, binding, ttl)
+}
+
+func cacheRefreshTokenWithBindingTTLLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	authToken, refreshToken string,
+	binding RefreshTokenBinding,
+	ttl time.Duration,
+) error {
+	if authToken == "" {
+		return nil
+	}
+
 	prevBinding, prevErr := tokenCache.Get(ctx, oidcBindingKeyPrefix+authToken)
 	if prevErr != nil && !errors.Is(prevErr, cache.ErrNotFound) {
 		logger.Log(logger.LevelError, nil, prevErr, "failed to inspect existing refresh token binding")
@@ -485,6 +499,14 @@ func getRefreshTokenAndBinding(
 	oidcCacheMu.RLock()
 	defer oidcCacheMu.RUnlock()
 
+	return getRefreshTokenAndBindingLocked(ctx, tokenCache, token)
+}
+
+func getRefreshTokenAndBindingLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	token string,
+) (RefreshTokenBinding, string, error) {
 	binding, err := getRefreshTokenBindingLocked(ctx, tokenCache, token)
 	if err != nil {
 		return RefreshTokenBinding{}, "", err
@@ -539,6 +561,14 @@ func persistRefreshedTokenState(
 	binding RefreshTokenBinding,
 	sessionTTL time.Duration,
 ) (*oauth2.Token, error) {
+	oidcCacheMu.Lock()
+	defer oidcCacheMu.Unlock()
+
+	liveBinding, liveRefreshToken, err := getRefreshTokenAndBindingLocked(ctx, tokenCache, oldToken)
+	if err != nil || !liveBinding.Matches(binding) || liveRefreshToken != oldRefreshToken {
+		return nil, errors.New("refresh token state changed during refresh")
+	}
+
 	newAuthToken := oauthTokenValue(newToken, tokenType)
 	if newAuthToken == "" && tokenType == "id_token" {
 		newAuthToken = oldToken
@@ -556,8 +586,8 @@ func persistRefreshedTokenState(
 		return retainedToken, nil
 	}
 
-	if err := CacheRefreshTokenWithBinding(
-		ctx, tokenCache, effectiveNewToken, retainedToken.RefreshToken, binding,
+	if err := cacheRefreshTokenWithBindingTTLLocked(
+		ctx, tokenCache, effectiveNewToken, retainedToken.RefreshToken, binding, 0,
 	); err != nil {
 		return nil, fmt.Errorf("caching refreshed token: %w", err)
 	}
@@ -566,7 +596,7 @@ func persistRefreshedTokenState(
 		return retainedToken, nil
 	}
 
-	if err := cacheRefreshTokenWithBindingTTL(
+	if err := cacheRefreshTokenWithBindingTTLLocked(
 		ctx, tokenCache, oldToken, oldRefreshToken, binding, oldTokenTTL,
 	); err != nil {
 		return nil, fmt.Errorf("caching rotated refresh token: %w", err)
