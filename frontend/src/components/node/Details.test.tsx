@@ -362,6 +362,31 @@ describe('NodeDetails sections and actions', () => {
     expect(screen.getByText('Yes')).toBeInTheDocument();
   });
 
+  it('shows every pod CIDR of a dual-stack node and hides the row when there is none', () => {
+    const renderNode = (spec: Record<string, unknown>) => {
+      useGet.mockReturnValue([{ ...node, spec: { ...node.spec, ...spec } }, null]);
+      return render(
+        <TestContext>
+          <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+            <NodeDetails name="worker" cluster="cluster-a" />
+          </ThemeProvider>
+        </TestContext>
+      );
+    };
+
+    // podCIDR only holds the first range; podCIDRs has one per IP family.
+    const { unmount } = renderNode({
+      podCIDR: '10.244.0.0/24',
+      podCIDRs: ['10.244.0.0/24', 'fd00:10:244::/64'],
+    });
+    expect(screen.getByText('10.244.0.0/24, fd00:10:244::/64')).toBeInTheDocument();
+    unmount();
+
+    // Clusters whose CNI does its own IPAM leave both fields empty.
+    renderNode({ podCIDR: '', podCIDRs: [] });
+    expect(screen.queryByText('Pod CIDR')).not.toBeInTheDocument();
+  });
+
   it('shows the Kube Proxy Version only when the node reports one', () => {
     const renderNode = (kubeProxyVersion: string) => {
       useGet.mockReturnValue([
