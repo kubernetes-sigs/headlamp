@@ -519,6 +519,7 @@ func isPodNotFoundUpgrade(err error) bool {
 	}
 
 	var streamingUpgradeErr *streamhttp.UpgradeFailureError
+
 	return errors.As(err, &streamingUpgradeErr) && apierrors.IsNotFound(streamingUpgradeErr.Cause)
 }
 
