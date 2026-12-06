@@ -102,4 +102,52 @@ describe('useQueryParamsState', () => {
     expect(result.current[0]).toBe('new-value');
     expect(history.length).toBe(1);
   });
+
+  it('keeps the same setter when the URL changes', () => {
+    const history = createMemoryHistory();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <Router history={history}>{children}</Router>
+    );
+
+    const { result } = renderHook(() => useQueryParamsState<string>('test', 'initial'), {
+      wrapper,
+    });
+    const setValue = result.current[1];
+
+    act(() => {
+      history.push('?test=value&other=1');
+    });
+
+    expect(result.current[0]).toBe('value');
+    expect(result.current[1]).toBe(setValue);
+
+    act(() => {
+      result.current[1]('new-value');
+    });
+
+    expect(history.location.search).toBe('?test=new-value&other=1');
+  });
+
+  it('applies a new initial state, but not again after the param is cleared', () => {
+    const history = createMemoryHistory();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <Router history={history}>{children}</Router>
+    );
+
+    const { result, rerender } = renderHook(
+      ({ initialState }) => useQueryParamsState<string>('test', initialState),
+      { wrapper, initialProps: { initialState: 'first' } }
+    );
+    expect(result.current[0]).toBe('first');
+
+    act(() => {
+      result.current[1](undefined);
+    });
+    rerender({ initialState: 'first' });
+    expect(result.current[0]).toBeUndefined();
+
+    rerender({ initialState: 'second' });
+    expect(result.current[0]).toBe('second');
+    expect(history.location.search).toBe('?test=second');
+  });
 });
