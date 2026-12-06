@@ -18,9 +18,15 @@ limitations under the License.
 package clusterdiscovery
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,9 +38,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/metadata"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	"k8s.io/client-go/rest"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -49,6 +59,9 @@ func capiFixture(t *testing.T) (*unstructured.Unstructured, *unstructured.Unstru
 			"metadata":   map[string]interface{}{"name": "spoke", "namespace": "default"},
 		},
 	}
+	cluster.SetUID("cluster-uid")
+	cluster.SetResourceVersion("1")
+
 	config := ConfigForCluster(
 		"admin",
 		&api.Cluster{
@@ -77,6 +90,7 @@ func capiFixture(t *testing.T) (*unstructured.Unstructured, *unstructured.Unstru
 	secret := &corev1.Secret{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
 		ObjectMeta: metav1.ObjectMeta{
+			UID: "secret-uid", ResourceVersion: "1",
 			Name:      "spoke-kubeconfig",
 			Namespace: "default",
 			Labels:    map[string]string{clusterNameLabel: "spoke"},
@@ -103,6 +117,20 @@ func capiRunner(t *testing.T, objects ...runtime.Object) (*Runner, *dynamicfake.
 	)
 	source := NewClusterAPISource().(*clusterAPISource)
 	source.clientForConfig = func(*rest.Config) (dynamic.Interface, error) { return client, nil }
+	reader := metadatafake.NewSimpleMetadataClient(runtime.NewScheme())
+	reader.PrependReactor("get", "*", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		obj, err := client.Resource(action.GetResource()).Namespace(action.GetNamespace()).Get(
+			context.Background(), action.(clienttesting.GetAction).GetName(), metav1.GetOptions{})
+		if err != nil {
+			return true, nil, err
+		}
+
+		return true, &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
+			UID: obj.GetUID(), ResourceVersion: obj.GetResourceVersion(),
+		}}, nil
+	})
+
+	source.metadataForConfig = func(*rest.Config) (metadata.Interface, error) { return reader, nil }
 	runner, err := NewRunner(
 		Options{
 			Store:     kubeconfig.NewContextStore(),
@@ -244,6 +272,290 @@ func TestClusterAPIUsesSharedOIDCLifecycle(t *testing.T) { //nolint:funlen // ex
 		5*time.Second,
 		10*time.Millisecond,
 	)
+}
+
+// The Cluster identifies the connection. Its kubeconfig Secret can be replaced without
+// changing the name, but a Cluster created again under the same name is a new connection.
+func TestClusterAPIConnectionNameFollowsClusterUID(t *testing.T) {
+	cluster, secret := capiFixture(t)
+	cluster.SetUID("cluster-uid")
+	secret.SetUID("secret-uid")
+
+	ownerRef := metav1.OwnerReference{
+		APIVersion: "cluster.x-k8s.io/v1beta1", Kind: "Cluster", Name: cluster.GetName(), UID: cluster.GetUID(),
+	}
+	secret.SetOwnerReferences([]metav1.OwnerReference{ownerRef})
+
+	runner, client := capiRunner(t, cluster, secret)
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+
+	original := requireDiscovered(t, runner)
+	secrets := client.Resource(secretResource).Namespace("default")
+	clusters := client.Resource(clusterAPIResource).Namespace("default")
+
+	require.NoError(t, secrets.Delete(ctx, "spoke-kubeconfig", metav1.DeleteOptions{}))
+	requireContextCount(t, runner.store, 0)
+	secret.SetUID("secret-uid-rotated")
+
+	_, err := secrets.Create(ctx, secret, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, original.Name, requireDiscovered(t, runner).Name)
+
+	// The Secret watch observes the new owner before the Cluster watch.
+	ownerRef.UID = "cluster-uid-recreated"
+	secret.SetOwnerReferences([]metav1.OwnerReference{ownerRef})
+	_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	requireContextCount(t, runner.store, 0)
+
+	require.NoError(t, clusters.Delete(ctx, "spoke", metav1.DeleteOptions{}))
+	cluster.SetUID(ownerRef.UID)
+
+	_, err = clusters.Create(ctx, cluster, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	recreated := requireDiscovered(t, runner)
+	require.NotEqual(t, original.Name, recreated.Name)
+	require.Equal(t, original.ClusterID, recreated.ClusterID)
+}
+
+func TestClusterAPIConfirmsSecretVersionAndClusterUIDWithoutDirectOwnership(t *testing.T) {
+	cluster, secret := capiFixture(t)
+	secret.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "controlplane.cluster.x-k8s.io/v1beta2", Kind: "KubeadmControlPlane", Name: "cp", UID: "cp-uid",
+	}})
+	runner, _ := capiRunner(t, cluster, secret)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	state, ok := runner.newRootState(ctx, inClusterRootID, runner.hubConfig.Host, "test-root", rootConfig{
+		restConfig: runner.hubConfig, namespaces: []string{"default"},
+	})
+	require.True(t, ok)
+	runner.activateRoot(state)
+	watch := state.watches[0]
+	owner := types.NamespacedName{Namespace: cluster.GetNamespace(), Name: cluster.GetName()}
+	// Drive both stages explicitly so each interleaving is observable in the actual store.
+	syncOwner := func() {
+		runner.syncCachedOwner(state, watch, owner)
+		require.NoError(t, runner.verifyOwner(state, watch, owner))
+		runner.syncCachedOwner(state, watch, owner)
+	}
+
+	// The API server has the current pair throughout. Advance the two
+	// informer caches independently, as their watch events arrive.
+	cachedCluster := cluster.DeepCopy()
+	cachedCluster.SetUID("previous-cluster")
+
+	cachedSecret, err := projectClusterAPISecret(secret)
+	require.NoError(t, err)
+	require.NoError(t, watch.informer.GetIndexer().Add(cachedCluster))
+	secrets := watch.resources[1].Informer.GetIndexer()
+	require.NoError(t, secrets.Add(cachedSecret))
+
+	syncOwner()
+
+	contexts, err := runner.store.GetContexts()
+	require.NoError(t, err)
+	require.Empty(t, contexts)
+
+	require.NoError(t, watch.informer.GetIndexer().Update(cluster))
+
+	previousSecret := cachedSecret.(*clusterAPISecretConnection).DeepCopyObject().(*clusterAPISecretConnection)
+	previousSecret.ResourceVersion = "previous-version"
+	require.NoError(t, secrets.Update(previousSecret))
+
+	syncOwner()
+
+	contexts, err = runner.store.GetContexts()
+	require.NoError(t, err)
+	require.Empty(t, contexts)
+
+	require.NoError(t, secrets.Update(cachedSecret))
+
+	syncOwner()
+	require.Equal(t, string(cluster.GetUID()), requireDiscovered(t, runner).Discovery.ResourceUID)
+}
+
+func TestClusterAPIRecreatedEndpointUsesNewConnectionName(t *testing.T) {
+	cluster, secret := capiFixture(t)
+	secret.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "controlplane.cluster.x-k8s.io/v1beta2", Kind: "KubeadmControlPlane", Name: "cp", UID: "cp-uid",
+	}})
+	runner, client := capiRunner(t, cluster, secret)
+	// Delay only the Cluster watch. The management API and Secret watch see current objects.
+	clusterEvents := watch.NewRaceFreeFake()
+
+	client.PrependWatchReactor("clusters", func(clienttesting.Action) (bool, watch.Interface, error) {
+		return true, clusterEvents, nil
+	})
+
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	original := requireDiscovered(t, runner)
+	originalServer := original.Cluster.Server
+
+	var rebound atomic.Bool
+
+	runner.store.AddListener(func() {
+		route, err := runner.store.GetContext(original.Name)
+		if err == nil && route.Cluster.Server != originalServer {
+			rebound.Store(true)
+		}
+	})
+
+	replacement := cluster.DeepCopy()
+	replacement.SetUID("replacement-cluster")
+	replacement.SetResourceVersion("2")
+
+	clusters := client.Resource(clusterAPIResource).Namespace(cluster.GetNamespace())
+	require.NoError(t, clusters.Delete(ctx, cluster.GetName(), metav1.DeleteOptions{}))
+	_, err := clusters.Create(ctx, replacement, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	const newServer = "https://replacement.example.com"
+
+	data, err := clientcmd.Write(*ConfigForCluster("spoke", &api.Cluster{Server: newServer}, "default"))
+	require.NoError(t, err)
+
+	nextSecret := secret.DeepCopy()
+	nextSecret.SetResourceVersion("2")
+	refs := nextSecret.GetOwnerReferences()
+	refs[0].UID = "replacement-control-plane"
+	nextSecret.SetOwnerReferences(refs)
+	require.NoError(t, unstructured.SetNestedField(nextSecret.Object,
+		base64.StdEncoding.EncodeToString(data), "data", "value"))
+
+	secrets := client.Resource(secretResource).Namespace(secret.GetNamespace())
+	_, err = secrets.Update(ctx, nextSecret, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	requireContextCount(t, runner.store, 0)
+
+	clusterEvents.Delete(cluster)
+	clusterEvents.Add(replacement)
+
+	current := requireDiscovered(t, runner)
+	require.Equal(t, newServer, current.Cluster.Server)
+	require.Equal(t, string(replacement.GetUID()), current.Discovery.ResourceUID)
+	require.NotEqual(t, original.Name, current.Name)
+	require.False(t, rebound.Load(), "the original connection was written with the replacement endpoint")
+}
+
+func TestClusterAPIRetriesMetadataReadsWithoutAWatchEvent(t *testing.T) {
+	cluster, secret := capiFixture(t)
+	runner, client := capiRunner(t, cluster, secret)
+
+	var reads atomic.Int32
+
+	client.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if reads.Add(1) == 1 {
+			return true, nil, errors.New("metadata temporarily unavailable")
+		}
+
+		return false, nil, nil
+	})
+
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	connection := requireDiscovered(t, runner)
+	require.Equal(t, string(cluster.GetUID()), connection.Discovery.ResourceUID)
+	require.GreaterOrEqual(t, reads.Load(), int32(2))
+}
+
+func TestClusterAPIKeepsPublishedConnectionDuringMetadataRetry(t *testing.T) {
+	cluster, secret := capiFixture(t)
+	runner, client := capiRunner(t, cluster, secret)
+
+	var (
+		unavailable atomic.Bool
+		failures    atomic.Int32
+	)
+
+	client.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if unavailable.Load() {
+			failures.Add(1)
+			return true, nil, errors.New("metadata temporarily unavailable")
+		}
+
+		return false, nil, nil
+	})
+
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	original := requireDiscovered(t, runner)
+
+	unavailable.Store(true)
+	secret.SetResourceVersion("2")
+	_, err := client.Resource(secretResource).Namespace(secret.GetNamespace()).Update(ctx, secret, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return failures.Load() >= 2 }, 5*time.Second, 10*time.Millisecond)
+
+	current, err := runner.store.GetContext(original.Name)
+	require.NoError(t, err)
+	require.Same(t, original, current)
+
+	unavailable.Store(false)
+	require.Eventually(t, func() bool {
+		current, err := runner.store.GetContext(original.Name)
+		return err == nil && current != original
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestClusterAPICacheChangesWhileAllMetadataWorkersAreBusy(t *testing.T) {
+	ready, readySecret := capiFixture(t)
+	readySecret.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: ready.GetAPIVersion(), Kind: ready.GetKind(), Name: ready.GetName(), UID: ready.GetUID(),
+	}})
+
+	runner, client := capiRunner(t, ready, readySecret)
+
+	var activeRequests atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		activeRequests.Add(1)
+		defer activeRequests.Add(-1)
+
+		<-req.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	runner.source.(*clusterAPISource).metadataForConfig = func(*rest.Config) (metadata.Interface, error) {
+		return metadata.NewForConfig(&rest.Config{Host: server.URL})
+	}
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	original := requireDiscovered(t, runner)
+	clusters := client.Resource(clusterAPIResource).Namespace(ready.GetNamespace())
+	secrets := client.Resource(secretResource).Namespace(ready.GetNamespace())
+
+	for i := range ownerVerificationWorkers {
+		cluster, secret := capiFixture(t)
+		name := fmt.Sprintf("slow-%d", i)
+		cluster.SetName(name)
+		cluster.SetUID(types.UID(name))
+		secret.SetName(name + clusterKubeconfigSuffix)
+		secret.SetLabels(map[string]string{clusterNameLabel: name})
+
+		_, err := clusters.Create(ctx, cluster, metav1.CreateOptions{})
+		require.NoError(t, err)
+		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	require.Eventually(t, func() bool {
+		return activeRequests.Load() == ownerVerificationWorkers
+	}, 5*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, secrets.Delete(ctx, readySecret.GetName(), metav1.DeleteOptions{}))
+	requireContextCount(t, runner.store, 0)
+
+	_, err := secrets.Create(ctx, readySecret, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, original.Name, requireDiscovered(t, runner).Name)
+	require.NoError(t, clusters.Delete(ctx, ready.GetName(), metav1.DeleteOptions{}))
+	requireContextCount(t, runner.store, 0)
 }
 
 func TestClusterAPISecretCache(t *testing.T) { //nolint:funlen // checks initial sync and invalidation.

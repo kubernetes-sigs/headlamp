@@ -42,7 +42,8 @@ export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
 async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const submittedIdentity = getClusterConfigIdentity(store.getState().config.clusters);
   const config = await request('/config', { timeout: 30 * 1000 }, false, false);
-  const { clusters, statelessClusters, clusterSources, backstageOrigin } = store.getState().config;
+  const { clusters, statelessClusters, clusterSources, backstageOrigin, isDynamicClusterEnabled } =
+    store.getState().config;
   if (getClusterConfigIdentity(clusters) !== submittedIdentity) {
     throw new Error('Cluster configuration changed while fetching cluster config');
   }
@@ -65,11 +66,13 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     dispatch(setConfig(configToStore));
   } else if (
     isEqualClusterConfigs(clusters, clustersToConfig) ||
+    (config.isDynamicClusterEnabled ?? isDynamicClusterEnabled) !== isDynamicClusterEnabled ||
     (backstageOrigin ?? '') !== nextBackstageOrigin ||
     !isEqual(clusterSources, configToStore.clusterSources)
   ) {
     const mergedClusters = { ...clustersToConfig };
-    Object.entries(statelessClusters ?? {}).forEach(([key, cluster]) => {
+    const browserClusters = config.isDynamicClusterEnabled === false ? null : statelessClusters;
+    Object.entries(browserClusters ?? {}).forEach(([key, cluster]) => {
       if (!mergedClusters[key]) {
         mergedClusters[key] = cluster;
       }

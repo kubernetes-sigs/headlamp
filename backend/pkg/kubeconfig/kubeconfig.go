@@ -144,6 +144,11 @@ type DiscoveryOrigin struct {
 	Namespace   string
 	Name        string
 	Entry       string
+	// ClusterKey identifies the management connection as it was when this watch started.
+	ClusterKey         string
+	ResourceAPIVersion string
+	ResourcePlural     string
+	ResourceUID        string
 }
 
 // proxyMu guards the lazily set up proxy field of every Context. It is package-level rather than a
@@ -172,6 +177,63 @@ type Context struct {
 	ClusterID string `json:"clusterID"`
 	// ClusterInventory stores metadata copied from a Cluster Inventory ClusterProfile.
 	ClusterInventory *inventorymetadata.Metadata `json:"clusterInventory,omitempty"`
+}
+
+// ConnectionKey identifies the settings that a store key routes requests through.
+func (c *Context) ConnectionKey(contextKey string) (string, error) {
+	if contextKey == "" || c == nil {
+		return "", fmt.Errorf("context key and context are required for caching")
+	}
+
+	var cluster api.Cluster
+	if c.Cluster != nil {
+		cluster = *c.Cluster
+	}
+
+	var authInfo api.AuthInfo
+
+	var execDetails struct {
+		Config                  k8sruntime.Object
+		StdinUnavailable        bool
+		StdinUnavailableMessage string
+		PluginPolicy            api.PluginPolicy
+	}
+
+	if c.AuthInfo != nil {
+		authInfo = *c.AuthInfo
+		if authInfo.Exec != nil {
+			execDetails.Config = authInfo.Exec.Config
+			execDetails.StdinUnavailable = authInfo.Exec.StdinUnavailable
+			execDetails.StdinUnavailableMessage = authInfo.Exec.StdinUnavailableMessage
+			execDetails.PluginPolicy = authInfo.Exec.PluginPolicy
+		}
+	}
+
+	namespace := ""
+	if c.KubeContext != nil {
+		namespace = c.KubeContext.Namespace
+	}
+
+	proxy, err := c.APIProxy()
+	if err != nil {
+		return "", errors.New("could not identify the connection's API proxy")
+	}
+
+	connection, err := json.Marshal(struct {
+		Cluster   api.Cluster
+		AuthInfo  api.AuthInfo
+		Source    int
+		Namespace string
+		// These exec settings are excluded from AuthInfo's JSON.
+		ExecDetails any
+		APIProxy    *APIProxySettings `json:",omitempty"`
+	}{cluster, authInfo, c.Source, namespace, execDetails, proxy})
+	if err != nil {
+		// Serialization errors may contain credential values supplied by an exec plugin.
+		return "", fmt.Errorf("could not identify connection settings for caching")
+	}
+
+	return fmt.Sprintf("%s\x00%x", contextKey, sha256.Sum256(connection)), nil
 }
 
 // Copy creates a deep copy of the Context, excluding the proxy field which is created on demand.
@@ -903,6 +965,11 @@ func (c *Context) clientSetWithToken(token string, ownTransport bool) (*kubernet
 // IsDiscovered reports whether a discovery source generated the connection.
 func (c *Context) IsDiscovered() bool {
 	return c != nil && (c.Discovery != nil || c.Source == ClusterInventory || c.Source == DiscoveredCluster)
+}
+
+// IsDiscoveryRoot reports whether discovery can watch this store context as a management cluster.
+func (c *Context) IsDiscoveryRoot() bool {
+	return c != nil && !c.Internal && !c.IsDiscovered()
 }
 
 // SourceStr returns the source from which the context was loaded.

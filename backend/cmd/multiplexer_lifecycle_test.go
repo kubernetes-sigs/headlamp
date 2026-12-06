@@ -322,6 +322,69 @@ func TestMultiplexerCloseBurstDoesNotDisconnectOtherWatches(t *testing.T) {
 	require.Equal(t, msg.Query, frame.Query)
 }
 
+func TestMultiplexerWatchesRegisteredServerContext(t *testing.T) {
+	echo := createMockKubeAPIServer()
+	t.Cleanup(echo.Close)
+
+	var registeredDials atomic.Int32
+
+	m, server := newLifecycleMultiplexer(t, func(w http.ResponseWriter, r *http.Request) {
+		registeredDials.Add(1)
+		echo.Config.Handler.ServeHTTP(w, r)
+	})
+	require.NoError(t, m.kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: statelessContextKey("shared", "user"), Cluster: &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	client := dialAuthenticatedMultiplexerClient(t, server.URL)
+	messages := pumpMultiplexerFrames(t, client)
+	request := Message{
+		Type: "REQUEST", ClusterID: "shared", Path: "/pods", Query: "watch=1", UserID: "user", Data: "browser-watch",
+	}
+	require.NoError(t, client.WriteJSON(request))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "browser-watch"
+	})
+	require.Zero(t, registeredDials.Load())
+
+	request.UserID, request.ServerContext, request.Data = "", true, "server-watch"
+	require.NoError(t, client.WriteJSON(request))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "server-watch"
+	})
+	require.EqualValues(t, 1, registeredDials.Load())
+}
+
+func TestWatchReconnectKeepsItsRegisteredContext(t *testing.T) {
+	echo := createMockKubeAPIServer()
+	t.Cleanup(echo.Close)
+
+	var registeredDials atomic.Int32
+
+	m, _ := newLifecycleMultiplexer(t, func(w http.ResponseWriter, r *http.Request) {
+		registeredDials.Add(1)
+		echo.Config.Handler.ServeHTTP(w, r)
+	})
+	client, server := createTestWebSocketConnection()
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { _ = client.Close() })
+
+	request := Message{ClusterID: "shared", UserID: "user", Path: "/pods", Query: "watch=1"}
+	token := "owner"
+	watch, err := m.getOrCreateConnection(request, client, &token)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, registeredDials.Load())
+
+	// The watch opened before discovery pinned this management name.
+	// Adding a browser context later must not redirect the existing upstream watch.
+	require.NoError(t, m.kubeConfigStore.AddContextWithKeyAndTTL(
+		&kubeconfig.Context{Cluster: &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true}},
+		statelessContextKey(request.ClusterID, request.UserID), time.Hour))
+	_, err = m.reconnect(watch, watch.Query, errors.New("upstream disconnected"))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, registeredDials.Load())
+}
+
 func TestMultiplexerInvalidRequestReleasesAcknowledgementCredit(t *testing.T) {
 	for _, field := range []string{"clusterId", "path", "userId"} {
 		t.Run(field, func(t *testing.T) {
