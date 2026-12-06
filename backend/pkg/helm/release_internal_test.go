@@ -535,7 +535,7 @@ func TestVerifyUserTimesOut(t *testing.T) {
 
 	start := time.Now()
 
-	assert.False(t, VerifyUser(actionConfig, InstallRequest{}))
+	assert.Error(t, VerifyUser(actionConfig, InstallRequest{}))
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
 
@@ -1018,22 +1018,22 @@ func TestReleaseWorkerFailures(t *testing.T) {
 }
 
 func TestVerifyUser(t *testing.T) {
-	t.Run("authenticated user returns true", func(t *testing.T) {
+	t.Run("authenticated user returns no error", func(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 		defer srv.Close()
 
 		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
 		require.NoError(t, err)
-		assert.True(t, VerifyUser(cfg, InstallRequest{}))
+		assert.NoError(t, VerifyUser(cfg, InstallRequest{}))
 	})
 
-	t.Run("anonymous user returns false", func(t *testing.T) {
+	t.Run("anonymous user returns an error", func(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "system:anonymous")
 		defer srv.Close()
 
 		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
 		require.NoError(t, err)
-		assert.False(t, VerifyUser(cfg, InstallRequest{}))
+		assert.Error(t, VerifyUser(cfg, InstallRequest{}))
 	})
 }
 
@@ -1293,7 +1293,7 @@ func TestVerifyUserBadRestConfig(t *testing.T) {
 	cfg := &action.Configuration{
 		RESTClientGetter: badRESTClientGetter{},
 	}
-	assert.False(t, VerifyUser(cfg, InstallRequest{}))
+	assert.Error(t, VerifyUser(cfg, InstallRequest{}))
 }
 
 func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
@@ -1308,8 +1308,11 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "anon-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, anonCfg)
-	_, err = h.getReleaseStatus("install", "anon-rel")
-	require.Error(t, err)
+	anonStatus, err := h.getReleaseStatus("install", "anon-rel")
+	require.NoError(t, err)
+	assert.Equal(t, failed, anonStatus.Status)
+	require.NotNil(t, anonStatus.Err)
+	assert.Contains(t, *anonStatus.Err, "insufficient privileges")
 
 	rel := &release.Release{
 		Name:      "existing-rel",
@@ -1395,4 +1398,32 @@ func TestUpgradeRelease_UnauthorizedUser_DoesNotFetchChart(t *testing.T) {
 	assert.Equal(t, failed, status.Status)
 	require.NotNil(t, status.Err)
 	assert.Equal(t, "insufficient privileges", *status.Err)
+}
+
+func TestInstallRelease_VerifyUserFailure(t *testing.T) {
+	h := &Handler{
+		Cache:       cache.New[interface{}](),
+		EnvSettings: cli.New(),
+	}
+
+	// badRESTClientGetter fails to build a REST config, so VerifyUser returns
+	// an error before any request is sent and the test needs no API server.
+	actionConfig := &action.Configuration{
+		RESTClientGetter: badRESTClientGetter{},
+	}
+
+	req := InstallRequest{
+		CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+			Name: "test-release-verify-fail",
+		},
+	}
+
+	require.NoError(t, h.setReleaseStatus("install", req.Name, processing, nil))
+	h.installRelease(req, actionConfig)
+
+	status, err := h.getReleaseStatus("install", req.Name)
+	require.NoError(t, err)
+	assert.Equal(t, failed, status.Status)
+	require.NotNil(t, status.Err)
+	assert.Equal(t, "bad rest config", *status.Err)
 }
