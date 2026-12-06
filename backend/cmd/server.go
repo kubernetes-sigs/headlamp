@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/cli/browser"
-	"github.com/gobwas/glob"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -240,7 +239,6 @@ func splitOIDCScopes(scopes string) []string {
 	return result
 }
 
-//nolint:funlen // Function initializes server dependencies, proxy settings, and cache limits.
 func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	cache := cache.New[interface{}]()
 
@@ -349,7 +347,7 @@ func applyProxyAuthSettings(cfg *headlampconfig.HeadlampConfig, conf *config.Con
 // compileProxyURLPatternsOrExit compiles the configured --proxy-urls patterns, exiting the
 // process on an invalid pattern: a malformed glob here is a configuration error the operator
 // must fix before the server can safely know which URLs it is allowed to proxy to.
-func compileProxyURLPatternsOrExit(patterns []string) []glob.Glob {
+func compileProxyURLPatternsOrExit(patterns []string) []proxyURLMatcher {
 	compiledProxyURLs, err := compileProxyURLPatterns(patterns)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "failed to compile proxy URL patterns")

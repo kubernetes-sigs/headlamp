@@ -1006,7 +1006,8 @@ func TestExtendImpersonationExpiryForRequestClusterName_IgnoresOtherClusterOrIde
 	}
 	registerLivePortForward(pf)
 
-	ExtendImpersonationExpiryForRequestClusterName("other-cluster", "alice@example.com", nil, originalExpiry.Add(time.Hour))
+	ExtendImpersonationExpiryForRequestClusterName(
+		"other-cluster", "alice@example.com", nil, originalExpiry.Add(time.Hour))
 	assert.True(t, pf.impersonationExpiry.Equal(originalExpiry), "a different cluster must not extend it")
 
 	ExtendImpersonationExpiryForRequestClusterName("my-cluster", "mallory@example.com", nil, originalExpiry.Add(time.Hour))

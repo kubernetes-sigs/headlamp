@@ -2203,26 +2203,17 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		kContext.ForwardRequestCredentials = c.mayForwardRequestCredentials(
 			ownerID, kContext, mux.Vars(r)["clusterName"])
 
-		impersonation, err := c.impersonationForRequest(w, r, mux.Vars(r)["clusterName"], kContext)
-		if err != nil {
-			if r.Method == http.MethodPost {
-				// The underlying verification error (e.g. a specific OIDC claim/issuer
-				// mismatch) is logged, not sent to the client: it is diagnostic detail about
-				// the identity provider's configuration, not something an unauthorized caller
-				// needs to see.
-				logger.Log(logger.LevelError, map[string]string{"cluster": key}, err,
-					"failed to verify identity for impersonation")
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-
-				return
-			}
-
-			// Neither the list, by-ID, nor delete endpoints are identity-scoped (any caller for
-			// this cluster can already reach them), so a verification failure here is not
-			// rejected -- impersonation just stays nil, exactly as if this request had not
-			// re-verified an identity at all, same as GetPortForwards/GetPortForwardByID's own
-			// handling of a nil value.
-			impersonation = nil
+		// Neither the list, by-ID, nor delete endpoints are identity-scoped (any caller for this
+		// cluster can already reach them), so a verification failure on one of them is not
+		// rejected -- impersonation just stays nil, exactly as if this request had not
+		// re-verified an identity at all, same as GetPortForwards/GetPortForwardByID's own
+		// handling of a nil value. Only the create (POST) endpoint is identity-scoped from the
+		// start and rejects outright; see tolerantImpersonationForPortForward.
+		impersonation, ok := c.tolerantImpersonationForPortForward(w, r, key, func() (*kubeconfig.Impersonation, error) {
+			return c.impersonationForRequest(w, r, mux.Vars(r)["clusterName"], kContext)
+		})
+		if !ok {
+			return
 		}
 
 		resolved := resolvedClusterContext{key: key, context: kContext}
@@ -2253,31 +2244,48 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 			return
 		}
 
-		impersonation, err := c.impersonationForRequest(w, authenticated, mux.Vars(r)["clusterName"], resolved.context)
-		if err != nil {
-			if authenticated.Method == http.MethodPost {
-				// The underlying verification error (e.g. a specific OIDC claim/issuer
-				// mismatch) is logged, not sent to the client: it is diagnostic detail about
-				// the identity provider's configuration, not something an unauthorized caller
-				// needs to see.
-				logger.Log(logger.LevelError, map[string]string{"cluster": resolved.key}, err,
-					"failed to verify identity for impersonation")
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+		verifyImpersonation := func() (*kubeconfig.Impersonation, error) {
+			return c.impersonationForRequest(w, authenticated, mux.Vars(r)["clusterName"], resolved.context)
+		}
 
-				return
-			}
-
-			// Neither the list, by-ID, nor delete endpoints are identity-scoped (any caller for
-			// this cluster can already reach them), so a verification failure here is not
-			// rejected -- impersonation just stays nil, exactly as if this request had not
-			// re-verified an identity at all, same as GetPortForwards/GetPortForwardByID's own
-			// handling of a nil value.
-			impersonation = nil
+		impersonation, ok := c.tolerantImpersonationForPortForward(w, authenticated, resolved.key, verifyImpersonation)
+		if !ok {
+			return
 		}
 
 		portforward.RequestHandlerForStoredContext(resolved.context, c.Cache,
 			c.shouldUseUnsafeServiceAccountToken(), impersonation, !c.UseInCluster, resolved.key, w, authenticated)
 	}))
+}
+
+// tolerantImpersonationForPortForward runs verify and applies the port-forward endpoints'
+// shared tolerance for a verification failure: strict (401, logged) on POST (starting a new
+// port-forward is identity-scoped from the start), but tolerant everywhere else, since neither
+// the list, by-ID, nor delete endpoints are identity-scoped (any caller for this cluster can
+// already reach them) -- a failure there leaves impersonation nil, exactly as if this request
+// had not re-verified an identity at all, same as GetPortForwards/GetPortForwardByID's own
+// handling of a nil value. ok is false only when the caller must stop (the 401 was already
+// written); otherwise the returned impersonation (possibly nil) is always usable.
+func (c *HeadlampConfig) tolerantImpersonationForPortForward(
+	w http.ResponseWriter, r *http.Request, logKey string, verify func() (*kubeconfig.Impersonation, error),
+) (impersonation *kubeconfig.Impersonation, ok bool) {
+	impersonation, err := verify()
+	if err == nil {
+		return impersonation, true
+	}
+
+	if r.Method == http.MethodPost {
+		// The underlying verification error (e.g. a specific OIDC claim/issuer mismatch) is
+		// logged, not sent to the client: it is diagnostic detail about the identity provider's
+		// configuration, not something an unauthorized caller needs to see.
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: logKey}, err,
+			"failed to verify identity for impersonation")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+		return nil, false
+	}
+
+	return nil, true
 }
 
 func (c *HeadlampConfig) shouldUseUnsafeServiceAccountToken() bool {
@@ -2429,22 +2437,6 @@ func (c *HeadlampConfig) requestIDToken(r *http.Request, clusterName string) (st
 	}
 
 	return "", idTokenSourceNone
-}
-
-// impersonationFor is impersonationForRequest for handlers that look the context up by key.
-// An unknown context returns no identity, letting the handler report the missing context.
-func (c *HeadlampConfig) impersonationFor(
-	w http.ResponseWriter,
-	r *http.Request,
-	clusterName, contextKey string,
-) (*kubeconfig.Impersonation, error) {
-	kContext, err := c.KubeConfigStore.GetContext(contextKey)
-	if err != nil {
-		// The handler reports the missing context, so no identity is resolved here.
-		return nil, nil
-	}
-
-	return c.impersonationForRequest(w, r, clusterName, kContext)
 }
 
 // impersonationForRequest returns the verified identity the request must act as on kContext,
@@ -2617,7 +2609,7 @@ func (c *HeadlampConfig) latestOrRefreshedIDToken(
 	if err := c.Cache.SetWithTTL(
 		ctx, auth.LatestIDTokenCacheKey(staleToken), refreshedToken, auth.LatestIDTokenTTL,
 	); err != nil {
-		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err,
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName}, err,
 			"failed to cache latest refreshed token")
 	}
 
@@ -3186,7 +3178,7 @@ func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 			if err != nil {
 				// See the port-forward start handler's identical check for why the client
 				// gets a generic message while the detailed verification error is logged.
-				logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err,
+				logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName}, err,
 					"failed to verify identity for impersonation")
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 
@@ -3398,40 +3390,8 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 				mux.Vars(r)["clusterName"], impersonation.Username, impersonation.Groups, impersonation.Expiry)
 		}
 
-		switch {
-		case c.shouldUseUnsafeServiceAccountTokenForContext(kContext):
-			// The service account credential is used, so a client must not add its own identity.
-			clearRequestAuthorization(r)
-		case impersonation != nil:
-			clearRequestAuthorization(r)
-
-			var cancel context.CancelFunc
-
-			r, cancel = requestWithImpersonationDeadline(r, *impersonation)
-			defer cancel()
-		default:
-			var token string
-
-			// Read before stripImpersonationHeaders below: a deployment can configure
-			// ProxyAuthTokenHeader to any trusted-header name its identity-aware proxy uses,
-			// including one that happens to start with "Impersonate-" (nothing requires
-			// otherwise), and that value must still be read as this request's bearer token.
-			if c.ProxyAuthEnabled && c.ProxyAuthTokenHeader != "" {
-				token = strings.TrimSpace(r.Header.Get(c.ProxyAuthTokenHeader))
-			}
-
-			// A bearer token already on the request (for example one the OIDC refresh
-			// middleware just wrote back) is the freshest credential available; only fall
-			// back to the cookie when there isn't one, so this never resurrects a stale
-			// pre-refresh token the browser's cookie still carries.
-			if token == "" && requestBearerToken(r) == "" {
-				token, _ = auth.GetTokenFromCookie(r, mux.Vars(r)["clusterName"])
-			}
-
-			if token != "" {
-				r.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
-			}
-		}
+		r, cancel := c.applyClusterRequestAuthorization(r, kContext, impersonation)
+		defer cancel()
 
 		// Stripped unconditionally, not just as a side effect of the two branches above that go
 		// on to set their own Impersonate-* headers: impersonatingRoundTripper only overwrites
@@ -3472,6 +3432,59 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 			c.TelemetryHandler.RecordEvent(span, "Cluster API request completed")
 		}
 	})
+}
+
+// applyClusterRequestAuthorization sets the credential that authorizes r against the cluster --
+// the service account's own, an impersonated identity, or the caller's bearer/cookie token, in
+// that order of precedence -- and returns the (possibly replaced, for the impersonation case)
+// request together with a cancel func the caller must always defer, even when it is a no-op.
+func (c *HeadlampConfig) applyClusterRequestAuthorization(
+	r *http.Request, kContext *kubeconfig.Context, impersonation *kubeconfig.Impersonation,
+) (*http.Request, context.CancelFunc) {
+	switch {
+	case c.shouldUseUnsafeServiceAccountTokenForContext(kContext):
+		// The service account credential is used, so a client must not add its own identity.
+		clearRequestAuthorization(r)
+
+		return r, func() {}
+	case impersonation != nil:
+		clearRequestAuthorization(r)
+
+		r, cancel := requestWithImpersonationDeadline(r, *impersonation)
+
+		return r, cancel
+	default:
+		resolveClusterRequestBearerToken(c, r)
+
+		return r, func() {}
+	}
+}
+
+// resolveClusterRequestBearerToken sets r's Authorization header from the freshest bearer token
+// available, in priority order: a configured trusted-proxy header, then a token already on the
+// request, then the cluster's auth cookie.
+func resolveClusterRequestBearerToken(c *HeadlampConfig, r *http.Request) {
+	var token string
+
+	// Read before stripImpersonationHeaders below: a deployment can configure
+	// ProxyAuthTokenHeader to any trusted-header name its identity-aware proxy uses, including
+	// one that happens to start with "Impersonate-" (nothing requires otherwise), and that
+	// value must still be read as this request's bearer token.
+	if c.ProxyAuthEnabled && c.ProxyAuthTokenHeader != "" {
+		token = strings.TrimSpace(r.Header.Get(c.ProxyAuthTokenHeader))
+	}
+
+	// A bearer token already on the request (for example one the OIDC refresh middleware just
+	// wrote back) is the freshest credential available; only fall back to the cookie when
+	// there isn't one, so this never resurrects a stale pre-refresh token the browser's cookie
+	// still carries.
+	if token == "" && requestBearerToken(r) == "" {
+		token, _ = auth.GetTokenFromCookie(r, mux.Vars(r)["clusterName"])
+	}
+
+	if token != "" {
+		r.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
+	}
 }
 
 // handleClusterAPI handles cluster API requests. It is responsible for

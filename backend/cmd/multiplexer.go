@@ -1735,9 +1735,8 @@ func (m *Multiplexer) processClientMessage(
 	lockClientConn *WSConnLock,
 	msg Message,
 ) {
-	// Check if it's a close message
 	if msg.Type == "CLOSE" {
-		m.closeConnection(m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, lockClientConn, msg.Query))
+		m.handleCloseMessage(lockClientConn, msg)
 
 		return
 	}
@@ -1756,6 +1755,55 @@ func (m *Multiplexer) processClientMessage(
 		return
 	}
 
+	tokenPtr, impersonation, ok := m.resolveMessageIdentity(r, lockClientConn, msg)
+	if !ok {
+		return
+	}
+
+	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr, impersonation)
+	if err != nil {
+		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
+			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
+		}
+
+		return
+	}
+
+	if err := m.writeMessageToClusterContext(r.Context(), conn, []byte(msg.Data)); err != nil {
+		if r.Context().Err() == nil {
+			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
+		}
+	}
+}
+
+// handleCloseMessage closes the connection msg names, telling the client only when it was not
+// already gone (removeConnection returning nil).
+func (m *Multiplexer) handleCloseMessage(lockClientConn *WSConnLock, msg Message) {
+	connKey := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, lockClientConn, msg.Query)
+	if conn := m.removeConnection(connKey, nil); conn != nil {
+		conn.safeClose()
+
+		return
+	}
+
+	statusData := []byte(`{"state":"closed","error":""}`)
+	_ = lockClientConn.WriteJSON(Message{
+		ClusterID: msg.ClusterID,
+		Path:      msg.Path,
+		Query:     msg.Query,
+		UserID:    msg.UserID,
+		Data:      string(statusData),
+		Type:      "STATUS",
+	})
+}
+
+// resolveMessageIdentity resolves the token and impersonated identity to connect msg's cluster
+// under. On failure it reports the error to the client itself (and, for an impersonation
+// failure, closes the socket -- see below) and returns ok=false, so the caller only needs to
+// return.
+func (m *Multiplexer) resolveMessageIdentity(
+	r *http.Request, lockClientConn *WSConnLock, msg Message,
+) (tokenPtr *string, impersonation *kubeconfig.Impersonation, ok bool) {
 	token := auth.BearerTokenValue(r.Header.Get("Authorization"))
 	if token == "" {
 		var err error
@@ -1765,11 +1813,10 @@ func (m *Multiplexer) processClientMessage(
 			logger.Log(logger.LevelError, map[string]string{logFieldClusterID: msg.ClusterID}, err, "getting token from cookie")
 			m.sendClientErrorContext(r.Context(), lockClientConn, msg.ClusterID, msg.Path, msg.Query, msg.UserID, err)
 
-			return
+			return nil, nil, false
 		}
 	}
 
-	var tokenPtr *string
 	if token != "" {
 		tokenPtr = &token
 	}
@@ -1789,23 +1836,10 @@ func (m *Multiplexer) processClientMessage(
 
 		_ = lockClientConn.Close()
 
-		return
+		return nil, nil, false
 	}
 
-	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr, impersonation)
-	if err != nil {
-		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
-			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
-		}
-
-		return
-	}
-
-	if err := m.writeMessageToClusterContext(r.Context(), conn, []byte(msg.Data)); err != nil {
-		if r.Context().Err() == nil {
-			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
-		}
-	}
+	return tokenPtr, impersonation, true
 }
 
 // connectionForClientRequest returns the subscription connection for msg on
