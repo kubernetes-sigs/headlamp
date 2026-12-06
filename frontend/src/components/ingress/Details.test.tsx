@@ -250,4 +250,99 @@ describe('IngressDetails', () => {
     expect(screen.getByText('(Prefix)')).toBeInTheDocument();
     expect(screen.getByText('(Exact)')).toBeInTheDocument();
   });
+
+  it('renders without throwing when a rule has no http block on a TLS-only Ingress', () => {
+    const tlsOnlyIngress: any = {
+      cluster: 'cluster-1',
+      metadata: {
+        name: 'tls-only-rule',
+        namespace: 'default',
+      },
+      jsonData: {
+        spec: {
+          tls: [
+            {
+              hosts: ['example.test'],
+              secretName: 'tls-only-secret',
+            },
+          ],
+          rules: [{ host: 'example.test' }],
+        },
+      },
+      spec: {
+        tls: [
+          {
+            hosts: ['example.test'],
+            secretName: 'tls-only-secret',
+          },
+        ],
+        rules: [{ host: 'example.test' }],
+      },
+      getAddresses: () => '',
+      getRules: () => [{ host: 'example.test' }],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'tls-only-rule' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+
+    const extraInfo = props.extraInfo(tlsOnlyIngress);
+    const portsField = extraInfo.find((f: any) => String(f.name).includes('Ports'));
+    expect(portsField?.value).toBe('443');
+    const tlsField = extraInfo.find((f: any) => String(f.name).includes('TLS'));
+    expect((tlsField?.value as any)?.props?.labels).toEqual(['tls-only-secret › example.test']);
+
+    const [rules] = props.extraSections(tlsOnlyIngress);
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+          {rules.section}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('link', { name: 'https://example.test/' })).toBeInTheDocument();
+  });
+
+  it('renders without throwing when a rule has an http object without paths', () => {
+    const emptyHttpIngress: any = {
+      cluster: 'cluster-1',
+      jsonData: {
+        spec: {
+          rules: [{ host: 'example.test', http: {} }],
+        },
+      },
+      spec: {
+        rules: [{ host: 'example.test', http: {} }],
+      },
+      getAddresses: () => '',
+      getRules: () => [{ host: 'example.test', http: {} }],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'empty-http' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraInfo = props.extraInfo(emptyHttpIngress);
+    const portsField = extraInfo.find((f: any) => String(f.name).includes('Ports'));
+    expect(portsField?.value).toBe('');
+
+    const [rules] = props.extraSections(emptyHttpIngress);
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+          {rules.section}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('link', { name: 'http://example.test/' })).toBeInTheDocument();
+  });
 });

@@ -420,6 +420,11 @@ describe('getIngressPaths helper', () => {
     expect(getIngressPaths(ingress)).toEqual([]);
   });
 
+  it('handles rules with http missing paths gracefully', () => {
+    const ingress = createMockIngress([{ host: 'example.test', http: {} }]);
+    expect(getIngressPaths(ingress)).toEqual([]);
+  });
+
   it('handles mixed rules with and without http correctly without leading commas', () => {
     const ingress = createMockIngress([
       { host: 'example.com' },
