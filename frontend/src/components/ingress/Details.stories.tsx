@@ -18,7 +18,12 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { API_BASE, TestContext } from '../../test';
 import Details from './Details';
-import { PORT_INGRESS, RESOURCE_INGRESS, WILDCARD_TLS_INGRESS } from './storyHelper';
+import {
+  PORT_INGRESS,
+  RESOURCE_INGRESS,
+  TLS_ONLY_RULE_INGRESS,
+  WILDCARD_TLS_INGRESS,
+} from './storyHelper';
 
 export default {
   title: 'Ingress/DetailsView',
@@ -98,6 +103,19 @@ WithWildcardTLS.parameters = {
       story: [
         http.get(`${API_BASE}/apis/networking.k8s.io/v1/ingresses/my-ingress`, () =>
           HttpResponse.json(WILDCARD_TLS_INGRESS)
+        ),
+      ],
+    },
+  },
+};
+
+export const WithTLSOnlyRule = Template.bind({});
+WithTLSOnlyRule.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/networking.k8s.io/v1/ingresses/my-ingress`, () =>
+          HttpResponse.json(TLS_ONLY_RULE_INGRESS)
         ),
       ],
     },
