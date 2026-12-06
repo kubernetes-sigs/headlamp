@@ -2058,6 +2058,79 @@ describe('plugin archive integrity', () => {
     );
   });
 
+  it('leaves no pending filesystem writes after an aborted archive extraction', async () => {
+    const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-tar-source-'));
+    const extractionDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'headlamp-plugin-extraction-')
+    );
+    temporaryDirectories.push(sourceDirectory, extractionDirectory);
+
+    const pluginDir = path.join(sourceDirectory, 'plugin');
+    fs.mkdirSync(pluginDir);
+    for (let i = 0; i < 20; i++) {
+      const nested = path.join(pluginDir, `dir-${i}`);
+      fs.mkdirSync(nested);
+      fs.writeFileSync(path.join(nested, 'file.txt'), 'x'.repeat(256));
+    }
+    const archive = path.join(sourceDirectory, 'many-entries.tar.gz');
+    await tar.c({ cwd: sourceDirectory, file: archive, gzip: true }, ['plugin']);
+
+    // Instrument async filesystem operations targeting extractionDirectory so we
+    // deterministically detect in-flight or queued async tar extraction writes.
+    const extractionFds = new Set<number>();
+    let asyncOpsStarted = 0;
+    let pendingAsyncOps = 0;
+
+    function instrumentAsyncFs<TName extends 'mkdir' | 'open' | 'write'>(
+      methodName: TName,
+      shouldTrack: (args: any[]) => boolean,
+      onComplete?: (cbArgs: any[]) => void
+    ) {
+      const original = (fs[methodName] as (...args: any[]) => any).bind(fs);
+      return vi.spyOn(fs, methodName).mockImplementation(((...args: any[]) => {
+        const callback = args[args.length - 1];
+        if (!shouldTrack(args) || typeof callback !== 'function') {
+          return original(...args);
+        }
+        asyncOpsStarted += 1;
+        pendingAsyncOps += 1;
+        return original(...args.slice(0, -1), (...cbArgs: any[]) => {
+          pendingAsyncOps -= 1;
+          onComplete?.(cbArgs);
+          callback(...cbArgs);
+        });
+      }) as any);
+    }
+
+    const isInExtractionDir = ([targetPath]: any[]) =>
+      String(targetPath).startsWith(extractionDirectory);
+    const mkdirSpy = instrumentAsyncFs('mkdir', isInExtractionDir);
+    const openSpy = instrumentAsyncFs('open', isInExtractionDir, ([err, fd]) => {
+      if (!err && typeof fd === 'number') {
+        extractionFds.add(fd);
+      }
+    });
+    const writeSpy = instrumentAsyncFs('write', ([fd]) => extractionFds.has(fd));
+
+    try {
+      await expect(
+        extractArchive('limited', archive, extractionDirectory, undefined, {
+          maxEntries: 10,
+          maxBytes: 1024 * 1024,
+        })
+      ).rejects.toThrow('entry limit');
+
+      expect(pendingAsyncOps).toBe(0);
+      expect(asyncOpsStarted).toBe(0);
+      fs.rmSync(extractionDirectory, { recursive: true, force: true });
+      expect(fs.existsSync(extractionDirectory)).toBe(false);
+    } finally {
+      writeSpy.mockRestore();
+      openSpy.mockRestore();
+      mkdirSpy.mockRestore();
+    }
+  });
+
   it('rejects unsafe or empty plugin names', () => {
     for (const name of ['', '   ', '.', '..', '../outside', 'nested/plugin', 'nested\\plugin']) {
       expect(() => validatePluginSource({ name, file: './plugin.tar.gz' }, true)).toThrow(
