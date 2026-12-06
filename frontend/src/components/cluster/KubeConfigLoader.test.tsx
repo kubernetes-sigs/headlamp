@@ -20,6 +20,8 @@ import * as yaml from 'js-yaml';
 import { decodeBase64 } from '../../helpers/base64';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../lib/themes';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader';
 
@@ -100,6 +102,71 @@ describe('KubeConfigLoader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('Clusters successfully set up!');
     expect(submittedConfig()).toMatchObject(config('second'));
+  });
+
+  it.each([
+    ['its rewritten name', 'team/prod', undefined, 'team--prod'],
+    ['its custom name', 'prod', 'Production', 'Production'],
+  ])(
+    'rejects a context already configured under %s',
+    async (_, contextName, customName, configuredName) => {
+      store.dispatch(setConfig({ clusters: {} }));
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: { [configuredName]: { name: configuredName, auth_type: '' } },
+        })
+      );
+      const value = config(contextName);
+      if (customName) {
+        Object.assign(value.contexts[0].context, {
+          extensions: [{ name: 'headlamp_info', extension: { customName } }],
+        });
+      }
+
+      try {
+        const { input } = renderLoader();
+        await importFiles(input, [file('kubeconfig.yaml', value)]);
+        fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+        await screen.findByText(new RegExp(`Duplicate cluster: ${contextName}`));
+        expect(setCluster).not.toHaveBeenCalled();
+      } finally {
+        store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      }
+    }
+  );
+
+  it.each([
+    ['the same rewritten name', 'team--prod', undefined],
+    ['a custom name that another is listed under', 'archive', 'team--prod'],
+  ])('rejects two selected contexts with %s', async (_, secondName, customName) => {
+    const second = config(secondName);
+    if (customName) {
+      Object.assign(second.contexts[0].context, {
+        extensions: [{ name: 'headlamp_info', extension: { customName } }],
+      });
+    }
+    const { input } = renderLoader();
+    await importFiles(input, [
+      file('first.yaml', config('team/prod')),
+      file('second.yaml', second),
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText(new RegExp(`Duplicate cluster: team/prod, ${secondName}`));
+    expect(setCluster).not.toHaveBeenCalled();
+  });
+
+  it('submits a context whose extensions are not a list', async () => {
+    const value = config('first');
+    Object.assign(value.contexts[0].context, { extensions: {} });
+    const { input } = renderLoader();
+    await importFiles(input, [file('kubeconfig.yaml', value)]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText('Clusters successfully set up!');
   });
 
   it('accepts multiple files via drag and drop', async () => {

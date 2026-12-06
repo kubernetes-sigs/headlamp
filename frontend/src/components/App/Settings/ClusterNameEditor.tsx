@@ -122,8 +122,11 @@ export function ClusterNameEditor({
             const kubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
             if (kubeconfig !== null) {
               await updateStatelessClusterKubeconfig(kubeconfig, newClusterName, cluster);
-              // Make another request for updated kubeconfig
-              const updatedKubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
+              // Make another request for updated kubeconfig, now listed under its new name
+              const updatedKubeconfig = await findKubeconfigByClusterName(
+                newClusterName || cluster,
+                clusterID
+              );
               if (updatedKubeconfig !== null) {
                 const parsedConfig = await parseKubeConfig({ kubeconfig: updatedKubeconfig });
                 storeNewClusterName(newClusterName);
