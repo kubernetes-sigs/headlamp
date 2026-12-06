@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/stretchr/testify/require"
 )
@@ -112,4 +114,37 @@ func TestLocalStaticPluginCacheControl(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "no-cache", recorder.Header().Get("Cache-Control"))
+}
+
+func TestPluginRoutesWithBaseURLTrailingSlash(t *testing.T) {
+	pluginDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "foo"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "foo", "main.js"), []byte("plugin"), 0o600))
+
+	for _, test := range []struct {
+		baseURL string
+		path    string
+	}{
+		{baseURL: "/headlamp", path: "/headlamp/plugins/foo/main.js"},
+		{baseURL: "/headlamp/", path: "/headlamp/plugins/foo/main.js"},
+		{baseURL: "/", path: "/plugins/foo/main.js"},
+	} {
+		t.Run(test.baseURL, func(t *testing.T) {
+			conf, err := config.Parse([]string{
+				"headlamp-server", "--base-url=" + test.baseURL, "--plugins-dir=" + pluginDir,
+			})
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+
+			handler := createHeadlampHandler(ctx, createHeadlampConfig(conf))
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.path, nil))
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, "plugin", recorder.Body.String())
+		})
+	}
 }
