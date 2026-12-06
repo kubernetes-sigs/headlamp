@@ -42,6 +42,9 @@ import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { ViewYaml } from '../advancedSearch/ResourceSearch';
+import AllowedNamespacesSelectorGate, {
+  AllowedNamespacesSelectorProvider,
+} from '../App/AllowedNamespacesSelectorGate';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Table from '../common/Table';
 import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
@@ -181,7 +184,26 @@ type CreationState =
     }
   | { stage: 'error'; error: ApiError };
 
+/**
+ * Resolves configured namespace selectors on every cluster before the form
+ * looks up existing project names across them.
+ *
+ * @returns The gated project creation form.
+ */
 export function CreateNew() {
+  const clusterConf = useClustersConf();
+  const clusters = Object.values(clusterConf ?? {}).map(cluster => cluster.name);
+
+  return (
+    <AllowedNamespacesSelectorProvider clusters={clusters}>
+      <AllowedNamespacesSelectorGate>
+        <CreateNewForm />
+      </AllowedNamespacesSelectorGate>
+    </AllowedNamespacesSelectorProvider>
+  );
+}
+
+function CreateNewForm() {
   const { t } = useTranslation();
   const [items, setItems] = useState<KubeObjectInterface[]>([]);
   const [name, setName] = useState('');

@@ -624,3 +624,64 @@ describe('allowed namespace resolution for plugin consumers', () => {
     expect(resolverStopped).toHaveBeenCalledTimes(1);
   });
 });
+
+// Tracks how many times the wrapped child mounts, to catch a regression where
+// gating on a cluster list that starts empty and later gets populated
+// (e.g. while cluster config is still loading) remounts the routed subtree
+// and destroys its state instead of updating it in place.
+describe('AllowedNamespacesSelectorGate mount stability', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    namespaceLists.mockReset();
+    namespaceLists.mockReturnValue({
+      items: [],
+      error: null,
+      isError: false,
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function MountCounter({ onMount }: { onMount: () => void }) {
+    useEffect(() => {
+      onMount();
+    }, [onMount]);
+
+    return <div>content</div>;
+  }
+
+  it('does not remount children when the clusters prop changes from empty to populated', () => {
+    const onMount = vi.fn();
+    const tree = (clusters: string[]) => (
+      <AllowedNamespacesSelectorProvider clusters={clusters}>
+        <AllowedNamespacesSelectorGate>
+          <MountCounter onMount={onMount} />
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    const view = render(tree([]));
+    expect(screen.getByText('content')).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+
+    view.rerender(tree(['cluster-a']));
+    expect(screen.getByText('content')).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders children directly when there are no clusters to resolve', () => {
+    render(
+      <AllowedNamespacesSelectorProvider clusters={[]}>
+        <AllowedNamespacesSelectorGate>
+          <div>gated content</div>
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    expect(screen.getByText('gated content')).toBeInTheDocument();
+  });
+});

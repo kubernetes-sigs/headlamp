@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { vi } from 'vitest';
@@ -102,7 +103,9 @@ metadata:
 function renderForm() {
   return render(
     <TestContext>
-      <CreateNew />
+      <QueryClientProvider client={new QueryClient()}>
+        <CreateNew />
+      </QueryClientProvider>
     </TestContext>
   );
 }
