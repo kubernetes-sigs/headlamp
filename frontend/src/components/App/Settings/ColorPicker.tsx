@@ -30,6 +30,24 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { isValidCssColor } from '../../../helpers/clusterAppearance';
 
+// Color names are translated where they are rendered, so mark them for extraction.
+// t('translation|Red')
+// t('translation|Pink')
+// t('translation|Purple')
+// t('translation|Deep Purple')
+// t('translation|Indigo')
+// t('translation|Blue')
+// t('translation|Light Blue')
+// t('translation|Cyan')
+// t('translation|Teal')
+// t('translation|Green')
+// t('translation|Light Green')
+// t('translation|Lime')
+// t('translation|Yellow')
+// t('translation|Amber')
+// t('translation|Orange')
+// t('translation|Deep Orange')
+
 // Preset colors for cluster appearance
 export const PRESET_COLORS = [
   { name: 'Red', value: '#f44336' },
@@ -91,7 +109,7 @@ export default function ColorPicker({
         <Box sx={{ pt: 1 }}>
           <Box display="flex" flexWrap="wrap" gap={1}>
             {PRESET_COLORS.map(color => (
-              <Tooltip key={color.value} title={color.name}>
+              <Tooltip key={color.value} title={t(color.name)}>
                 <ToggleButton
                   value={color.value}
                   selected={currentColor === color.value && !useCustomColor}

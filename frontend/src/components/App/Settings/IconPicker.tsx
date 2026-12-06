@@ -30,6 +30,23 @@ import Tooltip from '@mui/material/Tooltip';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
+// Icon names are translated where they are rendered, so mark them for extraction.
+// Kubernetes is a product name and is not translated.
+// t('translation|Alert Circle')
+// t('translation|Shield Alert')
+// t('translation|Server')
+// t('translation|Code Tags')
+// t('translation|Test Tube')
+// t('translation|Rocket')
+// t('translation|Cloud')
+// t('translation|Database')
+// t('translation|Hexagon Multiple')
+// t('translation|Lock')
+// t('translation|Key')
+// t('translation|Lightning')
+// t('translation|Star')
+// t('translation|Presentation')
+
 // Preset icons for cluster appearance
 export const PRESET_ICONS = [
   { name: 'Kubernetes', value: 'mdi:kubernetes' },
@@ -63,6 +80,8 @@ export default function IconPicker({ open, currentIcon, onClose, onSelectIcon }:
   const [customIconInput, setCustomIconInput] = React.useState('');
   const [useCustomIcon, setUseCustomIcon] = React.useState(false);
 
+  const getIconLabel = (name: string) => (name === 'Kubernetes' ? name : t(name));
+
   const handlePresetIconClick = (icon: string) => {
     setUseCustomIcon(false);
     onSelectIcon(icon);
@@ -81,10 +100,10 @@ export default function IconPicker({ open, currentIcon, onClose, onSelectIcon }:
         <Box sx={{ pt: 1 }}>
           <Box display="flex" flexWrap="wrap" gap={1}>
             {PRESET_ICONS.map(iconOption => (
-              <Tooltip key={iconOption.value} title={iconOption.name}>
+              <Tooltip key={iconOption.value} title={getIconLabel(iconOption.name)}>
                 <ToggleButton
                   value={iconOption.value}
-                  aria-label={iconOption.name}
+                  aria-label={getIconLabel(iconOption.name)}
                   selected={currentIcon === iconOption.value && !useCustomIcon}
                   onChange={() => handlePresetIconClick(iconOption.value)}
                   disabled={useCustomIcon}
