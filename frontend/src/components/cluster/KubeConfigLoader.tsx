@@ -185,6 +185,44 @@ function configWithSelectedClusters(config: kubeconfig, selectedClusters: string
   return newConfig;
 }
 
+function parseClusterSetupError(err: unknown): { isValidationError: boolean; details: string[] } {
+  const status =
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    typeof (err as { status?: unknown }).status === 'number'
+      ? (err as { status: number }).status
+      : undefined;
+
+  let rawMessage = '';
+  if (err instanceof Error) {
+    rawMessage = err.message;
+  } else if (typeof err === 'string') {
+    rawMessage = err;
+  }
+
+  const cleaned =
+    status === 400
+      ? rawMessage.replace(/^(?:Bad Request)?\s*-\s*/, '')
+      : rawMessage.replace(/^\s*-\s*/, '');
+
+  const seen = new Set<string>();
+  const details: string[] = [];
+  for (const line of cleaned.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || (status === 400 && trimmed === 'Bad Request') || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    details.push(trimmed);
+  }
+
+  return {
+    isValidationError: status === 400,
+    details,
+  };
+}
+
 const WideButton = styled(Button)({
   width: '100%',
   maxWidth: '300px',
@@ -500,9 +538,13 @@ function KubeConfigLoader() {
           })
           .catch(e => {
             console.error('Error setting up clusters from kubeconfig:', e);
+            const { isValidationError, details } = parseClusterSetupError(e);
             setError(
-              t('translation|Error setting up clusters, please load a valid kubeconfig file')
+              isValidationError
+                ? t('translation|Error setting up clusters, please load a valid kubeconfig file')
+                : t('translation|Error setting up clusters')
             );
+            setErrorDetails(details);
             setState(Step.SelectClusters);
           });
       }
