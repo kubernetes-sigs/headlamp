@@ -186,6 +186,11 @@ export interface RoleBindingListProps {
   defaultTab?: RoleBindingListTab;
 }
 
+interface RoleBindingListLocationState {
+  focusTab?: RoleBindingListTab;
+  [key: string]: unknown;
+}
+
 export default function RoleBindingList({
   namespaces,
   defaultTab = 'rolebindings',
@@ -193,11 +198,32 @@ export default function RoleBindingList({
   const { t } = useTranslation(['glossary', 'translation']);
   const [activeTab, setActiveTab] = React.useState<RoleBindingListTab>(defaultTab);
   const history = useHistory();
-  const location = useLocation();
+  const location = useLocation<RoleBindingListLocationState | undefined>();
+  const tabRefs = React.useRef<Partial<Record<RoleBindingListTab, HTMLElement | null>>>({});
 
   React.useEffect(() => {
     setActiveTab(defaultTab);
   }, [defaultTab]);
+
+  const focusTab =
+    typeof location.state === 'object' && location.state !== null
+      ? location.state.focusTab
+      : undefined;
+
+  React.useEffect(() => {
+    if (focusTab && focusTab === activeTab) {
+      tabRefs.current[activeTab]?.focus();
+      const restState = {
+        ...(typeof location.state === 'object' && location.state !== null ? location.state : {}),
+      };
+      delete restState.focusTab;
+      history.replace({
+        pathname: location.pathname,
+        search: location.search,
+        state: Object.keys(restState).length > 0 ? restState : undefined,
+      });
+    }
+  }, [focusTab, activeTab, history, location.pathname, location.search, location.state]);
 
   const isClusterRoleBindings = activeTab === 'clusterrolebindings';
 
@@ -213,13 +239,19 @@ export default function RoleBindingList({
         nextTab === 'clusterrolebindings' ? 'clusterRoleBindings' : 'roleBindings';
       const targetUrl = createRouteURL(targetRoute, { cluster });
       if (targetUrl && targetUrl !== location.pathname) {
-        history.push(`${targetUrl}${location.search}`);
+        const existingState =
+          typeof location.state === 'object' && location.state !== null ? location.state : {};
+        history.push({
+          pathname: targetUrl,
+          search: location.search,
+          state: { ...existingState, focusTab: nextTab },
+        });
       }
     }
   };
 
-  const title = (
-    <>
+  return (
+    <Box py={0}>
       <SectionFilterHeader
         title={
           isClusterRoleBindings ? t('glossary|Cluster Role Bindings') : t('glossary|Role Bindings')
@@ -234,48 +266,55 @@ export default function RoleBindingList({
       />
       <Box sx={{ borderBottom: 1, borderColor: 'divider', mx: 2, mb: 2 }}>
         <Tabs value={activeTab} onChange={handleTabChange} aria-label={t('glossary|Role Bindings')}>
-          <Tab label={t('glossary|Role Bindings')} value="rolebindings" />
-          <Tab label={t('glossary|Cluster Role Bindings')} value="clusterrolebindings" />
+          <Tab
+            ref={el => {
+              tabRefs.current.rolebindings = el;
+            }}
+            label={t('glossary|Role Bindings')}
+            value="rolebindings"
+          />
+          <Tab
+            ref={el => {
+              tabRefs.current.clusterrolebindings = el;
+            }}
+            label={t('glossary|Cluster Role Bindings')}
+            value="clusterrolebindings"
+          />
         </Tabs>
       </Box>
-    </>
-  );
-
-  if (isClusterRoleBindings) {
-    return (
-      <ResourceListView
-        key="clusterrolebindings"
-        title={title}
-        headerProps={{ noNamespaceFilter: true }}
-        resourceClass={ClusterRoleBinding}
-        columns={[
-          'name',
-          'cluster',
-          ...createSharedColumns<ClusterRoleBinding>(t),
-          'labels',
-          'age',
-        ]}
-        id="headlamp-clusterrolebindings"
-      />
-    );
-  }
-
-  return (
-    <ResourceListView
-      key="rolebindings"
-      title={title}
-      headerProps={{ noNamespaceFilter: false }}
-      resourceClass={RoleBinding}
-      namespaces={namespaces}
-      columns={[
-        'name',
-        'namespace',
-        'cluster',
-        ...createSharedColumns<RoleBinding>(t),
-        'labels',
-        'age',
-      ]}
-      id="headlamp-rolebindings"
-    />
+      {isClusterRoleBindings ? (
+        <ResourceListView
+          key="clusterrolebindings"
+          title={null}
+          headerProps={{ noNamespaceFilter: true }}
+          resourceClass={ClusterRoleBinding}
+          columns={[
+            'name',
+            'cluster',
+            ...createSharedColumns<ClusterRoleBinding>(t),
+            'labels',
+            'age',
+          ]}
+          id="headlamp-clusterrolebindings"
+        />
+      ) : (
+        <ResourceListView
+          key="rolebindings"
+          title={null}
+          headerProps={{ noNamespaceFilter: false }}
+          resourceClass={RoleBinding}
+          namespaces={namespaces}
+          columns={[
+            'name',
+            'namespace',
+            'cluster',
+            ...createSharedColumns<RoleBinding>(t),
+            'labels',
+            'age',
+          ]}
+          id="headlamp-rolebindings"
+        />
+      )}
+    </Box>
   );
 }

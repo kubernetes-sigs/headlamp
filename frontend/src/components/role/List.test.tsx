@@ -17,10 +17,11 @@
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
-import { MemoryRouter, Route, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ClusterRole from '../../lib/k8s/clusterRole';
@@ -97,6 +98,37 @@ function renderWithProviders(ui: React.ReactNode, initialPath = '/c/test/roles')
             <MemoryRouter initialEntries={[initialPath]}>
               <LocationTracker />
               <Route path="/c/:cluster/:resource">{ui}</Route>
+            </MemoryRouter>
+          </SnackbarProvider>
+        </Provider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderWithSplitRoutes(initialPath = '/c/test/roles') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.add(client);
+
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+        <Provider store={defaultStore}>
+          <SnackbarProvider>
+            <MemoryRouter initialEntries={[initialPath]}>
+              <LocationTracker />
+              <Switch>
+                <Route
+                  path="/c/:cluster/roles"
+                  exact
+                  render={() => <RoleList key="route-roles" />}
+                />
+                <Route
+                  path="/c/:cluster/clusterroles"
+                  exact
+                  render={() => <RoleList key="route-clusterroles" defaultTab="clusterroles" />}
+                />
+              </Switch>
             </MemoryRouter>
           </SnackbarProvider>
         </Provider>
@@ -221,5 +253,57 @@ describe('RoleList separated Roles and ClusterRoles tabs', () => {
     expect(roleSpy).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'node-viewer' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Namespaces')).not.toBeInTheDocument();
+  });
+
+  it('preserves the tab strip and keyboard focus when switching tabs in-place with Enter and Space', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Role, 'useList').mockReturnValue(loadedList([sampleRole]));
+    vi.spyOn(ClusterRole, 'useList').mockReturnValue(loadedList([sampleClusterRole]));
+
+    renderWithProviders(<RoleList />, '/c/test/custom');
+
+    const tabList = screen.getByRole('tablist');
+    const rolesTab = screen.getByRole('tab', { name: 'Roles' });
+    act(() => {
+      rolesTab.focus();
+    });
+    expect(rolesTab).toHaveFocus();
+
+    await user.keyboard('{ArrowRight}{Enter}');
+    const clusterRolesTab = screen.getByRole('tab', { name: 'Cluster Roles' });
+    expect(clusterRolesTab).toHaveAttribute('aria-selected', 'true');
+    expect(clusterRolesTab).toHaveFocus();
+    expect(screen.getByRole('tablist')).toBe(tabList);
+
+    await user.keyboard('{ArrowLeft} ');
+    expect(screen.getByRole('tab', { name: 'Roles' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Roles' })).toHaveFocus();
+    expect(screen.getByRole('tablist')).toBe(tabList);
+  });
+
+  it('restores keyboard focus to the selected tab across route remounts without focusing on direct load', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Role, 'useList').mockReturnValue(loadedList([sampleRole]));
+    vi.spyOn(ClusterRole, 'useList').mockReturnValue(loadedList([sampleClusterRole]));
+
+    renderWithSplitRoutes('/c/test/roles');
+
+    expect(screen.getByRole('tab', { name: 'Roles' })).not.toHaveFocus();
+
+    act(() => {
+      screen.getByRole('tab', { name: 'Roles' }).focus();
+    });
+    await user.keyboard('{ArrowRight}{Enter}');
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/clusterroles');
+    const clusterRolesTab = screen.getByRole('tab', { name: 'Cluster Roles' });
+    expect(clusterRolesTab).toHaveAttribute('aria-selected', 'true');
+    expect(clusterRolesTab).toHaveFocus();
+
+    await user.keyboard('{ArrowLeft} ');
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/roles');
+    const rolesTab = screen.getByRole('tab', { name: 'Roles' });
+    expect(rolesTab).toHaveAttribute('aria-selected', 'true');
+    expect(rolesTab).toHaveFocus();
   });
 });

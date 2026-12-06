@@ -17,10 +17,11 @@
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
-import { MemoryRouter, Route, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';
@@ -103,6 +104,42 @@ function renderWithProviders(ui: React.ReactNode, initialPath = '/c/test/rolebin
             <MemoryRouter initialEntries={[initialPath]}>
               <LocationTracker />
               <Route path="/c/:cluster/:resource">{ui}</Route>
+            </MemoryRouter>
+          </SnackbarProvider>
+        </Provider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderWithSplitRoutes(initialPath = '/c/test/rolebindings') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.add(client);
+
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+        <Provider store={defaultStore}>
+          <SnackbarProvider>
+            <MemoryRouter initialEntries={[initialPath]}>
+              <LocationTracker />
+              <Switch>
+                <Route
+                  path="/c/:cluster/rolebindings"
+                  exact
+                  render={() => <RoleBindingList key="route-rolebindings" />}
+                />
+                <Route
+                  path="/c/:cluster/clusterrolebindings"
+                  exact
+                  render={() => (
+                    <RoleBindingList
+                      key="route-clusterrolebindings"
+                      defaultTab="clusterrolebindings"
+                    />
+                  )}
+                />
+              </Switch>
             </MemoryRouter>
           </SnackbarProvider>
         </Provider>
@@ -230,5 +267,60 @@ describe('RoleBindingList separated RoleBindings and ClusterRoleBindings tabs', 
     expect(rbSpy).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'view-nodes' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Namespaces')).not.toBeInTheDocument();
+  });
+
+  it('preserves the tab strip and keyboard focus when switching tabs in-place with Enter and Space', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(RoleBinding, 'useList').mockReturnValue(loadedList([sampleRoleBinding]));
+    vi.spyOn(ClusterRoleBinding, 'useList').mockReturnValue(loadedList([sampleClusterRoleBinding]));
+
+    renderWithProviders(<RoleBindingList />, '/c/test/custom');
+
+    const tabList = screen.getByRole('tablist');
+    const roleBindingsTab = screen.getByRole('tab', { name: 'Role Bindings' });
+    act(() => {
+      roleBindingsTab.focus();
+    });
+    expect(roleBindingsTab).toHaveFocus();
+
+    await user.keyboard('{ArrowRight}{Enter}');
+    const clusterRoleBindingsTab = screen.getByRole('tab', { name: 'Cluster Role Bindings' });
+    expect(clusterRoleBindingsTab).toHaveAttribute('aria-selected', 'true');
+    expect(clusterRoleBindingsTab).toHaveFocus();
+    expect(screen.getByRole('tablist')).toBe(tabList);
+
+    await user.keyboard('{ArrowLeft} ');
+    expect(screen.getByRole('tab', { name: 'Role Bindings' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByRole('tab', { name: 'Role Bindings' })).toHaveFocus();
+    expect(screen.getByRole('tablist')).toBe(tabList);
+  });
+
+  it('restores keyboard focus to the selected tab across route remounts without focusing on direct load', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(RoleBinding, 'useList').mockReturnValue(loadedList([sampleRoleBinding]));
+    vi.spyOn(ClusterRoleBinding, 'useList').mockReturnValue(loadedList([sampleClusterRoleBinding]));
+
+    renderWithSplitRoutes('/c/test/rolebindings');
+
+    expect(screen.getByRole('tab', { name: 'Role Bindings' })).not.toHaveFocus();
+
+    act(() => {
+      screen.getByRole('tab', { name: 'Role Bindings' }).focus();
+    });
+    await user.keyboard('{ArrowRight}{Enter}');
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/clusterrolebindings');
+    const clusterRoleBindingsTab = screen.getByRole('tab', { name: 'Cluster Role Bindings' });
+    expect(clusterRoleBindingsTab).toHaveAttribute('aria-selected', 'true');
+    expect(clusterRoleBindingsTab).toHaveFocus();
+
+    await user.keyboard('{ArrowLeft} ');
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/rolebindings');
+    const roleBindingsTab = screen.getByRole('tab', { name: 'Role Bindings' });
+    expect(roleBindingsTab).toHaveAttribute('aria-selected', 'true');
+    expect(roleBindingsTab).toHaveFocus();
   });
 });
