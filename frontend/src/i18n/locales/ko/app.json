@@ -52,6 +52,8 @@
   "Terminate and Retry": "종료 후 다시 시도",
   "Could not start the server even after terminating existing processes.": "기존 프로세스를 종료한 후에도 서버를 시작하지 못했습니다.",
   "Could not find an available port in the range {{startPort}}-{{endPort}}. Please free up a port and try again.": "{{startPort}}-{{endPort}} 범위에서 사용 가능한 포트를 찾지 못했습니다. 포트를 비운 후 다시 시도하세요.",
+  "Headlamp failed to start": "",
+  "The backend server could not be started:\n\n{{ error }}": "",
   "Invalid URL": "잘못된 URL",
   "Application opened with an invalid URL: {{ url }}": "잘못된 URL로 애플리케이션이 열렸습니다: {{ url }}",
   "OAuth callback failed": "OAuth 콜백 실패",
