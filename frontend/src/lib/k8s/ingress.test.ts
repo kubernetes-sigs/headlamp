@@ -199,6 +199,21 @@ describe('Ingress class', () => {
       expect(rules[0].http!.paths[0].backend.service!.port!.number).toBe(8080);
     });
 
+    it.each([
+      ['named port', 'http', { name: 'http' }],
+      ['numeric port', 8080, { number: 8080 }],
+    ])('preserves legacy servicePort as a %s', (_label, servicePort, expected) => {
+      const data = JSON.parse(JSON.stringify(mockIngressData));
+      data.spec.rules = [
+        {
+          host: 'legacy.example.com',
+          http: { paths: [{ path: '/', backend: { serviceName: 'svc', servicePort } }] },
+        },
+      ];
+      const port = new Ingress(data).getRules()[0].http!.paths[0].backend.service!.port;
+      expect(port).toEqual(expected);
+    });
+
     it('handles mixed legacy and modern backends in the same rule', () => {
       const data = JSON.parse(JSON.stringify(mockIngressData));
       data.spec.rules = [

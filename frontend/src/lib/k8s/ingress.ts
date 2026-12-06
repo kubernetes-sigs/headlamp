@@ -41,7 +41,19 @@ export interface IngressRule {
 
 interface LegacyIngressBackend {
   serviceName: string;
-  servicePort: string;
+  // IntOrString in the Kubernetes API: a port number or a named port.
+  servicePort: string | number;
+}
+
+/** Converts a legacy IntOrString servicePort, keeping named ports as names. */
+function legacyServicePortToBackendPort(servicePort: string | number): {
+  number?: number;
+  name?: string;
+} {
+  if (typeof servicePort === 'number') {
+    return { number: servicePort };
+  }
+  return /^\d+$/.test(servicePort) ? { number: parseInt(servicePort, 10) } : { name: servicePort };
 }
 
 export interface IngressBackend {
@@ -172,9 +184,9 @@ class Ingress extends KubeObject<KubeIngress> {
               backend: {
                 service: {
                   name: (backend as LegacyIngressBackend).serviceName,
-                  port: {
-                    number: parseInt((backend as LegacyIngressBackend).servicePort, 10),
-                  },
+                  port: legacyServicePortToBackendPort(
+                    (backend as LegacyIngressBackend).servicePort
+                  ),
                 },
               },
             };
