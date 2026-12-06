@@ -61,7 +61,7 @@ export default function VolumeList() {
           id: 'capacity',
           sort: (a, b) => compareCapacity(a.spec?.capacity?.storage, b.spec?.capacity?.storage),
           label: t('Capacity'),
-          getValue: volume => volume.spec.capacity.storage,
+          getValue: volume => volume.spec?.capacity?.storage,
         },
         {
           id: 'accessModes',
