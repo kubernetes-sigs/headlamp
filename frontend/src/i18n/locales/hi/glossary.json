@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "इस OS में डीबग नोड समर्थित नहीं है: {{ nodeOS }}",
   "Shell: {{ itemName }}": "शेल: {{ itemName }}",
   "Seconds": "सेकंड",
+  "Scheduling Gates": "",
   "State": "स्टेट",
   "Host IP": "होस्ट IP",
   "Host IPs": "",

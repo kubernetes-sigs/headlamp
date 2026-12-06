@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "تصحيح العقدة غير مدعوم في هذا النظام: {{ nodeOS }}",
   "Shell: {{ itemName }}": "الطرفية: {{ itemName }}",
   "Seconds": "ثوانٍ",
+  "Scheduling Gates": "",
   "State": "الحالة",
   "Host IP": "IP المضيف",
   "Host IPs": "IPs المضيف",

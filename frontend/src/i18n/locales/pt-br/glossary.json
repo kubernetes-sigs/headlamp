@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "A depuração de\u00a0nós não tem suporte neste sistema operacional: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Shell: {{ itemName }}",
   "Seconds": "Segundos",
+  "Scheduling Gates": "",
   "State": "Estado",
   "Host IP": "IP do Host",
   "Host IPs": "IPs\u00a0do Host",

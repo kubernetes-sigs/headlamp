@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "",
   "Shell: {{ itemName }}": "",
   "Seconds": "秒",
+  "Scheduling Gates": "",
   "State": "状态",
   "Host IP": "主机 IP",
   "Host IPs": "",
