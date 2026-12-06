@@ -1416,6 +1416,9 @@ export function useKubeObjectList<K extends KubeObject>({
         errors: results.map(result => result.error).filter(Boolean),
         isError: results.some(result => result.isError),
         isLoading: results.some(result => result.isLoading),
+        // A pending list shows its placeholder, which React Query reports as a success
+        // and not as loading.
+        isPlaceholderData: results.some(result => result.isPlaceholderData),
         isFetching: results.some(result => result.isFetching),
         isSuccess: results.every(result => result.isSuccess),
         // Whether any result set has more items available via pagination.
@@ -1739,7 +1742,7 @@ export function useKubeObjectList<K extends KubeObject>({
     error,
     clusterResults,
     isError: query.isError || !!error,
-    isLoading: query.isLoading || isResolvingEndpoints,
+    isLoading: query.isLoading || query.isPlaceholderData || isResolvingEndpoints,
     isFetching: query.isFetching,
     isSuccess: query.isSuccess && !error && !isResolvingEndpoints,
     status: error ? 'error' : query.isSuccess ? 'success' : 'pending',

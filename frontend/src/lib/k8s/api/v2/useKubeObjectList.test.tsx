@@ -2075,6 +2075,42 @@ describe('useKubeObjectList', () => {
     expect(result.current.clusterResults?.default.status).toBe('success');
   });
 
+  it('should stay loading while one cluster has its items and another is still listing', async () => {
+    const clusterB = deferred<Response>();
+    mockClusterFetch
+      .mockResolvedValueOnce({
+        json: () => Promise.resolve(makeListResponse({ items: [makePod('pod-a', '1')] })),
+      } as Response)
+      .mockReturnValueOnce(clusterB.promise);
+
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+        }),
+      {
+        wrapper: queryClientWrapper(client),
+      }
+    );
+    onTestFinished(async () => {
+      unmount();
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(result.current.isLoading).toBe(true);
+
+    clusterB.resolve({
+      json: () => Promise.resolve(makeListResponse({ items: [makePod('pod-b', '1')] })),
+    } as Response);
+
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('should leave a cluster out of clusterResults until one of its namespaces has data', async () => {
     const namespaceA = deferred<Response>();
     const namespaceB = deferred<Response>();
