@@ -288,7 +288,35 @@ describe('SimpleTable', () => {
     await waitFor(() => expect(getBodyCellText()).toEqual(['first']));
   });
 
-  it('moves to a valid page when filtering shrinks the result', async () => {
+  it('resets the URL-backed page when rows per page changes', async () => {
+    function CurrentURL() {
+      return <output data-testid="table-url">{useLocation().search}</output>;
+    }
+
+    render(
+      <TestContext urlSearchParams={{ 'values.p': '2' }}>
+        <ThemeProvider theme={theme}>
+          <CurrentURL />
+          <SimpleTable
+            columns={columns}
+            data={[{ value: 'first' }, { value: 'second' }, { value: 'third' }]}
+            reflectInURL="values"
+            rowsPerPage={[1, 2]}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(getBodyCellText()).toEqual(['second']);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByRole('option', { name: '2' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first', 'second']));
+    expect(screen.getByTestId('table-url')).toHaveTextContent('values.perPage=2');
+    expect(screen.getByTestId('table-url')).not.toHaveTextContent('values.p=');
+  });
+
+  it('moves to the last valid page when filtering shrinks the result', async () => {
     const data = [{ value: 'first' }, { value: 'second' }, { value: 'third' }];
     const { rerender } = renderTable({
       columns,
@@ -307,13 +335,13 @@ describe('SimpleTable', () => {
             data={data}
             page={2}
             rowsPerPage={[1]}
-            filterFunction={row => row.value === 'first'}
+            filterFunction={row => row.value !== 'third'}
             showPagination
           />
         </ThemeProvider>
       </TestContext>
     );
-    await waitFor(() => expect(getBodyCellText()).toEqual(['first']));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['second']));
   });
 
   describe('default sorting with nullish values (regression tests)', () => {
