@@ -323,6 +323,25 @@ func TestSyncContextsMissingFile(t *testing.T) {
 	require.Equal(t, dynamicName, contexts[0].Name)
 }
 
+func TestSyncContextsKeepsContextsWhileFileIsEmpty(t *testing.T) {
+	src, err := os.ReadFile("./test_data/kubeconfig_metadata")
+	require.NoError(t, err)
+
+	kubeConfigPath := filepath.Join(t.TempDir(), "config")
+	//nolint:gosec // Test helper writing a fixture copy into t.TempDir().
+	require.NoError(t, os.WriteFile(kubeConfigPath, src, 0o600))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	require.NoError(t, os.Truncate(kubeConfigPath, 0))
+	require.Error(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	contexts, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, contexts, 2)
+}
+
 // removalRecorder records the contexts removed from the store.
 type removalRecorder struct {
 	kubeconfig.ContextStore
