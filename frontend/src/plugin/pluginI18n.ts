@@ -462,11 +462,13 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
     return null;
   });
   const { i18n: mainI18n } = useReactI18nTranslation();
-  const mainLanguageRef = useRef<string>('en');
+  // Keep the instance, not a language snapshot: initialization can still be
+  // synchronizing after unmount, when this effect no longer runs.
+  const mainI18nRef = useRef(mainI18n);
 
   useEffect(() => {
-    mainLanguageRef.current = mainI18n?.resolvedLanguage || mainI18n?.language || 'en';
-  }, [mainI18n?.language, mainI18n?.resolvedLanguage]);
+    mainI18nRef.current = mainI18n;
+  }, [mainI18n]);
 
   // Initialize plugin translations when plugin name is available
   useEffect(() => {
@@ -520,7 +522,7 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
         await syncPluginLanguage(
           pluginInstance,
           currentPluginName,
-          () => mainLanguageRef.current,
+          () => mainI18nRef.current?.resolvedLanguage || mainI18nRef.current?.language || 'en',
           true
         );
         setInstance(pluginInstance);
