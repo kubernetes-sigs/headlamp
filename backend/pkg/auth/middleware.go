@@ -18,6 +18,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -47,7 +48,9 @@ type OIDCTokenRefreshConfig struct {
 	SessionTTL                   int
 	UseInCluster                 bool
 	UnsafeUseServiceAccountToken bool
-	ResolveContext               func(*http.Request, string) (*kubeconfig.Context, error)
+	// ResolveContext optionally resolves the kubeconfig context for an already
+	// authenticated request. When nil, KubeConfigStore.GetContext(cluster) is used.
+	ResolveContext func(r *http.Request, cluster string) (*kubeconfig.Context, error)
 }
 
 // oidcMiddlewareRoute is the api.route attribute value used by the OIDC token
@@ -67,7 +70,7 @@ func SetTokenFromCookie(r *http.Request, clusterName string) {
 // the incoming request carries an OIDC token that is about to expire and, if
 // so, refreshes it transparently using the configured OIDC provider.
 //
-//nolint:funlen,gocognit // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
+//nolint:funlen // Middleware handles token inspection, refresh lifecycle, cookie mutation, and telemetry
 func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,13 +100,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			if headers, supplied := r.Header["Authorization"]; supplied &&
-				(len(headers) != 1 || BearerTokenValue(headers[0]) == "") {
-				status = "invalid_credentials"
-
-				logger.Log(logger.LevelWarn, nil, nil, "rejecting invalid supplied authorization before OIDC refresh")
-				http.Error(w, "invalid supplied authorization", http.StatusUnauthorized)
-
+			if rejectInvalidAuthorization(w, r, &status) {
 				return
 			}
 
@@ -122,16 +119,7 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 				return
 			}
 
-			var (
-				kContext *kubeconfig.Context
-				err      error
-			)
-			if config.ResolveContext != nil {
-				kContext, err = config.ResolveContext(r, cluster)
-			} else {
-				kContext, err = config.KubeConfigStore.GetContext(cluster)
-			}
-
+			kContext, err := config.resolveContext(r, cluster)
 			if config.handleGetContextError(err, cluster, w, r, span, ctx, &status, next) {
 				return
 			}
@@ -177,6 +165,39 @@ func NewOIDCTokenRefreshMiddleware(config OIDCTokenRefreshConfig) func(http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func rejectInvalidAuthorization(w http.ResponseWriter, r *http.Request, status *string) bool {
+	headers, supplied := r.Header["Authorization"]
+	if !supplied || (len(headers) == 1 && BearerTokenValue(headers[0]) != "") {
+		return false
+	}
+
+	*status = "invalid_credentials"
+
+	logger.Log(logger.LevelWarn, nil, nil, "rejecting invalid supplied authorization before OIDC refresh")
+	http.Error(w, "invalid supplied authorization", http.StatusUnauthorized)
+
+	return true
+}
+
+func (c *OIDCTokenRefreshConfig) resolveContext(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+	var (
+		kContext *kubeconfig.Context
+		err      error
+	)
+
+	if c.ResolveContext != nil {
+		kContext, err = c.ResolveContext(r, cluster)
+	} else {
+		kContext, err = c.KubeConfigStore.GetContext(cluster)
+	}
+
+	if err == nil && kContext == nil {
+		return nil, errors.New("kubeconfig context is nil")
+	}
+
+	return kContext, err
 }
 
 // shouldUseUnsafeServiceAccountToken reports whether the config is running
