@@ -612,16 +612,21 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 }
 
 // useOwnTransport gives the proxy of a KubeConfig context a transport of its
-// own when its client certificate and key are files. The watcher sets that
-// proxy up again whenever it reloads the context, but client-go shares one
-// transport, with its open connections, between configs that name the same
-// certificate files, so the reloaded proxy would keep presenting the old
-// certificate. client-go does not share the transport of a config with a
-// Proxy function, and ProxyFromEnvironment is the one it uses by default.
-// The transport still loads the files itself, so a rotation the watcher does
-// not reload, for example when it failed to start, is picked up as before.
+// own when its client certificate and key, or its CA, are files. The watcher
+// sets that proxy up again whenever it reloads the context, but client-go
+// shares one transport, with its open connections, between configs that name
+// the same files, so the reloaded proxy would keep presenting the old
+// certificate, or trusting the old CA, which client-go reads only when it
+// creates the transport. client-go does not share the transport of a config
+// with a Proxy function, and ProxyFromEnvironment is the one it uses by
+// default. The transport still loads the client certificate files itself, so
+// a rotation the watcher does not reload, for example when it failed to
+// start, is picked up as before.
 func useOwnTransport(conf *rest.Config) {
-	if conf.CertFile != "" && conf.KeyFile != "" && conf.Proxy == nil {
+	clientCertFiles := conf.CertFile != "" && conf.KeyFile != ""
+	caFile := conf.CAFile != "" && len(conf.CAData) == 0
+
+	if (clientCertFiles || caFile) && conf.Proxy == nil {
 		conf.Proxy = http.ProxyFromEnvironment
 	}
 }
