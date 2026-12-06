@@ -380,6 +380,7 @@
   "Enter a valid IPv4 address.": "",
   "Enter a valid IPv4 or IPv6 address.": "",
   "Enter a valid IPv6 address.": "",
+  "Enter a valid cron expression with five fields, or a macro like \"@daily\".": "",
   "Enter a value between {{ minRows }} and {{ maxRows }}.": "输入一个 {{ minRows }} 和 {{ maxRows }} 之间的值。",
   "Ephemeral Storage Usage": "",
   "Ephemeral container": "",
