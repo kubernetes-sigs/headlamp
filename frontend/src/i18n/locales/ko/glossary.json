@@ -80,6 +80,7 @@
   "Resource Claim Templates": "리소스 클레임 템플릿",
   "Capacity": "용량",
   "Resource Slices": "리소스 슬라이스",
+  "Disaggregated Sets": "",
   "Subsets": "서브셋",
   "Endpoint: {{ name }}": "엔드포인트: {{ name }}",
   "IP": "IP",
