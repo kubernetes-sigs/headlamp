@@ -1182,7 +1182,18 @@ func (m *Multiplexer) upgradeClient(w http.ResponseWriter, r *http.Request) (*we
 		}
 	}
 
-	return upgrader.Upgrade(w, r, nil)
+	clientConn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	// Without a read limit gorilla/websocket buffers a message of any size, so
+	// a single oversized frame could exhaust the backend's memory. A message
+	// over the limit makes the next read fail and closes the connection with
+	// close code 1009 (message too big).
+	clientConn.SetReadLimit(maxClientMessageBytes)
+
+	return clientConn, nil
 }
 
 func closeOverloadedMultiplexerClient(client *websocket.Conn) {
@@ -1194,6 +1205,12 @@ func closeOverloadedMultiplexerClient(client *websocket.Conn) {
 const (
 	clientRequestQueueSize = 32
 	multiplexerRequestType = "REQUEST"
+
+	// maxClientMessageBytes is the largest message the multiplexer accepts from
+	// a client WebSocket. Client messages only carry routing fields and the
+	// small request payload to forward, so 1 MiB, the same bound as other
+	// Headlamp API request bodies, leaves ample room.
+	maxClientMessageBytes int64 = 1024 * 1024
 )
 
 type clientRequest struct {
