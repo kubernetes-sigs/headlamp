@@ -24,8 +24,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
@@ -302,4 +304,64 @@ func TestUpdateRepository_DirectAndErrors(t *testing.T) {
 		err := UpdateRepository("myrepo", "https://new.example.test", settings)
 		require.Error(t, err)
 	})
+}
+
+func assertRepoBodyLimit(
+	t *testing.T,
+	prefix string,
+	method string,
+	call func(http.ResponseWriter, *http.Request),
+	exactBody string,
+	exactCode int,
+	exactSub string,
+) {
+	t.Helper()
+
+	oversized := `{"name":"repo","url":"https://example.test","padding":"` +
+		strings.Repeat("a", int(maxRepoRequestBodySize)) + `"}`
+	oversizedTrailing := `{"name":"repo","url":"https://example.test"}` +
+		strings.Repeat(" ", int(maxRepoRequestBodySize))
+
+	tests := []struct {
+		name     string
+		body     string
+		wantCode int
+		wantSub  string
+	}{
+		{name: prefix + "_oversized", body: oversized, wantCode: http.StatusRequestEntityTooLarge},
+		{name: prefix + "_oversized_trailing_ws", body: oversizedTrailing, wantCode: http.StatusRequestEntityTooLarge},
+		{name: prefix + "_malformed_json", body: "{invalid", wantCode: http.StatusBadRequest},
+		{name: prefix + "_exact_limit_decodes", body: exactBody, wantCode: exactCode, wantSub: exactSub},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(context.Background(), method,
+				"/clusters/minikube/helm/repositories", strings.NewReader(tc.body))
+			require.NoError(t, err)
+
+			rr := httptest.NewRecorder()
+			call(rr, req)
+			assert.Equal(t, tc.wantCode, rr.Code)
+
+			if tc.wantSub != "" {
+				assert.Contains(t, rr.Body.String(), tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestRepoHandlers_RequestBodyLimit(t *testing.T) {
+	h, err := NewHandlerWithSettings(cache.New[interface{}](), newIsolatedEnvSettings(t))
+	require.NoError(t, err)
+
+	addPrefix := `{"url":"https://example.test"}`
+	addExact := addPrefix + strings.Repeat(" ", int(maxRepoRequestBodySize)-len(addPrefix))
+	updPrefix := `{"name":"missing","url":"https://example.test"}`
+	updExact := updPrefix + strings.Repeat(" ", int(maxRepoRequestBodySize)-len(updPrefix))
+
+	assertRepoBodyLimit(t, "add_repo", http.MethodPost, h.AddRepo,
+		addExact, http.StatusBadRequest, "name is required")
+	assertRepoBodyLimit(t, "update_repo", http.MethodPut, h.UpdateRepository,
+		updExact, http.StatusNotFound, "")
 }
