@@ -46,7 +46,6 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/client-go/tools/portforward"
 	streamhttp "k8s.io/streaming/pkg/httpstream"
 )
 
@@ -489,7 +488,7 @@ func TestBuildPortForwardDialer(t *testing.T) {
 			d := buildPortForwardDialer(tt.rConf, fullURL, nil, nil)
 			require.NotNil(t, d)
 
-			_, isFallback := d.(*portforward.FallbackDialer)
+			_, isFallback := d.(podNotFoundFallbackDialer)
 			assert.Equal(t, tt.wantFallback, isFallback)
 		})
 	}

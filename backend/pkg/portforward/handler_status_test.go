@@ -81,6 +81,7 @@ func TestStartPortForwardStatusCodes(t *testing.T) {
 		name string
 		// ssar and pod are the fake API server's answers (status code, body).
 		ssarCode, podCode, forwardCode int
+		forwardSPDYCode                int
 		ssarBody, podBody              string
 		pathPrefix                     string
 		wantStatus                     int
@@ -146,6 +147,14 @@ func TestStartPortForwardStatusCodes(t *testing.T) {
 			wantStatus: http.StatusNotFound, wantForwardHit: true,
 		},
 		{
+			name:     "path-routed WebSocket 404 survives failed SPDY fallback",
+			ssarCode: http.StatusCreated, ssarBody: allowedSSAR,
+			podCode: http.StatusOK, podBody: runningPod,
+			pathPrefix: "/proxy", forwardCode: http.StatusNotFound,
+			forwardSPDYCode: http.StatusBadRequest,
+			wantStatus:      http.StatusNotFound, wantForwardHit: true,
+		},
+		{
 			name:     "generic API error during permission check returns 500",
 			ssarCode: http.StatusInternalServerError, ssarBody: statusBody(http.StatusInternalServerError, "InternalError"),
 			podCode: http.StatusOK, podBody: runningPod,
@@ -175,6 +184,11 @@ func TestStartPortForwardStatusCodes(t *testing.T) {
 					writeJSON(w, tt.podCode, tt.podBody)
 				case forwardPath:
 					forwardHits.Add(1)
+
+					if r.Method == http.MethodPost && tt.forwardSPDYCode != 0 {
+						writeJSON(w, tt.forwardSPDYCode, statusBody(tt.forwardSPDYCode, "BadRequest"))
+						break
+					}
 
 					if tt.forwardCode == http.StatusNotFound {
 						writeJSON(w, http.StatusNotFound, statusBody(http.StatusNotFound, "NotFound"))

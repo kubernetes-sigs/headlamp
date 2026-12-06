@@ -479,7 +479,27 @@ func buildPortForwardDialer(
 		return spdyDialer
 	}
 
-	return portforward.NewFallbackDialer(tunnelingDialer, spdyDialer, shouldFallbackToSPDY)
+	return podNotFoundFallbackDialer{primary: tunnelingDialer, secondary: spdyDialer}
+}
+
+// podNotFoundFallbackDialer preserves a pod's 404 if the proxy rejects the
+// WebSocket upgrade and the subsequent SPDY attempt also fails.
+type podNotFoundFallbackDialer struct {
+	primary, secondary httpstream.Dialer
+}
+
+func (d podNotFoundFallbackDialer) Dial(protocols ...string) (httpstream.Connection, string, error) {
+	conn, version, primaryErr := d.primary.Dial(protocols...)
+	if primaryErr == nil || !shouldFallbackToSPDY(primaryErr) {
+		return conn, version, primaryErr
+	}
+
+	conn, version, err := d.secondary.Dial(protocols...)
+	if err != nil && isPodNotFoundUpgrade(primaryErr) {
+		return nil, "", primaryErr
+	}
+
+	return conn, version, err
 }
 
 func shouldFallbackToSPDY(err error) bool {
@@ -494,8 +514,12 @@ func isPodNotFoundUpgrade(err error) bool {
 	}
 
 	var upgradeErr *httpstream.UpgradeFailureError
+	if errors.As(err, &upgradeErr) && apierrors.IsNotFound(upgradeErr.Cause) {
+		return true
+	}
 
-	return errors.As(err, &upgradeErr) && apierrors.IsNotFound(upgradeErr.Cause)
+	var streamingUpgradeErr *streamhttp.UpgradeFailureError
+	return errors.As(err, &streamingUpgradeErr) && apierrors.IsNotFound(streamingUpgradeErr.Cause)
 }
 
 // podNotFoundUpgrader keeps the status of a failed SPDY upgrade before
