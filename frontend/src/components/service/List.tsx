@@ -36,13 +36,13 @@ export default function ServiceList() {
           label: t('translation|Type'),
           gridTemplate: 'min-content',
           filterVariant: 'multi-select',
-          getValue: service => service.spec.type,
+          getValue: service => service.spec?.type ?? '',
         },
         {
           id: 'clusterIP',
           label: t('Cluster IP'),
           gridTemplate: 'min-content',
-          getValue: service => service.spec.clusterIP,
+          getValue: service => service.spec?.clusterIP ?? '',
           copyable: true,
         },
         {
@@ -66,7 +66,7 @@ export default function ServiceList() {
           gridTemplate: 'auto',
           getValue: service => service.getSelector().join(', '),
           render: service =>
-            service.spec.selector ? <MetadataDictGrid dict={service.spec.selector} /> : null,
+            service.spec?.selector ? <MetadataDictGrid dict={service.spec.selector} /> : null,
         },
         'labels',
         'age',
