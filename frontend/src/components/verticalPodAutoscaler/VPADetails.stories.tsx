@@ -170,6 +170,35 @@ Default.parameters = {
   },
 };
 
+export const WithRecommenderAndMinReplicas = Template.bind({});
+WithRecommenderAndMinReplicas.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/autoscaling.k8s.io/v1/namespaces/default/verticalpodautoscalers/multi-container-vpa`,
+          () =>
+            HttpResponse.json({
+              ...item,
+              spec: {
+                targetRef: item.spec.targetRef,
+                recommenders: [{ name: 'custom-recommender' }],
+                updatePolicy: { updateMode: 'Auto', minReplicas: 2 },
+              },
+            })
+        ),
+        http.get(`${API_BASE}/api/v1/namespaces/default/events`, () =>
+          HttpResponse.json({
+            kind: 'EventList',
+            items: [],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
+
 export const Error = Template.bind({});
 Error.parameters = {
   msw: {
