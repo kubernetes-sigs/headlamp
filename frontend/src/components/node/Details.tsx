@@ -354,7 +354,11 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
           if (!item) return [];
           const roles = item.getRoles();
           const nodePool = item.getNodePool();
-          const pickResources = (res: { [key: string]: string } = {}) => res;
+
+          // Show every resource the API reports (cpu, memory, pods, ephemeral-storage, ....)
+          // rather than a fixed subset, so device/GPU/hugepage capacity isn't silently hidden.
+          const pickResources = (res: { [key: string]: string } = {}) =>
+            Object.fromEntries(Object.entries(res).filter(([, value]) => !!value));
 
           const capacity = pickResources(item.status?.capacity);
           const allocatable = pickResources(item.status?.allocatable);
