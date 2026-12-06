@@ -323,4 +323,66 @@ describe('RoleBindingList separated RoleBindings and ClusterRoleBindings tabs', 
     expect(roleBindingsTab).toHaveAttribute('aria-selected', 'true');
     expect(roleBindingsTab).toHaveFocus();
   });
+
+  it('updates the URL when switching tabs from routes with trailing slashes', () => {
+    vi.spyOn(RoleBinding, 'useList').mockReturnValue(loadedList([sampleRoleBinding]));
+    vi.spyOn(ClusterRoleBinding, 'useList').mockReturnValue(loadedList([sampleClusterRoleBinding]));
+
+    renderWithSplitRoutes('/c/test/rolebindings/');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cluster Role Bindings' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/clusterrolebindings');
+
+    cleanup();
+
+    renderWithSplitRoutes('/c/test/clusterrolebindings/');
+    fireEvent.click(screen.getByRole('tab', { name: 'Role Bindings' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/rolebindings');
+  });
+
+  it('associates each tab with its tabpanel via id, aria-controls, and aria-labelledby while keeping inactive lists unmounted', () => {
+    const rbSpy = vi.spyOn(RoleBinding, 'useList').mockReturnValue(loadedList([sampleRoleBinding]));
+    const crbSpy = vi
+      .spyOn(ClusterRoleBinding, 'useList')
+      .mockReturnValue(loadedList([sampleClusterRoleBinding]));
+
+    renderWithProviders(<RoleBindingList />, '/c/test/custom');
+
+    const roleBindingsTab = screen.getByRole('tab', { name: 'Role Bindings' });
+    const clusterRoleBindingsTab = screen.getByRole('tab', { name: 'Cluster Role Bindings' });
+
+    const roleBindingsTabId = roleBindingsTab.getAttribute('id');
+    const roleBindingsPanelId = roleBindingsTab.getAttribute('aria-controls');
+    const clusterRoleBindingsTabId = clusterRoleBindingsTab.getAttribute('id');
+    const clusterRoleBindingsPanelId = clusterRoleBindingsTab.getAttribute('aria-controls');
+
+    expect(roleBindingsTabId).toBeTruthy();
+    expect(roleBindingsPanelId).toBeTruthy();
+    expect(clusterRoleBindingsTabId).toBeTruthy();
+    expect(clusterRoleBindingsPanelId).toBeTruthy();
+    expect(roleBindingsTabId).not.toBe(clusterRoleBindingsTabId);
+    expect(roleBindingsPanelId).not.toBe(clusterRoleBindingsPanelId);
+
+    const activeRoleBindingsPanel = screen.getByRole('tabpanel', { name: 'Role Bindings' });
+    expect(activeRoleBindingsPanel).toHaveAttribute('id', roleBindingsPanelId!);
+    expect(activeRoleBindingsPanel).toHaveAttribute('aria-labelledby', roleBindingsTabId!);
+    expect(
+      screen.queryByRole('tabpanel', { name: 'Cluster Role Bindings' })
+    ).not.toBeInTheDocument();
+    expect(crbSpy).not.toHaveBeenCalled();
+
+    rbSpy.mockClear();
+    fireEvent.click(clusterRoleBindingsTab);
+
+    const activeClusterRoleBindingsPanel = screen.getByRole('tabpanel', {
+      name: 'Cluster Role Bindings',
+    });
+    expect(activeClusterRoleBindingsPanel).toHaveAttribute('id', clusterRoleBindingsPanelId!);
+    expect(activeClusterRoleBindingsPanel).toHaveAttribute(
+      'aria-labelledby',
+      clusterRoleBindingsTabId!
+    );
+    expect(screen.queryByRole('tabpanel', { name: 'Role Bindings' })).not.toBeInTheDocument();
+    expect(rbSpy).not.toHaveBeenCalled();
+  });
 });

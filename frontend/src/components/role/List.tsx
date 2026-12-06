@@ -27,6 +27,7 @@ import { createRouteURL } from '../../lib/router/createRouteURL';
 import { CreateResourceButton } from '../common/CreateResourceButton';
 import ResourceListView from '../common/Resource/ResourceListView';
 import SectionFilterHeader from '../common/SectionFilterHeader';
+import { TabPanel } from '../common/Tabs';
 
 export type RoleListTab = 'roles' | 'clusterroles';
 
@@ -42,6 +43,7 @@ interface RoleListLocationState {
 
 export default function RoleList({ namespaces, defaultTab = 'roles' }: RoleListProps) {
   const { t } = useTranslation(['glossary']);
+  const tabIdPrefix = React.useId();
   const [activeTab, setActiveTab] = React.useState<RoleListTab>(defaultTab);
   const history = useHistory();
   const location = useLocation<RoleListLocationState | undefined>();
@@ -76,13 +78,14 @@ export default function RoleList({ namespaces, defaultTab = 'roles' }: RoleListP
   const handleTabChange = (_event: React.SyntheticEvent, nextTab: RoleListTab) => {
     setActiveTab(nextTab);
     const cluster = getClusterPathParam(location.pathname);
+    const normalizedPath = location.pathname.replace(/\/+$/, '');
     if (
       cluster &&
-      (location.pathname.endsWith('/roles') || location.pathname.endsWith('/clusterroles'))
+      (normalizedPath.endsWith('/roles') || normalizedPath.endsWith('/clusterroles'))
     ) {
       const targetRoute = nextTab === 'clusterroles' ? 'clusterRoles' : 'roles';
       const targetUrl = createRouteURL(targetRoute, { cluster });
-      if (targetUrl && targetUrl !== location.pathname) {
+      if (targetUrl && targetUrl !== normalizedPath) {
         const existingState =
           typeof location.state === 'object' && location.state !== null ? location.state : {};
         history.push({
@@ -109,6 +112,8 @@ export default function RoleList({ namespaces, defaultTab = 'roles' }: RoleListP
             ref={el => {
               tabRefs.current.roles = el;
             }}
+            id={`${tabIdPrefix}-tab-roles`}
+            aria-controls={`${tabIdPrefix}-tabpanel-roles`}
             label={t('glossary|Roles')}
             value="roles"
           />
@@ -116,31 +121,48 @@ export default function RoleList({ namespaces, defaultTab = 'roles' }: RoleListP
             ref={el => {
               tabRefs.current.clusterroles = el;
             }}
+            id={`${tabIdPrefix}-tab-clusterroles`}
+            aria-controls={`${tabIdPrefix}-tabpanel-clusterroles`}
             label={t('glossary|Cluster Roles')}
             value="clusterroles"
           />
         </Tabs>
       </Box>
-      {isClusterRoles ? (
-        <ResourceListView
-          key="clusterroles"
-          title={null}
-          headerProps={{ noNamespaceFilter: true }}
-          resourceClass={ClusterRole}
-          columns={['name', 'cluster', 'labels', 'age']}
-          id="headlamp-clusterroles"
-        />
-      ) : (
-        <ResourceListView
-          key="roles"
-          title={null}
-          headerProps={{ noNamespaceFilter: false }}
-          resourceClass={Role}
-          namespaces={namespaces}
-          columns={['name', 'namespace', 'cluster', 'labels', 'age']}
-          id="headlamp-roles"
-        />
-      )}
+      <TabPanel
+        activeValue={isClusterRoles ? 1 : 0}
+        index={0}
+        id={`${tabIdPrefix}-tabpanel-roles`}
+        labeledBy={`${tabIdPrefix}-tab-roles`}
+      >
+        {!isClusterRoles ? (
+          <ResourceListView
+            key="roles"
+            title={null}
+            headerProps={{ noNamespaceFilter: false }}
+            resourceClass={Role}
+            namespaces={namespaces}
+            columns={['name', 'namespace', 'cluster', 'labels', 'age']}
+            id="headlamp-roles"
+          />
+        ) : null}
+      </TabPanel>
+      <TabPanel
+        activeValue={isClusterRoles ? 1 : 0}
+        index={1}
+        id={`${tabIdPrefix}-tabpanel-clusterroles`}
+        labeledBy={`${tabIdPrefix}-tab-clusterroles`}
+      >
+        {isClusterRoles ? (
+          <ResourceListView
+            key="clusterroles"
+            title={null}
+            headerProps={{ noNamespaceFilter: true }}
+            resourceClass={ClusterRole}
+            columns={['name', 'cluster', 'labels', 'age']}
+            id="headlamp-clusterroles"
+          />
+        ) : null}
+      </TabPanel>
     </Box>
   );
 }

@@ -306,4 +306,59 @@ describe('RoleList separated Roles and ClusterRoles tabs', () => {
     expect(rolesTab).toHaveAttribute('aria-selected', 'true');
     expect(rolesTab).toHaveFocus();
   });
+
+  it('updates the URL when switching tabs from routes with trailing slashes', () => {
+    vi.spyOn(Role, 'useList').mockReturnValue(loadedList([sampleRole]));
+    vi.spyOn(ClusterRole, 'useList').mockReturnValue(loadedList([sampleClusterRole]));
+
+    renderWithSplitRoutes('/c/test/roles/');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cluster Roles' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/clusterroles');
+
+    cleanup();
+
+    renderWithSplitRoutes('/c/test/clusterroles/');
+    fireEvent.click(screen.getByRole('tab', { name: 'Roles' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/test/roles');
+  });
+
+  it('associates each tab with its tabpanel via id, aria-controls, and aria-labelledby while keeping inactive lists unmounted', () => {
+    const roleSpy = vi.spyOn(Role, 'useList').mockReturnValue(loadedList([sampleRole]));
+    const clusterRoleSpy = vi
+      .spyOn(ClusterRole, 'useList')
+      .mockReturnValue(loadedList([sampleClusterRole]));
+
+    renderWithProviders(<RoleList />, '/c/test/custom');
+
+    const rolesTab = screen.getByRole('tab', { name: 'Roles' });
+    const clusterRolesTab = screen.getByRole('tab', { name: 'Cluster Roles' });
+
+    const rolesTabId = rolesTab.getAttribute('id');
+    const rolesPanelId = rolesTab.getAttribute('aria-controls');
+    const clusterRolesTabId = clusterRolesTab.getAttribute('id');
+    const clusterRolesPanelId = clusterRolesTab.getAttribute('aria-controls');
+
+    expect(rolesTabId).toBeTruthy();
+    expect(rolesPanelId).toBeTruthy();
+    expect(clusterRolesTabId).toBeTruthy();
+    expect(clusterRolesPanelId).toBeTruthy();
+    expect(rolesTabId).not.toBe(clusterRolesTabId);
+    expect(rolesPanelId).not.toBe(clusterRolesPanelId);
+
+    const activeRolesPanel = screen.getByRole('tabpanel', { name: 'Roles' });
+    expect(activeRolesPanel).toHaveAttribute('id', rolesPanelId!);
+    expect(activeRolesPanel).toHaveAttribute('aria-labelledby', rolesTabId!);
+    expect(screen.queryByRole('tabpanel', { name: 'Cluster Roles' })).not.toBeInTheDocument();
+    expect(clusterRoleSpy).not.toHaveBeenCalled();
+
+    roleSpy.mockClear();
+    fireEvent.click(clusterRolesTab);
+
+    const activeClusterRolesPanel = screen.getByRole('tabpanel', { name: 'Cluster Roles' });
+    expect(activeClusterRolesPanel).toHaveAttribute('id', clusterRolesPanelId!);
+    expect(activeClusterRolesPanel).toHaveAttribute('aria-labelledby', clusterRolesTabId!);
+    expect(screen.queryByRole('tabpanel', { name: 'Roles' })).not.toBeInTheDocument();
+    expect(roleSpy).not.toHaveBeenCalled();
+  });
 });
