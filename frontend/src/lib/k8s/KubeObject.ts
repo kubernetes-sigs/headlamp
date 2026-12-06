@@ -663,6 +663,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       requests: requestedLists,
       refetchInterval,
       asTable,
+      apiVersionByCluster,
       ...queryParams
     }: {
       cluster?: string;
@@ -674,6 +675,11 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       refetchInterval?: number;
       /** Request a compact Kubernetes Table response for this list only. */
       asTable?: boolean;
+      /**
+       * The group version each cluster is known to serve the resource under, which it is
+       * then listed through without probing the other declared versions.
+       */
+      apiVersionByCluster?: Record<string, string | undefined>;
     } & QueryParameters = {}
   ) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -795,6 +801,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       emptyWhenNoRequests,
       refetchInterval,
       asTable,
+      apiVersionByCluster,
     });
 
     return result;

@@ -2111,6 +2111,59 @@ describe('useKubeObjectList', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
+  it('should list a cluster through its known version without probing the others', async () => {
+    const podGroups = class {
+      static apiVersion = ['scheduling.k8s.io/v1alpha3', 'scheduling.k8s.io/v1alpha2'];
+      static apiName = 'podgroups';
+
+      static apiEndpoint = {
+        apiInfo: [
+          { group: 'scheduling.k8s.io', resource: 'podgroups', version: 'v1alpha3' },
+          { group: 'scheduling.k8s.io', resource: 'podgroups', version: 'v1alpha2' },
+        ],
+      };
+
+      constructor(public jsonData: any) {}
+    } as any;
+    // The older version answers first, so a probe would pick it.
+    const newer = deferred<Response>();
+    mockClusterFetch.mockImplementation(url =>
+      String(url).includes('v1alpha2')
+        ? Promise.resolve({
+            json: () => Promise.resolve(makeListResponse({ items: [] })),
+          } as Response)
+        : newer.promise
+    );
+
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: podGroups,
+          requests: [{ cluster: 'cluster-a' }],
+          apiVersionByCluster: { 'cluster-a': 'scheduling.k8s.io/v1alpha3' },
+        }),
+      {
+        wrapper: queryClientWrapper(client),
+      }
+    );
+    onTestFinished(async () => {
+      unmount();
+      await client.cancelQueries();
+      client.clear();
+      mockClusterFetch.mockReset();
+    });
+
+    await waitFor(() => expect(mockClusterFetch).toHaveBeenCalled());
+    newer.resolve({
+      json: () => Promise.resolve(makeListResponse({ items: [makePod('group-a', '1')] })),
+    } as Response);
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    const urls = mockClusterFetch.mock.calls.map(([url]) => String(url));
+    expect(urls.every(url => url.includes('scheduling.k8s.io/v1alpha3'))).toBe(true);
+  });
+
   it('should leave a cluster out of clusterResults until one of its namespaces has data', async () => {
     const namespaceA = deferred<Response>();
     const namespaceB = deferred<Response>();

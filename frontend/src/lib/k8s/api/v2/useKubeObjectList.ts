@@ -1164,6 +1164,7 @@ export function useKubeObjectList<K extends KubeObject>({
   refetchInterval,
   asTable = false,
   emptyWhenNoRequests = false,
+  apiVersionByCluster,
 }: {
   requests: Array<{ cluster: string; namespaces?: string[] }>;
   /** Class to instantiate the object with */
@@ -1177,6 +1178,11 @@ export function useKubeObjectList<K extends KubeObject>({
   asTable?: boolean;
   /** Return an empty list instead of a loading state when requests were intentionally suppressed. */
   emptyWhenNoRequests?: boolean;
+  /**
+   * The group version each cluster is known to serve the resource under. Those clusters are
+   * listed through that version without probing the others.
+   */
+  apiVersionByCluster?: Record<string, string | undefined>;
 }): [Array<K> | null, ApiError | null] &
   QueryListResponse<Array<ListResponse<K> | undefined | null>, K, ApiError> & {
     /** Oldest successful query update in the combined list, or zero while unresolved. */
@@ -1202,7 +1208,8 @@ export function useKubeObjectList<K extends KubeObject>({
   const { endpointByCluster, errorByCluster } = useClusterEndpoints(
     requests.length === 0 ? [] : kubeObjectClass.apiEndpoint.apiInfo,
     clusters,
-    namespacesByCluster
+    namespacesByCluster,
+    apiVersionByCluster
   );
 
   const endpointFor = useCallback(

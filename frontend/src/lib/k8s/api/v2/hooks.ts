@@ -738,14 +738,20 @@ export interface ClusterEndpoints {
  * Probe results share cache entries with {@link useEndpoints} when the endpoint
  * candidates, cluster, namespace scope, and resource name are identical.
  *
+ * A cluster whose served version is already known, from discovery for example, can be
+ * given that version in `apiVersionByCluster`. When it is one of the candidates, its
+ * endpoint is used as is, without probing.
+ *
  * @param endpoints - List of possible endpoints
  * @param clusters - The clusters to resolve an endpoint for
  * @param namespacesByCluster - Namespace candidates to probe with, per cluster
+ * @param apiVersionByCluster - The known group version, e.g. `scheduling.k8s.io/v1beta1`, per cluster
  */
 export const useClusterEndpoints = (
   endpoints: KubeObjectEndpoint[],
   clusters: string[],
-  namespacesByCluster?: Record<string, string[] | undefined>
+  namespacesByCluster?: Record<string, string[] | undefined>,
+  apiVersionByCluster?: Record<string, string | undefined>
 ): ClusterEndpoints => {
   const endpointsKey = useMemo(
     () => endpoints.map(ep => `${ep.group ?? ''}/${ep.version}/${ep.resource}`),
@@ -753,25 +759,34 @@ export const useClusterEndpoints = (
   );
   // A single declared version is the only candidate, so it needs no probing.
   const soleEndpoint = endpoints.length === 1 ? endpoints[0] : undefined;
+  const knownEndpoints = clusters.map(cluster => {
+    const apiVersion = apiVersionByCluster?.[cluster];
+    return apiVersion
+      ? endpoints.find(ep => (ep.group ? `${ep.group}/${ep.version}` : ep.version) === apiVersion)
+      : undefined;
+  });
 
   const results = useQueries({
-    queries: clusters.map(cluster => ({
-      enabled: endpoints.length > 1,
+    queries: clusters.map((cluster, index) => ({
+      enabled: endpoints.length > 1 && !knownEndpoints[index],
       retry: false,
       queryKey: ['endpoints', cluster, namespacesByCluster?.[cluster], '', endpointsKey],
       queryFn: () => getWorkingEndpoint(endpoints, cluster, namespacesByCluster?.[cluster]),
     })),
   });
 
-  const resolved = clusters.map((cluster, index) => ({
-    cluster,
-    endpoint: soleEndpoint
-      ? soleEndpoint
-      : results[index]?.error
-      ? undefined
-      : (results[index]?.data as KubeObjectEndpoint | undefined),
-    error: soleEndpoint ? null : (results[index]?.error as ApiError | null) ?? null,
-  }));
+  const resolved = clusters.map((cluster, index) => {
+    const knownEndpoint = soleEndpoint ?? knownEndpoints[index];
+    return {
+      cluster,
+      endpoint: knownEndpoint
+        ? knownEndpoint
+        : results[index]?.error
+        ? undefined
+        : (results[index]?.data as KubeObjectEndpoint | undefined),
+      error: knownEndpoint ? null : (results[index]?.error as ApiError | null) ?? null,
+    };
+  });
   // The results array is new on every render, so the map is rebuilt only when a
   // cluster's resolved version or error actually changes.
   const resolvedKey = JSON.stringify(
