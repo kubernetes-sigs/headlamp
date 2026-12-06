@@ -22,6 +22,33 @@ import { KubeObject } from './KubeObject';
 import { KubePodSpec } from './pod';
 import type { WorkloadHealthCategory } from './Workload';
 
+/** Matches a failed pod by the exit codes of its containers. */
+export interface KubeJobPodFailurePolicyOnExitCodes {
+  /** The container whose exit code is checked. When unset, every container is checked. */
+  containerName?: string;
+  /** `In` or `NotIn`. */
+  operator: string;
+  values: number[];
+}
+
+/** Matches a failed pod by one of its conditions. */
+export interface KubeJobPodFailurePolicyOnPodCondition {
+  type: string;
+  /** Defaults to `True`. */
+  status?: string;
+}
+
+/**
+ * A rule of a Job's pod failure policy. The rules are checked in order, and the
+ * first one that matches a failed pod applies.
+ */
+export interface KubeJobPodFailurePolicyRule {
+  /** `FailJob`, `FailIndex`, `Ignore` or `Count`. */
+  action: string;
+  onExitCodes?: KubeJobPodFailurePolicyOnExitCodes;
+  onPodConditions?: KubeJobPodFailurePolicyOnPodCondition[];
+}
+
 export interface KubeJob extends KubeObjectInterface {
   spec: {
     selector?: LabelSelector;
@@ -36,6 +63,9 @@ export interface KubeJob extends KubeObjectInterface {
     backoffLimit?: number;
     activeDeadlineSeconds?: number;
     ttlSecondsAfterFinished?: number;
+    podFailurePolicy?: {
+      rules: KubeJobPodFailurePolicyRule[];
+    };
     [otherProps: string]: any;
   };
   status: {

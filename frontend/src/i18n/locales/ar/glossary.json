@@ -136,6 +136,7 @@
   "Backoff Limit Per Index": "",
   "Max Failed Indexes": "",
   "Jobs": "المهام",
+  "Pod Failure Policy": "",
   "Job Sets": "مجموعات المهام",
   "Checking if JobSet is enabled…": "",
   "JobSet is not enabled. <1>Learn More</1>": "",
