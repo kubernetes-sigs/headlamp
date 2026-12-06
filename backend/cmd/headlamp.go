@@ -3478,6 +3478,10 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	clusterName := mux.Vars(r)["name"]
 
+	// The route names the cluster {name}, which the request count doesn't
+	// take as a cluster, so set it; this also covers stateless renames.
+	telemetry.SetRequestCluster(ctx, clusterName)
+
 	// Setup telemetry
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-rename", "renameCluster",
 		attribute.String("cluster", clusterName),
