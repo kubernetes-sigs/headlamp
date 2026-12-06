@@ -24,6 +24,11 @@ cookies or the html language tag.
 
 One way to change the locale is to use `?lng=en` in the URL.
 
+Each detected code is mapped to the locale that serves it before one is picked,
+so the first language in the browser list that Headlamp ships wins: `en-CH`
+gives `en`, `de-CH` and `de-DE` give `de`, and `zh-HK` gives `zh-TW`. A
+language already saved in the browser stays until the user picks another one.
+
 ## Lazy load locale files
 
 Dynamic imports and the webpack code splitting feature we

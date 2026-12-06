@@ -30,3 +30,69 @@ describe('i18n configuration', () => {
     expect(i18next.resolvedLanguage).toBe(expectedResolved);
   });
 });
+
+describe('browser language detection', () => {
+  const pageLang = document.documentElement.lang;
+
+  beforeEach(() => {
+    localStorage.clear();
+    window.history.replaceState({}, '', '/');
+    // Like the lang attribute of index.html, which the detector reads last.
+    document.documentElement.lang = 'en';
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    // changeLanguage saves the language again, so it comes before the clear.
+    await i18next.changeLanguage('en');
+    localStorage.clear();
+    document.documentElement.lang = pageLang;
+  });
+
+  async function detect(browserLanguages: string[]) {
+    vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(browserLanguages);
+    vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(browserLanguages[0]);
+    // Runs the detector again on the shared instance.
+    await i18next.changeLanguage();
+    return i18next.language;
+  }
+
+  it.each([
+    [['en-CH', 'de'], 'en'],
+    [['en-GB', 'fr'], 'en'],
+    [['de-CH'], 'de'],
+    [['es-ES'], 'es'],
+    [['zh-CN', 'en'], 'zh'],
+    [['zh-HK'], 'zh-TW'],
+    [['zh-Hans-HK'], 'zh'],
+    [['pt-BR-u-nu-latn'], 'pt-BR'],
+    [['iw'], 'he'],
+    [['pt', 'pt-BR'], 'pt-BR'],
+    [['pt-BR', 'pt'], 'pt-BR'],
+    [['de-DE'], 'de'],
+    [['fr-FR', 'en-US'], 'fr'],
+    [['xx', 'yy-ZZ'], 'en'],
+  ])('follows the first browser language for %j', async (browserLanguages, expected) => {
+    expect(await detect(browserLanguages)).toBe(expected);
+    expect(localStorage.getItem('i18nextLng')).toBe(expected);
+  });
+
+  it('keeps a language already saved', async () => {
+    localStorage.setItem('i18nextLng', 'fr');
+
+    expect(await detect(['de-CH'])).toBe('fr');
+  });
+
+  it('maps the lng query parameter', async () => {
+    window.history.replaceState({}, '', '/?lng=de-CH');
+
+    expect(await detect(['en'])).toBe('de');
+  });
+
+  it('keeps cimode', async () => {
+    expect(await detect(['cimode'])).toBe('cimode');
+  });
+});
