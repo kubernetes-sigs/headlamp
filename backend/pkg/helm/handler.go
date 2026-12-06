@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 var (
@@ -89,7 +90,34 @@ func (r *restConfigGetter) ToRESTConfig() (*rest.Config, error) {
 }
 
 func (r *restConfigGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {
-	return r.clientConfig
+	return &namespacedClientConfig{base: r.clientConfig, namespace: r.namespace}
+}
+
+type namespacedClientConfig struct {
+	base      clientcmd.ClientConfig
+	namespace string
+}
+
+var _ clientcmd.ClientConfig = (*namespacedClientConfig)(nil)
+
+func (c *namespacedClientConfig) RawConfig() (clientcmdapi.Config, error) {
+	return c.base.RawConfig()
+}
+
+func (c *namespacedClientConfig) ClientConfig() (*rest.Config, error) {
+	return c.base.ClientConfig()
+}
+
+func (c *namespacedClientConfig) Namespace() (string, bool, error) {
+	if c.namespace != "" {
+		return c.namespace, true, nil
+	}
+
+	return c.base.Namespace()
+}
+
+func (c *namespacedClientConfig) ConfigAccess() clientcmd.ConfigAccess {
+	return c.base.ConfigAccess()
 }
 
 func (r *restConfigGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, error) {
