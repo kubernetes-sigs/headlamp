@@ -3748,6 +3748,134 @@ func TestHandleClusterRename_NameOfContextOutsideFile(t *testing.T) {
 	require.NoError(t, err, "the cluster that was not renamed must keep its name")
 }
 
+// newRenameTestConfig returns a HeadlampConfig whose store holds the contexts
+// of the given kubeconfig files.
+func newRenameTestConfig(t *testing.T, kubeConfigPaths ...string) *HeadlampConfig {
+	t.Helper()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store,
+		strings.Join(kubeConfigPaths, string(os.PathListSeparator)), kubeconfig.KubeConfig, nil))
+
+	return &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigPath:        kubeConfigPaths[0],
+				EnableDynamicClusters: true,
+				KubeConfigStore:       store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+}
+
+// renameForTest renames a cluster through handleClusterRename and returns the
+// response status.
+func renameForTest(t *testing.T, c *HeadlampConfig, currentName, newName string) int {
+	t.Helper()
+
+	ctx, span := otel.Tracer("test").Start(context.Background(), t.Name())
+	defer span.End()
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/cluster/"+currentName, nil)
+
+	// The response status is checked instead of the returned error.
+	_ = c.handleClusterRename(w, r, currentName, RenameClusterRequest{
+		NewClusterName: newName,
+		Source:         "kubeconfig",
+	}, ctx, span)
+
+	return w.Code
+}
+
+// TestHandleClusterRename_ResetToNameOfContextOutsideFile renames a cluster
+// whose context is "foo/bar" back to its original name, and to an empty name,
+// while a dynamic cluster is stored under "foo--bar", the name the context is
+// stored under without a custom name. Both must be rejected rather than
+// replace the dynamic cluster.
+func TestHandleClusterRename_ResetToNameOfContextOutsideFile(t *testing.T) {
+	kubeConfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+
+	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	config.Contexts["foo/bar"] = config.Contexts["minikube"].DeepCopy()
+	require.NoError(t, clientcmd.WriteToFile(*config, kubeConfigPath))
+
+	c := newRenameTestConfig(t, kubeConfigPath)
+	require.Equal(t, http.StatusCreated, renameForTest(t, c, "foo--bar", "renamed"))
+
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:    "foo--bar",
+		Source:  kubeconfig.DynamicCluster,
+		Cluster: &api.Cluster{Server: "https://dynamic.example.com"},
+	}))
+
+	for _, newName := range []string{"foo/bar", ""} {
+		assert.Equal(t, http.StatusBadRequest, renameForTest(t, c, "renamed", newName),
+			"renaming to %q must be rejected", newName)
+
+		dynamic, err := c.KubeConfigStore.GetContext("foo--bar")
+		require.NoError(t, err)
+		assert.Equal(t, "https://dynamic.example.com", dynamic.Cluster.Server)
+
+		_, err = c.KubeConfigStore.GetContext("renamed")
+		require.NoError(t, err, "the renamed cluster must keep its name")
+	}
+}
+
+// TestHandleClusterRename_ConcurrentRenamesToSameName renames two clusters from
+// different kubeconfig files to the same unused name at the same time. Only
+// one rename may succeed, and both clusters must stay in the store.
+func TestHandleClusterRename_ConcurrentRenamesToSameName(t *testing.T) {
+	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	for round := range 20 {
+		dir := t.TempDir()
+		paths := make([]string, 0, 2)
+
+		for _, name := range []string{"minikube", "docker-desktop"} {
+			single := config.DeepCopy()
+			single.Contexts = map[string]*api.Context{name: config.Contexts[name].DeepCopy()}
+			single.CurrentContext = name
+
+			path := filepath.Join(dir, name)
+			require.NoError(t, clientcmd.WriteToFile(*single, path))
+
+			paths = append(paths, path)
+		}
+
+		c := newRenameTestConfig(t, paths...)
+		newName := "staging"
+		codes := make([]int, 2)
+
+		var wg sync.WaitGroup
+
+		for i, name := range []string{"minikube", "docker-desktop"} {
+			wg.Add(1)
+
+			go func() {
+				defer wg.Done()
+
+				codes[i] = renameForTest(t, c, name, newName)
+			}()
+		}
+
+		wg.Wait()
+
+		assert.ElementsMatch(t, []int{http.StatusCreated, http.StatusBadRequest}, codes,
+			"round %d: exactly one rename must succeed", round)
+
+		keys, err := c.KubeConfigStore.GetContextKeys()
+		require.NoError(t, err)
+		assert.Len(t, keys, 2, "round %d: both clusters must stay in the store: %v", round, keys)
+	}
+}
+
 // TestHandleClusterRename_BackToOriginalName renames a cluster and then renames
 // it back to its original context name. The second rename must succeed and
 // clear the custom name instead of saving one that matches the original.

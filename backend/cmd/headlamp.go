@@ -89,8 +89,11 @@ const (
 
 type HeadlampConfig struct {
 	*headlampconfig.HeadlampConfig
-	proxyURLMu        sync.Mutex
-	statelessCacheMu  sync.Mutex
+	proxyURLMu       sync.Mutex
+	statelessCacheMu sync.Mutex
+	// renameMu serializes cluster renames, so that two renames from different
+	// kubeconfig files cannot both pass the check for the same new name.
+	renameMu          sync.Mutex
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
@@ -3546,33 +3549,21 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 
 	var contextName string
 
-	duplicateName := errors.New("cluster name already in use")
+	c.renameMu.Lock()
+	defer c.renameMu.Unlock()
 
 	err = kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
-		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) ||
-			c.nameUsedByOtherContext(clusterName, reqBody.NewClusterName) {
-			return duplicateName
-		}
+		var setErr error
 
-		contextName = findMatchingContextName(config, clusterName)
+		contextName, setErr = c.setCustomName(config, clusterName, reqBody.NewClusterName)
 
-		contextConfig, ok := config.Contexts[contextName]
-		if !ok {
-			return fmt.Errorf("context %q not found in kubeconfig", contextName)
-		}
-
-		newClusterName := reqBody.NewClusterName
-		if newClusterName == contextName || newClusterName == kubeconfig.MakeDNSFriendly(contextName) {
-			newClusterName = ""
-		}
-
-		return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
+		return setErr
 	}, func(config *api.Config) error {
 		return errors.Join(c.updateCustomContextToCache(config, clusterName, contextName, reqBody.Source)...)
 	})
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, duplicateName) {
+		if errors.Is(err, errClusterNameInUse) {
 			status = http.StatusBadRequest
 		}
 
@@ -3589,13 +3580,52 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	return nil
 }
 
+var errClusterNameInUse = errors.New("cluster name already in use")
+
+// setCustomName sets the custom name of the context of clusterName in config
+// to newName, or clears it when newName is the context's own name. It returns
+// the context's name, or errClusterNameInUse when another context in the
+// kubeconfig file or in the store already uses the name.
+func (c *HeadlampConfig) setCustomName(config *api.Config, clusterName, newName string) (string, error) {
+	if !CheckUniqueName(config.Contexts, clusterName, newName) {
+		return "", errClusterNameInUse
+	}
+
+	contextName := findMatchingContextName(config, clusterName)
+
+	contextConfig, ok := config.Contexts[contextName]
+	if !ok {
+		return "", fmt.Errorf("context %q not found in kubeconfig", contextName)
+	}
+
+	if newName == contextName || newName == kubeconfig.MakeDNSFriendly(contextName) {
+		newName = ""
+	}
+
+	if c.nameUsedByOtherContext(clusterName, storedName(contextName, newName)) {
+		return "", errClusterNameInUse
+	}
+
+	return contextName, updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newName})
+}
+
+// storedName returns the name a context is stored under after a rename: its
+// custom name, or without one, the DNS-friendly form of its context name.
+func storedName(contextName, customName string) string {
+	if customName != "" {
+		return customName
+	}
+
+	return kubeconfig.MakeDNSFriendly(contextName)
+}
+
 // nameUsedByOtherContext reports whether another context in the store is
 // stored under newName. CheckUniqueName only sees the contexts of the
 // kubeconfig file being changed, while the store also holds the contexts of
 // other kubeconfig files and dynamic clusters, and the renamed context is
 // stored under its new name, which would replace that context.
 func (c *HeadlampConfig) nameUsedByOtherContext(clusterName, newName string) bool {
-	if newName == "" || newName == clusterName {
+	if newName == clusterName {
 		return false
 	}
 
