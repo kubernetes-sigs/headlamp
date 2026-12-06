@@ -95,4 +95,100 @@ describe('useRecent', () => {
       expect(storedRecent()).not.toHaveProperty('new-item');
     });
   });
+
+  it('uses updated maxItems when maxItems changes across rerenders', () => {
+    localStorage.setItem(
+      'recent-test',
+      JSON.stringify({
+        a: 1,
+        b: 2,
+      })
+    );
+
+    const { result, rerender } = renderHook(({ maxItems }) => useRecent('recent-test', maxItems), {
+      initialProps: { maxItems: 2 },
+    });
+
+    rerender({ maxItems: 3 });
+
+    act(() => {
+      result.current[1]('c');
+    });
+
+    expect(Object.keys(result.current[0])).toHaveLength(3);
+    expect(result.current[0]).toHaveProperty('a', 1);
+    expect(result.current[0]).toHaveProperty('b', 2);
+    expect(result.current[0]).toHaveProperty('c');
+  });
+
+  it('trims excess oldest entries when maxItems decreases across rerenders', () => {
+    localStorage.setItem(
+      'recent-test',
+      JSON.stringify({
+        a: 1,
+        b: 2,
+        c: 3,
+      })
+    );
+
+    const { result, rerender } = renderHook(({ maxItems }) => useRecent('recent-test', maxItems), {
+      initialProps: { maxItems: 3 },
+    });
+
+    rerender({ maxItems: 1 });
+
+    act(() => {
+      result.current[1]('d');
+    });
+
+    expect(Object.keys(result.current[0])).toEqual(['d']);
+
+    localStorage.setItem(
+      'recent-test-existing',
+      JSON.stringify({
+        a: 1,
+        b: 2,
+        c: 3,
+      })
+    );
+
+    const secondHook = renderHook(({ maxItems }) => useRecent('recent-test-existing', maxItems), {
+      initialProps: { maxItems: 3 },
+    });
+
+    secondHook.rerender({ maxItems: 2 });
+
+    act(() => {
+      secondHook.result.current[1]('a');
+    });
+
+    expect(Object.keys(secondHook.result.current[0]).sort()).toEqual(['a', 'c']);
+  });
+
+  it('writes to the new key when key changes across rerenders', () => {
+    const { result, rerender } = renderHook(({ storageKey }) => useRecent(storageKey, 5), {
+      initialProps: { storageKey: 'recent-key-1' },
+    });
+
+    rerender({ storageKey: 'recent-key-2' });
+
+    act(() => {
+      result.current[1]('item-2');
+    });
+
+    expect(JSON.parse(localStorage.getItem('recent-key-1') ?? '{}')).toEqual({});
+    expect(JSON.parse(localStorage.getItem('recent-key-2') ?? '{}')).toHaveProperty('item-2');
+    expect(result.current[0]).toHaveProperty('item-2');
+  });
+
+  it('preserves bump reference when key and maxItems are unchanged', () => {
+    const { result, rerender } = renderHook(
+      ({ storageKey, maxItems }) => useRecent(storageKey, maxItems),
+      { initialProps: { storageKey: 'recent-test', maxItems: 5 } }
+    );
+
+    const initialBump = result.current[1];
+    rerender({ storageKey: 'recent-test', maxItems: 5 });
+    expect(result.current[1]).toBe(initialBump);
+  });
 });
