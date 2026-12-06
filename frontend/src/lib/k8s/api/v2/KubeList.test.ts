@@ -139,19 +139,29 @@ describe('KubeList.applyUpdate', () => {
     expect(updatedList.items).toHaveLength(0);
   });
 
-  it('advances the cursor without changing items on BOOKMARK', () => {
+  it.each(['1', 'W/"abc"'])('skips a duplicate resourceVersion %s', resourceVersion => {
+    const list = { ...initialList, metadata: { resourceVersion } };
+    const event: KubeListUpdateEvent<MockKubeObject> = {
+      type: 'MODIFIED',
+      object: {
+        kind: 'MockKubeObject',
+        apiVersion: 'v1',
+        metadata: { uid: '1', resourceVersion },
+      },
+    };
+
+    expect(KubeList.applyUpdate(list, event, itemClass, cluster)).toBe(list);
+  });
+
+  it('advances the cursor without replacing items on BOOKMARK', () => {
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
       type: 'BOOKMARK',
-      object: {
-        apiVersion: 'v1',
-        kind: 'MockKubeObject',
-        metadata: { resourceVersion: '9' },
-      },
+      object: { metadata: { resourceVersion: '9' } },
     };
 
     const updatedList = KubeList.applyUpdate(initialList, updateEvent, itemClass, cluster);
 
-    expect(updatedList.items).toEqual(initialList.items);
+    expect(updatedList.items).toBe(initialList.items);
     expect(updatedList.metadata.resourceVersion).toBe('9');
   });
 
@@ -161,18 +171,18 @@ describe('KubeList.applyUpdate', () => {
       metadata: { resourceVersion: '9007199254740992' },
     };
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
-      type: 'BOOKMARK',
+      type: 'MODIFIED',
       object: {
         apiVersion: 'v1',
         kind: 'MockKubeObject',
-        metadata: { resourceVersion: '9007199254740993' },
+        metadata: { uid: '1', resourceVersion: '9007199254740993' },
       },
     };
 
     const updatedList = KubeList.applyUpdate(list, updateEvent, itemClass, cluster);
 
-    expect(updatedList.items).toEqual(list.items);
     expect(updatedList.metadata.resourceVersion).toBe('9007199254740993');
+    expect(updatedList.items[0].metadata.resourceVersion).toBe('9007199254740993');
   });
 
   it('should log an error on ERROR event', () => {

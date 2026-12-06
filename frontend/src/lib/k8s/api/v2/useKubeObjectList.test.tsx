@@ -351,7 +351,9 @@ describe('useWatchKubeObjectLists', () => {
 
     expect(spy.mock.calls[0][0].enabled).toBe(true);
     expect(spy.mock.calls[0][0].connections[0].cluster).toBe('default');
-    expect(spy.mock.calls[0][0].connections[0].url).toBe('api/v1/pods?watch=1&resourceVersion=1');
+    expect(spy.mock.calls[0][0].connections[0].url).toBe(
+      'api/v1/pods?watch=1&allowWatchBookmarks=true&resourceVersion=1'
+    );
   });
 
   it('should call useWebSockets when endpoint and 2 lists are provided', () => {
@@ -378,12 +380,12 @@ describe('useWatchKubeObjectLists', () => {
     expect(spy.mock.calls[0][0].enabled).toBe(true);
     expect(spy.mock.calls[0][0].connections[0].cluster).toBe('default');
     expect(spy.mock.calls[0][0].connections[0].url).toBe(
-      'api/v1/namespaces/a/pods?watch=1&resourceVersion=1'
+      'api/v1/namespaces/a/pods?watch=1&allowWatchBookmarks=true&resourceVersion=1'
     );
 
     expect(spy.mock.calls[0][0].connections[1].cluster).toBe('default');
     expect(spy.mock.calls[0][0].connections[1].url).toBe(
-      'api/v1/namespaces/b/pods?watch=1&resourceVersion=1'
+      'api/v1/namespaces/b/pods?watch=1&allowWatchBookmarks=true&resourceVersion=1'
     );
   });
 
@@ -1648,7 +1650,9 @@ describe('useKubeObjectList', () => {
     await waitFor(() =>
       expect(
         mockUseWebSockets.mock.calls.some(
-          ([call]) => call.connections[0]?.url === 'api/v1/pods?watch=1&resourceVersion=2'
+          ([call]) =>
+            call.connections[0]?.url ===
+            'api/v1/pods?watch=1&allowWatchBookmarks=true&resourceVersion=2'
         )
       ).toBe(true)
     );
@@ -1682,7 +1686,9 @@ describe('useKubeObjectList', () => {
     await waitFor(() =>
       expect(
         mockUseWebSockets.mock.calls.some(
-          ([call]) => call.connections[0]?.url === 'api/v1/pods?watch=1&resourceVersion=1'
+          ([call]) =>
+            call.connections[0]?.url ===
+            'api/v1/pods?watch=1&allowWatchBookmarks=true&resourceVersion=1'
         )
       ).toBe(true)
     );
@@ -1692,7 +1698,9 @@ describe('useKubeObjectList', () => {
     await waitFor(() =>
       expect(
         mockUseWebSockets.mock.calls.some(
-          ([call]) => call.connections[0]?.url === 'api/v1/pods?watch=1&resourceVersion=2'
+          ([call]) =>
+            call.connections[0]?.url ===
+            'api/v1/pods?watch=1&allowWatchBookmarks=true&resourceVersion=2'
         )
       ).toBe(true)
     );
@@ -1815,7 +1823,7 @@ describe('useKubeObjectList', () => {
     );
     expect(newWatches.length).toBeGreaterThan(0);
     expect([...new Set(newWatches.map((connection: { url: string }) => connection.url))]).toEqual([
-      'api/v1/pods?labelSelector=app%3Dsecond&watch=1&resourceVersion=50',
+      'api/v1/pods?labelSelector=app%3Dsecond&watch=1&allowWatchBookmarks=true&resourceVersion=50',
     ]);
     expect(mockClusterFetch).not.toHaveBeenCalled();
   });
@@ -1839,6 +1847,13 @@ describe('useKubeObjectList', () => {
     await waitFor(() => expect(connection()?.url).toContain('resourceVersion=1'));
     act(() => connection().onMessage({ type: 'MODIFIED', object: makePod('pod-1', '2') }));
     await waitFor(() => expect(connection().reconnectUrl()).toContain('resourceVersion=2'));
+    act(() =>
+      connection().onMessage({
+        type: 'BOOKMARK',
+        object: { metadata: { resourceVersion: 'bookmark-rv' } },
+      })
+    );
+    expect(connection().reconnectUrl()).toContain('resourceVersion=bookmark-rv');
     expect(connection().url).toContain('resourceVersion=1');
     unmount();
     await client.cancelQueries();
@@ -2618,7 +2633,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     expect(mockSubscribe).toHaveBeenCalledWith(
       'cluster-a',
       expect.stringContaining('/api/v1/namespaces/namespace-a/pods'),
-      'watch=1&resourceVersion=1',
+      'watch=1&allowWatchBookmarks=true&resourceVersion=1',
       expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ retryWatch: true })
@@ -2650,7 +2665,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       1,
       'cluster-a',
       expect.stringContaining('/api/v1/namespaces/namespace-a/pods'),
-      'watch=1&resourceVersion=1',
+      'watch=1&allowWatchBookmarks=true&resourceVersion=1',
       expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ retryWatch: true })
@@ -2659,7 +2674,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       2,
       'cluster-b',
       expect.stringContaining('/api/v1/namespaces/namespace-b/pods'),
-      'watch=1&resourceVersion=2',
+      'watch=1&allowWatchBookmarks=true&resourceVersion=2',
       expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ retryWatch: true })
@@ -2686,7 +2701,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     expect(mockSubscribe).toHaveBeenCalledWith(
       'cluster-a',
       expect.stringContaining('/api/v1/pods'),
-      'watch=1&resourceVersion=1',
+      'watch=1&allowWatchBookmarks=true&resourceVersion=1',
       expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ retryWatch: true })
@@ -2834,7 +2849,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
           ([cluster, pathname, query]) =>
             cluster === 'default' &&
             pathname === '/api/v1/pods' &&
-            query === 'watch=1&resourceVersion=2'
+            query === 'watch=1&allowWatchBookmarks=true&resourceVersion=2'
         )
       ).toBe(true)
     );

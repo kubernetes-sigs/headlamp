@@ -562,6 +562,7 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
           url: makeUrl([KubeObjectEndpoint.toUrl(listEndpoint, list.namespace)], {
             ...stableWatchQueryParams,
             watch: 1,
+            allowWatchBookmarks: true,
             resourceVersion: latestResourceVersions.current[key],
           }),
           cluster: list.cluster,
@@ -893,6 +894,7 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
         makeUrl([KubeObjectEndpoint.toUrl(clusterEndpoint, namespace)], {
           ...stableWatchQueryParams,
           watch: 1,
+          allowWatchBookmarks: true,
           resourceVersion: version,
         });
       const currentState = () => {

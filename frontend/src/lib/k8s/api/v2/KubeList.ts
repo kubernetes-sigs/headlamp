@@ -30,10 +30,9 @@ export interface KubeList<T extends KubeObjectInterface> {
   };
 }
 
-export interface KubeListUpdateEvent<T extends KubeObjectInterface> {
-  type: 'ADDED' | 'MODIFIED' | 'DELETED' | 'BOOKMARK' | 'ERROR';
-  object: T;
-}
+export type KubeListUpdateEvent<T extends KubeObjectInterface> =
+  | { type: 'ADDED' | 'MODIFIED' | 'DELETED' | 'ERROR'; object: T }
+  | { type: 'BOOKMARK'; object: { metadata: { resourceVersion: string } } };
 
 export const KubeList = {
   /**
@@ -53,13 +52,15 @@ export const KubeList = {
     itemClass: ObjectClass,
     cluster: string
   ): KubeList<KubeObject<ObjectInterface>> {
+    const resourceVersion = update.object.metadata.resourceVersion;
     // Ignore a replay with the same opaque resource-version token.
-    if (
-      list.metadata.resourceVersion &&
-      update.object.metadata.resourceVersion &&
-      update.object.metadata.resourceVersion === list.metadata.resourceVersion
-    ) {
+    if (resourceVersion && resourceVersion === list.metadata.resourceVersion) {
       return list;
+    }
+
+    const metadata = { ...list.metadata, resourceVersion: resourceVersion! };
+    if (update.type === 'BOOKMARK') {
+      return { ...list, metadata };
     }
 
     const newItems = [...list.items];
@@ -79,8 +80,6 @@ export const KubeList = {
           newItems.splice(index, 1);
         }
         break;
-      case 'BOOKMARK':
-        break;
       case 'ERROR':
         console.error('Error in update', update);
         break;
@@ -90,10 +89,7 @@ export const KubeList = {
 
     return {
       ...list,
-      metadata: {
-        ...list.metadata,
-        resourceVersion: update.object.metadata.resourceVersion!,
-      },
+      metadata,
       items: newItems,
     };
   },
