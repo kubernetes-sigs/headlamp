@@ -420,7 +420,11 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	// Local desktop mode preserves the client-provided routing hint. Shared mode
 	// derives the key from a server-validated trusted-cluster identity instead.
 	if r.Header.Get("Upgrade") == "websocket" {
-		contextKey = c.websocketContextKey(r, clusterName)
+		if kubeConfig != "" {
+			consumeWebSocketOwnerCapability(r)
+		} else {
+			contextKey = c.websocketContextKey(r, clusterName)
+		}
 	}
 
 	return contextKey, nil

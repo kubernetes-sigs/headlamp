@@ -517,6 +517,31 @@ func TestKubeconfigOnlyMultiplexerOwnerUsesServerIssuedCookie(t *testing.T) {
 	assert.Contains(t, c.websocketContextKey(directRequest, "shared"), ownerID)
 }
 
+func TestWebSocketKubeconfigPreservesResolvedConnectionKey(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("KUBECONFIG", dynamicKubeconfig())
+	request.Header.Set(
+		"Sec-WebSocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io.stale-routing-id")
+
+	key, err := c.getContextKeyForRequest(request)
+	require.NoError(t, err)
+	assert.NotEqual(t, "shared", key)
+	assert.Contains(t, key, "kubeconfig-")
+	assert.Empty(t, request.Header.Get("Sec-WebSocket-Protocol"))
+
+	context, err := c.KubeConfigStore.GetContext(key)
+	require.NoError(t, err)
+	assert.True(t, context.SharedDynamicCluster)
+}
+
 func TestEvictedWebSocketCapabilityDoesNotFallbackToGlobalContext(t *testing.T) {
 	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{
