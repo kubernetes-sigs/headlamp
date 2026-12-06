@@ -95,7 +95,11 @@ const UploadFromFilesystem = ({
       }
 
       const texts = await Promise.all(files.map(readFileAsText));
-      const merged = texts.join('---\n');
+      const merged = texts
+        .map((text, index) =>
+          index < texts.length - 1 && text.length > 0 && !text.endsWith('\n') ? `${text}\n` : text
+        )
+        .join('---\n');
       onLoaded(merged);
     } catch (e) {
       setError((e as Error).message || t('translation|Unexpected error while reading files.'));
