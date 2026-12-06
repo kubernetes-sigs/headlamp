@@ -37,6 +37,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -803,6 +804,19 @@ users:
 		RenameClusterRequest{NewClusterName: "renamed", Source: "unknown_source"}, ctx, span)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Equal(t, http.StatusInternalServerError, rr2.Code)
+}
+
+func TestGetPathAndLoadKubeconfigUsesCachedOrigin(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cachedPath := filepath.Join(t.TempDir(), "cached-config")
+	require.NoError(t, clientcmd.WriteToFile(*api.NewConfig(), cachedPath))
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: "cached-context", KubeConfigPath: cachedPath,
+	}))
+
+	gotPath, _, err := cfg.getPathAndLoadKubeconfig("dynamic_cluster", "cached-context")
+	require.NoError(t, err)
+	assert.Equal(t, cachedPath, gotPath)
 }
 
 func TestHandleNodeDrainAndStatusValidation(t *testing.T) {

@@ -196,6 +196,14 @@ Headlamp loads a kubeconfig file from
 Secret at that directory with these Helm values (the key inside the Secret
 must be named `config`):
 
+This location is also used for dynamically added clusters. In-cluster startup
+loads its contexts as dynamic clusters and rejects exec credential plugins,
+even when dynamic imports are disabled. For an administrator-supplied
+kubeconfig that uses exec credentials, use Option 2 and keep its path outside
+the dynamic cluster persistence directory. When dynamic clusters are enabled,
+Headlamp also rejects configured kubeconfig paths that overlap or alias that
+directory.
+
 ```yaml
 volumeMounts:
   - name: kubeconfig

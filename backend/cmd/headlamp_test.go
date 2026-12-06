@@ -43,6 +43,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
@@ -77,6 +78,55 @@ const (
 	minikubeName            = "minikube"
 	testServiceAccountToken = "service-account-token"
 )
+
+func (c *HeadlampConfig) updateCustomContextToCacheFromConfig(
+	config *api.Config, clusterName, contextName string,
+) []error {
+	contexts, errs := loadCustomContexts(config, kubeconfig.KubeConfig)
+	if len(errs) > 0 {
+		return errs
+	}
+
+	return c.updateCustomContextToCache(contexts, clusterName, contextName)
+}
+
+type failOnceAddContextStore struct {
+	kubeconfig.ContextStore
+	mu        sync.Mutex
+	remaining int
+}
+
+func (s *failOnceAddContextStore) AddContext(context *kubeconfig.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.remaining > 0 {
+		s.remaining--
+
+		return errors.New("injected context cache add failure")
+	}
+
+	return s.ContextStore.AddContext(context)
+}
+
+type failNthGetContextStore struct {
+	kubeconfig.ContextStore
+	mu     sync.Mutex
+	calls  int
+	failAt int
+}
+
+func (s *failNthGetContextStore) GetContext(name string) (*kubeconfig.Context, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.calls++
+	if s.calls == s.failAt {
+		return nil, errors.New("injected context cache read failure")
+	}
+
+	return s.ContextStore.GetContext(name)
+}
 
 func makeJSONReq(method, url string, jsonObj interface{}) (*http.Request, error) {
 	var jsonBytes []byte = nil
@@ -443,6 +493,224 @@ func TestCreateHeadlampHandlerLoadsDynamicClustersFromKubeConfigDir(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, kubeconfig.DynamicCluster, loadedContext.Source)
 	assert.Equal(t, kubeConfigFile, loadedContext.KubeConfigPath)
+}
+
+func nestedPersistenceAliasPath(t *testing.T, persistenceDir string, throughAlias bool) string {
+	t.Helper()
+
+	trustedDir := t.TempDir()
+	persistenceSubdir := filepath.Join(persistenceDir, "subdir")
+	require.NoError(t, os.Mkdir(persistenceSubdir, 0o700))
+
+	if err := os.Symlink(persistenceSubdir, filepath.Join(trustedDir, "pivot")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	relativeTarget := strings.Join([]string{"pivot", "..", "config"}, string(os.PathSeparator))
+	if !throughAlias {
+		return trustedDir + string(os.PathSeparator) + relativeTarget
+	}
+
+	aliasFile := filepath.Join(trustedDir, "pending")
+	if err := os.Symlink(relativeTarget, aliasFile); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	return aliasFile
+}
+
+//nolint:funlen // Table covers lexical, symlink, and hard-link aliases.
+func TestServerHandlerRejectsOverlappingKubeConfigPersistencePaths(t *testing.T) {
+	tests := []struct {
+		name           string
+		kubeConfigPath func(t *testing.T, persistenceDir string) string
+	}{
+		{
+			name: "configured path inside persistence directory",
+			kubeConfigPath: func(_ *testing.T, persistenceDir string) string {
+				return filepath.Join(persistenceDir, "config")
+			},
+		},
+		{
+			name: "configured path through symlinked persistence directory",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				aliasDir := filepath.Join(t.TempDir(), "persistence-alias")
+				if err := os.Symlink(persistenceDir, aliasDir); err != nil {
+					t.Skipf("symlinks are unavailable: %v", err)
+				}
+
+				return filepath.Join(aliasDir, "config")
+			},
+		},
+		{
+			name: "configured dangling symlink to persistence file",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				aliasFile := filepath.Join(t.TempDir(), "pending-persistence-alias")
+				if err := os.Symlink(filepath.Join(persistenceDir, "config"), aliasFile); err != nil {
+					t.Skipf("symlinks are unavailable: %v", err)
+				}
+
+				return aliasFile
+			},
+		},
+		{
+			name: "configured dangling alias traverses parent after directory symlink",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, true)
+			},
+		},
+		{
+			name: "configured path traverses parent after directory symlink",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, false)
+			},
+		},
+		{
+			name: "configured path hard-linked to persistence file",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				persistenceFile := filepath.Join(persistenceDir, "config")
+				data, err := clientcmd.Write(*api.NewConfig())
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(persistenceFile, data, 0o600))
+
+				aliasFile := filepath.Join(t.TempDir(), "persistence-hardlink")
+				if err := os.Link(persistenceFile, aliasFile); err != nil {
+					t.Skipf("hard links are unavailable: %v", err)
+				}
+
+				return aliasFile
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			persistenceDir := t.TempDir()
+			outsidePath := filepath.Join(t.TempDir(), "trusted-config")
+			kubeConfigPath := strings.Join([]string{
+				outsidePath,
+				test.kubeConfigPath(t, persistenceDir),
+			}, string(os.PathListSeparator))
+
+			cfg := &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigPath:        kubeConfigPath,
+						KubeConfigDir:         persistenceDir,
+						KubeConfigStore:       kubeconfig.NewContextStore(),
+					},
+					Cache:            cache.New[interface{}](),
+					TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+					TelemetryHandler: &telemetry.RequestHandler{},
+				},
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+
+			handler, err := serverHandler(ctx, cfg)
+			require.ErrorContains(t, err, "dynamic cluster persistence directory")
+			assert.Nil(t, handler)
+		})
+	}
+}
+
+func TestCanonicalPathRejectsDanglingSymlinkLoop(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "same path", target: "missing/../config"},
+		{name: "growing suffix", target: "missing/../config/suffix"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "config")
+			if err := os.Symlink(test.target, link); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+
+			_, err := canonicalPath(link)
+			require.ErrorContains(t, err, "path alias cycle")
+		})
+	}
+}
+
+func TestCanonicalPathAllowsFiniteAliasRepeat(t *testing.T) {
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "target")
+	require.NoError(t, os.Mkdir(targetDir, 0o700))
+
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(targetDir, alias); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	configuredPath := strings.Join([]string{alias, "..", "alias", "config"}, string(os.PathSeparator))
+	canonical, err := canonicalPath(configuredPath)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(targetDir, "config"), canonical)
+}
+
+func TestWriteKubeConfigRejectsOverlappingTrustedPath(t *testing.T) {
+	config := api.NewConfig()
+	config.Clusters["dynamic-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["dynamic-user"] = &api.AuthInfo{Token: "dynamic-token"}
+	config.Contexts["dynamic-context"] = &api.Context{
+		Cluster:  "dynamic-cluster",
+		AuthInfo: "dynamic-user",
+	}
+
+	data, err := clientcmd.Write(*config)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name           string
+		kubeConfigPath func(t *testing.T, persistenceDir string) string
+	}{
+		{
+			name: "direct persistence file",
+			kubeConfigPath: func(_ *testing.T, persistenceDir string) string {
+				return filepath.Join(persistenceDir, "config")
+			},
+		},
+		{
+			name: "nested dangling alias",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, true)
+			},
+		},
+		{
+			name: "direct parent traversal after directory alias",
+			kubeConfigPath: func(t *testing.T, persistenceDir string) string {
+				return nestedPersistenceAliasPath(t, persistenceDir, false)
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			persistenceDir := t.TempDir()
+			persistenceFile := filepath.Join(persistenceDir, "config")
+			c := &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigPath:        test.kubeConfigPath(t, persistenceDir),
+						KubeConfigDir:         persistenceDir,
+					},
+				},
+			}
+
+			_, err = c.writeKubeConfig(base64.StdEncoding.EncodeToString(data))
+			require.ErrorContains(t, err, "dynamic cluster persistence directory")
+
+			_, statErr := os.Stat(persistenceFile)
+			assert.ErrorIs(t, statErr, os.ErrNotExist)
+		})
+	}
 }
 
 func getResponse(handler http.Handler, method, url string, body interface{}) (*httptest.ResponseRecorder, error) {
@@ -895,6 +1163,201 @@ func TestDynamicClustersKubeConfig(t *testing.T) {
 	if minikubeCluster, ok := clustersByName[minikubeName]; ok {
 		assert.Equal(t, minikubeName, minikubeCluster.Name)
 		assert.Equal(t, "default", minikubeCluster.Metadata["namespace"])
+	}
+}
+
+func execCredentialKubeConfig(t *testing.T) string {
+	t.Helper()
+
+	config := api.NewConfig()
+	config.Clusters["desktop-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["desktop-user"] = &api.AuthInfo{
+		Exec: &api.ExecConfig{
+			APIVersion:         "client.authentication.k8s.io/v1beta1",
+			Command:            "cloud-auth-plugin",
+			Args:               []string{"get-token", "--cluster", "desktop-cluster"},
+			Env:                []api.ExecEnvVar{{Name: "CLOUD_PROFILE", Value: "desktop-profile"}},
+			InstallHint:        "Install cloud-auth-plugin",
+			ProvideClusterInfo: true,
+			InteractiveMode:    api.NeverExecInteractiveMode,
+		},
+	}
+	config.Contexts["desktop-context"] = &api.Context{
+		Cluster:  "desktop-cluster",
+		AuthInfo: "desktop-user",
+	}
+	config.CurrentContext = "desktop-context"
+
+	kubeConfig, err := clientcmd.Write(*config)
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(kubeConfig)
+}
+
+func newDynamicClusterTestHandler(
+	t *testing.T,
+	useInCluster bool,
+	kubeConfigDir string,
+) (*HeadlampConfig, http.Handler) {
+	t.Helper()
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:          useInCluster,
+				EnableDynamicClusters: true,
+				KubeConfigDir:         kubeConfigDir,
+				KubeConfigStore:       kubeconfig.NewContextStore(),
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+
+	return c, createHeadlampHandler(newTestHandlerCtx(t), c)
+}
+
+func serveDynamicClusterRequest(
+	t *testing.T,
+	handler http.Handler,
+	method string,
+	path string,
+	body interface{},
+	backendToken string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req, err := makeJSONReq(method, path, body)
+	require.NoError(t, err)
+
+	if backendToken != "" {
+		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+	}
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+
+	return response
+}
+
+func requireExecCredential(t *testing.T, execProvider *api.ExecConfig) {
+	t.Helper()
+	require.NotNil(t, execProvider)
+	assert.Equal(t, "client.authentication.k8s.io/v1beta1", execProvider.APIVersion)
+	assert.Equal(t, "cloud-auth-plugin", execProvider.Command)
+	assert.Equal(t, []string{"get-token", "--cluster", "desktop-cluster"}, execProvider.Args)
+	assert.Equal(t, []api.ExecEnvVar{{Name: "CLOUD_PROFILE", Value: "desktop-profile"}}, execProvider.Env)
+	assert.Equal(t, "Install cloud-auth-plugin", execProvider.InstallHint)
+	assert.True(t, execProvider.ProvideClusterInfo)
+	assert.Equal(t, api.NeverExecInteractiveMode, execProvider.InteractiveMode)
+}
+
+func requireTokenProtectedExecContext(
+	t *testing.T,
+	store kubeconfig.ContextStore,
+	name string,
+) *kubeconfig.Context {
+	t.Helper()
+
+	stored, err := store.GetContext(name)
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.TokenProtectedDynamicCluster, stored.Source)
+	require.NotNil(t, stored.AuthInfo)
+	requireExecCredential(t, stored.AuthInfo.Exec)
+
+	restConfig, err := stored.RESTConfig()
+	require.NoError(t, err)
+	requireExecCredential(t, restConfig.ExecProvider)
+
+	return stored
+}
+
+func TestAuthenticatedDynamicClusterImportPreservesExecCredential(t *testing.T) {
+	const backendToken = "desktop-token"
+
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
+	kubeConfigDir := t.TempDir()
+	c, handler := newDynamicClusterTestHandler(t, false, kubeConfigDir)
+	kubeConfig := execCredentialKubeConfig(t)
+
+	response := serveDynamicClusterRequest(t, handler, http.MethodPost, "/cluster", ClusterReq{
+		KubeConfig: &kubeConfig,
+	}, backendToken)
+	require.Equal(t, http.StatusCreated, response.Code)
+	requireTokenProtectedExecContext(t, c.KubeConfigStore, "desktop-context")
+
+	persistedPath, err := defaultHeadlampKubeConfigFile(kubeConfigDir)
+	require.NoError(t, err)
+	persisted, err := clientcmd.LoadFromFile(persistedPath)
+	require.NoError(t, err)
+	requireExecCredential(t, persisted.AuthInfos["desktop-user"].Exec)
+}
+
+func TestTokenProtectedDynamicClusterSurvivesReloadAndRename(t *testing.T) {
+	const backendToken = "desktop-token"
+
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
+	kubeConfigDir := t.TempDir()
+	_, importHandler := newDynamicClusterTestHandler(t, false, kubeConfigDir)
+	kubeConfig := execCredentialKubeConfig(t)
+
+	importResponse := serveDynamicClusterRequest(t, importHandler, http.MethodPost, "/cluster", ClusterReq{
+		KubeConfig: &kubeConfig,
+	}, backendToken)
+	require.Equal(t, http.StatusCreated, importResponse.Code)
+
+	reloaded, reloadHandler := newDynamicClusterTestHandler(t, false, kubeConfigDir)
+	requireTokenProtectedExecContext(t, reloaded.KubeConfigStore, "desktop-context")
+
+	renameResponse := serveDynamicClusterRequest(t, reloadHandler, http.MethodPut, "/cluster/desktop-context",
+		RenameClusterRequest{
+			NewClusterName: "renamed-desktop",
+			Source:         "dynamic_cluster",
+		}, backendToken)
+	require.Equal(t, http.StatusCreated, renameResponse.Code)
+
+	_, err := reloaded.KubeConfigStore.GetContext("desktop-context")
+	assert.Error(t, err)
+	renamed := requireTokenProtectedExecContext(t, reloaded.KubeConfigStore, "renamed-desktop")
+	assert.Equal(t, "desktop-context", renamed.KubeConfigContextName)
+
+	reloadedAfterRename, _ := newDynamicClusterTestHandler(t, false, kubeConfigDir)
+	_, err = reloadedAfterRename.KubeConfigStore.GetContext("desktop-context")
+	assert.Error(t, err)
+	requireTokenProtectedExecContext(t, reloadedAfterRename.KubeConfigStore, "renamed-desktop")
+}
+
+func TestTokenlessDynamicClusterImportRejectsExecCredential(t *testing.T) {
+	tests := []struct {
+		name         string
+		useInCluster bool
+	}{
+		{name: "standalone server"},
+		{name: "in-cluster server", useInCluster: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+			kubeConfigDir := t.TempDir()
+			c, handler := newDynamicClusterTestHandler(t, test.useInCluster, kubeConfigDir)
+			kubeConfig := execCredentialKubeConfig(t)
+
+			response := serveDynamicClusterRequest(t, handler, http.MethodPost, "/cluster", ClusterReq{
+				KubeConfig: &kubeConfig,
+			}, "")
+			require.Equal(t, http.StatusBadRequest, response.Code)
+			assert.Contains(t, response.Body.String(), "getting contexts from kubeconfig")
+
+			_, err := c.KubeConfigStore.GetContext("desktop-context")
+			assert.Error(t, err)
+
+			persistedPath, err := defaultHeadlampKubeConfigFile(kubeConfigDir)
+			require.NoError(t, err)
+			_, err = os.Stat(persistedPath)
+			assert.ErrorIs(t, err, os.ErrNotExist)
+		})
 	}
 }
 
@@ -3556,6 +4019,374 @@ func runClusterRenameTests(
 	//nolint:gosec // Writing test fixture file in testdata directory
 	err = os.WriteFile("./headlamp_testdata/kubeconfig_rename", resetConfigByte, 0o600)
 	require.NoError(t, err)
+}
+
+func TestUpdateCustomContextToCacheRejectsExecForDynamicCluster(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	original := &kubeconfig.Context{
+		Name:                  "dynamic-context",
+		KubeConfigContextName: "dynamic-context",
+		KubeContext: &api.Context{
+			Cluster:  "dynamic-cluster",
+			AuthInfo: "token-user",
+		},
+		Cluster: &api.Cluster{Server: "https://127.0.0.1:6443"},
+		AuthInfo: &api.AuthInfo{
+			Token: "test-token",
+		},
+		Source: kubeconfig.DynamicCluster,
+	}
+	require.NoError(t, store.AddContext(original))
+
+	config := api.NewConfig()
+	config.Clusters["dynamic-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.Contexts["dynamic-context"] = &api.Context{
+		Cluster:  "dynamic-cluster",
+		AuthInfo: "exec-user",
+	}
+	config.AuthInfos["exec-user"] = &api.AuthInfo{
+		Exec: &api.ExecConfig{
+			APIVersion: "client.authentication.k8s.io/v1beta1",
+			Command:    "should-not-run",
+		},
+	}
+	// A valid sibling makes the loader return contexts alongside the error.
+	config.Contexts["sibling-context"] = &api.Context{
+		Cluster:  "dynamic-cluster",
+		AuthInfo: "sibling-user",
+	}
+	config.AuthInfos["sibling-user"] = &api.AuthInfo{Token: "sibling-token"}
+
+	c := HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: store,
+			},
+		},
+	}
+
+	contexts, errs := loadCustomContexts(config, kubeconfig.DynamicCluster)
+	if len(errs) == 0 {
+		errs = c.updateCustomContextToCache(contexts, original.Name, original.KubeConfigContextName)
+	}
+
+	require.NotEmpty(t, errs)
+	assert.ErrorContains(t, errors.Join(errs...), "exec credential plugins are not permitted in dynamic clusters")
+
+	stored, err := store.GetContext(original.Name)
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, stored.Source)
+	assert.Nil(t, stored.AuthInfo.Exec)
+	assert.Equal(t, "test-token", stored.AuthInfo.Token)
+
+	_, err = store.GetContext("sibling-context")
+	assert.Error(t, err, "rejected reload must not add sibling contexts")
+}
+
+func TestRenameClusterValidationFailureLeavesDiskAndCacheUnchanged(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+
+	config := api.NewConfig()
+	config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.Clusters["legacy-cluster"] = &api.Cluster{Server: "https://127.0.0.2:6443"}
+	config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+	config.AuthInfos["legacy-user"] = &api.AuthInfo{
+		Exec: &api.ExecConfig{
+			APIVersion:      "client.authentication.k8s.io/v1beta1",
+			Command:         "legacy-auth-plugin",
+			InteractiveMode: api.NeverExecInteractiveMode,
+		},
+	}
+	config.Contexts["target-context"] = &api.Context{
+		Cluster:  "target-cluster",
+		AuthInfo: "target-user",
+	}
+	config.Contexts["legacy-context"] = &api.Context{
+		Cluster:  "legacy-cluster",
+		AuthInfo: "legacy-user",
+	}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+	beforeDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+
+	c, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
+	storedBefore, err := c.KubeConfigStore.GetContext("target-context")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.DynamicCluster, storedBefore.Source)
+	require.Equal(t, "target-token", storedBefore.AuthInfo.Token)
+
+	response := serveDynamicClusterRequest(t, handler, http.MethodPut, "/cluster/target-context",
+		RenameClusterRequest{
+			NewClusterName: "renamed-target",
+			Source:         "dynamic_cluster",
+		}, "")
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+
+	afterDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	assert.Equal(t, beforeDisk, afterDisk, "a rejected rename must not mutate the persistence file")
+
+	storedAfter, err := c.KubeConfigStore.GetContext("target-context")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, storedAfter.Source)
+	assert.Equal(t, "target-token", storedAfter.AuthInfo.Token)
+
+	_, err = c.KubeConfigStore.GetContext("renamed-target")
+	assert.Error(t, err, "a rejected rename must not create a cache entry")
+}
+
+func TestRenameClusterRejectsCrossFileNameCollision(t *testing.T) {
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+	config := api.NewConfig()
+	config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+	config.Contexts["target-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "target-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+	beforeDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+
+	c, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
+	original := &kubeconfig.Context{
+		Name: "target-context", KubeConfigPath: persistenceFile,
+		KubeConfigContextName: "target-context", Source: kubeconfig.DynamicCluster,
+		AuthInfo: &api.AuthInfo{Token: "target-token"},
+	}
+	require.NoError(t, c.KubeConfigStore.AddContext(original))
+	other := &kubeconfig.Context{
+		Name: "shared-name", KubeConfigPath: filepath.Join(t.TempDir(), "config"),
+		KubeConfigContextName: "other-context", Source: kubeconfig.KubeConfig,
+		AuthInfo: &api.AuthInfo{Token: "other-token"},
+	}
+	require.NoError(t, c.KubeConfigStore.AddContext(other))
+
+	response := serveDynamicClusterRequest(t, handler, http.MethodPut, "/cluster/target-context",
+		RenameClusterRequest{NewClusterName: "shared-name", Source: "dynamic_cluster"}, "")
+	require.Equal(t, http.StatusConflict, response.Code)
+
+	afterDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	assert.Equal(t, beforeDisk, afterDisk)
+
+	storedOther, err := c.KubeConfigStore.GetContext("shared-name")
+	require.NoError(t, err)
+	assert.Same(t, other, storedOther)
+
+	storedOriginal, err := c.KubeConfigStore.GetContext("target-context")
+	require.NoError(t, err)
+	assert.Same(t, original, storedOriginal)
+}
+
+func TestRenameClusterWaitsForOriginFileLock(t *testing.T) {
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+	config := api.NewConfig()
+	config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+	config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+	config.Contexts["target-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "target-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+	_, handler := newDynamicClusterTestHandler(t, true, persistenceDir)
+	fileLock := flock.New(persistenceFile + ".lock")
+	require.NoError(t, fileLock.Lock())
+
+	req, err := makeJSONReq(http.MethodPut, "/cluster/target-context",
+		RenameClusterRequest{NewClusterName: "renamed-target", Source: "dynamic_cluster"})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+
+	go func() {
+		handler.ServeHTTP(response, req)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("rename completed while the origin file lock was held")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	config.AuthInfos["sibling-user"] = &api.AuthInfo{Token: "sibling-token"}
+	config.Contexts["sibling-context"] = &api.Context{Cluster: "target-cluster", AuthInfo: "sibling-user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+	require.NoError(t, fileLock.Unlock())
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("rename did not finish after the origin file lock was released")
+	}
+
+	require.Equal(t, http.StatusCreated, response.Code)
+
+	updated, err := clientcmd.LoadFromFile(persistenceFile)
+	require.NoError(t, err)
+	assert.Contains(t, updated.Contexts, "sibling-context")
+	info, err := MarshalCustomObject(updated.Contexts["target-context"].Extensions["headlamp_info"], "target-context")
+	require.NoError(t, err)
+	assert.Equal(t, "renamed-target", info.CustomName)
+}
+
+//nolint:funlen // Table verifies transaction rollback for distinct store failures.
+func TestRenameClusterCacheFailureRestoresDiskAndCache(t *testing.T) {
+	tests := []struct {
+		name    string
+		wrap    func(kubeconfig.ContextStore) kubeconfig.ContextStore
+		wantErr string
+	}{
+		{
+			name: "add failure",
+			wrap: func(store kubeconfig.ContextStore) kubeconfig.ContextStore {
+				return &failOnceAddContextStore{ContextStore: store, remaining: 1}
+			},
+			wantErr: "injected context cache add failure",
+		},
+		{
+			name: "read failure after validation",
+			wrap: func(store kubeconfig.ContextStore) kubeconfig.ContextStore {
+				return &failNthGetContextStore{ContextStore: store, failAt: 4}
+			},
+			wantErr: "injected context cache read failure",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			persistenceDir := t.TempDir()
+			persistenceFile := filepath.Join(persistenceDir, "config")
+
+			config := api.NewConfig()
+			config.Clusters["target-cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443"}
+			config.AuthInfos["target-user"] = &api.AuthInfo{Token: "target-token"}
+			config.Contexts["target-context"] = &api.Context{
+				Cluster:  "target-cluster",
+				AuthInfo: "target-user",
+			}
+			require.NoError(t, clientcmd.WriteToFile(*config, persistenceFile))
+
+			beforeDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+			require.NoError(t, err)
+
+			baseStore := kubeconfig.NewContextStore()
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(
+				baseStore, persistenceFile, kubeconfig.DynamicCluster, nil))
+			store := test.wrap(baseStore)
+
+			c := &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						EnableDynamicClusters: true,
+						KubeConfigDir:         persistenceDir,
+						KubeConfigStore:       store,
+					},
+					Cache:            cache.New[interface{}](),
+					TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+					TelemetryHandler: &telemetry.RequestHandler{},
+				},
+			}
+
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/cluster/target-context", nil)
+			ctx, span := otel.Tracer("test").Start(context.Background(), t.Name())
+
+			renameErr := c.handleClusterRename(w, r, "target-context", RenameClusterRequest{
+				NewClusterName: "renamed-target",
+				Source:         "dynamic_cluster",
+			}, ctx, span)
+			span.End()
+
+			require.ErrorContains(t, renameErr, test.wantErr)
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+
+			afterDisk, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+			require.NoError(t, err)
+			assert.Equal(t, beforeDisk, afterDisk, "cache failure must roll back the persistence file")
+
+			stored, err := baseStore.GetContext("target-context")
+			require.NoError(t, err)
+			assert.Equal(t, kubeconfig.DynamicCluster, stored.Source)
+			assert.Equal(t, "target-token", stored.AuthInfo.Token)
+
+			_, err = baseStore.GetContext("renamed-target")
+			assert.Error(t, err)
+		})
+	}
+}
+
+//nolint:funlen // Test verifies source, both files, and cache remain unchanged.
+func TestRenameDynamicClusterRejectsKubeConfigSource(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	trustedFile := filepath.Join(t.TempDir(), "trusted-config")
+	persistenceDir := t.TempDir()
+	persistenceFile := filepath.Join(persistenceDir, "config")
+
+	writeConfig := func(path, server, token string) {
+		config := api.NewConfig()
+		config.Clusters["shared-cluster"] = &api.Cluster{Server: server}
+		config.AuthInfos["shared-user"] = &api.AuthInfo{Token: token}
+		config.Contexts["shared-context"] = &api.Context{
+			Cluster:  "shared-cluster",
+			AuthInfo: "shared-user",
+		}
+		require.NoError(t, clientcmd.WriteToFile(*config, path))
+	}
+
+	writeConfig(trustedFile, "https://trusted.example.com", "trusted-token")
+	writeConfig(persistenceFile, "https://dynamic.example.com", "dynamic-token")
+
+	trustedBefore, err := os.ReadFile(trustedFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	persistenceBefore, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:          true,
+				EnableDynamicClusters: true,
+				KubeConfigPath:        trustedFile,
+				KubeConfigDir:         persistenceDir,
+				KubeConfigStore:       kubeconfig.NewContextStore(),
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+	handler := createHeadlampHandler(newTestHandlerCtx(t), c)
+
+	storedBefore, err := c.KubeConfigStore.GetContext("shared-context")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.DynamicCluster, storedBefore.Source)
+	require.Equal(t, "dynamic-token", storedBefore.AuthInfo.Token)
+
+	response := serveDynamicClusterRequest(t, handler, http.MethodPut, "/cluster/shared-context",
+		RenameClusterRequest{
+			NewClusterName: "renamed-shared",
+			Source:         kubeConfigSource,
+		}, "")
+	require.Equal(t, http.StatusBadRequest, response.Code)
+
+	trustedAfter, err := os.ReadFile(trustedFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	persistenceAfter, err := os.ReadFile(persistenceFile) //nolint:gosec // Test path is isolated in t.TempDir.
+	require.NoError(t, err)
+	assert.Equal(t, trustedBefore, trustedAfter)
+	assert.Equal(t, persistenceBefore, persistenceAfter)
+
+	storedAfter, err := c.KubeConfigStore.GetContext("shared-context")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, storedAfter.Source)
+	assert.Equal(t, "dynamic-token", storedAfter.AuthInfo.Token)
+
+	_, err = c.KubeConfigStore.GetContext("renamed-shared")
+	assert.Error(t, err)
 }
 
 // TestRenameCluster checks the cluster rename functionality.

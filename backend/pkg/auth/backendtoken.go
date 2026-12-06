@@ -40,11 +40,17 @@ func IsBackendTokenProtocolAuthenticated(r *http.Request) bool {
 	return authenticated
 }
 
+// IsBackendTokenRequired reports whether requests must cross the local backend-token boundary.
+func IsBackendTokenRequired(useInCluster bool) bool {
+	return !useInCluster && os.Getenv("HEADLAMP_BACKEND_TOKEN") != ""
+}
+
 // VerifyBackendToken validates an optional desktop credential without writing
 // a response or mutating request state.
 func VerifyBackendToken(useInCluster bool, r *http.Request) error {
 	backendTokenEnv := os.Getenv("HEADLAMP_BACKEND_TOKEN")
-	if useInCluster || backendTokenEnv == "" {
+
+	if !IsBackendTokenRequired(useInCluster) {
 		return nil
 	}
 
@@ -90,7 +96,7 @@ func CheckBackendToken(useInCluster bool, w http.ResponseWriter, r *http.Request
 func NewBackendTokenMiddleware(useInCluster bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if useInCluster || os.Getenv("HEADLAMP_BACKEND_TOKEN") == "" {
+			if !IsBackendTokenRequired(useInCluster) {
 				next.ServeHTTP(w, r)
 				return
 			}

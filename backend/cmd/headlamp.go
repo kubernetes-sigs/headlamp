@@ -87,10 +87,13 @@ const (
 	httpsScheme = "https"
 )
 
+var errClusterNameInUse = errors.New("cluster name already in use")
+
 type HeadlampConfig struct {
 	*headlampconfig.HeadlampConfig
 	proxyURLMu        sync.Mutex
 	statelessCacheMu  sync.Mutex
+	renameCacheMu     sync.Mutex
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
@@ -611,6 +614,237 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 	return cfg.DefaultKubeConfigFile(kubeConfigDir)
 }
 
+// canonicalPath resolves aliases in the existing portion of a path while
+// preserving any suffix that has not been created yet.
+func canonicalPath(name string) (string, error) {
+	resolved, components, err := canonicalPathStart(name)
+	if err != nil {
+		return "", err
+	}
+
+	return resolveCanonicalComponents(name, resolved, components)
+}
+
+func canonicalPathStart(name string) (string, []string, error) {
+	volume := filepath.VolumeName(name)
+	if filepath.IsAbs(name) {
+		return volume + string(os.PathSeparator), splitPathComponents(name[len(volume):]), nil
+	}
+
+	baseName := "."
+	if volume != "" {
+		baseName = volume + "."
+	}
+
+	resolved, err := canonicalWorkingPath(baseName)
+	if err != nil {
+		return "", nil, fmt.Errorf("getting absolute path for %q: %w", name, err)
+	}
+
+	if len(name) > 0 && os.IsPathSeparator(name[0]) {
+		resolved = filepath.VolumeName(resolved) + string(os.PathSeparator)
+	}
+
+	return resolved, splitPathComponents(name[len(volume):]), nil
+}
+
+func canonicalWorkingPath(name string) (string, error) {
+	absolute, err := filepath.Abs(name)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.EvalSymlinks(absolute)
+}
+
+func splitPathComponents(name string) []string {
+	return strings.FieldsFunc(name, func(r rune) bool {
+		return r <= 0xff && os.IsPathSeparator(uint8(r))
+	})
+}
+
+type canonicalPathStep struct {
+	component      string
+	completedAlias string
+}
+
+func canonicalPathSteps(components []string) []canonicalPathStep {
+	steps := make([]canonicalPathStep, 0, len(components))
+	for _, component := range components {
+		steps = append(steps, canonicalPathStep{component: component})
+	}
+
+	return steps
+}
+
+func prependAliasTarget(
+	targetComponents []string, alias string, remaining []canonicalPathStep,
+) []canonicalPathStep {
+	steps := make([]canonicalPathStep, 0, len(targetComponents)+1+len(remaining))
+	steps = append(steps, canonicalPathSteps(targetComponents)...)
+	steps = append(steps, canonicalPathStep{completedAlias: alias})
+
+	return append(steps, remaining...)
+}
+
+func resolveCanonicalComponents(name, resolved string, components []string) (string, error) {
+	steps := canonicalPathSteps(components)
+	activeAliases := make(map[string]struct{})
+
+	for len(steps) > 0 {
+		step := steps[0]
+		steps = steps[1:]
+		if step.completedAlias != "" {
+			delete(activeAliases, step.completedAlias)
+
+			continue
+		}
+
+		switch step.component {
+		case ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+
+			continue
+		}
+
+		next := filepath.Join(resolved, step.component)
+
+		info, err := os.Lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("inspecting path %q: %w", name, err)
+		}
+
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			resolved = next
+
+			continue
+		}
+
+		alias := filepath.Clean(next)
+
+		if _, ok := activeAliases[alias]; ok {
+			return "", fmt.Errorf("path alias cycle while resolving %q", name)
+		}
+
+		activeAliases[alias] = struct{}{}
+
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", fmt.Errorf("reading path alias %q: %w", name, err)
+		}
+
+		resolved, targetComponents, err := canonicalAliasTargetStart(resolved, target)
+		if err != nil {
+			return "", fmt.Errorf("resolving path alias %q: %w", name, err)
+		}
+
+		steps = prependAliasTarget(targetComponents, alias, steps)
+	}
+
+	return filepath.Clean(resolved), nil
+}
+
+func canonicalAliasTargetStart(parent, target string) (string, []string, error) {
+	volume := filepath.VolumeName(target)
+	if filepath.IsAbs(target) {
+		return volume + string(os.PathSeparator), splitPathComponents(target[len(volume):]), nil
+	}
+
+	if len(target) > 0 && os.IsPathSeparator(target[0]) {
+		root := filepath.VolumeName(parent) + string(os.PathSeparator)
+
+		return root, splitPathComponents(target), nil
+	}
+
+	if volume != "" {
+		resolved, err := canonicalWorkingPath(volume + ".")
+		if err != nil {
+			return "", nil, err
+		}
+
+		return resolved, splitPathComponents(target[len(volume):]), nil
+	}
+
+	return parent, splitPathComponents(target), nil
+}
+
+func pathOverlapsPersistenceDir(name, persistenceDir string) (bool, error) {
+	canonicalName, err := canonicalPath(name)
+	if err != nil {
+		return false, err
+	}
+
+	canonicalDir, err := canonicalPath(persistenceDir)
+	if err != nil {
+		return false, err
+	}
+
+	if !strings.EqualFold(filepath.VolumeName(canonicalDir), filepath.VolumeName(canonicalName)) {
+		return false, nil
+	}
+
+	relative, err := filepath.Rel(canonicalDir, canonicalName)
+	if err != nil {
+		return false, fmt.Errorf("comparing kubeconfig path %q with persistence directory %q: %w",
+			name, persistenceDir, err)
+	}
+
+	if relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))) {
+		return true, nil
+	}
+
+	persistenceFile := filepath.Join(persistenceDir, "config")
+	//nolint:gosec // Compares user-configured kubeconfig identity only.
+	nameInfo, nameErr := os.Stat(name)
+	//nolint:gosec // Compares the configured persistence file identity only.
+	persistenceInfo, persistenceErr := os.Stat(persistenceFile)
+
+	if nameErr == nil && persistenceErr == nil {
+		return os.SameFile(nameInfo, persistenceInfo), nil
+	}
+
+	if nameErr != nil && !errors.Is(nameErr, fs.ErrNotExist) {
+		return false, fmt.Errorf("stating kubeconfig path %q: %w", name, nameErr)
+	}
+
+	if persistenceErr != nil && !errors.Is(persistenceErr, fs.ErrNotExist) {
+		return false, fmt.Errorf("stating persistence file %q: %w", persistenceFile, persistenceErr)
+	}
+
+	return false, nil
+}
+
+func (c *HeadlampConfig) validateKubeConfigPersistencePaths() error {
+	if !c.EnableDynamicClusters || c.KubeConfigPath == "" {
+		return nil
+	}
+
+	persistenceDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
+	if err != nil {
+		return fmt.Errorf("getting kubeconfig persistence directory: %w", err)
+	}
+
+	for _, kubeConfigPath := range filepath.SplitList(c.KubeConfigPath) {
+		if kubeConfigPath == "" {
+			continue
+		}
+
+		overlaps, err := pathOverlapsPersistenceDir(kubeConfigPath, persistenceDir)
+		if err != nil {
+			return err
+		}
+
+		if overlaps {
+			return fmt.Errorf("configured kubeconfig path %q overlaps dynamic cluster persistence directory %q",
+				kubeConfigPath, persistenceDir)
+		}
+	}
+
+	return nil
+}
+
 // addPluginRoutes adds plugin routes to a router.
 // It serves plugin list base paths as json at "plugins".
 // It serves plugin static files at "plugins/", "user-plugins/" and "static-plugins/".
@@ -935,6 +1169,15 @@ func loadKubeConfigClusters(config *HeadlampConfig, path string, skipFunc func(k
 	logger.Log(logger.LevelError, map[string]string{"kubeconfig": path}, err, msg)
 }
 
+// dynamicClusterSource returns the source matching the backend's request trust boundary.
+func (c *HeadlampConfig) dynamicClusterSource() int {
+	if auth.IsBackendTokenRequired(c.UseInCluster) {
+		return kubeconfig.TokenProtectedDynamicCluster
+	}
+
+	return kubeconfig.DynamicCluster
+}
+
 // loadDynamicClusters loads clusters that Headlamp itself persists when clusters are added at
 // runtime. That file will only exist once such a cluster has been added, so a missing file is normal.
 func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kubeconfig.Context) bool) {
@@ -949,7 +1192,7 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 		return
 	}
 
-	err := kubeconfig.LoadAndStoreKubeConfigs(config.KubeConfigStore, path, kubeconfig.DynamicCluster, skipFunc)
+	err := kubeconfig.LoadAndStoreKubeConfigs(config.KubeConfigStore, path, config.dynamicClusterSource(), skipFunc)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"kubeconfig": path}, err,
 			"loading the kubeconfig of dynamically added clusters")
@@ -1887,7 +2130,7 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 	}
 
 	if supplied := r.Header.Get("KUBECONFIG"); supplied != "" && c.EnableDynamicClusters {
-		key, kContext, err := resolveStatelessRequestContext(r, supplied)
+		key, kContext, err := c.resolveStatelessRequestContext(r, supplied)
 		if err != nil {
 			logger.Log(logger.LevelWarn, nil, err, "resolving portforward request kubeconfig")
 			http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
@@ -2158,6 +2401,10 @@ func hostValidationMiddleware(listenAddr string, port uint) func(http.Handler) h
 }
 
 func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, error) {
+	if err := config.validateKubeConfigPersistencePaths(); err != nil {
+		return nil, err
+	}
+
 	handler := createHeadlampHandler(ctx, config)
 
 	if err := startClusterDiscovery(ctx, config); err != nil {
@@ -2961,13 +3208,13 @@ func parseCustomNameClusters(contexts []kubeconfig.Context) ([]Cluster, []error)
 }
 
 // parseClusterFromKubeConfig parses the kubeconfig and returns a list of contexts and errors.
-func parseClusterFromKubeConfig(kubeConfigs []string) ([]Cluster, []error) {
+func parseClusterFromKubeConfig(kubeConfigs []string, source int) ([]Cluster, []error) {
 	var clusters []Cluster
 
 	var setupErrors []error
 
 	for _, kubeConfig := range kubeConfigs {
-		contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, kubeconfig.DynamicCluster)
+		contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(kubeConfig, source)
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 			continue
@@ -3157,14 +3404,17 @@ func (c *HeadlampConfig) processClusterRequest(clusterReq ClusterReq) ([]kubecon
 func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.Context, []error) {
 	contexts, contextLoadErrors, err := kubeconfig.LoadContextsFromBase64String(
 		*clusterReq.KubeConfig,
-		kubeconfig.DynamicCluster,
+		c.dynamicClusterSource(),
 	)
 	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
 	if len(contextLoadErrors) == 0 {
 		configPath, err := c.writeKubeConfig(*clusterReq.KubeConfig)
 		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "writing dynamic kubeconfig")
 			setupErrors = append(setupErrors, err)
+
+			return nil, setupErrors
 		} else {
 			for i := range contexts {
 				contexts[i].KubeConfigPath = configPath
@@ -3192,7 +3442,7 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, false)
+	return kubeconfig.LoadContextsFromAPIConfig(conf, c.dynamicClusterSource(), false)
 }
 
 // handleLoadErrors handles the load errors.
@@ -3212,6 +3462,10 @@ func (c *HeadlampConfig) handleLoadErrors(err error, contextLoadErrors []kubecon
 
 // writeKubeConfig persists the kubeconfig and returns its server-selected file path.
 func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error) {
+	if err := c.validateKubeConfigPersistencePaths(); err != nil {
+		return "", err
+	}
+
 	kubeConfigByte, err := base64.StdEncoding.DecodeString(kubeConfigBase64)
 	if err != nil {
 		return "", fmt.Errorf("decoding kubeconfig: %w", err)
@@ -3237,7 +3491,7 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 // addContextsToStore adds the contexts to the store.
 func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setupErrors []error) []error {
 	for i := range contexts {
-		contexts[i].Source = kubeconfig.DynamicCluster
+		contexts[i].Source = c.dynamicClusterSource()
 		if err := c.KubeConfigStore.AddContext(&contexts[i]); err != nil {
 			setupErrors = append(setupErrors, err)
 		}
@@ -3388,75 +3642,132 @@ func (c *HeadlampConfig) handleStatelessClusterRename(w http.ResponseWriter, r *
 	}, nil, "Completed stateless cluster rename")
 }
 
+func setCustomNameExtension(config *api.Config, contextName, newClusterName string) error {
+	contextConfig, ok := config.Contexts[contextName]
+	if !ok {
+		return fmt.Errorf("context %q not found in kubeconfig", contextName)
+	}
+
+	return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
+}
+
 // customNameToExtensions writes the custom name to the Extensions map in the kubeconfig.
 func customNameToExtensions(config *api.Config, contextName, newClusterName, path string) error {
 	return kubeconfig.ModifyConfigFile(path, func(current *api.Config) error {
-		contextConfig, ok := current.Contexts[contextName]
-		if !ok {
-			return fmt.Errorf("context %q not found in kubeconfig", contextName)
-		}
-
-		return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
+		return setCustomNameExtension(current, contextName, newClusterName)
 	}, func(current *api.Config) error {
 		*config = *current
 		return nil
 	})
 }
 
-// updateCustomContextToCache updates the custom context to the cache.
+func loadCustomContexts(config *api.Config, source int) ([]kubeconfig.Context, []error) {
+	contexts, errs := kubeconfig.LoadContextsFromAPIConfig(config, source, false)
+	if len(errs) > 0 {
+		logger.Log(logger.LevelError, nil, errors.Join(errs...), "loading contexts from kubeconfig")
+
+		return nil, errs
+	}
+
+	if len(contexts) == 0 {
+		logger.Log(logger.LevelError, nil, errs, "no contexts found in kubeconfig")
+		errs = append(errs, errors.New("no contexts found in kubeconfig"))
+
+		return nil, errs
+	}
+
+	return contexts, nil
+}
+
+// validateRenameDestination checks the effective cache key before changing the file or store.
+func (c *HeadlampConfig) validateRenameDestination(
+	contexts []kubeconfig.Context, clusterName, contextName string,
+) error {
+	for i := range contexts {
+		candidate := &contexts[i]
+		if candidate.KubeConfigContextName != contextName {
+			continue
+		}
+
+		candidateName := candidate.Name
+		if info := candidate.KubeContext.Extensions["headlamp_info"]; info != nil {
+			customObj, err := MarshalCustomObject(info, contextName)
+			if err != nil {
+				return err
+			}
+
+			if customObj.CustomName != "" {
+				candidateName = customObj.CustomName
+			}
+		}
+
+		if candidateName == clusterName {
+			return nil
+		}
+
+		if _, err := c.KubeConfigStore.GetContext(candidateName); err == nil {
+			return fmt.Errorf("%w: %q", errClusterNameInUse, candidateName)
+		} else if !errors.Is(err, cache.ErrNotFound) {
+			return err
+		}
+
+		return nil
+	}
+
+	return fmt.Errorf("context %q not found in loaded kubeconfig", contextName)
+}
+
+// updateCustomContextToCache replaces only the renamed context in the cache.
 func (c *HeadlampConfig) updateCustomContextToCache(
-	config *api.Config, clusterName, contextName, source string,
+	contexts []kubeconfig.Context,
+	clusterName string,
+	contextName string,
 ) []error {
-	context, ok := config.Contexts[contextName]
-	if !ok {
-		return []error{fmt.Errorf("context %q not found in kubeconfig", contextName)}
-	}
-
-	original, err := c.KubeConfigStore.GetContext(clusterName)
-	exists := err == nil
-
-	if errors.Is(err, cache.ErrNotFound) {
-		// A valid context can be renamed before it has been added to the cache.
-		contextSource := kubeconfig.DynamicCluster
-		if source == kubeConfigSource {
-			contextSource = kubeconfig.KubeConfig
-		}
-
-		original = &kubeconfig.Context{
-			Cluster:               config.Clusters[context.Cluster],
-			AuthInfo:              config.AuthInfos[context.AuthInfo],
-			KubeContext:           context,
-			Source:                contextSource,
-			KubeConfigPath:        context.LocationOfOrigin,
-			KubeConfigContextName: contextName,
-			ClusterID:             fmt.Sprintf("%s+%s", context.LocationOfOrigin, kubeconfig.MakeDNSFriendly(contextName)),
-		}
-	} else if err != nil {
+	if err := c.validateRenameDestination(contexts, clusterName, contextName); err != nil {
 		return []error{err}
 	}
 
-	// Renaming must not discard the source, kubeconfig identity, or other contexts.
-	updated := original.Copy()
-	updated.Name = kubeconfig.MakeDNSFriendly(contextName)
-	updated.KubeContext = context.DeepCopy()
-	updated.KubeConfigContextName = contextName
+	for i := range contexts {
+		if contexts[i].KubeConfigContextName != contextName {
+			continue
+		}
 
-	if err := c.KubeConfigStore.AddContext(updated); err != nil {
-		return []error{err}
-	}
+		candidate := contexts[i]
 
-	if exists && updated.Name != clusterName {
+		original, err := c.KubeConfigStore.GetContext(clusterName)
+		if err != nil && !errors.Is(err, cache.ErrNotFound) {
+			return []error{err}
+		}
+
+		if original != nil {
+			if candidate.KubeConfigPath == "" {
+				candidate.KubeConfigPath = original.KubeConfigPath
+			}
+
+			candidate.ClusterID = original.ClusterID
+		}
+
 		if err := c.KubeConfigStore.RemoveContext(clusterName); err != nil {
 			return []error{err}
 		}
+
+		if err := c.KubeConfigStore.AddContext(&candidate); err != nil {
+			var restoreErr error
+			if original != nil {
+				restoreErr = c.KubeConfigStore.AddContext(original)
+			}
+
+			return []error{errors.Join(err, restoreErr)}
+		}
+
+		return nil
 	}
 
-	return nil
+	return []error{fmt.Errorf("context %q not found in loaded kubeconfig", contextName)}
 }
 
-// getPathAndLoadKubeconfig gets the path of the kubeconfig file and loads it.
+// getPathAndLoadKubeconfig resolves the configured path or the cached context's origin.
 func (c *HeadlampConfig) getPathAndLoadKubeconfig(source, clusterName string) (string, *api.Config, error) {
-	// Get path of kubeconfig from source
 	path, err := c.getKubeConfigPath(source)
 
 	cachedContext, contextErr := c.KubeConfigStore.GetContext(clusterName)
@@ -3466,22 +3777,97 @@ func (c *HeadlampConfig) getPathAndLoadKubeconfig(source, clusterName string) (s
 	}
 
 	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName},
-			err, "getting kubeconfig file")
-
 		return "", nil, err
 	}
 
-	// Load kubeconfig file
 	config, err := clientcmd.LoadFromFile(path)
 	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName},
-			err, "loading kubeconfig file")
-
 		return "", nil, err
 	}
 
 	return path, config, nil
+}
+
+func (c *HeadlampConfig) validateClusterRenameOrigin(clusterName, source string) (int, error) {
+	stored, err := c.KubeConfigStore.GetContext(clusterName)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return http.StatusInternalServerError, fmt.Errorf("loading cluster rename origin: %w", err)
+	}
+
+	if stored == nil {
+		return 0, nil
+	}
+
+	if !stored.CanRename() {
+		return http.StatusBadRequest, errors.New("cluster has no persistent kubeconfig origin")
+	}
+
+	if source != kubeConfigSource {
+		return 0, nil
+	}
+
+	persistenceDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
+	if err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("getting kubeconfig persistence directory: %w", err)
+	}
+
+	overlaps, err := pathOverlapsPersistenceDir(stored.KubeConfigPath, persistenceDir)
+	if err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("validating cluster kubeconfig origin: %w", err)
+	}
+
+	if overlaps {
+		return http.StatusBadRequest, errors.New("dynamic cluster cannot be renamed as a trusted kubeconfig cluster")
+	}
+
+	return 0, nil
+}
+
+func (c *HeadlampConfig) commitClusterRename(
+	path string,
+	config *api.Config,
+	contexts []kubeconfig.Context,
+	clusterName string,
+	contextName string,
+) error {
+	originalData, err := os.ReadFile(path) //nolint:gosec // Path is the configured kubeconfig origin.
+	if err != nil {
+		return fmt.Errorf("snapshotting kubeconfig before rename: %w", err)
+	}
+
+	originalInfo, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stating kubeconfig before rename: %w", err)
+	}
+
+	if err := clientcmd.WriteToFile(*config, path); err != nil {
+		writeErr := fmt.Errorf("writing renamed kubeconfig: %w", err)
+		if restoreErr := restoreKubeConfig(path, originalData, originalInfo.Mode().Perm()); restoreErr != nil {
+			return errors.Join(writeErr, restoreErr)
+		}
+
+		return writeErr
+	}
+
+	cacheErrs := c.updateCustomContextToCache(contexts, clusterName, contextName)
+	if len(cacheErrs) == 0 {
+		return nil
+	}
+
+	if err := restoreKubeConfig(path, originalData, originalInfo.Mode().Perm()); err != nil {
+		cacheErrs = append(cacheErrs, err)
+	}
+
+	return errors.Join(cacheErrs...)
+}
+
+func restoreKubeConfig(path string, data []byte, mode fs.FileMode) error {
+	//nolint:gosec // Restores trusted bytes to their configured origin.
+	if err := os.WriteFile(path, data, mode); err != nil {
+		return fmt.Errorf("restoring kubeconfig after rename failure: %w", err)
+	}
+
+	return nil
 }
 
 // Handler for renaming a cluster.
@@ -3529,61 +3915,113 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Request,
 	clusterName string, reqBody RenameClusterRequest, ctx context.Context, span trace.Span,
 ) error {
-	stored, err := c.KubeConfigStore.GetContext(clusterName)
-	if err == nil && !stored.CanRename() {
-		renameErr := errors.New("cluster has no persistent kubeconfig origin")
-		c.handleError(w, ctx, span, renameErr, "cluster name is managed by its source", http.StatusBadRequest)
+	if status, err := c.validateClusterRenameOrigin(clusterName, reqBody.Source); err != nil {
+		c.handleError(w, ctx, span, err, "failed to validate cluster rename origin", status)
+
+		return err
+	}
+
+	path, err := c.getKubeConfigPath(reqBody.Source)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to get kubeconfig path", http.StatusInternalServerError)
+		return err
+	}
+
+	entered := false
+
+	err = kubeconfig.WithKubeConfigFileLock(path, func() error {
+		entered = true
+
+		return c.handleClusterRenameLocked(w, reqBody, ctx, span, path, clusterName)
+	})
+	if err != nil {
+		if !entered {
+			c.handleError(w, ctx, span, err, "failed to lock kubeconfig file", http.StatusInternalServerError)
+		}
+
+		return err
+	}
+
+	w.WriteHeader(http.StatusCreated)
+	c.getConfig(w, r)
+
+	return nil
+}
+
+func (c *HeadlampConfig) prepareRenameContexts(
+	config *api.Config, contextName string, reqBody RenameClusterRequest,
+) ([]kubeconfig.Context, error) {
+	newClusterName := reqBody.NewClusterName
+	if newClusterName == contextName || newClusterName == kubeconfig.MakeDNSFriendly(contextName) {
+		newClusterName = ""
+	}
+
+	source := c.dynamicClusterSource()
+	if reqBody.Source == kubeConfigSource {
+		source = kubeconfig.KubeConfig
+	}
+
+	if err := setCustomNameExtension(config, contextName, newClusterName); err != nil {
+		return nil, err
+	}
+
+	contexts, errs := loadCustomContexts(config, source)
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
+	return contexts, nil
+}
+
+func (c *HeadlampConfig) handleClusterRenameLocked(w http.ResponseWriter,
+	reqBody RenameClusterRequest, ctx context.Context, span trace.Span, path, clusterName string,
+) error {
+	config, err := clientcmd.LoadFromFile(path)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to load kubeconfig file", http.StatusInternalServerError)
+
+		return err
+	}
+
+	if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) {
+		http.Error(w, "custom name already in use", http.StatusBadRequest)
+
+		renameErr := errors.New("cluster name already in use")
+		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName},
+			renameErr, "cluster name already exists in the kubeconfig")
 
 		return renameErr
 	}
 
-	// Load kubeconfig
-	path, _, err := c.getPathAndLoadKubeconfig(reqBody.Source, clusterName)
+	contextName := findMatchingContextName(config, clusterName)
+
+	// Renaming to the original context name clears the custom name.
+	contexts, err := c.prepareRenameContexts(config, contextName, reqBody)
 	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get kubeconfig file", http.StatusInternalServerError)
+		c.handleError(w, ctx, span, err, "failed to validate renamed context", http.StatusInternalServerError)
+
 		return err
 	}
 
-	var contextName string
+	c.renameCacheMu.Lock()
+	defer c.renameCacheMu.Unlock()
 
-	duplicateName := errors.New("cluster name already in use")
-
-	err = kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
-		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) {
-			return duplicateName
-		}
-
-		contextName = findMatchingContextName(config, clusterName)
-
-		contextConfig, ok := config.Contexts[contextName]
-		if !ok {
-			return fmt.Errorf("context %q not found in kubeconfig", contextName)
-		}
-
-		newClusterName := reqBody.NewClusterName
-		if newClusterName == contextName || newClusterName == kubeconfig.MakeDNSFriendly(contextName) {
-			newClusterName = ""
-		}
-
-		return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
-	}, func(config *api.Config) error {
-		return errors.Join(c.updateCustomContextToCache(config, clusterName, contextName, reqBody.Source)...)
-	})
-	if err != nil {
+	if err := c.validateRenameDestination(contexts, clusterName, contextName); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, duplicateName) {
-			status = http.StatusBadRequest
+		if errors.Is(err, errClusterNameInUse) {
+			status = http.StatusConflict
 		}
 
-		c.handleError(w, ctx, span, err, "failed to rename kubeconfig context", status)
+		c.handleError(w, ctx, span, err, "failed to validate rename destination", status)
 
 		return err
 	}
 
-	// Headers set after WriteHeader are dropped, so set the type getConfig writes first.
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	c.getConfig(w, r)
+	if err := c.commitClusterRename(path, config, contexts, clusterName, contextName); err != nil {
+		c.handleError(w, ctx, span, err, "failed to commit cluster rename", http.StatusInternalServerError)
+
+		return err
+	}
 
 	return nil
 }
