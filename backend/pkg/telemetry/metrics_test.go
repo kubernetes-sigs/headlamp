@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gorilla/mux"
 	tel "github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -472,4 +473,51 @@ func TestInitApplicationMetrics(t *testing.T) {
 	require.NotNil(t, metrics.PluginLoadCount, "PluginLoadCount should be initialized")
 	require.NotNil(t, metrics.PluginDeleteCount, "PluginDeleteCount should be initialized")
 	require.NotNil(t, metrics.ErrorCounter, "ErrorCounter should be initialized")
+}
+
+// TestRequestCounterMiddlewareCountsClusterRequestOnce checks that a request to a
+// cluster route is counted once, with the cluster it was sent to.
+func TestRequestCounterMiddlewareCountsClusterRequestOnce(t *testing.T) {
+	provider, reader := setupTestMeter(t)
+	t.Cleanup(func() {
+		_ = provider.Shutdown(context.Background())
+	})
+
+	metrics, err := tel.NewMetrics()
+	require.NoError(t, err)
+
+	router := mux.NewRouter()
+	router.Use(metrics.RequestCounterMiddleware)
+	router.HandleFunc("/clusters/{clusterName}/version", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("OK"))
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/minikube/version", nil)
+	router.ServeHTTP(httptest.NewRecorder(), req)
+
+	var data metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &data))
+
+	var total int64
+
+	for _, scopeMetrics := range data.ScopeMetrics {
+		for _, m := range scopeMetrics.Metrics {
+			if m.Name != metricRequestCount {
+				continue
+			}
+
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			require.True(t, ok)
+
+			for _, point := range sum.DataPoints {
+				total += point.Value
+
+				cluster, found := point.Attributes.Value("cluster")
+				assert.True(t, found, "request count should carry the cluster attribute")
+				assert.Equal(t, "minikube", cluster.AsString())
+			}
+		}
+	}
+
+	assert.Equal(t, int64(1), total)
 }

@@ -18,10 +18,12 @@ package telemetry
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 
+	"github.com/gorilla/mux"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -140,10 +142,27 @@ func initApplicationMetrics(meter metric.Meter, metrics *Metrics) error {
 	return nil
 }
 
+// requestClusterKey is the context key of the cluster a handler sets for the
+// request count with SetRequestCluster.
+type requestClusterKey struct{}
+
+// SetRequestCluster sets the cluster RequestCounterMiddleware counts the
+// request for, for a route that names the cluster other than with
+// {clusterName}, such as /cluster/{name}. It does nothing outside the
+// middleware.
+func SetRequestCluster(ctx context.Context, cluster string) {
+	if requestCluster, ok := ctx.Value(requestClusterKey{}).(*string); ok {
+		*requestCluster = cluster
+	}
+}
+
 // RequestCounterMiddleware creates HTTP middleware that tracks request metrics.
 func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.ActiveRequestsGauge.Add(r.Context(), 1)
+
+		requestCluster := new(string)
+		r = r.WithContext(context.WithValue(r.Context(), requestClusterKey{}, requestCluster))
 
 		wrapper := newResponseWriter(w)
 
@@ -152,6 +171,18 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 				attribute.String("http.method", r.Method),
 				attribute.String("http.target", r.URL.Path),
 				attribute.Int("http.status_code", wrapper.statusCode),
+			}
+
+			// Cluster routes also carry the cluster name, so requests can be
+			// counted per cluster. This middleware is the only place that counts
+			// requests; handlers must not add to RequestCounter again.
+			cluster := mux.Vars(r)["clusterName"]
+			if cluster == "" {
+				cluster = *requestCluster
+			}
+
+			if cluster != "" {
+				attrs = append(attrs, attribute.String("cluster", cluster))
 			}
 
 			if rec := recover(); rec != nil {
