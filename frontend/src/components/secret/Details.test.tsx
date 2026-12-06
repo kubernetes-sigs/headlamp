@@ -1083,4 +1083,41 @@ describe('SecretDetails', () => {
 
     expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
   });
+
+  it('reconciles unapplied external update C when user discards local edit B back to old', () => {
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old') }, undefined, 'rv-0')
+    );
+
+    // 1. Editor initially contains old
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('old');
+
+    // 2. Local edit to B is preserved while dirty
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // 3. External update C arrives while dirty and does not overwrite B
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('external-C') }, undefined, 'rv-ext-c')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // 4. User discards local edit by returning to old -> editor becomes clean and reconciles to C
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'old' } });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-C');
+
+    // 5. Verify editor is clean on C (subsequent external update D syncs normally)
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('external-D') }, undefined, 'rv-ext-d')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-D');
+  });
 });

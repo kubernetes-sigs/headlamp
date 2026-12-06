@@ -60,6 +60,7 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
   const lastResourceVersionRef = React.useRef<string | undefined>(item.metadata?.resourceVersion);
   const pendingSavedDataRef = React.useRef<Record<string, string> | null>(null);
   const pendingSavedRVRef = React.useRef<string | undefined>(undefined);
+  const unappliedExternalDataRef = React.useRef<Record<string, string> | null>(null);
   const inFlightSavesRef = React.useRef<Map<number, Record<string, string>>>(new Map());
   const supersededRevisionsRef = React.useRef<Set<string>>(new Set());
   const saveSeqRef = React.useRef(0);
@@ -68,6 +69,21 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
     const newData = _.cloneDeep(item.data || {});
     const newRV = item.metadata?.resourceVersion;
     const prevRV = lastResourceVersionRef.current;
+
+    if (
+      !isDirty &&
+      unappliedExternalDataRef.current !== null &&
+      _.isEqual(newData, lastItemDataRef.current)
+    ) {
+      const externalData = unappliedExternalDataRef.current;
+      unappliedExternalDataRef.current = null;
+      pendingSavedDataRef.current = null;
+      pendingSavedRVRef.current = undefined;
+      dataRef.current = externalData;
+      setData(externalData);
+      lastDataRef.current = externalData;
+      return;
+    }
 
     // resourceVersion is an opaque string; only treat identical versions with
     // identical data as unchanged without assuming numeric or lexicographic order.
@@ -90,6 +106,7 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
     ) {
       pendingSavedDataRef.current = null;
       pendingSavedRVRef.current = undefined;
+      unappliedExternalDataRef.current = null;
       if (newRV) {
         lastResourceVersionRef.current = newRV;
       }
@@ -116,9 +133,12 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
     if (!isDirty) {
       pendingSavedDataRef.current = null;
       pendingSavedRVRef.current = undefined;
+      unappliedExternalDataRef.current = null;
       dataRef.current = newData;
       setData(newData);
       lastDataRef.current = newData;
+    } else {
+      unappliedExternalDataRef.current = _.cloneDeep(newData);
     }
   }, [item, isDirty]);
 
@@ -176,6 +196,7 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
             }
             lastDataRef.current = savedData;
             pendingSavedRVRef.current = updatedResourceVersion;
+            unappliedExternalDataRef.current = null;
             setIsDirty(!_.isEqual(dataRef.current, savedData));
           },
           onError: () => {
