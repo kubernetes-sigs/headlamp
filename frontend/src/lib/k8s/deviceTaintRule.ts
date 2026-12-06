@@ -45,7 +45,7 @@ export interface DeviceTaintRuleSpec {
 }
 
 export interface DeviceTaintRuleStatus {
-  conditions?: KubeCondition[];
+  conditions?: (KubeCondition & { observedGeneration?: number })[];
 }
 
 export interface KubeDeviceTaintRule extends KubeObjectInterface {
@@ -56,10 +56,10 @@ export interface KubeDeviceTaintRule extends KubeObjectInterface {
 class DeviceTaintRule extends KubeObject<KubeDeviceTaintRule> {
   static kind = 'DeviceTaintRule';
   static apiName = 'devicetaintrules';
-  static apiVersion = 'resource.k8s.io/v1';
+  static apiVersion = ['resource.k8s.io/v1', 'resource.k8s.io/v1beta2', 'resource.k8s.io/v1alpha3'];
   static isNamespaced = false;
 
-  /** Whether the cluster serves the stable DeviceTaintRule API. */
+  /** Whether the cluster serves any supported DeviceTaintRule API. */
   static isEnabled(cluster: string): Promise<boolean> {
     return isResourceServed(cluster, DeviceTaintRule.apiVersion, DeviceTaintRule.apiName);
   }
@@ -99,7 +99,13 @@ class DeviceTaintRule extends KubeObject<KubeDeviceTaintRule> {
   }
 
   get evictionCondition(): KubeCondition | undefined {
-    return this.status?.conditions?.find(condition => condition.type === 'EvictionInProgress');
+    return this.status?.conditions?.find(
+      condition =>
+        condition.type === 'EvictionInProgress' &&
+        (condition.observedGeneration === undefined ||
+          this.metadata.generation === undefined ||
+          condition.observedGeneration === this.metadata.generation)
+    );
   }
 
   get evictionInProgress(): boolean | undefined {

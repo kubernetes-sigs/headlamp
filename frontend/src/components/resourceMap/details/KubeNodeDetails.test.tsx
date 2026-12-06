@@ -85,6 +85,7 @@ vi.mock('../../podDisruptionBudget/Details', () => ({
 vi.mock('../../podGroup/Details', () => ({ default: makeDetails('PodGroup') }));
 vi.mock('../../priorityClass/Details', () => ({ default: makeDetails('PriorityClass') }));
 vi.mock('../../device/DeviceClassDetails', () => ({ default: makeDetails('DeviceClass') }));
+vi.mock('../../device/DeviceTaintRuleDetails', () => ({ default: makeDetails('DeviceTaintRule') }));
 vi.mock('../../device/ResourceClaimDetails', () => ({ default: makeDetails('ResourceClaim') }));
 vi.mock('../../device/ResourceClaimTemplateDetails', () => ({
   default: makeDetails('ResourceClaimTemplate'),
@@ -145,6 +146,7 @@ const dispatchCases = [
   ['PodDisruptionBudget', 'PodDisruptionBudget'],
   ['PriorityClass', 'PriorityClass'],
   ['DeviceClass', 'DeviceClass'],
+  ['DeviceTaintRule', 'DeviceTaintRule'],
   ['ResourceClaim', 'ResourceClaim'],
   ['ResourceClaimTemplate', 'ResourceClaimTemplate'],
   ['ResourceSlice', 'ResourceSlice'],

@@ -44,7 +44,11 @@ const makeRule = (rule: Partial<KubeDeviceTaintRule> = {}) =>
 
 describe('DeviceTaintRule', () => {
   it('is a cluster scoped resource.k8s.io resource', () => {
-    expect(DeviceTaintRule.apiVersion).toBe('resource.k8s.io/v1');
+    expect(DeviceTaintRule.apiVersion).toEqual([
+      'resource.k8s.io/v1',
+      'resource.k8s.io/v1beta2',
+      'resource.k8s.io/v1alpha3',
+    ]);
     expect(DeviceTaintRule.apiName).toBe('devicetaintrules');
     expect(DeviceTaintRule.isNamespaced).toBe(false);
     expect(DeviceTaintRule.apiGroupName).toBe('resource.k8s.io');
@@ -102,6 +106,25 @@ describe('DeviceTaintRule', () => {
     ).toBeUndefined();
   });
 
+  it('ignores an eviction condition from an earlier generation', () => {
+    const rule = makeRule({
+      metadata: { ...makeRule().metadata, generation: 2 },
+      status: {
+        conditions: [
+          {
+            type: 'EvictionInProgress',
+            status: 'False',
+            observedGeneration: 1,
+            lastProbeTime: null,
+          },
+        ],
+      },
+    });
+
+    expect(rule.evictionCondition).toBeUndefined();
+    expect(rule.evictionInProgress).toBeUndefined();
+  });
+
   describe('isEnabled', () => {
     beforeEach(() => mockRequest.mockReset());
 
@@ -113,9 +136,23 @@ describe('DeviceTaintRule', () => {
     });
 
     it('is false when the cluster does not serve DeviceTaintRule', async () => {
-      mockRequest.mockRejectedValueOnce(new Error('404'));
+      mockRequest.mockResolvedValue({ resources: [] });
 
       await expect(DeviceTaintRule.isEnabled('legacy')).resolves.toBe(false);
+      expect(mockRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(['v1beta2', 'v1alpha3'])('discovers rules served only at %s', async version => {
+      mockRequest.mockImplementation((path?: string) =>
+        Promise.resolve({
+          resources: path?.endsWith(version) ? [{ name: 'devicetaintrules' }] : [],
+        })
+      );
+
+      await expect(DeviceTaintRule.isEnabled('legacy')).resolves.toBe(true);
+      expect(mockRequest).toHaveBeenCalledWith(`/apis/resource.k8s.io/${version}`, {
+        cluster: 'legacy',
+      });
     });
   });
 });
