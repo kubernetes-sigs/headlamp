@@ -53,6 +53,8 @@ type broadcastCookieInfo struct {
 // ignored. Reassembling the value and path lets tests assert that the broadcast
 // carried the exact source token, scoped to the target cluster — not merely that
 // some cookie was set for the cluster.
+//
+//nolint:funlen // Reassembles both legacy and generation-encoded cookie families.
 func broadcastCookies(t *testing.T, w *httptest.ResponseRecorder) map[string]broadcastCookieInfo {
 	t.Helper()
 
@@ -83,7 +85,31 @@ func broadcastCookies(t *testing.T, w *httptest.ResponseRecorder) map[string]bro
 			}
 		}
 
-		chunks[name] = append(chunks[name], chunk{idx: idx, val: ck.Value})
+		if marker := strings.LastIndex(name, ".v"); marker >= 0 {
+			name = name[:marker]
+		}
+
+		if marker := strings.LastIndex(name, ".s"); marker >= 0 {
+			name = name[:marker]
+		}
+
+		if marker := strings.LastIndex(name, ".current"); marker >= 0 {
+			name = name[:marker]
+		}
+
+		if marker := strings.LastIndex(name, ".login"); marker >= 0 {
+			name = name[:marker]
+		}
+
+		value := ck.Value
+		if idx == 0 {
+			if marker, ok := strings.CutPrefix(value, "headlamp-token-version:"); ok &&
+				len(marker) > 20 && marker[20] == ':' {
+				value = marker[21:]
+			}
+		}
+
+		chunks[name] = append(chunks[name], chunk{idx: idx, val: value})
 		paths[name] = ck.Path
 	}
 

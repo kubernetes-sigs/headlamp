@@ -526,6 +526,10 @@ func TestEncodeResponse(t *testing.T) {
 			headers: map[string]string{"Set-Cookie": "session=1"},
 		},
 		{
+			name: "authorization", status: http.StatusOK, body: podList,
+			headers: map[string]string{"Authorization": "Bearer user-token"},
+		},
+		{
 			name: "vary on credentials", status: http.StatusOK, body: podList,
 			headers: map[string]string{"Vary": "Authorization"},
 		},
