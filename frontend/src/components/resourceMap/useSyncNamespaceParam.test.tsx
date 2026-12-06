@@ -103,4 +103,15 @@ describe('useSyncNamespaceParam', () => {
     expect(store.getState().filter.namespaces).toEqual(new Set());
     expect(localStorage.getItem(STORAGE_KEY)).toBe(JSON.stringify([]));
   });
+
+  it('should not change the namespace filter when disabled', () => {
+    const store = createTestStore(['default']);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(['default']));
+
+    const wrapper = createWrapper(store, '/c/test-cluster/map?namespace=kube-system');
+    renderHook(() => useSyncNamespaceParam(false), { wrapper });
+
+    expect(store.getState().filter.namespaces).toEqual(new Set(['default']));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(JSON.stringify(['default']));
+  });
 });
