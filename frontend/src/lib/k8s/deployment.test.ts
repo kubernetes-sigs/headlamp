@@ -16,6 +16,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { resetAccessibleNamespaces } from '../queryClient';
 import { jsonPatch } from './api/v1/clusterRequests';
 import Deployment from './deployment';
 import ReplicaSet from './replicaSet';
@@ -133,6 +134,25 @@ describe('Deployment class', () => {
     const cached = await dep.getRevisionHistory();
     expect(cached).toBe(history);
     expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it('does not reuse the cached revision history after the identity changes', async () => {
+    const listing = (items: ReplicaSet[]) => (cb: any) => async () => {
+      setTimeout(() => cb(items), 0);
+      return vi.fn();
+    };
+    const spy = vi
+      .spyOn(ReplicaSet, 'apiList')
+      .mockImplementation(listing([makeReplicaSet('rs1', 'dep-uid', '1')]));
+    const dep = makeDeployment();
+    expect(await dep.getRevisionHistory()).toHaveLength(1);
+
+    resetAccessibleNamespaces('test-cluster');
+    spy.mockImplementation(listing([]));
+
+    expect(await dep.getRevisionHistory()).toEqual([]);
+    expect(spy).toHaveBeenCalledTimes(2);
     spy.mockRestore();
   });
 

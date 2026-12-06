@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getClusterIdentityGeneration } from '../queryClient';
 import { jsonPatch } from './api/v1/clusterRequests';
 import { getApiRoot } from './api/v1/formatUrl';
 import type { KubeContainer, LabelSelector } from './cluster';
@@ -48,7 +49,11 @@ class DaemonSet extends KubeObject<KubeDaemonSet> {
   static apiName = 'daemonsets';
   static apiVersion = 'apps/v1';
   static isNamespaced = true;
-  private revisionHistoryCache?: { resourceVersion?: string; history: RevisionInfo[] };
+  private revisionHistoryCache?: {
+    resourceVersion?: string;
+    identityGeneration: string;
+    history: RevisionInfo[];
+  };
 
   get spec() {
     return this.jsonData.spec;
@@ -248,8 +253,15 @@ class DaemonSet extends KubeObject<KubeDaemonSet> {
    */
   async getRevisionHistory(): Promise<RevisionInfo[]> {
     const resourceVersion = this.metadata?.resourceVersion;
+    // The history is what the current user may list, so it is not reused after their
+    // identity for the cluster changes.
+    const identityGeneration = getClusterIdentityGeneration(this.cluster);
     const cachedHistory = this.revisionHistoryCache;
-    if (cachedHistory && cachedHistory.resourceVersion === resourceVersion) {
+    if (
+      cachedHistory &&
+      cachedHistory.resourceVersion === resourceVersion &&
+      cachedHistory.identityGeneration === identityGeneration
+    ) {
       return cachedHistory.history;
     }
 
@@ -278,6 +290,7 @@ class DaemonSet extends KubeObject<KubeDaemonSet> {
 
     this.revisionHistoryCache = {
       resourceVersion,
+      identityGeneration,
       history,
     };
 
