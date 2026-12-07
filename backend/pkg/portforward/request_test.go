@@ -2,7 +2,10 @@
 package portforward
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +19,10 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -146,6 +151,235 @@ func testPortForwardOwnerKey(t *testing.T, store kubeconfig.ContextStore,
 	require.NoError(t, err)
 
 	return portForwardOwnerKey(contextKey, kContext.Cluster, user)
+}
+
+// TestPortForwardExchangesRequestToken checks that with a token exchange, as
+// for STS, the SelfSubjectReview, and so the session owner, use the exchanged
+// token, and that a started forward gets a token source that exchanges the
+// original token again, as the exchanged one can expire while it runs.
+func TestPortForwardExchangesRequestToken(t *testing.T) { //nolint:funlen // Exchange, start and renewal.
+	upstream := newPortForwardTestAPI(t)
+	store := portForwardTestStore(t, upstream.server.URL)
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var exchanged []string
+
+	exchange := TokenExchange(func(_ context.Context, token string) (string, error) {
+		exchanged = append(exchanged, token)
+		if token != "subject" {
+			return "", errors.New("rejected")
+		}
+
+		return "alice", nil
+	})
+
+	serve := func(token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodGet,
+			"/clusters/shared/portforward/list", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+		response := httptest.NewRecorder()
+
+		RequestHandler(store, sessions, false, false, "shared", response, request)
+
+		return response
+	}
+
+	// The cluster only accepts alice's exchanged token.
+	response := serve("subject")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, []string{"subject"}, exchanged)
+
+	response = serve("rejected")
+	require.NotEqual(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), "STS token exchange failed")
+
+	// A forward's cluster requests exchange the original token again, as they
+	// can outlive the exchanged one. The test cluster stops this one before it
+	// allocates a real forward.
+	exchanged = nil
+	start := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodPost,
+		"/clusters/shared/portforward", strings.NewReader(`{"namespace":"default","pod":"web","targetPort":"80"}`))
+	start.Header.Set("Authorization", "Bearer subject")
+	start = mux.SetURLVars(start, map[string]string{"clusterName": "shared"})
+	RequestHandler(store, sessions, false, false, "shared", httptest.NewRecorder(), start)
+	require.Greater(t, len(exchanged), 1, "the forward should get a token source")
+
+	request := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodPost,
+		"/clusters/shared/portforward", nil)
+	request.Header.Set("Cookie", "headlamp-auth-shared.0=subject")
+
+	exchangedRequest, token, err := exchangeRequestToken(request, "subject")
+	require.NoError(t, err)
+	require.Equal(t, "alice", token)
+	require.Equal(t, "Bearer alice", exchangedRequest.Header.Get("Authorization"))
+	require.Empty(t, exchangedRequest.Header.Get("Cookie"))
+	require.NotEmpty(t, request.Header.Get("Cookie"), "the original request should be unchanged")
+
+	tokenSource := requestTokenSource(exchangedRequest.Context())
+	require.NotNil(t, tokenSource)
+
+	exchanged = nil
+	token, err = tokenSource(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "alice", token)
+	require.Equal(t, []string{"subject"}, exchanged)
+}
+
+// TestPortForwardStartKeepsExchangeErrorStatus checks that an exchange the STS
+// rejects while the forward starts, after the request's own exchange worked,
+// gets the exchange's status and a generic message rather than a 500.
+func TestPortForwardStartKeepsExchangeErrorStatus(t *testing.T) {
+	upstream := newPortForwardTestAPI(t)
+	store := portForwardTestStore(t, upstream.server.URL)
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var exchanges int
+
+	exchange := TokenExchange(func(_ context.Context, _ string) (string, error) {
+		exchanges++
+		if exchanges == 1 {
+			return "alice", nil
+		}
+
+		return "", &auth.STSError{StatusCode: http.StatusUnauthorized, Message: "STS token exchange failed"}
+	})
+
+	start := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodPost,
+		"/clusters/shared/portforward", strings.NewReader(`{"namespace":"default","pod":"web","targetPort":"80"}`))
+	start.Header.Set("Authorization", "Bearer subject")
+	start = mux.SetURLVars(start, map[string]string{"clusterName": "shared"})
+	response := httptest.NewRecorder()
+
+	RequestHandler(store, sessions, false, false, "shared", response, start)
+
+	require.Greater(t, exchanges, 1, "the forward's start should exchange the token again")
+	require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
+	require.Equal(t, "STS token exchange failed\n", response.Body.String())
+}
+
+// TestPortForwardDialKeepsExchangeErrorStatus checks that an exchange the STS
+// rejects when the forward dials, after the request's own exchange and the
+// permission review worked, gets the exchange's status rather than a 500, though
+// client-go reports the failed dial as text.
+func TestPortForwardDialKeepsExchangeErrorStatus(t *testing.T) {
+	var reviewed atomic.Bool
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+			review := authenticationv1.SelfSubjectReview{}
+			review.APIVersion, review.Kind = "authentication.k8s.io/v1", "SelfSubjectReview"
+			review.Status.UserInfo = authenticationv1.UserInfo{Username: "alice", UID: "alice-id"}
+			assert.NoError(t, json.NewEncoder(w).Encode(review))
+		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			review := authorizationv1.SelfSubjectAccessReview{}
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			review.Status.Allowed = true
+
+			reviewed.Store(true)
+			assert.NoError(t, json.NewEncoder(w).Encode(review))
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	store := portForwardTestStore(t, upstream.URL)
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	// The STS turns the token down once the permission review is done, so for the dial.
+	exchange := TokenExchange(func(context.Context, string) (string, error) {
+		if reviewed.Load() {
+			return "", &auth.STSError{StatusCode: http.StatusForbidden, Message: "STS token exchange failed"}
+		}
+
+		return "alice", nil
+	})
+
+	start := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodPost,
+		"/clusters/shared/portforward", strings.NewReader(`{"namespace":"default","pod":"web","targetPort":"80"}`))
+	start.Header.Set("Authorization", "Bearer subject")
+	start = mux.SetURLVars(start, map[string]string{"clusterName": "shared"})
+	response := httptest.NewRecorder()
+
+	RequestHandler(store, sessions, false, false, "shared", response, start)
+
+	require.True(t, reviewed.Load(), "the forward should get past the permission review")
+	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	require.Equal(t, "STS token exchange failed\n", response.Body.String())
+}
+
+// TestRecordSTSErrorsKeepsTheLatestOutcome checks that the recorder holds the STS
+// error of the token source's latest call only, so a later success clears it.
+func TestRecordSTSErrorsKeepsTheLatestOutcome(t *testing.T) {
+	stsErr := &auth.STSError{StatusCode: http.StatusUnauthorized, Message: "STS token exchange failed"}
+
+	var (
+		next error
+		last atomic.Pointer[auth.STSError]
+	)
+
+	tokenSource := recordSTSErrors(func(context.Context) (string, error) {
+		return "token", next
+	}, &last)
+
+	next = fmt.Errorf("getting token: %w", stsErr)
+	_, err := tokenSource(t.Context())
+	require.Error(t, err)
+	require.Same(t, stsErr, last.Load())
+
+	next = errors.New("connection refused")
+	_, err = tokenSource(t.Context())
+	require.Error(t, err)
+	require.Nil(t, last.Load(), "a later failure of another kind should clear the STS error")
+
+	next = fmt.Errorf("getting token: %w", stsErr)
+	_, _ = tokenSource(t.Context())
+	next = nil
+	_, err = tokenSource(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, last.Load(), "a later success should clear the STS error")
+}
+
+// TestPortForwardDoesNotExchangeOtherAuthorizationSchemes checks that the
+// credentials of a non-Bearer scheme aren't sent to the STS, while a bare token,
+// as an auth proxy header can hold, still is.
+func TestPortForwardDoesNotExchangeOtherAuthorizationSchemes(t *testing.T) {
+	var exchanged []string
+
+	exchange := TokenExchange(func(_ context.Context, token string) (string, error) {
+		exchanged = append(exchanged, token)
+
+		return "exchanged", nil
+	})
+
+	exchangeAuthorization := func(authorization string) error {
+		request := httptest.NewRequestWithContext(WithTokenExchange(t.Context(), exchange), http.MethodGet,
+			"/clusters/shared/portforward/list", nil)
+		request.Header.Set("Authorization", authorization)
+
+		_, _, err := exchangeRequestToken(request, auth.BearerTokenValue(authorization))
+
+		return err
+	}
+
+	err := exchangeAuthorization("Basic dXNlcjpwYXNz")
+	require.Error(t, err)
+	require.Equal(t, http.StatusUnauthorized, auth.GetSTSErrorStatusCode(err))
+	require.Empty(t, exchanged)
+
+	require.NoError(t, exchangeAuthorization("bare-token"))
+	require.NoError(t, exchangeAuthorization("Bearer bearer-token"))
+	require.Equal(t, []string{"bare-token", "bearer-token"}, exchanged)
 }
 
 //nolint:funlen // Exercises real HTTP requests, upstream authentication, and session-control isolation together.

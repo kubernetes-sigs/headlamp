@@ -1308,8 +1308,11 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "anon-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, anonCfg)
-	_, err = h.getReleaseStatus("install", "anon-rel")
-	require.Error(t, err)
+	// InstallRelease has already reported the install as processing, so a failed
+	// check must replace that status, or the client waits for it forever.
+	anonStatus, err := h.getReleaseStatus("install", "anon-rel")
+	require.NoError(t, err)
+	assert.Equal(t, failed, anonStatus.Status)
 
 	rel := &release.Release{
 		Name:      "existing-rel",
