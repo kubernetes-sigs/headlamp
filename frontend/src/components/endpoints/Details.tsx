@@ -105,7 +105,9 @@ export default function EndpointDetails(props: {
                               },
                             },
                           ]}
-                          reflectInURL="addresses"
+                          // Each subset has its own tables, so give each one its own URL
+                          // keys. Shared keys would make the tables share one page.
+                          reflectInURL={`subset${i + 1}.addresses`}
                         />
                         <SectionHeader noPadding title={t('Ports')} headerStyle="label" />
                         <SimpleTable
@@ -128,7 +130,7 @@ export default function EndpointDetails(props: {
                             },
                           ]}
                           defaultSortingColumn={1}
-                          reflectInURL="ports"
+                          reflectInURL={`subset${i + 1}.ports`}
                         />
                       </SectionBox>
                     ))
