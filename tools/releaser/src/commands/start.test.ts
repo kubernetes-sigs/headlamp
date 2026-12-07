@@ -279,7 +279,7 @@ test('start succeeds with clean index and leaves unrelated unstaged and untracke
   startRelease('1.2.3', {
     runCommand: (command, cwd) => {
       executed.push(command);
-      if (command === 'npm install --package-lock=true') {
+      if (command === 'npm install --package-lock=true --lockfile-version=3') {
         fs.writeFileSync(
           path.join(cwd, 'package-lock.json'),
           JSON.stringify({ version: '1.2.3', lockfileVersion: 3, packages: { '': { version: '1.2.3' } } }, null, 2) + '\n'
@@ -293,7 +293,10 @@ test('start succeeds with clean index and leaves unrelated unstaged and untracke
     },
   });
 
-  assert.deepEqual(executed, ['npm install --package-lock=true', 'make helm-update-template-version']);
+  assert.deepEqual(executed, [
+    'npm install --package-lock=true --lockfile-version=3',
+    'make helm-update-template-version',
+  ]);
   assert.equal(git('branch', '--show-current').trim(), 'hl-rc-1.2.3');
   const committed = git('diff-tree', '--no-commit-id', '--name-status', '-r', '-z', 'HEAD')
     .split('\0')
@@ -330,10 +333,15 @@ test('start refuses to commit if unrelated work is staged during preparation', t
     () =>
       startRelease('1.2.3', {
         runCommand: (command, cwd) => {
-          if (command === 'npm install --package-lock=true') {
+          if (command === 'npm install --package-lock=true --lockfile-version=3') {
             fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ version: '1.2.3', packages: { '': { version: '1.2.3' } } }));
             fs.writeFileSync(lateFile, 'staged mid-release\n');
             git('add', 'unrelated note.txt');
+          } else if (command === 'make helm-update-template-version') {
+            fs.writeFileSync(
+              path.join(cwd, 'charts', 'headlamp', 'tests', 'expected_templates', 'deploy.yaml'),
+              'version: 1.2.3\n'
+            );
           }
         },
       }),
@@ -408,19 +416,25 @@ test('preflight ignores more than one MiB of unrelated untracked paths', t => {
 });
 
 
-test('start overrides package-lock=false when updating the real npm lockfile', t => {
+test('start overrides package-lock=false and lockfile-version=1 when updating the real npm lockfile', t => {
   const { repo, git } = setupReleaseFixtureRepo(t);
-  fs.writeFileSync(path.join(repo, 'app/.npmrc'), 'package-lock=false\n');
+  fs.writeFileSync(path.join(repo, 'app/.npmrc'), 'package-lock=false\nlockfile-version=1\n');
   t.mock.method(console, 'log', () => {});
   startRelease('1.2.3', { runCommand: (command, cwd) => {
     if (command.startsWith('npm ')) {
-      assert.equal(command, 'npm install --package-lock=true');
-      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--ignore-scripts', '--offline'], {
+      assert.equal(command, 'npm install --package-lock=true --lockfile-version=3');
+      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--lockfile-version=3', '--ignore-scripts', '--offline'], {
         cwd, stdio: 'pipe', shell: process.platform === 'win32',
       });
+    } else if (command === 'make helm-update-template-version') {
+      fs.writeFileSync(
+        path.join(cwd, 'charts', 'headlamp', 'tests', 'expected_templates', 'deploy.yaml'),
+        'version: 1.2.3\n'
+      );
     }
   }});
   const lock = JSON.parse(fs.readFileSync(path.join(repo, 'app/package-lock.json'), 'utf8'));
+  assert.equal(lock.lockfileVersion, 3);
   assert.equal(lock.version, '1.2.3');
   assert.equal(lock.packages[''].version, '1.2.3');
   assert.equal(git('ls-tree', '--name-only', 'HEAD', 'app/.npmrc'), '');
@@ -440,14 +454,40 @@ for (const stale of ['unchanged', 'root package', 'dry-run']) {
     assert.throws(() => startRelease('1.2.3', { runCommand: (command, cwd) => {
       commands.push(command);
       if (stale === 'dry-run') {
-        execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--ignore-scripts', '--offline'], { cwd, stdio: 'pipe', shell: process.platform === 'win32' });
+        execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--package-lock=true', '--lockfile-version=3', '--ignore-scripts', '--offline'], { cwd, stdio: 'pipe', shell: process.platform === 'win32' });
       }
       if (stale === 'root package') {
         fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ version: '1.2.3', packages: { '': { version: '1.0.0' } } }));
       }
     }}), error => error === stopped);
-    assert.deepEqual(commands, ['npm install --package-lock=true']);
+    assert.deepEqual(commands, ['npm install --package-lock=true --lockfile-version=3']);
     assert.equal(git('rev-parse', 'HEAD'), before);
     assert.match(errors.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /did not update app\/package-lock.json/);
   });
 }
+
+test('start refuses a successful make command leaving Helm fixtures unchanged', t => {
+  const { git } = setupReleaseFixtureRepo(t);
+  const before = git('rev-parse', 'HEAD');
+  t.mock.method(console, 'log', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  const stopped = new Error('exit');
+  t.mock.method(process, 'exit', () => { throw stopped; });
+  const commands: string[] = [];
+  assert.throws(() => startRelease('1.2.3', { runCommand: (command, cwd) => {
+    commands.push(command);
+    if (command.startsWith('npm ')) {
+      fs.writeFileSync(
+        path.join(cwd, 'package-lock.json'),
+        JSON.stringify({ version: '1.2.3', lockfileVersion: 3, packages: { '': { version: '1.2.3' } } })
+      );
+    }
+    // Simulate MAKEFLAGS=-n exiting 0 without updating expected_templates.
+  }}), error => error === stopped);
+  assert.deepEqual(commands, [
+    'npm install --package-lock=true --lockfile-version=3',
+    'make helm-update-template-version',
+  ]);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+  assert.match(errors.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /Helm expected template.*was not updated to 1\.2\.3/);
+});

@@ -164,8 +164,12 @@ function chartExclusionMatcher(repoRoot: string): (file: string) => boolean {
   if (patterns.some(rule => /[!\[\]\\]/.test(rule) || rule.includes('**'))) return () => false;
   patterns.push('templates/.?*'); // Helm adds this default even without .helmignore.
   return file => {
-  if (!file.startsWith('charts/headlamp/templates/') && !file.startsWith('charts/headlamp/charts/')) return false;
-  const relative = file.slice('charts/headlamp/'.length);
+    if (!file.startsWith('charts/headlamp/templates/') && !file.startsWith('charts/headlamp/charts/')) return false;
+    const stat = fs.lstatSync(path.join(repoRoot, file), { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink()) {
+      return false;
+    }
+    const relative = file.slice('charts/headlamp/'.length);
   const parts = relative.split('/');
   return parts.some((_, index) => {
     const name = parts.slice(0, index + 1).join('/');
@@ -233,6 +237,12 @@ export function assertCleanReleasePreflight(repoRoot: string): void {
       `Existing changes detected in release-managed paths or Helm inputs (${conflictingReleasePaths.join(', ')}). ` +
         'Finish or back up these changes before starting a release so they are not overwritten or swept into the release commit.'
     );
+  }
+
+  const lockfilePath = path.join(repoRoot, 'app', 'package-lock.json');
+  const lockfileStat = fs.lstatSync(lockfilePath, { throwIfNoEntry: false });
+  if (lockfileStat && !lockfileStat.isFile()) {
+    throw new Error('app/package-lock.json must be a regular file or absent before starting a release.');
   }
 }
 

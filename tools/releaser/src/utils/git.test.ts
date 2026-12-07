@@ -246,6 +246,14 @@ describe('commitVersionChange staged-change guard', () => {
     fs.writeFileSync('charts/headlamp/templates/.scratch', 'not rendered');
     assert.doesNotThrow(() => assertCleanReleasePreflight(repo));
   });
+  it('rejects symlinks in templates even when matching .helmignore', { skip: process.platform === 'win32' }, () => {
+    fs.writeFileSync('charts/headlamp/.helmignore', '*.tmp\n');
+    gitInRepo('add', 'charts/headlamp/.helmignore');
+    gitInRepo('commit', '-qm', 'Ignore tmp files');
+    fs.mkdirSync('charts/headlamp/templates', { recursive: true });
+    fs.symlinkSync('missing-target', 'charts/headlamp/templates/dangling.tmp');
+    assert.throws(() => assertCleanReleasePreflight(repo), /templates\/dangling\.tmp/);
+  });
   it('still rejects tracked chart changes even if Helm ignores them', () => {
     fs.mkdirSync('charts/headlamp/templates', { recursive: true });
     fs.writeFileSync('charts/headlamp/templates/.scratch', 'original');
@@ -289,6 +297,13 @@ describe('commitVersionChange staged-change guard', () => {
     fs.writeFileSync('app/package-lock.json/note', 'keep');
     assert.throws(() => assertCleanReleasePreflight(repo), /app\/package-lock.json\/note/);
     assert.equal(fs.readFileSync('app/package-lock.json/note', 'utf8'), 'keep');
+  });
+  it('rejects an empty directory occupying an untracked lockfile path', () => {
+    gitInRepo('rm', 'app/package-lock.json');
+    gitInRepo('commit', '-qm', 'Remove lockfile');
+    fs.mkdirSync('app/package-lock.json');
+    assert.throws(() => assertCleanReleasePreflight(repo), /app\/package-lock\.json must be a regular file or absent/);
+    assert.ok(fs.statSync('app/package-lock.json').isDirectory());
   });
   for (const input of ['values.yaml', 'templates/deployment.yaml', 'tests/test_cases/custom.yaml']) {
     it(`rejects unstaged Helm input edits in ${input}`, () => {
