@@ -17,7 +17,8 @@
 import cronstrue from 'cronstrue/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { supportedLanguages } from '../../i18n/config';
-import { getCronstrueLocale } from './List';
+import CronJob from '../../lib/k8s/cronJob';
+import { getCronstrueLocale, getLastScheduleTime, getSchedule } from './List';
 
 describe('getCronstrueLocale', () => {
   it.each([
@@ -41,5 +42,51 @@ describe('getCronstrueLocale', () => {
     }
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe('CronJobList helpers', () => {
+  it('getSchedule returns empty string when spec is undefined', () => {
+    const cronJob = new CronJob({
+      apiVersion: 'batch/v1',
+      kind: 'CronJob',
+      metadata: { name: 'no-spec', namespace: 'default' },
+    } as any);
+
+    expect(getSchedule(cronJob, 'en')).toBe('');
+  });
+
+  it('getSchedule returns a HoverInfoLabel when schedule is defined', () => {
+    const cronJob = new CronJob({
+      apiVersion: 'batch/v1',
+      kind: 'CronJob',
+      metadata: { name: 'with-spec', namespace: 'default' },
+      spec: { schedule: '*/5 * * * *' },
+    } as any);
+
+    expect(getSchedule(cronJob, 'en')).not.toBe('');
+  });
+
+  it('getLastScheduleTime returns empty string when status is undefined', () => {
+    const cronJob = new CronJob({
+      apiVersion: 'batch/v1',
+      kind: 'CronJob',
+      metadata: { name: 'no-status', namespace: 'default' },
+      spec: { schedule: '* * * * *' },
+    } as any);
+
+    expect(getLastScheduleTime(cronJob)).toBe('');
+  });
+
+  it('getLastScheduleTime returns a DateLabel when lastScheduleTime is defined', () => {
+    const cronJob = new CronJob({
+      apiVersion: 'batch/v1',
+      kind: 'CronJob',
+      metadata: { name: 'with-status', namespace: 'default' },
+      spec: { schedule: '* * * * *' },
+      status: { lastScheduleTime: '2026-01-01T00:00:00Z' },
+    } as any);
+
+    expect(getLastScheduleTime(cronJob)).not.toBe('');
   });
 });

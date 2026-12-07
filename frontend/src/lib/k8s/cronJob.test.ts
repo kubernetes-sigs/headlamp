@@ -75,4 +75,16 @@ describe('CronJob class', () => {
       ).toBe('suspended');
     });
   });
+
+  describe('getContainers', () => {
+    it('returns an empty array when spec is undefined', () => {
+      const cronJob = new CronJob({
+        apiVersion: 'batch/v1',
+        kind: 'CronJob',
+        metadata: { name: 'no-spec-cronjob', namespace: 'default' },
+      } as any);
+
+      expect(cronJob.getContainers()).toEqual([]);
+    });
+  });
 });
