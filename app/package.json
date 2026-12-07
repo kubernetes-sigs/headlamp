@@ -229,7 +229,8 @@
     "@peculiar/asn1-schema": "2.8.0",
     "@langchain/langgraph-sdk": "1.9.29",
     "@langchain/langgraph-checkpoint": "1.1.3",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "i18next": "$i18next"
   },
   "dependencies": {
     "@langchain/core": "1.2.7",
@@ -242,7 +243,7 @@
     "electron-wix-msi": "^5.1.3",
     "find-process": "^1.4.10",
     "glob": "^14.0.2",
-    "i18next": "^23.12.1",
+    "i18next": "^26.3.4",
     "mkdirp": "^3.0.1",
     "nock": "^14.0.5",
     "shx": "^0.4.0",
