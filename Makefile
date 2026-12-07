@@ -520,6 +520,8 @@ helm-chart-push: helm-chart-package
 
 .PHONY: helm-template-test
 helm-template-test:
+	node --test charts/headlamp/scripts/sync-plugin-settings-schemas.test.mjs
+	node charts/headlamp/scripts/sync-plugin-settings-schemas.mjs --check
 	charts/headlamp/tests/test.sh
 
 .PHONY: helm-update-template-version

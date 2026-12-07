@@ -36,7 +36,6 @@ metadata:
 spec:
   type: NodePort
   externalTrafficPolicy: "Local"
-  
   ports:
     - port: 80
       targetPort: http
@@ -89,7 +88,6 @@ spec:
             runAsUser: 100
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
-          
           env:
           args:
             - "-in-cluster"

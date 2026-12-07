@@ -1,6 +1,7 @@
 # Headlamp Helm Chart
 
 Headlamp is an easy-to-use and extensible Kubernetes web UI that provides:
+
 - 🚀 Modern, fast, and responsive interface
 - 🔒 OIDC authentication support
 - 🔌 Plugin system for extensibility
@@ -23,19 +24,23 @@ $ helm install my-headlamp headlamp/headlamp --namespace kube-system
 ```
 
 Access Headlamp:
+
 ```console
 $ kubectl port-forward -n kube-system svc/my-headlamp 8080:80
 ```
+
 Then open http://localhost:8080 in your browser.
 
 ## Installation
 
 ### Basic Installation
+
 ```console
 $ helm install my-headlamp headlamp/headlamp --namespace kube-system
 ```
 
 ### Installation with OIDC
+
 ```console
 $ helm install my-headlamp headlamp/headlamp \
   --namespace kube-system \
@@ -92,6 +97,7 @@ credentials; updating Kubernetes Secret or CSI-mounted files alone does not
 reload the credentials used for sign-in and token refresh.
 
 ### Installation with Ingress
+
 ```console
 $ helm install my-headlamp headlamp/headlamp \
   --namespace kube-system \
@@ -106,6 +112,7 @@ If `image.tag` is set explicitly (for example in a values file or via `--set ima
 This means the release can show a newer chart/app version while still running an older container image.
 
 To ensure the running image matches the chart version during upgrade, set the tag explicitly to the chart's appVersion-derived format.
+
 ```console
 $ helm upgrade my-headlamp headlamp/headlamp \
   --namespace kube-system \
@@ -260,15 +267,61 @@ or an unrelated binding when cleaning up.
 
 ## Configuration
 
+### Plugin settings
+
+> **Experimental / Preview:** `config.settings`, schema-backed plugin settings,
+> `pluginsManager.config`, and related rollout behavior are preview features.
+> Their values.schema and merge behavior may change; validate chart renders
+> and plugin behavior before production use.
+
+Prefer `pluginsManager.config` over the legacy `configContent` string. The
+structured form is validated by Helm tooling and supplies organization defaults
+for each plugin:
+
+```yaml
+pluginsManager:
+  enabled: true
+  config:
+    plugins:
+      - name: example-plugin
+        source: https://artifacthub.io/packages/headlamp/example/example-plugin
+        settings:
+          endpoint: https://api.example.com
+```
+
+Known plugins can expose `headlamp.settingsSchema` in their package manifest.
+The chart imports curated schemas listed in
+`plugin-settings-schema-sources.json`, providing plugin-specific validation and
+documentation in `values.schema.json`. Committed copies under
+`plugin-settings-schema-cache/` contain the settings-relevant package metadata,
+so validation and chart tests do not need network access. Maintainers can add
+official or external plugins with an immutable `upstream` package-manifest URL,
+refresh the committed metadata, and update the generated chart schema with:
+
+```sh
+npm run plugins:sync-settings-schemas -- --refresh
+```
+
+The ordinary command and `make helm-template-test` perform offline checks using
+the committed metadata and do not fetch upstream manifests. `--refresh` is the
+explicit networked update operation and has a 30-second timeout. The command
+warns about plugins that do not yet publish a schema. Sources are pinned so
+chart schema generation is reproducible.
+
+When the plugin manager `name` differs from the plugin's `package.json` name,
+set `settingsName` to the package name. This keeps organization defaults under
+the identifier used by the plugin at runtime; synced schemas require it for
+known aliases.
+
 ### Core Parameters
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| replicaCount | int | `1` | Number of desired pods |
-| image.registry | string | `"ghcr.io"` | Container image registry |
-| image.repository | string | `"headlamp-k8s/headlamp"` | Container image name |
-| image.tag | string | `""` | Container image tag (defaults to Chart appVersion) |
-| image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
+| Key              | Type   | Default                   | Description                                        |
+| ---------------- | ------ | ------------------------- | -------------------------------------------------- |
+| replicaCount     | int    | `1`                       | Number of desired pods                             |
+| image.registry   | string | `"ghcr.io"`               | Container image registry                           |
+| image.repository | string | `"headlamp-k8s/headlamp"` | Container image name                               |
+| image.tag        | string | `""`                      | Container image tag (defaults to Chart appVersion) |
+| image.pullPolicy | string | `"IfNotPresent"`          | Image pull policy                                  |
 
 ### Application Configuration
 
@@ -285,6 +338,7 @@ or an unrelated binding when cleaning up.
 | config.podDebugImage | string | `""`                | Default image to use when creating pod debug containers                    |
 | config.nodeShellImage | string | `""`               | Default image to use when creating node shell pods                         |
 | config.nodeShellNamespace | string | `""`            | Default namespace to use when creating node shell pods                      |
+| config.settings | object | `null` | Experimental / Preview: organization-wide Headlamp and plugin settings; validate before production use |
 | config.dynamicClusterAllowedNetworks | string | `""` | Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to public addresses. Requires `-enable-dynamic-clusters`; cloud metadata endpoints stay blocked |
 | config.dynamicClusterAllowedPorts | string | `""` | Comma-separated ports or ranges (e.g. `8443,30000-32767`) that shared dynamic cluster upstreams may use in addition to 443 and 6443 |
 | config.clusterInventory.enabled | bool | `false` | Enable experimental/alpha Cluster Inventory discovery |
@@ -306,37 +360,39 @@ volume or volume mount.
 
 ### OIDC Configuration
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| config.oidc.clientID | string | `""` | OIDC client ID |
-| config.oidc.clientSecret | string | `""` | OIDC client secret |
-| config.oidc.issuerURL | string | `""` | OIDC issuer URL |
-| config.oidc.scopes | string | `""` | OIDC scopes to be used |
-| config.oidc.usePKCE | bool | `false` | Use PKCE (Proof Key for Code Exchange) for enhanced security in OIDC flow |
-| config.oidc.useCookie | bool | `false` | Enable using OIDC cookie for authentication outside of cluster |
-| config.oidc.autoLogin | bool | `false` | Enable automatic redirect to the OIDC provider |
-| config.oidc.useTokenBroadcast | bool | `false` | After a login, also set the auth cookie for other kubeconfig contexts with the same issuer URL and client ID. Also applies with `externalSecret` |
-| config.oidc.secret.create | bool | `true` | Create OIDC secret using provided values |
-| config.oidc.secret.name | string | `"oidc"` | Name of the OIDC secret |
-| config.oidc.externalSecret.enabled | bool | `false` | Enable using external secret for OIDC |
-| config.oidc.externalSecret.name | string | `""` | Name of external OIDC secret |
-| config.oidc.meUserInfoURL | string | `""` | URL to fetch additional user info for the /me endpoint. Useful for providers like oauth2-proxy. |
+| Key                                | Type   | Default  | Description                                                                                                                                      |
+| ---------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| config.oidc.clientID               | string | `""`     | OIDC client ID                                                                                                                                   |
+| config.oidc.clientSecret           | string | `""`     | OIDC client secret                                                                                                                               |
+| config.oidc.issuerURL              | string | `""`     | OIDC issuer URL                                                                                                                                  |
+| config.oidc.scopes                 | string | `""`     | OIDC scopes to be used                                                                                                                           |
+| config.oidc.usePKCE                | bool   | `false`  | Use PKCE (Proof Key for Code Exchange) for enhanced security in OIDC flow                                                                        |
+| config.oidc.useCookie              | bool   | `false`  | Enable using OIDC cookie for authentication outside of cluster                                                                                   |
+| config.oidc.autoLogin              | bool   | `false`  | Enable automatic redirect to the OIDC provider                                                                                                   |
+| config.oidc.useTokenBroadcast      | bool   | `false`  | After a login, also set the auth cookie for other kubeconfig contexts with the same issuer URL and client ID. Also applies with `externalSecret` |
+| config.oidc.secret.create          | bool   | `true`   | Create OIDC secret using provided values                                                                                                         |
+| config.oidc.secret.name            | string | `"oidc"` | Name of the OIDC secret                                                                                                                          |
+| config.oidc.externalSecret.enabled | bool   | `false`  | Enable using external secret for OIDC                                                                                                            |
+| config.oidc.externalSecret.name    | string | `""`     | Name of external OIDC secret                                                                                                                     |
+| config.oidc.meUserInfoURL          | string | `""`     | URL to fetch additional user info for the /me endpoint. Useful for providers like oauth2-proxy.                                                  |
 
 There are three ways to configure OIDC:
 
 1. Using direct configuration:
+
 ```yaml
 config:
   oidc:
-    clientID: "your-client-id"
-    clientSecret: "your-client-secret"
-    issuerURL: "https://your-issuer"
-    scopes: "openid profile email"
+    clientID: 'your-client-id'
+    clientSecret: 'your-client-secret'
+    issuerURL: 'https://your-issuer'
+    scopes: 'openid profile email'
     autoLogin: true
-    meUserInfoURL: "https://headlamp.example.com/oauth2/userinfo"
+    meUserInfoURL: 'https://headlamp.example.com/oauth2/userinfo'
 ```
 
 2. Using automatic secret creation:
+
 ```yaml
 config:
   oidc:
@@ -346,6 +402,7 @@ config:
 ```
 
 3. Using external secret:
+
 ```yaml
 config:
   oidc:
@@ -417,22 +474,22 @@ Use `["*"]` only when discovery has equivalent cluster-wide permissions.
 
 ### Deployment Configuration
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| replicaCount | int | `1` | Number of desired pods |
-| image.registry | string | `"ghcr.io"` | Container image registry |
-| image.repository | string | `"headlamp-k8s/headlamp"` | Container image name |
-| image.tag | string | `""` | Container image tag (defaults to Chart appVersion) |
-| image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
-| imagePullSecrets | list | `[]` | Image pull secrets references |
-| nameOverride | string | `""` | Override the name of the chart |
-| fullnameOverride | string | `""` | Override the full name of the chart |
-| namespaceOverride | string | `""` | Override the deployment namespace; defaults to .Release.Namespace |
-| initContainers | list | `[]` | Init containers to run before main container |
-| extraContainers | list | `[]` | Optional list of extra containers to run alongside the main container |
-| deploymentLabels | object | `{}` | Labels to add to the deployment, supports templated values. |
-| deploymentAnnotations | object | `{}` | Annotations to add to the deployment |
-| extraManifests | list | `[]` | Additional templated Kubernetes manifests to deploy as nested YAML |
+| Key                   | Type   | Default                   | Description                                                           |
+| --------------------- | ------ | ------------------------- | --------------------------------------------------------------------- |
+| replicaCount          | int    | `1`                       | Number of desired pods                                                |
+| image.registry        | string | `"ghcr.io"`               | Container image registry                                              |
+| image.repository      | string | `"headlamp-k8s/headlamp"` | Container image name                                                  |
+| image.tag             | string | `""`                      | Container image tag (defaults to Chart appVersion)                    |
+| image.pullPolicy      | string | `"IfNotPresent"`          | Image pull policy                                                     |
+| imagePullSecrets      | list   | `[]`                      | Image pull secrets references                                         |
+| nameOverride          | string | `""`                      | Override the name of the chart                                        |
+| fullnameOverride      | string | `""`                      | Override the full name of the chart                                   |
+| namespaceOverride     | string | `""`                      | Override the deployment namespace; defaults to .Release.Namespace     |
+| initContainers        | list   | `[]`                      | Init containers to run before main container                          |
+| extraContainers       | list   | `[]`                      | Optional list of extra containers to run alongside the main container |
+| deploymentLabels      | object | `{}`                      | Labels to add to the deployment, supports templated values.           |
+| deploymentAnnotations | object | `{}`                      | Annotations to add to the deployment                                  |
+| extraManifests        | list   | `[]`                      | Additional templated Kubernetes manifests to deploy as nested YAML    |
 
 ### Security Configuration
 
@@ -458,17 +515,17 @@ NOTE: for `hostUsers=false` user namespaces must be supported. See: https://kube
 
 ### Storage Configuration
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| persistentVolumeClaim.enabled | bool | `false` | Enable PVC |
-| persistentVolumeClaim.annotations | object | `{}` | PVC annotations |
-| persistentVolumeClaim.size | string | `""` | PVC size (required if enabled) |
-| persistentVolumeClaim.storageClassName | string | `""` | Storage class name |
-| persistentVolumeClaim.accessModes | list | `[]` | PVC access modes (required if enabled) |
-| persistentVolumeClaim.selector | object | `{}` | PVC selector |
-| persistentVolumeClaim.volumeMode | string | `""` | PVC volume mode |
-| volumeMounts | list | `[]` | Container volume mounts |
-| volumes | list | `[]` | Pod volumes |
+| Key                                    | Type   | Default | Description                            |
+| -------------------------------------- | ------ | ------- | -------------------------------------- |
+| persistentVolumeClaim.enabled          | bool   | `false` | Enable PVC                             |
+| persistentVolumeClaim.annotations      | object | `{}`    | PVC annotations                        |
+| persistentVolumeClaim.size             | string | `""`    | PVC size (required if enabled)         |
+| persistentVolumeClaim.storageClassName | string | `""`    | Storage class name                     |
+| persistentVolumeClaim.accessModes      | list   | `[]`    | PVC access modes (required if enabled) |
+| persistentVolumeClaim.selector         | object | `{}`    | PVC selector                           |
+| persistentVolumeClaim.volumeMode       | string | `""`    | PVC volume mode                        |
+| volumeMounts                           | list   | `[]`    | Container volume mounts                |
+| volumes                                | list   | `[]`    | Pod volumes                            |
 
 ### Read-only root filesystem
 
@@ -503,24 +560,25 @@ volumes:
 
 ### Network Configuration
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| service.type | string | `"ClusterIP"` | Kubernetes service type |
-| service.port | int | `80` | Kubernetes service port |
-| service.extraServicePorts | list | `[]` | Additional ports to expose on the Service in addition to the default http port |
-| ingress.enabled | bool | `false` | Enable ingress |
-| ingress.ingressClassName | string | `""` | Ingress class name |
-| ingress.annotations | object | `{}` | Ingress annotations (e.g., kubernetes.io/tls-acme: "true") |
-| ingress.labels | object | `{}` | Additional labels for the Ingress resource |
-| ingress.hosts | list | `[]` | Ingress hosts configuration |
-| ingress.tls | list | `[]` | Ingress TLS configuration |
+| Key                       | Type   | Default       | Description                                                                    |
+| ------------------------- | ------ | ------------- | ------------------------------------------------------------------------------ |
+| service.type              | string | `"ClusterIP"` | Kubernetes service type                                                        |
+| service.port              | int    | `80`          | Kubernetes service port                                                        |
+| service.extraServicePorts | list   | `[]`          | Additional ports to expose on the Service in addition to the default http port |
+| ingress.enabled           | bool   | `false`       | Enable ingress                                                                 |
+| ingress.ingressClassName  | string | `""`          | Ingress class name                                                             |
+| ingress.annotations       | object | `{}`          | Ingress annotations (e.g., kubernetes.io/tls-acme: "true")                     |
+| ingress.labels            | object | `{}`          | Additional labels for the Ingress resource                                     |
+| ingress.hosts             | list   | `[]`          | Ingress hosts configuration                                                    |
+| ingress.tls               | list   | `[]`          | Ingress TLS configuration                                                      |
 
 Example ingress configuration:
+
 ```yaml
 ingress:
   enabled: true
   annotations:
-    kubernetes.io/tls-acme: "true"
+    kubernetes.io/tls-acme: 'true'
   labels:
     app.kubernetes.io/part-of: traefik
     environment: prod
@@ -538,6 +596,7 @@ ingress:
 The Ingress annotations and host name can use templated values; for example:
 
 Example ingress configuration:
+
 ```yaml
 global:
   ingress:
@@ -546,7 +605,7 @@ global:
 ingress:
   enabled: true
   annotations:
-    kubernetes.io/tls-acme: "true"
+    kubernetes.io/tls-acme: 'true'
     example.com/alias: '{{ .Values.global.ingress.hostAlias }}'
   labels:
     app.kubernetes.io/part-of: traefik
@@ -589,32 +648,32 @@ ingress:
               # When set, it is rendered with `tpl` so values like
               # "{{ .Release.Name }}-other" are supported.
               port:
-                name: extra        # or: number: 9090
+                name: extra # or: number: 9090
 ```
 
 The same approach works for the Gateway API: define additional ports under
 `service.extraServicePorts` and reference them from `httpRoute.rules[].backendRefs[].port`.
 
-
 ### HTTPRoute Configuration (Gateway API)
 
 For users who prefer Gateway API over classic Ingress resources, Headlamp supports HTTPRoute configuration.
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| httpRoute.enabled | bool | `false` | Enable HTTPRoute resource for Gateway API |
-| httpRoute.annotations | object | `{}` | Annotations for HTTPRoute resource |
-| httpRoute.labels | object | `{}` | Additional labels for HTTPRoute resource |
-| httpRoute.parentRefs | list | `[]` | Parent gateway references (REQUIRED when enabled) |
-| httpRoute.hostnames | list | `[]` | Hostnames for the HTTPRoute |
-| httpRoute.rules | list | `[]` | Custom routing rules (optional, defaults to path prefix /) |
+| Key                   | Type   | Default | Description                                                |
+| --------------------- | ------ | ------- | ---------------------------------------------------------- |
+| httpRoute.enabled     | bool   | `false` | Enable HTTPRoute resource for Gateway API                  |
+| httpRoute.annotations | object | `{}`    | Annotations for HTTPRoute resource                         |
+| httpRoute.labels      | object | `{}`    | Additional labels for HTTPRoute resource                   |
+| httpRoute.parentRefs  | list   | `[]`    | Parent gateway references (REQUIRED when enabled)          |
+| httpRoute.hostnames   | list   | `[]`    | Hostnames for the HTTPRoute                                |
+| httpRoute.rules       | list   | `[]`    | Custom routing rules (optional, defaults to path prefix /) |
 
 Example HTTPRoute configuration:
+
 ```yaml
 httpRoute:
   enabled: true
   annotations:
-    gateway.example.com/custom-annotation: "value"
+    gateway.example.com/custom-annotation: 'value'
   labels:
     app.kubernetes.io/component: ingress
   parentRefs:
@@ -635,21 +694,21 @@ httpRoute:
 
 ### Probe Configuration
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| probes.scheme | string | `"HTTP"` | Scheme for the default liveness/readiness HTTP probes. Set to HTTPS when TLS is enabled at the backend. |
-| probes.livenessProbe.custom | object | `{}` | Complete Kubernetes liveness probe; when nonempty, replaces the default HTTP probe and its settings. |
-| probes.readinessProbe.custom | object | `{}` | Complete Kubernetes readiness probe; when nonempty, replaces the default HTTP probe and its settings. |
-| probes.livenessProbe.initialDelaySeconds | int | `0` | Initial delay before liveness probe starts |
-| probes.livenessProbe.periodSeconds | int | `10` | Period between liveness checks |
-| probes.livenessProbe.timeoutSeconds | int | `1` | Timeout for liveness probe |
-| probes.livenessProbe.successThreshold | int | `1` | Must be 1 for liveness probes (Kubernetes requirement) |
-| probes.livenessProbe.failureThreshold | int | `3` | Minimum consecutive failures |
-| probes.readinessProbe.initialDelaySeconds | int | `0` | Initial delay before readiness probe starts |
-| probes.readinessProbe.periodSeconds | int | `10` | Period between readiness checks |
-| probes.readinessProbe.timeoutSeconds | int | `1` | Timeout for readiness probe |
-| probes.readinessProbe.successThreshold | int | `1` | Minimum consecutive successes |
-| probes.readinessProbe.failureThreshold | int | `3` | Minimum consecutive failures |
+| Key                                       | Type   | Default  | Description                                                                                             |
+| ----------------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------- |
+| probes.scheme                             | string | `"HTTP"` | Scheme for the default liveness/readiness HTTP probes. Set to HTTPS when TLS is enabled at the backend. |
+| probes.livenessProbe.custom               | object | `{}`     | Complete Kubernetes liveness probe; when nonempty, replaces the default HTTP probe and its settings.    |
+| probes.readinessProbe.custom              | object | `{}`     | Complete Kubernetes readiness probe; when nonempty, replaces the default HTTP probe and its settings.   |
+| probes.livenessProbe.initialDelaySeconds  | int    | `0`      | Initial delay before liveness probe starts                                                              |
+| probes.livenessProbe.periodSeconds        | int    | `10`     | Period between liveness checks                                                                          |
+| probes.livenessProbe.timeoutSeconds       | int    | `1`      | Timeout for liveness probe                                                                              |
+| probes.livenessProbe.successThreshold     | int    | `1`      | Must be 1 for liveness probes (Kubernetes requirement)                                                  |
+| probes.livenessProbe.failureThreshold     | int    | `3`      | Minimum consecutive failures                                                                            |
+| probes.readinessProbe.initialDelaySeconds | int    | `0`      | Initial delay before readiness probe starts                                                             |
+| probes.readinessProbe.periodSeconds       | int    | `10`     | Period between readiness checks                                                                         |
+| probes.readinessProbe.timeoutSeconds      | int    | `1`      | Timeout for readiness probe                                                                             |
+| probes.readinessProbe.successThreshold    | int    | `1`      | Minimum consecutive successes                                                                           |
+| probes.readinessProbe.failureThreshold    | int    | `3`      | Minimum consecutive failures                                                                            |
 
 By default, both probes use HTTP against the chart's `http` port and
 `config.baseURL`. Set either `custom` value to a complete Kubernetes probe to
@@ -669,12 +728,12 @@ probes:
   livenessProbe:
     custom:
       exec:
-        command: ["/usr/bin/wget", "-q", "--spider", "-T", "3", "http://127.0.0.1:4467/"]
+        command: ['/usr/bin/wget', '-q', '--spider', '-T', '3', 'http://127.0.0.1:4467/']
       timeoutSeconds: 5
   readinessProbe:
     custom:
       exec:
-        command: ["/usr/bin/wget", "-q", "--spider", "-T", "3", "http://127.0.0.1:4467/"]
+        command: ['/usr/bin/wget', '-q', '--spider', '-T', '3', 'http://127.0.0.1:4467/']
       timeoutSeconds: 5
 ```
 
@@ -683,11 +742,11 @@ When using TLS termination at the backend server, set `probes.scheme` to
 
 ```yaml
 config:
-  tlsCertPath: "/headlamp-cert/tls.crt"
-  tlsKeyPath: "/headlamp-cert/tls.key"
+  tlsCertPath: '/headlamp-cert/tls.crt'
+  tlsKeyPath: '/headlamp-cert/tls.key'
 
 probes:
-  scheme: HTTPS  # Required when TLS is enabled at backend
+  scheme: HTTPS # Required when TLS is enabled at backend
 
 volumes:
   - name: headlamp-cert
@@ -701,20 +760,21 @@ volumeMounts:
 
 ### Resource Management
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| resources | object | `{}` | Container resource requests/limits |
-| nodeSelector | object | `{}` | Node labels for pod assignment |
-| tolerations | list | `[]` | Pod tolerations |
-| affinity | object | `{}` | Pod affinity settings |
-| hostAliases | list | `[]` | Optional list of host/IP mappings injected into the pod's /etc/hosts. Useful when an external host (e.g. an OIDC issuer behind cluster ingress) is not resolvable via cluster DNS. |
-| topologySpreadConstraints | list | `[]` | Topology spread constraints for pod assignment |
-| podAnnotations | object | `{}` | Pod annotations |
-| podLabels | object | `{}` | Pod labels |
-| priorityClassName | string | `""` | Pod priority class name |
-| env | list | `[]` | Additional environment variables |
+| Key                       | Type   | Default | Description                                                                                                                                                                        |
+| ------------------------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| resources                 | object | `{}`    | Container resource requests/limits                                                                                                                                                 |
+| nodeSelector              | object | `{}`    | Node labels for pod assignment                                                                                                                                                     |
+| tolerations               | list   | `[]`    | Pod tolerations                                                                                                                                                                    |
+| affinity                  | object | `{}`    | Pod affinity settings                                                                                                                                                              |
+| hostAliases               | list   | `[]`    | Optional list of host/IP mappings injected into the pod's /etc/hosts. Useful when an external host (e.g. an OIDC issuer behind cluster ingress) is not resolvable via cluster DNS. |
+| topologySpreadConstraints | list   | `[]`    | Topology spread constraints for pod assignment                                                                                                                                     |
+| podAnnotations            | object | `{}`    | Pod annotations                                                                                                                                                                    |
+| podLabels                 | object | `{}`    | Pod labels                                                                                                                                                                         |
+| priorityClassName         | string | `""`    | Pod priority class name                                                                                                                                                            |
+| env                       | list   | `[]`    | Additional environment variables                                                                                                                                                   |
 
 Example resource configuration:
+
 ```yaml
 resources:
   limits:
@@ -726,31 +786,34 @@ resources:
 ```
 
 Example environment variables:
+
 ```yaml
 env:
   - name: KUBERNETES_SERVICE_HOST
-    value: "localhost"
+    value: 'localhost'
   - name: KUBERNETES_SERVICE_PORT
-    value: "6443"
+    value: '6443'
 ```
 
 Example topology spread constraints:
+
 ```yaml
 # Spread pods across availability zones with best-effort scheduling
 topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: topology.kubernetes.io/zone
-    whenUnsatisfiable: ScheduleAnyway  # Prefer spreading but allow scheduling even if it violates the constraint
+    whenUnsatisfiable: ScheduleAnyway # Prefer spreading but allow scheduling even if it violates the constraint
     matchLabelKeys:
       - pod-template-hash
   - maxSkew: 1
     topologyKey: kubernetes.io/hostname
-    whenUnsatisfiable: DoNotSchedule  # Hard requirement - don't schedule if it violates the constraint
+    whenUnsatisfiable: DoNotSchedule # Hard requirement - don't schedule if it violates the constraint
     matchLabelKeys:
       - pod-template-hash
 ```
 
 The `labelSelector` is automatically populated with the pod's selector labels if not specified. You can also provide a custom `labelSelector`:
+
 ```yaml
 topologySpreadConstraints:
   - maxSkew: 1
@@ -764,16 +827,17 @@ topologySpreadConstraints:
 
 ### Pod Disruption Budget (PDB)
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| podDisruptionBudget.enabled | bool | `false` | Create a PodDisruptionBudget resource |
-| podDisruptionBudget.minAvailable | integer \| string \| null | `0` | Minimum pods that must be available. Rendered only when set to a positive integer or a percentage string (e.g. `"1"` or `"50%"`). Schema default is 0, but the chart skips rendering `0`. |
-| podDisruptionBudget.maxUnavailable | integer \| string \| null | `null` | Maximum pods allowed to be unavailable. Accepts integer >= 0 or percentage string. Mutually exclusive with `minAvailable`; the template renders this field when set. |
-| podDisruptionBudget.unhealthyPodEvictionPolicy | string \| null | `null` | Eviction policy: `"IfHealthyBudget"` or `"AlwaysAllow"`. Emitted only on clusters running Kubernetes >= 1.27 and when explicitly set in values. |
+| Key                                            | Type                      | Default | Description                                                                                                                                                                               |
+| ---------------------------------------------- | ------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| podDisruptionBudget.enabled                    | bool                      | `false` | Create a PodDisruptionBudget resource                                                                                                                                                     |
+| podDisruptionBudget.minAvailable               | integer \| string \| null | `0`     | Minimum pods that must be available. Rendered only when set to a positive integer or a percentage string (e.g. `"1"` or `"50%"`). Schema default is 0, but the chart skips rendering `0`. |
+| podDisruptionBudget.maxUnavailable             | integer \| string \| null | `null`  | Maximum pods allowed to be unavailable. Accepts integer >= 0 or percentage string. Mutually exclusive with `minAvailable`; the template renders this field when set.                      |
+| podDisruptionBudget.unhealthyPodEvictionPolicy | string \| null            | `null`  | Eviction policy: `"IfHealthyBudget"` or `"AlwaysAllow"`. Emitted only on clusters running Kubernetes >= 1.27 and when explicitly set in values.                                           |
 
 Note: Ensure `minAvailable` and `maxUnavailable` are not both set (use `null` to disable one). To include `minAvailable` in the rendered PDB, set a positive integer or percentage; the template omits a `0` value.
 
 Example, Require at least 1 pod available (ensure maxUnavailable is disabled):
+
 ```yaml
 podDisruptionBudget:
   enabled: true
@@ -782,20 +846,22 @@ podDisruptionBudget:
 ```
 
 Example, Allow up to 50% of pods to be unavailable:
+
 ```yaml
 podDisruptionBudget:
   enabled: true
-  maxUnavailable: "50%"
+  maxUnavailable: '50%'
   minAvailable: null
 ```
 
 Example, Set unhealthyPodEvictionPolicy (requires Kubernetes >= 1.27):
+
 ```yaml
 podDisruptionBudget:
   enabled: true
   maxUnavailable: 1
   minAvailable: null
-  unhealthyPodEvictionPolicy: "IfHealthyBudget"
+  unhealthyPodEvictionPolicy: 'IfHealthyBudget'
 ```
 
 Ensure your replicaCount and maintenance procedures respect the configured PDB to avoid blocking intended operations.
@@ -803,7 +869,7 @@ Ensure your replicaCount and maintenance procedures respect the configured PDB t
 ### pluginsManager Configuration
 
 | Key             | Type    | Default           | Description                                                                               |
-|-----------------|---------|-------------------|-------------------------------------------------------------------------------------------|
+| --------------- | ------- | ----------------- | ----------------------------------------------------------------------------------------- |
 | enabled         | boolean | `false`           | Enable plugin manager                                                                     |
 | configFile      | string  | `plugin.yml`      | Plugin configuration file name                                                            |
 | configContent   | string  | `""`              | Plugin configuration content in YAML format. This is required if plugins.enabled is true. |
@@ -823,15 +889,16 @@ pluginsManager:
   version: latest
   env:
     - name: HTTPS_PROXY
-      value: "proxy.example.com:8080"
+      value: 'proxy.example.com:8080'
   resources:
     requests:
-      cpu: "500m"
-      memory: "2048Mi"
+      cpu: '500m'
+      memory: '2048Mi'
     limits:
-      cpu: "1"
-      memory: "4Gi"
+      cpu: '1'
+      memory: '4Gi'
 ```
+
 ## Contributing
 
 We welcome contributions to the Headlamp Helm chart! To contribute:
@@ -843,6 +910,7 @@ We welcome contributions to the Headlamp Helm chart! To contribute:
    ```console
    $ make helm-template-test
    ```
+
    This command executes the script at `charts/headlamp/tests/test.sh` to validate Helm chart templates against expected templates.
 
 4. If you've made changes that intentionally affect the rendered templates (like version updates or new features):
@@ -850,12 +918,12 @@ We welcome contributions to the Headlamp Helm chart! To contribute:
    ```console
    $ make helm-update-template-version
    ```
+
    This updates the expected templates with the current versions from Chart.yaml and only shows files where versions changed.
 
 5. Review the updated templates carefully to ensure they contain only your intended changes.
 
 6. Submit a pull request with a clear description of your changes.
-
 
 For more details, refer to our [contributing guidelines](https://github.com/kubernetes-sigs/headlamp/blob/main/CONTRIBUTING.md).
 
