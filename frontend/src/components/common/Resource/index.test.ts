@@ -33,6 +33,8 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Internal helpers for `LastAppliedDiff`.
+  'lastAppliedConfiguration',
 ];
 
 const checkExports = [
@@ -50,6 +52,7 @@ const checkExports = [
   'EditorDialog',
   'EmptyStateActions',
   'EnvVarGrid',
+  'LastAppliedDiff',
   'MainInfoSection',
   'MatchExpressions',
   'MetadataDisplay',
