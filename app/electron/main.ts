@@ -37,8 +37,6 @@ import * as net from 'net';
 import { platform } from 'os';
 import path from 'path';
 import url from 'url';
-import yargs from 'yargs';
-import { hideBin } from 'yargs/helpers';
 import {
   loadBuildManifest,
   productPluginCommandPolicies,
@@ -53,6 +51,7 @@ import {
 } from './backendToken';
 import { createCertificateSetup } from './certificates';
 import { setupClusterRegistrationHandler } from './cluster-registration';
+import { commandLineArguments, kubeconfigFromCommandLine, parseCommandLine } from './commandLine';
 import { setupDevelopmentPluginsHandlers } from './developmentPlugins';
 import { cleanupGitHubOAuth, setupGitHubOAuth } from './githubOAuth';
 import { startWindowsVMDetection, waitForWindowsVMDetection } from './hardwareAcceleration';
@@ -162,79 +161,9 @@ const startUrl = (
   // convert everything to forward slashes.
   .replace(/\\/g, '/');
 
-const args = yargs(hideBin(process.argv))
-  .parserConfiguration({ 'duplicate-arguments-array': false })
-  .command(
-    'list-plugins',
-    'List all static and user-added plugins.',
-    () => {},
-    () => {
-      process.exit(runListPluginsCommand(process.resourcesPath));
-    }
-  )
-  .options({
-    headless: {
-      describe: 'Open Headlamp in the default web browser instead of its app window',
-      type: 'boolean',
-    },
-    'disable-gpu': {
-      describe: 'Disable use of GPU. For people who may have buggy graphics drivers',
-      type: 'boolean',
-    },
-    'watch-plugins-changes': {
-      describe: 'Reloads plugins when there are changes to them or their directory',
-      type: 'boolean',
-    },
-    'cache-enabled': {
-      describe: 'Enable the backend Kubernetes cache',
-      type: 'boolean',
-    },
-    'default-dark-theme': {
-      describe: 'Default Headlamp theme when the user prefers dark mode',
-      type: 'string',
-    },
-    'default-light-theme': {
-      describe: 'Default Headlamp theme when the user prefers light mode',
-      type: 'string',
-    },
-    'force-theme': {
-      describe: 'Force a specific Headlamp theme',
-      type: 'string',
-    },
-    'log-level': {
-      describe: 'Backend log verbosity',
-      type: 'string',
-    },
-    'node-shell-image': {
-      describe: 'Default image used for node shell pods',
-      type: 'string',
-    },
-    'node-shell-namespace': {
-      describe: 'Default namespace used for node shell pods',
-      type: 'string',
-    },
-    'pod-debug-image': {
-      describe: 'Default image used for pod debug containers',
-      type: 'string',
-    },
-    port: {
-      describe: 'Port for the backend server to listen on',
-      type: 'number',
-      default: 4466,
-    },
-    'remote-debugging-port': {
-      describe:
-        'Enable Chromium remote debugging on the given port (defaults to 9222 if no port is provided)',
-      type: 'number',
-    },
-  })
-  .positional('kubeconfig', {
-    describe:
-      'Path to the kube config file (uses the default kube config location if not specified)',
-    type: 'string',
-  })
-  .help()
-  .parseSync();
+const args = parseCommandLine(commandLineArguments(process.argv, !!process.defaultApp), () => {
+  process.exit(runListPluginsCommand(process.resourcesPath));
+});
 
 // Enable Chromium remote debugging only when --remote-debugging-port is explicitly
 // passed (e.g. via the `*:debug` npm scripts). This lets developers attach tooling
@@ -466,8 +395,9 @@ async function startServer(
     '--app-name',
     productMetadata?.backendAppName ?? app.getName(),
   ];
-  if (!!args.kubeconfig) {
-    serverArgs = serverArgs.concat(['--kubeconfig', args.kubeconfig]);
+  const kubeconfig = kubeconfigFromCommandLine(args.kubeconfig, protocolScheme);
+  if (kubeconfig) {
+    serverArgs = serverArgs.concat(['--kubeconfig', kubeconfig]);
   }
 
   let buildManifest: Record<string, any> = {};
