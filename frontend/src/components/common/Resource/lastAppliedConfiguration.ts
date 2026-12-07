@@ -1106,3 +1106,40 @@ function countDifferencesAt(
 
   return isSameValue(applied, live, path, type) ? 0 : 1;
 }
+
+/**
+ * Counts the fields that differ between two objects, including the fields only present in one of
+ * them. Unlike countDifferences, neither side is treated as the live object and no API-server
+ * normalization is applied, so the count is symmetric and matches the displayed raw YAML.
+ */
+export function countAllDifferences(a: unknown, b: unknown): number {
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    let count = 0;
+    for (const [key, value] of Object.entries(aObj)) {
+      if (hasOwn(bObj, key)) {
+        count += countAllDifferences(value, bObj[key]);
+      } else {
+        count += 1;
+      }
+    }
+    for (const key of Object.keys(bObj)) {
+      if (!hasOwn(aObj, key)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const minLen = Math.min(a.length, b.length);
+    let count = Math.abs(a.length - b.length);
+    for (let i = 0; i < minLen; i++) {
+      count += countAllDifferences(a[i], b[i]);
+    }
+    return count;
+  }
+
+  return isEqual(a, b) ? 0 : 1;
+}
