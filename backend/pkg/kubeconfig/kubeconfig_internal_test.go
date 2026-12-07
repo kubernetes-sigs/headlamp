@@ -331,3 +331,51 @@ func TestRESTConfigRestoresBearerTokenOnlyBehindHTTPSAPIProxy(t *testing.T) {
 		assert.Empty(t, conf.BearerToken)
 	})
 }
+
+func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "reached")
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, test := range []struct {
+		name       string
+		allowances networkpolicy.Allowances
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "denied", wantStatus: http.StatusForbidden, wantBody: "destination is not allowed"},
+		{name: "allowed", allowances: networkpolicy.Allowances{
+			Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+			Ports:    []networkpolicy.PortRange{{First: 1, Last: 65535}},
+		}, wantStatus: http.StatusOK, wantBody: "reached"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			connection := &Context{
+				Name:        "dynamic",
+				Source:      DynamicCluster,
+				Cluster:     &api.Cluster{Server: upstream.URL},
+				KubeContext: &api.Context{},
+			}
+			require.NoError(t, connection.ConfigureSharedDynamic(test.allowances))
+
+			proxy, err := connection.buildProxy()
+			require.NoError(t, err)
+
+			response := httptest.NewRecorder()
+			proxy.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
+
+			assert.Equal(t, test.wantStatus, response.Code)
+			assert.Contains(t, response.Body.String(), test.wantBody)
+		})
+	}
+}
+
+func TestSharedDynamicProxyKeepsBadGatewayForUnreachableUpstreams(t *testing.T) {
+	handler := sharedDynamicProxyErrorHandler("dynamic")
+	response := httptest.NewRecorder()
+	handler(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), io.ErrUnexpectedEOF)
+
+	assert.Equal(t, http.StatusBadGateway, response.Code)
+	assert.Empty(t, response.Body.String())
+}

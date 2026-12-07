@@ -1332,7 +1332,29 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 		return nil, err
 	}
 
+	if c.SharedDynamicCluster {
+		proxy.ErrorHandler = sharedDynamicProxyErrorHandler(c.Name)
+	}
+
 	return proxy, nil
+}
+
+// sharedDynamicProxyErrorHandler returns a reverse-proxy error handler for a
+// shared dynamic context. A destination-policy denial is reported as 403 with
+// an explanation rather than as an unreachable upstream; any other proxy
+// error keeps the default 502 response. contextName labels the logged error.
+func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
+	return func(w http.ResponseWriter, _ *http.Request, err error) {
+		if errors.Is(err, networkpolicy.ErrDestinationDenied) {
+			http.Error(w, "dynamic cluster destination is not allowed", http.StatusForbidden)
+
+			return
+		}
+
+		logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
+			"proxying dynamic cluster request")
+		w.WriteHeader(http.StatusBadGateway)
+	}
 }
 
 // AuthType returns the authentication type for the context.

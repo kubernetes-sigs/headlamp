@@ -376,7 +376,7 @@ func TestPortForwardOIDCProxyAuthorizationHeader(t *testing.T) {
 
 				_ = response.Body.Close()
 				if len(values) != 1 {
-					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+					require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 					select {
 					case got := <-seen:
