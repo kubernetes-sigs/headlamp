@@ -52,15 +52,15 @@ export async function apply<T extends KubeObjectInterface>(
 ): Promise<T> {
   const bodyToApply = _.cloneDeep(body);
 
+  const cluster = clusterName || getCluster();
+
   let apiEndpoint;
   try {
-    apiEndpoint = await resourceDefToApiFactory(bodyToApply, clusterName);
+    apiEndpoint = await resourceDefToApiFactory(bodyToApply, cluster ?? undefined);
   } catch (err) {
     console.error(`Error getting api endpoint when applying the resource ${bodyToApply}: ${err}`);
     throw err;
   }
-
-  const cluster = clusterName || getCluster();
 
   // Check if the default namespace is needed. And we need to do this before
   // getting the apiEndpoint because it will affect the endpoint itself.
