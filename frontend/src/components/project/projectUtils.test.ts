@@ -203,6 +203,27 @@ describe('getProjectHealth', () => {
       error: 1,
     });
   });
+
+  it('returns zero counts for an empty resource list', () => {
+    const health = getResourcesHealth([]);
+    expect(health).toEqual({
+      success: 0,
+      warning: 0,
+      error: 0,
+    });
+    expect(getHealthIcon(health.success, health.error, health.warning)).toBe('mdi:help-circle');
+  });
+
+  it('defaults absent statuses to zero', () => {
+    const podUnhealthy = makePod({ name: 'pod-bad', phase: 'Failed', ready: false });
+    const health = getResourcesHealth([podUnhealthy]);
+    expect(health).toEqual({
+      success: 0,
+      warning: 0,
+      error: 1,
+    });
+    expect(getHealthIcon(health.success, health.error, health.warning)).toBe('mdi:alert-circle');
+  });
 });
 
 describe('toKubernetesName', () => {
