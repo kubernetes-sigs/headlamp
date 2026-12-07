@@ -33,6 +33,7 @@ class ClusterRole extends KubeObject<KubeClusterRole> {
   static apiName = 'clusterroles';
   static apiVersion = 'rbac.authorization.k8s.io/v1';
   static isNamespaced = false;
+  static supportsLabelSelectorList = false;
 
   get rules() {
     return this.jsonData!.rules;
