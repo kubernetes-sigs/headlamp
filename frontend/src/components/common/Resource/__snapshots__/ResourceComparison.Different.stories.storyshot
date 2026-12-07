@@ -48,25 +48,1646 @@
         </label>
       </div>
       <div
-        class="MuiBox-root css-x3oaoe"
-      >
-        <p
-          class="MuiTypography-root MuiTypography-body2 css-1f7he7x-MuiTypography-root"
-        >
-          staging / default / nginx-deployment
-        </p>
-        <p
-          class="MuiTypography-root MuiTypography-body2 css-1f7he7x-MuiTypography-root"
-        >
-          prod / default / nginx-deployment
-        </p>
-      </div>
-      <div
-        class="MuiBox-root css-y5hlt2"
+        class="MuiBox-root css-15uwigy"
       >
         <div
-          class="mock-monaco-diff-editor"
-        />
+          class="MuiBox-root css-1deyar5"
+        >
+          <div
+            class="MuiBox-root css-1teufh9"
+          >
+            <div
+              class="MuiBox-root css-1mtqyi3"
+            >
+              <div
+                aria-label="2 additions and 2 deletions"
+                class="MuiBox-root css-1qez00d"
+                role="group"
+              >
+                <span
+                  class="MuiTypography-root MuiTypography-body2 css-1juq3q5-MuiTypography-root"
+                >
+                  +
+                  2
+                </span>
+                <span
+                  class="MuiTypography-root MuiTypography-body2 css-17g3ssp-MuiTypography-root"
+                >
+                  −
+                  2
+                </span>
+                <span
+                  aria-hidden="true"
+                  class="MuiBox-root css-i01p1c"
+                >
+                  <span
+                    class="MuiBox-root css-grivg2"
+                  />
+                  <span
+                    class="MuiBox-root css-grivg2"
+                  />
+                  <span
+                    class="MuiBox-root css-xlz2vo"
+                  />
+                  <span
+                    class="MuiBox-root css-xlz2vo"
+                  />
+                  <span
+                    class="MuiBox-root css-xlz2vo"
+                  />
+                </span>
+              </div>
+            </div>
+            <div
+              class="MuiBox-root css-1hzzfms"
+            >
+              <div
+                class="MuiBox-root css-8a3uim"
+              >
+                <span
+                  aria-label="Previous change"
+                  class=""
+                  data-mui-internal-clone-element="true"
+                >
+                  <button
+                    aria-label="Previous change"
+                    class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                    tabindex="0"
+                    type="button"
+                  >
+                    <span
+                      class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                    />
+                  </button>
+                </span>
+                <span
+                  class="MuiTypography-root MuiTypography-caption css-nfmmcs-MuiTypography-root"
+                >
+                  1/2
+                </span>
+                <span
+                  aria-label="Next change"
+                  class=""
+                  data-mui-internal-clone-element="true"
+                >
+                  <button
+                    aria-label="Next change"
+                    class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                    tabindex="0"
+                    type="button"
+                  >
+                    <span
+                      class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                    />
+                  </button>
+                </span>
+              </div>
+              <div
+                aria-label="Diff view mode"
+                class="MuiToggleButtonGroup-root css-so3wzu-MuiToggleButtonGroup-root"
+                role="group"
+              >
+                <button
+                  aria-label="Split"
+                  aria-pressed="true"
+                  class="MuiButtonBase-root MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButton-root Mui-selected MuiToggleButton-sizeSmall MuiToggleButton-standard MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButtonGroup-firstButton css-1oz2e1b-MuiButtonBase-root-MuiToggleButton-root"
+                  tabindex="0"
+                  type="button"
+                  value="split"
+                >
+                  Split
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+                <button
+                  aria-label="Unified"
+                  aria-pressed="false"
+                  class="MuiButtonBase-root MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButton-root MuiToggleButton-sizeSmall MuiToggleButton-standard MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButtonGroup-lastButton css-1oz2e1b-MuiButtonBase-root-MuiToggleButton-root"
+                  tabindex="0"
+                  type="button"
+                  value="unified"
+                >
+                  Unified
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+              </div>
+              <button
+                aria-label="Show all lines"
+                aria-pressed="false"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+              <button
+                aria-label="Wrap lines"
+                aria-pressed="false"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+              <button
+                aria-label="Search in diff"
+                aria-pressed="false"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+              <button
+                aria-label="Copy diff"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+            </div>
+          </div>
+          <div
+            class="MuiBox-root css-ksb4tv"
+          >
+            <div
+              class="MuiBox-root css-jdtomp"
+            >
+              <span
+                aria-hidden="true"
+                class="MuiBox-root css-1g9vgll"
+              />
+              <p
+                class="MuiTypography-root MuiTypography-body2 css-1nuxhky-MuiTypography-root"
+              >
+                staging / default / nginx-deployment
+              </p>
+            </div>
+            <div
+              class="MuiBox-root css-qqosqb"
+            >
+              <div
+                class="MuiBox-root css-gvtv82"
+              >
+                <span
+                  aria-hidden="true"
+                  class="MuiBox-root css-1kscvvf"
+                />
+                <p
+                  class="MuiTypography-root MuiTypography-body2 css-1nuxhky-MuiTypography-root"
+                >
+                  prod / default / nginx-deployment
+                </p>
+              </div>
+              <button
+                aria-label="Swap sides"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+            </div>
+          </div>
+          <div
+            aria-label="Diff content"
+            class="MuiBox-root css-bx30gx"
+            data-testid="diff-scroll-container"
+            role="region"
+            tabindex="0"
+          >
+            <table
+              aria-label="Resource YAML diff"
+              class="MuiBox-root css-6qsuro"
+            >
+              <colgroup>
+                <col
+                  style="width: 48px;"
+                />
+                <col
+                  style="width: 20px;"
+                />
+                <col
+                  style="width: calc(50% - 68px);"
+                />
+                <col
+                  style="width: 48px;"
+                />
+                <col
+                  style="width: 20px;"
+                />
+                <col
+                  style="width: calc(50% - 68px);"
+                />
+              </colgroup>
+              <thead
+                class="MuiBox-root css-j0x2c7"
+              >
+                <tr>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment line number
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment change
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      staging / default / nginx-deployment content
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment line number
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment change
+                    </span>
+                  </th>
+                  <th
+                    scope="col"
+                  >
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      prod / default / nginx-deployment content
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  class="MuiBox-root css-rimknj"
+                >
+                  <td
+                    class="MuiBox-root css-old1by"
+                    colspan="6"
+                  >
+                    <button
+                      aria-label="Expand 3 unchanged lines"
+                      class="MuiButtonBase-root MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-fullWidth MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-fullWidth css-qq4xd3-MuiButtonBase-root-MuiButton-root"
+                      tabindex="0"
+                      type="button"
+                    >
+                      <span
+                        class="MuiBox-root css-zm1qqa"
+                      >
+                        Expand 3 unchanged lines
+                      </span>
+                      <span
+                        class="MuiBox-root css-1gbz8w9"
+                      >
+                        @@ -4,7 +4,7 @@
+                      </span>
+                      <span
+                        class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                      />
+                    </button>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="4"
+                  >
+                    4
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        name
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx-deployment
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="4"
+                  >
+                    4
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        name
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx-deployment
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="5"
+                  >
+                    5
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        namespace
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        default
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="5"
+                  >
+                    5
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        namespace
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        default
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="6"
+                  >
+                    6
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        spec
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="6"
+                  >
+                    6
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        spec
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-8ss8v8"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-kag63e"
+                    data-line-number="7"
+                  >
+                    7
+                  </td>
+                  <td
+                    class="MuiBox-root css-5l0m63"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      -
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Removed
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-gmyfw2"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        replicas
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174); background-color: rgba(255, 129, 130, 0.34); border-radius: 2px;"
+                      >
+                        2
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-odmsnc"
+                    data-line-number="7"
+                  >
+                    7
+                  </td>
+                  <td
+                    class="MuiBox-root css-1uulltp"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      +
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Added
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-koattw"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        replicas
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174); background-color: rgb(171, 242, 188); border-radius: 2px;"
+                      >
+                        5
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="8"
+                  >
+                    8
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        selector
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="8"
+                  >
+                    8
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                          
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        selector
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="9"
+                  >
+                    9
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                            
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        matchLabels
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="9"
+                  >
+                    9
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                            
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        matchLabels
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="10"
+                  >
+                    10
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                              
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        app
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="10"
+                  >
+                    10
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                              
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        app
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-rimknj"
+                >
+                  <td
+                    class="MuiBox-root css-old1by"
+                    colspan="6"
+                  >
+                    <button
+                      aria-label="Expand 3 unchanged lines"
+                      class="MuiButtonBase-root MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-fullWidth MuiButton-root MuiButton-text MuiButton-textPrimary MuiButton-sizeSmall MuiButton-textSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-fullWidth css-qq4xd3-MuiButtonBase-root-MuiButton-root"
+                      tabindex="0"
+                      type="button"
+                    >
+                      <span
+                        class="MuiBox-root css-zm1qqa"
+                      >
+                        Expand 3 unchanged lines
+                      </span>
+                      <span
+                        class="MuiBox-root css-1gbz8w9"
+                      >
+                        @@ -14,5 +14,5 @@
+                      </span>
+                      <span
+                        class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                      />
+                    </button>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="14"
+                  >
+                    14
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        app
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="14"
+                  >
+                    14
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        app
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="15"
+                  >
+                    15
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                            
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        spec
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="15"
+                  >
+                    15
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                            
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        spec
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="16"
+                  >
+                    16
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                              
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        containers
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="16"
+                  >
+                    16
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                              
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        containers
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-kag63e"
+                    data-line-number="17"
+                  >
+                    17
+                  </td>
+                  <td
+                    class="MuiBox-root css-5l0m63"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      -
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Removed
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-gmyfw2"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        - 
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        image
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx:
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105); background-color: rgba(255, 129, 130, 0.34); border-radius: 2px;"
+                      >
+                        1.25
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-odmsnc"
+                    data-line-number="17"
+                  >
+                    17
+                  </td>
+                  <td
+                    class="MuiBox-root css-1uulltp"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                      +
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Added
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-koattw"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        - 
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        image
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx:
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105); background-color: rgb(171, 242, 188); border-radius: 2px;"
+                      >
+                        1.26
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  class="MuiBox-root css-xhn927"
+                  data-testid="diff-split-row"
+                >
+                  <td
+                    class="MuiBox-root css-15gun7s"
+                    data-line-number="18"
+                  >
+                    18
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-ixttz3"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                  
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        name
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1yu0oyz"
+                    data-line-number="18"
+                  >
+                    18
+                  </td>
+                  <td
+                    class="MuiBox-root css-1fdn7t8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="MuiBox-root css-0"
+                    >
+                       
+                    </span>
+                    <span
+                      class="MuiBox-root css-ty8jgw"
+                    >
+                      Unchanged
+                    </span>
+                  </td>
+                  <td
+                    class="MuiBox-root css-1ig37h8"
+                  >
+                    <div
+                      class="MuiBox-root css-1ibggjx"
+                    >
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                                  
+                      </span>
+                      <span
+                        style="color: rgb(5, 80, 174);"
+                      >
+                        name
+                      </span>
+                      <span
+                        style="color: rgb(80, 89, 98);"
+                      >
+                        :
+                      </span>
+                      <span
+                        style="color: rgb(31, 35, 40);"
+                      >
+                         
+                      </span>
+                      <span
+                        style="color: rgb(10, 48, 105);"
+                      >
+                        nginx
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   </div>

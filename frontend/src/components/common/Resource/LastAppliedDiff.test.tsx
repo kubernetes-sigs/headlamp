@@ -23,16 +23,6 @@ import { TestContext } from '../../../test';
 import { LAST_APPLIED_ANNOTATION } from './lastAppliedConfiguration';
 import LastAppliedDiff from './LastAppliedDiff';
 
-// Monaco does not run in jsdom, so render the texts it receives instead.
-vi.mock('@monaco-editor/react', () => ({
-  DiffEditor: ({ original, modified }: { original: string; modified: string }) => (
-    <div>
-      <pre data-testid="diff-original">{original}</pre>
-      <pre data-testid="diff-modified">{modified}</pre>
-    </div>
-  ),
-}));
-
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
 const applied = {
@@ -150,26 +140,27 @@ describe('LastAppliedDiff', () => {
     expect(screen.getByText('In sync with the last applied configuration')).toBeInTheDocument();
   });
 
-  it('shows the diff on demand, with server fields stripped', () => {
-    renderDiff(makeConfigMap({ LOG_LEVEL: 'debug', EXTRA: 'added' }));
-    expect(screen.queryByTestId('diff-original')).not.toBeInTheDocument();
+  it('shows the GitHub-style diff on demand, with server fields stripped', () => {
+    const { container } = renderDiff(makeConfigMap({ LOG_LEVEL: 'debug', EXTRA: 'added' }));
+    expect(screen.queryByRole('table', { name: 'Resource YAML diff' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
 
-    const original = screen.getByTestId('diff-original').textContent!;
-    const modified = screen.getByTestId('diff-modified').textContent!;
-    expect(original).toContain('LOG_LEVEL: info');
-    expect(modified).toContain('LOG_LEVEL: debug');
+    expect(screen.getByRole('table', { name: 'Resource YAML diff' })).toBeInTheDocument();
+    expect(screen.getByText('Last applied')).toBeInTheDocument();
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(container.textContent).toContain('LOG_LEVEL: info');
+    expect(container.textContent).toContain('LOG_LEVEL: debug');
     // Fields only in the live object are hidden by default.
-    expect(modified).not.toContain('EXTRA');
+    expect(container.textContent).not.toContain('EXTRA');
     for (const serverField of ['uid', 'resourceVersion', 'creationTimestamp', 'last-applied']) {
-      expect(modified).not.toContain(serverField);
+      expect(container.textContent).not.toContain(serverField);
     }
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Only show applied fields' }));
-    expect(screen.getByTestId('diff-modified').textContent).toContain('EXTRA: added');
+    expect(container.textContent).toContain('EXTRA: added');
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide diff' }));
-    expect(screen.queryByTestId('diff-original')).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Resource YAML diff' })).not.toBeInTheDocument();
   });
 });
