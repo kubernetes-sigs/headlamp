@@ -50,17 +50,17 @@ export async function apply<T extends KubeObjectInterface>(
   clusterName?: string,
   options: ApplyOptions = {}
 ): Promise<T> {
+  // Keep discovery and all writes on the cluster selected at invocation time.
+  const cluster = clusterName || getCluster() || '';
   const bodyToApply = _.cloneDeep(body);
 
   let apiEndpoint;
   try {
-    apiEndpoint = await resourceDefToApiFactory(bodyToApply, clusterName);
+    apiEndpoint = await resourceDefToApiFactory(bodyToApply, cluster);
   } catch (err) {
     console.error(`Error getting api endpoint when applying the resource ${bodyToApply}: ${err}`);
     throw err;
   }
-
-  const cluster = clusterName || getCluster();
 
   // Check if the default namespace is needed. And we need to do this before
   // getting the apiEndpoint because it will affect the endpoint itself.
@@ -81,7 +81,7 @@ export async function apply<T extends KubeObjectInterface>(
 
   try {
     delete bodyToApply.metadata.resourceVersion;
-    return await apiEndpoint.post(bodyToApply, queryParams, cluster!);
+    return await apiEndpoint.post(bodyToApply, queryParams, cluster);
   } catch (err) {
     // We had a conflict or cannot create. Try a PUT in case the resource already exists.
     const errorCode = (err as ApiError).status;
@@ -90,6 +90,6 @@ export async function apply<T extends KubeObjectInterface>(
     // Preserve the resourceVersion if its an update request
     bodyToApply.metadata.resourceVersion = resourceVersion;
     // We had a conflict. Try a PUT
-    return apiEndpoint.put(bodyToApply, queryParams, cluster!) as Promise<T>;
+    return apiEndpoint.put(bodyToApply, queryParams, cluster) as Promise<T>;
   }
 }
