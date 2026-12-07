@@ -36,7 +36,9 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 )
 
 const (
@@ -599,8 +601,6 @@ func (c *Connection) closeTransport() bool {
 
 // establishClusterConnectionContext dials the subscription using the validated
 // owner for context selection and the client routing ID for message delivery.
-//
-//nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	key connectionKey,
@@ -648,15 +648,7 @@ func (m *Multiplexer) establishClusterConnectionContext(
 
 	wsURL := createWebSocketURL(config.Host, key.path, dialQuery)
 
-	tlsConfig, err := rest.TLSConfigFor(config)
-	if err != nil {
-		connection.updateStatusContext(ctx, StateError, err)
-
-		return nil, fmt.Errorf("failed to get TLS config: %w", err)
-	}
-
-	conn, err := m.dialWebSocketContextWithDial(
-		ctx, wsURL, tlsConfig, config.Host, authToken, config.Dial)
+	conn, err := m.dialWebSocketContext(ctx, wsURL, config, authToken)
 	if err != nil {
 		if ctx.Err() == nil {
 			connection.updateStatusContext(ctx, StateError, err)
@@ -718,7 +710,7 @@ func (transport *credentialCaptureTransport) RoundTrip(request *http.Request) (*
 }
 
 func restConfigBearerToken(ctx context.Context, config *rest.Config) (*string, error) {
-	transportConfig, err := config.TransportConfig()
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
 	if err != nil {
 		return nil, fmt.Errorf("building credential transport: %w", err)
 	}
@@ -887,42 +879,37 @@ func (m *Multiplexer) createConnection(
 }
 
 // dialWebSocket establishes a WebSocket connection.
-func (m *Multiplexer) dialWebSocket(
-	wsURL string,
-	tlsConfig *tls.Config,
-	host string,
-	token *string,
-) (*websocket.Conn, error) {
-	return m.dialWebSocketContext(context.Background(), wsURL, tlsConfig, host, token)
+func (m *Multiplexer) dialWebSocket(wsURL string, config *rest.Config, token *string) (*websocket.Conn, error) {
+	return m.dialWebSocketContext(context.Background(), wsURL, config, token)
 }
 
-// cancellableWebSocketDialerWithDial returns a WebSocket dialer whose
-// connections are closed when ctx is cancelled during the handshake, and a
-// function that stops watching ctx. dial opens the underlying connection; nil
-// uses a plain net.Dialer.
-func cancellableWebSocketDialerWithDial(
-	ctx context.Context,
-	tlsConfig *tls.Config,
-	dial func(context.Context, string, string) (net.Conn, error),
+// cancellableWebSocketDialer returns a dialer for the cluster of config, which
+// goes through config's proxy, or else the environment's, and dials with config's
+// dial function, if any, as the cluster proxy does.
+func cancellableWebSocketDialer(
+	ctx context.Context, tlsConfig *tls.Config, config *rest.Config,
 ) (websocket.Dialer, func()) {
 	dialer := websocket.Dialer{
 		TLSClientConfig:  tlsConfig,
 		HandshakeTimeout: HandshakeTimeout,
+		Proxy:            config.Proxy,
+	}
+
+	if dialer.Proxy == nil {
+		dialer.Proxy = utilnet.NewProxierWithNoProxyCIDR(http.ProxyFromEnvironment)
+	}
+
+	dial := config.Dial
+	if dial == nil {
+		var netDialer net.Dialer
+
+		dial = netDialer.DialContext
 	}
 
 	var stopCancel func() bool
 
-	dialTarget := dial
-
 	dialer.NetDialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
-		target := dialTarget
-		if target == nil {
-			var netDialer net.Dialer
-
-			target = netDialer.DialContext
-		}
-
-		conn, err := target(dialCtx, network, address)
+		conn, err := dial(dialCtx, network, address)
 		if err == nil {
 			// DialContext alone does not interrupt a pending HTTP upgrade read.
 			stopCancel = context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -938,37 +925,78 @@ func cancellableWebSocketDialerWithDial(
 	}
 }
 
-// dialWebSocketContext dials wsURL with the default network dialer. See
-// dialWebSocketContextWithDial.
-func (m *Multiplexer) dialWebSocketContext(
-	ctx context.Context, wsURL string, tlsConfig *tls.Config, host string, token *string,
-) (*websocket.Conn, error) {
-	return m.dialWebSocketContextWithDial(ctx, wsURL, tlsConfig, host, token, nil)
+// headerCapture is the innermost round tripper of credentialHeaders: it keeps the
+// headers of the request client-go's wrappers built, and sends nothing.
+type headerCapture struct {
+	header http.Header
 }
 
-// dialWebSocketContextWithDial opens a WebSocket to wsURL with tlsConfig,
-// sending host as the Origin and token, when non-nil, as a bearer credential.
-// dial opens the underlying connection, for example through the destination
-// policy; nil uses a plain net.Dialer. The handshake is abandoned when ctx is
-// cancelled.
-func (m *Multiplexer) dialWebSocketContextWithDial(
-	ctx context.Context,
-	wsURL string,
-	tlsConfig *tls.Config,
-	host string,
-	token *string,
-	dial func(context.Context, string, string) (net.Conn, error),
+func (capture *headerCapture) RoundTrip(request *http.Request) (*http.Response, error) {
+	capture.header = request.Header
+
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: request}, nil
+}
+
+// credentialHeaders returns the headers a request to wsURL carries through the
+// client-go wrappers of transportConfig, as the cluster proxy's requests do: the
+// context's credentials, e.g. a bearer token, basic auth or an exec plugin's
+// credential, and impersonation. A non-empty token, from the request or a service
+// account, is sent instead of the context's own credential.
+func credentialHeaders(
+	ctx context.Context, transportConfig *transport.Config, wsURL, host string, token *string,
+) (http.Header, error) {
+	capture := &headerCapture{}
+
+	roundTripper, err := transport.HTTPWrappersForConfig(transportConfig, capture)
+	if err != nil {
+		return nil, fmt.Errorf("setting up cluster credentials: %w", err)
+	}
+
+	// #nosec G704 -- wsURL is built from the administrator-configured cluster server.
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, wsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating cluster request: %w", err)
+	}
+
+	request.Header.Set("Origin", host)
+
+	if token != nil && *token != "" {
+		request.Header.Set("Authorization", "Bearer "+*token)
+	}
+
+	response, err := roundTripper.RoundTrip(request)
+	if err != nil {
+		return nil, fmt.Errorf("resolving cluster credentials: %w", err)
+	}
+
+	_ = response.Body.Close()
+
+	return capture.header, nil
+}
+
+// dialWebSocketContext opens a WebSocket to the cluster at wsURL with the same
+// credentials and network settings as the cluster proxy: TLS, the headers of
+// credentialHeaders, and the proxy and dial function of cancellableWebSocketDialer.
+func (m *Multiplexer) dialWebSocketContext(
+	ctx context.Context, wsURL string, config *rest.Config, token *string,
 ) (*websocket.Conn, error) {
-	dialer, stopCancel := cancellableWebSocketDialerWithDial(ctx, tlsConfig, dial)
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
+	if err != nil {
+		return nil, fmt.Errorf("getting transport config: %w", err)
+	}
+
+	tlsConfig, err := transport.TLSConfigFor(transportConfig)
+	if err != nil {
+		return nil, fmt.Errorf("getting TLS config: %w", err)
+	}
+
+	headers, err := credentialHeaders(ctx, transportConfig, wsURL, config.Host, token)
+	if err != nil {
+		return nil, err
+	}
+
+	dialer, stopCancel := cancellableWebSocketDialer(ctx, tlsConfig, config)
 	defer stopCancel()
-
-	headers := http.Header{
-		"Origin": {host},
-	}
-
-	if token != nil {
-		headers.Set("Authorization", "Bearer "+*token)
-	}
 
 	conn, resp, err := dialer.DialContext(
 		ctx,
