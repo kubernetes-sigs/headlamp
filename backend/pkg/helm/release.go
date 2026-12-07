@@ -481,6 +481,84 @@ func uninstallOwnershipConflict(releaseName, description string) error {
 	return fmt.Errorf("%w: refusing to uninstall release %q: %s", errUninstallOwnershipConflict, releaseName, description)
 }
 
+func validateRequestedUninstallTarget(
+	info *resource.Info,
+	releaseName, releaseNamespace string,
+) (kept bool, err error) {
+	kept, err = uninstallResourceKept(info)
+	if err != nil || kept {
+		return kept, err
+	}
+
+	exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
+	if err != nil {
+		return false, err
+	}
+
+	if exists && !owned {
+		return false, uninstallOwnershipConflict(
+			releaseName,
+			uninstallResourceDescription(info)+" is not owned by this release",
+		)
+	}
+
+	return false, nil
+}
+
+func validateLegacyUninstallTarget(
+	info, contextInfo *resource.Info,
+	releaseName, releaseNamespace string,
+) error {
+	if uninstallResourceKey(contextInfo) != uninstallResourceKey(info) {
+		return fmt.Errorf(
+			"legacy namespace manifest entry does not match the requested namespace entry for %s",
+			uninstallResourceDescription(info),
+		)
+	}
+
+	if contextInfo.Namespace == info.Namespace {
+		return nil
+	}
+
+	manifestNamespace, err := uninstallResourceNamespace(info)
+	if err != nil {
+		return err
+	}
+
+	if manifestNamespace != "" {
+		return nil
+	}
+
+	exists, owned, err := uninstallTargetOwnership(contextInfo, releaseName, releaseNamespace)
+	if apierrors.IsForbidden(err) {
+		logger.Log(
+			logger.LevelWarn,
+			map[string]string{"namespace": contextInfo.Namespace, logFieldReleaseName: releaseName},
+			err,
+			"unable to check for legacy uninstall resources; uninstall may leave resources in the kubeconfig namespace",
+		)
+
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if exists && owned {
+		return uninstallOwnershipConflict(
+			releaseName,
+			fmt.Sprintf(
+				"legacy resource %s is owned by the release, not the object in requested namespace %q",
+				uninstallResourceDescription(contextInfo),
+				releaseNamespace,
+			),
+		)
+	}
+
+	return nil
+}
+
 func validateUninstallTargets(
 	requestedResources, contextResources kube.ResourceList,
 	releaseName, releaseNamespace string,
@@ -494,74 +572,22 @@ func validateUninstallTargets(
 	}
 
 	for i, info := range requestedResources {
-		kept, err := uninstallResourceKept(info)
+		kept, err := validateRequestedUninstallTarget(info, releaseName, releaseNamespace)
 		if err != nil {
 			return err
 		}
 
-		if kept {
+		if kept || contextResources == nil {
 			continue
 		}
 
-		exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
-		if err != nil {
+		if err := validateLegacyUninstallTarget(
+			info,
+			contextResources[i],
+			releaseName,
+			releaseNamespace,
+		); err != nil {
 			return err
-		}
-
-		if exists && !owned {
-			return uninstallOwnershipConflict(releaseName, uninstallResourceDescription(info)+" is not owned by this release")
-		}
-
-		if i >= len(contextResources) {
-			continue
-		}
-
-		contextInfo := contextResources[i]
-		if uninstallResourceKey(contextInfo) != uninstallResourceKey(info) {
-			return fmt.Errorf(
-				"legacy namespace manifest entry %d does not match the requested namespace entry",
-				i,
-			)
-		}
-
-		if contextInfo.Namespace == info.Namespace {
-			continue
-		}
-
-		manifestNamespace, err := uninstallResourceNamespace(info)
-		if err != nil {
-			return err
-		}
-
-		if manifestNamespace != "" {
-			continue
-		}
-
-		exists, owned, err = uninstallTargetOwnership(contextInfo, releaseName, releaseNamespace)
-		if apierrors.IsForbidden(err) {
-			logger.Log(
-				logger.LevelWarn,
-				map[string]string{"namespace": contextInfo.Namespace, logFieldReleaseName: releaseName},
-				err,
-				"unable to check for legacy uninstall resources; uninstall may leave resources in the kubeconfig namespace",
-			)
-
-			continue
-		}
-
-		if err != nil {
-			return err
-		}
-
-		if exists && owned {
-			return uninstallOwnershipConflict(
-				releaseName,
-				fmt.Sprintf(
-					"legacy resource %s is owned by the release, not the object in requested namespace %q",
-					uninstallResourceDescription(contextInfo),
-					releaseNamespace,
-				),
-			)
 		}
 	}
 
