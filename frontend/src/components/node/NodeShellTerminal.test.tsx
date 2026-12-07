@@ -17,6 +17,9 @@
 import { render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Channel } from '../../lib/k8s/useTerminalStream';
+import store from '../../redux/stores/store';
+import { setAdminSettings } from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
 import { TestContext } from '../../test';
 import { NodeShellTerminal } from './NodeShellTerminal';
 
@@ -110,11 +113,67 @@ describe('NodeShellTerminal', () => {
     mockGetCluster.mockReturnValue('test-cluster');
     mockApply.mockResolvedValue({});
     mockStream.mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel });
+    store.dispatch(setAdminSettings(parseAdminSettings({})));
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    store.dispatch(setAdminSettings(parseAdminSettings({})));
+  });
+
+  it('waits for initial admin settings before creating a debugger pod', async () => {
+    store.dispatch(
+      setAdminSettings({
+        defaults: null,
+        display: {},
+        clusterDefinedSettings: {},
+        clusterDefined: {},
+        sources: {},
+      })
+    );
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await Promise.resolve();
+    expect(mockApply).not.toHaveBeenCalled();
+
+    store.dispatch(setAdminSettings(parseAdminSettings({})));
+    await launch;
+    expect(mockApply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not create a debugger pod when closed while admin settings are pending', async () => {
+    store.dispatch(
+      setAdminSettings({
+        defaults: null,
+        display: {},
+        clusterDefinedSettings: {},
+        clusterDefined: {},
+        sources: {},
+      })
+    );
+    const onClose = vi.fn();
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} onClose={onClose} />
+      </TestContext>
+    );
+
+    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await Promise.resolve();
+    expect(mockApply).not.toHaveBeenCalled();
+
+    terminalHookArgsRef.current.onClose();
+    store.dispatch(setAdminSettings(parseAdminSettings({})));
+    await launch;
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('handles missing cluster in connectStream', async () => {

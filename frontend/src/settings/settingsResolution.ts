@@ -46,7 +46,7 @@ export function getNestedValue(obj: Record<string, any> | null | undefined, path
 /**
  * Checks if a cluster is allowed to define a given setting path.
  */
-function isSettingClusterDefined(
+export function isSettingClusterDefined(
   adminSettings: AdminSettingsState,
   path: string,
   clusterName: string
