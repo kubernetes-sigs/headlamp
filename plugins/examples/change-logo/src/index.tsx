@@ -23,8 +23,10 @@ import {
   AppLogoProps,
   registerAppLogo,
   registerPluginSettings,
+  Settings as PluginSettings,
 } from '@kinvolk/headlamp-plugin/lib';
 import { Avatar, SvgIcon } from '@mui/material';
+import { useSelector } from 'react-redux';
 import LogoWithTextLight from './icon-large-light.svg';
 import LogoLight from './icon-small-light.svg';
 import Settings, { store } from './settings';
@@ -39,10 +41,12 @@ function SimpleLogo(props: AppLogoProps) {
   const { logoType, className, sx } = props;
 
   const useConf = store.useConfig();
-  const config = useConf();
+  useConf();
+  const adminSettings = useSelector((state: any) => state.adminSettings);
+  const url = adminSettings ? PluginSettings.get('change-logo', 'url') : undefined;
 
-  return config?.url ? (
-    <Avatar src={config?.url} alt="logo" className={className} sx={sx} />
+  return url ? (
+    <Avatar src={url} alt="logo" className={className} sx={sx} />
   ) : (
     <SvgIcon
       className={className}

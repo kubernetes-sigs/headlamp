@@ -14,14 +14,17 @@
  * limitations under the License.
  */
 
-import { ConfigStore } from '@kinvolk/headlamp-plugin/lib';
+import { ConfigStore, Settings } from '@kinvolk/headlamp-plugin/lib';
 import { Typography } from '@mui/material';
+import { useSelector } from 'react-redux';
 
 export interface MessageProps {
   /** String to display. */
   msg: string;
   /** True if there's an error. */
   error: boolean;
+  /** Active cluster for resolving cluster-specific settings. */
+  cluster?: string | null;
 }
 
 /**
@@ -33,14 +36,22 @@ export interface MessageProps {
  * See https://storybook.js.org/docs/web-components/writing-stories/build-pages-with-storybook
  *
  */
-export default function Message({ msg, error }: MessageProps) {
+export default function Message({ msg, error, cluster }: MessageProps) {
   const config = new ConfigStore<{ errorMessage?: string }>('@kinvolk/headlamp-pod-counter');
   const useConf = config.useConfig();
   const conf = useConf();
+  const adminSettings = useSelector((state: any) => state.adminSettings);
+  const errorMessage = adminSettings
+    ? Settings.get('@kinvolk/headlamp-pod-counter', 'errorMessage', cluster ?? undefined)
+    : undefined;
 
   return (
     <Typography color="textPrimary" sx={{ fontStyle: 'italic' }}>
-      {!error ? `# Pods: ${msg}` : conf?.errorMessage ? conf?.errorMessage : 'Uh, pods!?'}
+      {!error
+        ? `# Pods: ${msg}`
+        : adminSettings
+        ? errorMessage ?? 'Uh, pods!?'
+        : conf?.errorMessage ?? 'Uh, pods!?'}
     </Typography>
   );
 }
