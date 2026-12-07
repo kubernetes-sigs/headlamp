@@ -31,7 +31,8 @@ function resource(name: string, cluster = 'east') {
 describe('runBulkResourceAction', () => {
   it('completes normally when all operations succeed', async () => {
     const action = vi.fn().mockResolvedValue(undefined);
-    await expect(runBulkResourceAction([resource('a'), resource('b')], action)).resolves.toBeUndefined();
+    const result = runBulkResourceAction([resource('a'), resource('b')], action);
+    await expect(result).resolves.toBeUndefined();
     expect(action).toHaveBeenCalledTimes(2);
   });
 
@@ -40,7 +41,8 @@ describe('runBulkResourceAction', () => {
     const pending = new Promise<void>(resolve => {
       complete = resolve;
     });
-    const action = vi.fn().mockRejectedValueOnce(new Error('Forbidden')).mockReturnValueOnce(pending);
+    const action = vi.fn();
+    action.mockRejectedValueOnce(new Error('Forbidden')).mockReturnValueOnce(pending);
     const settled = vi.fn();
     const result = runBulkResourceAction([resource('a'), resource('b', 'west')], action);
     void result.then(settled, settled);
@@ -57,9 +59,8 @@ describe('runBulkResourceAction', () => {
     const action = vi.fn(item => {
       if (item.metadata.name === 'a') throw new Error('Invalid');
     });
-    await expect(
-      runBulkResourceAction([resource('a'), resource('b')], action)
-    ).rejects.toThrow('east / apps / Deployment/a: Invalid');
+    const result = runBulkResourceAction([resource('a'), resource('b')], action);
+    await expect(result).rejects.toThrow('east / apps / Deployment/a: Invalid');
     expect(action).toHaveBeenCalledTimes(2);
   });
 
