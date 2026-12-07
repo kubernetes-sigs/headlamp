@@ -23,8 +23,6 @@ const electronPath = path.resolve(__dirname, `../../node_modules/.bin/${electron
 const appPath = path.resolve(__dirname, '../../');
 
 test('preserves the process environment through shell discovery', async () => {
-  test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'This test only runs in app mode');
-
   const markerName = 'HEADLAMP_SHELL_ENV_E2E';
   const markerValue = `shell-environment-${process.pid}`;
   const launchEnvironment = { ...process.env };
