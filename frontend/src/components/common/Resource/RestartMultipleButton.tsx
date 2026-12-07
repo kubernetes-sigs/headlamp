@@ -27,6 +27,7 @@ import {
 import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
+import { runBulkResourceAction } from './bulkResourceAction';
 import { RestartableResource } from './RestartButton';
 
 interface RestartMultipleButtonProps {
@@ -58,22 +59,20 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
   const dispatchRestartEvent = useEventCallback(HeadlampEventType.RESTART_RESOURCES);
 
   async function restartResources() {
-    return Promise.all(
-      items.map(item => {
-        const patchData = {
-          spec: {
-            template: {
-              metadata: {
-                annotations: {
-                  'kubectl.kubernetes.io/restartedAt': new Date().toISOString(),
-                },
+    return runBulkResourceAction(items, item => {
+      const patchData = {
+        spec: {
+          template: {
+            metadata: {
+              annotations: {
+                'kubectl.kubernetes.io/restartedAt': new Date().toISOString(),
               },
             },
           },
-        };
-        return item.patch(patchData);
-      })
-    );
+        },
+      };
+      return item.patch(patchData);
+    });
   }
 
   const handleRestart = () => {

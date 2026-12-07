@@ -36,6 +36,7 @@ import { AppDispatch } from '../../../redux/stores/store';
 import { useSettings } from '../../App/Settings/hook';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import { ConfirmDialog } from '../Dialog';
+import { runBulkResourceAction } from './bulkResourceAction';
 
 interface DeleteMultipleButtonProps {
   items?: KubeObject[];
@@ -113,15 +114,13 @@ export default function DeleteMultipleButton(props: DeleteMultipleButtonProps) {
       dispatch(
         clusterAction(
           async () => {
-            await Promise.all(
-              items.map(item => {
-                if (settingsObj.useEvict && item.kind === 'Pod') {
-                  const pod = item as Pod;
-                  return pod.evict();
-                }
-                return item.delete();
-              })
-            );
+            await runBulkResourceAction(items, item => {
+              if (settingsObj.useEvict && item.kind === 'Pod') {
+                const pod = item as Pod;
+                return pod.evict();
+              }
+              return item.delete();
+            });
           },
           {
             startMessage: t('Deleting {{ itemsLength }} items…', { itemsLength }),

@@ -43,6 +43,7 @@ import {
 import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import { LightTooltip } from '../Tooltip';
+import { runBulkResourceAction } from './bulkResourceAction';
 
 export type ScalableResource = Deployment | StatefulSet | ReplicaSet;
 
@@ -103,7 +104,7 @@ export default function ScaleMultipleButton(props: ScaleMultipleButtonProps) {
   const authChecksPending = authQueries.some(q => q.isLoading);
 
   async function scaleResources() {
-    return Promise.all(authorizedItems.map(item => item.scale(numReplicas)));
+    return runBulkResourceAction(authorizedItems, item => item.scale(numReplicas));
   }
 
   function handleSave() {
