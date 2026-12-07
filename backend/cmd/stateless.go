@@ -85,49 +85,60 @@ func (c *HeadlampConfig) setKeyInCache(key string, context kubeconfig.Context) (
 	c.statelessCacheMu.Lock()
 	defer c.statelessCacheMu.Unlock()
 
-	stored, err := c.KubeConfigStore.GetContext(key)
-	if err != nil && !errors.Is(err, cache.ErrNotFound) {
-		return nil, err
-	}
-
-	if stored != nil && !stored.Internal {
-		return nil, fmt.Errorf("stateless connection key conflicts with a configured cluster")
-	}
-
-	// Keep an unchanged context and its initialized proxy. Renewing only the TTL
-	// for a replacement would route new requests using the old server or credentials.
-	changed := stored == nil || !reflect.DeepEqual(stored.Cluster, context.Cluster) ||
-		!reflect.DeepEqual(normalizedAuthInfo(stored.AuthInfo), normalizedAuthInfo(context.AuthInfo)) ||
-		!reflect.DeepEqual(stored.KubeContext, context.KubeContext) ||
-		!reflect.DeepEqual(stored.OidcConf, context.OidcConf)
-	if changed {
-		// To ensure stateless clusters are not visible to other users, they are marked as internal clusters.
-		// They are stored in the proxy cache and accessed through the /config endpoint.
-		context.Internal = true
-		// ClientConfig otherwise initializes AuthInfo after publication, racing
-		// with another request comparing this shared context.
-		if context.AuthInfo == nil {
-			context.AuthInfo = &api.AuthInfo{}
+	// Retry if an internal entry expires or changes between GetContext and ReplaceContextWithTTL;
+	// if a configured cluster claimed the key, the next iteration rejects it as a conflict.
+	const maxAttempts = 3
+	for range maxAttempts {
+		stored, err := c.KubeConfigStore.GetContext(key)
+		if err != nil && !errors.Is(err, cache.ErrNotFound) {
+			return nil, err
 		}
 
-		if err = c.KubeConfigStore.AddContextWithKeyAndTTL(&context, key, ContextCacheTTL); err != nil {
+		if stored != nil && !stored.Internal {
+			return nil, fmt.Errorf("stateless connection key conflicts with a configured cluster")
+		}
+
+		// Keep an unchanged context and its initialized proxy. Renewing only the TTL
+		// for a replacement would route new requests using the old server or credentials.
+		changed := stored == nil || !reflect.DeepEqual(stored.Cluster, context.Cluster) ||
+			!reflect.DeepEqual(normalizedAuthInfo(stored.AuthInfo), normalizedAuthInfo(context.AuthInfo)) ||
+			!reflect.DeepEqual(stored.KubeContext, context.KubeContext) ||
+			!reflect.DeepEqual(stored.OidcConf, context.OidcConf)
+		if !changed {
+			if err = c.KubeConfigStore.UpdateTTL(key, ContextUpdateCacheTTL); err != nil {
+				logger.Log(logger.LevelError, map[string]string{"key": key},
+					err, "updating context ttl")
+
+				return nil, err
+			}
+
+			return stored, nil
+		}
+
+		// To ensure stateless clusters are not visible to other users, they are marked as internal clusters.
+		// They are stored in the proxy cache and accessed through the /config endpoint.
+		candidate := context
+		candidate.Internal = true
+		// ClientConfig otherwise initializes AuthInfo after publication, racing
+		// with another request comparing this shared context.
+		if candidate.AuthInfo == nil {
+			candidate.AuthInfo = &api.AuthInfo{}
+		}
+
+		replaced, err := c.KubeConfigStore.ReplaceContextWithTTL(key, stored, &candidate, ContextCacheTTL)
+		if err != nil {
 			logger.Log(logger.LevelError, map[string]string{"key": key},
 				err, "adding context to cache")
 
 			return nil, err
 		}
 
-		return &context, nil
-	} else {
-		if err = c.KubeConfigStore.UpdateTTL(key, ContextUpdateCacheTTL); err != nil {
-			logger.Log(logger.LevelError, map[string]string{"key": key},
-				err, "updating context ttl")
-
-			return nil, err
+		if replaced {
+			return &candidate, nil
 		}
 	}
 
-	return stored, nil
+	return nil, fmt.Errorf("stateless connection key %q changed concurrently", key)
 }
 
 // Handles stateless cluster requests if kubeconfig is set and dynamic clusters are enabled.

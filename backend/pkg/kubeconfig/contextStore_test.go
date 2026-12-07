@@ -229,3 +229,37 @@ func TestAddContextWithHeadlampInfo(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, cache.ErrNotFound, err)
 }
+
+func TestContextStoreReplaceContextWithTTL(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+
+	first := &kubeconfig.Context{Name: "ignored", ClusterID: "first"}
+	replaced, err := store.ReplaceContextWithTTL("ctx", nil, first, 200*time.Millisecond)
+	require.NoError(t, err)
+	require.True(t, replaced)
+
+	got, err := store.GetContext("ctx")
+	require.NoError(t, err)
+	require.Same(t, first, got)
+	require.Equal(t, "ctx", got.Name)
+
+	// Stale expected pointer must not overwrite the current entry.
+	stale := &kubeconfig.Context{Name: "ctx", ClusterID: "stale"}
+	other := &kubeconfig.Context{Name: "ctx", ClusterID: "other"}
+	replaced, err = store.ReplaceContextWithTTL("ctx", stale, other, time.Minute)
+	require.NoError(t, err)
+	require.False(t, replaced)
+
+	got, err = store.GetContext("ctx")
+	require.NoError(t, err)
+	require.Same(t, first, got)
+
+	// Matching expected pointer replaces and updates TTL.
+	replaced, err = store.ReplaceContextWithTTL("ctx", first, other, time.Minute)
+	require.NoError(t, err)
+	require.True(t, replaced)
+
+	got, err = store.GetContext("ctx")
+	require.NoError(t, err)
+	require.Same(t, other, got)
+}

@@ -2441,6 +2441,18 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 		})))
 }
 
+func (c *HeadlampConfig) getHelmRequestContext(
+	r *http.Request,
+	clusterName string,
+) (*kubeconfig.Context, error) {
+	if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok &&
+		resolved.context != nil {
+		return resolved.context, nil
+	}
+
+	return c.KubeConfigStore.GetContext(clusterName)
+}
+
 func (c *HeadlampConfig) helmRouteReleaseHandler(
 	ctx context.Context,
 	span trace.Span,
@@ -2456,7 +2468,7 @@ func (c *HeadlampConfig) helmRouteReleaseHandler(
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
+	context, err := c.getHelmRequestContext(r, clusterName)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
 		return
@@ -2489,7 +2501,7 @@ func (c *HeadlampConfig) helmRouteRepositoryHandler(
 		attribute.String("operation", operation))
 	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
-	context, err := c.KubeConfigStore.GetContext(clusterName)
+	context, err := c.getHelmRequestContext(r, clusterName)
 	unsafeUseServiceAccountToken := err == nil && c.shouldUseUnsafeServiceAccountTokenForContext(context)
 
 	if unsafeUseServiceAccountToken {

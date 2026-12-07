@@ -46,6 +46,10 @@ type ContextStore interface {
 	// under name if newContext is nil, but only if the context stored under name
 	// is still old, or there is none if old is nil. It reports whether it did.
 	ReplaceContext(name string, old, newContext *Context) (bool, error)
+	// ReplaceContextWithTTL stores newContext under name with ttl, or removes the
+	// context stored under name if newContext is nil, but only if the context stored
+	// under name is still old, or there is none if old is nil. It reports whether it did.
+	ReplaceContextWithTTL(name string, old, newContext *Context, ttl time.Duration) (bool, error)
 }
 
 type contextStore struct {
@@ -249,6 +253,26 @@ func (c *contextStore) AddContextWithKeyAndTTL(headlampContext *Context, key str
 // under name if newContext is nil, but only if the context stored under name is
 // still old, or there is none if old is nil. It reports whether it did.
 func (c *contextStore) ReplaceContext(name string, old, newContext *Context) (bool, error) {
+	return c.replaceContext(name, old, newContext, 0, false)
+}
+
+// ReplaceContextWithTTL stores newContext under name with ttl, or removes the
+// context stored under name if newContext is nil, but only if the context stored
+// under name is still old, or there is none if old is nil. It reports whether it did.
+func (c *contextStore) ReplaceContextWithTTL(
+	name string,
+	old, newContext *Context,
+	ttl time.Duration,
+) (bool, error) {
+	return c.replaceContext(name, old, newContext, ttl, true)
+}
+
+func (c *contextStore) replaceContext(
+	name string,
+	old, newContext *Context,
+	ttl time.Duration,
+	withTTL bool,
+) (bool, error) {
 	c.writeMu.Lock()
 
 	current, err := c.cache.Get(context.Background(), name)
@@ -268,7 +292,11 @@ func (c *contextStore) ReplaceContext(name string, old, newContext *Context) (bo
 		} else {
 			// Keep the stored context identifier consistent with the cache key.
 			newContext.Name = name
-			err = c.cache.Set(context.Background(), name, newContext)
+			if withTTL {
+				err = c.cache.SetWithTTL(context.Background(), name, newContext, ttl)
+			} else {
+				err = c.cache.Set(context.Background(), name, newContext)
+			}
 		}
 	}
 

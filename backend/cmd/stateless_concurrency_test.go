@@ -420,3 +420,173 @@ func TestStatelessConcurrentFirstRequestsWithoutUser(t *testing.T) {
 		assert.Same(t, first, context)
 	}
 }
+
+type raceConfiguredRegistrationStore struct {
+	kubeconfig.ContextStore
+	key        string
+	configured *kubeconfig.Context
+	injected   atomic.Bool
+}
+
+func (s *raceConfiguredRegistrationStore) ReplaceContextWithTTL(
+	name string,
+	old, newContext *kubeconfig.Context,
+	ttl time.Duration,
+) (bool, error) {
+	if name == s.key && s.injected.CompareAndSwap(false, true) {
+		if err := s.ContextStore.AddContext(s.configured); err != nil {
+			return false, err
+		}
+	}
+
+	return s.ContextStore.ReplaceContextWithTTL(name, old, newContext, ttl)
+}
+
+func TestSetKeyInCacheDoesNotOverwriteConcurrentConfiguredCluster(t *testing.T) {
+	configured := &kubeconfig.Context{
+		Name:        "shared",
+		KubeContext: &api.Context{Cluster: "shared"},
+		Cluster:     &api.Cluster{Server: "https://configured.example"},
+	}
+	store := &raceConfiguredRegistrationStore{
+		ContextStore: kubeconfig.NewContextStore(),
+		key:          "shared",
+		configured:   configured,
+	}
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+	}}
+
+	incoming := kubeconfig.Context{
+		Name:        "shared",
+		KubeContext: &api.Context{Cluster: "shared"},
+		Cluster:     &api.Cluster{Server: "https://stateless.example"},
+	}
+
+	selected, err := cfg.setKeyInCache("shared", incoming)
+	require.ErrorContains(t, err, "conflicts with a configured cluster")
+	require.Nil(t, selected)
+
+	stored, err := store.GetContext("shared")
+	require.NoError(t, err)
+	assert.False(t, stored.Internal)
+	assert.Same(t, configured, stored)
+	assert.Equal(t, "https://configured.example", stored.Cluster.Server)
+}
+
+//nolint:funlen // A deterministic interleaving exercises real authentication and Helm routing.
+func TestHelmConcurrentStatelessReplacementRouting(t *testing.T) {
+	store := &pausedStatelessLookup{
+		ContextStore: kubeconfig.NewContextStore(),
+		key:          statelessContextKey("same", ""),
+		blocked:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	enteredA, releaseA := make(chan struct{}), make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	release := func() { releaseOnce.Do(func() { close(store.release); close(releaseA) }) }
+	defer release()
+
+	var (
+		mu     sync.Mutex
+		tokens = map[string][]string{}
+	)
+
+	upstream := func(identity string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			tokens[identity] = append(tokens[identity], r.Header.Get("Authorization"))
+			mu.Unlock()
+
+			if identity == "A" && store.armed.CompareAndSwap(true, false) {
+				close(enteredA)
+
+				select {
+				case <-releaseA:
+				case <-r.Context().Done():
+					return
+				case <-time.After(10 * time.Second):
+					return
+				}
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"kind":"SecretList","apiVersion":"v1","items":[]}`))
+		}
+	}
+	serverA := httptest.NewTLSServer(upstream("A"))
+	serverB := httptest.NewTLSServer(upstream("B"))
+
+	defer func() { release(); serverA.Close(); serverB.Close() }()
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			EnableDynamicClusters: true, KubeConfigStore: store,
+		},
+		Cache:           cache.New[interface{}](),
+		TelemetryConfig: GetDefaultTestTelemetryConfig(), TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	handler := createHeadlampHandler(newTestHandlerCtx(t), c)
+
+	request := func(server, token string) *http.Request {
+		data, err := clientcmd.Write(api.Config{
+			Clusters:  map[string]*api.Cluster{"same": {Server: server, InsecureSkipTLSVerify: true}},
+			AuthInfos: map[string]*api.AuthInfo{"user": {Token: token}},
+			Contexts:  map[string]*api.Context{"same": {Cluster: "same", AuthInfo: "user"}}, CurrentContext: "same",
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/same/helm/releases/list", nil)
+		req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(data))
+
+		return req
+	}
+
+	reqA, reqB := request(serverA.URL, "token-A"), request(serverB.URL, "token-B")
+
+	store.armed.Store(true)
+
+	resultA := make(chan *httptest.ResponseRecorder, 1)
+
+	go func() {
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, reqA)
+		resultA <- result
+	}()
+
+	select {
+	case <-store.blocked:
+	case <-enteredA:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Helm request did not reach its registration boundary")
+	}
+
+	resultB := httptest.NewRecorder()
+	handler.ServeHTTP(resultB, reqB)
+	release()
+
+	require.Equal(t, http.StatusOK, resultB.Code, resultB.Body.String())
+
+	select {
+	case result := <-resultA:
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Helm request did not finish")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	require.NotEmpty(t, tokens["A"])
+	require.NotEmpty(t, tokens["B"])
+
+	for _, tok := range tokens["A"] {
+		assert.Equal(t, "Bearer token-A", tok)
+	}
+
+	for _, tok := range tokens["B"] {
+		assert.Equal(t, "Bearer token-B", tok)
+	}
+}
