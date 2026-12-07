@@ -30,6 +30,24 @@ import { apiScaleFactory, type ScaleApi } from './scaleApi';
 import type { StreamErrCb, StreamResultsCb } from './streamingApi';
 import { streamResult, streamResultsForCluster } from './streamingApi';
 
+// Preconditions must be sent in a DeleteOptions body, not a URL query string.
+function deleteResource(url: string, params?: DeleteParameters, cluster?: string) {
+  if (!params?.preconditions) {
+    return remove(url + asQuery(params), { cluster });
+  }
+
+  const { dryRun, ...options } = params;
+  return remove(url, {
+    cluster,
+    body: JSON.stringify({
+      apiVersion: 'v1',
+      kind: 'DeleteOptions',
+      ...options,
+      ...(dryRun ? { dryRun: [dryRun] } : {}),
+    }),
+  });
+}
+
 export type CancelFunction = () => void;
 export type SingleApiFactoryArguments = [group: string, version: string, resource: string];
 export type MultipleApiFactoryArguments = SingleApiFactoryArguments[];
@@ -396,7 +414,7 @@ export function singleApiFactory<T extends KubeObjectInterface>(
         cluster,
       }),
     delete: (name, deleteParams, cluster) =>
-      remove(`${url}/${name}` + asQuery(deleteParams), { cluster }),
+      deleteResource(`${url}/${name}`, deleteParams, cluster),
     isNamespaced: false,
     apiInfo: [{ group, version, resource }],
   };
@@ -489,7 +507,7 @@ function simpleApiFactoryWithNamespace<T extends KubeObjectInterface>(
         { cluster }
       ),
     delete: (namespace, name, deleteParams, cluster) =>
-      remove(`${url(namespace)}/${name}` + asQuery(deleteParams), { cluster }),
+      deleteResource(`${url(namespace)}/${name}`, deleteParams, cluster),
     isNamespaced: true,
     apiInfo: [{ group, version, resource }],
   };

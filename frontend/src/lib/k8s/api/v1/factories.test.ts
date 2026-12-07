@@ -106,6 +106,48 @@ describe('v1 api factories', () => {
     });
   });
 
+  it('sends UID preconditions in DeleteOptions for both resource scopes', async () => {
+    const options = {
+      preconditions: { uid: 'original-uid' },
+      gracePeriodSeconds: 0,
+      propagationPolicy: 'Background' as const,
+      dryRun: 'All',
+    };
+    const body = JSON.stringify({
+      apiVersion: 'v1',
+      kind: 'DeleteOptions',
+      preconditions: { uid: 'original-uid' },
+      gracePeriodSeconds: 0,
+      propagationPolicy: 'Background',
+      dryRun: ['All'],
+    });
+
+    await singleApiFactory('', 'v1', 'nodes').delete('node', options, 'c1');
+    expect(remove).toHaveBeenLastCalledWith('api/v1/nodes/node', { cluster: 'c1', body });
+
+    await apiFactoryWithNamespace('apps', 'v1', 'deployments').delete(
+      'ns',
+      'app',
+      options,
+      'c2'
+    );
+    expect(remove).toHaveBeenLastCalledWith('/apis/apps/v1/namespaces/ns/deployments/app', {
+      cluster: 'c2',
+      body,
+    });
+  });
+
+  it('propagates a UID conflict rather than retrying the deletion without preconditions', async () => {
+    const conflict = Object.assign(new Error('UID mismatch'), { status: 409 });
+    vi.mocked(remove).mockRejectedValueOnce(conflict);
+    const client = apiFactory(['apps', 'v1', 'deployments'], ['apps', 'v1beta1', 'deployments']);
+
+    await expect(
+      client.delete('app', { preconditions: { uid: 'original-uid' } }, 'c1')
+    ).rejects.toBe(conflict);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it('apiFactory delegates single and multiple endpoints and retries on 404', async () => {
     const single = apiFactory('apps', 'v1', 'deployments');
     expect(single.apiInfo).toHaveLength(1);

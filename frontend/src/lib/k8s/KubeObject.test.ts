@@ -292,9 +292,19 @@ describe('KubeObject', () => {
       expect(endpoint.delete).toHaveBeenCalledWith(
         'apps',
         'sample',
-        { propagationPolicy: 'Background', gracePeriodSeconds: 0 },
+        {
+          preconditions: { uid: 'sample-uid' },
+          propagationPolicy: 'Background',
+          gracePeriodSeconds: 0,
+        },
         'east'
       );
+    });
+
+    it('preserves name-based deletion for objects without a UID', () => {
+      new Widget({ ...data, metadata: { ...data.metadata, uid: '' } }, 'east').delete();
+
+      expect(endpoint.delete).toHaveBeenCalledWith('apps', 'sample', {}, 'east');
     });
 
     it('sends merge patches with the resource namespace and cluster', () => {

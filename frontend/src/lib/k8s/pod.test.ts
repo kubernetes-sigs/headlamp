@@ -132,6 +132,22 @@ describe('Pod class', () => {
     );
   });
 
+  it('includes the original pod UID when evicting a named pod', () => {
+    const data = JSON.parse(JSON.stringify(mockPodData));
+    data.metadata.uid = 'original-pod-uid';
+    new Pod(data, 'other-cluster').evict();
+
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/v1/namespaces/default/pods/test-pod/eviction',
+      {
+        metadata: { name: 'test-pod', namespace: 'default' },
+        deleteOptions: { preconditions: { uid: 'original-pod-uid' } },
+      },
+      true,
+      { cluster: 'other-cluster' }
+    );
+  });
+
   it('returns ExitCode when a container terminated with empty reason and no signal', () => {
     const data = JSON.parse(JSON.stringify(mockPodData));
     data.status.containerStatuses = [

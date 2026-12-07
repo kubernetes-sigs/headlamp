@@ -243,6 +243,9 @@ class Pod extends KubeObject<KubePod> {
           name: this.getName(),
           namespace: this.getNamespace(),
         },
+        ...(this.metadata.uid
+          ? { deleteOptions: { preconditions: { uid: this.metadata.uid } } }
+          : {}),
       },
       true,
       { cluster: this._clusterName }

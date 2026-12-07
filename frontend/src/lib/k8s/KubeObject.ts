@@ -886,6 +886,9 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       args.unshift(this.getNamespace()!);
     }
     const params: DeleteParameters = {};
+    if (this.metadata.uid) {
+      params.preconditions = { uid: this.metadata.uid };
+    }
 
     if (this._class().kind === 'Job') {
       params.propagationPolicy = 'Background';

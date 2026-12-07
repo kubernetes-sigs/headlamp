@@ -22,6 +22,8 @@
  */
 export interface DeleteParameters {
   gracePeriodSeconds?: number;
+  /** Reject deletion if the current object has a different UID. */
+  preconditions?: { uid: string };
   /**
    * dryRun causes apiserver to simulate the request, and report whether the object would be modified.
    * Can be '' or 'All'
