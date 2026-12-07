@@ -64,6 +64,11 @@ func (stubContextStore) GetContextKeys() ([]string, error)            { return n
 func (stubContextStore) ReplaceContext(string, *kubeconfig.Context, *kubeconfig.Context) (bool, error) {
 	return false, nil
 }
+func (stubContextStore) ReplaceContextWithTTL(
+	string, *kubeconfig.Context, *kubeconfig.Context, time.Duration,
+) (bool, error) {
+	return false, nil
+}
 
 // Compile-time check that the stub satisfies the interface.
 var _ kubeconfig.ContextStore = stubContextStore{}
