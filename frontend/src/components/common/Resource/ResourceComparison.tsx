@@ -15,17 +15,14 @@
  */
 
 import { Icon } from '@iconify/react';
-import { DiffEditor } from '@monaco-editor/react';
-import Box from '@mui/material/Box';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import { Box, FormControlLabel, Switch, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import Switch from '@mui/material/Switch';
-import Typography from '@mui/material/Typography';
-import * as yaml from 'js-yaml';
-import { useMemo, useState } from 'react';
+import yaml from 'js-yaml';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { countAllDifferences, stripServerFields } from './lastAppliedConfiguration';
+import ResourceDiffView from './ResourceDiffView';
 
 export interface ResourceComparisonProps {
   /** The object shown on the left. */
@@ -39,7 +36,7 @@ export interface ResourceComparisonProps {
 }
 
 /**
- * Shows a read-only side-by-side diff of two objects, e.g. the same Deployment in two clusters.
+ * Shows a read-only GitHub-style diff of two objects, e.g. the same Deployment in two clusters.
  *
  * Fields populated by the API server (status, managedFields, resourceVersion, uid, etc.) differ
  * between any two objects, so they are left out unless the user asks to see them. Keys are sorted
@@ -54,17 +51,27 @@ export default function ResourceComparison({
   const { t } = useTranslation(['translation']);
   const theme = useTheme();
   const [showServerFields, setShowServerFields] = useState(false);
+  const [swapped, setSwapped] = useState(false);
+
+  const leftObject = swapped ? modified : original;
+  const rightObject = swapped ? original : modified;
+  const leftLabel = swapped ? modifiedLabel : originalLabel;
+  const rightLabel = swapped ? originalLabel : modifiedLabel;
+
+  const handleSwapSides = useCallback(() => {
+    setSwapped(prev => !prev);
+  }, []);
 
   const compared = useMemo(() => {
-    const left = showServerFields ? original : stripServerFields(original);
-    const right = showServerFields ? modified : stripServerFields(modified);
+    const left = showServerFields ? leftObject : stripServerFields(leftObject);
+    const right = showServerFields ? rightObject : stripServerFields(rightObject);
     const dump = (obj: unknown) => yaml.dump(obj, { sortKeys: true });
     return {
       original: dump(left),
       modified: dump(right),
       differences: countAllDifferences(left, right),
     };
-  }, [original, modified, showServerFields]);
+  }, [leftObject, rightObject, showServerFields]);
 
   const identical = compared.differences === 0;
 
@@ -104,28 +111,20 @@ export default function ResourceComparison({
           label={t('translation|Show server-populated fields')}
         />
       </Box>
-      <Box sx={{ display: 'flex', py: 1, gap: 1 }}>
-        <Typography variant="body2" sx={{ flex: 1, overflowWrap: 'anywhere' }}>
-          {originalLabel}
-        </Typography>
-        <Typography variant="body2" sx={{ flex: 1, overflowWrap: 'anywhere' }}>
-          {modifiedLabel}
-        </Typography>
-      </Box>
-      <Box sx={{ flexGrow: 1, minHeight: '300px' }}>
-        <DiffEditor
+      <Box sx={{ flexGrow: 1, minHeight: '300px', display: 'flex', flexDirection: 'column' }}>
+        <ResourceDiffView
           original={compared.original}
           modified={compared.modified}
-          language="yaml"
-          theme={theme.palette.mode === 'dark' ? 'vs-dark' : 'light'}
+          originalLabel={leftLabel}
+          modifiedLabel={rightLabel}
+          defaultViewMode="split"
+          onSwapSides={handleSwapSides}
+          emptyMessage={
+            showServerFields
+              ? t('translation|The objects are identical')
+              : t('translation|The objects are identical (excluding server-populated fields)')
+          }
           height="100%"
-          options={{
-            automaticLayout: true,
-            readOnly: true,
-            renderSideBySide: true,
-            // Keep both columns in a narrow panel, to match the labels above.
-            useInlineViewWhenSpaceIsLimited: false,
-          }}
         />
       </Box>
     </Box>

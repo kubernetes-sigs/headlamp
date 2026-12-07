@@ -48,25 +48,197 @@
         </label>
       </div>
       <div
-        class="MuiBox-root css-x3oaoe"
-      >
-        <p
-          class="MuiTypography-root MuiTypography-body2 css-1f7he7x-MuiTypography-root"
-        >
-          staging / default / nginx-deployment
-        </p>
-        <p
-          class="MuiTypography-root MuiTypography-body2 css-1f7he7x-MuiTypography-root"
-        >
-          prod / default / nginx-deployment
-        </p>
-      </div>
-      <div
-        class="MuiBox-root css-y5hlt2"
+        class="MuiBox-root css-15uwigy"
       >
         <div
-          class="mock-monaco-diff-editor"
-        />
+          class="MuiBox-root css-1deyar5"
+        >
+          <div
+            class="MuiBox-root css-1teufh9"
+          >
+            <div
+              class="MuiBox-root css-1mtqyi3"
+            >
+              <div
+                aria-label="0 additions and 0 deletions"
+                class="MuiBox-root css-1qez00d"
+                role="group"
+              >
+                <span
+                  class="MuiTypography-root MuiTypography-body2 css-1juq3q5-MuiTypography-root"
+                >
+                  +
+                  0
+                </span>
+                <span
+                  class="MuiTypography-root MuiTypography-body2 css-17g3ssp-MuiTypography-root"
+                >
+                  −
+                  0
+                </span>
+                <span
+                  aria-hidden="true"
+                  class="MuiBox-root css-i01p1c"
+                >
+                  <span
+                    class="MuiBox-root css-172vv5z"
+                  />
+                  <span
+                    class="MuiBox-root css-172vv5z"
+                  />
+                  <span
+                    class="MuiBox-root css-172vv5z"
+                  />
+                  <span
+                    class="MuiBox-root css-172vv5z"
+                  />
+                  <span
+                    class="MuiBox-root css-172vv5z"
+                  />
+                </span>
+              </div>
+            </div>
+            <div
+              class="MuiBox-root css-1hzzfms"
+            >
+              <div
+                aria-label="Diff view mode"
+                class="MuiToggleButtonGroup-root css-so3wzu-MuiToggleButtonGroup-root"
+                role="group"
+              >
+                <button
+                  aria-label="Split"
+                  aria-pressed="true"
+                  class="MuiButtonBase-root MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButton-root Mui-selected MuiToggleButton-sizeSmall MuiToggleButton-standard MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButtonGroup-firstButton css-1oz2e1b-MuiButtonBase-root-MuiToggleButton-root"
+                  tabindex="0"
+                  type="button"
+                  value="split"
+                >
+                  Split
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+                <button
+                  aria-label="Unified"
+                  aria-pressed="false"
+                  class="MuiButtonBase-root MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButton-root MuiToggleButton-sizeSmall MuiToggleButton-standard MuiToggleButtonGroup-grouped MuiToggleButtonGroup-groupedHorizontal MuiToggleButtonGroup-lastButton css-1oz2e1b-MuiButtonBase-root-MuiToggleButton-root"
+                  tabindex="0"
+                  type="button"
+                  value="unified"
+                >
+                  Unified
+                  <span
+                    class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                  />
+                </button>
+              </div>
+              <button
+                aria-label="Wrap lines"
+                aria-pressed="false"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+              <button
+                aria-label="Search in diff"
+                aria-pressed="false"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+              <button
+                aria-label="Copy diff"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+            </div>
+          </div>
+          <div
+            class="MuiBox-root css-ksb4tv"
+          >
+            <div
+              class="MuiBox-root css-jdtomp"
+            >
+              <span
+                aria-hidden="true"
+                class="MuiBox-root css-1g9vgll"
+              />
+              <p
+                class="MuiTypography-root MuiTypography-body2 css-1nuxhky-MuiTypography-root"
+              >
+                staging / default / nginx-deployment
+              </p>
+            </div>
+            <div
+              class="MuiBox-root css-qqosqb"
+            >
+              <div
+                class="MuiBox-root css-gvtv82"
+              >
+                <span
+                  aria-hidden="true"
+                  class="MuiBox-root css-1kscvvf"
+                />
+                <p
+                  class="MuiTypography-root MuiTypography-body2 css-1nuxhky-MuiTypography-root"
+                >
+                  prod / default / nginx-deployment
+                </p>
+              </div>
+              <button
+                aria-label="Swap sides"
+                class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
+                data-mui-internal-clone-element="true"
+                tabindex="0"
+                type="button"
+              >
+                <span
+                  class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                />
+              </button>
+            </div>
+          </div>
+          <div
+            class="MuiBox-root css-98yijb"
+          >
+            <div
+              class="MuiBox-root css-axw7ok"
+            >
+              <p
+                class="MuiTypography-root MuiTypography-body2 css-11zj6ou-MuiTypography-root"
+              >
+                The objects are identical (excluding server-populated fields)
+              </p>
+            </div>
+            <button
+              class="MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedPrimary MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedPrimary MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorPrimary MuiButton-disableElevation css-irzb5y-MuiButtonBase-root-MuiButton-root"
+              tabindex="0"
+              type="button"
+            >
+              Show full YAML
+              <span
+                class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+              />
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

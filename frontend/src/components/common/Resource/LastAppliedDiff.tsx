@@ -15,18 +15,13 @@
  */
 
 import { Icon } from '@iconify/react';
-import { DiffEditor } from '@monaco-editor/react';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import { Box, Button, FormControlLabel, Switch, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import Switch from '@mui/material/Switch';
-import Typography from '@mui/material/Typography';
-import * as yaml from 'js-yaml';
+import yaml from 'js-yaml';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
-import { SectionBox } from '../SectionBox';
+import SectionBox from '../SectionBox';
 import {
   convertToLiveApiVersion,
   countDifferences,
@@ -36,15 +31,16 @@ import {
   projectOntoApplied,
   stripServerFields,
 } from './lastAppliedConfiguration';
+import ResourceDiffView from './ResourceDiffView';
 
 export interface LastAppliedDiffProps {
-  /** The live object, as returned by the API server. */
+  /** The live resource JSON, which may contain the last-applied-configuration annotation. */
   item: KubeObjectInterface;
 }
 
 /**
- * Shows a read-only diff between the manifest stored in the
- * kubectl.kubernetes.io/last-applied-configuration annotation and the live object.
+ * Shows how much the live object has drifted from its `kubectl.kubernetes.io/last-applied-configuration`
+ * annotation, with an expandable GitHub-style YAML diff.
  *
  * Renders nothing if the object has no (valid) last-applied-configuration annotation. If the
  * manifest was applied in another API version than the one the live object is in, and cannot be
@@ -164,32 +160,15 @@ export default function LastAppliedDiff({ item }: LastAppliedDiffProps) {
         </Button>
       </Box>
       {diffTexts && (
-        <>
-          <Box sx={{ display: 'flex', py: 1 }}>
-            <Typography variant="body2" sx={{ flex: 1 }}>
-              {t('translation|Last applied')}
-            </Typography>
-            <Typography variant="body2" sx={{ flex: 1 }}>
-              {t('translation|Live')}
-            </Typography>
-          </Box>
-          <Box height="400px">
-            <DiffEditor
-              original={diffTexts.original}
-              modified={diffTexts.modified}
-              language="yaml"
-              theme={theme.palette.mode === 'dark' ? 'vs-dark' : 'light'}
-              height="100%"
-              options={{
-                automaticLayout: true,
-                readOnly: true,
-                renderSideBySide: true,
-                // Keep both columns in the narrow details panel, to match the labels above.
-                useInlineViewWhenSpaceIsLimited: false,
-              }}
-            />
-          </Box>
-        </>
+        <ResourceDiffView
+          original={diffTexts.original}
+          modified={diffTexts.modified}
+          originalLabel={t('translation|Last applied')}
+          modifiedLabel={t('translation|Live')}
+          defaultViewMode="split"
+          maxHeight="480px"
+          emptyMessage={t('translation|In sync with the last applied configuration')}
+        />
       )}
     </SectionBox>
   );

@@ -76,6 +76,8 @@ export { default as PortForward } from './PortForward';
 export * from './Resource';
 export * from './ResourceComparison';
 export { default as ResourceComparison } from './ResourceComparison';
+export * from './ResourceDiffView';
+export { default as ResourceDiffView } from './ResourceDiffView';
 export * from './ResourceTable';
 export * from './ResourceTableMultiActions';
 export { default as ResourceTableMultiActions } from './ResourceTableMultiActions';
