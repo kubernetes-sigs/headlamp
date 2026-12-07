@@ -15,7 +15,7 @@
  */
 
 import { ThemeProvider } from '@mui/material/styles';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import App from '../../App';
 import { createMuiTheme } from '../../lib/themes';
@@ -28,11 +28,11 @@ const _dont_delete_me = App;
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-const renderSection = (schedulingGates: { name: string }[]) =>
+const renderSection = (schedulingGates: { name: string }[], showPagination?: boolean) =>
   render(
     <TestContext>
       <ThemeProvider theme={theme}>
-        <SchedulingGatesSection schedulingGates={schedulingGates} />
+        <SchedulingGatesSection schedulingGates={schedulingGates} showPagination={showPagination} />
       </ThemeProvider>
     </TestContext>
   );
@@ -81,5 +81,39 @@ describe('SchedulingGatesSection', () => {
 
     expect(screen.queryByText('Scheduling Gates')).not.toBeInTheDocument();
     expect(view.container).toBeEmptyDOMElement();
+  });
+
+  it('updates automatically without Refresh when gates are removed while viewing page 2', () => {
+    const sixteenGates = Array.from({ length: 16 }, (_, i) => ({
+      name: `example.com/gate-${i + 1}`,
+    }));
+
+    const view = renderSection(sixteenGates, true);
+
+    // Page 1 shows gates 1..15; gate-16 is on page 2
+    expect(screen.getByText('example.com/gate-1')).toBeVisible();
+    expect(screen.queryByText('example.com/gate-16')).not.toBeInTheDocument();
+
+    // Navigate to page 2
+    fireEvent.click(screen.getByRole('button', { name: 'next page' }));
+    expect(screen.getByText('example.com/gate-16')).toBeVisible();
+    expect(screen.queryByText('example.com/gate-1')).not.toBeInTheDocument();
+
+    // Remove gate-1 and gate-16 while on page 2
+    const remainingGates = sixteenGates.slice(1, 15);
+    view.rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SchedulingGatesSection schedulingGates={remainingGates} showPagination />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    // Table updates immediately without clicking Refresh
+    expect(screen.queryByRole('button', { name: /refresh/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('example.com/gate-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('example.com/gate-16')).not.toBeInTheDocument();
+    expect(screen.getByText('example.com/gate-2')).toBeVisible();
+    expect(screen.getByText('example.com/gate-15')).toBeVisible();
   });
 });
