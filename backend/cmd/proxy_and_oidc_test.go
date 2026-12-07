@@ -1371,11 +1371,12 @@ users:
 
 		store := kubeconfig.NewContextStore()
 		require.NoError(t, store.AddContext(&kubeconfig.Context{
-			Name:           "ctx1",
-			Source:         kubeconfig.DynamicCluster,
-			KubeConfigPath: kcPath,
-			KubeContext:    &api.Context{Cluster: "c1", AuthInfo: "u1"},
-			Cluster:        &api.Cluster{Server: "https://example.com"},
+			Name:                  "ctx1",
+			Source:                kubeconfig.DynamicCluster,
+			KubeConfigPath:        kcPath,
+			KubeConfigContextName: "ctx1",
+			KubeContext:           &api.Context{Cluster: "c1", AuthInfo: "u1"},
+			Cluster:               &api.Cluster{Server: "https://example.com"},
 		}))
 
 		hc2 := &HeadlampConfig{
