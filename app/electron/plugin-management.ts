@@ -28,8 +28,6 @@ import { app } from 'electron';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import stream from 'stream';
-import zlib from 'zlib';
 import envPaths from './env-paths';
 
 let appConfigDirName = 'Headlamp';
@@ -1471,25 +1469,7 @@ async function downloadAndExtractSingleArchive(
       });
     }
     // Extract the archive
-    const archStream = new stream.PassThrough();
-    archStream.end(archBuffer);
-
-    const extractStream: stream.Writable = archStream.pipe(zlib.createGunzip()).pipe(
-      tar.extract({
-        cwd: extractFolder,
-        strip: tarStrip,
-        sync: true,
-      }) as unknown as stream.Writable
-    );
-
-    await new Promise<void>((resolve, reject) => {
-      extractStream.on('finish', () => {
-        resolve();
-      });
-      extractStream.on('error', err => {
-        reject(err);
-      });
-    });
+    await tar.extract({ input: archBuffer, cwd: extractFolder, strip: tarStrip });
 
     if (signal && signal.aborted) {
       throw new Error('Download cancelled');
