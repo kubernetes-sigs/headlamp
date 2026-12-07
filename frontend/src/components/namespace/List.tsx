@@ -24,10 +24,6 @@ import CreateNamespaceButton from './CreateNamespaceButton';
 export default function NamespacesList() {
   const { t } = useTranslation(['glossary', 'translation']);
 
-  function makeStatusLabel(namespace: Namespace) {
-    return <PhaseLabel phase={namespace.status?.phase} />;
-  }
-
   return (
     <ResourceListView
       title={t('Namespaces')}
@@ -45,7 +41,7 @@ export default function NamespacesList() {
           label: t('translation|Status'),
           filterVariant: 'multi-select',
           getValue: ns => ns.status?.phase ?? '',
-          render: makeStatusLabel,
+          render: ns => <PhaseLabel phase={ns.status?.phase} />,
         },
         {
           id: 'labels',
