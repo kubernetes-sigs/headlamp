@@ -81,7 +81,7 @@ function parseUnitsOfBytes(value: string): number {
 
 export function unparseRam(value: number) {
   let i = 0;
-  while (value >= 1024 && i < RAM_TYPES.length - 1) {
+  while (_.round(value, 1) >= 1024 && i < RAM_TYPES.length - 1) {
     i++;
     value /= 1024; // eslint-disable-line no-param-reassign
   }
