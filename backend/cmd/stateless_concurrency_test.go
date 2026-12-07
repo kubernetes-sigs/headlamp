@@ -434,7 +434,7 @@ func (s *raceConfiguredRegistrationStore) ReplaceContextWithTTL(
 	ttl time.Duration,
 ) (bool, error) {
 	if name == s.key && s.injected.CompareAndSwap(false, true) {
-		if err := s.ContextStore.AddContext(s.configured); err != nil {
+		if err := s.AddContext(s.configured); err != nil {
 			return false, err
 		}
 	}
@@ -497,6 +497,7 @@ func TestHelmConcurrentStatelessReplacementRouting(t *testing.T) {
 	upstream := func(identity string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
+
 			tokens[identity] = append(tokens[identity], r.Header.Get("Authorization"))
 			mu.Unlock()
 
@@ -553,6 +554,7 @@ func TestHelmConcurrentStatelessReplacementRouting(t *testing.T) {
 	go func() {
 		result := httptest.NewRecorder()
 		handler.ServeHTTP(result, reqA)
+
 		resultA <- result
 	}()
 

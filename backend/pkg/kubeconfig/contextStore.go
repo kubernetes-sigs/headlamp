@@ -280,26 +280,19 @@ func (c *contextStore) replaceContext(
 		current, err = nil, nil
 	}
 
-	if err == nil && current != old {
+	if err != nil {
+		c.writeMu.Unlock()
+
+		return false, err
+	}
+
+	if current != old {
 		c.writeMu.Unlock()
 
 		return false, nil
 	}
 
-	if err == nil {
-		if newContext == nil {
-			err = c.cache.Delete(context.Background(), name)
-		} else {
-			// Keep the stored context identifier consistent with the cache key.
-			newContext.Name = name
-			if withTTL {
-				err = c.cache.SetWithTTL(context.Background(), name, newContext, ttl)
-			} else {
-				err = c.cache.Set(context.Background(), name, newContext)
-			}
-		}
-	}
-
+	err = c.writeContextLocked(name, newContext, ttl, withTTL)
 	c.writeMu.Unlock()
 
 	if err != nil {
@@ -309,6 +302,25 @@ func (c *contextStore) replaceContext(
 	c.notifyListeners()
 
 	return true, nil
+}
+
+func (c *contextStore) writeContextLocked(
+	name string,
+	newContext *Context,
+	ttl time.Duration,
+	withTTL bool,
+) error {
+	if newContext == nil {
+		return c.cache.Delete(context.Background(), name)
+	}
+
+	// Keep the stored context identifier consistent with the cache key.
+	newContext.Name = name
+	if withTTL {
+		return c.cache.SetWithTTL(context.Background(), name, newContext, ttl)
+	}
+
+	return c.cache.Set(context.Background(), name, newContext)
 }
 
 // UpdateTTL updates the ttl of a context.
