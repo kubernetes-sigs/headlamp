@@ -49,7 +49,7 @@ export function getNestedValue(obj: Record<string, any> | null | undefined, path
  * back to global clusterDefinedSettings so parent $clusterDefined rules apply
  * to nested settings unless a deeper path overrides them.
  */
-function isSettingClusterDefined(
+export function isSettingClusterDefined(
   adminSettings: AdminSettingsState,
   path: string,
   clusterName: string

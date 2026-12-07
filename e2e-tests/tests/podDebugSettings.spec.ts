@@ -27,3 +27,52 @@ test('pod debug image field has an accessible name', async ({ page }) => {
   await expect(debugImageInput).toBeVisible();
   await expect(debugImageInput).toHaveAccessibleName(/.+/);
 });
+
+test('administrator node-shell settings apply hidden and disabled modes', async ({ page }) => {
+  await page.route('**/config', async route => {
+    const response = await route.fetch();
+    const config = await response.json();
+    const adminSettings = config.adminSettings ?? {};
+    const defaults = adminSettings.defaults ?? {};
+    const clusters = defaults.clusters ?? {};
+    const wildcardDefaults = clusters['*'] ?? {};
+
+    await route.fulfill({
+      response,
+      json: {
+        ...config,
+        adminSettings: {
+          ...adminSettings,
+          defaults: {
+            ...defaults,
+            clusters: {
+              ...clusters,
+              '*': {
+                ...wildcardDefaults,
+                nodeShellTerminal: {
+                  linuxImage: { $value: 'managed/debugger:v1', $display: 'disabled' },
+                  namespace: { $value: 'managed-shells', $display: 'disabled' },
+                  isEnabled: { $value: false, $display: 'hidden' },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  const headlampPage = new HeadlampPage(page);
+  await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
+  await headlampPage.navigateTopage('/settings/cluster?c=test', /Cluster Settings/);
+
+  await expect(page.getByLabel('Enable Node Shell')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Linux image' })).toHaveValue(
+    'managed/debugger:v1'
+  );
+  await expect(page.getByRole('textbox', { name: 'Linux image' })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Namespace', exact: true })).toHaveValue(
+    'managed-shells'
+  );
+  await expect(page.getByRole('textbox', { name: 'Namespace', exact: true })).toBeDisabled();
+});

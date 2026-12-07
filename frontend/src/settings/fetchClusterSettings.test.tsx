@@ -32,11 +32,17 @@ const queryClients: QueryClient[] = [];
 const response = (data: unknown) =>
   new Response(JSON.stringify({ data: { 'settings.json': JSON.stringify(data) } }));
 
-function renderSettings(clusterDefinedSettings: any = ['prod'], clusterNames = ['prod', 'dev']) {
+function renderSettings(
+  clusterDefinedSettings: any = ['prod'],
+  clusterNames = ['prod', 'dev'],
+  statelessClusterNames: string[] = []
+) {
+  const clusters = Object.fromEntries(clusterNames.map(name => [name, {}]));
+  const statelessClusters = Object.fromEntries(statelessClusterNames.map(name => [name, {}]));
   const store = configureStore({
     reducer: {
       adminSettings: adminSettingsReducer,
-      config: () => ({ clusters: Object.fromEntries(clusterNames.map(name => [name, {}])) }),
+      config: () => ({ clusters, statelessClusters, allClusters: null }),
     },
     preloadedState: {
       adminSettings: applyAdminSettings(parseAdminSettings({ clusterDefinedSettings })),
@@ -78,6 +84,24 @@ describe('cluster settings sources', () => {
     expect(clusterFetch).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/namespaces/headlamp-tools/configmaps/headlamp-settings',
       { cluster: 'prod', method: 'GET' }
+    );
+  });
+
+  it('fetches settings for a browser-imported cluster', async () => {
+    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    const { store } = renderSettings(['*'], [], ['browser-cluster']);
+
+    await waitFor(() =>
+      expect(store.getState().adminSettings.clusterSettings).toEqual({
+        'browser-cluster': { timezone: 'UTC' },
+      })
+    );
+    expect(store.getState().adminSettings.clusterSettingsReady).toEqual({
+      'browser-cluster': true,
+    });
+    expect(clusterFetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/namespaces/headlamp-tools/configmaps/headlamp-settings',
+      { cluster: 'browser-cluster', method: 'GET' }
     );
   });
 

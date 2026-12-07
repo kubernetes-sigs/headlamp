@@ -17,6 +17,7 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { useDispatch, useStore } from 'react-redux';
+import { useClustersConf } from '../lib/k8s';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
 import {
@@ -237,7 +238,7 @@ export function useClusterDefinedSettings() {
   const queryClient = useQueryClient();
   const settingsStore = useStore();
   const sources = useTypedSelector(state => state.adminSettings.sources);
-  const clusters = useTypedSelector(state => state.config.clusters);
+  const clusters = useClustersConf();
   const currentClusterSettings = useTypedSelector(state => state.adminSettings.clusterSettings);
   const currentClusterSettingsReady = useTypedSelector(
     state => state.adminSettings.clusterSettingsReady
