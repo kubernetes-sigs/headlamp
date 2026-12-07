@@ -55,6 +55,22 @@ To run the Helm template testing for the Headlamp chart, follow these steps:
 
 This will execute the `charts/headlamp/tests/test.sh` script, which dynamically renders and compares Helm templates for different test cases against their expected templates.
 
+Run the focused real-cluster RBAC and migration checks with:
+
+```bash
+charts/headlamp/tests/e2e-rbac.sh
+```
+
+The script creates and deletes a temporary kind cluster unless `KEEP_CLUSTER=true`.
+To test a locally built Headlamp image, pass the corresponding Helm overrides in
+`E2E_HELM_SET_ARGS`.
+The checks install the chart at the pinned pre-change revision
+`c9e3f9f7fdf91c990b7ebe1ff357122a0d9e4538` and verify automatic preservation
+of its release-owned legacy binding. They also cover ambiguous legacy
+ownership and ServiceAccount identity changes that must fail closed, tracked
+foreign bindings on fresh releases, explicit removal, and scoped per-user
+RBAC. Set `LEGACY_CHART_REF` only to test another verified pre-change revision.
+
 ## Updating Template Versions
 
 When changes are made to the Helm chart that intentionally modify the rendered templates (such as version updates, new features, or bug fixes), you'll need to update the expected templates to match the new output. The `helm-update-template-version` command simplifies this process.

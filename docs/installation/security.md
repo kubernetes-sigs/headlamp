@@ -49,11 +49,18 @@ Headlamp has two primary deployment models with different trust boundaries:
   for all users.
 - **Least-privilege service account:** When running in-cluster, grant the
   Headlamp pod's own ServiceAccount only the permissions required for its
-  configured features (for example, `SelfSubjectReview` / discovery or
-  cluster-inventory access if enabled). Note that the Helm chart binds the
-  pod's ServiceAccount to `cluster-admin` by default
-  (`clusterRoleBinding.clusterRoleName`); replace it with a reviewed
-  least-privilege role before production use.
+  configured features. A fresh install of the Helm chart does not create a
+  `ClusterRoleBinding`; the automatic `null` value preserves a legacy
+  chart-created binding during Helm upgrades until an administrator explicitly
+  sets `create=false`. Namespace discovery needs to list `namespaces`; Cluster
+  Inventory needs to get, list, and watch `ClusterProfile` resources in watched
+  namespaces; Cluster API discovery needs the same operations on `Cluster`
+  resources and their kubeconfig `Secret` objects. Normal per-user requests use
+  the user's credentials instead of the pod ServiceAccount. If a server-side
+  feature needs cluster-wide access, explicitly bind a reviewed role with
+  `clusterRoleBinding.create=true` and `clusterRoleBinding.clusterRoleName`.
+  Avoid retaining `cluster-admin`; enabling the unsafe ServiceAccount-token mode
+  makes users share the ServiceAccount's permissions.
 
 ## Transport security (TLS)
 
