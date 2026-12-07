@@ -1403,5 +1403,16 @@
   "{{count}} operations_other": "{{count}} opérations",
   "{{field}} not set": "",
   "{{kind}} {{name}}: {{message}}": "",
-  "{{source}}, document {{index}}: {{reason}}": ""
+  "{{source}}, document {{index}}: {{reason}}": "",
+  "Last Applied Configuration": "",
+  "This object was applied as {{appliedVersion}} and is shown as {{liveVersion}}, so it cannot be compared with the last applied configuration.": "",
+  "In sync with the last applied configuration": "",
+  "{{count}} fields differ from the last applied configuration_one": "",
+  "{{count}} fields differ from the last applied configuration_many": "",
+  "{{count}} fields differ from the last applied configuration_other": "",
+  "Only show applied fields": "",
+  "Hide diff": "",
+  "Show diff": "",
+  "Last applied": "",
+  "Live": ""
 }
