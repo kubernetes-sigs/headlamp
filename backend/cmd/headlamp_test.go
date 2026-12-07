@@ -7571,3 +7571,27 @@ func TestClusterMetadataSeparatesResourceAndContextNamespaces(t *testing.T) {
 	require.Equal(t, "workload", presentation.DisplayName)
 	require.Equal(t, connection.Name, c.getClusters()[0].Name)
 }
+
+func TestOwnPodLast(t *testing.T) {
+	mk := func(ns, name string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}}
+	}
+	pods := []*corev1.Pod{mk("default", "a"), mk("headlamp", "hl-1"), mk("kube-system", "b"), mk("monitoring", "c")}
+
+	names := func(in []*corev1.Pod) []string {
+		out := make([]string, 0, len(in))
+		for _, p := range in {
+			out = append(out, p.Namespace+"/"+p.Name)
+		}
+
+		return out
+	}
+
+	assert.Equal(t,
+		[]string{"default/a", "kube-system/b", "monitoring/c", "headlamp/hl-1"},
+		names(ownPodLast(pods, "headlamp", "hl-1")))
+	// Same name in another namespace is a different pod.
+	assert.Equal(t, names(pods), names(ownPodLast(pods, "other", "hl-1")))
+	// Unknown identity keeps the order.
+	assert.Equal(t, names(pods), names(ownPodLast(pods, "", "")))
+}

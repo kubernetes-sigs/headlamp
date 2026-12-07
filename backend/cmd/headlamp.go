@@ -4049,6 +4049,11 @@ func (c *HeadlampConfig) drainNodePods(
 		return
 	}
 
+	// Headlamp may be running on the node it is draining. Evicting its own pod ends the process, so it
+	// is evicted last, after every other pod has been handled.
+	ownNamespace, ownName := ownPodIdentity()
+	pending = ownPodLast(pending, ownNamespace, ownName)
+
 	accepted, evictErrors, done := evictPending(ctx, clientset, pending)
 	if !done {
 		finish("")
@@ -4076,6 +4081,40 @@ func (c *HeadlampConfig) drainNodePods(
 	} else {
 		finish("success")
 	}
+}
+
+// ownPodIdentity returns the namespace and name of the pod Headlamp runs in, or empty strings when
+// that is not known (not in-cluster). The pod name is the hostname unless the pod overrides it.
+func ownPodIdentity() (string, string) {
+	namespace, err := readServiceAccountNamespace()
+	if err != nil {
+		return "", ""
+	}
+
+	return namespace, os.Getenv("HOSTNAME")
+}
+
+// ownPodLast returns pods with the pod identified by namespace and name moved to the end. The order
+// of the other pods is kept.
+func ownPodLast(pods []*corev1.Pod, namespace, name string) []*corev1.Pod {
+	if name == "" {
+		return pods
+	}
+
+	ordered := make([]*corev1.Pod, 0, len(pods))
+
+	var own []*corev1.Pod
+
+	for _, pod := range pods {
+		if pod.Namespace == namespace && pod.Name == name {
+			own = append(own, pod)
+			continue
+		}
+
+		ordered = append(ordered, pod)
+	}
+
+	return append(ordered, own...)
 }
 
 func filterDrainPods(pods []corev1.Pod) ([]*corev1.Pod, []string) {
