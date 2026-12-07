@@ -77,8 +77,6 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 
 	defer span.End()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	clusterName := mux.Vars(r)["clusterName"]
 	telemetry.AddSpanAttributes(ctx, attribute.String("clusterName", clusterName))
 
@@ -120,8 +118,6 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 
 			c.TelemetryHandler.RecordEvent(span, "Starting Helm operation request")
 			defer span.End()
-
-			c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
 
 			helmHandler, err := getHelmHandler(c, w, r)
 			if err != nil {
@@ -429,7 +425,6 @@ func (c *HeadlampConfig) helmRouteReleaseHandlerWithHelm(
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
@@ -481,7 +476,6 @@ func (c *HeadlampConfig) helmRouteRepositoryHandlerWithHelm(
 	c.TelemetryHandler.RecordEvent(span, "Executing route",
 		attribute.String("route", route),
 		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	kContext, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, true)
 	if !ok {

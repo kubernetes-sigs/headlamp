@@ -2444,7 +2444,6 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		)
 		defer span.End()
 
-		c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", mux.Vars(r)["clusterName"]))
 		c.TelemetryHandler.RecordEvent(span, "Cluster API request started")
 
 		// A deferred function to record duration metrics & log the request completion
@@ -2830,8 +2829,6 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	// Defer recording the duration and logging when the request is complete.
 	defer recordRequestCompletion(c, ctx, start, r)
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	if err := auth.CheckBackendToken(c.UseInCluster, w, r); err != nil {
 		c.TelemetryHandler.RecordError(span, err, "invalid backend token")
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "invalid token"))
@@ -3044,8 +3041,6 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-management", "deleteCluster")
 	defer span.End()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
 	defer func() {
 		duration := time.Since(start).Milliseconds()
 
@@ -3138,7 +3133,6 @@ func (c *HeadlampConfig) handleStatelessClusterRename(w http.ResponseWriter, r *
 	ctx := r.Context()
 	start := time.Now()
 
-	c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-rename", "handleStatelessClusterRename",
 		attribute.String("cluster", clusterName),
 	)
@@ -3280,6 +3274,10 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	clusterName := mux.Vars(r)["name"]
 
+	// The route names the cluster {name}, which the request count doesn't
+	// take as a cluster, so set it; this also covers stateless renames.
+	telemetry.SetRequestCluster(ctx, clusterName)
+
 	// Setup telemetry
 	_, span := telemetry.CreateSpan(ctx, r, "cluster-rename", "renameCluster",
 		attribute.String("cluster", clusterName),
@@ -3287,7 +3285,6 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	defer span.End()
 
 	c.TelemetryHandler.RecordEvent(span, "Rename cluster request started")
-	c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
 
 	// Parse request and validate
 	var reqBody RenameClusterRequest
@@ -3540,7 +3537,6 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 	ctx := r.Context()
 	_, span := telemetry.CreateSpan(ctx, r, "node-management", "handleNodeDrain")
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 	c.TelemetryHandler.RecordEvent(span, "node drain request started")
 
 	defer span.End()
@@ -4120,7 +4116,6 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		attribute.String("nodeName", r.URL.Query().Get("nodeName")),
 	)
 	c.TelemetryHandler.RecordEvent(span, "handleNodeDrainStatus request started")
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
 	defer span.End()
 
