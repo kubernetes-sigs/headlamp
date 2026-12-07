@@ -1401,5 +1401,9 @@
   "Hide diff": "Hide diff",
   "Show diff": "Show diff",
   "Last applied": "Last applied",
-  "Live": "Live"
+  "Live": "Live",
+  "The objects are identical": "The objects are identical",
+  "{{count}} fields differ_one": "{{count}} field differs",
+  "{{count}} fields differ_other": "{{count}} fields differ",
+  "Show server-populated fields": "Show server-populated fields"
 }

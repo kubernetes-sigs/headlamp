@@ -72,6 +72,8 @@ export * from './MatchExpressions';
 export * from './PortForward';
 export { default as PortForward } from './PortForward';
 export * from './Resource';
+export * from './ResourceComparison';
+export { default as ResourceComparison } from './ResourceComparison';
 export * from './ResourceTable';
 export * from './ResourceTableMultiActions';
 export { default as ResourceTableMultiActions } from './ResourceTableMultiActions';

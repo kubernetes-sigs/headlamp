@@ -1427,5 +1427,11 @@
   "Hide diff": "",
   "Show diff": "",
   "Last applied": "",
-  "Live": ""
+  "Live": "",
+  "The objects are identical": "",
+  "{{count}} fields differ_one": "",
+  "{{count}} fields differ_few": "",
+  "{{count}} fields differ_many": "",
+  "{{count}} fields differ_other": "",
+  "Show server-populated fields": ""
 }
