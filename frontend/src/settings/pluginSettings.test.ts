@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPluginConfig } from '../plugin/pluginConfigSlice';
 import store from '../redux/stores/store';
 import {
@@ -43,6 +43,8 @@ function setAdmin(overrides: Partial<AdminPayload> = {}) {
 }
 
 describe('PluginSettingsAPI', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     // Put the real store back to a state without any admin or plugin settings.
     store.dispatch(
@@ -244,6 +246,44 @@ describe('PluginSettingsAPI', () => {
 
       expect(PluginSettingsAPI.getClusterSetting(PLUGIN, KEY, 'prod')).toBe('blue');
       expect(PluginSettingsAPI.get(PLUGIN, KEY, 'prod')).toBeUndefined();
+    });
+  });
+
+  describe('inherited properties', () => {
+    it('does not read inherited plugin or cluster settings', () => {
+      vi.spyOn(store, 'getState').mockReturnValue({
+        pluginConfigs: Object.create({
+          constructor: { secret: 'inherited-user-value' },
+        }),
+        adminSettings: {
+          ...initialAdminSettingsState,
+          defaults: {},
+          clusterDefinedSettings: ['*'],
+          clusterSettings: Object.create({
+            constructor: {
+              plugins: { constructor: { secret: 'inherited-cluster-value' } },
+            },
+          }),
+        },
+      } as ReturnType<typeof store.getState>);
+
+      expect(PluginSettingsAPI.get('constructor', 'secret')).toBeUndefined();
+      expect(PluginSettingsAPI.getSource('constructor', 'secret')).toBe('built-in');
+      expect(
+        PluginSettingsAPI.getClusterSetting('constructor', 'secret', 'constructor')
+      ).toBeUndefined();
+    });
+
+    it('does not read inherited display modes', () => {
+      vi.spyOn(store, 'getState').mockReturnValue({
+        adminSettings: {
+          ...initialAdminSettingsState,
+          display: Object.create({ 'plugins.constructor.secret': 'hidden' }),
+        },
+      } as ReturnType<typeof store.getState>);
+
+      expect(PluginSettingsAPI.isHidden('constructor', 'secret')).toBe(false);
+      expect(PluginSettingsAPI.isDisabled('constructor', 'secret')).toBe(false);
     });
   });
 });

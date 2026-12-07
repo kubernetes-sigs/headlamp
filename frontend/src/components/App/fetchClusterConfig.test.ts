@@ -20,7 +20,12 @@ import { request } from '../../lib/k8s/api/v1/clusterRequests';
 import type { Cluster } from '../../lib/k8s/cluster';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
-import { initialAdminSettingsState, setAdminSettings } from '../../settings/adminSettingsSlice';
+import {
+  initialAdminSettingsState,
+  markClusterSettingsReady,
+  setAdminSettings,
+} from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
@@ -50,6 +55,41 @@ it('refreshes parsed admin settings even when the cluster inventory is unchanged
       display: { theme: 'disabled' },
     });
   }
+});
+
+it('initializes empty admin settings after a config response without policy', async () => {
+  store.dispatch(
+    setAdminSettings({
+      ...initialAdminSettingsState,
+      defaults: null,
+    })
+  );
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().adminSettings).toMatchObject({
+    defaults: {},
+    display: {},
+    sources: {},
+  });
+});
+
+it('does not reset cluster readiness for unchanged admin settings polls', async () => {
+  const parsed = parseAdminSettings({ clusterDefinedSettings: ['prod'] });
+  store.dispatch(setAdminSettings(parsed));
+  store.dispatch(markClusterSettingsReady(['prod']));
+  const revision = store.getState().adminSettings.clusterSettingsRevision;
+  vi.mocked(request).mockResolvedValue({
+    clusters: [],
+    adminSettings: { clusterDefinedSettings: ['prod'] },
+  });
+
+  await fetchClusterConfig(store.dispatch);
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().adminSettings.clusterSettingsRevision).toBe(revision);
+  expect(store.getState().adminSettings.clusterSettingsReady.prod).toBe(true);
 });
 
 it('orders delayed server polling before saves and coalesces redundant requests', async () => {

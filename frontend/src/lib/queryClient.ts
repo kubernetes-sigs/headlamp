@@ -17,7 +17,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { resetDiscoveredNamespaces } from '../helpers/clusterSettings';
 import store from '../redux/stores/store';
-import { setClusterSettings } from '../settings/adminSettingsSlice';
+import { clearClusterSettings } from '../settings/adminSettingsSlice';
 
 /**
  * Determines whether React Query should retry a failed query.
@@ -106,7 +106,12 @@ const clusterQueryFields = new Map<string, (queryKey: readonly unknown[]) => rea
   ['clusterMe', key => key.slice(1, 2)],
   [
     'cluster-defined-settings',
-    key => (Array.isArray(key[2]) ? key.slice(2, 3).flat() : key.slice(2, 3)),
+    key =>
+      typeof key[1] === 'string'
+        ? key.slice(1, 2)
+        : Array.isArray(key[2])
+        ? key.slice(2, 3).flat()
+        : key.slice(2, 3),
   ],
   ['clusterVersion', key => key.slice(1, 2)],
   ['clusterWideList', key => key.slice(1, 2)],
@@ -135,8 +140,7 @@ const defaultIdentityQueryClientRef = new WeakRef(queryClient);
 const identityQueryClientRefs = new Set([defaultIdentityQueryClientRef]);
 const identityQueryClientRefByClient = new WeakMap([[queryClient, defaultIdentityQueryClientRef]]);
 type IdentitySettingsStore = {
-  getState: () => { adminSettings: { clusterSettings: Record<string, any> } };
-  dispatch: (action: ReturnType<typeof setClusterSettings>) => unknown;
+  dispatch: (action: ReturnType<typeof clearClusterSettings>) => unknown;
 };
 const defaultIdentitySettingsStoreRef = new WeakRef(store as IdentitySettingsStore);
 const identitySettingsStoreRefs = new Set([defaultIdentitySettingsStoreRef]);
@@ -211,14 +215,7 @@ function resetAccessibleNamespacesLocally(cluster?: string) {
       continue;
     }
 
-    const clusterSettings = settingsStore.getState().adminSettings.clusterSettings;
-    settingsStore.dispatch(
-      setClusterSettings(
-        cluster
-          ? Object.fromEntries(Object.entries(clusterSettings).filter(([name]) => name !== cluster))
-          : {}
-      )
-    );
+    settingsStore.dispatch(clearClusterSettings(cluster));
   }
   const predicate = (query: { queryKey: readonly unknown[] }) =>
     isIdentityQuery(query.queryKey, cluster);

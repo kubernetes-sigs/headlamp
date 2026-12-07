@@ -155,6 +155,18 @@ describe('parseAdminSettings', () => {
       expect(result.sources['staging']).toBeUndefined();
     });
 
+    it.each(['__proto__', 'constructor', 'hasOwnProperty'])(
+      'resolves prototype-named cluster %s as an own source',
+      cluster => {
+        const result = parseAdminSettings({ clusterDefinedSettings: [cluster] });
+
+        expect(Object.hasOwn(result.sources, cluster)).toBe(true);
+        expect(result.sources[cluster]).toEqual([
+          { name: 'headlamp-settings', type: 'configmap', namespace: 'headlamp-tools' },
+        ]);
+      }
+    );
+
     it('resolves long form with custom sources', () => {
       const result = parseAdminSettings({
         clusterDefinedSettings: {

@@ -16,6 +16,7 @@
 
 import store from '../redux/stores/store';
 import type { SettingSource } from './adminSettingsSlice';
+import { joinSettingsPath } from './settingsPath';
 import { getNestedValue, resolveSettingValue } from './settingsResolution';
 
 /**
@@ -24,6 +25,9 @@ import { getNestedValue, resolveSettingValue } from './settingsResolution';
  * which is the read/write store for plugin-owned per-user state: this API
  * reads the layered hierarchy of admin defaults, cluster settings, and
  * (via ConfigStore writes) user overrides.
+ *
+ * Experimental / Preview: this API may change. Plugins should retain their own
+ * fallback values and validate managed behavior across Headlamp upgrades.
  */
 export const PluginSettingsAPI = {
   /**
@@ -38,8 +42,8 @@ export const PluginSettingsAPI = {
   get(pluginName: string, key: string, clusterName?: string): any {
     const state = store.getState();
     const adminSettings = state.adminSettings;
-    const path = `plugins.${pluginName}.${key}`;
-    const userValue = state.pluginConfigs?.[pluginName]?.[key];
+    const path = joinSettingsPath('plugins', pluginName, key);
+    const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
 
     const { value } = resolveSettingValue(path, userValue, undefined, adminSettings, clusterName);
     return value;
@@ -50,8 +54,11 @@ export const PluginSettingsAPI = {
    */
   isHidden(pluginName: string, key: string): boolean {
     const state = store.getState();
-    const path = `plugins.${pluginName}.${key}`;
-    return state.adminSettings.display[path] === 'hidden';
+    const path = joinSettingsPath('plugins', pluginName, key);
+    return (
+      Object.hasOwn(state.adminSettings.display, path) &&
+      state.adminSettings.display[path] === 'hidden'
+    );
   },
 
   /**
@@ -59,8 +66,11 @@ export const PluginSettingsAPI = {
    */
   isDisabled(pluginName: string, key: string): boolean {
     const state = store.getState();
-    const path = `plugins.${pluginName}.${key}`;
-    return state.adminSettings.display[path] === 'disabled';
+    const path = joinSettingsPath('plugins', pluginName, key);
+    return (
+      Object.hasOwn(state.adminSettings.display, path) &&
+      state.adminSettings.display[path] === 'disabled'
+    );
   },
 
   /**
@@ -69,8 +79,8 @@ export const PluginSettingsAPI = {
   getSource(pluginName: string, key: string, clusterName?: string): SettingSource {
     const state = store.getState();
     const adminSettings = state.adminSettings;
-    const path = `plugins.${pluginName}.${key}`;
-    const userValue = state.pluginConfigs?.[pluginName]?.[key];
+    const path = joinSettingsPath('plugins', pluginName, key);
+    const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
 
     const { source } = resolveSettingValue(path, userValue, undefined, adminSettings, clusterName);
     return source;
@@ -84,7 +94,10 @@ export const PluginSettingsAPI = {
     if (!state.adminSettings.defaults) {
       return undefined;
     }
-    return getNestedValue(state.adminSettings.defaults, `plugins.${pluginName}.${key}`);
+    return getNestedValue(
+      state.adminSettings.defaults,
+      joinSettingsPath('plugins', pluginName, key)
+    );
   },
 
   /**
@@ -92,10 +105,12 @@ export const PluginSettingsAPI = {
    */
   getClusterSetting(pluginName: string, key: string, clusterName: string): any {
     const state = store.getState();
-    const clusterData = state.adminSettings.clusterSettings[clusterName];
+    const clusterData = Object.hasOwn(state.adminSettings.clusterSettings, clusterName)
+      ? state.adminSettings.clusterSettings[clusterName]
+      : undefined;
     if (!clusterData) {
       return undefined;
     }
-    return getNestedValue(clusterData, `plugins.${pluginName}.${key}`);
+    return getNestedValue(clusterData, joinSettingsPath('plugins', pluginName, key));
   },
 };
