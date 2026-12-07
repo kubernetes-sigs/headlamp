@@ -157,6 +157,57 @@ test('packages the current directory when no paths are supplied', () => {
   assert.ok(fs.existsSync(path.join(root, 'example-example-1.2.3.tar.gz')));
 });
 
+test('installs the packed package with a compatible pluginctl executable', () => {
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const packageRoot = path.resolve(__dirname, '..');
+  const packed = spawnSync(npm, ['pack', '--json'], {
+    cwd: packageRoot,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+    timeout: 60000,
+  });
+  if (packed.error) throw packed.error;
+  assert.equal(packed.signal, null, packed.stderr);
+  assert.equal(packed.status, 0, packed.stderr);
+  const [{ filename }] = JSON.parse(packed.stdout);
+  const tarball = path.join(packageRoot, filename);
+  const installRoot = path.join(directory, 'packed');
+  fs.mkdirSync(installRoot);
+  fs.writeFileSync(path.join(installRoot, 'package.json'), '{"private":true}');
+  try {
+    const installed = spawnSync(
+      npm,
+      ['install', tarball, '--ignore-scripts', '--no-audit', '--no-fund'],
+      {
+        cwd: installRoot,
+        encoding: 'utf8',
+        shell: process.platform === 'win32',
+        timeout: 60000,
+      }
+    );
+    if (installed.error) throw installed.error;
+    assert.equal(installed.signal, null, installed.stderr);
+    assert.equal(installed.status, 0, installed.stderr);
+    const executable = path.join(
+      installRoot,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'pluginctl.cmd' : 'pluginctl'
+    );
+    const help = spawnSync(executable, ['--help'], {
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      timeout: 15000,
+    });
+    if (help.error) throw help.error;
+    assert.equal(help.signal, null, help.stderr);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /extract <pluginPackages>/);
+  } finally {
+    fs.rmSync(tarball, { force: true });
+  }
+});
+
 test('lists real extracted plugin metadata as JSON or a table and uninstalls it', () => {
   const root = plugin('managed', {
     isManagedByHeadlampPlugin: true,

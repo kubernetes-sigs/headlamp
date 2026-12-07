@@ -8,6 +8,7 @@
   "scripts": {
     "test": "node test-pluginctl.js",
     "test:unit": "jest",
+    "test:desktop-characterization": "vitest run src/plugin-management.desktop.test.ts",
     "test:cli": "node --test test/cli.integration.js",
     "test:coverage": "node scripts/test-coverage.js"
   },
@@ -34,8 +35,11 @@
     "yargs": "^17.7.2"
   },
   "devDependencies": {
+    "electron": "^43.8.1",
     "jest": "^30.0.0",
-    "nyc": "^17.1.0"
+    "nock": "^14.0.10",
+    "nyc": "^17.1.0",
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "js-yaml": "^4.1.1",
@@ -53,6 +57,11 @@
     "exclude": [
       "**/*.test.js",
       "**/*.e2e.js"
+    ]
+  },
+  "jest": {
+    "testPathIgnorePatterns": [
+      "plugin-management\\.desktop\\.test\\.ts$"
     ]
   }
 }
