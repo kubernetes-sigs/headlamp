@@ -669,8 +669,11 @@ function TolerationsSection(props: { tolerations: any[] }) {
   );
 }
 
-export function SchedulingGatesSection(props: { schedulingGates: { name: string }[] }) {
-  const { schedulingGates } = props;
+export function SchedulingGatesSection(props: {
+  schedulingGates: { name: string }[];
+  showPagination?: boolean;
+}) {
+  const { schedulingGates, showPagination } = props;
   const { t } = useTranslation(['glossary', 'translation']);
 
   if (!schedulingGates || schedulingGates.length === 0) {
@@ -680,7 +683,9 @@ export function SchedulingGatesSection(props: { schedulingGates: { name: string 
   return (
     <SectionBox title={t('Scheduling Gates')}>
       <SimpleTable
+        key={JSON.stringify(schedulingGates.map(gate => gate.name))}
         data={schedulingGates}
+        showPagination={showPagination}
         columns={[
           {
             label: t('translation|Name'),
