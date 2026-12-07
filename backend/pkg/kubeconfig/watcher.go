@@ -232,7 +232,7 @@ func syncContexts(kubeConfigStore ContextStore, paths string, source int, ignore
 func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc) error {
 	existingPaths := ExistingKubeConfigPaths(paths)
 
-	loaded, definitions, contextErrors, err := loadKubeConfigs(existingPaths, source)
+	loaded, definitions, contextErrors, emptyPaths, err := loadKubeConfigs(existingPaths, source)
 	if err != nil {
 		return fmt.Errorf("error reading kubeconfig files: %w", err)
 	}
@@ -250,7 +250,7 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 	defined := lastDefinitions(definitions, ignoreFunc)
 	reloaded := lastLoaded(loaded, defined)
 
-	removeUnloadedContexts(kubeConfigStore, stored, defined, reloaded)
+	removeUnloadedContexts(kubeConfigStore, stored, defined, reloaded, emptyPaths)
 
 	var errs []error
 
@@ -261,7 +261,8 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 		}
 
 		s := storedByName[name]
-		if s != nil && (s.Source == DynamicCluster || keepStoredContext(s, defined[name])) {
+		if s != nil && (s.Source == DynamicCluster || keepStoredContext(s, defined[name]) ||
+			emptyPaths[filepath.Clean(s.KubeConfigPath)]) {
 			continue
 		}
 
@@ -284,9 +285,11 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
 // longer defined, or whose definition no longer loads, unless that is only
 // because a credential file it needs can't be used yet; see keepStoredContext.
-func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, defined, reloaded map[string]*Context) {
+func removeUnloadedContexts(
+	kubeConfigStore ContextStore, stored []*Context, defined, reloaded map[string]*Context, emptyPaths map[string]bool,
+) {
 	for _, s := range stored {
-		if s.Source != KubeConfig || reloaded[s.Name] != nil {
+		if s.Source != KubeConfig || reloaded[s.Name] != nil || emptyPaths[filepath.Clean(s.KubeConfigPath)] {
 			continue
 		}
 
@@ -308,25 +311,33 @@ func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, def
 // rather than removing the file's contexts, until the next one.
 func loadKubeConfigs(
 	paths string, source int,
-) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
+) (loaded, defined []Context, contextErrors []ContextLoadError, emptyPaths map[string]bool, err error) {
+	emptyPaths = map[string]bool{}
+
 	if paths == "" {
-		return nil, nil, nil, nil
+		return nil, nil, nil, emptyPaths, nil
 	}
 
 	for _, path := range splitKubeConfigPath(paths) {
 		data, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
+		}
+
+		if len(bytes.TrimSpace(data)) == 0 {
+			emptyPaths[filepath.Clean(path)] = true
+
+			continue
 		}
 
 		contexts, errs, err := loadContextsFromFileData(data, path, source)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 
 		parsed, err := parseKubeConfig(data, path, source)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 
 		loaded = append(loaded, contexts...)
@@ -334,7 +345,7 @@ func loadKubeConfigs(
 		contextErrors = append(contextErrors, errs...)
 	}
 
-	return loaded, defined, contextErrors, nil
+	return loaded, defined, contextErrors, emptyPaths, nil
 }
 
 // parseKubeConfig returns the contexts the kubeconfig file at path, with the

@@ -323,6 +323,80 @@ func TestSyncContextsMissingFile(t *testing.T) {
 	require.Equal(t, dynamicName, contexts[0].Name)
 }
 
+func TestSyncContextsKeepsContextsWhileFileIsEmpty(t *testing.T) {
+	src, err := os.ReadFile("./test_data/kubeconfig_metadata")
+	require.NoError(t, err)
+
+	kubeConfigPath := filepath.Join(t.TempDir(), "config")
+	//nolint:gosec // Test helper writing a fixture copy into t.TempDir().
+	require.NoError(t, os.WriteFile(kubeConfigPath, src, 0o600))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	require.NoError(t, os.Truncate(kubeConfigPath, 0))
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	contexts, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, contexts, 2)
+}
+
+func TestSyncContextsReloadsOtherFilesWhileOneIsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty")
+	require.NoError(t, os.WriteFile(emptyPath, nil, 0o600))
+
+	validPath := filepath.Join(dir, "config")
+	cfg, err := clientcmd.LoadFromFile("./test_data/kubeconfig_metadata")
+	require.NoError(t, err)
+	require.NoError(t, clientcmd.WriteToFile(*cfg, validPath))
+
+	paths := validPath + string(os.PathListSeparator) + emptyPath
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+
+	cfg.Contexts["added"] = cfg.Contexts["random-cluster-x"].DeepCopy()
+	require.NoError(t, clientcmd.WriteToFile(*cfg, validPath))
+
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+
+	_, err = store.GetContext("added")
+	require.NoError(t, err)
+}
+
+func TestSyncContextsKeepsLaterDefinitionWhileItsFileIsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, server string) string {
+		cfg := clientcmdapi.NewConfig()
+		cfg.Clusters["c"] = &clientcmdapi.Cluster{Server: server}
+		cfg.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "token"}
+		cfg.Contexts["shared"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
+		path := filepath.Join(dir, name)
+		require.NoError(t, clientcmd.WriteToFile(*cfg, path))
+
+		return path
+	}
+
+	firstPath := write("first", "https://first.example.com")
+	lastPath := write("last", "https://last.example.com")
+	paths := firstPath + string(os.PathListSeparator) + lastPath
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+
+	stored, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Equal(t, "https://last.example.com", stored.Cluster.Server)
+
+	require.NoError(t, os.Truncate(lastPath, 0))
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+
+	stored, err = store.GetContext("shared")
+	require.NoError(t, err)
+	require.Equal(t, "https://last.example.com", stored.Cluster.Server)
+}
+
 // removalRecorder records the contexts removed from the store.
 type removalRecorder struct {
 	kubeconfig.ContextStore

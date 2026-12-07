@@ -293,6 +293,29 @@ func TestLoadContextsWithDuplicateNames(t *testing.T) {
 	assert.Equal(t, 2, count, "Expected 2 contexts with the same name")
 }
 
+func TestLoadContextsFromMultipleFilesSkipsFilesWithoutContexts(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty")
+	require.NoError(t, os.WriteFile(emptyPath, nil, 0o600))
+
+	noContextsPath := filepath.Join(dir, "no-contexts")
+	require.NoError(t, os.WriteFile(noContextsPath, []byte("apiVersion: v1\nkind: Config\nclusters: []\n"), 0o600))
+
+	combined := strings.Join(
+		[]string{"./test_data/kubeconfig_metadata", emptyPath, noContextsPath},
+		string(os.PathListSeparator),
+	)
+
+	contexts, contextErrors, err := kubeconfig.LoadContextsFromMultipleFiles(combined, kubeconfig.KubeConfig)
+	require.NoError(t, err)
+	assert.Empty(t, contextErrors)
+	require.Len(t, contexts, 2)
+	assert.Equal(t, "random-cluster-x", contexts[0].Name)
+	assert.Equal(t, "random-cluster-y", contexts[1].Name)
+}
+
 func TestOIDCConfigWithCACertificate(t *testing.T) {
 	t.Run("oidc_with_ca_file", testOIDCConfigWithCAFile)
 	t.Run("oidc_with_ca_data", testOIDCConfigWithCAData)
@@ -713,9 +736,10 @@ func TestGetContextsFromKubeconfig(t *testing.T) {
 			kubeconfig: map[string]interface{}{
 				"clusters": []interface{}{},
 			},
-			want:    nil,
-			wantErr: true,
+			want:    []interface{}{},
+			wantErr: false,
 		},
+
 		{
 			name: "Invalid contexts type",
 			kubeconfig: map[string]interface{}{
