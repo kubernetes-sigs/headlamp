@@ -19,7 +19,7 @@ import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
-import { Activity } from '../activity/Activity';
+import { ActivitiesRenderer, Activity } from '../activity/Activity';
 import Link from './Link';
 
 // The resource shown by the drawer that is currently in front.
@@ -96,5 +96,46 @@ describe('Link details drawer', () => {
     expect(shownResource().customResourceDefinition).toBe(
       'gitrepositories.source.toolkit.fluxcd.io'
     );
+  });
+
+  it('opens a panel from the page without a previous panel, even over another panel', () => {
+    act(() => Activity.launch({ id: 'job', kind: 'details', location: 'full', content: 'Job' }));
+    render(
+      <TestContext>
+        <Link routeName="Pod" params={{ name: 'web', namespace: 'default' }}>
+          web pod
+        </Link>
+      </TestContext>
+    );
+
+    open('web pod');
+
+    const { activities, history } = store.getState().activity;
+    expect(activities[history[history.length - 1]].previousId).toBeUndefined();
+  });
+
+  it('opens a panel from a details panel with that panel as the previous one', () => {
+    act(() =>
+      Activity.launch({
+        id: 'job',
+        kind: 'details',
+        location: 'full',
+        content: (
+          <Link routeName="Pod" params={{ name: 'web', namespace: 'default' }}>
+            web pod
+          </Link>
+        ),
+      })
+    );
+    render(
+      <TestContext>
+        <ActivitiesRenderer />
+      </TestContext>
+    );
+
+    open('web pod');
+
+    const { activities, history } = store.getState().activity;
+    expect(activities[history[history.length - 1]].previousId).toBe('job');
   });
 });

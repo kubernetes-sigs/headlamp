@@ -24,7 +24,7 @@ import type { KubeObject } from '../../lib/k8s/KubeObject';
 import type { RouteURLProps } from '../../lib/router/createRouteURL';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { useTypedSelector } from '../../redux/hooks';
-import { Activity } from '../activity/Activity';
+import { Activity, useActivity } from '../activity/Activity';
 import { canRenderDetails } from '../resourceMap/details/supportedKinds';
 import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
 import { LightTooltip } from './Tooltip';
@@ -183,6 +183,10 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
     state => state?.drawerMode?.detailsDrawerLocation ?? 'split-right'
   );
 
+  // The details panel this link is in, if any: a panel it opens returns to it on Back.
+  const [hostActivity] = useActivity();
+  const previousId = hostActivity.kind === 'details' ? hostActivity.id : undefined;
+
   const { tooltip, ...propsRest } = props as LinkObjectProps;
 
   const kind = 'kubeObject' in props ? props.kubeObject?._class().kind : props?.routeName;
@@ -234,6 +238,7 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
               selectedResource.metadata.name,
             ].join('/'),
             kind: 'details',
+            previousId,
             title: selectedResource.kind + ' ' + selectedResource.metadata.name,
             hideTitleInHeader: true,
             location: drawerLocation,

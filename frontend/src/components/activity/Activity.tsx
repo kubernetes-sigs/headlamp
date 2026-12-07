@@ -98,9 +98,9 @@ export interface Activity {
    */
   kind?: 'details';
   /**
-   * ID of the details activity this one was opened on top of. Back in this
-   * panel closes it and shows that activity again. Set automatically when a
-   * details activity launches over another one.
+   * ID of the activity this one was opened from. Back in this panel closes it and
+   * shows that activity again. Links inside a details panel set it when they open
+   * another one; launches from the page leave it unset.
    */
   previousId?: string;
   /**
@@ -116,6 +116,12 @@ export interface Activity {
   onCloseRequest?: () => void;
 }
 
+/**
+ * Activities whose Back is waiting for the close guard, mapped to the activity to show
+ * once they actually close.
+ */
+const pendingBack = new Map<string, string>();
+
 export const Activity = {
   /** Launches new Activity */
   launch(activity: Activity) {
@@ -123,13 +129,20 @@ export const Activity = {
   },
   /** Closes activity */
   close(id: string) {
+    const backTo = pendingBack.get(id);
+    pendingBack.delete(id);
     store.dispatch(activitySlice.actions.close(id));
+    if (backTo && store.getState().activity.activities[backTo]) {
+      Activity.update(backTo, { minimized: false });
+    }
   },
   /**
    * Closes the activity unless it has an onCloseRequest handler, in which
    * case the handler is called and decides whether/when to close.
    */
   requestClose(id: string) {
+    // A plain close request replaces a Back whose confirmation was declined.
+    pendingBack.delete(id);
     const activity = store.getState().activity.activities[id];
     if (activity?.onCloseRequest) {
       activity.onCloseRequest();
@@ -137,11 +150,27 @@ export const Activity = {
       Activity.close(id);
     }
   },
+  /**
+   * Closes the activity through its close guard, like requestClose, and shows the
+   * activity it was opened from once it has actually closed. Nothing happens when
+   * the guard declines.
+   */
+  back(id: string) {
+    const previousId = store.getState().activity.activities[id]?.previousId;
+    Activity.requestClose(id);
+    if (previousId && store.getState().activity.activities[id]) {
+      // Still open: the guard is asking for confirmation, so return on its close.
+      pendingBack.set(id, previousId);
+    } else if (previousId && store.getState().activity.activities[previousId]) {
+      Activity.update(previousId, { minimized: false });
+    }
+  },
   /** Update existing activity with a partial changes */
   update(id: string, diff: Partial<Activity>) {
     store.dispatch(activitySlice.actions.update({ ...diff, id }));
   },
   reset() {
+    pendingBack.clear();
     store.dispatch(activitySlice.actions.reset());
   },
 };
@@ -174,13 +203,7 @@ export function useBackToPreviousActivity() {
   );
 
   return useMemo(
-    () =>
-      previousId
-        ? () => {
-            Activity.close(activity.id);
-            Activity.update(previousId, { minimized: false });
-          }
-        : undefined,
+    () => (previousId ? () => Activity.back(activity.id) : undefined),
     [activity.id, previousId]
   );
 }
