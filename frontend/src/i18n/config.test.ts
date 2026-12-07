@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import i18next from './config';
+import i18next, { resolveSupportedLanguage } from './config';
 
 describe('i18n configuration', () => {
   // "pt" is the region-less preference stored by earlier versions.
@@ -28,5 +28,53 @@ describe('i18n configuration', () => {
     expect(i18next.t('Close')).toBe('Fechar');
     // Components localize Material UI, tables and plugins off the resolved variant.
     expect(i18next.resolvedLanguage).toBe(expectedResolved);
+  });
+
+  it.each([
+    ['de-DE', 'de'],
+    ['es-ES', 'es'],
+    ['zh-HK', 'zh'],
+    ['zh-TW', 'zh-TW'],
+    ['pt-BR', 'pt-BR'],
+    ['pt-PT', 'pt-PT'],
+    ['pt', 'pt-PT'],
+    ['en-US', 'en'],
+  ])('normalizes detected regional locale %s to %s', (detected, expected) => {
+    expect(resolveSupportedLanguage(detected)).toBe(expected);
+  });
+
+  it('prefers regional browser language over later English fallback during detection', async () => {
+    const detector = i18next.services.languageDetector;
+    const originalLanguages = navigator.languages;
+    const originalLanguage = navigator.language;
+    localStorage.removeItem('i18nextLng');
+    document.documentElement.lang = 'en';
+
+    Object.defineProperty(navigator, 'languages', {
+      configurable: true,
+      value: ['de-DE', 'en'],
+    });
+    Object.defineProperty(navigator, 'language', {
+      configurable: true,
+      value: 'de-DE',
+    });
+
+    try {
+      const detected = detector.detect();
+      expect(detected[0]).toBe('de');
+
+      await i18next.changeLanguage(detected[0]);
+      expect(i18next.resolvedLanguage).toBe('de');
+      expect(i18next.t('Close')).toBe('Schließen');
+    } finally {
+      Object.defineProperty(navigator, 'languages', {
+        configurable: true,
+        value: originalLanguages,
+      });
+      Object.defineProperty(navigator, 'language', {
+        configurable: true,
+        value: originalLanguage,
+      });
+    }
   });
 });

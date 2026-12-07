@@ -131,6 +131,34 @@ export const supportedLanguages: {
 
 export const isRTL = (lang: string) => supportedLanguages[lang]?.dir === 'rtl';
 
+const supportedLanguageKeys = new Map(
+  Object.keys(supportedLanguages).map(code => [code.toLowerCase(), code])
+);
+
+/**
+ * Normalizes a detected locale (e.g. "de-DE", "es-ES", "zh-HK", "pt") to a
+ * supported language key so regional browser languages resolve to their base
+ * language instead of falling through to later fallback entries.
+ */
+export function resolveSupportedLanguage(lng: string): string {
+  const trimmed = lng.trim();
+  if (!trimmed) {
+    return lng;
+  }
+
+  const exact = supportedLanguageKeys.get(trimmed.toLowerCase());
+  if (exact) {
+    return exact;
+  }
+
+  const base = trimmed.split('-')[0].toLowerCase();
+  if (base === 'pt') {
+    return 'pt-PT';
+  }
+
+  return supportedLanguageKeys.get(base) ?? lng;
+}
+
 i18next
   // detect user language https://github.com/i18next/i18next-browser-languageDetector
   .use(LanguageDetector)
@@ -157,6 +185,12 @@ i18next
   // i18next options: https://www.i18next.com/overview/configuration-options
   .init({
     debug: import.meta.env.DEV && !import.meta.env.UNDER_TEST,
+    detection: {
+      // Omit htmlTag (<html lang="en"> in index.html) so regional browser
+      // languages are not overridden by the static HTML document language.
+      order: ['querystring', 'cookie', 'localStorage', 'sessionStorage', 'navigator'],
+      convertDetectedLanguage: resolveSupportedLanguage,
+    },
     ns: sharedConfig.namespaces,
     defaultNS: sharedConfig.defaultNamespace,
     // Keeps the previously stored region-less "pt" preference on Portuguese.
