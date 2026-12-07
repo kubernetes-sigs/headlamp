@@ -127,10 +127,19 @@ const pluginConfigSchema = {
             type: 'string',
             format: 'semver',
           },
+          settingsName: {
+            type: 'string',
+            minLength: 1,
+            description: 'Package name used by Headlamp when resolving plugin settings',
+          },
           dependencies: {
             type: 'array',
             items: pluginNameSchema,
             uniqueItems: true,
+          },
+          settings: {
+            type: 'object',
+            description: 'Admin defaults for this plugin, consumed by Headlamp deployments',
           },
         },
       },
