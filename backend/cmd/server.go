@@ -105,7 +105,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		AllowKubeconfigChanges: conf.AllowKubeconfigChanges,
 		WatchPluginsChanges:    conf.WatchPluginsChanges,
 		KubeConfigStore:        kubeConfigStore,
-		BaseURL:                conf.BaseURL,
+		BaseURL:                strings.TrimRight(conf.BaseURL, "/"),
 		ProxyURLs: func() []string {
 			proxyURLs := []string{}
 
