@@ -48,6 +48,8 @@ export * from '../../endpointSlices/CreateEndpointSliceForm';
 export { default as CreateEndpointSliceForm } from '../../endpointSlices/CreateEndpointSliceForm';
 export * from './CreateResourceForm';
 export { default as CreateResourceForm } from './CreateResourceForm';
+export * from './CompareMultipleButton';
+export { default as CompareMultipleButton } from './CompareMultipleButton';
 export * from './CopyButton';
 export { default as CopyButton } from './CopyButton';
 export * from './DeleteButton';
