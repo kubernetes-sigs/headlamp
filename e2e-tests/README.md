@@ -408,6 +408,25 @@ against a frontend built with
 above remains specific to `watchRecovery.spec.ts`; the other specs create the
 resources documented here.
 
+### Helm repository authentication and isolation
+
+`tests/helmRepositoryAuth.spec.ts` is self-contained: it builds and starts the
+Headlamp backend with an OIDC kubeconfig, runs local Kubernetes
+`SelfSubjectReview` and Helm chart-repository fixtures, and drives the HTTP
+boundary from Chromium. It verifies valid-token repository/chart operations,
+missing/malformed/forged-token rejection without credential leakage, and
+per-session repository isolation including blocked cross-user update/remove
+attempts. No external chart repository or cluster is required.
+
+From `e2e-tests/`, run:
+
+```bash
+npx playwright test tests/helmRepositoryAuth.spec.ts --project=chromium
+```
+
+Set `HEADLAMP_HELM_E2E_BACKEND` to reuse an existing backend executable instead
+of building one before the suite.
+
 ## Run all tests
 
 - from the terminal navigate to the e2e-tests directory within the headlamp repository

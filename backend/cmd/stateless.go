@@ -24,12 +24,29 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const statelessContextKeySep = "\x00"
+
+// suppliedContextNotFoundError distinguishes an invalid caller-selected
+// kubeconfig context from a registered-context cache miss.
+type suppliedContextNotFoundError struct {
+	name string
+}
+
+// Error returns a request-safe description of the missing supplied context.
+func (e suppliedContextNotFoundError) Error() string {
+	return fmt.Sprintf("context %q not found in supplied kubeconfig", e.name)
+}
+
+// Is preserves cache.ErrNotFound matching for existing route status mapping.
+func (e suppliedContextNotFoundError) Is(target error) bool {
+	return target == cache.ErrNotFound
+}
 
 func statelessContextKey(clusterName, userID string) string {
 	if userID == "" {
@@ -176,8 +193,10 @@ func resolveStatelessRequestContext(r *http.Request, kubeConfig string) (string,
 	}
 
 	if selected == nil {
-		return "", nil, fmt.Errorf("context %q not found in supplied kubeconfig", targetClusterName)
+		return "", nil, suppliedContextNotFoundError{name: targetClusterName}
 	}
+
+	selected.Internal = true
 
 	return contextKey, selected, nil
 }

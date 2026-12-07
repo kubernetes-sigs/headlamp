@@ -238,3 +238,44 @@ users:
 		return false
 	}, 5*time.Second, 100*time.Millisecond)
 }
+
+func TestRESTConfigRestoresBearerTokenOnlyBehindHTTPSAPIProxy(t *testing.T) {
+	newContext := func(proxyURL string, authInfo *api.AuthInfo) *Context {
+		return &Context{
+			Name:        "proxied",
+			KubeContext: &api.Context{Cluster: "proxied", AuthInfo: "proxied"},
+			Cluster:     &api.Cluster{Server: "http://cluster.example.test"},
+			AuthInfo:    authInfo,
+			OidcConf:    &OidcConfig{APIProxy: &APIProxySettings{URL: proxyURL}},
+		}
+	}
+
+	t.Run("token-only credential behind an HTTPS proxy", func(t *testing.T) {
+		kContext := newContext("https://proxy.example.test", &api.AuthInfo{Token: "user-token"})
+
+		conf, err := kContext.RESTConfig()
+		require.NoError(t, err)
+		assert.Equal(t, "https://proxy.example.test", conf.Host)
+		assert.Equal(t, "user-token", conf.BearerToken)
+
+		raw, err := kContext.ClientConfig().RawConfig()
+		require.NoError(t, err)
+		assert.Equal(t, "proxied", raw.CurrentContext)
+	})
+
+	t.Run("plain HTTP proxy", func(t *testing.T) {
+		conf, err := newContext("http://proxy.example.test", &api.AuthInfo{Token: "user-token"}).RESTConfig()
+		require.NoError(t, err)
+		assert.Empty(t, conf.BearerToken)
+	})
+
+	t.Run("token alongside a client certificate", func(t *testing.T) {
+		conf, err := newContext("https://proxy.example.test", &api.AuthInfo{
+			Token:                 "user-token",
+			ClientCertificateData: []byte("certificate"),
+			ClientKeyData:         []byte("key"),
+		}).RESTConfig()
+		require.NoError(t, err)
+		assert.Empty(t, conf.BearerToken)
+	})
+}

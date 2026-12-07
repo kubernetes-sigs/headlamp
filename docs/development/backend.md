@@ -357,14 +357,29 @@ cookie-only browser clients should use the cluster-scoped routes.
 before Helm accesses the cluster. Valid requests retain the existing
 `{"releases": [...]}` response and release-lookup error handling.
 
+## Helm authentication
+
+For in-cluster, OIDC, and request-supplied dynamic connections, every Helm
+route requires a Kubernetes Bearer token and verifies it with a
+`SelfSubjectReview` (`authentication.k8s.io/v1`, falling back to `v1beta1`
+only when `v1` isn't served) before doing anything else. Helm then runs with
+only that token, and repository stores and action status are scoped to the
+verified user and connection. Missing, malformed, or invalid credentials
+return `401`, denied callers `403`, an unavailable identity API `503`, and
+unsupported connection settings `400`. When dynamic clusters are enabled,
+in-cluster deployments reject Helm requests for dynamic clusters, whether the
+kubeconfig comes with the request or an earlier one. See
+[Security](../installation/security.md#helm-repositories-and-authentication)
+for the prerequisites and limits.
+
 ## Helm chart sources
 
 Helm install (`POST /clusters/<cluster>/helm/release/install`) and
 upgrade (`PUT /clusters/<cluster>/helm/releases/upgrade`) requests
 accept only a `chart` of the form
-`<repository>/<chart>`, where `<repository>` is a Helm repository
-registered with the backend through the repository routes. Other values
-are rejected with `400`: `http(s)` and `oci://` URLs, absolute and
+`<repository>/<chart>`, where `<repository>` is a Helm repository in
+the caller's repository store, registered through the repository routes.
+Other values are rejected with `400`: `http(s)` and `oci://` URLs, absolute and
 relative paths, and references that also exist as a path on the
 backend's filesystem. This only checks the `chart` value in the request,
 so a client cannot pass a chart URL or a local path. It does not limit
