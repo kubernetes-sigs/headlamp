@@ -540,3 +540,25 @@ func TestRequestCounterMiddlewareLabelsRouteTemplate(t *testing.T) {
 
 	assert.Equal(t, []string{"/clusters/{clusterName}/{api:.*}"}, routes)
 }
+
+// TestRouteTemplate checks that RouteTemplate reports the matched route's
+// template even after the handler rewrites the path, and a fixed value for a
+// request that matched no route.
+func TestRouteTemplate(t *testing.T) {
+	var got string
+
+	router := mux.NewRouter()
+	router.PathPrefix("/clusters/{clusterName}/{api:.*}").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = mux.Vars(r)["api"]
+		got = tel.RouteTemplate(r)
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/minikube/api/v1/namespaces/default/pods/web-1", nil)
+	router.ServeHTTP(httptest.NewRecorder(), req)
+
+	assert.Equal(t, "/clusters/{clusterName}/{api:.*}", got)
+
+	unmatched := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/version", nil)
+	assert.Equal(t, "unmatched", tel.RouteTemplate(unmatched))
+}

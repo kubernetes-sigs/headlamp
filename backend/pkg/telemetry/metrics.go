@@ -150,7 +150,7 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 
 		// Read the route before the handler runs: handlers such as the cluster
 		// proxy rewrite r.URL.Path.
-		route := routeTemplate(r)
+		route := RouteTemplate(r)
 
 		defer func() {
 			attrs := []attribute.KeyValue{
@@ -182,11 +182,11 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 // unmatchedRoute is the http.route value of a request that matched no route.
 const unmatchedRoute = "unmatched"
 
-// routeTemplate returns the template of the route that matched r, such as
+// RouteTemplate returns the template of the route that matched r, such as
 // "/clusters/{clusterName}/{api:.*}". Request paths contain resource and
 // cluster names, so labelling metrics with them would create a series for every
 // path; the templates are a fixed set.
-func routeTemplate(r *http.Request) string {
+func RouteTemplate(r *http.Request) string {
 	route := mux.CurrentRoute(r)
 	if route == nil {
 		return unmatchedRoute
