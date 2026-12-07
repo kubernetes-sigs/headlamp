@@ -20,14 +20,13 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router-dom';
 import { ClusterSettings } from '../../../helpers/clusterSettings';
-import { parseKubeConfig, renameCluster } from '../../../lib/k8s/api/v1/clusterApi';
+import { renameCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { setConfig, setStatelessConfig } from '../../../redux/configSlice';
 import store from '../../../redux/stores/store';
 import { mergeStatelessConfigState } from '../../../stateless';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import { findKubeconfigByClusterName } from '../../../stateless/findKubeconfigByClusterName';
-import { updateStatelessClusterKubeconfig } from '../../../stateless/updateStatelessClusterKubeconfig';
 import { ConfirmButton, ConfirmDialog, NameValueTable } from '../../common';
 import { isValidClusterNameFormat } from './util';
 
@@ -40,6 +39,13 @@ interface ClusterNameEditorProps {
   setClusterSettings: React.Dispatch<React.SetStateAction<ClusterSettings>>;
 }
 
+/**
+ * Settings row for renaming a cluster. Stateless clusters are renamed in
+ * local storage and server clusters through the backend.
+ *
+ * @param props - The cluster, its config, and its settings state.
+ * @returns The editor row.
+ */
 export function ClusterNameEditor({
   cluster,
   clusterConf,
@@ -116,30 +122,18 @@ export function ClusterNameEditor({
 
   const handleUpdateClusterName = (source: string) => {
     try {
-      enqueueConfigOperation(() =>
-        renameCluster(cluster || '', newClusterName, source, clusterID).then(async config => {
-          if (cluster) {
-            const kubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
-            if (kubeconfig !== null) {
-              await updateStatelessClusterKubeconfig(kubeconfig, newClusterName, cluster);
-              // Make another request for updated kubeconfig
-              const updatedKubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
-              if (updatedKubeconfig !== null) {
-                const parsedConfig = await parseKubeConfig({ kubeconfig: updatedKubeconfig });
-                storeNewClusterName(newClusterName);
-                const currentStatelessClusters = store.getState().config.statelessClusters;
-                dispatch(
-                  setStatelessConfig(
-                    mergeStatelessConfigState(currentStatelessClusters, parsedConfig)
-                  )
-                );
-              }
-            } else {
-              dispatch(setConfig(config));
-            }
-          }
-        })
-      )
+      enqueueConfigOperation(async () => {
+        const kubeconfig =
+          cluster === undefined ? null : await findKubeconfigByClusterName(cluster, clusterID);
+        const config = await renameCluster(cluster || '', newClusterName, source, clusterID);
+        if (kubeconfig !== null) {
+          storeNewClusterName(newClusterName);
+          const currentStatelessClusters = store.getState().config.statelessClusters;
+          dispatch(setStatelessConfig(mergeStatelessConfigState(currentStatelessClusters, config)));
+        } else if (cluster) {
+          dispatch(setConfig(config));
+        }
+      })
         .then(() => {
           history.push('/');
           window.location.reload();

@@ -72,6 +72,62 @@ describe('clusterFetch', () => {
     expect(responseBody).toEqual(mockResponse);
   });
 
+  it('establishes a dynamic owner session once and retries a stateless request', async () => {
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, {
+        clusters: [
+          { name: 'stateless', meta_data: { isStateless: true } },
+          { name: 'main', meta_data: {} },
+        ],
+      })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(204)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .matchHeader('KUBECONFIG', kubeconfig)
+      .reply(200, mockResponse);
+
+    const response = await clusterFetch(testUrl, { cluster: clusterName });
+
+    expect(await response.json()).toEqual(mockResponse);
+    expect(scope.isDone()).toBe(true);
+  });
+
+  it('does not retry when no owner session can be established', async () => {
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, { clusters: [{ name: 'main', meta_data: {} }] })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(401);
+
+    await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(scope.isDone()).toBe(true);
+  });
+
+  it('establishes an owner session for proxy-authenticated bootstrap requests', async () => {
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, { clusters: [{ name: 'main', meta_data: {} }] })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(204)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(200, mockResponse);
+
+    const response = await clusterFetch(testUrl, { cluster: clusterName });
+
+    expect(await response.json()).toEqual(mockResponse);
+    expect(scope.isDone()).toBe(true);
+  });
+
   it('signals a successful OIDC refresh before returning the response', async () => {
     const credentialChange = vi.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);

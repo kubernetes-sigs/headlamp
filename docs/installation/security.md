@@ -18,9 +18,16 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 - **In-cluster (`-in-cluster`):** Runs as a web service inside Kubernetes. Users
   authenticate per request with their own credentials (bearer token, OIDC, or
-  an authenticating proxy). Keep `-enable-dynamic-clusters`,
-  `-allow-kubeconfig-changes`, and `-enable-helm` disabled unless explicitly
-  needed, and do not expose an unauthenticated instance to untrusted networks.
+  an authenticating proxy). With `-enable-dynamic-clusters`, users can add
+  clusters only as _stateless_ clusters: the browser keeps the kubeconfig and
+  sends it with each request, as described below. The routes that add, delete,
+  rename, or tag clusters (`POST /cluster`, `DELETE /cluster/<name>`,
+  `PUT /cluster/<name>`, and `PUT /cluster/<name>/tags`) return 403 in this
+  mode, because they change the cluster list for every user and Headlamp has no
+  per-user permission check for them; `-allow-kubeconfig-changes` does not
+  re-enable them. Helm is not available for stateless clusters in this mode.
+  Keep `-enable-helm` disabled unless explicitly needed, and do not expose an
+  unauthenticated instance to untrusted networks.
 - **Desktop / local (`headlamp-server`):** Runs locally for a single user. The
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).

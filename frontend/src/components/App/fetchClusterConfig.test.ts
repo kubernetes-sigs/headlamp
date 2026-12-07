@@ -102,14 +102,14 @@ it('preserves latest useToken, custom names and stateless entries at publication
   expect(original.name).toBe('raw');
 });
 
-it('characterizes pre-hardening server publication of stateless snapshots', async () => {
+it('does not republish stale backend stateless entries after local deletion', async () => {
   const trusted: Cluster = {
     name: 'trusted',
     auth_type: '',
     meta_data: { source: 'kubeconfig' },
   };
-  const sharedSnapshot: Cluster = {
-    name: 'server-snapshot',
+  const stale: Cluster = {
+    name: 'deleted',
     auth_type: '',
     meta_data: { source: 'dynamic_cluster', isStateless: true },
   };
@@ -120,18 +120,11 @@ it('characterizes pre-hardening server publication of stateless snapshots', asyn
   };
   store.dispatch(setConfig({ clusters: {} }));
   store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [trusted, sharedSnapshot, desktop] });
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [trusted, stale, desktop] });
 
   await fetchClusterConfig(store.dispatch);
 
-  // Before caller-owned snapshots became locally authoritative, /config
-  // entries were published wholesale. The next commit deliberately changes
-  // only this shared stateless case while preserving desktop global clusters.
-  expect(store.getState().config.clusters).toEqual({
-    trusted,
-    'server-snapshot': sharedSnapshot,
-    desktop,
-  });
+  expect(store.getState().config.clusters).toEqual({ trusted, desktop });
 });
 
 it('releases the queue and coalesced promise after a server request fails', async () => {

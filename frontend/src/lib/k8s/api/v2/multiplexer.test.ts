@@ -22,9 +22,13 @@ import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfi
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
 import { notifyTokenRefreshed } from '../../../queryClient';
-import { MULTIPLEXER_ENDPOINT, resetMultiplexerAuthForTesting } from './multiplexer';
-import { useWebSocket } from './multiplexer';
-import { WebSocketManager } from './multiplexer';
+import {
+  createWebSocketManagerForTesting,
+  MULTIPLEXER_ENDPOINT,
+  resetMultiplexerAuthForTesting,
+  useWebSocket,
+  WebSocketManager,
+} from './multiplexer';
 import { BASE_WS_URL } from './webSocket';
 
 // Mock dependencies
@@ -185,6 +189,61 @@ describe('WebSocket Multiplexer', () => {
       });
 
       expect(WebSocketManager.socketMultiplexer).not.toBe(initial);
+    });
+
+    it('reconnects when bootstrap invalidates the owner-cookie handshake', async () => {
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+        retryWatch: true,
+      });
+      await receiveAckedWatch(mockServer);
+      const initial = WebSocketManager.socketMultiplexer;
+
+      mockClusterFetch.mockResolvedValueOnce({
+        headers: new Headers({
+          'X-Headlamp-Multiplexer-Auth': 'backend',
+          'X-Headlamp-Multiplexer-Reconnect': 'true',
+        }),
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', {
+          detail: { cluster: clusterName },
+        })
+      );
+      await receiveAckedWatch(mockServer);
+
+      expect(WebSocketManager.socketMultiplexer).not.toBe(initial);
+    });
+
+    it('shares reconnect generations with every active manager', async () => {
+      const first = createWebSocketManagerForTesting(true);
+      const second = createWebSocketManagerForTesting(true);
+      await Promise.all([
+        first.subscribe(clusterName, '/first', 'watch=1', onMessage, onError),
+        second.subscribe(clusterName, '/second', 'watch=1', onMessage, onError),
+      ]);
+      const initial = [first.socketMultiplexer, second.socketMultiplexer];
+
+      const inactive = createWebSocketManagerForTesting(true);
+      inactive.credentialsChanged(clusterName);
+      expect(first.socketMultiplexer).toBe(initial[0]);
+      expect(second.socketMultiplexer).toBe(initial[1]);
+
+      mockClusterFetch.mockResolvedValueOnce({
+        headers: new Headers({
+          'X-Headlamp-Multiplexer-Auth': 'backend',
+          'X-Headlamp-Multiplexer-Reconnect': 'true',
+        }),
+      });
+
+      await Promise.all([
+        first.subscribe(clusterName, '/third', 'watch=1', onMessage, onError),
+        second.subscribe(clusterName, '/fourth', 'watch=1', onMessage, onError),
+      ]);
+      await waitFor(() => {
+        expect(first.socketMultiplexer).not.toBe(initial[0]);
+        expect(second.socketMultiplexer).not.toBe(initial[1]);
+      });
     });
 
     it.each([
@@ -1661,6 +1720,37 @@ describe('WebSocket Multiplexer', () => {
       act(() =>
         window.dispatchEvent(new CustomEvent('headlamp-credentials-changed', { detail: {} }))
       );
+      await receiveAckedWatch(mockServer);
+      expect(sockets).toHaveLength(2);
+      hook.unmount();
+    });
+
+    it('reconnects the multiplexer when a dynamic owner session is established', async () => {
+      const OriginalWebSocket = globalThis.WebSocket;
+      const sockets: WebSocket[] = [];
+      vi.stubGlobal(
+        'WebSocket',
+        class extends OriginalWebSocket {
+          constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            sockets.push(this);
+          }
+        }
+      );
+      const hook = renderHook(() =>
+        useWebSocket({
+          cluster: clusterName,
+          url: () => '/api/v1/pods/owner?watch=1',
+          recoveryOwner: {},
+          retryWatch: true,
+          onMessage,
+          onError,
+        })
+      );
+      await receiveAckedWatch(mockServer);
+      expect(sockets).toHaveLength(1);
+
+      act(() => window.dispatchEvent(new Event('headlamp-dynamic-owner-changed')));
       await receiveAckedWatch(mockServer);
       expect(sockets).toHaveLength(2);
       hook.unmount();
