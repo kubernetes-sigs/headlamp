@@ -3771,6 +3771,32 @@ func newRenameTestConfig(t *testing.T, kubeConfigPaths ...string) *HeadlampConfi
 	}
 }
 
+// writeSingleContextKubeconfigs writes one kubeconfig file for each of the
+// given contexts of the test kubeconfig, each holding only that context, and
+// returns their paths.
+func writeSingleContextKubeconfigs(t *testing.T, names ...string) []string {
+	t.Helper()
+
+	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	paths := make([]string, 0, len(names))
+
+	for _, name := range names {
+		single := config.DeepCopy()
+		single.Contexts = map[string]*api.Context{name: config.Contexts[name].DeepCopy()}
+		single.CurrentContext = name
+
+		path := filepath.Join(dir, name)
+		require.NoError(t, clientcmd.WriteToFile(*single, path))
+
+		paths = append(paths, path)
+	}
+
+	return paths
+}
+
 // renameForTest renames a cluster through handleClusterRename and returns the
 // response status.
 func renameForTest(t *testing.T, c *HeadlampConfig, currentName, newName string) int {
@@ -3831,25 +3857,8 @@ func TestHandleClusterRename_ResetToNameOfContextOutsideFile(t *testing.T) {
 // different kubeconfig files to the same unused name at the same time. Only
 // one rename may succeed, and both clusters must stay in the store.
 func TestHandleClusterRename_ConcurrentRenamesToSameName(t *testing.T) {
-	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
-	require.NoError(t, err)
-
 	for round := range 20 {
-		dir := t.TempDir()
-		paths := make([]string, 0, 2)
-
-		for _, name := range []string{"minikube", "docker-desktop"} {
-			single := config.DeepCopy()
-			single.Contexts = map[string]*api.Context{name: config.Contexts[name].DeepCopy()}
-			single.CurrentContext = name
-
-			path := filepath.Join(dir, name)
-			require.NoError(t, clientcmd.WriteToFile(*single, path))
-
-			paths = append(paths, path)
-		}
-
-		c := newRenameTestConfig(t, paths...)
+		c := newRenameTestConfig(t, writeSingleContextKubeconfigs(t, "minikube", "docker-desktop")...)
 		newName := "staging"
 		codes := make([]int, 2)
 
@@ -3896,24 +3905,7 @@ func (b *blockingResponseWriter) Write(p []byte) (int, error) {
 // whose response write blocks, and checks that a rename of another cluster
 // still completes while that write is blocked.
 func TestHandleClusterRename_SlowResponseDoesNotBlockRenames(t *testing.T) {
-	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
-	require.NoError(t, err)
-
-	dir := t.TempDir()
-	paths := make([]string, 0, 2)
-
-	for _, name := range []string{"minikube", "docker-desktop"} {
-		single := config.DeepCopy()
-		single.Contexts = map[string]*api.Context{name: config.Contexts[name].DeepCopy()}
-		single.CurrentContext = name
-
-		path := filepath.Join(dir, name)
-		require.NoError(t, clientcmd.WriteToFile(*single, path))
-
-		paths = append(paths, path)
-	}
-
-	c := newRenameTestConfig(t, paths...)
+	c := newRenameTestConfig(t, writeSingleContextKubeconfigs(t, "minikube", "docker-desktop")...)
 
 	slow := &blockingResponseWriter{
 		ResponseRecorder: httptest.NewRecorder(),
