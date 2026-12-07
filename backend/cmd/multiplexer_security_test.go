@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -16,10 +17,445 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestMultiplexerRegistersOnlyValidHandshakeOwnerSessions(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	anonymous := &WSConnLock{}
+	anonymousRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	m.registerHandshakeOwnerFromRequest(anonymous, anonymousRequest)
+	require.NotContains(t, m.handshakeOwners, anonymous)
+
+	owner := &WSConnLock{}
+	ownerRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	ownerRequest.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner",
+		Value: dynamicOwnerSessions.issueWithGeneration(
+			"auth-alice", "handshake-test-generation", time.Now().Add(time.Minute)),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	activateDynamicOwnerGeneration("handshake-test-generation", "", 3600)
+	ownerRequest.AddCookie(&http.Cookie{
+		Name:     "headlamp-dynamic-owner-generation",
+		Value:    "handshake-test-generation",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	m.registerHandshakeOwnerFromRequest(owner, ownerRequest)
+	require.Equal(t, "auth-alice", m.handshakeOwners[owner])
+}
+
+//nolint:funlen // Verifies stale owner state across trusted and stateless paths.
+func TestMultiplexerAllowsTrustedSubscriptionsAfterOwnerSignerRestart(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{},
+	}))
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:    true,
+			KubeConfigStore: store,
+		},
+	}}
+	m := NewMultiplexer(store, false)
+
+	const generation = "restart-stale-generation"
+
+	oldSigner := dynamicOwnerSessions
+	session := oldSigner.issueWithGeneration(
+		"auth-alice", generation, time.Now().Add(time.Minute))
+	activateDynamicOwnerGeneration(generation, "auth-alice", 3600)
+
+	dynamicOwnerSessions = newOwnerSessionSigner()
+
+	t.Cleanup(func() {
+		dynamicOwnerSessions = oldSigner
+
+		activeDynamicOwnerGenerations.remove(generation)
+	})
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner", Value: session,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner-generation", Value: generation,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+
+	client := &WSConnLock{}
+	m.registerHandshakeOwnerFromRequest(client, request)
+	require.NotContains(t, m.handshakeOwners, client)
+	require.NotContains(t, m.invalidatedClients, client,
+		"a stale owner cookie must not fence the trusted cluster transport")
+
+	capability := "connection-" + strings.Repeat("a", 64)
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:                 "shared",
+		SharedDynamicCluster: true,
+		OwnerID:              "auth-alice",
+	}, statelessContextKey("shared", capability), time.Minute))
+	request.Header.Set("Sec-Websocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io."+capability)
+
+	resolve := c.multiplexerOwnerResolver(request)
+	ownerID, err := resolve("main", "routing")
+	require.NoError(t, err)
+	require.Empty(t, ownerID)
+
+	_, err = resolve("shared", capability)
+	require.ErrorIs(t, err, errDynamicOwnerTokenRequired)
+}
+
+func TestMultiplexerFencesOwnerRevokedBetweenResolverAndRegistration(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:    true,
+			KubeConfigStore: store,
+		},
+	}}
+	m := NewMultiplexer(store, false)
+
+	const generation = "resolver-registration-race"
+	activateDynamicOwnerGeneration(generation, "auth-alice", 3600)
+	t.Cleanup(func() { activeDynamicOwnerGenerations.remove(generation) })
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner",
+		Value: dynamicOwnerSessions.issueWithGeneration(
+			"auth-alice", generation, time.Now().Add(time.Minute)),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner-generation", Value: generation,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+
+	capability := "connection-" + strings.Repeat("b", 64)
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:                 "shared",
+		SharedDynamicCluster: true,
+		OwnerID:              "auth-alice",
+	}, statelessContextKey("shared", capability), time.Minute))
+	request.Header.Set("Sec-Websocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io."+capability)
+	resolve := c.multiplexerOwnerResolver(request)
+	owner, err := resolve("shared", "routing")
+	require.NoError(t, err)
+	require.Equal(t, capability, owner)
+
+	activeDynamicOwnerGenerations.remove(generation)
+
+	client := &WSConnLock{}
+	m.registerHandshakeOwnerFromRequest(client, request)
+
+	_, invalidated := m.invalidatedClients[client]
+	require.True(t, invalidated,
+		"the socket must be fenced after revocation during upgrade")
+	_, err = m.getOrCreateConnectionContextWithOwner(t.Context(), Message{
+		ClusterID: "shared",
+		UserID:    "routing",
+		Path:      "/api/v1/pods",
+		Type:      "REQUEST",
+	}, owner, client, nil)
+	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
+}
+
+func TestMultiplexerFencesOwnerExpiredBetweenResolverAndRegistration(t *testing.T) {
+	const generation = "resolver-registration-expiry"
+
+	activateDynamicOwnerGeneration(generation, "auth-alice", 3600)
+	t.Cleanup(func() { activeDynamicOwnerGenerations.remove(generation) })
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner",
+		Value: dynamicOwnerSessions.issueWithGeneration(
+			"auth-alice", generation, time.Now().Add(1500*time.Millisecond)),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner-generation", Value: generation,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:    true,
+			KubeConfigStore: kubeconfig.NewContextStore(),
+		},
+	}}
+	session := request.Cookies()[0].Value
+	_, _, expires, ok := dynamicOwnerSessions.verifySession(session, time.Now())
+	require.True(t, ok)
+	c.multiplexerOwnerResolver(request)
+
+	time.Sleep(time.Until(expires) + 20*time.Millisecond)
+
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	client := &WSConnLock{}
+	m.registerHandshakeOwnerFromRequest(client, request)
+
+	_, invalidated := m.invalidatedClients[client]
+	require.True(t, invalidated, "the socket must be fenced after session expiry during upgrade")
+}
+
+func TestMultiplexerRouteFencesOwnerRevokedDuringUpgrade(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	multiplexer := NewMultiplexer(store, false)
+	c := HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:          true,
+			KubeConfigPath:        "./headlamp_testdata/kubeconfig",
+			EnableDynamicClusters: true,
+			KubeConfigStore:       store,
+		},
+		Cache:            cache.New[interface{}](),
+		Multiplexer:      multiplexer,
+		TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	server := httptest.NewServer(createHeadlampHandler(newTestHandlerCtx(t), &c))
+	t.Cleanup(server.Close)
+
+	const generation = "route-upgrade-race"
+	activateDynamicOwnerGeneration(generation, "auth-alice", 3600)
+	t.Cleanup(func() { activeDynamicOwnerGenerations.remove(generation) })
+
+	capability := "connection-" + strings.Repeat("d", 64)
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:                 "shared",
+		SharedDynamicCluster: true,
+		OwnerID:              "auth-alice",
+	}, statelessContextKey("shared", capability), time.Minute))
+
+	multiplexer.upgrader.CheckOrigin = func(*http.Request) bool {
+		activeDynamicOwnerGenerations.remove(generation)
+
+		return true
+	}
+
+	header := http.Header{}
+	header.Set("Cookie", "headlamp-dynamic-owner="+
+		dynamicOwnerSessions.issueWithGeneration(
+			"auth-alice", generation, time.Now().Add(time.Minute))+
+		"; headlamp-dynamic-owner-generation="+generation)
+	header.Set("Sec-WebSocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io."+capability)
+
+	connection, response, err := websocket.DefaultDialer.DialContext(t.Context(),
+		"ws"+strings.TrimPrefix(server.URL, "http")+"/wsMultiplexer", header)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	t.Cleanup(func() { _ = connection.Close() })
+
+	require.NoError(t, connection.SetReadDeadline(time.Now().Add(time.Second)))
+	_, _, err = connection.ReadMessage()
+
+	var networkError net.Error
+
+	require.Error(t, err)
+	require.False(t, errors.As(err, &networkError) && networkError.Timeout(),
+		"the server must close a socket whose owner was revoked during the upgrade")
+}
+
+func TestMultiplexerExpiresOnlyTheSocketForThatOwnerSession(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	expiring := &WSConnLock{}
+	renewed := &WSConnLock{}
+	key := m.createConnectionKey("shared", "/api/v1/pods", "routing", expiring, "")
+	connection := &Connection{
+		ClusterID: "shared",
+		OwnerID:   "connection-" + strings.Repeat("a", 64),
+		Client:    expiring,
+		Done:      make(chan struct{}),
+	}
+	m.connections[key] = connection
+
+	m.registerHandshakeOwner(expiring, "auth-alice", time.Now().Add(25*time.Millisecond))
+	m.registerHandshakeOwner(renewed, "auth-alice", time.Now().Add(time.Minute))
+
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		_, invalidated := m.invalidatedClients[expiring]
+
+		return invalidated
+	}, time.Second, 10*time.Millisecond)
+
+	require.True(t, connection.IsClosed())
+	require.NotContains(t, m.connections, key)
+
+	m.mutex.RLock()
+	_, renewedInvalidated := m.invalidatedClients[renewed]
+	m.mutex.RUnlock()
+
+	require.False(t, renewedInvalidated,
+		"an old session timer must not revoke a renewed same-owner socket")
+}
+
+func TestMultiplexerRejectsLateRegistrationAfterGenerationRevocation(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	client := &WSConnLock{}
+	generation := "revoked-before-registration"
+	session := dynamicOwnerSessions.issueWithGeneration(
+		"auth-alice", generation, time.Now().Add(time.Minute))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-dynamic-owner",
+		Value:    session,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	request.AddCookie(&http.Cookie{
+		Name:     "headlamp-dynamic-owner-generation",
+		Value:    generation,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	activateDynamicOwnerGeneration(generation, "", 3600)
+
+	ownerID, expires, ok := dynamicOwnerSessionAt(request, time.Now())
+	require.True(t, ok, "validation starts while the generation is active")
+
+	activeDynamicOwnerGenerations.remove(generation)
+	require.False(t, m.registerHandshakeOwnerForGeneration(
+		client, ownerID, generation, expires))
+
+	m.mutex.RLock()
+	_, registered := m.handshakeOwners[client]
+	_, timerRegistered := m.handshakeExpiryTimers[client]
+	_, invalidated := m.invalidatedClients[client]
+	m.mutex.RUnlock()
+
+	require.False(t, registered)
+	require.False(t, timerRegistered)
+	require.True(t, invalidated, "a stale upgrade must be fenced before its first subscription")
+
+	_, err := m.getOrCreateConnectionContextWithOwner(t.Context(), Message{
+		ClusterID: "shared",
+		UserID:    "routing",
+		Path:      "/api/v1/pods",
+		Type:      "REQUEST",
+	}, "connection-"+strings.Repeat("a", 64), client, nil)
+	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
+}
+
+//nolint:funlen // Exercises active, idle, completed, unrelated, and in-flight owner state.
+func TestMultiplexerInvalidatesStatelessHandshakeAcrossConcurrentAccountChange(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	client := &WSConnLock{}
+	key := m.createConnectionKey("shared", "/api/v1/pods", "routing", client, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	connection := &Connection{
+		ClusterID:  key.clusterID,
+		OwnerID:    "connection-" + strings.Repeat("a", 64),
+		Path:       key.path,
+		Query:      key.query,
+		UserID:     key.userID,
+		Client:     client,
+		Done:       make(chan struct{}),
+		dialCancel: cancel,
+	}
+	m.connections[key] = connection
+	m.registerHandshakeOwner(client, "auth-alice", time.Now().Add(time.Minute))
+
+	trustedKey := m.createConnectionKey("main", "/api/v1/nodes", "routing", client, "")
+	trusted := &Connection{OwnerID: "trusted", Done: make(chan struct{})}
+	m.connections[trustedKey] = trusted
+
+	bobClient := &WSConnLock{}
+	bobKey := m.createConnectionKey("shared", "/api/v1/pods", "routing", bobClient, "")
+	bobContext, bobCancel := context.WithCancel(t.Context())
+	bob := &Connection{
+		ClusterID:  bobKey.clusterID,
+		OwnerID:    "connection-" + strings.Repeat("d", 64),
+		Client:     bobClient,
+		Done:       make(chan struct{}),
+		dialCancel: bobCancel,
+	}
+	m.connections[bobKey] = bob
+	m.registerHandshakeOwner(bobClient, "auth-bob", time.Now().Add(time.Minute))
+
+	idleAliceClient := &WSConnLock{}
+	m.registerHandshakeOwner(idleAliceClient, "auth-alice", time.Now().Add(time.Minute))
+
+	anonymousKey := m.createConnectionKey("shared", "/anonymous", "routing", nil, "")
+	anonymous := &Connection{
+		OwnerID: "connection-" + strings.Repeat("b", 64),
+		Done:    make(chan struct{}),
+	}
+	anonymous.ClusterID = "shared"
+	m.connections[anonymousKey] = anonymous
+	require.NoError(t, m.kubeConfigStore.AddContextWithKeyAndTTL(
+		&kubeconfig.Context{
+			SharedDynamicCluster: true,
+			OwnerID:              "auth-alice",
+		},
+		statelessContextKey(anonymous.ClusterID, anonymous.OwnerID),
+		time.Minute,
+	))
+
+	completedKey := m.createConnectionKey("shared", "/completed", "routing", client, "")
+	m.completed[client] = map[connectionKey]completedSubscription{
+		completedKey: {conn: &Connection{
+			OwnerID: "connection-" + strings.Repeat("c", 64),
+		}},
+	}
+
+	m.InvalidateStatelessConnections("auth-alice")
+
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.True(t, connection.IsClosed())
+
+	_, exists := m.connections[key]
+	require.False(t, exists)
+	require.NotContains(t, m.connections, anonymousKey,
+		"stored owner state scopes in-flight work without a handshake")
+	require.NotContains(t, m.connections, trustedKey,
+		"Alice's socket must close even when it has trusted subscriptions")
+	require.Empty(t, m.completed[client], "completed stateless state must be invalidated")
+	_, invalidated := m.invalidatedClients[client]
+	require.True(t, invalidated)
+
+	_, idleInvalidated := m.invalidatedClients[idleAliceClient]
+	require.True(t, idleInvalidated, "idle authenticated handshakes must be fenced")
+
+	_, bobInvalidated := m.invalidatedClients[bobClient]
+	require.False(t, bobInvalidated, "unrelated owners must survive an account change")
+	require.NoError(t, bobContext.Err())
+	require.Same(t, bob, m.connections[bobKey])
+
+	token := "bob-token"
+	_, err := m.getOrCreateConnectionContextWithOwner(t.Context(), Message{
+		ClusterID: "shared",
+		UserID:    "routing",
+		Path:      "/api/v1/pods",
+		Type:      "REQUEST",
+	}, connection.OwnerID, client, &token)
+	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
+}
 
 type gatedClientWrite struct {
 	enabled atomic.Bool

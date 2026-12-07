@@ -253,6 +253,16 @@
           "type": "string",
           "description": "Default namespace to use when creating node shell pods"
         },
+        "dynamicClusterAllowedNetworks": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f.:/, ]*$",
+          "description": "Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to public addresses"
+        },
+        "dynamicClusterAllowedPorts": {
+          "type": "string",
+          "pattern": "^[0-9, -]*$",
+          "description": "Comma-separated ports or ranges that shared dynamic cluster upstreams may use in addition to 443 and 6443"
+        },
         "unsafeUseServiceAccountToken": {
           "type": "boolean",
           "description": "UNSAFE: authenticate every user as the pod's service account in-cluster mode"

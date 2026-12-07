@@ -182,11 +182,25 @@ Mounting extra kubeconfig files is only needed if you want Headlamp to show
 **additional** clusters besides the one it is deployed to.
 
 :::note
-In in-cluster mode, the `KUBECONFIG` environment variable is ignored. To point
-Headlamp at kubeconfig files, either mount them at the default location shown
-below, pass the `-kubeconfig` argument, or set the `HEADLAMP_CONFIG_KUBECONFIG`
-environment variable. Kubeconfig files are read when the server starts, so
+In in-cluster mode, the standard `KUBECONFIG` environment variable is
+ignored. Mounting a file is not enough: explicitly pass its path with
+`-kubeconfig` or set `HEADLAMP_CONFIG_KUBECONFIG`. This declaration marks the
+connection as operator-trusted. The desktop dynamic-persistence path under
+`/home/headlamp/.config/Headlamp/kubeconfigs` is deliberately not loaded in
+shared deployments. Kubeconfig files are read when the server starts, so
 restart the pod after changing them.
+:::
+
+:::warning Upgrading a deployment that mounts the default kubeconfig path
+Earlier versions loaded a kubeconfig mounted at
+`/home/headlamp/.config/Headlamp/kubeconfigs/config` without any argument.
+That is where desktop Headlamp saves the clusters users add, so in-cluster mode
+no longer loads it: its clusters would be shared with every user. A deployment
+that still mounts a kubeconfig there starts without those clusters and logs a
+warning. Keep the mount and add
+`-kubeconfig=/home/headlamp/.config/Headlamp/kubeconfigs/config` to
+`config.extraArgs`, or mount it elsewhere as shown below. The clusters are then
+listed with the origin _Kubeconfig_ instead of _Plugin_.
 :::
 
 First, store the kubeconfig for the extra cluster(s) in a Secret. The examples
@@ -198,32 +212,10 @@ kubectl create secret generic headlamp-kubeconfig \
   --namespace kube-system
 ```
 
-### Option 1: Mount the kubeconfig at the default location
+### Mount a trusted kubeconfig with the -kubeconfig argument
 
-Headlamp loads a kubeconfig file from
-`/home/headlamp/.config/Headlamp/kubeconfigs/config` at startup. Mount the
-Secret at that directory with these Helm values (the key inside the Secret
-must be named `config`):
-
-```yaml
-volumeMounts:
-  - name: kubeconfig
-    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
-    readOnly: true
-volumes:
-  - name: kubeconfig
-    secret:
-      secretName: headlamp-kubeconfig
-```
-
-```bash
-helm install my-headlamp headlamp/headlamp --namespace kube-system -f values.yaml
-```
-
-### Option 2: Mount the kubeconfig anywhere and use the -kubeconfig argument
-
-If you prefer an explicit path, mount the Secret wherever you like and pass
-the path with the `-kubeconfig` argument through `config.extraArgs`:
+Mount the Secret wherever you like and pass the path with the `-kubeconfig`
+argument through `config.extraArgs`:
 
 ```yaml
 config:

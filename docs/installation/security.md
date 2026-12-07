@@ -43,6 +43,49 @@ Headlamp has two primary deployment models with different trust boundaries:
   Kubernetes-accepted user token via `-proxy-auth-token-header` (default
   `X-Forwarded-Id-Token`), rather than relying on the pod's shared
   ServiceAccount.
+- **Dynamic cluster separation:** In shared mode, `/config` lists the clusters
+  the operator configured, plus only the calling user's own stateless
+  clusters. Each stateless connection belongs to the user who created it, and
+  other users cannot see or reuse it. Headlamp identifies that user by asking
+  an operator-configured cluster to validate their login with a
+  `SelfSubjectReview`; anonymous and invalid logins are rejected. The
+  `X-HEADLAMP-USER-ID` header the browser sends is never trusted as an
+  identity. The login is sent to a stateless cluster only when that cluster is
+  the same API server as the operator-configured cluster that validated it,
+  and the connection then uses that cluster's TLS settings rather than the
+  kubeconfig's. Every other stateless cluster receives only the credentials
+  written in its own kubeconfig.
+  In shared mode, browser-delivered kubeconfigs must contain inline tokens,
+  certificates, and CA data; file paths and executable credential plugins are
+  rejected because they otherwise name secrets or programs on the Headlamp
+  host. Shared deployments also reject kubeconfig OIDC providers until their
+  discovery and token transports can share the dynamic destination policy.
+  Operator-loaded trusted kubeconfigs and desktop kubeconfigs, including those
+  loaded through the desktop UI, retain file-backed and plugin-based
+  credential support.
+- **Shared stateless ownership:** Stateless kubeconfig requests in shared mode
+  always require a Headlamp login that the trusted cluster validates; a
+  kubeconfig alone is never accepted as proof of ownership, so deployments
+  without per-user logins (such as `-unsafe-use-service-account-token`) cannot
+  use stateless clusters. Browsers exchange the login of a server-configured
+  cluster for a 10-minute, HMAC-signed `headlamp-dynamic-owner` session cookie
+  through `POST /clusters/<cluster>/dynamic-owner-session`. The cookie never
+  contains a login token, is cleared on logout or login change, and binds
+  stateless WebSocket capabilities to their owner. Every successful login,
+  logout, or login replacement closes and fences active stateless WebSockets;
+  the real multiplexer route retains the owner-generation snapshot captured
+  when routing began so registration rechecks revocation or expiry during the
+  upgrade. If an owner generation was evicted from the bounded cache, a
+  still-signed old session is used only to revoke its previous sockets after
+  an account change, never to authorize new state. The new account must
+  establish a new owner session before it can use shared state. Requests that send an
+  explicit `Authorization` or proxy header are validated directly, with
+  results cached for up to 30 seconds. Each owner can hold 64 stateless
+  connections and the server 4096. The signing key is generated per process,
+  so replicas without session affinity each establish their own session.
+  Destination denials and owner authentication failures are logged and
+  counted in the `headlamp.dynamic_cluster.destination_denials` and
+  `headlamp.dynamic_cluster.owner_auth_failures` metrics.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token
@@ -79,6 +122,33 @@ Headlamp has two primary deployment models with different trust boundaries:
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
   loopback, link-local/metadata, or cluster-internal services.
+- **Shared in-cluster dynamic cluster destination policy:** Stateless dynamic
+  connections supplied through `-enable-dynamic-clusters` in shared in-cluster
+  mode may dial only public unicast addresses on ports 443 and 6443 by
+  default. Loopback, private, link-local, metadata, carrier-grade NAT, and
+  special-use destinations, including their IPv4-embedding IPv6 forms, are
+  rejected at connection time after DNS resolution and again on redirects.
+  NAT64 (including `64:ff9b:1::/48`), IPv4-compatible, translated, 6to4,
+  Teredo, and ISATAP addresses are unwrapped before policy evaluation.
+  An allowance covering the enclosing IPv6 prefix does not permit a private,
+  loopback, link-local, or metadata IPv4 destination embedded in that address.
+  For a legitimate private Kubernetes API, set
+  `-dynamic-cluster-allowed-networks` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_NETWORKS`) to narrow comma-separated
+  CIDRs or individual IP addresses, and `-dynamic-cluster-allowed-ports` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_PORTS`) to additional ports or
+  ranges such as `8443,30000-32767` (Helm: `config.dynamicClusterAllowedNetworks`
+  and `config.dynamicClusterAllowedPorts`). Cloud metadata endpoints
+  (`169.254.0.0/16`, `fd00:ec2::/64`, `168.63.129.16`, and `100.100.100.200`)
+  stay blocked even when an allowance covers them. Prefixes shorter than `/8`
+  are rejected so a typo or copied `/0` cannot disable the default network
+  boundary. Prefer the smallest possible prefixes; each resolved IP is checked
+  and the validated IP, not the hostname, is dialed to prevent DNS rebinding.
+  Responses from shared dynamic upstreams are forced to use `Content-Security-Policy:
+sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
+  `Set-Cookie` and `Clear-Site-Data` headers are stripped. This policy does not
+  constrain desktop dynamic connections, which retain the destination and
+  credential behavior of the locally managed kubeconfig.
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from the caller's registered repositories,

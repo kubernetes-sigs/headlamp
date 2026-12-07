@@ -514,6 +514,26 @@ var parseFlagTests = []parseFlagTest{
 		},
 	},
 	{
+		name: "dynamic_cluster_allowed_networks",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-networks=10.0.0.0/8,fd00::/8",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "10.0.0.0/8,fd00::/8", conf.DynamicClusterAllowedNetworks)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_ports",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-ports=8443,30000-32767",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "8443,30000-32767", conf.DynamicClusterAllowedPorts)
+		},
+	},
+	{
 		name: "oidc_skip_tls_verify_flag",
 		args: []string{"go run ./cmd", "--oidc-skip-tls-verify"},
 		verify: func(t *testing.T, conf *config.Config) {
@@ -1530,6 +1550,22 @@ func TestValidateLogLevel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateDynamicClusterAllowedNetworks(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-networks=10.0.0.0/99",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-networks")
+}
+
+func TestValidateDynamicClusterAllowedPorts(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-ports=30000-29999",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-ports")
 }
 
 func TestValidateTLSPaths(t *testing.T) {

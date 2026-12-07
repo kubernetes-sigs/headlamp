@@ -334,6 +334,10 @@ func TestRESTConfigRestoresBearerTokenOnlyBehindHTTPSAPIProxy(t *testing.T) {
 
 func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Security-Policy", "unsafe-inline")
+		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Set("Set-Cookie", "headlamp-dynamic-owner=attacker; Path=/")
+		w.Header().Set("Clear-Site-Data", "\"storage\"")
 		_, _ = io.WriteString(w, "reached")
 	}))
 	t.Cleanup(upstream.Close)
@@ -367,6 +371,10 @@ func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
 
 			assert.Equal(t, test.wantStatus, response.Code)
 			assert.Contains(t, response.Body.String(), test.wantBody)
+			assert.Equal(t, "sandbox", response.Header().Get("Content-Security-Policy"))
+			assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
+			assert.Empty(t, response.Header().Get("Set-Cookie"))
+			assert.Empty(t, response.Header().Get("Clear-Site-Data"))
 		})
 	}
 }
@@ -378,4 +386,6 @@ func TestSharedDynamicProxyKeepsBadGatewayForUnreachableUpstreams(t *testing.T) 
 
 	assert.Equal(t, http.StatusBadGateway, response.Code)
 	assert.Empty(t, response.Body.String())
+	assert.Equal(t, "sandbox", response.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
 }

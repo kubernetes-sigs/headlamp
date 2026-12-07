@@ -142,6 +142,12 @@ config:
   nodeShellImage: ""
   # -- Default namespace to use when creating node shell pods. If empty, Headlamp uses its built-in default.
   nodeShellNamespace: ""
+  # -- Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to
+  # public addresses. Only used with `-enable-dynamic-clusters`. Cloud metadata endpoints stay blocked.
+  dynamicClusterAllowedNetworks: ""
+  # -- Comma-separated ports or ranges (e.g. "8443,30000-32767") that shared dynamic cluster upstreams
+  # may use in addition to 443 and 6443. Only used with `-enable-dynamic-clusters`.
+  dynamicClusterAllowedPorts: ""
   # tlsCertPath: "/headlamp-cert/headlamp-ca.crt"
   # tlsKeyPath: "/headlamp-cert/headlamp-tls.key"
   clusterAPI:

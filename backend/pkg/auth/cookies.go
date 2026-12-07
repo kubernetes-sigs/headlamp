@@ -372,6 +372,131 @@ func setMultiplexerTokenCookieChunks(
 	}
 }
 
+// SetMultiplexerOwnerCookie binds a resolved stateless owner capability to a
+// browser-only multiplexer handshake.
+func SetMultiplexerOwnerCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, ownerID, baseURL string,
+	sessionTTL int,
+) {
+	secure := IsSecureContext(r)
+
+	clusterHash := multiplexerCookieCluster(cluster)
+	if current := GetMultiplexerOwnerCookie(r, cluster); current != ownerID {
+		w.Header().Set(authChangeHeader, "1")
+	}
+
+	cookies := []*http.Cookie{
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-multiplexer-owner-" + clusterHash,
+			Value:    ownerID,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     getMultiplexerCookiePath(baseURL),
+			MaxAge:   sessionTTL,
+		},
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-cluster-owner-" + clusterHash,
+			Value:    ownerID,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     GetCookiePath(baseURL, cluster),
+			MaxAge:   sessionTTL,
+		},
+	}
+
+	for _, cookie := range cookies {
+		http.SetCookie(w, cookie)
+	}
+}
+
+// GetMultiplexerOwnerCookie returns the server-issued owner capability for a
+// cluster, if the browser previously resolved that stateless connection.
+func GetMultiplexerOwnerCookie(r *http.Request, cluster string) string {
+	clusterHash := multiplexerCookieCluster(cluster)
+	for _, name := range []string{
+		"headlamp-cluster-owner-" + clusterHash,
+		"headlamp-multiplexer-owner-" + clusterHash,
+	} {
+		if cookie, err := r.Cookie(name); err == nil {
+			return cookie.Value
+		}
+	}
+
+	return ""
+}
+
+// ClearMultiplexerOwnerCookie removes both direct-route and multiplexer
+// variants when a browser returns to a trusted global connection.
+func ClearMultiplexerOwnerCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, baseURL string,
+) {
+	clusterHash := multiplexerCookieCluster(cluster)
+	secure := IsSecureContext(r)
+
+	w.Header().Set(authChangeHeader, "1")
+
+	for _, cookie := range []*http.Cookie{
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-multiplexer-owner-" + clusterHash,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     getMultiplexerCookiePath(baseURL),
+			MaxAge:   -1,
+		},
+		{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+			Name:     "headlamp-cluster-owner-" + clusterHash,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     GetCookiePath(baseURL, cluster),
+			MaxAge:   -1,
+		},
+	} {
+		http.SetCookie(w, cookie)
+	}
+
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol.
+		Name:     "headlamp-multiplexer-reconnect-" + clusterHash,
+		Value:    "true",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+		Path:     GetCookiePath(baseURL, cluster),
+	})
+}
+
+// MultiplexerReconnectRequired reports a prior owner-cookie reset awaiting a
+// fresh WebSocket handshake.
+func MultiplexerReconnectRequired(r *http.Request, cluster string) bool {
+	cookie, err := r.Cookie(
+		"headlamp-multiplexer-reconnect-" + multiplexerCookieCluster(cluster))
+
+	return err == nil && cookie.Value == "true"
+}
+
+// ClearMultiplexerReconnectCookie acknowledges a reconnect marker at bootstrap.
+func ClearMultiplexerReconnectCookie(
+	w http.ResponseWriter,
+	r *http.Request,
+	cluster, baseURL string,
+) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol.
+		Name:     "headlamp-multiplexer-reconnect-" + multiplexerCookieCluster(cluster),
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     GetCookiePath(baseURL, cluster),
+		MaxAge:   -1,
+	})
+}
+
 func setAuthTokenExpiryCookie(
 	w http.ResponseWriter,
 	secure bool,
@@ -572,6 +697,98 @@ func clearMultiplexerAuthTokenChunkCookie(
 		Path:     cookiePath,
 		MaxAge:   -1,
 	})
+}
+
+// dynamicOwnerCookieName stores the signed owner session for shared stateless
+// clusters.
+const (
+	dynamicOwnerCookieName           = "headlamp-dynamic-owner"
+	dynamicOwnerGenerationCookieName = "headlamp-dynamic-owner-generation"
+)
+
+// SetDynamicOwnerCookie stores a server-signed owner session. It is scoped to
+// the whole application so stateless cluster, config, and WebSocket requests
+// all present it; it never contains a login token.
+func SetDynamicOwnerCookie(w http.ResponseWriter, r *http.Request, value, baseURL string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+		Name:     dynamicOwnerCookieName,
+		Value:    value,
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     getApplicationCookiePath(baseURL),
+		MaxAge:   maxAge,
+	})
+}
+
+// GetDynamicOwnerCookie returns the signed owner session, if any.
+func GetDynamicOwnerCookie(r *http.Request) string {
+	cookie, err := r.Cookie(dynamicOwnerCookieName)
+	if err != nil {
+		return ""
+	}
+
+	return cookie.Value
+}
+
+// SetDynamicOwnerGenerationCookie binds newly issued owner sessions to the
+// browser credential generation that started them. It is not authorization.
+func SetDynamicOwnerGenerationCookie(
+	w http.ResponseWriter, r *http.Request, value, baseURL string, maxAge int,
+) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+		Name:     dynamicOwnerGenerationCookieName,
+		Value:    value,
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     getApplicationCookiePath(baseURL),
+		MaxAge:   maxAge,
+	})
+}
+
+// GetDynamicOwnerGenerationCookie returns the browser credential generation.
+func GetDynamicOwnerGenerationCookie(r *http.Request) string {
+	cookie, err := r.Cookie(dynamicOwnerGenerationCookieName)
+	if err != nil {
+		return ""
+	}
+
+	return cookie.Value
+}
+
+// ClearDynamicOwnerCookie removes the signed owner session the request carries.
+func ClearDynamicOwnerCookie(w http.ResponseWriter, r *http.Request, baseURL string) {
+	if GetDynamicOwnerCookie(r) == "" {
+		return
+	}
+
+	ExpireDynamicOwnerCookie(w, r, baseURL)
+}
+
+// ExpireDynamicOwnerCookie removes any signed owner session, including one
+// that SameSite rules omitted from a cross-site login callback.
+func ExpireDynamicOwnerCookie(w http.ResponseWriter, r *http.Request, baseURL string) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the request protocol for local HTTP development.
+		Name:     dynamicOwnerCookieName,
+		Value:    "",
+		HttpOnly: true,
+		Secure:   IsSecureContext(r),
+		SameSite: http.SameSiteStrictMode,
+		Path:     getApplicationCookiePath(baseURL),
+		MaxAge:   -1,
+	})
+}
+
+// getApplicationCookiePath returns the cookie path covering the whole
+// application under baseURL.
+func getApplicationCookiePath(baseURL string) string {
+	trimmed := strings.Trim(baseURL, "/")
+	if trimmed == "" {
+		return "/"
+	}
+
+	return "/" + trimmed
 }
 
 func getMultiplexerCookiePath(baseURL string) string {

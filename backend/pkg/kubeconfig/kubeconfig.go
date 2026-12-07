@@ -178,6 +178,9 @@ type Context struct {
 	// TrustedDynamicAPIProxy carries a server-matched proxy identity without
 	// reintroducing the caller's auth provider.
 	TrustedDynamicAPIProxy *APIProxySettings `json:"-"`
+	// CallerDynamicCluster preserves caller TLS settings before a trusted
+	// destination supplies its CA and server name for request forwarding.
+	CallerDynamicCluster *api.Cluster `json:"-"`
 	// SharedDynamicCluster marks a caller-supplied context in a multi-user
 	// deployment. Desktop persisted dynamic contexts retain local compatibility.
 	SharedDynamicCluster bool `json:"-"`
@@ -242,11 +245,20 @@ func (c *Context) Copy() *Context {
 		ClusterInventory:          c.ClusterInventory.DeepCopy(),
 		DynamicClusterAllowances:  c.DynamicClusterAllowances.Copy(),
 		TrustedDynamicAPIProxy:    c.TrustedDynamicAPIProxy.Copy(),
+		CallerDynamicCluster:      deepCopyCluster(c.CallerDynamicCluster),
 		SharedDynamicCluster:      c.SharedDynamicCluster,
 		OwnerID:                   c.OwnerID,
 		ConnectionID:              c.ConnectionID,
 		ForwardRequestCredentials: c.ForwardRequestCredentials,
 	}
+}
+
+func deepCopyCluster(cluster *api.Cluster) *api.Cluster {
+	if cluster == nil {
+		return nil
+	}
+
+	return cluster.DeepCopy()
 }
 
 // UsesInClusterServiceAccountToken reports whether this context should authenticate
@@ -1333,6 +1345,21 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 	}
 
 	if c.SharedDynamicCluster {
+		modifyResponse := proxy.ModifyResponse
+		proxy.ModifyResponse = func(response *http.Response) error {
+			if modifyResponse != nil {
+				if err := modifyResponse(response); err != nil {
+					return err
+				}
+			}
+
+			response.Header.Set("Content-Security-Policy", "sandbox")
+			response.Header.Set("X-Content-Type-Options", "nosniff")
+			response.Header.Del("Set-Cookie")
+			response.Header.Del("Clear-Site-Data")
+
+			return nil
+		}
 		proxy.ErrorHandler = sharedDynamicProxyErrorHandler(c.Name)
 	}
 
@@ -1345,6 +1372,9 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 // error keeps the default 502 response. contextName labels the logged error.
 func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
 		if errors.Is(err, networkpolicy.ErrDestinationDenied) {
 			http.Error(w, "dynamic cluster destination is not allowed", http.StatusForbidden)
 

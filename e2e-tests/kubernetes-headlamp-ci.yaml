@@ -230,6 +230,7 @@ spec:
         - "-dynamic-cluster-allowed-networks=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
         - "-in-cluster"
         - "-in-cluster-context-name=main"
+        - "-kubeconfig=/home/headlamp/.config/Headlamp/kubeconfigs/config"
         - "-enable-cluster-inventory"
         - "-enable-cluster-api"
         - "-oidc-client-id=headlamp-e2e"
