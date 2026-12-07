@@ -181,18 +181,23 @@ function GraphViewContent({
   // (Back) closes the panel. Without this, Back only cleared the highlight of an
   // already-closed panel and looked like a no-op.
   const history = useHistory();
-  const isPanelOpen = useTypedSelector(
-    state => !!selectedNodeId && !!state.activity.activities[selectedNodeId]
-  );
+  // A taskbar click minimizes the panel instead of removing it, which counts as closed too.
+  const panelState = useTypedSelector(state => {
+    const panel = selectedNodeId ? state.activity.activities[selectedNodeId] : undefined;
+    return !panel ? 'closed' : panel.minimized ? 'minimized' : 'open';
+  });
+  const isPanelOpen = panelState === 'open';
   const panelNodeId = useRef<string | undefined>(undefined);
-  // Whether opening the panel pushed its ?node= entry. It didn't when the node came from
-  // a direct link or was already selected, and popping then would leave the Map.
-  const panelPushedEntry = useRef(false);
+  // Key of the ?node= entry opening the panel pushed. None when the node came from a
+  // direct link or was already selected, and popping then would leave the Map.
+  const panelEntryKey = useRef<string | undefined>(undefined);
+  // A minimized panel stays in the taskbar, so clearing its selection must not close it.
+  const keepActivityId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (isPanelOpen) {
       if (panelNodeId.current !== selectedNodeId) {
         panelNodeId.current = selectedNodeId;
-        panelPushedEntry.current = history.action === 'PUSH';
+        panelEntryKey.current = history.action === 'PUSH' ? history.location.key : undefined;
       }
       return;
     }
@@ -201,20 +206,29 @@ function GraphViewContent({
     // Panel closed while its node is still selected: undo the selection too.
     // A different selection means history already moved, so leave it alone.
     if (closedId && closedId === selectedNodeId) {
-      if (panelPushedEntry.current) {
+      if (panelState === 'minimized') {
+        keepActivityId.current = closedId;
+      }
+      // Only pop the entry when it is still current, so newer Map changes such as
+      // Group By survive; otherwise drop the node in place.
+      if (panelEntryKey.current && panelEntryKey.current === history.location.key) {
         history.goBack();
       } else {
         _setSelectedNodeId(undefined, { replace: true });
       }
     }
-  }, [isPanelOpen, selectedNodeId, history, _setSelectedNodeId]);
+  }, [isPanelOpen, panelState, selectedNodeId, history, _setSelectedNodeId]);
 
   const prevSelectedNodeId = useRef(selectedNodeId);
   useEffect(() => {
     const prevId = prevSelectedNodeId.current;
     prevSelectedNodeId.current = selectedNodeId;
     if (prevId && prevId !== selectedNodeId) {
-      Activity.close(prevId);
+      if (keepActivityId.current === prevId) {
+        keepActivityId.current = undefined;
+      } else {
+        Activity.close(prevId);
+      }
     }
   }, [selectedNodeId]);
 
