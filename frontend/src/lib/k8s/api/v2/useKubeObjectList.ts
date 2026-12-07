@@ -1419,7 +1419,8 @@ export function useKubeObjectList<K extends KubeObject>({
           refetchInterval,
           asTable
         );
-        const query = index >= initialListRequestCount ? { ...baseQuery, refetchOnMount: false } : baseQuery;
+        const query =
+          index >= initialListRequestCount ? { ...baseQuery, refetchOnMount: false } : baseQuery;
         return clusterEndpoint ? query : { ...query, enabled: false };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1620,6 +1621,10 @@ export function useKubeObjectList<K extends KubeObject>({
 
   useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
 
+  const loadMoreInputKey = JSON.stringify([listRequestInputKey, paginationQueryKey]);
+  const loadMoreGenerationRef = useRef(0);
+  const previousLoadMoreInputKeyRef = useRef(loadMoreInputKey);
+
   if (previousLoadMoreInputKeyRef.current !== loadMoreInputKey) {
     previousLoadMoreInputKeyRef.current = loadMoreInputKey;
     loadMoreGenerationRef.current += 1;
@@ -1655,8 +1660,9 @@ export function useKubeObjectList<K extends KubeObject>({
 
     const isCurrentLoadMore = () => loadMoreGenerationRef.current === loadMoreGeneration;
 
-    if (loadMorePromiseRef.current?.generation === loadMoreGeneration) {
-      return loadMorePromiseRef.current.promise;
+    const existingLoadMorePromise = loadMorePromiseRef.current;
+    if (existingLoadMorePromise?.generation === loadMoreGeneration) {
+      return existingLoadMorePromise.promise;
     }
 
     const paginationAbort = new AbortController();
