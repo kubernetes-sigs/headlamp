@@ -234,9 +234,12 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     return [];
   }
 
-  // Event handlers for log viewing options
+  // Event handlers for log viewing options.
+  // Clear existing logs on option changes so the paused-follow guard still refetches
+  // for the newly selected options.
   function handleLinesChange(event: any) {
     setLines(event.target.value);
+    clearLogs();
   }
 
   function handleSinceChange(event: any) {
@@ -246,6 +249,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   function handleTimestampsChange() {
     setShowTimestamps(prev => !prev);
+    clearLogs();
   }
 
   function handleFollowChange() {
@@ -254,6 +258,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   function handlePreviousChange() {
     setShowPrevious(previous => !previous);
+    clearLogs();
   }
 
   // Handler for initial logs button click

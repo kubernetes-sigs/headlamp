@@ -933,6 +933,81 @@ describe('LogsButton', () => {
     expect(vi.mocked(Pod.prototype.getLogs).mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
+  it('refetches when Lines, Show previous, or Timestamps change with populated logs and Follow off', async () => {
+    const restartedPod = {
+      ...mockPodData,
+      status: {
+        ...mockPodData.status,
+        containerStatuses: [{ name: 'nginx', restartCount: 1 }],
+      },
+    };
+    mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [restartedPod] }) });
+    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+      const onLogs = args.find(arg => typeof arg === 'function');
+      onLogs({ logs: ['log line 1\n'] });
+      return () => {};
+    }) as any;
+
+    render(
+      <TestContext>
+        <LogsButton item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByLabelText('Show logs'));
+    const activityContent = mockActivityLaunch.mock.calls[0][0].content;
+    render(<TestContext>{activityContent}</TestContext>);
+
+    await waitFor(() => {
+      expect(mockXTermWrite).toHaveBeenCalledWith(expect.stringContaining('log line 1'));
+    });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Follow' }));
+
+    const getLogsMock = vi.mocked(Pod.prototype.getLogs);
+    const callsAfterPause = getLogsMock.mock.calls.length;
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Lines' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000' }));
+
+    await waitFor(() => {
+      expect(getLogsMock.mock.calls.length).toBeGreaterThan(callsAfterPause);
+      expect(getLogsMock).toHaveBeenLastCalledWith(
+        'nginx',
+        expect.any(Function),
+        expect.objectContaining({ tailLines: 1000, follow: false })
+      );
+    });
+
+    const callsAfterLines = getLogsMock.mock.calls.length;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show previous' }));
+
+    await waitFor(() => {
+      expect(getLogsMock.mock.calls.length).toBeGreaterThan(callsAfterLines);
+      expect(getLogsMock).toHaveBeenLastCalledWith(
+        'nginx',
+        expect.any(Function),
+        expect.objectContaining({ tailLines: 1000, showPrevious: true, follow: false })
+      );
+    });
+
+    const callsAfterPrevious = getLogsMock.mock.calls.length;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Timestamps' }));
+
+    await waitFor(() => {
+      expect(getLogsMock.mock.calls.length).toBeGreaterThan(callsAfterPrevious);
+      expect(getLogsMock).toHaveBeenLastCalledWith(
+        'nginx',
+        expect.any(Function),
+        expect.objectContaining({
+          tailLines: 1000,
+          showPrevious: true,
+          showTimestamps: false,
+          follow: false,
+        })
+      );
+    });
+  });
+
   it('debounces processAllLogs and batches multiple pod updates', async () => {
     vi.useFakeTimers();
     mockClusterFetch.mockResolvedValue({
