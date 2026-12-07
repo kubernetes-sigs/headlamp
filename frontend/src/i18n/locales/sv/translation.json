@@ -496,6 +496,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Det gick inte att skapa {{ kind }} {{ name }} i {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Fel vid parsning av koden: {{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Fel vid parsning av koden. Kontrollera att det är giltigt YAML eller JSON!",
+  "There are no resources to apply.": "",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",
   "Cancelled dry run for {{ newItemName }}.": "",

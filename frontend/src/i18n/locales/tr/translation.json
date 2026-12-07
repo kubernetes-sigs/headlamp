@@ -496,6 +496,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "{{ apiVersion }} sürümünde {{ kind }} {{ name }} oluşturulamadı.",
   "Error parsing the code: {{error}}": "Kod ayrıştırılırken hata oluştu: {{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Kod ayrıştırılırken hata oluştu. Geçerli bir YAML veya JSON olduğundan emin olun!",
+  "There are no resources to apply.": "",
   "resource": "kaynak",
   "Running dry run for {{ newItemName }}…": "{{ newItemName }} için deneme çalıştırması yapılıyor…",
   "Cancelled dry run for {{ newItemName }}.": "{{ newItemName }} için deneme çalıştırması iptal edildi.",

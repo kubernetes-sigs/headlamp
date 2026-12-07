@@ -502,6 +502,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Не удалось создать {{ kind }} {{ name }} в {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Ошибка анализа кода: {{error}}.",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Ошибка анализа кода. Убедитесь, что это действительный формат YAML или JSON!",
+  "There are no resources to apply.": "",
   "resource": "ресурс",
   "Running dry run for {{ newItemName }}…": "Выполнение пробного запуска для {{ newItemName }}…",
   "Cancelled dry run for {{ newItemName }}.": "Пробный запуск для {{ newItemName }} отменён.",

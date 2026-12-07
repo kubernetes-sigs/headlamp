@@ -499,6 +499,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Falha ao criar {{ kind }} {{ name }} em {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Erro ao analisar o código: {{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Erro ao analisar o código. Por favor verifique que o YAML ou JSON são válidos!",
+  "There are no resources to apply.": "",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",
   "Cancelled dry run for {{ newItemName }}.": "",

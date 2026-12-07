@@ -493,6 +493,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "{{ apiVersion }}에서 {{ kind }} {{ name }} 생성 실패.",
   "Error parsing the code: {{error}}": "코드 구문 분석 오류: {{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "코드 구문 분석 오류. 유효한 YAML 또는 JSON인지 확인하세요!",
+  "There are no resources to apply.": "",
   "resource": "리소스",
   "Running dry run for {{ newItemName }}…": "{{ newItemName }} 드라이런 실행 중…",
   "Cancelled dry run for {{ newItemName }}.": "{{ newItemName }} 드라이런 취소됨.",

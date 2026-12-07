@@ -493,6 +493,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "在 {{ apiVersion }} 中新增 {{ kind }} {{ name }} 失败。",
   "Error parsing the code: {{error}}": "解析代码时出错：{{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "解析代码时出错。请确认它是有效的 YAML 或 JSON！",
+  "There are no resources to apply.": "",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",
   "Cancelled dry run for {{ newItemName }}.": "",

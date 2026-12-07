@@ -496,6 +496,7 @@
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "{{ apiVersion }} میں {{ kind }} {{ name }} بنانے میں ناکامی",
   "Error parsing the code: {{error}}": "کوڈ پارس کرنے میں خرابی: {{error}}",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "کوڈ پارس کرنے میں خرابی، براہ کرم تصدیق کریں کہ یہ درست YAML یا JSON ہے",
+  "There are no resources to apply.": "",
   "resource": "ریسورس",
   "Running dry run for {{ newItemName }}…": "{{ newItemName }} کے لیے ڈرائی رن چلائی جا رہی ہے…",
   "Cancelled dry run for {{ newItemName }}.": "{{ newItemName }} کی ڈرائی رن منسوخ کر دی گئی",
