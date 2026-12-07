@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 const clusterConf = `apiVersion: v1
@@ -121,6 +122,39 @@ users:
 
 	_, hasSecond := merged.Contexts["second-context"]
 	assert.True(t, hasSecond, "expected new context to be merged in")
+}
+
+func TestWriteToFileIfAbsentNamespacesUnderlyingEntryCollisions(t *testing.T) {
+	dir := t.TempDir()
+	initial := api.NewConfig()
+	initial.Clusters["shared-cluster"] = &api.Cluster{Server: "https://original.example"}
+	initial.AuthInfos["shared-user"] = &api.AuthInfo{Token: "original-token"}
+	initial.Contexts["first"] = &api.Context{
+		Cluster: "shared-cluster", AuthInfo: "shared-user",
+	}
+	require.NoError(t, kubeconfig.WriteToFile(*initial, dir))
+
+	incoming := api.NewConfig()
+	incoming.Clusters["shared-cluster"] = &api.Cluster{Server: "https://replacement.example"}
+	incoming.AuthInfos["shared-user"] = &api.AuthInfo{Token: "replacement-token"}
+	incoming.Contexts["second"] = &api.Context{
+		Cluster: "shared-cluster", AuthInfo: "shared-user",
+	}
+
+	err := kubeconfig.WriteToFileIfAbsent(*incoming, dir)
+	require.NoError(t, err)
+
+	persisted, err := clientcmd.LoadFromFile(filepath.Join(dir, "config"))
+	require.NoError(t, err)
+	assert.Equal(t, "https://original.example", persisted.Clusters["shared-cluster"].Server)
+	assert.Equal(t, "original-token", persisted.AuthInfos["shared-user"].Token)
+	require.Contains(t, persisted.Contexts, "second")
+	assert.NotEqual(t, "shared-cluster", persisted.Contexts["second"].Cluster)
+	assert.NotEqual(t, "shared-user", persisted.Contexts["second"].AuthInfo)
+	assert.Equal(t, "https://replacement.example",
+		persisted.Clusters[persisted.Contexts["second"].Cluster].Server)
+	assert.Equal(t, "replacement-token",
+		persisted.AuthInfos[persisted.Contexts["second"].AuthInfo].Token)
 }
 
 // TestWriteToFileMergeUpdatesExistingEntry verifies that writing a config whose
