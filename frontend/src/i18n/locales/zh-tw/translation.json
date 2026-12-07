@@ -654,6 +654,8 @@
   "Upload File": "上傳檔案",
   "Load from URL": "從 URL 載入",
   "View YAML": "檢視 YAML",
+  "{{ succeeded }} of {{ total }} operations succeeded.": "",
+  "Additional failed operations: {{ count }}_other": "",
   "Collapse": "折疊",
   "Expand": "展開",
   "Sort descending": "",

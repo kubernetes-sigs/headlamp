@@ -654,6 +654,8 @@
   "Upload File": "Unggah File",
   "Load from URL": "Muat dari URL",
   "View YAML": "Lihat YAML",
+  "{{ succeeded }} of {{ total }} operations succeeded.": "",
+  "Additional failed operations: {{ count }}_other": "",
   "Collapse": "Tutup",
   "Expand": "Buka",
   "Sort descending": "",

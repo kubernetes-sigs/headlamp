@@ -654,6 +654,8 @@
   "Upload File": "",
   "Load from URL": "",
   "View YAML": "YAML 보기",
+  "{{ succeeded }} of {{ total }} operations succeeded.": "",
+  "Additional failed operations: {{ count }}_other": "",
   "Collapse": "축소",
   "Expand": "확장",
   "Sort descending": "",
