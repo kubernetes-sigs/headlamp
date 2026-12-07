@@ -402,13 +402,18 @@ const roleBindingToClusterRole = makeRelation(
     binding.roleRef.kind === 'ClusterRole' && clusterRole.metadata.name === binding.roleRef.name
 );
 
+// A RoleBinding can grant an account of another namespace. Only a subject without
+// a namespace refers to an account in the binding's own namespace.
 const roleBindingToServiceAccount = makeRelation(
   'rolebinding-sa',
   RoleBinding,
   ServiceAccount,
   (binding, sa) =>
     binding.subjects.find(
-      subject => subject.kind === 'ServiceAccount' && sa.metadata.name === subject.name
+      subject =>
+        subject.kind === 'ServiceAccount' &&
+        sa.metadata.name === subject.name &&
+        (subject.namespace || binding.metadata.namespace) === sa.metadata.namespace
     )
 );
 

@@ -396,6 +396,44 @@ describe('useGetAllRelations', () => {
     ).toBe(false);
   });
 
+  it('links a role binding only to the service account its subject names', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, 'rolebinding-sa');
+    const localDefault = serviceAccount({
+      uid: 'local-default',
+      name: 'default',
+      namespace: 'namespace-a',
+    });
+    const bindingFor = (subject: Record<string, any>) =>
+      roleBinding(
+        { uid: 'binding', name: 'readers', namespace: 'namespace-a' },
+        { kind: 'Role', name: 'reader' },
+        [subject]
+      );
+
+    // A subject without a namespace is an account in the binding's namespace.
+    expect(
+      relation.predicate(
+        node(bindingFor({ kind: 'ServiceAccount', name: 'default' })),
+        node(localDefault)
+      )
+    ).toBe(true);
+    expect(
+      relation.predicate(
+        node(bindingFor({ kind: 'ServiceAccount', name: 'default', namespace: 'namespace-a' })),
+        node(localDefault)
+      )
+    ).toBe(true);
+    // Granting another namespace's account must not link the same-named local one.
+    expect(
+      relation.predicate(
+        node(bindingFor({ kind: 'ServiceAccount', name: 'default', namespace: 'namespace-b' })),
+        node(localDefault)
+      )
+    ).toBe(false);
+  });
+
   it('reserves the cluster scoped RBAC relation IDs against plugin registrations', () => {
     vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
