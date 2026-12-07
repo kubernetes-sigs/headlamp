@@ -3549,9 +3549,9 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 
 	var contextName string
 
+	// Hold the lock only while the name is checked and stored, not while the
+	// response is written, so a slow client cannot block other renames.
 	c.renameMu.Lock()
-	defer c.renameMu.Unlock()
-
 	err = kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
 		var setErr error
 
@@ -3561,6 +3561,8 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	}, func(config *api.Config) error {
 		return errors.Join(c.updateCustomContextToCache(config, clusterName, contextName, reqBody.Source)...)
 	})
+	c.renameMu.Unlock()
+
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, errClusterNameInUse) {

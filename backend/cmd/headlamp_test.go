@@ -3876,6 +3876,90 @@ func TestHandleClusterRename_ConcurrentRenamesToSameName(t *testing.T) {
 	}
 }
 
+// blockingResponseWriter blocks every Write until release is closed, and
+// closes writing on its first Write.
+type blockingResponseWriter struct {
+	*httptest.ResponseRecorder
+	writing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingResponseWriter) Write(p []byte) (int, error) {
+	b.once.Do(func() { close(b.writing) })
+	<-b.release
+
+	return b.ResponseRecorder.Write(p)
+}
+
+// TestHandleClusterRename_SlowResponseDoesNotBlockRenames renames a cluster
+// whose response write blocks, and checks that a rename of another cluster
+// still completes while that write is blocked.
+func TestHandleClusterRename_SlowResponseDoesNotBlockRenames(t *testing.T) {
+	config, err := clientcmd.LoadFromFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	paths := make([]string, 0, 2)
+
+	for _, name := range []string{"minikube", "docker-desktop"} {
+		single := config.DeepCopy()
+		single.Contexts = map[string]*api.Context{name: config.Contexts[name].DeepCopy()}
+		single.CurrentContext = name
+
+		path := filepath.Join(dir, name)
+		require.NoError(t, clientcmd.WriteToFile(*single, path))
+
+		paths = append(paths, path)
+	}
+
+	c := newRenameTestConfig(t, paths...)
+
+	slow := &blockingResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		writing:          make(chan struct{}),
+		release:          make(chan struct{}),
+	}
+	slowDone := make(chan struct{})
+
+	go func() {
+		defer close(slowDone)
+
+		ctx, span := otel.Tracer("test").Start(context.Background(), t.Name())
+		defer span.End()
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/cluster/minikube", nil)
+		_ = c.handleClusterRename(slow, r, "minikube", RenameClusterRequest{
+			NewClusterName: "slow",
+			Source:         "kubeconfig",
+		}, ctx, span)
+	}()
+
+	defer func() {
+		close(slow.release)
+		<-slowDone
+	}()
+
+	select {
+	case <-slow.writing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first rename never wrote its response")
+	}
+
+	codes := make(chan int, 1)
+
+	go func() {
+		codes <- renameForTest(t, c, "docker-desktop", "fast")
+	}()
+
+	select {
+	case code := <-codes:
+		assert.Equal(t, http.StatusCreated, code)
+	case <-time.After(10 * time.Second):
+		t.Fatal("a rename must not wait for another rename's response to be written")
+	}
+}
+
 // TestHandleClusterRename_BackToOriginalName renames a cluster and then renames
 // it back to its original context name. The second rename must succeed and
 // clear the custom name instead of saving one that matches the original.
