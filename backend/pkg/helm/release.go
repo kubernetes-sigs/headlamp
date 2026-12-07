@@ -78,6 +78,8 @@ const (
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 )
 
+var errUninstallOwnershipConflict = errors.New("uninstall ownership conflict")
+
 type ListReleaseRequest struct {
 	AllNamespaces *bool   `json:"allNamespaces,omitempty"`
 	Namespace     *string `json:"namespace,omitempty"`
@@ -421,6 +423,24 @@ func uninstallResourceKey(info *resource.Info) string {
 	return info.Mapping.Resource.String() + "/" + info.Name
 }
 
+func uninstallResourceNamespace(info *resource.Info) (string, error) {
+	accessor, err := meta.Accessor(info.Object)
+	if err != nil {
+		return "", fmt.Errorf("reading manifest metadata for %s: %w", uninstallResourceDescription(info), err)
+	}
+
+	return accessor.GetNamespace(), nil
+}
+
+func uninstallResourceKept(info *resource.Info) (bool, error) {
+	accessor, err := meta.Accessor(info.Object)
+	if err != nil {
+		return false, fmt.Errorf("reading manifest metadata for %s: %w", uninstallResourceDescription(info), err)
+	}
+
+	return accessor.GetAnnotations()["helm.sh/resource-policy"] == "keep", nil
+}
+
 func uninstallResourceDescription(info *resource.Info) string {
 	kind := info.Mapping.GroupVersionKind.Kind
 	if kind == "" {
@@ -457,50 +477,90 @@ func uninstallTargetOwnership(
 	return true, owned, nil
 }
 
+func uninstallOwnershipConflict(releaseName, description string) error {
+	return fmt.Errorf("%w: refusing to uninstall release %q: %s", errUninstallOwnershipConflict, releaseName, description)
+}
+
 func validateUninstallTargets(
 	requestedResources, contextResources kube.ResourceList,
 	releaseName, releaseNamespace string,
 ) error {
-	missingRequested := map[string]*resource.Info{}
+	if contextResources != nil && len(requestedResources) != len(contextResources) {
+		return fmt.Errorf(
+			"building legacy namespace resources returned %d entries; requested namespace returned %d",
+			len(contextResources),
+			len(requestedResources),
+		)
+	}
 
-	for _, info := range requestedResources {
+	for i, info := range requestedResources {
+		kept, err := uninstallResourceKept(info)
+		if err != nil {
+			return err
+		}
+
+		if kept {
+			continue
+		}
+
 		exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
 		if err != nil {
 			return err
 		}
 
-		if !exists {
-			missingRequested[uninstallResourceKey(info)] = info
+		if exists && !owned {
+			return uninstallOwnershipConflict(releaseName, uninstallResourceDescription(info)+" is not owned by this release")
+		}
 
+		if i >= len(contextResources) {
 			continue
 		}
 
-		if !owned {
+		contextInfo := contextResources[i]
+		if uninstallResourceKey(contextInfo) != uninstallResourceKey(info) {
 			return fmt.Errorf(
-				"refusing to uninstall release %q: %s is not owned by this release",
-				releaseName,
-				uninstallResourceDescription(info),
+				"legacy namespace manifest entry %d does not match the requested namespace entry",
+				i,
 			)
 		}
-	}
 
-	for _, info := range contextResources {
-		requestedInfo, ok := missingRequested[uninstallResourceKey(info)]
-		if !ok || info.Namespace == requestedInfo.Namespace {
+		if contextInfo.Namespace == info.Namespace {
 			continue
 		}
 
-		exists, owned, err := uninstallTargetOwnership(info, releaseName, releaseNamespace)
+		manifestNamespace, err := uninstallResourceNamespace(info)
+		if err != nil {
+			return err
+		}
+
+		if manifestNamespace != "" {
+			continue
+		}
+
+		exists, owned, err = uninstallTargetOwnership(contextInfo, releaseName, releaseNamespace)
+		if apierrors.IsForbidden(err) {
+			logger.Log(
+				logger.LevelWarn,
+				map[string]string{"namespace": contextInfo.Namespace, logFieldReleaseName: releaseName},
+				err,
+				"unable to check for legacy uninstall resources; uninstall may leave resources in the kubeconfig namespace",
+			)
+
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
 
 		if exists && owned {
-			return fmt.Errorf(
-				"refusing to uninstall legacy release %q: %s is owned by the release, not the object in requested namespace %q",
+			return uninstallOwnershipConflict(
 				releaseName,
-				uninstallResourceDescription(info),
-				releaseNamespace,
+				fmt.Sprintf(
+					"legacy resource %s is owned by the release, not the object in requested namespace %q",
+					uninstallResourceDescription(contextInfo),
+					releaseNamespace,
+				),
 			)
 		}
 	}
@@ -516,6 +576,10 @@ func validateUninstallReleaseTargets(
 	rel, err := actionConfig.Releases.Last(req.Name)
 	if err != nil {
 		return err
+	}
+
+	if rel.Info != nil && rel.Info.Status == release.StatusUninstalled {
+		return nil
 	}
 
 	if strings.TrimSpace(rel.Manifest) == "" {
@@ -544,6 +608,22 @@ func validateUninstallReleaseTargets(
 	}
 
 	return validateUninstallTargets(requestedResources, contextResources, req.Name, req.Namespace)
+}
+
+func uninstallValidationHTTPStatus(err error) int {
+	var apiStatus apierrors.APIStatus
+	if errors.As(err, &apiStatus) {
+		code := int(apiStatus.Status().Code)
+		if code >= http.StatusBadRequest && code <= 599 {
+			return code
+		}
+	}
+
+	if errors.Is(err, errUninstallOwnershipConflict) {
+		return http.StatusConflict
+	}
+
+	return http.StatusInternalServerError
 }
 
 func writeUninstallAcceptedResponse(w http.ResponseWriter, req UninstallReleaseRequest) {
@@ -599,7 +679,7 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 			logFieldReleaseName: req.Name,
 			logFieldRequest:     opUninstallRelease,
 		}, err, "validating uninstall targets")
-		http.Error(w, err.Error(), http.StatusConflict)
+		http.Error(w, err.Error(), uninstallValidationHTTPStatus(err))
 
 		return
 	}

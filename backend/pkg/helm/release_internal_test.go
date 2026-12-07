@@ -463,30 +463,61 @@ func uninstallResourceInfo(
 	exists bool,
 	labels, annotations map[string]string,
 ) *resource.Info {
+	statusCode := http.StatusOK
+	if !exists {
+		statusCode = http.StatusNotFound
+	}
+
+	return uninstallResourceInfoWithStatus(t, namespace, namespace, "settings", statusCode, labels, annotations)
+}
+
+func uninstallResourceInfoWithStatus(
+	t *testing.T,
+	namespace, manifestNamespace, name string,
+	statusCode int,
+	labels, annotations map[string]string,
+) *resource.Info {
 	t.Helper()
+
+	toUnstructuredMap := func(values map[string]string) map[string]interface{} {
+		if values == nil {
+			return nil
+		}
+
+		converted := make(map[string]interface{}, len(values))
+		for key, value := range values {
+			converted[key] = value
+		}
+
+		return converted
+	}
 
 	obj := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "ConfigMap",
 		"metadata": map[string]interface{}{
-			"name":        "settings",
+			"name":        name,
 			"namespace":   namespace,
 			"labels":      labels,
 			"annotations": annotations,
 		},
 	}}
 
-	statusCode := http.StatusOK
-
 	var responseBody interface{} = obj
 
-	if !exists {
-		statusCode = http.StatusNotFound
+	if statusCode != http.StatusOK {
+		reason := metav1.StatusReasonNotFound
+		message := "configmap not found"
+		if statusCode == http.StatusForbidden {
+			reason = metav1.StatusReasonForbidden
+			message = "configmap access forbidden"
+		}
+
 		responseBody = &metav1.Status{
 			Status:  metav1.StatusFailure,
-			Reason:  metav1.StatusReasonNotFound,
-			Code:    http.StatusNotFound,
-			Message: "configmap not found",
+			Reason:  reason,
+			Code:    int32(statusCode),
+			Message: message,
 		}
 	}
 
@@ -511,13 +542,23 @@ func uninstallResourceInfo(
 			Scope:    meta.RESTScopeNamespace,
 		},
 		Namespace: namespace,
-		Name:      "settings",
+		Name:      name,
+		Object: &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "v1",
+			"kind":       "ConfigMap",
+			"metadata": map[string]interface{}{
+				"name":        name,
+				"namespace":   manifestNamespace,
+				"labels":      toUnstructuredMap(labels),
+				"annotations": toUnstructuredMap(annotations),
+			},
+		}},
 	}
 }
 
 func TestValidateUninstallTargetsRejectsLegacyResource(t *testing.T) {
-	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", false, nil, nil)}
-	legacy := kube.ResourceList{uninstallResourceInfo(t, "context", true, map[string]string{
+	requested := kube.ResourceList{uninstallResourceInfoWithStatus(t, "requested", "", "settings", http.StatusNotFound, nil, nil)}
+	legacy := kube.ResourceList{uninstallResourceInfoWithStatus(t, "context", "", "settings", http.StatusOK, map[string]string{
 		"app.kubernetes.io/managed-by": "Helm",
 	}, map[string]string{
 		"meta.helm.sh/release-name":      "demo",
@@ -528,6 +569,53 @@ func TestValidateUninstallTargetsRejectsLegacyResource(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context")
 	assert.Contains(t, err.Error(), "refusing to uninstall")
+}
+
+func TestValidateUninstallTargetsRejectsLegacyResourceWhenRequestedResourceExists(t *testing.T) {
+	ownedLabels := map[string]string{"app.kubernetes.io/managed-by": "Helm"}
+	ownedAnnotations := map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	}
+	requested := kube.ResourceList{uninstallResourceInfoWithStatus(
+		t, "requested", "", "settings", http.StatusOK, ownedLabels, ownedAnnotations,
+	)}
+	legacy := kube.ResourceList{uninstallResourceInfoWithStatus(
+		t, "context", "", "settings", http.StatusOK, ownedLabels, ownedAnnotations,
+	)}
+
+	err := validateUninstallTargets(requested, legacy, "demo", "requested")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "legacy")
+}
+
+func TestValidateUninstallTargetsMatchesLegacyCounterpartsByManifestEntry(t *testing.T) {
+	ownedLabels := map[string]string{"app.kubernetes.io/managed-by": "Helm"}
+	ownedAnnotations := map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	}
+	requested := kube.ResourceList{
+		uninstallResourceInfoWithStatus(t, "requested", "", "settings", http.StatusNotFound, nil, nil),
+		uninstallResourceInfoWithStatus(t, "shared", "shared", "settings", http.StatusOK, ownedLabels, ownedAnnotations),
+	}
+	context := kube.ResourceList{
+		uninstallResourceInfoWithStatus(t, "context", "", "settings", http.StatusNotFound, nil, nil),
+		uninstallResourceInfoWithStatus(t, "shared", "shared", "settings", http.StatusOK, ownedLabels, ownedAnnotations),
+	}
+
+	require.NoError(t, validateUninstallTargets(requested, context, "demo", "requested"))
+}
+
+func TestValidateUninstallTargetsIgnoresForbiddenLegacyNamespaceLookup(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfoWithStatus(
+		t, "requested", "", "settings", http.StatusNotFound, nil, nil,
+	)}
+	context := kube.ResourceList{uninstallResourceInfoWithStatus(
+		t, "context", "", "settings", http.StatusForbidden, nil, nil,
+	)}
+
+	require.NoError(t, validateUninstallTargets(requested, context, "demo", "requested"))
 }
 
 func TestValidateUninstallTargetsRejectsUnownedRequestedResource(t *testing.T) {
@@ -547,6 +635,78 @@ func TestValidateUninstallTargetsAcceptsOwnedRequestedResource(t *testing.T) {
 	})}
 
 	require.NoError(t, validateUninstallTargets(requested, nil, "demo", "requested"))
+}
+
+func TestValidateUninstallTargetsSkipsKeptResources(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", true, nil, map[string]string{
+		"helm.sh/resource-policy": "keep",
+	})}
+
+	require.NoError(t, validateUninstallTargets(requested, nil, "demo", "requested"))
+}
+
+func TestValidateUninstallReleaseTargetsSkipsUninstalledRelease(t *testing.T) {
+	releases := storage.Init(driver.NewMemory())
+	require.NoError(t, releases.Create(&release.Release{
+		Name:      "demo",
+		Namespace: "requested",
+		Manifest:  "this is not a valid manifest",
+		Info:      &release.Info{Status: release.StatusUninstalled},
+	}))
+	actionConfig := &action.Configuration{Releases: releases}
+
+	require.NoError(t, validateUninstallReleaseTargets(
+		actionConfig,
+		nil,
+		UninstallReleaseRequest{Name: "demo", Namespace: "requested"},
+	))
+}
+
+func TestUninstallValidationHTTPStatusPreservesKubernetesStatus(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{
+			name: "forbidden",
+			err: apierrors.NewForbidden(
+				schema.GroupResource{Resource: "configmaps"}, "settings", errors.New("access denied"),
+			),
+			want: http.StatusForbidden,
+		},
+		{
+			name: "too many requests",
+			err:  apierrors.NewTooManyRequests("rate limited", 1),
+			want: http.StatusTooManyRequests,
+		},
+		{
+			name: "internal server error",
+			err:  apierrors.NewInternalError(errors.New("server failure")),
+			want: http.StatusInternalServerError,
+		},
+		{
+			name: "ownership conflict",
+			err:  uninstallOwnershipConflict("demo", "ConfigMap settings"),
+			want: http.StatusConflict,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, uninstallValidationHTTPStatus(test.err))
+		})
+	}
+}
+
+func TestUninstallValidationHTTPStatusPreservesWrappedKubernetesStatus(t *testing.T) {
+	requested := kube.ResourceList{uninstallResourceInfoWithStatus(
+		t, "requested", "", "settings", http.StatusForbidden, nil, nil,
+	)}
+
+	err := validateUninstallTargets(requested, nil, "demo", "requested")
+	require.Error(t, err)
+	assert.Equal(t, http.StatusForbidden, uninstallValidationHTTPStatus(err))
 }
 
 func TestReleaseLookupErrorStatus(t *testing.T) {
