@@ -195,8 +195,10 @@ function SecretDataSectionContent({ resource: item }: SecretDataSectionProps) {
               return;
             }
             lastDataRef.current = savedData;
-            pendingSavedRVRef.current = updatedResourceVersion;
-            unappliedExternalDataRef.current = null;
+            if (pendingSavedDataRef.current !== null) {
+              pendingSavedRVRef.current = updatedResourceVersion;
+              unappliedExternalDataRef.current = null;
+            }
             setIsDirty(!_.isEqual(dataRef.current, savedData));
           },
           onError: () => {

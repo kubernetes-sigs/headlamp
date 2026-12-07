@@ -1120,4 +1120,57 @@ describe('SecretDetails', () => {
     );
     expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-D');
   });
+
+  it('preserves external update C when watch confirms B then delivers C before PUT B resolves', async () => {
+    let resolveSave!: (updated: KubeSecret) => void;
+    const update = vi.fn<(updated: KubeSecret) => Promise<KubeSecret>>(
+      () =>
+        new Promise<KubeSecret>(resolve => {
+          resolveSave = resolve;
+        })
+    );
+
+    const view = renderSecretSection(
+      makeSecret({ apiKey: Base64.encode('old-value') }, update, 'rv-0')
+    );
+
+    // 1. User edits to B and triggers Save
+    fireEvent.change(screen.getByLabelText('apiKey'), { target: { value: 'value-B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // 2. Watch confirms saved value B before PUT response resolves
+    view.rerender(
+      <TestContext>
+        <SectionHost item={makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b')} />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // 3. External watch update C arrives while PUT B is still in flight
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('external-C') }, update, 'rv-ext-c')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('value-B');
+
+    // 4. PUT B response resolves: editor becomes clean and must reconcile to C
+    await act(async () => {
+      resolveSave(makeSecret({ apiKey: Base64.encode('value-B') }, update, 'rv-save-b'));
+      await Promise.resolve();
+    });
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-C');
+
+    // 5. Subsequent external update D syncs cleanly (no stale snapshot overwrites C)
+    view.rerender(
+      <TestContext>
+        <SectionHost
+          item={makeSecret({ apiKey: Base64.encode('external-D') }, update, 'rv-ext-d')}
+        />
+      </TestContext>
+    );
+    expect((screen.getByLabelText('apiKey') as HTMLInputElement).value).toBe('external-D');
+  });
 });
