@@ -33,6 +33,7 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  'bulkResourceAction',
 ];
 
 const checkExports = [

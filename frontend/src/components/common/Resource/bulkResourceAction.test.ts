@@ -40,9 +40,7 @@ describe('runBulkResourceAction', () => {
     const pending = new Promise<void>(resolve => {
       complete = resolve;
     });
-    const action = vi.fn()
-      .mockRejectedValueOnce(new Error('Forbidden'))
-      .mockReturnValueOnce(pending);
+    const action = vi.fn().mockRejectedValueOnce(new Error('Forbidden')).mockReturnValueOnce(pending);
     const settled = vi.fn();
     const result = runBulkResourceAction([resource('a'), resource('b', 'west')], action);
     void result.then(settled, settled);
