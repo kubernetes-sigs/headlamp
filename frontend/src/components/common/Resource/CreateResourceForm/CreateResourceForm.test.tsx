@@ -973,3 +973,110 @@ describe('CreateResourceForm – validity', () => {
     expect(onValidChange).toHaveBeenLastCalledWith(expected);
   });
 });
+
+describe('Service port names', () => {
+  const portsSections: FormSection[] = [
+    {
+      title: 'Spec',
+      fields: [{ key: 'ports', path: 'spec.ports', label: 'Ports', type: 'ports', required: true }],
+    },
+  ];
+
+  function servicePort(name: string | undefined, port: number) {
+    return { ...(name === undefined ? {} : { name }), port, protocol: 'TCP', targetPort: port };
+  }
+
+  it.each([
+    ['one port without a name is valid', [servicePort(undefined, 80)], true],
+    [
+      'two ports with different names are valid',
+      [servicePort('http', 80), servicePort('metrics', 9090)],
+      true,
+    ],
+    [
+      'two ports where one has no name are invalid',
+      [servicePort('http', 80), servicePort(undefined, 9090)],
+      false,
+    ],
+    [
+      'two ports where one name is empty are invalid',
+      [servicePort('http', 80), servicePort('', 9090)],
+      false,
+    ],
+    [
+      'two ports where one name is only spaces are invalid',
+      [servicePort('http', 80), servicePort('  ', 9090)],
+      false,
+    ],
+    [
+      'two ports with the same name are invalid',
+      [servicePort('http', 80), servicePort('http', 9090)],
+      false,
+    ],
+  ])('%s', (_label, ports, expected) => {
+    const onValidChange = vi.fn();
+    render(
+      <CreateResourceForm
+        sections={portsSections}
+        resource={{ metadata: { name: 'x' }, spec: { ports } }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(expected);
+  });
+
+  it('marks the port without a name when there is more than one port', () => {
+    render(
+      <ServicePortsTextField
+        value={[servicePort('http', 80), servicePort('', 9090)]}
+        onChange={() => {}}
+      />
+    );
+    const nameInputs = screen.getAllByRole('textbox', { name: 'Name' });
+    expect(nameInputs[0]).not.toHaveAttribute('aria-invalid', 'true');
+    expect(nameInputs[1]).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getAllByText('Name is required when there is more than one port')).toHaveLength(
+      1
+    );
+  });
+
+  it('marks both ports when they share a name', () => {
+    render(
+      <ServicePortsTextField
+        value={[servicePort('http', 80), servicePort('http', 9090)]}
+        onChange={() => {}}
+      />
+    );
+    for (const input of screen.getAllByRole('textbox', { name: 'Name' })) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+    }
+    expect(screen.getAllByText('Port names must be unique')).toHaveLength(2);
+  });
+
+  it('does not mark a single port without a name', () => {
+    render(<ServicePortsTextField value={[servicePort('', 80)]} onChange={() => {}} />);
+    expect(screen.getByRole('textbox', { name: 'Name' })).not.toHaveAttribute(
+      'aria-invalid',
+      'true'
+    );
+    expect(screen.queryByText('Name is required when there is more than one port')).toBeNull();
+  });
+
+  it('clears the error once the second port gets its own name', () => {
+    const { rerender } = render(
+      <ServicePortsTextField
+        value={[servicePort('http', 80), servicePort('http', 9090)]}
+        onChange={() => {}}
+      />
+    );
+    expect(screen.getAllByText('Port names must be unique')).toHaveLength(2);
+    rerender(
+      <ServicePortsTextField
+        value={[servicePort('http', 80), servicePort('metrics', 9090)]}
+        onChange={() => {}}
+      />
+    );
+    expect(screen.queryByText('Port names must be unique')).toBeNull();
+  });
+});

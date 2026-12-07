@@ -66,6 +66,12 @@ function HTTPRouteRuleTable(props: { rule: HTTPRouteRule; namespace?: string; cl
       valueFullRow: true,
       hide: (rule.filters?.length || 0) === 0,
     },
+    {
+      name: t('translation|Timeouts'),
+      value: <RuleTimeouts timeouts={rule.timeouts} />,
+      valueFullRow: true,
+      hide: !rule.timeouts?.request && !rule.timeouts?.backendRequest,
+    },
   ];
   return <NameValueTable rows={mainRows} />;
 }
@@ -76,10 +82,38 @@ export interface RuleMatchesProps {
       type?: string;
       value: string;
     };
-    headers?: any[];
-    queryParams?: any[];
+    headers?: HTTPMatchCondition[];
+    queryParams?: HTTPMatchCondition[];
     method?: string;
   }[];
+}
+
+/** A header or query parameter match of an HTTPRoute rule match. */
+export interface HTTPMatchCondition {
+  type?: string;
+  name: string;
+  value: string;
+}
+
+/**
+ * The header or query parameter matches of an HTTP route match, one per line as
+ * `name: value`. The match type is shown only when it is not the default `Exact`.
+ */
+function HTTPMatchConditions(props: { conditions?: HTTPMatchCondition[] }) {
+  const { conditions } = props;
+  if (!conditions?.length) {
+    return null;
+  }
+
+  return (
+    <>
+      {conditions.map(({ type, name, value }, index) => (
+        <div key={`${name}-${index}`}>
+          {`${name}: ${value}${type && type !== 'Exact' ? ` (${type})` : ''}`}
+        </div>
+      ))}
+    </>
+  );
 }
 
 export function RuleMatches(props: RuleMatchesProps) {
@@ -102,11 +136,11 @@ export function RuleMatches(props: RuleMatchesProps) {
         },
         {
           label: t('translation|Headers'),
-          getter: (data: any) => data.headers?.length,
+          getter: (data: any) => <HTTPMatchConditions conditions={data.headers} />,
         },
         {
           label: t('translation|Query Parameters'),
-          getter: (data: any) => data.queryParams?.length,
+          getter: (data: any) => <HTTPMatchConditions conditions={data.queryParams} />,
         },
         {
           label: t('translation|Method'),
@@ -114,6 +148,34 @@ export function RuleMatches(props: RuleMatchesProps) {
         },
       ]}
       data={matches}
+    />
+  );
+}
+
+export interface RuleTimeoutsProps {
+  timeouts?: HTTPRouteRule['timeouts'];
+}
+
+export function RuleTimeouts(props: RuleTimeoutsProps) {
+  const { timeouts } = props;
+  const { t } = useTranslation();
+  if (!timeouts) {
+    return null;
+  }
+
+  return (
+    <InnerTable
+      columns={[
+        {
+          label: t('translation|Request'),
+          getter: (data: NonNullable<HTTPRouteRule['timeouts']>) => data.request || '-',
+        },
+        {
+          label: t('translation|Backend Request'),
+          getter: (data: NonNullable<HTTPRouteRule['timeouts']>) => data.backendRequest || '-',
+        },
+      ]}
+      data={[timeouts]}
     />
   );
 }
