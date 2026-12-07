@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -365,8 +367,7 @@ func TestDialWebSocket(t *testing.T) {
 	defer server.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	//nolint:gosec // Test server uses self-signed TLS certificates
-	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, nil)
+	conn, err := m.dialWebSocket(wsURL, insecureTestConfig(server.URL), nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
@@ -399,8 +400,7 @@ func TestDialWebSocket_WithToken(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	token := "my-test-token"
-	//nolint:gosec // Test server uses self-signed TLS certificates
-	conn, err := m.dialWebSocket(wsURL, &tls.Config{InsecureSkipVerify: true}, server.URL, &token)
+	conn, err := m.dialWebSocket(wsURL, insecureTestConfig(server.URL), &token)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 
@@ -411,19 +411,146 @@ func TestDialWebSocket_WithToken(t *testing.T) {
 	assert.Equal(t, "Bearer "+token, receivedAuth)
 }
 
+// insecureTestConfig returns a REST config for a test server with a self-signed certificate.
+func insecureTestConfig(host string) *rest.Config {
+	return &rest.Config{Host: host, TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+}
+
+// TestDialWebSocketUsesContextCredentials checks that cluster connections carry the
+// context's credentials as the cluster proxy's requests do, including basic auth and
+// impersonation, with a token from the request taking precedence over the context's
+// own credential.
+func TestDialWebSocketUsesContextCredentials(t *testing.T) {
+	server, seen := newHeaderRecordingServer(t)
+
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	wsURL := "wss" + strings.TrimPrefix(server.URL, "https") + "/api/v1/pods?watch=1"
+	requestToken := "request-token"
+	empty := ""
+
+	tests := []struct {
+		name            string
+		config          func(*rest.Config)
+		token           *string
+		authorization   string
+		impersonateUser string
+	}{
+		{
+			name:          "basic auth",
+			config:        func(c *rest.Config) { c.Username, c.Password = "alice", "secret" },
+			authorization: "Basic YWxpY2U6c2VjcmV0",
+		},
+		{
+			// A context without a bearer token resolves to an empty one.
+			name:          "basic auth, empty token",
+			config:        func(c *rest.Config) { c.Username, c.Password = "alice", "secret" },
+			token:         &empty,
+			authorization: "Basic YWxpY2U6c2VjcmV0",
+		},
+		{
+			name: "impersonation",
+			config: func(c *rest.Config) {
+				c.BearerToken = "context-token"
+				c.Impersonate = rest.ImpersonationConfig{UserName: "bob"}
+			},
+			authorization:   "Bearer context-token",
+			impersonateUser: "bob",
+		},
+		{
+			name: "request token",
+			config: func(c *rest.Config) {
+				c.BearerToken = "context-token"
+				c.Impersonate = rest.ImpersonationConfig{UserName: "bob"}
+			},
+			token:           &requestToken,
+			authorization:   "Bearer request-token",
+			impersonateUser: "bob",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := insecureTestConfig(server.URL)
+			tt.config(config)
+
+			conn, err := m.dialWebSocket(wsURL, config, tt.token)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+
+			header := <-seen
+			assert.Equal(t, tt.authorization, header.Get("Authorization"))
+			assert.Equal(t, tt.impersonateUser, header.Get("Impersonate-User"))
+		})
+	}
+}
+
+// newHeaderRecordingServer returns a TLS WebSocket server that sends the headers of
+// each handshake to the returned channel.
+func newHeaderRecordingServer(t *testing.T) (*httptest.Server, <-chan http.Header) {
+	t.Helper()
+
+	seen := make(chan http.Header, 1)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		_ = c.Close()
+	}))
+	t.Cleanup(server.Close)
+
+	return server, seen
+}
+
+// TestDialWebSocketUsesContextProxy checks that cluster connections go through the
+// context's proxy, as the cluster proxy's requests do.
+func TestDialWebSocketUsesContextProxy(t *testing.T) {
+	connected := make(chan string, 1)
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connected <- r.Method + " " + r.Host
+
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+
+	proxyURL, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+
+	config := insecureTestConfig("https://cluster.example.com")
+	config.Proxy = http.ProxyURL(proxyURL)
+
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+	_, err = m.dialWebSocket("wss://cluster.example.com/api/v1/pods?watch=1", config, nil)
+	require.Error(t, err)
+
+	select {
+	case request := <-connected:
+		assert.Equal(t, "CONNECT cluster.example.com:443", request)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial did not go through the proxy")
+	}
+}
+
 func TestDialWebSocket_Errors(t *testing.T) {
 	contextStore := kubeconfig.NewContextStore()
 	m := NewMultiplexer(contextStore, false)
 
 	// Test invalid URL
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
-	ws, err := m.dialWebSocket("invalid-url", tlsConfig, "", nil)
+	ws, err := m.dialWebSocket("invalid-url", insecureTestConfig(""), nil)
 	assert.Error(t, err)
 	assert.Nil(t, ws)
 
 	// Test unreachable URL
-	ws, err = m.dialWebSocket("ws://localhost:12345", tlsConfig, "", nil)
+	ws, err = m.dialWebSocket("ws://localhost:12345", insecureTestConfig(""), nil)
 	assert.Error(t, err)
 	assert.Nil(t, ws)
 }
@@ -456,10 +583,9 @@ func TestDialWebSocket_BadHandshakeLogging(t *testing.T) {
 
 	// Convert HTTP URL to WebSocket URL
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
 	// This should fail with a "bad handshake" error and log the response
-	ws, err := m.dialWebSocket(wsURL, tlsConfig, "", nil)
+	ws, err := m.dialWebSocket(wsURL, insecureTestConfig(""), nil)
 
 	assert.Error(t, err)
 	assert.Nil(t, ws)
@@ -1880,9 +2006,8 @@ func TestMonitorConnection_Reconnect(t *testing.T) {
 	conn := createTestConnection("test-cluster", "test-user", "/api/v1/services", "", clientConn)
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	tlsConfig := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Test server uses self-signed TLS certificates
 
-	ws, err := m.dialWebSocket(wsURL, tlsConfig, "", nil)
+	ws, err := m.dialWebSocket(wsURL, insecureTestConfig(""), nil)
 	require.NoError(t, err)
 
 	conn.WSConn = ws
