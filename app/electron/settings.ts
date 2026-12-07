@@ -15,6 +15,7 @@
  */
 
 import { app } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'path';
 
@@ -46,7 +47,13 @@ export function loadSettings(settingsPath: string): Record<string, any> {
  * @param settings - The settings object to save.
  */
 export function saveSettings(settingsPath: string, settings: Record<string, any>) {
-  fs.writeFileSync(settingsPath, JSON.stringify(settings), 'utf-8');
+  const temporaryFile = `${settingsPath}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(temporaryFile, JSON.stringify(settings), { encoding: 'utf-8', mode: 0o600 });
+    fs.renameSync(temporaryFile, settingsPath);
+  } finally {
+    fs.rmSync(temporaryFile, { force: true });
+  }
 }
 
 /**
