@@ -250,4 +250,49 @@ describe('IngressDetails', () => {
     expect(screen.getByText('(Prefix)')).toBeInTheDocument();
     expect(screen.getByText('(Exact)')).toBeInTheDocument();
   });
+
+  it('uses https:// for all hosts in multi-host TLS entries', () => {
+    const backend = { service: { name: 'service1', port: { number: 80 } } };
+    const multiHostTlsIngress: any = {
+      cluster: 'cluster-1',
+      jsonData: {
+        spec: {
+          tls: [{ hosts: ['app.example.com', 'api.example.com'], secretName: 'tls-secret' }],
+        },
+      },
+      spec: {
+        tls: [{ hosts: ['app.example.com', 'api.example.com'], secretName: 'tls-secret' }],
+      },
+      getRules: () => [
+        { host: 'app.example.com', http: { paths: [{ path: '/', pathType: 'Prefix', backend }] } },
+        { host: 'api.example.com', http: { paths: [{ path: '/', pathType: 'Prefix', backend }] } },
+      ],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-ingress' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const [rules] = props.extraSections(multiHostTlsIngress);
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+          {rules.section}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('link', { name: 'https://app.example.com/' })).toHaveAttribute(
+      'href',
+      'https://app.example.com/'
+    );
+    expect(screen.getByRole('link', { name: 'https://api.example.com/' })).toHaveAttribute(
+      'href',
+      'https://api.example.com/'
+    );
+  });
 });
