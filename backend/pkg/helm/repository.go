@@ -72,6 +72,7 @@ var (
 	errRepositoryLockNotAcquired      = errors.New("repository lock not acquired")
 	errRepositoryIndexTooLarge        = errors.New("repository index exceeds size limit")
 	errRepositorySnapshotTimeout      = errors.New("timed out waiting for repository snapshot slot")
+	errDynamicRepositoryLimit         = fmt.Errorf("maximum %d dynamic Helm repositories reached", maxDynamicRepositories)
 	repositoryStateLocks              [64]sync.RWMutex
 	afterRepositoryIndexPublish       func()
 	afterRepositoryDirectoryLeaseOpen func()
@@ -1314,7 +1315,7 @@ func validateDynamicRepositoryQuota(
 	}
 
 	if count > maxDynamicRepositories {
-		return fmt.Errorf("maximum %d dynamic Helm repositories reached", maxDynamicRepositories)
+		return errDynamicRepositoryLimit
 	}
 
 	stagedInfo, err := os.Stat(stagedIndex)
