@@ -182,7 +182,8 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
             Number.isInteger(p.port) &&
             p.port >= 1 &&
             p.port <= 65535 &&
-            isValidTargetPort(p.targetPort)
+            isValidTargetPort(p.targetPort) &&
+            isValidNodePort(p.nodePort)
         ) &&
         value.every((_p: unknown, index: number) => !servicePortNameProblem(value, index))
       );
@@ -637,11 +638,26 @@ export interface ServicePortsTextFieldProps {
   showNodePort?: boolean;
 }
 
+const NODE_PORT_MIN = 30000;
+const NODE_PORT_MAX = 32767;
+
 /** A Service targetPort is optional and can be a port name, but a number has to be 1-65535. */
 function isValidTargetPort(targetPort: unknown): boolean {
   return (
     typeof targetPort !== 'number' ||
     (Number.isInteger(targetPort) && targetPort >= 1 && targetPort <= 65535)
+  );
+}
+
+/** A Service nodePort is optional, but when set it must be an integer in Kubernetes's 30000-32767 range. */
+function isValidNodePort(nodePort: unknown): boolean {
+  return (
+    nodePort === undefined ||
+    nodePort === null ||
+    (typeof nodePort === 'number' &&
+      Number.isInteger(nodePort) &&
+      nodePort >= NODE_PORT_MIN &&
+      nodePort <= NODE_PORT_MAX)
   );
 }
 
@@ -787,7 +803,13 @@ export function ServicePortsTextField(props: ServicePortsTextFieldProps) {
               type="number"
               value={port?.nodePort ?? ''}
               onChange={event => updatePort(index, 'nodePort', event.target.value)}
-              inputProps={{ min: 1, max: 65535 }}
+              error={!isValidNodePort(port?.nodePort)}
+              helperText={
+                isValidNodePort(port?.nodePort)
+                  ? undefined
+                  : t('translation|Please enter a valid node port number (30000-32767).')
+              }
+              inputProps={{ min: NODE_PORT_MIN, max: NODE_PORT_MAX }}
             />
           )}
           <FormTextField
