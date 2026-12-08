@@ -29,7 +29,6 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useParams } from 'react-router-dom';
-import { apply } from '../../lib/k8s/api/v1/apply';
 import CronJob from '../../lib/k8s/cronJob';
 import Job from '../../lib/k8s/job';
 import { localeDate } from '../../lib/util';
@@ -79,6 +78,7 @@ function SpawnJobDialog(props: { cronJob: CronJob; cluster?: string; onClose: ()
     // set all the fields that are assumed on the jobTemplate
     job.kind = 'Job';
     job.metadata = _.cloneDeep(job.metadata) || {};
+    delete job.metadata.resourceVersion;
     job.metadata.namespace = cronJob.metadata.namespace;
     job.apiVersion = 'batch/v1';
     job.metadata.name = jobName;
@@ -99,17 +99,11 @@ function SpawnJobDialog(props: { cronJob: CronJob; cluster?: string; onClose: ()
       ];
     }
     onClose();
-    // Resolve the cluster at click time. The callback below does not run until
-    // CLUSTER_ACTION_GRACE_PERIOD has elapsed, and apply() without an explicit
-    // cluster falls back to whichever cluster the URL points at when it finally
-    // runs — so a cluster switch during the undo window, or a details panel
-    // opened from a multi-cluster view, would spawn the Job on another cluster.
-    // The caller's cluster wins over the object's: it is the one the CronJob was
-    // requested from, and stays correct even if the object is later rebuilt
-    // without one.
+    // Capture the CronJob's cluster before the undo window. The explicit prop
+    // takes precedence when a rebuilt object has fallen back to the URL cluster.
     const cluster = clusterProp || cronJob.cluster;
     dispatch(
-      clusterAction(() => apply(job, cluster), {
+      clusterAction(() => Job.apiEndpoint.post(job, {}, cluster), {
         startMessage: t('translation|Spawning Job {{ newItemName }}…', {
           newItemName: jobName,
         }),
