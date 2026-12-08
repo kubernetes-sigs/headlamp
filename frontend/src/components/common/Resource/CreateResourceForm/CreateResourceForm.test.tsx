@@ -1079,4 +1079,23 @@ describe('Service port names', () => {
     );
     expect(screen.queryByText('Port names must be unique')).toBeNull();
   });
+
+  it('marks Port invalid when outside 1-65535 and clears when valid', () => {
+    const { rerender } = render(
+      <ServicePortsTextField
+        value={[{ name: 'http', port: 99999, protocol: 'TCP', targetPort: 80 }]}
+        onChange={() => {}}
+      />
+    );
+    const portInput = screen.getByRole('spinbutton', { name: 'Port' });
+    expect(portInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Please enter a valid port number (1-65535).')).toBeInTheDocument();
+
+    rerender(<ServicePortsTextField value={[servicePort('http', 80)]} onChange={() => {}} />);
+    expect(screen.getByRole('spinbutton', { name: 'Port' })).not.toHaveAttribute(
+      'aria-invalid',
+      'true'
+    );
+    expect(screen.queryByText('Please enter a valid port number (1-65535).')).toBeNull();
+  });
 });
