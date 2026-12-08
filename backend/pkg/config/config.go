@@ -38,6 +38,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/labels"
@@ -1001,8 +1002,9 @@ func addNamespaceDiscoveryFlags(f *flag.FlagSet) {
 		"In-cluster only: list namespace names with the Headlamp service account and show users "+
 			"who cannot list namespaces the ones they can access (checked with their own token)")
 	f.Float64("namespace-discovery-qps", DefaultNamespaceDiscoveryQPS,
-		"Access reviews per second for one namespace discovery run. A run needs up to "+
-			"4 reviews per namespace, so raise this (or the timeout) for clusters with many namespaces")
+		fmt.Sprintf("Access reviews per second for one namespace discovery run. A run needs up to "+
+			"%d reviews per namespace, so raise this (or the timeout) for clusters with many namespaces",
+			len(nsdiscovery.DefaultProbes)))
 	f.Duration("namespace-discovery-timeout", DefaultNamespaceDiscoveryTimeout,
 		"Time limit for one namespace discovery run")
 }
