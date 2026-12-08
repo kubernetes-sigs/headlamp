@@ -924,12 +924,33 @@ func (h *Handler) loadChart(
 	return chart, nil
 }
 
+// refreshChartDependencyIndexes downloads the indexes of the repositories that
+// dependencies refer to. Only remote index downloads are paced on failure, so
+// charts whose dependencies are all local don't wait for or use the budget.
+func (h *Handler) refreshChartDependencyIndexes(
+	dependencies []*chart.Dependency,
+	settings *cli.EnvSettings,
+	deadline time.Time,
+) error {
+	if !dependencyRepositoryRefreshNeeded(dependencies, settings) {
+		return nil
+	}
+
+	// The install worker has no request context, so failures are paced in
+	// the background and delay the published status instead. The delay ends
+	// at the chart preparation deadline.
+	refreshCtx, cancelRefresh := context.WithDeadline(context.Background(), deadline)
+	defer cancelRefresh()
+
+	return h.fetchRepositoryIndex(refreshCtx, func() error {
+		return refreshDependencyRepositoryIndexesWithDeadline(dependencies, settings, deadline)
+	})
+}
+
 // updateChartDependencies refreshes only referenced indexes and completes Helm
 // dependency preparation without allowing a second unbounded update phase.
 // Helm updates only unpacked chart directories, so a packaged chart missing
 // dependencies fails before any dependency index is refreshed.
-//
-//nolint:funlen // Keeps dependency checks, refreshes, and updates under one deadline.
 func (h *Handler) updateChartDependencies(
 	loaded *chart.Chart,
 	chartPathOptions action.ChartPathOptions,
@@ -956,11 +977,7 @@ func (h *Handler) updateChartDependencies(
 		return packagedErr
 	}
 
-	if err := refreshDependencyRepositoryIndexesWithDeadline(
-		loaded.Metadata.Dependencies,
-		settings,
-		deadline,
-	); err != nil {
+	if err := h.refreshChartDependencyIndexes(loaded.Metadata.Dependencies, settings, deadline); err != nil {
 		h.logActionState(zlog.Error(), err, actionName, namespace, reqChart, reqName,
 			failed, "refreshing dependency repositories")
 

@@ -549,6 +549,8 @@ func assertStandardIndexFailure(t *testing.T, rr *httptest.ResponseRecorder) {
 }
 
 func TestAddRepoReturnsStandardErrorForIndexFailures(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	for _, tc := range indexFailureCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := newIsolatedEnvSettings(t)
@@ -564,6 +566,8 @@ func TestAddRepoReturnsStandardErrorForIndexFailures(t *testing.T) {
 }
 
 func TestUpdateRepositoryReturnsStandardErrorForIndexFailures(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	for _, tc := range indexFailureCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := newIsolatedEnvSettings(t)
@@ -629,6 +633,8 @@ func TestRepositoryRoutesUseReferenceForUnexpectedErrors(t *testing.T) {
 }
 
 func TestRepositoryErrorsUseReferenceIDs(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	logs := captureLogs(t)
 	settings := newIsolatedEnvSettings(t)
 	server := newStaticRepositoryServer(t, http.StatusNotFound, nil)
@@ -713,6 +719,8 @@ func loadDependencyChart(t *testing.T, h *Handler, chartPath string) error {
 }
 
 func TestDependencyRefreshFailureUsesStandardMessage(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	server := newStaticRepositoryServer(t, http.StatusOK, []byte("foo: bar\n"))
 	h := newDependencyTestHandler(t)
 
@@ -730,6 +738,8 @@ func TestDependencyRefreshFailureUsesStandardMessage(t *testing.T) {
 func TestDependencyRefreshLogsOmitCredentials(t *testing.T) {
 	const inURL = "value-in-dependency-url"
 
+	setRepositoryFailurePacing(t, 0, 0)
+
 	logs := captureLogs(t)
 	server := newStaticRepositoryServer(t, http.StatusNotFound, nil)
 	dependencyURL := strings.Replace(server.URL, "://", "://alice:"+inURL+"@", 1)
@@ -741,6 +751,8 @@ func TestDependencyRefreshLogsOmitCredentials(t *testing.T) {
 }
 
 func TestRepositoryRouteLogsOmitCredentials(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	const (
 		inURL       = "value-in-url-1"
 		inQuery     = "value-in-query-2"

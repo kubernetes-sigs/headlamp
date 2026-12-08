@@ -375,6 +375,8 @@ func TestGetChartSnapshotFailurePublishesScopedFailure(t *testing.T) {
 }
 
 func TestGetChartDependencyRefreshFailurePublishesScopedFailure(t *testing.T) {
+	setRepositoryFailurePacing(t, 0, 0)
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", strconv.FormatInt(maxRepositoryIndexBytes+1, 10))
 		w.WriteHeader(http.StatusOK)

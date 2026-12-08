@@ -1116,6 +1116,26 @@ func refreshDependencyRepositoryIndexesWithDeadline(
 	return refreshGeneratedDependencyRepositoryIndexes(generated, settings, deadline)
 }
 
+// dependencyRepositoryRefreshNeeded reports whether any dependency refers to
+// a repository whose index must be downloaded. Local file:// and OCI
+// dependencies need no index. A repository file that can't be read counts as
+// needing a refresh, so the refresh reports the error.
+func dependencyRepositoryRefreshNeeded(
+	dependencies []*chart.Dependency,
+	settings *cli.EnvSettings,
+) bool {
+	repositories, err := repo.LoadFile(settings.RepositoryConfig)
+	if errors.Is(err, os.ErrNotExist) {
+		repositories = repo.NewFile()
+	} else if err != nil {
+		return true
+	}
+
+	configured, generated := dependencyRepositoryReferences(dependencies, repositories)
+
+	return len(configured)+len(generated) > 0
+}
+
 // dependencyRepositoryReferences resolves aliases and URLs to configured
 // entries, returning only HTTP(S) repositories Helm must generate.
 func dependencyRepositoryReferences(
@@ -1572,7 +1592,7 @@ func (h *Handler) AddRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = addRepository(request, h.EnvSettings)
+	err = h.fetchRepositoryIndex(r.Context(), func() error { return addRepository(request, h.EnvSettings) })
 	if err != nil {
 		writeRepositoryError(w, err, requestSecrets(request)...)
 		return
@@ -2009,7 +2029,9 @@ func (h *Handler) UpdateRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = updateRepositoryWithRequest(request, h.EnvSettings)
+	err = h.fetchRepositoryIndex(r.Context(), func() error {
+		return updateRepositoryWithRequest(request, h.EnvSettings)
+	})
 	if err != nil {
 		writeRepositoryError(w, err, requestSecrets(request)...)
 		return
