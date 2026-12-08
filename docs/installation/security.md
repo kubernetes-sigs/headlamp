@@ -171,6 +171,51 @@ When the action-status route is polled without a `namespace`, Headlamp returns
 the most recently updated status for that release and action from the
 caller's own scope.
 
+### Failed repository fetches
+
+When a repository index can't be downloaded or parsed, Headlamp responds after
+a short minimum delay, 1 second by default plus up to 250 ms of random jitter,
+so clients that retry in a loop are slowed down. This applies to repository
+add and update requests, and to dependency repository indexes refreshed during
+an install or upgrade, where the delay holds back the reported action status.
+Successful requests and validation errors aren't delayed.
+
+Each repository store also has a budget for failed index fetches. A user has
+their own store for each connection; in desktop mode and with
+`-unsafe-use-service-account-token`, all users share one store, and so one
+budget. Only index download or parse failures use the budget, whether they
+come from adding or updating a repository or from an install or upgrade.
+Once it's used up, Headlamp doesn't contact the repository until the budget
+refills: add and update requests return `429 Too Many Requests` with
+`Retry-After: 60`, and installs and upgrades fail with the same message. With
+the defaults, a store can fail 5 times in a row, then about once every 6
+seconds. Charts whose dependencies are all `file://` or OCI references don't
+download a repository index, so they don't use the budget.
+
+Requests that are still running hold part of the remaining budget, even ones
+that will succeed, so concurrent requests can't fail more often than the budget
+allows. A request that would exceed it returns `429` with `Retry-After: 5` and
+a message saying requests are in progress. With the default burst of 5, a sixth
+concurrent repository add, update or dependency refresh on the same store gets
+this response even if nothing has failed. Where users share one store, this
+limit is shared too, so raise the burst if many users change repositories at
+the same time.
+
+Budgets are kept in memory by each Headlamp replica, for up to 10,000 stores.
+When that many are tracked, a store is dropped only once it has no requests
+running and its full budget back; until then, requests from stores that
+aren't tracked return `429` with `Retry-After: 5`.
+
+| Flag                             | Environment variable                            | Default | Meaning                                                   |
+| -------------------------------- | ----------------------------------------------- | ------- | --------------------------------------------------------- |
+| `-helm-repository-failure-rate`  | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_RATE`  | `10/m`  | Refill rate, as `N/s`, `N/m` or `N/h`                     |
+| `-helm-repository-failure-burst` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_BURST` | `5`     | Failures allowed in a row; at least 1                     |
+| `-helm-repository-failure-delay` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_DELAY` | `1s`    | Minimum response time for failures; `0` disables, max 10s |
+
+The values are checked only when Helm is enabled, and invalid values then stop
+Headlamp at startup. With the Helm chart, pass the flags through
+`config.extraArgs`.
+
 ### Upgrading
 
 After upgrading, in-cluster, OIDC, and dynamic-kubeconfig users no longer see
