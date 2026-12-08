@@ -36,17 +36,15 @@ func isAddressInUseError(err error) bool {
 }
 
 // serverStartExitCode maps a server startup error to a stable application exit code.
-func serverStartExitCode(err error) (int, bool) {
+func serverStartExitCode(err error) int {
 	if isAddressInUseError(err) {
-		return serverAddressInUseExitCode, true
+		return serverAddressInUseExitCode
 	}
 
-	return 0, false
+	return 1
 }
 
-// HandleServerStartError exits with a stable status for recoverable server startup errors.
+// HandleServerStartError exits with a stable status for server startup errors.
 func HandleServerStartError(err *error) {
-	if exitCode, shouldExit := serverStartExitCode(*err); shouldExit {
-		os.Exit(exitCode)
-	}
+	os.Exit(serverStartExitCode(*err))
 }

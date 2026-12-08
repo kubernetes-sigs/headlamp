@@ -599,22 +599,6 @@ func TestMiscCmdHelpers(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, h)
 	})
-
-	t.Run("runServer exits cleanly on invalid listen address", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		hc := &HeadlampConfig{
-			HeadlampConfig: &headlampconfig.HeadlampConfig{
-				HeadlampCFG: &headlampconfig.HeadlampCFG{
-					ListenAddr: "invalid::listen::addr",
-					Port:       4466,
-				},
-			},
-		}
-		runServer(hc, cancel, http.NotFoundHandler())
-		<-ctx.Done()
-	})
 }
 
 func TestEvictPodAndDrainNodePodsEdgeCases(t *testing.T) {
@@ -1475,7 +1459,8 @@ func TestMultiplexerMonitorAndReconnect(t *testing.T) {
 
 func TestHandleServerStartErrorAndClusterDiscovery(t *testing.T) {
 	errPerm := os.ErrPermission
-	HandleServerStartError(&errPerm)
+	code := serverStartExitCode(errPerm)
+	assert.Equal(t, 1, code)
 
 	hc := &HeadlampConfig{
 		HeadlampConfig: &headlampconfig.HeadlampConfig{
