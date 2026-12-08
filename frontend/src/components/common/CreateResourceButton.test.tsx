@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Activity } from '../activity/Activity';
 import { CreateResourceButton } from './CreateResourceButton';
@@ -128,5 +129,123 @@ describe('CreateResourceButton variants', () => {
     expect(button).not.toHaveTextContent(/Create Pod/i);
     fireEvent.click(button);
     expect(Activity.launch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CreateResourceButton namespace-scoped auth', () => {
+  beforeEach(() => {
+    vi.mocked(Activity.launch).mockReset();
+    authVisibleProps.mockReset();
+    editorDialogProps.mockReset();
+  });
+
+  it('passes a single namespace to AuthVisible for a namespaced resource', () => {
+    const namespacedClass = {
+      kind: 'Role',
+      apiName: 'roles',
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      isNamespaced: true,
+      getBaseObject: () => ({}),
+    } as any;
+
+    render(
+      <CreateResourceButton
+        resourceClass={namespacedClass}
+        cluster="dra"
+        namespaces={['team-a', 'team-a']}
+      />
+    );
+
+    expect(authVisibleProps).toHaveBeenCalledTimes(1);
+    expect(authVisibleProps.mock.calls[0][0].namespace).toBe('team-a');
+    expect(authVisibleProps.mock.calls[0][0].cluster).toBe('dra');
+  });
+
+  it('omits namespace from AuthVisible for a cluster-scoped resource', () => {
+    const clusterScopedClass = {
+      kind: 'ClusterRole',
+      apiName: 'clusterroles',
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      isNamespaced: false,
+      getBaseObject: () => ({}),
+    } as any;
+
+    render(
+      <CreateResourceButton
+        resourceClass={clusterScopedClass}
+        cluster="dra"
+        namespaces={['team-a']}
+      />
+    );
+
+    expect(authVisibleProps).toHaveBeenCalledTimes(1);
+    expect(authVisibleProps.mock.calls[0][0].namespace).toBeUndefined();
+  });
+
+  it('shows the button when creation is allowed in any of multiple namespaces', async () => {
+    const getAuthorization = vi.fn((_verb: string, attrs?: { namespace?: string }) => {
+      if (attrs?.namespace === 'team-a') {
+        return Promise.reject(new Error('forbidden'));
+      }
+      return Promise.resolve({
+        status: { allowed: attrs?.namespace === 'team-b' },
+      });
+    });
+    const namespacedClass = {
+      kind: 'Role',
+      apiName: 'roles',
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      isNamespaced: true,
+      getAuthorization,
+      getBaseObject: () => ({}),
+    } as any;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CreateResourceButton
+          resourceClass={namespacedClass}
+          cluster="dra"
+          namespaces={['team-a', 'team-b']}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole('button', { name: /Create Role/i })).toBeInTheDocument();
+    expect(getAuthorization).toHaveBeenCalledWith('create', { namespace: 'team-a' }, 'dra');
+    expect(getAuthorization).toHaveBeenCalledWith('create', { namespace: 'team-b' }, 'dra');
+    expect(authVisibleProps).not.toHaveBeenCalled();
+
+    queryClient.clear();
+  });
+
+  it('hides the button when creation is denied in all namespaces', async () => {
+    const getAuthorization = vi.fn().mockResolvedValue({ status: { allowed: false } });
+    const namespacedClass = {
+      kind: 'Role',
+      apiName: 'roles',
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      isNamespaced: true,
+      getAuthorization,
+      getBaseObject: () => ({}),
+    } as any;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CreateResourceButton
+          resourceClass={namespacedClass}
+          cluster="dra"
+          namespaces={['team-a', 'team-b']}
+        />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(getAuthorization).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole('button', { name: /Create Role/i })).not.toBeInTheDocument();
+
+    queryClient.clear();
   });
 });

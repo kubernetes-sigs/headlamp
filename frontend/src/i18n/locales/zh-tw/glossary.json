@@ -40,6 +40,8 @@
   "Cluster": "叢集",
   "Cluster IP": "Cluster IP",
   "Cluster IPs": "",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "叢集選擇器",
   "Command": "命令",

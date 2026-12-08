@@ -40,6 +40,8 @@
   "Cluster": "Küme",
   "Cluster IP": "Küme IP’si",
   "Cluster IPs": "",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Küme seçici",
   "Command": "Komut",

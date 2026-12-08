@@ -55,4 +55,11 @@ export class SecurityPage {
     // Wait for the page to load
     await this.page.waitForLoadState('load');
   }
+
+  async clickOnClusterRolesTab() {
+    const clusterRolesTab = this.page.getByRole('tab', { name: 'Cluster Roles' });
+    await clusterRolesTab.waitFor({ state: 'visible' });
+    await clusterRolesTab.click();
+    await this.page.waitForLoadState('load');
+  }
 }

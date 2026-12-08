@@ -16,10 +16,13 @@
 
 import { Icon, InlineIcon } from '@iconify/react';
 import Button from '@mui/material/Button';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { getCluster } from '../../lib/cluster';
 import { useSelectedClusters } from '../../lib/k8s';
 import { KubeObjectClass } from '../../lib/k8s/cluster';
+import { registerIdentityQueryClient } from '../../lib/queryClient';
 import { Activity } from '../activity/Activity';
 import ActionButton from '../common/ActionButton';
 import { AuthVisible } from '../common/Resource';
@@ -32,6 +35,13 @@ export interface CreateResourceButtonProps {
   resourceName?: string;
   /** The cluster to create the resource in. Defaults to the first selected cluster. */
   cluster?: string;
+  /**
+   * Optional namespaces to check create authorization against for namespaced
+   * resources. When omitted or empty, authorization is checked cluster-wide.
+   * When multiple namespaces are given, the button is shown if creation is
+   * allowed in any of them.
+   */
+  namespaces?: string[];
   /**
    * Visual style. `'icon'` (default) renders a compact icon-only action
    * button suitable for toolbars; `'labeled'` renders a text+icon MUI Button
@@ -104,14 +114,58 @@ function CreateResourceActivityContent(props: {
   );
 }
 
+function MultiNamespaceCreateAuthGate(props: {
+  resourceClass: KubeObjectClass;
+  namespaces: string[];
+  cluster?: string;
+  children: React.ReactNode;
+}) {
+  const { resourceClass, namespaces, cluster, children } = props;
+  const queryClient = useQueryClient();
+  const authCluster = cluster ?? getCluster();
+
+  React.useEffect(() => registerIdentityQueryClient(queryClient), [queryClient]);
+
+  const results = useQueries({
+    queries: namespaces.map(namespace => ({
+      queryKey: [
+        'authVisible',
+        undefined,
+        resourceClass.apiName,
+        resourceClass.apiVersion,
+        'create',
+        undefined,
+        namespace,
+        undefined,
+        authCluster,
+      ],
+      queryFn: () =>
+        resourceClass.getAuthorization('create', { namespace }, authCluster ?? undefined),
+    })),
+  });
+
+  if (!results.some(result => result.data?.status?.allowed === true)) {
+    return null;
+  }
+
+  return <>{children}</>;
+}
+
 /** Action button that opens an Activity panel with an EditorDialog for
  *  creating a Kubernetes resource. Shows a form tab when the resource kind
  *  has a matching entry in {@link RESOURCE_DEFINITIONS}. */
 export function CreateResourceButton(props: CreateResourceButtonProps) {
-  const { resourceClass, resourceName, cluster, variant = 'icon' } = props;
+  const { resourceClass, resourceName, cluster, namespaces, variant = 'icon' } = props;
   const { t } = useTranslation(['glossary', 'translation']);
   const clusters = useSelectedClusters();
   const targetCluster = cluster ?? clusters[0];
+  const uniqueNamespaces = React.useMemo(
+    () =>
+      resourceClass.isNamespaced && namespaces
+        ? Array.from(new Set(namespaces.filter(Boolean)))
+        : [],
+    [resourceClass.isNamespaced, namespaces]
+  );
 
   const name = resourceName ?? resourceClass.kind;
   const activityId = 'create-resource-' + resourceClass.apiName;
@@ -135,25 +189,45 @@ export function CreateResourceButton(props: CreateResourceButtonProps) {
     });
   };
 
+  const button =
+    variant === 'labeled' ? (
+      <Button
+        onClick={openActivity}
+        color="primary"
+        variant="outlined"
+        startIcon={<InlineIcon icon="mdi:plus-circle" />}
+      >
+        {label}
+      </Button>
+    ) : (
+      <ActionButton
+        color="primary"
+        description={label}
+        icon={'mdi:plus-circle'}
+        onClick={openActivity}
+      />
+    );
+
+  if (uniqueNamespaces.length > 1) {
+    return (
+      <MultiNamespaceCreateAuthGate
+        resourceClass={resourceClass}
+        namespaces={uniqueNamespaces}
+        cluster={cluster}
+      >
+        {button}
+      </MultiNamespaceCreateAuthGate>
+    );
+  }
+
   return (
-    <AuthVisible item={resourceClass} authVerb="create" cluster={cluster}>
-      {variant === 'labeled' ? (
-        <Button
-          onClick={openActivity}
-          color="primary"
-          variant="outlined"
-          startIcon={<InlineIcon icon="mdi:plus-circle" />}
-        >
-          {label}
-        </Button>
-      ) : (
-        <ActionButton
-          color="primary"
-          description={label}
-          icon={'mdi:plus-circle'}
-          onClick={openActivity}
-        />
-      )}
+    <AuthVisible
+      item={resourceClass}
+      authVerb="create"
+      cluster={cluster}
+      namespace={uniqueNamespaces[0]}
+    >
+      {button}
     </AuthVisible>
   );
 }
