@@ -26,12 +26,9 @@
  */
 const fs = require('fs');
 const os = require('os');
-const zlib = require('zlib');
 const tar = require('tar');
 const path = require('path');
 const crypto = require('crypto');
-const stream = require('stream');
-const { pipeline } = require('stream/promises');
 const semver = require('semver');
 const envPaths = require('env-paths');
 
@@ -491,15 +488,9 @@ async function downloadExtractPlugin(
   if (progressCallback) {
     progressCallback({ type: 'info', message: 'Extracting Plugin' });
   }
-  const archStream = new stream.PassThrough();
-  archStream.end(archBuffer);
 
   try {
-    await pipeline(
-      archStream,
-      zlib.createGunzip(),
-      tar.extract({ cwd: tempFolder, strip: 1, sync: true })
-    );
+    await tar.extract({ input: archBuffer, cwd: tempFolder, strip: 1 });
   } catch (error) {
     fs.rmSync(tempDir, { recursive: true, force: true });
     throw error;

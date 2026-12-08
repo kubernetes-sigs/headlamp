@@ -29,7 +29,7 @@
     "js-yaml": "^4.1.1",
     "semver": "^7.5.4",
     "table": "^6.8.2",
-    "tar": "^7.5.11",
+    "tar": "^8.0.4",
     "tmp": "^0.2.5",
     "yargs": "^17.7.2"
   },
@@ -38,7 +38,10 @@
     "nyc": "^17.1.0"
   },
   "overrides": {
-    "js-yaml": "^4.1.1"
+    "js-yaml": "^4.1.1",
+    "istanbul-lib-processinfo": {
+      "uuid": "^11.1.1"
+    }
   },
   "nyc": {
     "all": true,

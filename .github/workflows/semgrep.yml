@@ -48,7 +48,7 @@ jobs:
       # or changing python-version / runner OS:
       #   uv pip compile --generate-hashes --python-version 3.12 \
       #     --python-platform x86_64-unknown-linux-gnu -o .github/workflows/semgrep-requirements.txt - <<'EOF'
-      #   semgrep==1.185.0
+      #   semgrep==1.188.0
       #   PyYAML==6.0.3
       #   EOF
       - name: Install Semgrep Community Edition

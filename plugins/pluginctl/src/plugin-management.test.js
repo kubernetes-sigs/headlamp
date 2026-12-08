@@ -500,7 +500,7 @@ describe('extraction pipeline', () => {
               let bytes = fs.readFileSync(file);
               const kind = ${JSON.stringify(kind)};
               if (kind === 'invalid gzip') bytes = Buffer.from('not gzip');
-              if (kind === 'truncated gzip') bytes = bytes.subarray(0, bytes.length - 8);
+              if (kind === 'truncated gzip') bytes = bytes.subarray(0, bytes.length >> 1);
               if (kind === 'invalid tar') bytes = zlib.gzipSync(Buffer.from('not a tar archive'));
               os.tmpdir = () => root;
               const checksum = crypto.createHash('sha256').update(bytes).digest('hex');

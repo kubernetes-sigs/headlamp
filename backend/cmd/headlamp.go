@@ -93,6 +93,7 @@ type HeadlampConfig struct {
 	statelessCacheMu  sync.Mutex
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
+	helmHandler       *helm.Handler
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -1984,24 +1985,6 @@ func (c *HeadlampConfig) requestTokenForContext(
 	return token
 }
 
-func applyRequestTokenToContext(r *http.Request, clusterName string, context *kubeconfig.Context) {
-	// Only promote a cookie token when the request does not already provide Authorization.
-	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	bearerToken := auth.BearerTokenValue(r.Header.Get("Authorization"))
-	if bearerToken == "" {
-		return
-	}
-
-	if context.AuthInfo == nil {
-		context.AuthInfo = &api.AuthInfo{}
-	}
-
-	context.AuthInfo.Token = bearerToken
-}
-
 // OIDCTokenRefreshMiddleware is a thin wrapper around auth.NewOIDCTokenRefreshMiddleware.
 // The middleware logic was relocated to the auth package to keep authentication
 // concerns together.
@@ -2030,6 +2013,11 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 
 			if mux.Vars(r)["clusterName"] == "" {
 				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+			}
+
+			if isHelmRequestPath(c.BaseURL, r.URL.Path, cluster) {
+				_, kContext, err := c.resolveHelmRequestContext(request, cluster)
+				return kContext, err
 			}
 
 			contextKey, err := c.getContextKeyForRequest(request)
@@ -2165,6 +2153,7 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	}
 
 	handler = config.OIDCTokenRefreshMiddleware(handler)
+	handler = captureInvalidHelmAuthorization(config.BaseURL, handler)
 
 	// Only validate the Host header when listening on a loopback address.
 	// When bound to a non-loopback address (e.g. behind a reverse proxy),
@@ -2372,39 +2361,6 @@ func setupGracefulShutdown(server *http.Server, cancel context.CancelFunc, serve
 // internalBackendReadyMessage tells the Electron parent that this child owns its listening port.
 const internalBackendReadyMessage = "HEADLAMP_BACKEND_READY"
 
-// Returns the helm.Handler given the config and request. Writes http.NotFound if clusterName is not there.
-func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (*helm.Handler, error) {
-	ctx := r.Context()
-	start := time.Now()
-
-	_, span := telemetry.CreateSpan(ctx, r, "headlamp-server", "getHelmHandler")
-	c.TelemetryHandler.RecordEvent(span, "Get helm handler started")
-
-	defer span.End()
-
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	clusterName := mux.Vars(r)["clusterName"]
-	telemetry.AddSpanAttributes(ctx, attribute.String("clusterName", clusterName))
-
-	helmHandler, err := helm.NewHandler(c.Cache)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"clusterName": clusterName},
-			err, "failed to create helm handler")
-		c.TelemetryHandler.RecordError(span, err, "failed to create helm handler")
-		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "helm handler creation failure"))
-		c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "failure"))
-		http.Error(w, "failed to create helm handler", http.StatusInternalServerError)
-
-		return nil, err
-	}
-
-	c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "success"))
-	c.TelemetryHandler.RecordEvent(span, "Successfully created helm handler")
-
-	return helmHandler, nil
-}
-
 // handleClusterServiceProxy registers a new route for the path serviceproxy/{namespace}/{name}
 // to proxy requests to in-cluster services.
 func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
@@ -2413,172 +2369,6 @@ func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 			serviceproxy.RequestHandler(c.KubeConfigStore, c.shouldUseUnsafeServiceAccountToken(), w, r)
 		}))).Queries("request", "{request}").
 		Methods("GET")
-}
-
-func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
-	router.PathPrefix("/clusters/{clusterName}/helm/{.*}").Handler(
-		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			path := r.URL.Path
-			clusterName := mux.Vars(r)["clusterName"]
-
-			_, span := telemetry.CreateSpan(ctx, r, "helm", "handleClusterHelm",
-				attribute.String("cluster", clusterName),
-			)
-
-			c.TelemetryHandler.RecordEvent(span, "Starting Helm operation request")
-			defer span.End()
-
-			c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
-
-			helmHandler, err := getHelmHandler(c, w, r)
-			if err != nil {
-				c.handleError(w, ctx, span, err, "failed to get helm handler", http.StatusForbidden)
-				return
-			}
-
-			c.dispatchHelmRoute(ctx, span, w, r, path, clusterName, helmHandler)
-		})))
-}
-
-func (c *HeadlampConfig) helmRouteReleaseHandler(
-	ctx context.Context,
-	span trace.Span,
-	r *http.Request,
-	w http.ResponseWriter,
-	clusterName, route, operation string,
-	handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
-) {
-	c.TelemetryHandler.RecordEvent(span, "Executing route",
-		attribute.String("route", route),
-		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
-
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
-		return
-	}
-
-	// Create a copy of the context to avoid modifying the cached context
-	context = context.Copy()
-
-	unsafeUseServiceAccountToken := c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		applyRequestTokenToContext(r, clusterName, context)
-	}
-
-	handler(context.ClientConfig(), w, r)
-}
-
-func (c *HeadlampConfig) helmRouteRepositoryHandler(
-	ctx context.Context,
-	span trace.Span,
-	r *http.Request,
-	w http.ResponseWriter,
-	clusterName, route, operation string,
-	handler func(http.ResponseWriter, *http.Request),
-) {
-	c.TelemetryHandler.RecordEvent(span, "Executing route",
-		attribute.String("route", route),
-		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	unsafeUseServiceAccountToken := err == nil && c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		// fetch token from cookie
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	// if no token present in in-cluster mode, return error
-	if c.UseInCluster && !unsafeUseServiceAccountToken && r.Header.Get("Authorization") == "" {
-		c.handleError(
-			w, ctx, span,
-			errors.New("no authentication token provided"),
-			"failed to get token",
-			http.StatusUnauthorized,
-		)
-
-		return
-	}
-
-	logger.Log(
-		logger.LevelInfo,
-		map[string]string{"route": route},
-		nil,
-		"Dispatching helm repository operation: "+operation,
-	)
-
-	handler(w, r)
-}
-
-func (c *HeadlampConfig) dispatchHelmRoute(
-	ctx context.Context,
-	span trace.Span,
-	w http.ResponseWriter,
-	r *http.Request,
-	path, clusterName string,
-	helmHandler *helm.Handler,
-) {
-	routeReleaseHandler := func(
-		route, operation string,
-		handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
-	) {
-		c.helmRouteReleaseHandler(ctx, span, r, w, clusterName, route, operation, handler)
-	}
-
-	routeRepositoryHandler := func(
-		route, operation string,
-		handler func(http.ResponseWriter, *http.Request),
-	) {
-		c.helmRouteRepositoryHandler(ctx, span, r, w, clusterName, route, operation, handler)
-	}
-
-	switch {
-	case strings.HasSuffix(path, "/releases/list") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases/list", "ListRelease", helmHandler.ListRelease)
-	case strings.HasSuffix(path, "/release/install") && r.Method == http.MethodPost:
-		routeReleaseHandler("/release/install", "InstallRelease", helmHandler.InstallRelease)
-	case strings.HasSuffix(path, "/release/history") && r.Method == http.MethodGet:
-		routeReleaseHandler("/release/history", "GetReleaseHistory", helmHandler.GetReleaseHistory)
-	case strings.HasSuffix(path, "/releases/uninstall") && r.Method == http.MethodDelete:
-		routeReleaseHandler("/releases/uninstall", "UninstallRelease", helmHandler.UninstallRelease)
-	case strings.HasSuffix(path, "/releases/rollback") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/rollback", "RollbackRelease", helmHandler.RollbackRelease)
-	case strings.HasSuffix(path, "/releases/upgrade") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/upgrade", "UpgradeRelease", helmHandler.UpgradeRelease)
-	case strings.HasSuffix(path, "/releases") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases", "GetRelease", helmHandler.GetRelease)
-	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/repositories", "ListRepo", helmHandler.ListRepo)
-	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodPost:
-		routeRepositoryHandler("/repositories", "AddRepo", helmHandler.AddRepo)
-	case strings.HasSuffix(path, "/repositories/remove") && r.Method == http.MethodDelete:
-		routeRepositoryHandler("/repositories/remove", "RemoveRepo", helmHandler.RemoveRepo)
-	case strings.HasSuffix(path, "/repositories/update") && r.Method == http.MethodPut:
-		routeRepositoryHandler("/repositories/update", "UpdateRepository", helmHandler.UpdateRepository)
-	case strings.HasSuffix(path, "/charts") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/charts", "ListCharts", helmHandler.ListCharts)
-	case strings.HasSuffix(path, "/action/status") && r.Method == http.MethodGet:
-		routeReleaseHandler("/action/status", "GetActionStatus", helmHandler.GetActionStatus)
-	default:
-		logger.Log(logger.LevelError, map[string]string{"path": path}, nil, "Unknown helm API route")
-
-		c.TelemetryHandler.RecordEvent(span, "Unknown API route", attribute.String("path", path))
-		span.SetStatus(codes.Error, "Unknown API route")
-		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "unknown_route"))
-
-		http.NotFound(w, r)
-	}
 }
 
 func (c *HeadlampConfig) handleError(w http.ResponseWriter, ctx context.Context,

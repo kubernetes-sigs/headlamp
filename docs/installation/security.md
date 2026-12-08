@@ -74,18 +74,119 @@ Headlamp has two primary deployment models with different trust boundaries:
   loopback, link-local/metadata, or cluster-internal services.
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
-  requests to `<repository>/<chart>` from registered repositories, but does not
-  constrain which HTTP(S) repository URLs (including internal/localhost targets)
-  can be registered, accepts `insecureSkipTLSverify`, and allows a registered
-  repository's index to reference arbitrary chart URLs. Register only trusted
-  HTTPS repositories, keep repository TLS verification enabled, and review
-  charts before installing or upgrading.
+  requests to `<repository>/<chart>` from the caller's registered repositories,
+  but does not constrain which HTTP(S) repository URLs (including
+  internal/localhost targets) can be registered, accepts
+  `insecureSkipTLSverify`, and allows a registered repository's index to
+  reference arbitrary chart URLs. Register only trusted HTTPS repositories, keep
+  repository TLS verification enabled, and review charts before installing or
+  upgrading. See [Helm repositories and authentication](#helm-repositories-and-authentication).
 - **Backstage / iframe embedding (`-backstage-origin`):** By default, Headlamp
   rejects Backstage `window.postMessage` events and does not broadcast
   `HEADLAMP_READY`. Set `-backstage-origin` / `HEADLAMP_CONFIG_BACKSTAGE_ORIGIN`
   (or build-time `REACT_APP_BACKSTAGE_ORIGIN`) to an explicit comma-separated
   list of trusted `http://` or `https://` origins only when embedding Headlamp
   in Backstage.
+
+## Helm repositories and authentication
+
+### Caller verification
+
+In-cluster deployments, OIDC connections, and request-supplied dynamic
+kubeconfigs require a Kubernetes Bearer token, sent as an
+`Authorization: Bearer` header or through the Headlamp login cookie, on every
+Helm route, including read-only routes and action-status polling. Headlamp
+verifies the token with a `SelfSubjectReview` and then runs Helm with only
+that token, so stored kubeconfig credentials are never used on the caller's
+behalf. The cluster must serve `SelfSubjectReview` (`authentication.k8s.io/v1`
+from Kubernetes 1.28, or `v1beta1` from 1.27), the user must be allowed to
+create `selfsubjectreviews`, which the default RBAC policy allows for
+authenticated users, and the connection's API endpoint and any OIDC API proxy
+must be `https://` URLs without embedded credentials.
+
+Helm routes return `401` for a missing, malformed, or invalid credential,
+`403` when Kubernetes denies the caller, `503` when identity verification is
+unavailable, and `400` for connection settings that can't be verified safely,
+such as a plain HTTP endpoint, credentials in a URL, or CA or token file paths
+in a request-supplied kubeconfig. Identity responses are limited to 64 KiB and
+10 seconds; an oversized or stalled response fails closed.
+
+When dynamic clusters are enabled, in-cluster deployments reject Helm requests
+for dynamic clusters with `400`, whether the kubeconfig comes in the
+`KUBECONFIG` header used for stateless clusters or was supplied by an earlier
+request. The desktop app and other servers that don't run in-cluster still
+accept them.
+
+Desktop mode with persisted kubeconfigs and `--unsafe-use-service-account-token`
+keep the previous behavior: they don't verify the caller and use one shared
+repository store.
+
+### Repository stores
+
+Each verified user gets a private repository store for each connection. The
+store is keyed by the username and the connection's details: its context name
+and source, kubeconfig path, API server, proxy and TLS settings (including CA
+contents), and OIDC issuer, client, and API proxy. Changing any of these, for
+example renaming a cluster, moving a kubeconfig, or rotating a CA, selects a
+new, empty store, so repository credentials are never reused across trust
+authorities. Headlamp doesn't migrate or delete old stores; an administrator
+can remove an old store's directory once nobody uses it.
+
+Stores with saved repositories are kept. Stores without any, including ones
+left behind by failed requests, are reclaimed when space is needed. While the
+repository templates described below are set, operator-trusted stores are
+always kept, so repositories a user removed don't come back.
+Operator-trusted connections use the store limit below as a soft target;
+request-supplied dynamic connections use it as a hard limit and reject new
+identities once stores with saved repositories fill it. Store files and
+directories are private to the Headlamp process.
+
+To give users default repositories, mount a trusted `repositories.yaml` and
+its downloaded `*-index.yaml` files, then set both
+`HEADLAMP_HELM_REPOSITORY_TEMPLATE_CONFIG` and
+`HEADLAMP_HELM_REPOSITORY_TEMPLATE_CACHE`. Headlamp copies them into each new
+store for operator-trusted connections; stores for request-supplied dynamic
+kubeconfigs start empty. Templates are copied only when a store is created, so
+later template changes, including rotated credentials, don't reach existing
+stores. If the templates can't be read or are invalid, creating a store fails.
+Don't point these variables at shared, user-writable Helm paths.
+
+A repository URL update downloads the replacement index first and keeps the
+old URL and index if that fails. When a repository sets a CA file, that file
+replaces the system roots for that repository. Every index download is
+bounded in size and time before Helm parses it; a repository whose index
+exceeds the limit can't be added or updated, so serve oversized catalogs from
+a curated mirror.
+
+When the action-status route is polled without a `namespace`, Headlamp returns
+the most recently updated status for that release and action from the
+caller's own scope.
+
+### Upgrading
+
+After upgrading, in-cluster, OIDC, and dynamic-kubeconfig users no longer see
+the shared `repositories.yaml` that the Headlamp process used before. To keep
+offering those repositories, review the file first, since earlier versions let
+unauthenticated callers change it in in-cluster deployments. Then copy it and
+its `*-index.yaml` cache to an administrator-owned location and set the two
+template variables above before rolling out.
+
+### Limits
+
+| Limit                                    | Value                                                                                       |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Repository stores                        | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
+| Repositories per dynamic store           | 16                                                                                          |
+| Index size                               | 32 MiB; 8 MiB in dynamic stores                                                             |
+| Index cache per dynamic store            | 32 MiB                                                                                      |
+| `repositories.yaml` per dynamic store    | 256 KiB                                                                                     |
+| Repository add or update request body    | 64 KiB                                                                                      |
+| Index download timeout                   | 120 s; 30 s in dynamic stores                                                               |
+| Chart preparation for install or upgrade | 120 s, including dependencies                                                               |
+| Concurrent chart preparations            | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
+| Concurrent repository snapshots          | 8; callers wait up to 30 s for a slot                                                       |
+| Template file size                       | 32 MiB                                                                                      |
+| Action status retention                  | 20 minutes                                                                                  |
 
 ## Plugins and release verification
 
