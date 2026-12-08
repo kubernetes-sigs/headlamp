@@ -69,10 +69,12 @@ export default function StorageClassDetails(props: { name?: string; cluster?: st
           {
             name: t('Reclaim Policy'),
             value: item.reclaimPolicy,
+            hide: !item.reclaimPolicy,
           },
           {
             name: t('Binding Mode'),
             value: item.volumeBindingMode,
+            hide: !item.volumeBindingMode,
           },
           {
             name: t('Allowed Topologies'),
