@@ -1209,7 +1209,9 @@ const (
 	// maxClientMessageBytes is the largest message the multiplexer accepts from
 	// a client WebSocket. Client messages only carry routing fields and the
 	// small request payload to forward, so 1 MiB, the same bound as other
-	// Headlamp API request bodies, leaves ample room.
+	// Headlamp API request bodies, leaves ample room. Keep client messages
+	// small because the frontend reconnects after a close and could otherwise
+	// resend an oversized subscription.
 	maxClientMessageBytes int64 = 1024 * 1024
 )
 
