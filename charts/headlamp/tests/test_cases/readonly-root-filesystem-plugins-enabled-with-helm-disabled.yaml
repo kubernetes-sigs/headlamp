@@ -1,0 +1,9 @@
+config:
+  enableHelm: false
+pluginsManager:
+  enabled: true
+  configContent: |
+    plugins:
+      - name: test
+securityContext:
+  readOnlyRootFilesystem: true
