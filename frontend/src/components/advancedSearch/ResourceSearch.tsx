@@ -135,7 +135,7 @@ export function ResourceSearch({
     // When there's no query
     rawQuery.trim().length === 0 ||
     // Or results are not ready yet
-    (deferredResults.items.length === 0 && deferredResults.query !== rawQuery);
+    deferredResults.query !== rawQuery;
 
   function handleEditorWillMount(monaco: Monaco) {
     monaco.languages.typescript.javascriptDefaults.setCompilerOptions({

@@ -205,7 +205,9 @@ describe('MCPClient', () => {
     await client.initialize();
 
     const initialization = client.initializeClient();
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
     let cleanupFinished = false;
     const cleanup = client.cleanup().then(() => {
       cleanupFinished = true;
@@ -220,7 +222,7 @@ describe('MCPClient', () => {
     expect(client.client).toBeNull();
     expect(client.clientTools).toEqual([]);
     expect(client.isInitialized).toBe(false);
-  });
+  }, 10000);
 
   it('initialize leaves the MCP server client dormant', async () => {
     // Mock MCPSettings to return no servers

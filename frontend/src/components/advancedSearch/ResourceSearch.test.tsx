@@ -103,16 +103,16 @@ function makeItem(ctor: any, name: string, apiVersion: string): KubeObject {
   );
 }
 
-function renderSearch() {
+function renderSearch(rawQuery = 'true') {
   const queryClient = new QueryClient();
-  return render(
+  const search = (query: string) => (
     <QueryClientProvider client={queryClient}>
       <TestContext>
         <ThemeProvider theme={theme}>
           <ResourceSearch
             resources={[builtinPodResource, crdPodResource, vpaResource]}
             selectedClusters={['test-cluster']}
-            rawQuery="true"
+            rawQuery={query}
             maxItemsPerResource={100}
             refetchIntervalMs={60000}
             setRawQuery={() => {}}
@@ -121,6 +121,8 @@ function renderSearch() {
       </TestContext>
     </QueryClientProvider>
   );
+  const view = render(search(rawQuery));
+  return { ...view, updateQuery: (query: string) => view.rerender(search(query)) };
 }
 
 describe('ResourceSearch result-link eligibility (issue #7321)', () => {
@@ -177,5 +179,13 @@ describe('ResourceSearch result-link eligibility (issue #7321)', () => {
       'href',
       expectedVpaHref
     );
+  });
+
+  it('hides nonempty results while a different query is pending', async () => {
+    const view = renderSearch();
+    await waitFor(() => expect(screen.getByText('matched-pod')).toBeInTheDocument());
+
+    view.updateQuery('false');
+    expect(screen.queryByText('matched-pod')).not.toBeInTheDocument();
   });
 });
