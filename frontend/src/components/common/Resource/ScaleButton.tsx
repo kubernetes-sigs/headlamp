@@ -129,7 +129,6 @@ const Input = styled(OutlinedInput)({
 
 function ScaleDialog(props: ScaleDialogProps) {
   const { open, resource, onClose, onSave } = props;
-  const [numReplicas, setNumReplicas] = React.useState<number>(getNumReplicas());
   const { t } = useTranslation(['translation']);
   const theme = useTheme();
   const desiredNumReplicasLabel = 'desired-number-replicas-label';
@@ -137,14 +136,16 @@ function ScaleDialog(props: ScaleDialogProps) {
   const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.SCALE_RESOURCE);
 
   function getNumReplicas() {
-    if (!('spec' in resource)) {
+    if (!('spec' in resource) || resource.spec?.replicas === undefined) {
       return -1;
     }
 
-    return parseInt(resource.spec.replicas);
+    const parsed = parseInt(resource.spec.replicas, 10);
+    return isNaN(parsed) ? -1 : parsed;
   }
 
   const currentNumReplicas = getNumReplicas();
+  const [numReplicas, setNumReplicas] = React.useState<number>(Math.max(0, currentNumReplicas));
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
