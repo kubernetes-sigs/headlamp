@@ -61,6 +61,10 @@ export function ClusterNameEditor({
     }
   }, [cluster, clusterSettings.currentName]);
 
+  React.useEffect(() => {
+    setCustomNameInUse(false);
+  }, [cluster]);
+
   const clusterInfo = (clusterConf && clusterConf[cluster || '']) || null;
   const source = clusterInfo?.meta_data?.source;
   const originalName = clusterInfo?.meta_data?.originalName;
