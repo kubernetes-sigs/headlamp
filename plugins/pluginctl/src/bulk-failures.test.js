@@ -37,6 +37,8 @@ for (const parallel of [false, true]) {
         const callback = callbackKind === 'absent' ? null
           : callbackKind === 'quiet' ? () => {} : event => events.push(event);
         const fetchMock = jest.spyOn(global, 'fetch');
+        // Every request in these cases fails, so skip fetchWithRetry's backoff delays.
+        jest.spyOn(global, 'setTimeout').mockImplementation(cb => cb());
         if (failure === 'metadata') {
           fetchMock.mockRejectedValue(new Error('Metadata unavailable'));
         } else {
