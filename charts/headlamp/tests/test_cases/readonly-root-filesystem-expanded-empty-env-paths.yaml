@@ -1,0 +1,7 @@
+config:
+  enableHelm: true
+env:
+  - name: EMPTY
+    value: ""
+  - name: HELM_CACHE_HOME
+    value: "$(EMPTY)"

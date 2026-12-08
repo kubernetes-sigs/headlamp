@@ -1,0 +1,10 @@
+securityContext:
+  readOnlyRootFilesystem: true
+
+volumeMounts:
+  - name: custom-data
+    mountPath: /var/lib/headlamp-custom
+
+volumes:
+  - name: custom-data
+    emptyDir: {}

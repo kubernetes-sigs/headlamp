@@ -1,0 +1,9 @@
+config:
+  enableHelm: true
+env:
+  - name: XDG_CONFIG_HOME
+    value: /var/lib/headlamp/config
+  - name: XDG_CACHE_HOME
+    value: /var/lib/headlamp/cache
+  - name: XDG_DATA_HOME
+    value: /var/lib/headlamp/data
