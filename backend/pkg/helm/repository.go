@@ -942,6 +942,17 @@ func newConfiguredChartRepositoryWithTimeout(
 	return chartRepo, nil
 }
 
+// downloadRepositoryIndex downloads an index and returns a stable,
+// user-facing error on failure; the details are logged.
+func downloadRepositoryIndex(chartRepo *repo.ChartRepository, entry *repo.Entry) (string, error) {
+	indexPath, err := chartRepo.DownloadIndexFile()
+	if err != nil {
+		return "", newRepositoryIndexError(entry, err)
+	}
+
+	return indexPath, nil
+}
+
 // boundedRepositoryGetter bounds index bytes and request duration before Helm
 // materializes untrusted repository state.
 type boundedRepositoryGetter struct {
@@ -1094,10 +1105,10 @@ func refreshDependencyRepositoryIndexesWithDeadline(
 
 		chartRepository, err := newConfiguredChartRepositoryWithTimeout(entry, settings, timeout)
 		if err != nil {
-			return err
+			return newRepositoryIndexError(entry, err)
 		}
 
-		if _, err := chartRepository.DownloadIndexFile(); err != nil {
+		if _, err := downloadRepositoryIndex(chartRepository, entry); err != nil {
 			return err
 		}
 	}
@@ -1246,10 +1257,10 @@ func refreshGeneratedDependencyRepositoryIndexes(
 
 		chartRepository, err := newConfiguredChartRepositoryWithTimeout(entry, settings, timeout)
 		if err != nil {
-			return err
+			return newRepositoryIndexError(entry, err)
 		}
 
-		if _, err := chartRepository.DownloadIndexFile(); err != nil {
+		if _, err := downloadRepositoryIndex(chartRepository, entry); err != nil {
 			return err
 		}
 	}
@@ -1431,10 +1442,10 @@ func prepareRepositoryEntry(
 func publishNewRepository(entry *repo.Entry, repoFile *repo.File, settings *cli.EnvSettings) error {
 	chartRepo, err := newConfiguredChartRepository(entry, settings)
 	if err != nil {
-		return err
+		return newRepositoryIndexError(entry, err)
 	}
 
-	indexPath, err := chartRepo.DownloadIndexFile()
+	indexPath, err := downloadRepositoryIndex(chartRepo, entry)
 	if err != nil {
 		return err
 	}
@@ -1500,6 +1511,16 @@ func addRepository(request AddUpdateRepoRequest, settings *cli.EnvSettings) erro
 	return nil
 }
 
+// requestSecrets returns the credentials in request that must never be logged.
+func requestSecrets(request AddUpdateRepoRequest) []string {
+	entry := &repo.Entry{URL: request.URL}
+	if request.Password != nil {
+		entry.Password = *request.Password
+	}
+
+	return entrySecrets(entry)
+}
+
 // writeJSONResponse encodes data as JSON and writes it to w with the given
 // HTTP status. Encoding is buffered so errors are caught before headers are
 // sent.
@@ -1508,7 +1529,7 @@ func writeJSONResponse(w http.ResponseWriter, status int, data interface{}) {
 
 	if err := json.NewEncoder(&buf).Encode(data); err != nil {
 		logger.Log(logger.LevelError, nil, err, "encoding response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to encode response", http.StatusInternalServerError)
 
 		return
 	}
@@ -1522,8 +1543,9 @@ func writeJSONResponse(w http.ResponseWriter, status int, data interface{}) {
 }
 
 // AddRepo validates and atomically adds or replaces a repository in the
-// handler's store. It returns 400 for an invalid payload and 500 if locking,
-// index download, or persistence fails; successful requests return 200 JSON.
+// handler's store. It returns 400 for an invalid payload, 502 if the index
+// can't be downloaded or parsed, and other failures through
+// writeRepositoryError; successful requests return 200 JSON.
 func (h *Handler) AddRepo(w http.ResponseWriter, r *http.Request) {
 	var request AddUpdateRepoRequest
 
@@ -1552,7 +1574,7 @@ func (h *Handler) AddRepo(w http.ResponseWriter, r *http.Request) {
 
 	err = addRepository(request, h.EnvSettings)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeRepositoryError(w, err, requestSecrets(request)...)
 		return
 	}
 
@@ -1656,7 +1678,7 @@ func publicRepositoryURL(rawURL string) string {
 func (h *Handler) ListRepo(w http.ResponseWriter, r *http.Request) {
 	repositories, err := listRepositories(h.EnvSettings)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeRepositoryError(w, err)
 		return
 	}
 
@@ -1734,7 +1756,8 @@ func RemoveRepository(name string, settings *cli.EnvSettings) error {
 }
 
 // RemoveRepo removes the repository named by the required name query parameter.
-// It maps an absent repository to 404 and reports persistence failures as 500.
+// It maps an absent repository to 404 and other failures through
+// writeRepositoryError.
 func (h *Handler) RemoveRepo(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	if name == "" {
@@ -1744,13 +1767,7 @@ func (h *Handler) RemoveRepo(w http.ResponseWriter, r *http.Request) {
 
 	err := RemoveRepository(name, h.EnvSettings)
 	if err != nil {
-		if errors.Is(err, errRepositoryNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-
+		writeRepositoryError(w, err)
 		return
 	}
 
@@ -1838,10 +1855,10 @@ func commitUpdatedRepository(
 
 	chartRepo, err := newConfiguredChartRepository(updated, &stagedSettings)
 	if err != nil {
-		return err
+		return newRepositoryIndexError(updated, err)
 	}
 
-	if _, err := chartRepo.DownloadIndexFile(); err != nil {
+	if _, err := downloadRepositoryIndex(chartRepo, updated); err != nil {
 		return err
 	}
 
@@ -1994,13 +2011,7 @@ func (h *Handler) UpdateRepository(w http.ResponseWriter, r *http.Request) {
 
 	err = updateRepositoryWithRequest(request, h.EnvSettings)
 	if err != nil {
-		if errors.Is(err, errRepositoryNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-
+		writeRepositoryError(w, err, requestSecrets(request)...)
 		return
 	}
 

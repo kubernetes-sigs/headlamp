@@ -17,17 +17,29 @@ limitations under the License.
 package helm
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/action"
+	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -351,4 +363,415 @@ func TestRepositoryErrorLogsOmitQueryWithSpaces(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Contains(t, entries[0].String(), "https://charts.example/index.yaml")
 	assertLogsOmit(t, entries, inQuery)
+}
+
+// unresolvableHostURL has a 64-byte label, which isn't a valid domain name,
+// so the resolver rejects it locally without sending a DNS query.
+var unresolvableHostURL = "http://" + strings.Repeat("a", 64) + ".invalid/"
+
+func callRepositoryHandler(
+	t *testing.T,
+	handler func(http.ResponseWriter, *http.Request),
+	method, name, repositoryURL string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+
+	return callRepositoryHandlerWithBody(t, handler, method, map[string]string{"name": name, "url": repositoryURL})
+}
+
+func callRepositoryHandlerWithBody(
+	t *testing.T,
+	handler func(http.ResponseWriter, *http.Request),
+	method string,
+	fields map[string]string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+
+	body, err := json.Marshal(fields)
+	require.NoError(t, err)
+
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		method,
+		"/clusters/minikube/helm/repositories",
+		bytes.NewReader(body),
+	)
+	rr := httptest.NewRecorder()
+	handler(rr, req)
+
+	return rr
+}
+
+func callAddRepo(t *testing.T, settings *cli.EnvSettings, name, repositoryURL string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	h := &Handler{EnvSettings: settings}
+
+	return callRepositoryHandler(t, h.AddRepo, http.MethodPost, name, repositoryURL)
+}
+
+func callUpdateRepo(t *testing.T, settings *cli.EnvSettings, name, repositoryURL string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	h := &Handler{EnvSettings: settings}
+
+	return callRepositoryHandler(t, h.UpdateRepository, http.MethodPut, name, repositoryURL)
+}
+
+func newStaticRepositoryServer(t *testing.T, status int, body []byte) *httptest.Server {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func closedServerURL(t *testing.T) string {
+	t.Helper()
+
+	var listenConfig net.ListenConfig
+
+	listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	address := listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	return "http://" + address
+}
+
+type indexFailureCase struct {
+	name  string
+	setup func(t *testing.T) (repositoryURL, caFile string)
+}
+
+//nolint:funlen // One table covers each kind of index failure.
+func indexFailureCases() []indexFailureCase {
+	return []indexFailureCase{
+		{
+			name: "not a Helm index",
+			setup: func(t *testing.T) (string, string) {
+				return newStaticRepositoryServer(t, http.StatusOK, []byte("foo: bar\nbaz: qux\n")).URL, ""
+			},
+		},
+		{
+			name: "not YAML",
+			setup: func(t *testing.T) (string, string) {
+				return newStaticRepositoryServer(t, http.StatusOK, []byte{0x00, 0xff, 0x7b, 0x3a, 0x5b}).URL, ""
+			},
+		},
+		{
+			name: "HTTP 404",
+			setup: func(t *testing.T) (string, string) {
+				return newStaticRepositoryServer(t, http.StatusNotFound, nil).URL, ""
+			},
+		},
+		{
+			name: "HTTP 500",
+			setup: func(t *testing.T) (string, string) {
+				return newStaticRepositoryServer(t, http.StatusInternalServerError, nil).URL, ""
+			},
+		},
+		{
+			name: "connection failure",
+			setup: func(t *testing.T) (string, string) {
+				return closedServerURL(t), ""
+			},
+		},
+		{
+			name: "timeout",
+			setup: func(t *testing.T) (string, string) {
+				previous := generalRepositoryIndexDownloadTimeout
+				generalRepositoryIndexDownloadTimeout = 50 * time.Millisecond
+
+				t.Cleanup(func() { generalRepositoryIndexDownloadTimeout = previous })
+
+				server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(5 * time.Second):
+					}
+				}))
+				t.Cleanup(server.Close)
+
+				return server.URL, ""
+			},
+		},
+		{
+			name: "oversized index",
+			setup: func(t *testing.T) (string, string) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Length", strconv.FormatInt(maxRepositoryIndexBytes+1, 10))
+					w.WriteHeader(http.StatusOK)
+				}))
+				t.Cleanup(server.Close)
+
+				return server.URL, ""
+			},
+		},
+		{
+			name: "unresolvable host",
+			setup: func(_ *testing.T) (string, string) {
+				return unresolvableHostURL, ""
+			},
+		},
+		{
+			name: "missing CA file",
+			setup: func(t *testing.T) (string, string) {
+				validIndex := []byte("apiVersion: v1\nentries: {}\n")
+
+				return newStaticRepositoryServer(t, http.StatusOK, validIndex).URL,
+					filepath.Join(t.TempDir(), "missing-ca.pem")
+			},
+		},
+	}
+}
+
+// seedRepositoryEntry writes entry directly so fields that requests can't set,
+// such as CAFile, are present before the handler runs.
+func seedRepositoryEntry(t *testing.T, settings *cli.EnvSettings, entry *repo.Entry) {
+	t.Helper()
+
+	repoFile := repo.NewFile()
+	repoFile.Update(entry)
+	require.NoError(t, repoFile.WriteFile(settings.RepositoryConfig, defaultNewConfigFileMode))
+}
+
+func assertStandardIndexFailure(t *testing.T, rr *httptest.ResponseRecorder) {
+	t.Helper()
+
+	assert.Equal(t, http.StatusBadGateway, rr.Code)
+	assert.Regexp(t, indexFailureBody, rr.Body.String())
+}
+
+func TestAddRepoReturnsStandardErrorForIndexFailures(t *testing.T) {
+	for _, tc := range indexFailureCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := newIsolatedEnvSettings(t)
+			repositoryURL, caFile := tc.setup(t)
+
+			if caFile != "" {
+				seedRepositoryEntry(t, settings, &repo.Entry{Name: "example", URL: repositoryURL, CAFile: caFile})
+			}
+
+			assertStandardIndexFailure(t, callAddRepo(t, settings, "example", repositoryURL))
+		})
+	}
+}
+
+func TestUpdateRepositoryReturnsStandardErrorForIndexFailures(t *testing.T) {
+	for _, tc := range indexFailureCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := newIsolatedEnvSettings(t)
+			repositoryURL, caFile := tc.setup(t)
+			seedRepositoryEntry(t, settings, &repo.Entry{
+				Name:   "example",
+				URL:    repositoryURL,
+				CAFile: caFile,
+			})
+
+			assertStandardIndexFailure(t, callUpdateRepo(t, settings, "example", repositoryURL))
+		})
+	}
+}
+
+func TestRepositoryRoutesKeepValidationAndNotFoundMessages(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+
+	rr := callAddRepo(t, settings, "../x", "https://example.com")
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Equal(t, "name must not contain path separators or '..'\n", rr.Body.String())
+
+	rr = callUpdateRepo(t, settings, "missing", "https://example.com")
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Equal(t, "repository not found\n", rr.Body.String())
+
+	h := &Handler{EnvSettings: settings}
+	removeReq := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodDelete,
+		"/clusters/minikube/helm/repositories/remove?name=missing",
+		nil,
+	)
+	removeRR := httptest.NewRecorder()
+	h.RemoveRepo(removeRR, removeReq)
+	assert.Equal(t, http.StatusNotFound, removeRR.Code)
+	assert.Equal(t, "repository not found\n", removeRR.Body.String())
+
+	server := newStaticRepositoryServer(t, http.StatusOK, []byte("apiVersion: v1\nentries: {}\n"))
+	rr = callAddRepo(t, settings, "example", server.URL)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"message":"success"}`, rr.Body.String())
+}
+
+func TestRepositoryRoutesUseReferenceForUnexpectedErrors(t *testing.T) {
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, os.WriteFile(settings.RepositoryConfig, []byte(":::invalid-yaml"), 0o600))
+
+	h := &Handler{EnvSettings: settings}
+	listRR := httptest.NewRecorder()
+	h.ListRepo(listRR, httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/minikube/helm/repositories",
+		nil,
+	))
+	assert.Equal(t, http.StatusInternalServerError, listRR.Code)
+	assert.Regexp(t, repositoryFailureBody, listRR.Body.String())
+
+	rr := callUpdateRepo(t, settings, "example", "https://example.com")
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Regexp(t, repositoryFailureBody, rr.Body.String())
+}
+
+func TestRepositoryErrorsUseReferenceIDs(t *testing.T) {
+	logs := captureLogs(t)
+	settings := newIsolatedEnvSettings(t)
+	server := newStaticRepositoryServer(t, http.StatusNotFound, nil)
+
+	rr := callAddRepo(t, settings, "example", server.URL)
+	assertStandardIndexFailure(t, rr)
+
+	reference := regexp.MustCompile(`reference: ([0-9a-f]{16})`).FindStringSubmatch(rr.Body.String())[1]
+
+	var matching []capturedLogEntry
+
+	for _, entry := range logs() {
+		if entry.fields["reference"] == reference {
+			matching = append(matching, entry)
+		}
+	}
+
+	require.Len(t, matching, 1)
+	assert.Equal(t, "repository index download failed", matching[0].msg)
+	assert.Equal(t, "http_or_parse", matching[0].fields["reason"])
+	assert.Equal(t, "example", matching[0].fields["repository"])
+	assert.Equal(t, server.URL, matching[0].fields["url"])
+
+	cause, ok := matching[0].err.(error)
+	require.True(t, ok)
+
+	var indexErr *RepositoryIndexError
+	assert.NotErrorAs(t, cause, &indexErr)
+	assert.Contains(t, cause.Error(), "404 Not Found")
+}
+
+// newDependencyChart writes an unpacked chart whose only dependency uses
+// dependencyURL, so loading it refreshes that repository's index.
+func newDependencyChart(t *testing.T, dependencyURL string) string {
+	t.Helper()
+
+	chartPath := filepath.Join(t.TempDir(), "parent")
+	require.NoError(t, os.MkdirAll(chartPath, privateRepositoryFolderMode))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(chartPath, "Chart.yaml"),
+		[]byte(fmt.Sprintf(
+			"apiVersion: v2\nname: parent\nversion: 1.0.0\ndependencies:\n"+
+				"- name: child\n  version: 1.0.0\n  repository: %s\n",
+			dependencyURL,
+		)),
+		privateRepositoryFileMode,
+	))
+
+	return chartPath
+}
+
+func newDependencyTestHandler(t *testing.T) *Handler {
+	t.Helper()
+
+	settings := newIsolatedEnvSettings(t)
+	require.NoError(t, repo.NewFile().WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+	h := &Handler{
+		Cache:                cache.New[interface{}](),
+		EnvSettings:          settings,
+		chartDownloadOwnerID: "owner",
+	}
+	require.NoError(t, h.setReleaseStatusForNamespace("install", "team-a", "release", processing, nil))
+
+	return h
+}
+
+func loadDependencyChart(t *testing.T, h *Handler, chartPath string) error {
+	t.Helper()
+
+	_, err := h.getChartForNamespace(
+		"install",
+		"team-a",
+		chartPath,
+		"release",
+		action.ChartPathOptions{},
+		true,
+		h.EnvSettings,
+	)
+
+	return err
+}
+
+func TestDependencyRefreshFailureUsesStandardMessage(t *testing.T) {
+	server := newStaticRepositoryServer(t, http.StatusOK, []byte("foo: bar\n"))
+	h := newDependencyTestHandler(t)
+
+	var indexErr *RepositoryIndexError
+	require.ErrorAs(t, loadDependencyChart(t, h, newDependencyChart(t, server.URL)), &indexErr)
+
+	status, err := h.getReleaseStatusForNamespace("install", "team-a", "release")
+	require.NoError(t, err)
+	assert.Equal(t, failed, status.Status)
+	require.NotNil(t, status.Err)
+	assert.Regexp(t, `failed to download or parse the repository index \(reference: [0-9a-f]{16}\)$`, *status.Err)
+	assert.NotContains(t, *status.Err, "foo")
+}
+
+func TestDependencyRefreshLogsOmitCredentials(t *testing.T) {
+	const inURL = "value-in-dependency-url"
+
+	logs := captureLogs(t)
+	server := newStaticRepositoryServer(t, http.StatusNotFound, nil)
+	dependencyURL := strings.Replace(server.URL, "://", "://alice:"+inURL+"@", 1)
+	h := newDependencyTestHandler(t)
+
+	var indexErr *RepositoryIndexError
+	require.ErrorAs(t, loadDependencyChart(t, h, newDependencyChart(t, dependencyURL)), &indexErr)
+	assertLogsOmit(t, logs(), inURL)
+}
+
+func TestRepositoryRouteLogsOmitCredentials(t *testing.T) {
+	const (
+		inURL       = "value-in-url-1"
+		inQuery     = "value-in-query-2"
+		inBasicAuth = "value-in-basic-auth-3"
+	)
+
+	logs := captureLogs(t)
+
+	for _, tc := range indexFailureCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			repositoryURL, caFile := tc.setup(t)
+			credentialURL := strings.Replace(repositoryURL, "://", "://alice:"+inURL+"@", 1) + "?token=" + inQuery
+			body := map[string]string{"name": "example", "url": credentialURL, "password": inBasicAuth}
+
+			addSettings := newIsolatedEnvSettings(t)
+			if caFile != "" {
+				seedRepositoryEntry(t, addSettings, &repo.Entry{Name: "example", URL: credentialURL, CAFile: caFile})
+			}
+
+			addHandler := &Handler{EnvSettings: addSettings}
+			assertStandardIndexFailure(t, callRepositoryHandlerWithBody(t, addHandler.AddRepo, http.MethodPost, body))
+
+			updateSettings := newIsolatedEnvSettings(t)
+			seedRepositoryEntry(t, updateSettings, &repo.Entry{Name: "example", URL: credentialURL, CAFile: caFile})
+
+			updateHandler := &Handler{EnvSettings: updateSettings}
+			assertStandardIndexFailure(t, callRepositoryHandlerWithBody(
+				t, updateHandler.UpdateRepository, http.MethodPut, body,
+			))
+		})
+	}
+
+	assertLogsOmit(t, logs(), inURL, inQuery, inBasicAuth)
 }
