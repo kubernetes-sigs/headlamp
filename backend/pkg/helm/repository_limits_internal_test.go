@@ -499,6 +499,32 @@ func TestRepositoryFailureLimiterRejectsNewKeysWhenFull(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestRepositoryFailureLimitSkipsLocalDependencies(t *testing.T) {
+	setRepositoryFailureLimits(t, rate.Every(time.Hour), 1)
+
+	h := newDependencyTestHandler(t)
+	limiter := repoFailures.Load()
+
+	finish, err := limiter.begin(h.failureLimitKey())
+	require.NoError(t, err)
+	finish(true)
+
+	_, err = limiter.begin(h.failureLimitKey())
+	require.ErrorIs(t, err, errTooManyRepositoryFailures)
+
+	chartPath := newDependencyChart(t, "file://../child")
+	childPath := filepath.Join(filepath.Dir(chartPath), "child")
+	require.NoError(t, os.MkdirAll(childPath, privateRepositoryFolderMode))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(childPath, "Chart.yaml"),
+		[]byte("apiVersion: v2\nname: child\nversion: 1.0.0\n"),
+		privateRepositoryFileMode,
+	))
+
+	require.NoError(t, loadDependencyChart(t, h, chartPath))
+	assert.FileExists(t, filepath.Join(chartPath, "charts", "child-1.0.0.tgz"))
+}
+
 func TestRepositoryFailuresUseSameResponseShape(t *testing.T) {
 	setRepositoryFailureLimits(t, rate.Every(time.Hour), 100)
 

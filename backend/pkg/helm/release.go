@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -992,6 +993,8 @@ func (h *Handler) updateChartDependencies(
 	}
 
 	manager := &downloader.Manager{
+		// Helm writes progress to Out and panics if it is nil.
+		Out:        io.Discard,
 		ChartPath:  chartPath,
 		Keyring:    chartPathOptions.Keyring,
 		SkipUpdate: true,
