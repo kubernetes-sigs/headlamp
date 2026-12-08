@@ -34,6 +34,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -291,10 +292,34 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 		os.Exit(1)
 	}
 
+	if conf.EnableHelm {
+		if err := configureHelmRepositoryFailureLimits(conf); err != nil {
+			logger.Log(logger.LevelError, nil, err, "configuring Helm repository failure limits")
+			os.Exit(1)
+		}
+	}
+
 	return &HeadlampConfig{
 		HeadlampConfig:    cfg,
 		compiledProxyURLs: compiledProxyURLs,
 	}
+}
+
+// applyHelmRepositoryFailureLimits is a variable so tests can check which
+// limits the server applies at startup.
+var applyHelmRepositoryFailureLimits = helm.ConfigureRepositoryFailureLimits
+
+// configureHelmRepositoryFailureLimits applies the configured limits on failed
+// Helm repository index fetches.
+func configureHelmRepositoryFailureLimits(conf *config.Config) error {
+	limit, err := config.ParseHelmRepositoryFailureRate(conf.HelmRepositoryFailureRate)
+	if err != nil {
+		return err
+	}
+
+	applyHelmRepositoryFailureLimits(limit, conf.HelmRepositoryFailureBurst, conf.HelmRepositoryFailureDelay)
+
+	return nil
 }
 
 // loadAdminSettings reads and validates the admin settings JSON file.

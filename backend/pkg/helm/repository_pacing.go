@@ -23,14 +23,14 @@ import (
 	"math/big"
 	"sync/atomic"
 	"time"
-)
 
-const defaultRepositoryFailureDelay = time.Second
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
+)
 
 var (
 	// repositoryFailureDelay is the minimum response time for failed index
 	// fetches, in nanoseconds. It's atomic so it can be changed while serving.
-	repositoryFailureDelay = newAtomicDuration(defaultRepositoryFailureDelay)
+	repositoryFailureDelay = newAtomicDuration(config.DefaultHelmRepositoryFailureDelay)
 	// repositoryFailureJitter is changed only by tests.
 	repositoryFailureJitter = 250 * time.Millisecond
 )

@@ -556,3 +556,27 @@ func TestRepositoryFailuresUseSameResponseShape(t *testing.T) {
 		assert.Equal(t, wantHeaderKeys, headerKeys)
 	}
 }
+
+func TestConfigureRepositoryFailureLimits(t *testing.T) {
+	setRepositoryFailureLimits(t, rate.Every(time.Hour), 1)
+
+	finish, err := repoFailures.Load().begin("key")
+	require.NoError(t, err)
+	finish(true)
+
+	ConfigureRepositoryFailureLimits(rate.Limit(2), 4, 3*time.Second)
+
+	limiter := repoFailures.Load()
+	assert.InDelta(t, 2, float64(limiter.limit), 0)
+	assert.Equal(t, 4, limiter.burst)
+	assert.Equal(t, int64(3*time.Second), repositoryFailureDelay.Load())
+
+	for range 4 {
+		finish, err := limiter.begin("key")
+		require.NoError(t, err)
+		finish(true)
+	}
+
+	_, err = limiter.begin("key")
+	require.ErrorIs(t, err, errTooManyRepositoryFailures)
+}

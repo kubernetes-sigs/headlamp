@@ -21,12 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"golang.org/x/time/rate"
-)
-
-const (
-	defaultRepositoryFailureInterval = 6 * time.Second // 10 per minute
-	defaultRepositoryFailureBurst    = 5
 )
 
 // errTooManyRepositoryFailures and errTooManyRepositoryRequests refuse an
@@ -47,8 +43,8 @@ var (
 	// repoFailures is replaced as a whole when the limits change, so requests
 	// always see a consistent rate and burst.
 	repoFailures = newAtomicLimiter(newRepositoryFailureLimiter(
-		rate.Every(defaultRepositoryFailureInterval),
-		defaultRepositoryFailureBurst,
+		defaultRepositoryFailureRate(),
+		config.DefaultHelmRepositoryFailureBurst,
 	))
 	// repositoryLimiterMax is changed only by tests.
 	repositoryLimiterMax = 10000
@@ -89,6 +85,26 @@ func newRepositoryFailureLimiter(limit rate.Limit, burst int) *repositoryFailure
 		burst:   burst,
 		entries: map[string]*failureLimiterEntry{},
 	}
+}
+
+// ConfigureRepositoryFailureLimits sets the per-store rate and burst of failed
+// repository index fetches and their minimum response time (0 disables it).
+// It's safe to call while serving; every budget starts again from full.
+func ConfigureRepositoryFailureLimits(limit rate.Limit, burst int, delay time.Duration) {
+	repoFailures.Store(newRepositoryFailureLimiter(limit, burst))
+	repositoryFailureDelay.Store(int64(delay))
+}
+
+// defaultRepositoryFailureRate parses the default rate from pkg/config, which
+// owns the defaults for these limits.
+func defaultRepositoryFailureRate() rate.Limit {
+	limit, err := config.ParseHelmRepositoryFailureRate(config.DefaultHelmRepositoryFailureRate)
+	if err != nil {
+		// The default is a constant covered by the config tests.
+		panic(err)
+	}
+
+	return limit
 }
 
 func newAtomicLimiter(limiter *repositoryFailureLimiter) *atomic.Pointer[repositoryFailureLimiter] {
