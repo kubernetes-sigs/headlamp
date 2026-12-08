@@ -144,4 +144,24 @@ describe('DeploymentsList column definitions and renderers', () => {
     expect(podsCol.render(quotaLimited)).toBe('1/3');
     expect(podsCol.getValue(quotaLimited)).toBe(1);
   });
+
+  it('joins multiple condition types with ", " in getValue', () => {
+    render(<DeploymentsList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const conditionsCol = props.columns.find((c: any) => c.id === 'conditions');
+    const deployment = new Deployment({
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name: 'test-deployment', namespace: 'default' },
+      status: {
+        conditions: [
+          { type: 'Available', status: 'True' },
+          { type: 'Progressing', status: 'True' },
+        ],
+      },
+    } as any);
+
+    expect(conditionsCol.getValue(deployment)).toBe('Available, Progressing');
+  });
 });
