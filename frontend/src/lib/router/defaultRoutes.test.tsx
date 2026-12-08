@@ -15,16 +15,22 @@
  */
 
 import './index';
+import React from 'react';
 import { describe, expect, it } from 'vitest';
+import RoleList from '../../components/role/List';
 import { getDefaultRoutes } from './getDefaultRoutes';
 
 describe('default routes', () => {
-  it('serves the clusterRoles list at its own path', () => {
+  it('serves the clusterRoles list at its own path with the clusterroles tab selected', () => {
     const { roles, clusterRoles } = getDefaultRoutes();
 
     // With the same path as roles, the first match wins and /clusterroles has no route at all.
     expect(clusterRoles.path).toBe('/clusterroles');
     expect(clusterRoles.path).not.toBe(roles.path);
     expect(clusterRoles.name).toBe(roles.name);
+
+    const element = (clusterRoles.component as () => React.ReactElement)();
+    expect(element.type).toBe(RoleList);
+    expect(element.props.defaultTab).toBe('clusterroles');
   });
 });
