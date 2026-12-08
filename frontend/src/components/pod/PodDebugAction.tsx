@@ -138,7 +138,7 @@ export function PodDebugAction(props: PodDebugActionProps) {
 
   return (
     <AuthVisible item={item} authVerb="patch" subresource="ephemeralcontainers">
-      <AuthVisible item={item} authVerb="get" subresource="attach">
+      <AuthVisible item={item} authVerb="create" subresource="attach">
         <ActionButton
           description={t('translation|Debug Pod')}
           icon="mdi:bug"
