@@ -1373,5 +1373,6 @@
   "Go to Pods": "Aller aux Pods",
   "Navigate to the Pods list": "Accéder à la liste des Pods",
   "Go to Deployments": "Aller aux Deployments",
-  "Navigate to the Deployments list": "Accéder à la liste des Deployments"
+  "Navigate to the Deployments list": "Accéder à la liste des Deployments",
+  "When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.": ""
 }
