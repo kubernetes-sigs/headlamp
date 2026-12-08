@@ -35,7 +35,7 @@ import { useCluster, useClustersConf } from '../../../lib/k8s';
 import { useAllowedNamespacesFromSelector } from '../../../lib/k8s/allowedNamespaces';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { setConfig } from '../../../redux/configSlice';
-import { HeadlampEventType, useEventCallback } from '../../../redux/headlampEventSlice';
+import { eventAction, HeadlampEventType } from '../../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../../redux/hooks';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import ConfirmButton from '../../common/ConfirmButton';
@@ -83,15 +83,13 @@ export default function SettingsCluster() {
   const dispatch = useDispatch();
   const location = useLocation();
   const { enqueueSnackbar } = useSnackbar();
-  const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.CLUSTER_SETTINGS_VIEW);
 
   React.useEffect(() => {
     if (!cluster) {
       return;
     }
-    dispatchHeadlampEvent({ cluster });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cluster]);
+    dispatch(eventAction({ type: HeadlampEventType.CLUSTER_SETTINGS_VIEW, data: { cluster } }));
+  }, [cluster, dispatch]);
 
   const removeCluster = () => {
     enqueueConfigOperation(async () => {
