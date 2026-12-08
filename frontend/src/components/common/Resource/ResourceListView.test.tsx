@@ -363,29 +363,17 @@ describe('ResourceListView emptyActions defaulting', () => {
     const injected = lastResourceTablePropsHolder.current.emptyActions;
     expect(injected).toBeDefined();
     const { getByTestId } = render(<>{injected}</>);
-    expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBe('Pod');
+    // Refresh only: the header already has the Create button.
+    expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBeNull();
   });
 
-  it('points the empty-state create action at the first of the clusters the list is limited to', () => {
-    renderView({
-      title: <span>Pods</span>,
-      resourceClass: podClass,
-      clusters: ['dra', 'other-dra'],
-      columns: [],
-    });
+  it('offers Create once, in the header, when the list is empty', () => {
+    renderView({ title: 'Pods', resourceClass: podClass, columns: [] });
     const { getByTestId } = render(<>{lastResourceTablePropsHolder.current.emptyActions}</>);
-    expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBe('Pod');
-    expect(getByTestId('empty-state-actions').getAttribute('data-cluster')).toBe('dra');
-  });
-
-  it('offers no empty-state create action when the list is limited to no cluster', () => {
-    renderView({
-      title: <span>Pods</span>,
-      resourceClass: podClass,
-      clusters: [],
-      columns: [],
-    });
-    const { getByTestId } = render(<>{lastResourceTablePropsHolder.current.emptyActions}</>);
+    expect(lastSectionFilterHeaderPropsHolder.current.titleSideActions).toHaveLength(1);
+    expect(lastSectionFilterHeaderPropsHolder.current.titleSideActions[0].type).toBe(
+      CreateResourceButton
+    );
     expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBeNull();
   });
 
@@ -428,8 +416,7 @@ describe('ResourceListView emptyActions defaulting', () => {
       },
     });
     const { getByTestId } = render(<>{lastResourceTablePropsHolder.current.emptyActions}</>);
-    expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBe('Pod');
-    expect(getByTestId('empty-state-actions').getAttribute('data-cluster')).toBe('dra');
+    expect(getByTestId('empty-state-actions').getAttribute('data-kind')).toBeNull();
   });
 
   it('does not inject a default for a data list whose header has no Create button', () => {
