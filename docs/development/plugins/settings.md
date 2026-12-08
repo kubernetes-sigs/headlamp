@@ -5,6 +5,11 @@ sidebar_position: 7
 
 # Plugin settings
 
+> **Experimental / Preview:** Schema-generated forms, schema metadata, the
+> settings API, administrator sources, and rollout integrations are preview
+> features. Their APIs, schemas, and behavior may change; validate them before
+> relying on them in production.
+
 This is the main guide to plugin settings for plugin authors, users, and
 administrators. It covers package identity, forms and schemas, value precedence,
 organization policy, and Kubernetes-native configuration.
@@ -88,9 +93,12 @@ from the user, cluster, administrator, or plugin default. The
 shows the complete development flow, while the [functionality reference](./functionality/index.md#plugin-settings)
 covers custom component registration.
 
-Schema defaults initialize generated forms and are persisted when the user
-saves. `Settings.get()` does not read the package schema, so plugin runtime code
-must retain its own fallback for users who have not saved the form.
+Schema defaults initialize generated forms and participate in validation, but
+an untouched default is not written to the user's saved settings object.
+Saving another field therefore does not turn the schema default into a user
+override; a later cluster or administrator value can still take precedence.
+`Settings.get()` does not read the package schema, so plugin runtime code must
+retain its own fallback for users who have not saved the field.
 
 ## Custom settings components
 
@@ -133,6 +141,10 @@ organization defaults, Helm, the plugin manager, desktop policy, and backend
 configuration. Use the package name under `defaults.plugins`.
 
 ## Kubernetes-native settings
+
+> **Experimental / Preview:** ConfigMap and Secret-backed cluster settings are
+> preview behavior. Validate refresh, RBAC, fallback, and source precedence for
+> each deployment.
 
 Settings do not require a new Headlamp deployment. Administrators can enable
 values read from standard Kubernetes ConfigMaps or Secrets. Headlamp fetches
@@ -203,4 +215,15 @@ from using cluster values.
 credentials. Kubernetes RBAC must therefore protect it, and plugins should use a
 server-side integration rather than browser settings for credentials that users
 must not read. Invalid or inaccessible resources are ignored and the normal
-fallback precedence applies.
+fallback precedence applies only when no last complete cluster snapshot exists.
+
+Source failures do not partially apply a new merge: resolution stops at the
+first failed source for that cluster. An initial parse, network, or RBAC
+failure leaves cluster values unavailable and cluster-dependent node-shell
+launches disabled until a later fetch succeeds. After a successful refresh, the
+last complete cluster snapshot is retained if a later refresh fails; Headlamp
+does not replace it with administrator defaults. By contrast, a missing
+resource (`404`) or a source without `settings.json` is an authoritative empty
+result, so a successful poll can remove previously fetched values and resume
+normal fallback. Plan monitoring and RBAC so administrators do not mistake
+retained values for a successful update.

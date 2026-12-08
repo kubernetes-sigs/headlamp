@@ -325,6 +325,8 @@ Plugins can have user settings. Create them with
 Declare the accepted values in a
 [plugin settings schema](../settings.md) so Headlamp and deployment tools can
 validate and document them.
+Schema metadata and generated settings forms are **Experimental / Preview**;
+validate them before production use.
 
 - Example plugin: [How to create plugin settings and use them](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/change-logo)
 

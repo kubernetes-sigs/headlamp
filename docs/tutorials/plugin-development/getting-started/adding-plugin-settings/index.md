@@ -6,6 +6,11 @@ sidebar_position: 9
 
 # Adding Plugin Settings
 
+> **Experimental / Preview:** The schema-generated form and administrator
+> rollout described in this tutorial are preview features. Their metadata and
+> behavior may change; validate them before production use. The existing
+> custom-component workflow remains supported.
+
 In [Tutorial 7](../extending-existing-resource-views/) we extended Headlamp's built-in Pods list and detail views by injecting a Container Images column, an Image Details action button, and a Container Resources section. Those extensions are always active — the user has no way to turn them on or off.
 
 In this tutorial we will make the **Image Details button** configurable. We'll add a plugin settings page where users can toggle the button on or off with a switch. This will cover:
@@ -441,6 +446,10 @@ registerPluginSettings('my-plugin', Settings, true);
 ```
 
 ### Schema-generated settings
+
+> **Experimental / Preview:** `headlamp.settingsSchema` and generated forms are
+> experimental. Treat the schema as versioned author contract and validate
+> resulting forms with every Headlamp upgrade.
 
 For standard settings, a plugin can declare a JSON Schema directly in its
 `package.json`. Headlamp generates the form, validates it before enabling Save,
