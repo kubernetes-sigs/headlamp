@@ -81,6 +81,7 @@ func TestRedactURL(t *testing.T) {
 	assert.Equal(t, "<unparseable>", redactURL("https://example.com/%zz"))
 }
 
+//nolint:funlen // One table covers each error mapping.
 func TestWriteRepositoryErrorStatusCodes(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -117,6 +118,18 @@ func TestWriteRepositoryErrorStatusCodes(t *testing.T) {
 			err:        errDynamicRepositoryLimit,
 			wantStatus: http.StatusConflict,
 			wantBody:   regexp.MustCompile(`^maximum 16 dynamic Helm repositories reached\n$`),
+		},
+		{
+			name:       "too many failures",
+			err:        errTooManyRepositoryFailures,
+			wantStatus: http.StatusTooManyRequests,
+			wantBody:   regexp.MustCompile(`^too many failed repository requests, try again later\n$`),
+		},
+		{
+			name:       "too many in progress",
+			err:        errTooManyRepositoryRequests,
+			wantStatus: http.StatusTooManyRequests,
+			wantBody:   regexp.MustCompile(`^too many repository requests in progress, try again later\n$`),
 		},
 		{
 			name:       "other",

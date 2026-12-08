@@ -1563,9 +1563,10 @@ func writeJSONResponse(w http.ResponseWriter, status int, data interface{}) {
 }
 
 // AddRepo validates and atomically adds or replaces a repository in the
-// handler's store. It returns 400 for an invalid payload, 502 if the index
-// can't be downloaded or parsed, and other failures through
-// writeRepositoryError; successful requests return 200 JSON.
+// handler's store. It returns 400 for an invalid payload, 429 after too many
+// recent failed index fetches, 502 if the index can't be downloaded or parsed,
+// and other failures through writeRepositoryError; successful requests return
+// 200 JSON.
 func (h *Handler) AddRepo(w http.ResponseWriter, r *http.Request) {
 	var request AddUpdateRepoRequest
 
@@ -2001,8 +2002,10 @@ func updateRepositoryWithRequest(request AddUpdateRepoRequest, settings *cli.Env
 }
 
 // UpdateRepository updates only an existing repository in the handler's store.
-// It validates the untrusted payload, returns 404 for an unknown name, and
-// preserves protected fields only when the URL is unchanged.
+// It validates the untrusted payload, returns 404 for an unknown name, 429
+// after too many recent failed index fetches, and 502 if the index can't be
+// downloaded or parsed, and preserves protected fields only when the URL is
+// unchanged.
 func (h *Handler) UpdateRepository(w http.ResponseWriter, r *http.Request) {
 	var request AddUpdateRepoRequest
 

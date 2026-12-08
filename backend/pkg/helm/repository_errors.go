@@ -321,11 +321,17 @@ func newErrorReference() string {
 // ID; details are logged without credentials or the given secrets. Only known
 // fixed-text errors are returned as-is.
 func writeRepositoryError(w http.ResponseWriter, err error, secrets ...string) {
-	var indexErr *RepositoryIndexError
+	var (
+		indexErr    *RepositoryIndexError
+		throttleErr *repositoryThrottleError
+	)
 
 	switch {
 	case errors.As(err, &indexErr):
 		http.Error(w, indexErr.Error(), http.StatusBadGateway)
+	case errors.As(err, &throttleErr):
+		w.Header().Set("Retry-After", throttleErr.retryAfter)
+		http.Error(w, throttleErr.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, errRepositoryNotFound):
 		http.Error(w, errRepositoryNotFound.Error(), http.StatusNotFound)
 	case errors.Is(err, errRepositoryLockNotAcquired), errors.Is(err, errRepositorySnapshotTimeout):

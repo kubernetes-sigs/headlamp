@@ -43,14 +43,26 @@ func newAtomicDuration(d time.Duration) *atomic.Int64 {
 }
 
 // fetchRepositoryIndex runs fetch, an operation that downloads repository
-// indexes, and paces it with paceRepositoryFailure when an index fetch fails.
+// indexes, under the caller's failure budget. Once the budget is used up it
+// returns a repositoryThrottleError without calling fetch. Failed index
+// fetches use budget and are paced with paceRepositoryFailure.
 func (h *Handler) fetchRepositoryIndex(ctx context.Context, fetch func() error) error {
+	finish, err := repoFailures.Load().begin(h.failureLimitKey())
+	if err != nil {
+		return err
+	}
+
 	start := time.Now()
 
-	err := fetch()
-
 	var indexErr *RepositoryIndexError
-	if errors.As(err, &indexErr) {
+
+	err = func() (err error) {
+		defer func() { finish(errors.As(err, &indexErr)) }()
+
+		return fetch()
+	}()
+
+	if indexErr != nil {
 		paceRepositoryFailure(ctx, start)
 	}
 
