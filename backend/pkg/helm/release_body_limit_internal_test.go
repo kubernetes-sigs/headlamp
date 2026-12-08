@@ -39,6 +39,10 @@ type releaseBodyEndpoint struct {
 	prefix string
 	// suffix completes the body after the string value.
 	suffix string
+	// underLimitStatus and underLimitMessage describe the downstream error
+	// expected after the request body has been decoded successfully.
+	underLimitStatus  int
+	underLimitMessage string
 }
 
 func releaseBodyEndpoints() []releaseBodyEndpoint {
@@ -46,25 +50,31 @@ func releaseBodyEndpoints() []releaseBodyEndpoint {
 
 	return []releaseBodyEndpoint{
 		{
-			name:   "install",
-			method: http.MethodPost,
-			serve:  (*Handler).InstallRelease,
-			prefix: common,
-			suffix: `"}`,
+			name:              "install",
+			method:            http.MethodPost,
+			serve:             (*Handler).InstallRelease,
+			prefix:            common,
+			suffix:            `"}`,
+			underLimitStatus:  http.StatusBadRequest,
+			underLimitMessage: "invalid chart reference",
 		},
 		{
-			name:   "upgrade",
-			method: http.MethodPut,
-			serve:  (*Handler).UpgradeRelease,
-			prefix: common,
-			suffix: `"}`,
+			name:              "upgrade",
+			method:            http.MethodPut,
+			serve:             (*Handler).UpgradeRelease,
+			prefix:            common,
+			suffix:            `"}`,
+			underLimitStatus:  http.StatusBadRequest,
+			underLimitMessage: "invalid chart reference",
 		},
 		{
-			name:   "rollback",
-			method: http.MethodPut,
-			serve:  (*Handler).RollbackRelease,
-			prefix: `{"name":"rel","namespace":"ns","revision":1,"padding":"`,
-			suffix: `"}`,
+			name:              "rollback",
+			method:            http.MethodPut,
+			serve:             (*Handler).RollbackRelease,
+			prefix:            `{"name":"rel","namespace":"ns","revision":1,"padding":"`,
+			suffix:            `"}`,
+			underLimitStatus:  http.StatusInternalServerError,
+			underLimitMessage: `context "nonexistent" does not exist`,
 		},
 	}
 }
@@ -105,8 +115,8 @@ func TestReleaseRequestsAcceptLargeBodyUnderLimit(t *testing.T) {
 		t.Run(e.name, func(t *testing.T) {
 			rr := serveReleaseBody(t, e, int(maxReleaseRequestBytes)/2)
 
-			require.NotEqual(t, http.StatusRequestEntityTooLarge, rr.Code)
-			assert.NotContains(t, rr.Body.String(), "request body too large")
+			require.Equal(t, e.underLimitStatus, rr.Code)
+			assert.Contains(t, rr.Body.String(), e.underLimitMessage)
 		})
 	}
 }
@@ -168,8 +178,8 @@ func TestReleaseRequestsAllowSmallTrailingWhitespace(t *testing.T) {
 		t.Run(e.name, func(t *testing.T) {
 			rr := serveRawReleaseBody(t, e, e.prefix+e.suffix+"\n \t\n")
 
-			assert.NotEqual(t, http.StatusRequestEntityTooLarge, rr.Code)
-			assert.NotContains(t, rr.Body.String(), "single JSON value")
+			require.Equal(t, e.underLimitStatus, rr.Code)
+			assert.Contains(t, rr.Body.String(), e.underLimitMessage)
 		})
 	}
 }
