@@ -118,15 +118,16 @@ export default function DaemonSetDetails(props: {
         item && [
           {
             name: t('Update Strategy'),
-            value: item?.spec.updateStrategy.type,
+            value: item.spec?.updateStrategy?.type,
+            hide: !item.spec?.updateStrategy?.type,
           },
           {
             name: t('Selector'),
-            value: <MetadataDictGrid dict={item.spec.selector.matchLabels || {}} />,
+            value: <MetadataDictGrid dict={item.spec?.selector?.matchLabels || {}} />,
           },
           {
             name: t('Node Selector'),
-            value: <MetadataDictGrid dict={item.spec.template.spec.nodeSelector || {}} />,
+            value: <MetadataDictGrid dict={item.spec?.template?.spec?.nodeSelector || {}} />,
           },
         ]
       }
