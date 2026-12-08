@@ -457,6 +457,80 @@ func clientConfigFor(url string) clientcmd.ClientConfig {
 	}, &clientcmd.ConfigOverrides{})
 }
 
+func newBuiltReleaseValidationFixture(
+	t *testing.T,
+	contextStatus int,
+) (clientcmd.ClientConfig, *action.Configuration) {
+	t.Helper()
+
+	ownedLabels := map[string]string{"app.kubernetes.io/managed-by": "Helm"}
+	ownedAnnotations := map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	}
+	notFoundBody := uninstallResponseBody(t,
+		uninstallTestObjectWithName("implicit", "requested", nil, nil), http.StatusNotFound)
+	contextBody := uninstallResponseBody(t,
+		uninstallTestObjectWithName("implicit", "context", ownedLabels, ownedAnnotations), int32(contextStatus))
+	explicitBody := uninstallResponseBody(t,
+		uninstallTestObjectWithName("explicit", "shared", ownedLabels, ownedAnnotations), http.StatusOK)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte(`{"gitVersion":"v1.34.0"}`))
+		case "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+		case "/api/v1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"v1","resources":[` +
+				`{"name":"configmaps","singularName":"","namespaced":true,"kind":"ConfigMap","verbs":["get"]}]}`))
+		case "/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","groups":[]}`))
+		case "/api/v1/namespaces/requested/configmaps/implicit":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write(notFoundBody)
+		case "/api/v1/namespaces/context/configmaps/implicit":
+			w.WriteHeader(contextStatus)
+			_, _ = w.Write(contextBody)
+		case "/api/v1/namespaces/shared/configmaps/explicit":
+			_, _ = w.Write(explicitBody)
+		case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+			_, _ = w.Write([]byte(
+				`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+					`"status":{"userInfo":{"username":"alice"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	rawConfig, err := fakeClientConfig().RawConfig()
+	require.NoError(t, err)
+	rawConfig.Clusters["test"].Server = srv.URL
+	rawConfig.Contexts["test"].Namespace = "context"
+	clientConfig := clientcmd.NewDefaultClientConfig(rawConfig, &clientcmd.ConfigOverrides{})
+
+	actionConfig, err := NewActionConfig(clientConfig, "requested")
+	require.NoError(t, err)
+	actionConfig.Releases = storage.Init(driver.NewMemory())
+
+	return clientConfig, actionConfig
+}
+
+func addReleaseForValidation(t *testing.T, actionConfig *action.Configuration, manifest string) {
+	t.Helper()
+
+	require.NoError(t, actionConfig.Releases.Create(&release.Release{
+		Name:      "demo",
+		Namespace: "requested",
+		Version:   1,
+		Manifest:  manifest,
+		Info:      &release.Info{Status: release.StatusDeployed},
+	}))
+}
+
 func uninstallResourceInfo(
 	t *testing.T,
 	namespace string,
@@ -488,11 +562,18 @@ func uninstallTestObject(
 	namespace string,
 	labels, annotations map[string]string,
 ) *unstructured.Unstructured {
+	return uninstallTestObjectWithName("settings", namespace, labels, annotations)
+}
+
+func uninstallTestObjectWithName(
+	name, namespace string,
+	labels, annotations map[string]string,
+) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "ConfigMap",
 		"metadata": map[string]interface{}{
-			"name":        "settings",
+			"name":        name,
 			"namespace":   namespace,
 			"labels":      uninstallTestMap(labels),
 			"annotations": uninstallTestMap(annotations),
@@ -654,8 +735,113 @@ func TestValidateUninstallTargetsSkipsKeptResources(t *testing.T) {
 	requested := kube.ResourceList{uninstallResourceInfo(t, "requested", true, nil, map[string]string{
 		"helm.sh/resource-policy": "keep",
 	})}
+	legacy := kube.ResourceList{uninstallResourceInfo(t, "context", true, map[string]string{
+		"app.kubernetes.io/managed-by": "Helm",
+	}, map[string]string{
+		"meta.helm.sh/release-name":      "demo",
+		"meta.helm.sh/release-namespace": "requested",
+	})}
 
-	require.NoError(t, validateUninstallTargets(requested, nil, "demo", "requested"))
+	require.NoError(t, validateUninstallTargets(requested, legacy, "demo", "requested"))
+}
+
+func TestUpgradeReleaseRejectsLegacyObjectsFromBuiltManifest(t *testing.T) {
+	clientConfig, actionConfig := newBuiltReleaseValidationFixture(t, http.StatusOK)
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: implicit
+`
+	addReleaseForValidation(t, actionConfig, manifest)
+
+	requestedResources, err := actionConfig.KubeClient.Build(strings.NewReader(manifest), false)
+	require.NoError(t, err)
+	contextResources, err := kube.New(&restConfigGetter{clientConfig: clientConfig}).
+		Build(strings.NewReader(manifest), false)
+	require.NoError(t, err)
+	require.Len(t, requestedResources, 1)
+	require.Len(t, contextResources, 1)
+	assert.Equal(t, "requested", requestedResources[0].Namespace)
+	assert.Equal(t, "context", contextResources[0].Namespace)
+
+	h := &Handler{Cache: cache.New[interface{}](), EnvSettings: cli.New()}
+	req := UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+		Name: "demo", Namespace: "requested", Chart: "repo/chart",
+		Values: base64.StdEncoding.EncodeToString([]byte("{}")),
+	}}
+	require.NoError(t, h.setReleaseStatus("upgrade", req.Name, processing, nil))
+
+	h.upgradeRelease(req, actionConfig, clientConfig)
+
+	status, err := h.getReleaseStatus("upgrade", req.Name)
+	require.NoError(t, err)
+	assert.Equal(t, failed, status.Status)
+	require.NotNil(t, status.Err)
+	assert.Contains(t, *status.Err, "legacy resource")
+}
+
+func TestValidateUpgradeReleaseTargetsAllowsExplicitlyNamespacedResources(t *testing.T) {
+	clientConfig, actionConfig := newBuiltReleaseValidationFixture(t, http.StatusOK)
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: explicit
+  namespace: shared
+`
+	addReleaseForValidation(t, actionConfig, manifest)
+
+	requestedResources, err := actionConfig.KubeClient.Build(strings.NewReader(manifest), false)
+	require.NoError(t, err)
+	contextResources, err := kube.New(&restConfigGetter{clientConfig: clientConfig}).
+		Build(strings.NewReader(manifest), false)
+	require.NoError(t, err)
+	require.Len(t, requestedResources, 1)
+	require.Len(t, contextResources, 1)
+	assert.Equal(t, "shared", requestedResources[0].Namespace)
+	assert.Equal(t, "shared", contextResources[0].Namespace)
+
+	require.NoError(t, validateUpgradeReleaseTargets(actionConfig, clientConfig,
+		UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+			Name: "demo", Namespace: "requested",
+		}},
+	))
+}
+
+func TestValidateUpgradeReleaseTargetsChecksKeptLegacyResources(t *testing.T) {
+	clientConfig, actionConfig := newBuiltReleaseValidationFixture(t, http.StatusOK)
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: implicit
+  annotations:
+    helm.sh/resource-policy: keep
+`
+	addReleaseForValidation(t, actionConfig, manifest)
+
+	err := validateUpgradeReleaseTargets(actionConfig, clientConfig,
+		UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+			Name: "demo", Namespace: "requested",
+		}},
+	)
+	require.ErrorIs(t, err, errReleaseOwnershipConflict)
+}
+
+func TestValidateUpgradeReleaseTargetsReturnsForbiddenForUnreadableLegacyNamespace(t *testing.T) {
+	clientConfig, actionConfig := newBuiltReleaseValidationFixture(t, http.StatusForbidden)
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: implicit
+`
+	addReleaseForValidation(t, actionConfig, manifest)
+
+	err := validateUpgradeReleaseTargets(actionConfig, clientConfig,
+		UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+			Name: "demo", Namespace: "requested",
+		}},
+	)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusForbidden, uninstallValidationHTTPStatus(err))
 }
 
 func TestValidateUninstallReleaseTargetsSkipsUninstalledRelease(t *testing.T) {
@@ -700,7 +886,7 @@ func TestUninstallValidationHTTPStatusPreservesKubernetesStatus(t *testing.T) {
 		},
 		{
 			name: "ownership conflict",
-			err:  uninstallOwnershipConflict("demo", "ConfigMap settings"),
+			err:  releaseOwnershipConflict("demo", "uninstall", "ConfigMap settings"),
 			want: http.StatusConflict,
 		},
 	}
@@ -1359,13 +1545,22 @@ func TestInstallAndUpgradeReleaseFlows(t *testing.T) {
 }
 
 func TestInstallAndUpgradeInvalidValues(t *testing.T) {
-	srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
+	srv, client := newFakeHelmSecretsServer(t, nil, "alice")
 	defer srv.Close()
+
+	releases := storage.Init(driver.NewSecrets(client.CoreV1().Secrets("default")))
+	require.NoError(t, releases.Create(&release.Release{
+		Name:      "bad-val",
+		Namespace: "default",
+		Version:   1,
+		Info:      &release.Info{Status: release.StatusDeployed},
+	}))
 
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	clientConfig := clientConfigFor(srv.URL)
+	cfg, err := NewActionConfig(clientConfig, "default")
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -1399,7 +1594,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 			assert.Contains(t, *st.Err, tc.errSubstr)
 
 			require.NoError(t, h.setReleaseStatus("upgrade", "bad-val", "", nil))
-			h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
+			h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg, clientConfig)
 			st, err = h.getReleaseStatus("upgrade", "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
@@ -1592,7 +1787,8 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, rel, "alice")
 	defer srv.Close()
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	clientConfig := clientConfigFor(srv.URL)
+	cfg, err := NewActionConfig(clientConfig, "default")
 	require.NoError(t, err)
 
 	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
@@ -1611,14 +1807,14 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 
 	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-up-chart", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, clientConfig)
 	st, err = h.getReleaseStatus("upgrade", "bad-up-chart")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "not-installed", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, clientConfig)
 	st, err = h.getReleaseStatus("upgrade", "not-installed")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
@@ -1658,7 +1854,7 @@ func TestUpgradeRelease_UnauthorizedUser_DoesNotFetchChart(t *testing.T) {
 	}
 
 	require.NoError(t, h.setReleaseStatus("upgrade", req.Name, processing, nil))
-	h.upgradeRelease(req, actionConfig)
+	h.upgradeRelease(req, actionConfig, fakeClientConfig())
 
 	status, err := h.getReleaseStatus("upgrade", req.Name)
 	require.NoError(t, err)

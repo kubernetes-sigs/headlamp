@@ -78,7 +78,7 @@ const (
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 )
 
-var errUninstallOwnershipConflict = errors.New("uninstall ownership conflict")
+var errReleaseOwnershipConflict = errors.New("release ownership conflict")
 
 type ListReleaseRequest struct {
 	AllNamespaces *bool   `json:"allNamespaces,omitempty"`
@@ -423,15 +423,6 @@ func uninstallResourceKey(info *resource.Info) string {
 	return info.Mapping.Resource.String() + "/" + info.Name
 }
 
-func uninstallResourceNamespace(info *resource.Info) (string, error) {
-	accessor, err := meta.Accessor(info.Object)
-	if err != nil {
-		return "", fmt.Errorf("reading manifest metadata for %s: %w", uninstallResourceDescription(info), err)
-	}
-
-	return accessor.GetNamespace(), nil
-}
-
 func uninstallResourceKept(info *resource.Info) (bool, error) {
 	accessor, err := meta.Accessor(info.Object)
 	if err != nil {
@@ -477,16 +468,20 @@ func uninstallTargetOwnership(
 	return true, owned, nil
 }
 
-func uninstallOwnershipConflict(releaseName, description string) error {
-	return fmt.Errorf("%w: refusing to uninstall release %q: %s", errUninstallOwnershipConflict, releaseName, description)
+func releaseOwnershipConflict(releaseName, action, description string) error {
+	return fmt.Errorf(
+		"%w: refusing to %s release %q: %s",
+		errReleaseOwnershipConflict, action, releaseName, description,
+	)
 }
 
-func validateRequestedUninstallTarget(
+func validateRequestedReleaseTarget(
 	info *resource.Info,
-	releaseName, releaseNamespace string,
+	releaseName, releaseNamespace, action string,
+	skipKeptResources bool,
 ) (kept bool, err error) {
 	kept, err = uninstallResourceKept(info)
-	if err != nil || kept {
+	if err != nil || (kept && skipKeptResources) {
 		return kept, err
 	}
 
@@ -496,8 +491,9 @@ func validateRequestedUninstallTarget(
 	}
 
 	if exists && !owned {
-		return false, uninstallOwnershipConflict(
+		return false, releaseOwnershipConflict(
 			releaseName,
+			action,
 			uninstallResourceDescription(info)+" is not owned by this release",
 		)
 	}
@@ -505,9 +501,10 @@ func validateRequestedUninstallTarget(
 	return false, nil
 }
 
-func validateLegacyUninstallTarget(
+func validateLegacyReleaseTarget(
 	info, contextInfo *resource.Info,
-	releaseName, releaseNamespace string,
+	releaseName, releaseNamespace, action string,
+	failOnForbidden bool,
 ) error {
 	if uninstallResourceKey(contextInfo) != uninstallResourceKey(info) {
 		return fmt.Errorf(
@@ -520,17 +517,12 @@ func validateLegacyUninstallTarget(
 		return nil
 	}
 
-	manifestNamespace, err := uninstallResourceNamespace(info)
-	if err != nil {
-		return err
-	}
-
-	if manifestNamespace != "" {
-		return nil
-	}
-
 	exists, owned, err := uninstallTargetOwnership(contextInfo, releaseName, releaseNamespace)
 	if apierrors.IsForbidden(err) {
+		if failOnForbidden {
+			return err
+		}
+
 		logger.Log(
 			logger.LevelWarn,
 			map[string]string{"namespace": contextInfo.Namespace, logFieldReleaseName: releaseName},
@@ -546,8 +538,9 @@ func validateLegacyUninstallTarget(
 	}
 
 	if exists && owned {
-		return uninstallOwnershipConflict(
+		return releaseOwnershipConflict(
 			releaseName,
+			action,
 			fmt.Sprintf(
 				"legacy resource %s is owned by the release, not the object in requested namespace %q",
 				uninstallResourceDescription(contextInfo),
@@ -559,9 +552,10 @@ func validateLegacyUninstallTarget(
 	return nil
 }
 
-func validateUninstallTargets(
+func validateReleaseTargets(
 	requestedResources, contextResources kube.ResourceList,
-	releaseName, releaseNamespace string,
+	releaseName, releaseNamespace, action string,
+	failOnForbidden, skipKeptResources bool,
 ) error {
 	if contextResources != nil && len(requestedResources) != len(contextResources) {
 		return fmt.Errorf(
@@ -572,7 +566,9 @@ func validateUninstallTargets(
 	}
 
 	for i, info := range requestedResources {
-		kept, err := validateRequestedUninstallTarget(info, releaseName, releaseNamespace)
+		kept, err := validateRequestedReleaseTarget(
+			info, releaseName, releaseNamespace, action, skipKeptResources,
+		)
 		if err != nil {
 			return err
 		}
@@ -581,11 +577,13 @@ func validateUninstallTargets(
 			continue
 		}
 
-		if err := validateLegacyUninstallTarget(
+		if err := validateLegacyReleaseTarget(
 			info,
 			contextResources[i],
 			releaseName,
 			releaseNamespace,
+			action,
+			failOnForbidden,
 		); err != nil {
 			return err
 		}
@@ -594,17 +592,28 @@ func validateUninstallTargets(
 	return nil
 }
 
-func validateUninstallReleaseTargets(
+func validateUninstallTargets(
+	requestedResources, contextResources kube.ResourceList,
+	releaseName, releaseNamespace string,
+) error {
+	return validateReleaseTargets(
+		requestedResources, contextResources, releaseName, releaseNamespace, "uninstall", false, true,
+	)
+}
+
+func validateReleaseActionTargets(
 	actionConfig *action.Configuration,
 	clientConfig clientcmd.ClientConfig,
-	req UninstallReleaseRequest,
+	releaseName, releaseNamespace, action string,
+	failOnForbidden, skipKeptResources bool,
+	skipUninstalled bool,
 ) error {
-	rel, err := actionConfig.Releases.Last(req.Name)
+	rel, err := actionConfig.Releases.Last(releaseName)
 	if err != nil {
 		return err
 	}
 
-	if rel.Info != nil && rel.Info.Status == release.StatusUninstalled {
+	if skipUninstalled && rel.Info != nil && rel.Info.Status == release.StatusUninstalled {
 		return nil
 	}
 
@@ -622,8 +631,11 @@ func validateUninstallReleaseTargets(
 		return fmt.Errorf("reading kubeconfig namespace: %w", err)
 	}
 
-	if contextNamespace == "" || contextNamespace == req.Namespace {
-		return validateUninstallTargets(requestedResources, nil, req.Name, req.Namespace)
+	if contextNamespace == "" || contextNamespace == releaseNamespace {
+		return validateReleaseTargets(
+			requestedResources, nil, releaseName, releaseNamespace,
+			action, failOnForbidden, skipKeptResources,
+		)
 	}
 
 	contextClient := kube.New(&restConfigGetter{clientConfig: clientConfig})
@@ -633,7 +645,30 @@ func validateUninstallReleaseTargets(
 		return fmt.Errorf("building release resources in kubeconfig namespace: %w", err)
 	}
 
-	return validateUninstallTargets(requestedResources, contextResources, req.Name, req.Namespace)
+	return validateReleaseTargets(
+		requestedResources, contextResources, releaseName, releaseNamespace,
+		action, failOnForbidden, skipKeptResources,
+	)
+}
+
+func validateUninstallReleaseTargets(
+	actionConfig *action.Configuration,
+	clientConfig clientcmd.ClientConfig,
+	req UninstallReleaseRequest,
+) error {
+	return validateReleaseActionTargets(
+		actionConfig, clientConfig, req.Name, req.Namespace, "uninstall", false, true, true,
+	)
+}
+
+func validateUpgradeReleaseTargets(
+	actionConfig *action.Configuration,
+	clientConfig clientcmd.ClientConfig,
+	req UpgradeReleaseRequest,
+) error {
+	return validateReleaseActionTargets(
+		actionConfig, clientConfig, req.Name, req.Namespace, "upgrade", true, false, false,
+	)
 }
 
 func uninstallValidationHTTPStatus(err error) int {
@@ -645,7 +680,7 @@ func uninstallValidationHTTPStatus(err error) int {
 		}
 	}
 
-	if errors.Is(err, errUninstallOwnershipConflict) {
+	if errors.Is(err, errReleaseOwnershipConflict) {
 		return http.StatusConflict
 	}
 
@@ -1138,7 +1173,7 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 	}
 
 	go func(h *Handler) {
-		h.upgradeRelease(req, actionConfig)
+		h.upgradeRelease(req, actionConfig, clientConfig)
 	}(h)
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "upgrade request accepted")
@@ -1165,7 +1200,11 @@ func (h *Handler) logActionState(zlog *zerolog.Event,
 	h.setReleaseStatusSilent(action, releaseName, status, err)
 }
 
-func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action.Configuration) {
+func (h *Handler) upgradeRelease(
+	req UpgradeReleaseRequest,
+	actionConfig *action.Configuration,
+	clientConfig clientcmd.ClientConfig,
+) {
 	// find chart
 	upgradeClient := action.NewUpgrade(actionConfig)
 	upgradeClient.Namespace = req.Namespace
@@ -1181,6 +1220,20 @@ func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action
 			req.Name,
 			failed,
 			"user authorization failed",
+		)
+
+		return
+	}
+
+	if err := validateUpgradeReleaseTargets(actionConfig, clientConfig, req); err != nil {
+		h.logActionState(
+			zlog.Error(),
+			err,
+			"upgrade",
+			req.Chart,
+			req.Name,
+			failed,
+			"validating existing release targets failed",
 		)
 
 		return
