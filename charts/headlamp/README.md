@@ -113,6 +113,17 @@ $ helm upgrade my-headlamp headlamp/headlamp \
   --set image.tag=v<appVersion>
 ```
 
+`--reuse-values` also retains older values when a new chart changes a default.
+For an existing release upgrading to the read-only-root default, explicitly
+enable it unless the release already has an intentional opt-out:
+
+```console
+$ helm upgrade my-headlamp headlamp/headlamp \
+  --namespace kube-system \
+  --reuse-values \
+  --set securityContext.readOnlyRootFilesystem=true
+```
+
 ### ServiceAccount permissions and migration
 
 New installations do not create a `ClusterRoleBinding` by default. Normal
