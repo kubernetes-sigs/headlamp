@@ -754,7 +754,20 @@ func decodeAddUpdateRepoRequest(
 	r.Body = http.MaxBytesReader(w, r.Body, maxRepositoryRequestBytes)
 	decoder := json.NewDecoder(r.Body)
 
-	return decoder.Decode(request)
+	if err := decoder.Decode(request); err != nil {
+		return err
+	}
+
+	// Read through EOF so trailing whitespace cannot bypass the body limit.
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+
+		return errors.New("request body must contain a single JSON value")
+	}
+
+	return nil
 }
 
 // Validate enforces the repository name and URL boundary accepted by the HTTP

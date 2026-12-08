@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
@@ -1639,4 +1640,69 @@ func TestAddRepositoryReplacementPublishesConsistentSnapshot(t *testing.T) {
 	<-readerDone
 	requireRepositorySnapshot(t, settings, "chart-b", serverB.URL)
 	assert.NotEqual(t, serverA.URL, serverB.URL)
+}
+
+func assertRepoBodyLimit(
+	t *testing.T,
+	prefix string,
+	method string,
+	call func(http.ResponseWriter, *http.Request),
+	exactBody string,
+	exactCode int,
+	exactSub string,
+) {
+	t.Helper()
+
+	oversized := `{"name":"repo","url":"https://example.test","padding":"` +
+		strings.Repeat("a", int(maxRepositoryRequestBytes)) + `"}`
+	oversizedTrailing := `{"name":"repo","url":"https://example.test"}` +
+		strings.Repeat(" ", int(maxRepositoryRequestBytes))
+
+	tests := []struct {
+		name     string
+		body     string
+		wantCode int
+		wantSub  string
+	}{
+		{name: prefix + "_oversized", body: oversized, wantCode: http.StatusRequestEntityTooLarge},
+		{name: prefix + "_oversized_trailing_ws", body: oversizedTrailing, wantCode: http.StatusRequestEntityTooLarge},
+		{
+			name:     prefix + "_trailing_json_value",
+			body:     `{"name":"repo","url":"https://example.test"}{}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{name: prefix + "_malformed_json", body: "{invalid", wantCode: http.StatusBadRequest},
+		{name: prefix + "_exact_limit_decodes", body: exactBody, wantCode: exactCode, wantSub: exactSub},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(context.Background(), method,
+				"/clusters/minikube/helm/repositories", strings.NewReader(tc.body))
+			require.NoError(t, err)
+
+			rr := httptest.NewRecorder()
+			call(rr, req)
+			assert.Equal(t, tc.wantCode, rr.Code)
+
+			if tc.wantSub != "" {
+				assert.Contains(t, rr.Body.String(), tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestRepoHandlers_RequestBodyLimit(t *testing.T) {
+	h, err := NewHandlerWithSettings(cache.New[interface{}](), newIsolatedEnvSettings(t))
+	require.NoError(t, err)
+
+	addPrefix := `{"url":"https://example.test"}`
+	addExact := addPrefix + strings.Repeat(" ", int(maxRepositoryRequestBytes)-len(addPrefix))
+	updPrefix := `{"name":"missing","url":"https://example.test"}`
+	updExact := updPrefix + strings.Repeat(" ", int(maxRepositoryRequestBytes)-len(updPrefix))
+
+	assertRepoBodyLimit(t, "add_repo", http.MethodPost, h.AddRepo,
+		addExact, http.StatusBadRequest, "name is required")
+	assertRepoBodyLimit(t, "update_repo", http.MethodPut, h.UpdateRepository,
+		updExact, http.StatusNotFound, "")
 }
