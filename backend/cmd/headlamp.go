@@ -2192,6 +2192,11 @@ func StartHeadlampServer(config *HeadlampConfig) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Background Helm release operations don't start once the server shuts down.
+	// The context isn't restored when this returns: Serve returns before
+	// Shutdown has drained the handlers, which can still accept operations.
+	helm.SetReleaseOperationContext(ctx)
+
 	if config.ClientsetCache == nil {
 		config.ClientsetCache = k8cache.NewClientsetCache()
 	}

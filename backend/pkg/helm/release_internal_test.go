@@ -1298,12 +1298,12 @@ func TestReleaseWorkerFailures(t *testing.T) {
 	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
 	require.NoError(t, err)
 
-	h.uninstallRelease(UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg)
+	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg)
 	st, err := h.getReleaseStatusForNamespace("uninstall", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
-	h.rollbackRelease(RollbackReleaseRequest{Name: "missing", Namespace: "default", Revision: 1}, cfg)
+	h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "missing", Namespace: "default", Revision: 1}, cfg)
 	st, err = h.getReleaseStatusForNamespace("rollback", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
@@ -1445,7 +1445,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 			require.NoError(t, h.setReleaseStatusForNamespace(
 				"install", common.Namespace, "bad-val", "", nil,
 			))
-			h.installRelease(InstallRequest{CommonInstallUpdateRequest: common}, cfg)
+			h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg)
 			st, err := h.getReleaseStatusForNamespace("install", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
@@ -1455,7 +1455,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 			require.NoError(t, h.setReleaseStatusForNamespace(
 				"upgrade", common.Namespace, "bad-val", "", nil,
 			))
-			h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
+			h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
 			st, err = h.getReleaseStatusForNamespace("upgrade", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
@@ -1645,28 +1645,28 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
 	require.NoError(t, err)
 
-	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-chart-rel", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
 	}}, cfg)
 	st, err := h.getReleaseStatusForNamespace("install", "default", "bad-chart-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
-	h.installRelease(InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "existing-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, cfg)
 	st, err = h.getReleaseStatusForNamespace("install", "default", "existing-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
-	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-up-chart", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
 	}}, cfg)
 	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "bad-up-chart")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
-	h.upgradeRelease(UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "not-installed", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
 	}}, cfg)
 	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "not-installed")
@@ -1692,7 +1692,7 @@ func TestInstallRelease_UnauthorizedUser_RecordsFailure(t *testing.T) {
 	require.NoError(t, h.setReleaseStatusForNamespace(
 		"install", req.Namespace, req.Name, processing, nil,
 	))
-	h.installRelease(req, anonCfg)
+	h.installRelease(opContext(t), req, anonCfg)
 
 	status, err := h.getReleaseStatusForNamespace("install", req.Namespace, req.Name)
 	require.NoError(t, err)
@@ -1737,7 +1737,7 @@ func TestUpgradeRelease_UnauthorizedUser_DoesNotFetchChart(t *testing.T) {
 	require.NoError(t, h.setReleaseStatusForNamespace(
 		"upgrade", req.Namespace, req.Name, processing, nil,
 	))
-	h.upgradeRelease(req, actionConfig)
+	h.upgradeRelease(opContext(t), req, actionConfig)
 
 	status, err := h.getReleaseStatusForNamespace("upgrade", req.Namespace, req.Name)
 	require.NoError(t, err)

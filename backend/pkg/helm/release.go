@@ -553,12 +553,9 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		return
 	}
 
-	releaseWorker := h.RetainUser()
-	go func(h *Handler) {
-		defer releaseWorker()
-
-		h.uninstallRelease(req, actionConfig)
-	}(h)
+	h.startReleaseOperation(func(ctx context.Context) {
+		h.uninstallRelease(ctx, req, actionConfig)
+	})
 
 	response := map[string]string{
 		"message": "uninstall request accepted",
@@ -577,13 +574,23 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 	}
 }
 
-func (h *Handler) uninstallRelease(req UninstallReleaseRequest, actionConfig *action.Configuration) {
-	// Get uninstall client
+// uninstallRelease runs one accepted uninstall in the background, bounded by
+// the release operation timeout (see newReleaseOperationContext).
+func (h *Handler) uninstallRelease(
+	ctx context.Context,
+	req UninstallReleaseRequest,
+	actionConfig *action.Configuration,
+) {
 	uninstallClient := action.NewUninstall(actionConfig)
+	uninstallClient.Timeout = releaseOperationTimeoutFor(ctx)
 
 	status := success
 
-	_, err := uninstallClient.Run(req.Name)
+	err := releaseOperationEnded(ctx)
+	if err == nil {
+		_, err = uninstallClient.Run(req.Name)
+	}
+
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name, "namespace": req.Namespace},
 			err, "uninstalling release")
@@ -653,12 +660,9 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		return
 	}
 
-	releaseWorker := h.RetainUser()
-	go func(h *Handler) {
-		defer releaseWorker()
-
-		h.rollbackRelease(req, actionConfig)
-	}(h)
+	h.startReleaseOperation(func(ctx context.Context) {
+		h.rollbackRelease(ctx, req, actionConfig)
+	})
 
 	response := map[string]string{
 		"message": "rollback request accepted",
@@ -676,13 +680,24 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 	}
 }
 
-func (h *Handler) rollbackRelease(req RollbackReleaseRequest, actionConfig *action.Configuration) {
+// rollbackRelease runs one accepted rollback in the background, bounded by
+// the release operation timeout (see newReleaseOperationContext).
+func (h *Handler) rollbackRelease(
+	ctx context.Context,
+	req RollbackReleaseRequest,
+	actionConfig *action.Configuration,
+) {
 	rollbackClient := action.NewRollback(actionConfig)
 	rollbackClient.Version = req.Revision
+	rollbackClient.Timeout = releaseOperationTimeoutFor(ctx)
 
 	status := success
 
-	err := rollbackClient.Run(req.Name)
+	err := releaseOperationEnded(ctx)
+	if err == nil {
+		err = rollbackClient.Run(req.Name)
+	}
+
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name},
 			err, "rolling back release")
@@ -777,12 +792,9 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	releaseWorker := h.RetainUser()
-	go func(h *Handler) {
-		defer releaseWorker()
-
-		h.installRelease(req, actionConfig)
-	}(h)
+	h.startReleaseOperation(func(ctx context.Context) {
+		h.installRelease(ctx, req, actionConfig)
+	})
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "install request accepted")
 }
@@ -1268,13 +1280,28 @@ func VerifyUser(actionConfig *action.Configuration, req InstallRequest) bool {
 	return true
 }
 
-func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Configuration) {
+// installRelease runs one accepted install in the background, bounded by the
+// release operation timeout (see newReleaseOperationContext).
+//
+//nolint:funlen // Keeps the install steps and their status updates together.
+func (h *Handler) installRelease(
+	ctx context.Context,
+	req InstallRequest,
+	actionConfig *action.Configuration,
+) {
 	installClient := action.NewInstall(actionConfig)
 	installClient.ReleaseName = req.Name
 	installClient.Namespace = req.Namespace
 	installClient.Description = req.Description
 	installClient.CreateNamespace = req.CreateNamespace
 	installClient.Version = req.Version
+
+	if err := releaseOperationEnded(ctx); err != nil {
+		h.logActionState(zlog.Error(), err, "install", req.Namespace, req.Chart, req.Name, failed,
+			"install not started")
+
+		return
+	}
 
 	if !VerifyUser(actionConfig, req) {
 		h.logActionState(
@@ -1317,6 +1344,17 @@ func (h *Handler) installRelease(req InstallRequest, actionConfig *action.Config
 
 		return
 	}
+
+	// Preparation may have used up the operation's time, so check again and
+	// give Helm only what is left.
+	if err := releaseOperationEnded(ctx); err != nil {
+		h.logActionState(zlog.Error(), err, "install", req.Namespace, req.Chart, req.Name, failed,
+			"install not started")
+
+		return
+	}
+
+	installClient.Timeout = releaseOperationTimeoutFor(ctx)
 
 	if _, err = installClient.Run(chart, values); err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldChart: req.Chart, logFieldReleaseName: req.Name},
@@ -1383,12 +1421,9 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 		return
 	}
 
-	releaseWorker := h.RetainUser()
-	go func(h *Handler) {
-		defer releaseWorker()
-
-		h.upgradeRelease(req, actionConfig)
-	}(h)
+	h.startReleaseOperation(func(ctx context.Context) {
+		h.upgradeRelease(ctx, req, actionConfig)
+	})
 
 	h.returnResponse(w, req.Name, http.StatusAccepted, "upgrade request accepted")
 }
@@ -1432,12 +1467,26 @@ func decodeReleaseValues(encoded string) (map[string]interface{}, error) {
 	return values, nil
 }
 
-func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action.Configuration) {
-	// find chart
+// upgradeRelease runs one accepted upgrade in the background, bounded by the
+// release operation timeout (see newReleaseOperationContext).
+//
+//nolint:funlen // Keeps the upgrade steps and their status updates together.
+func (h *Handler) upgradeRelease(
+	ctx context.Context,
+	req UpgradeReleaseRequest,
+	actionConfig *action.Configuration,
+) {
 	upgradeClient := action.NewUpgrade(actionConfig)
 	upgradeClient.Namespace = req.Namespace
 	upgradeClient.Description = req.Description
 	upgradeClient.Version = req.Version
+
+	if err := releaseOperationEnded(ctx); err != nil {
+		h.logActionState(zlog.Error(), err, "upgrade", req.Namespace, req.Chart, req.Name, failed,
+			"upgrade not started")
+
+		return
+	}
 
 	if !VerifyUser(actionConfig, InstallRequest{CommonInstallUpdateRequest: req.CommonInstallUpdateRequest}) {
 		h.logActionState(
@@ -1481,10 +1530,21 @@ func (h *Handler) upgradeRelease(req UpgradeReleaseRequest, actionConfig *action
 		return
 	}
 
-	// Upgrade chart
+	// Preparation may have used up the operation's time, so check again and
+	// give Helm only what is left.
+	if err := releaseOperationEnded(ctx); err != nil {
+		h.logActionState(zlog.Error(), err, "upgrade", req.Namespace, req.Chart, req.Name, failed,
+			"upgrade not started")
+
+		return
+	}
+
+	upgradeClient.Timeout = releaseOperationTimeoutFor(ctx)
+
 	_, err = upgradeClient.Run(req.Name, chart, values)
 	if err != nil {
 		h.logActionState(zlog.Error(), err, "upgrade", req.Namespace, req.Chart, req.Name, failed, "chart upgrade failed")
+
 		return
 	}
 

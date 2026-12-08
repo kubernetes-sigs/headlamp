@@ -227,20 +227,21 @@ template variables above before rolling out.
 
 ### Limits
 
-| Limit                                    | Value                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Repository stores                        | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
-| Repositories per dynamic store           | 16                                                                                          |
-| Index size                               | 32 MiB; 8 MiB in dynamic stores                                                             |
-| Index cache per dynamic store            | 32 MiB                                                                                      |
-| `repositories.yaml` per dynamic store    | 256 KiB                                                                                     |
-| Repository add or update request body    | 64 KiB                                                                                      |
-| Index download timeout                   | 120 s; 30 s in dynamic stores                                                               |
-| Chart preparation for install or upgrade | 120 s, including dependencies                                                               |
-| Concurrent chart preparations            | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
-| Concurrent repository snapshots          | 8; callers wait up to 30 s for a slot                                                       |
-| Template file size                       | 32 MiB                                                                                      |
-| Action status retention                  | 20 minutes                                                                                  |
+| Limit                                              | Value                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Repository stores                                  | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
+| Repositories per dynamic store                     | 16                                                                                          |
+| Index size                                         | 32 MiB; 8 MiB in dynamic stores                                                             |
+| Index cache per dynamic store                      | 32 MiB                                                                                      |
+| `repositories.yaml` per dynamic store              | 256 KiB                                                                                     |
+| Repository add or update request body              | 64 KiB                                                                                      |
+| Index download timeout                             | 120 s; 30 s in dynamic stores                                                               |
+| Chart preparation for install or upgrade           | 120 s, including dependencies                                                               |
+| Concurrent chart preparations                      | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
+| Concurrent repository snapshots                    | 8; callers wait up to 30 s for a slot                                                       |
+| Template file size                                 | 32 MiB                                                                                      |
+| Action status retention                            | 20 minutes                                                                                  |
+| Background install, upgrade, rollback or uninstall | 10 minutes for each Helm hook or wait step; not started once Headlamp is shutting down      |
 
 ## Plugins and release verification
 
