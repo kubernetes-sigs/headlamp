@@ -23,7 +23,11 @@ import { getCluster } from '../../../cluster';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
-import type { DeleteParameters } from './deleteParameters';
+import {
+  type DeleteParameters,
+  deleteRequestBody,
+  splitDeleteParameters,
+} from './deleteParameters';
 import { asQuery, getApiRoot } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
 import { apiScaleFactory, type ScaleApi } from './scaleApi';
@@ -395,8 +399,13 @@ export function singleApiFactory<T extends KubeObjectInterface>(
       jsonPatch(`${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }), body, true, {
         cluster,
       }),
-    delete: (name, deleteParams, cluster) =>
-      remove(`${url}/${name}` + asQuery(deleteParams), { cluster }),
+    delete: (name, deleteParams, cluster) => {
+      const { preconditions, queryParams } = splitDeleteParameters(deleteParams);
+      return remove(`${url}/${name}` + asQuery(queryParams), {
+        cluster,
+        body: deleteRequestBody(preconditions),
+      });
+    },
     isNamespaced: false,
     apiInfo: [{ group, version, resource }],
   };
@@ -488,8 +497,13 @@ function simpleApiFactoryWithNamespace<T extends KubeObjectInterface>(
         true,
         { cluster }
       ),
-    delete: (namespace, name, deleteParams, cluster) =>
-      remove(`${url(namespace)}/${name}` + asQuery(deleteParams), { cluster }),
+    delete: (namespace, name, deleteParams, cluster) => {
+      const { preconditions, queryParams } = splitDeleteParameters(deleteParams);
+      return remove(`${url(namespace)}/${name}` + asQuery(queryParams), {
+        cluster,
+        body: deleteRequestBody(preconditions),
+      });
+    },
     isNamespaced: true,
     apiInfo: [{ group, version, resource }],
   };

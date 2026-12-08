@@ -887,6 +887,13 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     }
     const params: DeleteParameters = {};
 
+    // Only delete the object this request was made for. A resource that was
+    // deleted and recreated under the same name meanwhile is left alone.
+    const uid = this.metadata?.uid;
+    if (uid) {
+      params.preconditions = { uid };
+    }
+
     if (this._class().kind === 'Job') {
       params.propagationPolicy = 'Background';
     }

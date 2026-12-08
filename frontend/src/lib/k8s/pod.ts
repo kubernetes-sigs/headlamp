@@ -236,6 +236,7 @@ class Pod extends KubeObject<KubePod> {
 
   evict() {
     const url = `/api/v1/namespaces/${this.getNamespace()}/pods/${this.getName()}/eviction`;
+    const uid = this.metadata?.uid;
     return post(
       url,
       {
@@ -243,6 +244,9 @@ class Pod extends KubeObject<KubePod> {
           name: this.getName(),
           namespace: this.getNamespace(),
         },
+        // Only evict the pod this request was made for: a recreated pod with the
+        // same name keeps running.
+        ...(uid ? { deleteOptions: { preconditions: { uid } } } : {}),
       },
       true,
       { cluster: this._clusterName }

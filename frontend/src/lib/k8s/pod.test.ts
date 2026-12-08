@@ -118,6 +118,34 @@ describe('Pod class', () => {
     expect(() => pod.getDetailedStatus()).not.toThrow();
   });
 
+  it('evicts only the pod it read by carrying its UID as a precondition', () => {
+    const data = JSON.parse(JSON.stringify(mockPodData));
+    data.metadata.uid = 'test-pod-uid';
+    const pod = new Pod(data, 'other-cluster');
+
+    pod.evict();
+
+    expect(post).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        metadata: expect.objectContaining({ name: data.metadata.name }),
+        deleteOptions: { preconditions: { uid: data.metadata.uid } },
+      }),
+      true,
+      expect.objectContaining({ cluster: 'other-cluster' })
+    );
+  });
+
+  it('leaves the eviction preconditions out when the pod has no UID', () => {
+    const data = JSON.parse(JSON.stringify(mockPodData));
+    const pod = new Pod(data, 'other-cluster');
+
+    pod.evict();
+
+    const body = vi.mocked(post).mock.lastCall?.[1] as any;
+    expect(body.deleteOptions).toBeUndefined();
+  });
+
   it("sends the eviction request to the pod's own cluster", () => {
     const data = JSON.parse(JSON.stringify(mockPodData));
     const pod = new Pod(data, 'other-cluster');

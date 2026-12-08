@@ -292,7 +292,35 @@ describe('KubeObject', () => {
       expect(endpoint.delete).toHaveBeenCalledWith(
         'apps',
         'sample',
-        { propagationPolicy: 'Background', gracePeriodSeconds: 0 },
+        {
+          propagationPolicy: 'Background',
+          gracePeriodSeconds: 0,
+          preconditions: { uid: 'sample-uid' },
+        },
+        'east'
+      );
+    });
+
+    it('deletes only the object it read by carrying its UID as a precondition', () => {
+      new Widget(data, 'east').delete();
+
+      expect(endpoint.delete).toHaveBeenCalledWith(
+        'apps',
+        'sample',
+        { preconditions: { uid: 'sample-uid' } },
+        'east'
+      );
+    });
+
+    it('leaves the preconditions out when the object has no UID', () => {
+      const metadata = { ...data.metadata };
+      delete metadata.uid;
+      new Widget({ ...data, metadata } as KubeObjectInterface, 'east').delete(true);
+
+      expect(endpoint.delete).toHaveBeenCalledWith(
+        'apps',
+        'sample',
+        { gracePeriodSeconds: 0 },
         'east'
       );
     });
