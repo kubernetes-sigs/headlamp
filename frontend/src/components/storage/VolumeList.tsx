@@ -39,9 +39,9 @@ export default function VolumeList() {
           id: 'className',
           label: t('Class Name'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.spec.storageClassName ?? '',
+          getValue: volume => volume.spec?.storageClassName ?? '',
           render: volume => {
-            const name = volume.spec.storageClassName;
+            const name = volume.spec?.storageClassName;
             if (!name) {
               return '';
             }
@@ -61,28 +61,31 @@ export default function VolumeList() {
           id: 'capacity',
           sort: (a, b) => compareCapacity(a.spec?.capacity?.storage, b.spec?.capacity?.storage),
           label: t('Capacity'),
-          getValue: volume => volume.spec.capacity.storage,
+          getValue: volume => volume.spec?.capacity?.storage ?? '',
         },
         {
           id: 'accessModes',
           label: t('Access Modes'),
           filterVariant: 'multi-select',
-          getValue: volume => volume?.spec?.accessModes?.join(', '),
+          getValue: volume => volume?.spec?.accessModes?.join(', ') ?? '',
           render: volume => <LabelListItem labels={volume?.spec?.accessModes || []} />,
         },
         {
           id: 'reclaimPolicy',
           label: t('Reclaim Policy'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.spec.persistentVolumeReclaimPolicy,
+          getValue: volume => volume.spec?.persistentVolumeReclaimPolicy ?? '',
         },
         {
           id: 'reason',
           label: t('translation|Reason'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.status.reason,
+          getValue: volume => volume.status?.reason ?? '',
           render: volume => {
-            const reason = volume.status.reason;
+            const reason = volume.status?.reason;
+            if (!reason) {
+              return null;
+            }
             return <LightTooltip title={reason}>{reason}</LightTooltip>;
           },
           show: false,
@@ -92,11 +95,11 @@ export default function VolumeList() {
           label: t('Claim'),
           getValue: volume => volume.spec?.claimRef?.name ?? '',
           render: volume => {
-            const claim = volume.spec.claimRef?.name;
+            const claim = volume.spec?.claimRef?.name;
             if (!claim) {
               return null;
             }
-            const claimNamespace = volume.spec.claimRef?.namespace;
+            const claimNamespace = volume.spec?.claimRef?.namespace;
 
             return (
               <Link
@@ -114,7 +117,7 @@ export default function VolumeList() {
           id: 'status',
           label: t('translation|Status'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.status?.phase,
+          getValue: volume => volume.status?.phase ?? '',
           render: volume => makePVStatusLabel(volume),
           gridTemplate: 0.3,
         },

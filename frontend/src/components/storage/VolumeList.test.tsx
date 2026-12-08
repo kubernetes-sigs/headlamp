@@ -72,4 +72,79 @@ describe('VolumeList', () => {
       'ten',
     ]);
   });
+
+  it('handles missing spec and status fields across columns without throwing', () => {
+    render(<VolumeList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const columnsById = Object.fromEntries(
+      props.columns.filter((c: any) => typeof c === 'object').map((c: any) => [c.id, c])
+    );
+
+    const emptyPv = new PersistentVolume({
+      apiVersion: 'v1',
+      kind: 'PersistentVolume',
+      metadata: { name: 'pv-empty' },
+    } as any);
+
+    const partialPv = new PersistentVolume({
+      apiVersion: 'v1',
+      kind: 'PersistentVolume',
+      metadata: { name: 'pv-partial' },
+      spec: {},
+      status: {},
+    } as any);
+
+    for (const pv of [emptyPv, partialPv]) {
+      expect(columnsById.className.getValue(pv)).toBe('');
+      expect(columnsById.className.render(pv)).toBe('');
+      expect(columnsById.capacity.getValue(pv)).toBe('');
+      expect(columnsById.accessModes.getValue(pv)).toBe('');
+      expect(() => render(columnsById.accessModes.render(pv))).not.toThrow();
+      expect(columnsById.reclaimPolicy.getValue(pv)).toBe('');
+      expect(columnsById.reason.getValue(pv)).toBe('');
+      expect(columnsById.reason.render(pv)).toBeNull();
+      expect(columnsById.claim.getValue(pv)).toBe('');
+      expect(columnsById.claim.render(pv)).toBeNull();
+      expect(columnsById.status.getValue(pv)).toBe('');
+      expect(() => columnsById.status.render(pv)).not.toThrow();
+    }
+  });
+
+  it('extracts and renders populated spec and status fields', () => {
+    render(<VolumeList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const columnsById = Object.fromEntries(
+      props.columns.filter((c: any) => typeof c === 'object').map((c: any) => [c.id, c])
+    );
+
+    const fullPv = new PersistentVolume({
+      apiVersion: 'v1',
+      kind: 'PersistentVolume',
+      metadata: { name: 'pv-full' },
+      spec: {
+        storageClassName: 'fast-ssd',
+        capacity: { storage: '10Gi' },
+        accessModes: ['ReadWriteOnce', 'ReadOnlyMany'],
+        persistentVolumeReclaimPolicy: 'Retain',
+        claimRef: { name: 'my-pvc', namespace: 'default' },
+      },
+      status: {
+        phase: 'Bound',
+        reason: 'Provisioned',
+      },
+    } as any);
+
+    expect(columnsById.className.getValue(fullPv)).toBe('fast-ssd');
+    expect(columnsById.className.render(fullPv)).toBeTruthy();
+    expect(columnsById.capacity.getValue(fullPv)).toBe('10Gi');
+    expect(columnsById.accessModes.getValue(fullPv)).toBe('ReadWriteOnce, ReadOnlyMany');
+    expect(columnsById.reclaimPolicy.getValue(fullPv)).toBe('Retain');
+    expect(columnsById.reason.getValue(fullPv)).toBe('Provisioned');
+    expect(columnsById.reason.render(fullPv)).toBeTruthy();
+    expect(columnsById.claim.getValue(fullPv)).toBe('my-pvc');
+    expect(columnsById.claim.render(fullPv)).toBeTruthy();
+    expect(columnsById.status.getValue(fullPv)).toBe('Bound');
+  });
 });
