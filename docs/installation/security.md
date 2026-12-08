@@ -158,6 +158,15 @@ bounded in size and time before Helm parses it; a repository whose index
 exceeds the limit can't be added or updated, so serve oversized catalogs from
 a curated mirror.
 
+When a repository index can't be downloaded or parsed, repository add and
+update requests return `502` with a reference ID, for example
+`failed to download or parse the repository index (reference: 3f9a0c1d2b4e5f67)`.
+Install and upgrade action statuses use the same message when a dependency
+repository index fails. Other unexpected repository errors return `500` with a
+reference ID. The Headlamp server log contains the full error under that
+reference, with user info, query strings, and passwords removed from
+repository URLs.
+
 When the action-status route is polled without a `namespace`, Headlamp returns
 the most recently updated status for that release and action from the
 caller's own scope.
