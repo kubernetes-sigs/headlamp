@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +25,9 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/stretchr/testify/require"
 )
 
@@ -112,4 +115,164 @@ func TestLocalStaticPluginCacheControl(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "no-cache", recorder.Header().Get("Cache-Control"))
+}
+
+func TestPluginRefreshRouteSuccess(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-secret-token")
+
+	pluginDir := t.TempDir()
+	ch := cache.New[interface{}]()
+	plugins.PopulatePluginsCache("", "", pluginDir, ch)
+
+	// Add a plugin after startup without a file watcher.
+	pluginPath := filepath.Join(pluginDir, "new-plugin")
+	require.NoError(t, os.MkdirAll(pluginPath, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginPath, "main.js"), []byte("console.log('hi')"), 0o600))
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			Cache: ch,
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir: pluginDir,
+			},
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/plugins/refresh", nil)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-secret-token")
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var resp struct {
+		Success bool                     `json:"success"`
+		Plugins []plugins.PluginMetadata `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.True(t, resp.Success)
+	require.Len(t, resp.Plugins, 1)
+	require.Equal(t, "new-plugin", resp.Plugins[0].Name)
+
+	cached, err := ch.Get(t.Context(), plugins.PluginListKey)
+	require.NoError(t, err)
+	require.Equal(t, resp.Plugins, cached)
+}
+
+func TestPluginRefreshRouteAuth(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-secret-token")
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			Cache: cache.New[interface{}](),
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir: t.TempDir(),
+			},
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	for _, token := range []string{"", "wrong-token"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/plugins/refresh", nil)
+		if token != "" {
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", token)
+		}
+
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusForbidden, recorder.Code)
+	}
+}
+
+func TestPluginRefreshRouteInCluster(t *testing.T) {
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			Cache: cache.New[interface{}](),
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster: true,
+				PluginDir:    t.TempDir(),
+			},
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/plugins/refresh", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, req)
+
+	require.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, recorder.Code)
+}
+
+func TestPluginRefreshRouteError(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-secret-token")
+
+	notADir := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(notADir, []byte("file"), 0o600))
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			Cache: cache.New[interface{}](),
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir: notADir,
+			},
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/plugins/refresh", nil)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-secret-token")
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+
+	var resp struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.False(t, resp.Success)
+	require.NotEmpty(t, resp.Message)
+}
+
+func TestPluginDeleteRefreshesCache(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-secret-token")
+
+	pluginDir := t.TempDir()
+	pluginPath := filepath.Join(pluginDir, "to-delete")
+	require.NoError(t, os.MkdirAll(pluginPath, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginPath, "main.js"), []byte("console.log('x')"), 0o600))
+
+	ch := cache.New[interface{}]()
+	plugins.PopulatePluginsCache("", "", pluginDir, ch)
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			Cache: ch,
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				PluginDir: pluginDir,
+			},
+		},
+	}
+	router := mux.NewRouter()
+	addPluginRoutes(config, router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/plugins/to-delete", nil)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-secret-token")
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	cached, err := ch.Get(t.Context(), plugins.PluginListKey)
+	require.NoError(t, err)
+	require.Empty(t, cached)
 }

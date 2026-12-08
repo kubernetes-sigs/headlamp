@@ -617,10 +617,11 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 // It serves plugin static files at "plugins/", "user-plugins/" and "static-plugins/".
 // It disables caching and reloads plugin list base paths if not in-cluster.
 func addPluginRoutes(config *HeadlampConfig, r *mux.Router) {
-	// Delete plugin route.
-	// This is only available when running locally.
+	// Delete and refresh plugin routes.
+	// These are only available when running locally.
 	if !config.UseInCluster {
 		addPluginDeleteRoute(config, r)
+		addPluginRefreshRoute(config, r)
 	}
 
 	addPluginListRoute(config, r)
@@ -710,25 +711,96 @@ func addPluginDeleteRoute(config *HeadlampConfig, r *mux.Router) {
 			}
 
 			logger.Log(logger.LevelError, nil, err, "Error deleting plugin: "+pluginName)
-
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-
-			if err := json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()}); err != nil {
-				logger.Log(logger.LevelError, nil, err, "Error writing delete error response")
-			}
+			writePluginJSON(w, http.StatusInternalServerError, false,
+				map[string]any{"message": err.Error()}, "Error writing delete error response")
 
 			return
 		}
 
 		logger.Log(logger.LevelInfo, nil, nil, "Plugin deleted successfully: "+pluginName)
 
-		w.Header().Set("Content-Type", "application/json")
-
-		if err := json.NewEncoder(w).Encode(map[string]any{"success": true}); err != nil {
-			logger.Log(logger.LevelError, nil, err, "Error writing delete response")
+		if config.Cache != nil {
+			if _, refreshErr := plugins.RefreshPluginsCache(
+				config.StaticPluginDir, config.UserPluginDir, config.PluginDir, config.Cache,
+			); refreshErr != nil {
+				logger.Log(logger.LevelWarn, nil, refreshErr, "Failed to refresh plugins cache after delete")
+			}
 		}
+
+		writePluginJSON(w, http.StatusOK, true, nil, "Error writing delete response")
 	}).Methods("DELETE")
+}
+
+// writePluginJSON writes a JSON response with a "success" boolean and optional extra fields.
+func writePluginJSON(w http.ResponseWriter, status int, success bool, extra map[string]any, logErrMsg string) {
+	payload := map[string]any{"success": success}
+	for k, v := range extra {
+		payload[k] = v
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		logger.Log(logger.LevelError, nil, err, logErrMsg)
+	}
+}
+
+// addPluginRefreshRoute registers a POST endpoint handler at "/plugins/refresh" to rescan plugin directories.
+// This endpoint is only available when running in local (non-cluster) mode.
+func addPluginRefreshRoute(config *HeadlampConfig, r *mux.Router) {
+	r.HandleFunc("/plugins/refresh", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+
+		var span trace.Span
+
+		if config.Telemetry != nil {
+			_, span = telemetry.CreateSpan(ctx, r, "plugins", "refreshPlugins")
+
+			defer span.End()
+		}
+
+		logger.Log(logger.LevelInfo, nil, nil, "Received POST request to refresh plugins")
+
+		if err := auth.CheckBackendToken(config.UseInCluster, w, r); err != nil {
+			if config.TelemetryHandler != nil {
+				config.TelemetryHandler.RecordError(span, err, "Invalid backend token")
+			}
+
+			logger.Log(logger.LevelWarn, nil, err, "Invalid backend token for POST /plugins/refresh")
+
+			return
+		}
+
+		if config.Cache == nil {
+			writePluginJSON(w, http.StatusInternalServerError, false,
+				map[string]any{"message": "plugin cache is not configured"}, "Error writing refresh error response")
+
+			return
+		}
+
+		pluginList, err := plugins.RefreshPluginsCache(
+			config.StaticPluginDir, config.UserPluginDir, config.PluginDir, config.Cache,
+		)
+		if err != nil {
+			if config.TelemetryHandler != nil {
+				config.TelemetryHandler.RecordError(span, err, "Failed to refresh plugins")
+			}
+
+			logger.Log(logger.LevelError, nil, err, "Error refreshing plugins")
+			writePluginJSON(w, http.StatusInternalServerError, false,
+				map[string]any{"message": err.Error()}, "Error writing refresh error response")
+
+			return
+		}
+
+		if config.Telemetry != nil {
+			span.SetAttributes(attribute.Int("plugins.count", len(pluginList)))
+			span.SetStatus(codes.Ok, "Plugins refreshed successfully")
+		}
+
+		writePluginJSON(w, http.StatusOK, true, map[string]any{"plugins": pluginList}, "Error writing refresh response")
+	}).Methods("POST")
 }
 
 // addPluginListRoute registers a GET endpoint handler at "/plugins" that serves the list of available plugins.

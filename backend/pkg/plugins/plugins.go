@@ -544,6 +544,43 @@ func PopulatePluginsCache(staticPluginDir, userPluginDir, pluginDir string, cach
 	}
 }
 
+// RefreshPluginsCache rescans the plugin directories, updates the plugin list in cache,
+// and sets the plugin refresh flag based on whether refresh signals can be sent.
+// If rescanning fails, the existing cached plugin list is left untouched.
+func RefreshPluginsCache(
+	staticPluginDir, userPluginDir, pluginDir string,
+	c cache.Cache[interface{}],
+) ([]PluginMetadata, error) {
+	pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
+	if err != nil {
+		logger.Log(logger.LevelError,
+			map[string]string{
+				"staticPluginDir": staticPluginDir,
+				"userPluginDir":   userPluginDir,
+				"pluginDir":       pluginDir,
+			},
+			err, "refreshing plugins path")
+
+		return nil, err
+	}
+
+	if err := c.Set(context.Background(), PluginListKey, pluginList); err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldKey: PluginListKey},
+			err, "setting plugin list key")
+
+		return nil, err
+	}
+
+	if err := c.Set(context.Background(), PluginRefreshKey, canSendRefresh(c)); err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldKey: PluginRefreshKey},
+			err, "setting plugin refresh key")
+
+		return nil, err
+	}
+
+	return pluginList, nil
+}
+
 // HandlePluginReload checks if the plugin refresh key is set to true
 // and sends a signal to the frontend to reload the plugins by setting
 // the X-Reload header to reload.
