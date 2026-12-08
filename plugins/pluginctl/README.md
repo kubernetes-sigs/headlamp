@@ -38,6 +38,10 @@ Options:
 
 ## Configuration File Format
 
+> **Experimental / Preview:** Structured plugin `settings` and `settingsName`
+> are preview fields used by Headlamp chart rollout. Their schema and merge
+> behavior may change; validate generated admin settings before production use.
+
 plugins.yaml:
 
 ```yaml

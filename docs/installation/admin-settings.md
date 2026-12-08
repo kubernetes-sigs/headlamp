@@ -5,6 +5,10 @@ sidebar_label: Admin settings
 
 # Admin settings
 
+> **Experimental / Preview:** Admin settings, Helm configuration, Kubernetes
+> sources, desktop files, and enterprise policy are preview features. Their
+> schemas and rollout behavior may change; validate them before production use.
+
 Headlamp accepts a JSON admin settings file. It can set defaults for Headlamp and
 plugins and can prevent users from changing selected values.
 
@@ -62,6 +66,10 @@ still controls whether the user can create or attach to a debugger pod.
 
 ## Helm
 
+**Experimental / Preview:** Chart `config.settings`, schema-backed plugin
+manager settings, aliases, and rollout checks should be validated against your
+plugins and values before production use.
+
 Set `config.settings` in the Headlamp chart. The chart creates and mounts the
 admin settings file and passes it to the backend:
 
@@ -104,6 +112,9 @@ the plugin reads its settings.
 
 ## Desktop organization deployment
 
+**Experimental / Preview:** Machine-wide desktop settings paths and managed
+launcher configuration are preview rollout mechanisms.
+
 The desktop app reads a machine-wide file from:
 
 - macOS: `/Library/Application Support/Headlamp/settings.json`
@@ -123,18 +134,26 @@ Configuration Manager, or Group Policy on Windows. Restrict write access to
 administrators so users cannot replace the policy file.
 
 A managed launcher can select another absolute path with the
-`HEADLAMP_ADMIN_SETTINGS` environment variable. Headlamp uses the file only when
-it exists and refuses to start its backend if the JSON is invalid.
+`HEADLAMP_ADMIN_SETTINGS` environment variable. It is a fallback for deployments
+without a higher-priority machine policy; a user-controlled environment value
+cannot replace an existing Windows registry policy, macOS managed preference,
+or conventional administrator-owned machine file. If the selected fallback file
+is invalid, Headlamp refuses to start its backend.
 
 ## Enterprise desktop policy
 
-The desktop app also reads the complete JSON policy from these machine policy
-values:
+**Experimental / Preview:** Windows registry and macOS managed-preference
+policy, including the allowlisted backend section, are preview behavior. Validate
+policy precedence and device-management deployment in your environment.
+
+The desktop app also reads the complete JSON policy only from these
+administrator-controlled machine policy values:
 
 - Windows: `HKLM\Software\Policies\<product-name-slug>`, string value
   `PolicyJSON` (for example, `HKLM\Software\Policies\example-desktop`)
-- macOS: the app bundle identifier's managed preference domain, string key
-  `PolicyJSON` (for Headlamp, `com.microsoft.Headlamp`)
+- macOS: the app bundle identifier's root-owned managed-preference plist under
+  `/Library/Managed Preferences`, string key `PolicyJSON` (for Headlamp,
+  `com.microsoft.Headlamp`)
 
 This allows Intune, Group Policy, Jamf, or another MDM to deploy the same policy
 without a separate file. On macOS, deploy the preference through a configuration
@@ -185,9 +204,17 @@ backend key with its effective source (`command-line`, `environment`,
 Values are deliberately omitted from diagnostics because they may contain
 organization-specific information.
 
-An existing `HEADLAMP_ADMIN_SETTINGS` file takes precedence over registry or
-managed-preference policy. Registry or managed-preference policy takes
-precedence over the conventional machine-wide file.
+Policy file precedence for the administrator settings document is:
+
+1. Windows registry or macOS root-owned managed preference;
+2. the conventional machine-wide file;
+3. an existing `HEADLAMP_ADMIN_SETTINGS` fallback file.
+
+On Windows, the machine-wide lookup resolves the `ProgramData` known location
+from the machine registry, not the process environment. Per-user macOS
+preference domains are not read as managed policy. This prevents user
+environment variables or user preference files from replacing organization
+policy.
 
 ## Scope and follow-up work
 

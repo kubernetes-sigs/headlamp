@@ -325,6 +325,8 @@ Plugins can have user settings. Create them with
 Declare the accepted values in a
 [plugin settings schema](../settings.md) so Headlamp and deployment tools can
 validate and document them.
+Schema metadata and generated settings forms are **Experimental / Preview**;
+validate them before production use.
 
 Use the exported `Settings.useValidated(pluginName)` hook for the common
 runtime path. It loads the plugin's package schema, resolves user, cluster, and
