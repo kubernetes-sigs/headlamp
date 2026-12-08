@@ -37,6 +37,20 @@ const podName = 'test-pod';
 const namespace = 'default';
 const errorResponse401 = { error: 'Unauthorized', message: 'Unauthorized' };
 const errorResponse500 = { error: 'Internal Server Error', message: 'Unauthorized' };
+const errorResponse403 = {
+  kind: 'Status',
+  status: 'Failure',
+  message: 'configmaps is forbidden: User "editor" cannot create resource "configmaps"',
+  reason: 'Forbidden',
+  code: 403,
+};
+const errorResponse404 = {
+  kind: 'Status',
+  status: 'Failure',
+  message: 'configmaps "test-configmap" not found',
+  reason: 'NotFound',
+  code: 404,
+};
 const streamResultsUrl = `/apis/v1/namespaces/${namespace}/configmaps`;
 const errorMessage = {
   type: 'ERROR',
@@ -925,6 +939,37 @@ describe('apiProxy', () => {
         .reply(500, errorResponse500);
 
       await expect(apiProxy.apply(mockConfigMap)).rejects.toThrow(errorResponse500.error);
+    });
+
+    it('Updates an existing resource with PUT when POST is forbidden', async () => {
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps`)
+        .reply(403, errorResponse403);
+
+      nock(baseApiUrl)
+        .put(
+          `/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps/${mockConfigMap.metadata.name}`
+        )
+        .reply(200, modifiedConfigMap);
+
+      const response = await apiProxy.apply(mockConfigMap);
+      expect(response).toEqual(modifiedConfigMap);
+    });
+
+    it('Rejects with the POST error when POST is forbidden and the resource does not exist', async () => {
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps`)
+        .reply(403, errorResponse403);
+
+      nock(baseApiUrl)
+        .put(
+          `/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps/${mockConfigMap.metadata.name}`
+        )
+        .reply(404, errorResponse404);
+
+      const error = await apiProxy.apply(mockConfigMap).catch(err => err);
+      expect(error.status).toBe(403);
+      expect(error.message).toContain(errorResponse403.message);
     });
 
     it('Successfully assigns default namespace if not given', async () => {
