@@ -34,6 +34,7 @@ import type { RecursivePartial } from '../../../../lib/k8s/api/v1/factories';
 import Namespace from '../../../../lib/k8s/namespace';
 import type { KubeServicePort } from '../../../../lib/k8s/service';
 import { useId } from '../../../../lib/util';
+import { isDuplicateContainerName } from './containerValidation';
 import { ContainerTextField } from './workloadFields';
 
 /** An option for a select field. */
@@ -169,7 +170,8 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
                     p.containerPort >= 1 &&
                     p.containerPort <= 65535
                 )))
-        )
+        ) &&
+        value.every((_c: unknown, index: number) => !isDuplicateContainerName(value, index))
       );
     case 'ports':
       return (

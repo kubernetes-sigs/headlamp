@@ -151,6 +151,50 @@ describe('Container port validation feedback', () => {
     expect(screen.queryByText('Please enter a valid port number (1-65535).')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('rejects duplicate container names and marks both inputs invalid', () => {
+    const onValidChange = vi.fn();
+    const { rerender } = render(
+      <CreatePodForm
+        resource={{
+          metadata: { name: 'dup-containers', namespace: 'default' },
+          spec: {
+            containers: [
+              { name: 'app', image: 'nginx' },
+              { name: 'app', image: 'busybox' },
+            ],
+          },
+        }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+
+    expect(onValidChange).toHaveBeenLastCalledWith(false);
+    for (const input of screen.getAllByLabelText('Container name')) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+    }
+    expect(screen.getAllByText('Container names must be unique')).toHaveLength(2);
+
+    rerender(
+      <CreatePodForm
+        resource={{
+          metadata: { name: 'dup-containers', namespace: 'default' },
+          spec: {
+            containers: [
+              { name: 'app', image: 'nginx' },
+              { name: 'sidecar', image: 'busybox' },
+            ],
+          },
+        }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+
+    expect(onValidChange).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByText('Container names must be unique')).toBeNull();
+  });
 });
 
 function renderContainers(value: unknown) {
