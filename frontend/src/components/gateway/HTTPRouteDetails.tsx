@@ -26,6 +26,7 @@ import { DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import {
   GatewayParentRefSection,
+  GatewayParentStatusSection,
   ROUTE_FILTER_CONFIGURATION_WIDTH,
   ROUTE_FILTER_TYPE_WIDTH,
   type RouteFilter,
@@ -322,6 +323,16 @@ export default function HTTPRouteDetails(props: {
             section: (
               <GatewayParentRefSection
                 parentRefs={item?.parentRefs || []}
+                namespace={namespace}
+                cluster={item.cluster ?? cluster}
+              />
+            ),
+          },
+          {
+            id: 'headlamp.httproute-parent-status',
+            section: item.parents?.length > 0 && (
+              <GatewayParentStatusSection
+                parents={item.parents}
                 namespace={namespace}
                 cluster={item.cluster ?? cluster}
               />
