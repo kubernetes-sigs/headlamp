@@ -17,8 +17,12 @@ limitations under the License.
 package kubeconfig //nolint:testpackage // tests inspect the unexported proxy transport.
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -203,4 +207,64 @@ func TestSetupProxyTransport(t *testing.T) { //nolint:funlen // test scaffolding
 		assert.Nil(t, ctx.proxy)
 		assertErrorLogged(t, *entries, ctx.Name, err)
 	})
+}
+
+// TestProxyRequestDropsOriginStateHeaders checks that upstream headers that
+// would change browser state for Headlamp's origin don't reach the client,
+// while other headers do. The upstream answers 401 so the OIDC context's
+// existing response hook, which logs a hint on 401, is shown to still run.
+func TestProxyRequestDropsOriginStateHeaders(t *testing.T) {
+	dropped := []string{"Set-Cookie", "Clear-Site-Data", "NEL", "Report-To", "Strict-Transport-Security"}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Set-Cookie", "workload=1; Path=/")
+		w.Header().Add("Set-Cookie", "headlamp-auth-test=forged; Path=/clusters/test")
+		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+		w.Header().Set("NEL", `{"report_to":"default","max_age":86400}`)
+		w.Header().Set("Report-To", `{"group":"default","max_age":86400,"endpoints":[{"url":"https://r.invalid"}]}`)
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Audit-Id", "audit-id")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("<p>workload page</p>"))
+	}))
+	defer upstream.Close()
+
+	for _, kContext := range []*Context{
+		{Name: "token-context", Cluster: &api.Cluster{Server: upstream.URL}, AuthInfo: &api.AuthInfo{Token: "token"}},
+		{Name: "oidc-context", Cluster: &api.Cluster{Server: upstream.URL}, OidcConf: &OidcConfig{ClientID: "headlamp"}},
+	} {
+		t.Run(kContext.Name, func(t *testing.T) {
+			entries := captureLogs(t)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+				"/api/v1/namespaces/tenant/services/web:80/proxy/", nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+
+			rec := httptest.NewRecorder()
+			require.NoError(t, kContext.ProxyRequest(rec, req))
+
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Equal(t, "<p>workload page</p>", rec.Body.String())
+
+			for _, header := range dropped {
+				assert.Empty(t, rec.Header().Values(header), "%s must not reach the client", header)
+			}
+
+			assert.Equal(t, "default-src 'self'", rec.Header().Get("Content-Security-Policy"))
+			assert.Equal(t, "text/html", rec.Header().Get("Content-Type"))
+			assert.Equal(t, "audit-id", rec.Header().Get("Audit-Id"))
+
+			hinted := false
+
+			for _, entry := range *entries {
+				if entry.level == logger.LevelWarn && strings.Contains(entry.msg, "rejected the forwarded bearer token") {
+					hinted = true
+				}
+			}
+
+			assert.Equal(t, kContext.OidcConf != nil, hinted, "only the OIDC context logs its 401 hint")
+		})
+	}
 }

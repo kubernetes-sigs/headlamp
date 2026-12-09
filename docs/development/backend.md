@@ -315,6 +315,11 @@ Service proxy responses set `Content-Security-Policy: sandbox` and
 origin. JSON and streaming are unchanged; interactive applications need a
 separate origin.
 
+The cluster proxy drops `Set-Cookie`, `Clear-Site-Data`, `NEL`, `Report-To`,
+and `Strict-Transport-Security` from upstream responses, since they would change
+browser state for Headlamp's whole origin. Requests to clusters don't carry
+browser cookies, so dropping upstream cookies breaks nothing.
+
 ## Persistent cluster deletion
 
 `removeKubeConfig=true` requires `--allow-kubeconfig-changes` and a registered

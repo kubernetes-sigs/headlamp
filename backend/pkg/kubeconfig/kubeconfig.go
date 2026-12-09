@@ -1053,7 +1053,39 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 		return nil, err
 	}
 
+	dropOriginStateHeaders(proxy)
+
 	return proxy, nil
+}
+
+// originStateHeaders change browser state for the whole origin that serves a
+// response, not just that response. The proxy serves cluster responses,
+// including pages from workloads reached through proxy subresources, from
+// Headlamp's origin, so these upstream headers must not reach the browser.
+var originStateHeaders = []string{
+	"Clear-Site-Data",
+	"NEL",
+	"Report-To",
+	"Set-Cookie",
+	"Strict-Transport-Security",
+}
+
+// dropOriginStateHeaders removes originStateHeaders from upstream responses
+// before any response hook the proxy already has runs.
+func dropOriginStateHeaders(proxy *httputil.ReverseProxy) {
+	modifyResponse := proxy.ModifyResponse
+
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		for _, header := range originStateHeaders {
+			resp.Header.Del(header)
+		}
+
+		if modifyResponse == nil {
+			return nil
+		}
+
+		return modifyResponse(resp)
+	}
 }
 
 // AuthType returns the authentication type for the context.
