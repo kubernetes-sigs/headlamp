@@ -18,7 +18,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { vi } from 'vitest';
 
-const { MockKubeObject, mockApply, mockHistoryPush, mockUseTypedSelector } = vi.hoisted(() => {
+const {
+  MockKubeObject,
+  mockCreate,
+  mockHistoryPush,
+  mockUseTypedSelector,
+  mockUnverifiedNamespaces,
+} = vi.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -29,14 +35,29 @@ const { MockKubeObject, mockApply, mockHistoryPush, mockUseTypedSelector } = vi.
       return this.jsonData?.metadata;
     }
     patch = vi.fn().mockResolvedValue({});
-    static useList = vi.fn().mockReturnValue({ items: [], errors: [], isLoading: false });
+    static useList = vi.fn().mockReturnValue({
+      items: [],
+      errors: [],
+      isLoading: false,
+      hasCompleteSnapshot: true,
+    });
+    static apiEndpoint = {
+      post: (body: any, _params: any, cluster: string) => mockCreate(body, cluster),
+    };
     static isValidNamespaceFormat = (name: string) =>
       name.length <= 63 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name);
   }
-  const mockApply = vi.fn().mockResolvedValue({});
+  const mockCreate = vi.fn().mockResolvedValue({});
   const mockHistoryPush = vi.fn();
   const mockUseTypedSelector = vi.fn().mockReturnValue({});
-  return { MockKubeObject, mockApply, mockHistoryPush, mockUseTypedSelector };
+  const mockUnverifiedNamespaces = new WeakSet<object>();
+  return {
+    MockKubeObject,
+    mockCreate,
+    mockHistoryPush,
+    mockUseTypedSelector,
+    mockUnverifiedNamespaces,
+  };
 });
 
 vi.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
@@ -44,7 +65,10 @@ vi.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: MockKubeObject,
 }));
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
+vi.mock('../../lib/k8s/api/v2/useKubeObjectList', async () => ({
+  ...(await vi.importActual('../../lib/k8s/api/v2/useKubeObjectList')),
+  isUnverifiedNamespace: (namespace: object) => mockUnverifiedNamespaces.has(namespace),
+}));
 vi.mock('../../lib/k8s', () => ({
   useClustersConf: vi.fn().mockReturnValue({ 'cluster-1': { name: 'cluster-1' } }),
 }));
@@ -82,6 +106,7 @@ vi.mock('@iconify/react', () => ({
 // Registers the app's routes (via setDefaultRoutes) so createRouteURL below has routes to resolve.
 import '../../lib/router';
 import { useClustersConf } from '../../lib/k8s';
+import { AllowedNamespacesSelectorContext } from '../../lib/k8s/allowedNamespacesContext';
 import { EventStatus, HeadlampEventType } from '../../redux/headlampEventSlice';
 import { recordHeadlampEvents, TestContext } from '../../test';
 import { NewProjectPopup } from './NewProjectPopup';
@@ -112,7 +137,12 @@ describe('NewProjectPopup', () => {
     vi.clearAllMocks();
     mockUseTypedSelector.mockReturnValue({});
     (useClustersConf as any).mockReturnValue({ 'cluster-1': { name: 'cluster-1' } });
-    (MockKubeObject.useList as any).mockReturnValue({ items: [], errors: [], isLoading: false });
+    (MockKubeObject.useList as any).mockReturnValue({
+      items: [],
+      errors: [],
+      isLoading: false,
+      hasCompleteSnapshot: true,
+    });
   });
 
   test('renders selection dialog when open', () => {
@@ -181,6 +211,7 @@ describe('NewProjectPopup', () => {
       ],
       errors: [],
       isLoading: false,
+      hasCompleteSnapshot: true,
     });
 
     render(
@@ -223,6 +254,7 @@ describe('NewProjectPopup', () => {
       items: [existingNamespace],
       errors: [],
       isLoading: false,
+      hasCompleteSnapshot: true,
     });
 
     render(
@@ -246,8 +278,106 @@ describe('NewProjectPopup', () => {
         metadata: { labels: { [PROJECT_ID_LABEL]: 'existing-namespace-project' } },
       });
     });
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
   });
+
+  test('does not label a namespace whose project assignment cannot be read', async () => {
+    // A name-only placeholder for a namespace the user cannot get: it may already
+    // belong to another project, so labelling it could silently move it.
+    const forbiddenNamespace = {
+      cluster: 'cluster-1',
+      metadata: { name: 'forbidden-ns' },
+      patch: vi.fn().mockResolvedValue({}),
+    };
+    mockUnverifiedNamespaces.add(forbiddenNamespace);
+    (MockKubeObject.useList as any).mockReturnValue({
+      items: [forbiddenNamespace],
+      errors: [],
+      isLoading: false,
+      hasCompleteSnapshot: true,
+    });
+
+    render(
+      <TestContext>
+        <NewProjectPopup open onClose={mockOnClose} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'my-project' } });
+    fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+    fireEvent.click(screen.getByText('cluster-1'));
+    const nsInput = screen.getByLabelText('Namespace');
+    fireEvent.change(nsInput, { target: { value: 'forbidden-ns' } });
+    fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+    const createBtn = screen.getByRole('button', { name: 'Create' });
+    expect(
+      await screen.findByText(
+        "You don't have permission to check whether this namespace already belongs to a project"
+      )
+    ).toBeInTheDocument();
+    expect(createBtn).toBeDisabled();
+    fireEvent.click(createBtn);
+    expect(forbiddenNamespace.patch).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a placeholder is listed', true, false],
+    ['the list omitted a namespace', false, true],
+  ])(
+    'does not create a project while another namespace is unreadable (%s)',
+    async (_case, withPlaceholder, isPartial) => {
+      // The unreadable namespace may already carry the requested project ID, so labelling a
+      // readable one would silently join that project instead of creating a new one.
+      const readableNamespace = {
+        cluster: 'cluster-1',
+        metadata: { name: 'readable-ns', labels: {} },
+        patch: vi.fn().mockResolvedValue({}),
+      };
+      const forbiddenNamespace = {
+        cluster: 'cluster-1',
+        metadata: { name: 'forbidden-ns' },
+        patch: vi.fn().mockResolvedValue({}),
+      };
+      mockUnverifiedNamespaces.add(forbiddenNamespace);
+      (MockKubeObject.useList as any).mockReturnValue({
+        items: withPlaceholder ? [readableNamespace, forbiddenNamespace] : [readableNamespace],
+        errors: [],
+        isLoading: false,
+        hasCompleteSnapshot: true,
+        isPartial,
+      });
+
+      render(
+        <TestContext>
+          <NewProjectPopup open onClose={mockOnClose} />
+        </TestContext>
+      );
+
+      fireEvent.click(screen.getByText('New Project'));
+      fireEvent.change(screen.getByLabelText(/Project Name/i), {
+        target: { value: 'my-project' },
+      });
+      fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+      fireEvent.click(screen.getByText('cluster-1'));
+      const nsInput = screen.getByLabelText('Namespace');
+      fireEvent.change(nsInput, { target: { value: 'readable-ns' } });
+      fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+      const createBtn = screen.getByRole('button', { name: 'Create' });
+      expect(
+        await screen.findByText(
+          "Not every namespace could be read, so the project name can't be checked for duplicates"
+        )
+      ).toBeInTheDocument();
+      expect(createBtn).toBeDisabled();
+      fireEvent.click(createBtn);
+      expect(readableNamespace.patch).not.toHaveBeenCalled();
+      expect(mockCreate).not.toHaveBeenCalled();
+    }
+  );
 
   /**
    * Stands in for the namespace watch: `Namespace.useList` reads from this store, and the
@@ -284,6 +414,7 @@ describe('NewProjectPopup', () => {
       items: React.useSyncExternalStore(store.subscribe, store.getSnapshot),
       errors: [],
       isLoading: false,
+      hasCompleteSnapshot: true,
     }));
     return store;
   }
@@ -338,11 +469,11 @@ describe('NewProjectPopup', () => {
     const store = mockWatchedNamespaces([]);
     const namespace = watchedNamespace(store, 'cluster-1', 'existing-ns');
     store.set([namespace]);
-    let finishApply = () => {};
-    mockApply.mockImplementationOnce(
+    let finishCreate = () => {};
+    mockCreate.mockImplementationOnce(
       (obj: any, cluster: string) =>
         new Promise<void>(resolve => {
-          finishApply = () => {
+          finishCreate = () => {
             store.set([...store.getSnapshot(), { cluster, metadata: obj.metadata }]);
             resolve();
           };
@@ -353,7 +484,7 @@ describe('NewProjectPopup', () => {
 
     // The namespace was patched and the watch now reports the new label, but the namespace
     // still has to be created in cluster-2, so the dialog is still in the creating state.
-    await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(namespace.patch).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Creating' })).toBeDisabled();
     expect(screen.getByLabelText(/Project Name/i)).toBeDisabled();
@@ -363,7 +494,7 @@ describe('NewProjectPopup', () => {
     expect(screen.queryByText('A project with this name already exists')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Namespace')).toHaveValue('existing-ns');
 
-    finishApply();
+    finishCreate();
     await waitFor(() =>
       expect(mockHistoryPush).toHaveBeenCalledWith(expect.stringContaining('brand-new-project'))
     );
@@ -373,7 +504,7 @@ describe('NewProjectPopup', () => {
     const store = mockWatchedNamespaces([]);
     const namespace = watchedNamespace(store, 'cluster-1', 'existing-ns');
     store.set([namespace]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
 
@@ -385,14 +516,14 @@ describe('NewProjectPopup', () => {
 
     const createBtn = screen.getByRole('button', { name: 'Create' });
     expect(createBtn).not.toBeDisabled();
-    let finishApply = () => {};
-    mockApply.mockImplementationOnce(() => new Promise<void>(resolve => (finishApply = resolve)));
+    let finishCreate = () => {};
+    mockCreate.mockImplementationOnce(() => new Promise<void>(resolve => (finishCreate = resolve)));
     fireEvent.click(createBtn);
 
     // The previous error is gone while the retry is running
     await waitFor(() => expect(screen.getByRole('button', { name: 'Creating' })).toBeDisabled());
     expect(screen.queryByText('nope')).not.toBeInTheDocument();
-    finishApply();
+    finishCreate();
 
     await waitFor(() =>
       expect(mockHistoryPush).toHaveBeenCalledWith(expect.stringContaining('half-created-project'))
@@ -400,8 +531,8 @@ describe('NewProjectPopup', () => {
     // The selection was kept and cluster-1 already carries the label: the retry only
     // had to create the namespace in cluster-2
     expect(namespace.patch).toHaveBeenCalledTimes(1);
-    expect(mockApply).toHaveBeenCalledTimes(2);
-    expect(mockApply).toHaveBeenLastCalledWith(
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(mockCreate).toHaveBeenLastCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ name: 'existing-ns' }) }),
       'cluster-2'
     );
@@ -411,7 +542,7 @@ describe('NewProjectPopup', () => {
     const events = recordHeadlampEvents();
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -425,7 +556,7 @@ describe('NewProjectPopup', () => {
     const events = recordHeadlampEvents();
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -460,7 +591,7 @@ describe('NewProjectPopup', () => {
     const store = mockWatchedNamespaces([]);
     const namespace = watchedNamespace(store, 'cluster-1', 'existing-ns');
     store.set([namespace]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -478,8 +609,8 @@ describe('NewProjectPopup', () => {
     // cluster-1 was labelled by the first attempt and is not written again; the only
     // creation was the failed one in cluster-2
     expect(namespace.patch).toHaveBeenCalledTimes(1);
-    expect(mockApply).toHaveBeenCalledTimes(1);
-    expect(mockApply).toHaveBeenCalledWith(
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ name: 'existing-ns' }) }),
       'cluster-2'
     );
@@ -489,22 +620,22 @@ describe('NewProjectPopup', () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
     // cluster-1 is created but the watch has not reported it yet; cluster-2 fails
-    mockApply.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('nope'));
 
     const createBtn = await fillProjectWithExistingNamespace('half-created-project', 'existing-ns');
     fireEvent.change(screen.getByLabelText('Namespace'), { target: { value: 'typed-ns' } });
     await waitFor(() => expect(createBtn).not.toBeDisabled());
     fireEvent.click(createBtn);
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
-    expect(mockApply).toHaveBeenCalledTimes(2);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
 
-    // The retry applies cluster-1 again (apply is an upsert) and fails again in cluster-2,
-    // still before the watch caught up
-    mockApply.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('nope again'));
+    // The retry skips cluster-1, which the first attempt created (a create-only request would
+    // now conflict there), and fails again in cluster-2, still before the watch caught up
+    mockCreate.mockRejectedValueOnce(new Error('nope again'));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(screen.getByText('nope again')).toBeInTheDocument());
-    expect(mockApply).toHaveBeenCalledTimes(4);
-    expect(mockApply.mock.calls.slice(2).map(call => call[1])).toEqual(['cluster-1', 'cluster-2']);
+    expect(mockCreate).toHaveBeenCalledTimes(3);
+    expect(mockCreate.mock.calls.slice(2).map(call => call[1])).toEqual(['cluster-2']);
 
     // The watch now delivers the namespace the first attempt created in cluster-1
     store.set([
@@ -517,6 +648,38 @@ describe('NewProjectPopup', () => {
     // It is the dialog's own write, so it is not a conflict and the project can be retried
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled());
     expect(screen.queryByText('A project with this name already exists')).not.toBeInTheDocument();
+  });
+
+  test('creates a namespace again on retry once the list showed it and then lost it', async () => {
+    const store = mockWatchedNamespaces([]);
+    store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
+    // cluster-1 is created, cluster-2 fails
+    mockCreate.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('nope'));
+
+    const createBtn = await fillProjectWithExistingNamespace('half-created-project', 'existing-ns');
+    fireEvent.change(screen.getByLabelText('Namespace'), { target: { value: 'typed-ns' } });
+    await waitFor(() => expect(createBtn).not.toBeDisabled());
+    fireEvent.click(createBtn);
+    await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+
+    // The watch reports the namespace the first attempt created in cluster-1, then its deletion
+    const written = watchedNamespace(store, 'cluster-1', 'typed-ns', {
+      [PROJECT_ID_LABEL]: 'half-created-project',
+    });
+    store.set([...store.getSnapshot(), written]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled());
+    store.set(store.getSnapshot().filter(ns => ns !== written));
+
+    // The retry must not skip cluster-1 and report success without the namespace there
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(mockHistoryPush).toHaveBeenCalled());
+    expect(
+      mockCreate.mock.calls
+        .slice(2)
+        .map(call => call[1])
+        .sort()
+    ).toEqual(['cluster-1', 'cluster-2']);
   });
 
   test('patches an existing namespace typed into the field without selecting it', async () => {
@@ -545,13 +708,13 @@ describe('NewProjectPopup', () => {
       expect(mockHistoryPush).toHaveBeenCalledWith(expect.stringContaining('typed-project'))
     );
     expect(namespace.patch).toHaveBeenCalledTimes(1);
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   test('reports the half-created project when a different namespace is chosen', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -570,7 +733,7 @@ describe('NewProjectPopup', () => {
   test('stops hiding a cluster where its own write failed', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -599,8 +762,8 @@ describe('NewProjectPopup', () => {
     const createBtn = await fillCreateForm('new-project', 'My NS');
     fireEvent.click(createBtn);
 
-    await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
-    expect(mockApply).toHaveBeenCalledWith(
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ name: 'my-ns' }) }),
       'cluster-1'
     );
@@ -645,7 +808,7 @@ describe('NewProjectPopup', () => {
     );
     expect(namespace.patch).toHaveBeenCalledTimes(1);
     expect(lookalike.patch).not.toHaveBeenCalled();
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   test('creates a namespace that is not in the list under the valid name as typed', async () => {
@@ -658,8 +821,8 @@ describe('NewProjectPopup', () => {
 
     fireEvent.click(await fillCreateForm('new-project', 'team--dev'));
 
-    await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
-    expect(mockApply).toHaveBeenCalledWith(
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ name: 'team--dev' }) }),
       'cluster-1'
     );
@@ -688,6 +851,7 @@ describe('NewProjectPopup', () => {
       items: [{ metadata: { name: 'odd-ns', labels: { [PROJECT_ID_LABEL]: '!!!' } } }],
       errors: [],
       isLoading: false,
+      hasCompleteSnapshot: true,
     });
     render(
       <TestContext>
@@ -723,9 +887,9 @@ describe('NewProjectPopup', () => {
       expect(mockHistoryPush).toHaveBeenCalledWith(expect.stringContaining('brand-new-project'))
     );
     expect(namespace.patch).not.toHaveBeenCalled();
-    expect(mockApply).toHaveBeenCalledTimes(2);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
     for (const cluster of ['cluster-1', 'cluster-2']) {
-      expect(mockApply).toHaveBeenCalledWith(
+      expect(mockCreate).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ name: 'typed-ns' }) }),
         cluster
       );
@@ -761,7 +925,7 @@ describe('NewProjectPopup', () => {
   test('still reports a namespace another project took while creation was running', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -780,7 +944,7 @@ describe('NewProjectPopup', () => {
     const store = mockWatchedNamespaces([]);
     const namespace = watchedNamespace(store, 'cluster-1', 'existing-ns');
     store.set([namespace]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -799,11 +963,11 @@ describe('NewProjectPopup', () => {
   test('reports a namespace moved to a lookalike project while creation is running', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    let finishApply = () => {};
-    mockApply.mockImplementationOnce(() => new Promise<void>(resolve => (finishApply = resolve)));
+    let finishCreate = () => {};
+    mockCreate.mockImplementationOnce(() => new Promise<void>(resolve => (finishCreate = resolve)));
 
     fireEvent.click(await fillProjectWithExistingNamespace('brand-new-project', 'existing-ns'));
-    await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('A project with this name already exists')).not.toBeInTheDocument();
 
     store.label('cluster-1', 'existing-ns', { [PROJECT_ID_LABEL]: 'brand_new_project' });
@@ -811,13 +975,13 @@ describe('NewProjectPopup', () => {
     await waitFor(() =>
       expect(screen.getByText('A project with this name already exists')).toBeInTheDocument()
     );
-    finishApply();
+    finishCreate();
   });
 
   test('validates against the live list again once the project name changes', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -833,7 +997,7 @@ describe('NewProjectPopup', () => {
   test('keeps ignoring its own writes when the user returns to the same project name', async () => {
     const store = mockWatchedNamespaces([]);
     store.set([watchedNamespace(store, 'cluster-1', 'existing-ns')]);
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
 
     fireEvent.click(await fillProjectWithExistingNamespace('half-created-project', 'existing-ns'));
     await waitFor(() => expect(screen.getByText('nope')).toBeInTheDocument());
@@ -848,11 +1012,128 @@ describe('NewProjectPopup', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled());
   });
 
-  test('creates a namespace when namespace list data is unavailable', async () => {
-    (MockKubeObject.useList as any).mockReturnValue({
-      items: undefined,
-      errors: [],
-      isLoading: true,
+  test.each([
+    ['still loading', { items: undefined, errors: null, isLoading: true }, false],
+    [
+      'failed in a selected cluster',
+      {
+        items: [],
+        errors: [{ status: 404, message: 'namespaces "missing-ns" not found' }],
+        isError: true,
+        isLoading: false,
+        hasCompleteSnapshot: true,
+      },
+      true,
+    ],
+    [
+      'missing a selected cluster',
+      { items: [], errors: null, isLoading: false, hasCompleteSnapshot: false },
+      false,
+    ],
+  ])(
+    'does not create a project while the namespace lookup is %s',
+    async (_case, list, showsReason) => {
+      (MockKubeObject.useList as any).mockReturnValue(list);
+
+      render(
+        <TestContext>
+          <NewProjectPopup open onClose={mockOnClose} />
+        </TestContext>
+      );
+
+      fireEvent.click(screen.getByText('New Project'));
+      fireEvent.change(screen.getByLabelText(/Project Name/i), {
+        target: { value: 'new-project' },
+      });
+      fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+      fireEvent.click(screen.getByText('cluster-1'));
+      const nsInput = screen.getByLabelText('Namespace');
+      fireEvent.change(nsInput, { target: { value: 'new-ns' } });
+      fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+      const createBtn = screen.getByRole('button', { name: 'Create' });
+      expect(createBtn).toBeDisabled();
+      expect(
+        screen.queryByText(
+          "Not every namespace could be read, so the project name can't be checked for duplicates"
+        ) !== null
+      ).toBe(showsReason);
+      fireEvent.click(createBtn);
+      expect(mockCreate).not.toHaveBeenCalled();
+    }
+  );
+
+  test('does not query or create in a selected cluster still waiting for namespace discovery', async () => {
+    render(
+      <TestContext>
+        <AllowedNamespacesSelectorContext.Provider
+          value={{
+            registerCluster: () => () => {},
+            waiting: false,
+            discoveryPendingClusters: ['cluster-1'],
+          }}
+        >
+          <NewProjectPopup open onClose={mockOnClose} />
+        </AllowedNamespacesSelectorContext.Provider>
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'new-project' } });
+    fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+    fireEvent.click(screen.getByText('cluster-1'));
+    const nsInput = screen.getByLabelText('Namespace');
+    fireEvent.change(nsInput, { target: { value: 'new-ns' } });
+    fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+    // Its requests would not be limited to the discovered namespaces yet
+    expect(MockKubeObject.useList).toHaveBeenLastCalledWith({ clusters: [] });
+    const createBtn = screen.getByRole('button', { name: 'Create' });
+    expect(createBtn).toBeDisabled();
+    fireEvent.click(createBtn);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  test('does not create a project while browser-stored clusters could not be loaded', async () => {
+    // A namespace in those clusters may already carry the project ID.
+    mockUseTypedSelector.mockImplementation((selector: (state: any) => any) =>
+      selector({
+        projects: { customCreateProject: {} },
+        config: { isDynamicClusterEnabled: true, statelessClustersUnavailable: true },
+      })
+    );
+
+    render(
+      <TestContext>
+        <NewProjectPopup open onClose={mockOnClose} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'new-project' } });
+    fireEvent.mouseDown(screen.getByLabelText('Clusters'));
+    fireEvent.click(screen.getByText('cluster-1'));
+    const nsInput = screen.getByLabelText('Namespace');
+    fireEvent.change(nsInput, { target: { value: 'new-ns' } });
+    fireEvent.keyDown(nsInput, { key: 'Enter' });
+
+    expect(
+      screen.getByText(
+        "Not every namespace could be read, so the project name can't be checked for duplicates"
+      )
+    ).toBeInTheDocument();
+    const createBtn = screen.getByRole('button', { name: 'Create' });
+    expect(createBtn).toBeDisabled();
+    fireEvent.click(createBtn);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  test('reports an unlisted existing namespace instead of replacing it', async () => {
+    // The namespace exists but was not listed (e.g. excluded by the allowed namespaces), so its
+    // labels are unknown: only a create is attempted, and its conflict is reported.
+    mockCreate.mockRejectedValueOnce({
+      status: 409,
+      message: 'namespaces "hidden-ns" already exists',
     });
 
     render(
@@ -861,10 +1142,15 @@ describe('NewProjectPopup', () => {
       </TestContext>
     );
 
-    const createBtn = await fillCreateForm('new-project', 'new-ns');
-    fireEvent.click(createBtn);
+    fireEvent.click(await fillCreateForm('new-project', 'hidden-ns'));
 
-    await waitFor(() => expect(mockApply).toHaveBeenCalled());
+    expect(await screen.findByText('namespaces "hidden-ns" already exists')).toBeInTheDocument();
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ name: 'hidden-ns' }) }),
+      'cluster-1'
+    );
+    expect(mockHistoryPush).not.toHaveBeenCalled();
   });
 
   test('opens a custom project creator', () => {
@@ -913,7 +1199,7 @@ describe('NewProjectPopup', () => {
     fireEvent.click(createBtn);
 
     await waitFor(() => {
-      expect(mockApply).toHaveBeenCalled();
+      expect(mockCreate).toHaveBeenCalled();
       expect(mockHistoryPush).toHaveBeenCalledWith(expect.stringContaining('new-project'));
     });
   });
@@ -930,7 +1216,7 @@ describe('NewProjectPopup', () => {
     const createBtn = await fillCreateForm('new-project', 'new-ns');
     fireEvent.click(createBtn);
 
-    await waitFor(() => expect(mockApply).toHaveBeenCalled());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
 
     expect(events.filter(e => e.type === HeadlampEventType.CREATE_PROJECT)).toEqual([
       {
@@ -948,7 +1234,7 @@ describe('NewProjectPopup', () => {
   });
 
   test('dispatches CREATE_PROJECT even when the namespace creation fails', async () => {
-    mockApply.mockRejectedValueOnce(new Error('nope'));
+    mockCreate.mockRejectedValueOnce(new Error('nope'));
     const events = recordHeadlampEvents();
 
     render(
@@ -960,7 +1246,7 @@ describe('NewProjectPopup', () => {
     const createBtn = await fillCreateForm('failing-project', 'failing-ns');
     fireEvent.click(createBtn);
 
-    await waitFor(() => expect(mockApply).toHaveBeenCalled());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
 
     expect(events.filter(e => e.type === HeadlampEventType.CREATE_PROJECT)).toEqual([
       {
