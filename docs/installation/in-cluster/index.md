@@ -29,6 +29,15 @@ helm install my-headlamp headlamp/headlamp --namespace kube-system -f values.yam
 helm install my-headlamp headlamp/headlamp --namespace kube-system --set replicaCount=2
 ```
 
+By default, a fresh install of the chart creates the Headlamp ServiceAccount
+but does not bind it to `cluster-admin` or any other role. During a Helm upgrade,
+the chart's automatic value preserves an existing legacy binding until an
+administrator explicitly migrates it. Users continue to access Kubernetes with
+their own credentials and permissions. See the chart's
+[ServiceAccount permissions and migration](https://github.com/kubernetes-sigs/headlamp/blob/main/charts/headlamp/README.md#serviceaccount-permissions-and-migration)
+guidance when enabling a server-side discovery feature or upgrading an older
+release.
+
 ### Cluster Inventory
 
 Cluster Inventory lets a shared Headlamp deployment discover clusters from
@@ -111,8 +120,8 @@ config:
 How it works:
 
 - The Headlamp service account lists the namespace **names**. This is the only
-  request made with the service account, so it needs `list` on `namespaces`
-  (the chart's default `cluster-admin` binding covers that).
+  request made with the service account, so it needs `list` on `namespaces`.
+  Grant this separately; the chart does not provide that permission by default.
 - For each namespace, Headlamp sends a SelfSubjectAccessReview **with the
   user's own token**. A namespace is shown when the user may get that
   namespace or list pods, deployments, services or configmaps there. Users
