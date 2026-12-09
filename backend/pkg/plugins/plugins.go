@@ -135,7 +135,7 @@ func periodicallyWatchSubfolders(
 			default:
 			}
 
-			if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
+			if isWatchableDir(dirPath, entryPath, d) && !slices.Contains(watcher.WatchList(), entryPath) {
 				err := watcher.Add(entryPath)
 				if err != nil {
 					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
@@ -181,6 +181,17 @@ func periodicallyWatchSubfolders(
 			walk()
 		}
 	}
+}
+
+// isWatchableDir reports whether a walked entry is a folder to watch. WalkDir
+// does not follow symlinks, so a symlink to a folder is watched as well; the
+// folders inside it are not walked.
+func isWatchableDir(root, entryPath string, d fs.DirEntry) bool {
+	if d == nil {
+		return false
+	}
+
+	return d.IsDir() || (entryPath != root && isDirOrLinkToDir(filepath.Dir(entryPath), d))
 }
 
 func notifyReady(ready chan<- struct{}) {

@@ -135,6 +135,42 @@ func TestWatch(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestWatchFollowsSymlinkedFolders(t *testing.T) {
+	t.Parallel()
+
+	watchDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "linked-plugin")
+	require.NoError(t, os.Mkdir(target, 0o750))
+
+	link := filepath.Join(watchDir, "linked-plugin")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("creating symlinks is not allowed here: %v", err)
+	}
+
+	sentinelFile := filepath.Join(watchDir, "sentinel")
+	require.NoError(t, os.WriteFile(sentinelFile, nil, 0o600))
+
+	events := make(chan string, 100)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ready := make(chan struct{}, 1)
+
+	go plugins.Watch(ctx, watchDir, events, ready)
+
+	requireEvent(t, events, sentinelFile+":CREATE")
+	<-ready
+
+	// A change inside the linked plugin folder must be reported, so the
+	// frontend reloads the plugin.
+	require.NoError(t, os.WriteFile(filepath.Join(target, "main.js"), []byte("// v2"), 0o600))
+	requireEvent(t, events, filepath.Join(link, "main.js")+":CREATE")
+
+	cancel()
+	<-time.After(500 * time.Millisecond)
+}
+
 //nolint:funlen // Subtest scenarios verify plugin catalog directory operations.
 func TestGeneratePluginPaths(t *testing.T) {
 	tempDir := t.TempDir()
