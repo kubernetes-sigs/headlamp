@@ -40,7 +40,11 @@ function source(relative, instrument = false) {
 function load(relative, options = {}) {
   const { code, filename } = source(relative, !!process.env.SDK_COVERAGE_DIRECTORY);
   const transformed = transformSync(code, {
-    loader: relative.endsWith('.tsx') ? 'tsx' : relative.endsWith('.ts') ? 'ts' : 'js',
+    loader: relative.endsWith('.tsx')
+      ? 'tsx'
+      : relative.endsWith('.ts') || relative.endsWith('.mts')
+      ? 'ts'
+      : 'js',
     jsx: 'automatic',
     format: 'cjs',
     target: 'es2022',

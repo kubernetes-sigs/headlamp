@@ -22,6 +22,7 @@ module.exports = {
     'config/.storybook/manager.js',
     'config/.storybook/preview.tsx',
     'config/i18next-parser.config.js',
+    'config/storyshots/storyshots-test.mts',
     'config/vite-plugin-name-injection.mjs',
     'config/vite.config.mjs',
   ],
