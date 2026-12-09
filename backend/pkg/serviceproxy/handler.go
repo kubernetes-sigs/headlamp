@@ -84,7 +84,7 @@ func RequestHandlerWithContext(
 
 	if !shouldUseUnsafeServiceAccountToken(ctx, unsafeUseServiceAccountToken) {
 		token, err := getAuthToken(r, clusterName)
-		if err != nil && ctx.Source != kubeconfig.DynamicCluster {
+		if err != nil && ctx.Source != kubeconfig.DynamicCluster && requiresRequestToken(ctx) {
 			logger.Log(logger.LevelError, nil, err, "failed to get auth token")
 			w.WriteHeader(http.StatusUnauthorized)
 
@@ -118,6 +118,15 @@ func RequestHandlerWithContext(
 
 func shouldUseUnsafeServiceAccountToken(ctx *kubeconfig.Context, unsafeUseServiceAccountToken bool) bool {
 	return unsafeUseServiceAccountToken && ctx.UsesInClusterServiceAccountToken()
+}
+
+// requiresRequestToken reports whether the request must carry the user's token.
+// Without one, a kubeconfig context uses its own credentials (client
+// certificate, exec plugin, token), like the cluster API proxy does. An OIDC
+// context has no credentials of its own, and an in-cluster context must not
+// fall back to Headlamp's service account token.
+func requiresRequestToken(ctx *kubeconfig.Context) bool {
+	return ctx.RequiresUserAuthentication() || ctx.Source == kubeconfig.InCluster
 }
 
 func parseInfoFromRequest(r *http.Request) (string, string, string, string) {
