@@ -910,6 +910,22 @@ describe('ProjectDetails resource quotas', () => {
     expect(editorItem.cluster).toBe('c-1');
   });
 
+  it('passes "Create ResourceQuota" as title and aria-label to the editor dialog', async () => {
+    const launch = vi.spyOn(Activity, 'launch').mockImplementation(() => {});
+    vi.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
+    renderContent({ ...detailsProject, namespaces: ['ns-a'], clusters: ['c-1'] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create resource quota' }));
+
+    expect(launch).toHaveBeenCalledTimes(1);
+    const activityConfig = launch.mock.calls[0][0];
+    expect(activityConfig.title).toBe('Create ResourceQuota');
+
+    const editorProps = (activityConfig.content as ReactElement<Record<string, any>>).props;
+    expect(editorProps.title).toBe('Create ResourceQuota');
+    expect(editorProps['aria-label']).toBe('Create ResourceQuota');
+  });
+
   it('lists existing quotas instead of the create prompt', async () => {
     const quota = Object.assign(resource('ResourceQuota', 'compute-quota'), {
       resourceStats: [],

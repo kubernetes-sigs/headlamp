@@ -317,8 +317,12 @@ function ProjectOverview({
                             setOpen={() => {}}
                             onClose={() => Activity.close(activityId)}
                             saveLabel={t('translation|Apply')}
-                            title={t('translation|Create {{ name }}', { name })}
-                            aria-label={t('translation|Create {{ name }}', { name })}
+                            title={t('translation|Create {{ name }}', {
+                              name: ResourceQuota.kind,
+                            })}
+                            aria-label={t('translation|Create {{ name }}', {
+                              name: ResourceQuota.kind,
+                            })}
                           />
                         ),
                       });
