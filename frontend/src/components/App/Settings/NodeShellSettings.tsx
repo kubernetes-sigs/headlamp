@@ -67,7 +67,7 @@ export default function NodeShellSettings(props: SettingsProps) {
   const [namespaceInput, setNamespaceInput] = React.useState(namespace);
   React.useEffect(() => {
     setNamespaceInput(namespace);
-  }, [namespace]);
+  }, [cluster, namespace]);
 
   const isValidNamespace = isValidNamespaceFormat(namespaceInput);
   const invalidNamespaceMessage = t(

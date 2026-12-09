@@ -16,7 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { describe, expect, it, vi } from 'vitest';
 import { ClusterSettings } from '../../../helpers/clusterSettings';
@@ -138,5 +138,47 @@ describe('NodeShellSettings admin-managed settings', () => {
     });
 
     expect(linuxImageInput()).toHaveValue('cluster-image:3');
+  });
+
+  it('resets invalid namespace input when switching clusters with matching namespace', () => {
+    const store = configureStore({
+      reducer: (state: any) => state,
+      preloadedState: {
+        config: { settings: {} },
+        adminSettings: initialAdminSettingsState,
+      } as any,
+    });
+
+    const { rerender } = render(
+      <Provider store={store}>
+        <ThemeProvider theme={createMuiTheme(lightTheme)}>
+          <NodeShellSettings
+            cluster="cluster-a"
+            clusterSettings={{}}
+            setClusterSettings={vi.fn()}
+          />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    const namespaceField = screen.getByLabelText('Namespace');
+    fireEvent.change(namespaceField, { target: { value: 'BAD_NS' } });
+    expect(namespaceField).toHaveValue('BAD_NS');
+    expect(namespaceField).toHaveAttribute('aria-invalid', 'true');
+
+    rerender(
+      <Provider store={store}>
+        <ThemeProvider theme={createMuiTheme(lightTheme)}>
+          <NodeShellSettings
+            cluster="cluster-b"
+            clusterSettings={{}}
+            setClusterSettings={vi.fn()}
+          />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    expect(screen.getByLabelText('Namespace')).toHaveValue('');
+    expect(screen.getByLabelText('Namespace')).toHaveAttribute('aria-invalid', 'false');
   });
 });
