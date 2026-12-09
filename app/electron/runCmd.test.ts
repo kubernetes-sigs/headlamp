@@ -57,10 +57,10 @@ vi.mock('cross-spawn', () => ({
 }));
 import { loadSettings, saveSettings } from './settings';
 
-vi.mock('./plugin-management', () => ({
+vi.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   defaultPluginsDir: defaultPluginsDirMock,
   defaultUserPluginsDir: defaultUserPluginsDirMock,
-  get PREPARED_PLUGIN_SCRIPTS_PATH() {
+  preparedPluginScriptsPath() {
     return pluginManagementPaths.prepared;
   },
   preparePluginExecutable: preparePluginExecutableMock,
@@ -254,6 +254,38 @@ describe('verifyPluginCommandPolicies', () => {
       ).resolves.toEqual([]);
     } finally {
       fs.rmSync(root, { recursive: true });
+    }
+  });
+
+  it('rejects malformed discovery metadata without throwing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-metadata-'));
+    const bundle = path.join(root, 'example-plugin');
+    fs.mkdirSync(bundle);
+    fs.writeFileSync(path.join(bundle, 'package.json'), '{"name":"@example/plugin"}');
+    fs.writeFileSync(path.join(bundle, 'main.js'), source);
+    const roots = {
+      development: path.join(root, 'development'),
+      user: path.join(root, 'user'),
+      shipped: root,
+    };
+    try {
+      await expect(verifyPluginCommandPolicies(policies, {}, roots)).resolves.toEqual([]);
+      const malformedRegistrations = [
+        null,
+        [],
+        {},
+        { ...registrations[0], source: 'user' },
+        { ...registrations[0], bundleName: 'other-plugin' },
+        { ...registrations[0], packageName: '@other/plugin' },
+        { ...registrations[0], path: 1 },
+        { ...registrations[0], path: 'static-plugins\\other-plugin' },
+        { ...registrations[0], sourceDigest: 'not-a-digest' },
+      ];
+      await expect(
+        verifyPluginCommandPolicies(policies, malformedRegistrations, roots)
+      ).resolves.toEqual([]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });
@@ -477,6 +509,64 @@ describe('createProductCommandCapabilities', () => {
 
     expect(result.capabilities).toEqual([]);
   });
+
+  it('rejects oversized and structurally malformed registration lists', () => {
+    const oversized = createProductCommandCapabilities(
+      Array.from({ length: 257 }, () => ({})),
+      policies,
+      7
+    );
+    expect(oversized.capabilities).toEqual([]);
+
+    const malformed = [
+      null,
+      [],
+      {},
+      { bundleName: 1 },
+      { bundleName: 'example-plugin', packageName: 1 },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 1,
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: 1,
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'shipped',
+        type: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'wrong/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'shipped',
+        type: 'shipped',
+      },
+    ];
+    expect(createProductCommandCapabilities(malformed, policies, 7).capabilities).toEqual([]);
+  });
 });
 
 it('does not cache process environment changes as shell overrides', () => {
@@ -507,6 +597,12 @@ it('removes plugin-controlled directories from the system command PATH', () => {
       }
     )
   ).toEqual({ PATH: '/usr/local/bin' });
+});
+
+it('uses desktop defaults for system command environment filtering', () => {
+  expect(systemCommandEnvironment({ PATH: '/usr/local/bin' })).toEqual({
+    PATH: '/usr/local/bin',
+  });
 });
 
 describe('checkPermissionSecret', () => {
@@ -626,6 +722,51 @@ describe('checkCommandConsent', () => {
 
     expect(checkCommandConsent('minikube', ['delete'], fakeMainWindow)).toBe(false);
     expect(showMessageBoxSyncMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores malformed or unrelated product denial metadata', () => {
+    const identity = {
+      source: 'shipped' as const,
+      packageName: '@example/plugin',
+      bundleName: 'example-plugin',
+    };
+    const malformedDenials = [
+      ['unrelated-key', false],
+      ['run-command-consent:v2:{', false],
+      [`run-command-consent:v2:${JSON.stringify({})}`, false],
+      [`run-command-consent:v2:${JSON.stringify([null, 'gh', []])}`, false],
+      [
+        `run-command-consent:v2:${JSON.stringify([{ ...identity, source: 'user' }, 'gh', []])}`,
+        false,
+      ],
+      [
+        `run-command-consent:v2:${JSON.stringify([
+          { ...identity, packageName: '@other/plugin' },
+          'gh',
+          [],
+        ])}`,
+        false,
+      ],
+      [
+        `run-command-consent:v2:${JSON.stringify([
+          { ...identity, bundleName: 'other-plugin' },
+          'gh',
+          [],
+        ])}`,
+        false,
+      ],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'az', []])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', 'not-an-array'])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', [7]])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', ['auth']])}`, true],
+    ] as Array<[string, boolean]>;
+    vi.mocked(loadSettings).mockReturnValue({
+      confirmedCommands: Object.fromEntries(malformedDenials),
+    } as any);
+
+    expect(checkCommandConsent('gh', ['status'], fakeMainWindow, identity, [], true)).toBe(true);
+    expect(showMessageBoxSyncMock).not.toHaveBeenCalled();
+    expect(checkCommandConsent('gh', ['status'], fakeMainWindow, undefined, [], true)).toBe(true);
   });
 });
 
@@ -2625,6 +2766,120 @@ describe('setupRunCmdHandlers', () => {
       fs.rmSync(pluginRoot, { recursive: true, force: true });
     }
   );
+
+  it('fails closed for invalid registration frames and provider authorization', async () => {
+    const source = 'console.log("provider");';
+    const sourceDigest = crypto.createHash('sha256').update(source).digest('hex');
+    const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-provider-auth-'));
+    const bundle = path.join(pluginRoot, 'example-plugin');
+    fs.mkdirSync(bundle);
+    fs.writeFileSync(path.join(bundle, 'package.json'), '{"name":"@example/plugin"}');
+    fs.writeFileSync(path.join(bundle, 'main.js'), source);
+    const invokeHandlers = new Map<string, (...args: any[]) => any>();
+    const webContentsHandlers = new Map<string, (...args: any[]) => void>();
+    const mainFrame = { url: 'https://headlamp.test/' };
+    const webContents = {
+      id: 7,
+      mainFrame,
+      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+        webContentsHandlers.set(event, handler);
+      }),
+      send: vi.fn(),
+    };
+    const mainWindow = { webContents, on: vi.fn() } as any;
+    const ipcMain = {
+      on: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        invokeHandlers.set(channel, handler);
+      }),
+      off: vi.fn(),
+      removeHandler: vi.fn(),
+    } as any;
+    const provider = { id: 'example', type: 'example', tools: { cli: 'examplectl' } };
+    const privateCapabilities = setupRunCmdHandlers(
+      mainWindow,
+      ipcMain,
+      [
+        {
+          bundleName: 'example-plugin',
+          packageName: '@example/plugin',
+          source: 'shipped',
+          grants: [],
+          clusterRegistrationProviders: [provider],
+        },
+      ],
+      'https://headlamp.test/',
+      { development: pluginRoot, user: pluginRoot, shipped: pluginRoot }
+    )!;
+
+    const register = invokeHandlers.get('register-plugin-command-capabilities')!;
+    webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
+    const registration = [
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        source: 'shipped',
+        type: 'shipped',
+        sourceDigest,
+      },
+    ];
+    await expect(
+      register({ sender: { id: 8 }, senderFrame: mainFrame }, registration)
+    ).resolves.toEqual([]);
+    await expect(
+      register(
+        { sender: webContents, senderFrame: { url: 'https://headlamp.test/' } },
+        registration
+      )
+    ).resolves.toEqual([]);
+    await expect(
+      register(
+        { sender: webContents, senderFrame: { url: 'https://untrusted.test/' } },
+        registration
+      )
+    ).resolves.toEqual([]);
+    const capabilities = await register(
+      { sender: webContents, senderFrame: mainFrame },
+      registration
+    );
+    expect(capabilities).toHaveLength(1);
+    await expect(
+      register({ sender: webContents, senderFrame: mainFrame }, registration)
+    ).resolves.toEqual([]);
+
+    const capability = capabilities[0].capability;
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'example',
+        capability
+      )
+    ).toBe(provider);
+    for (const event of [
+      { sender: { id: 8 }, senderFrame: mainFrame },
+      { sender: webContents, senderFrame: { url: 'https://untrusted.test/' } },
+    ]) {
+      expect(
+        privateCapabilities.authorizeClusterRegistration(event as any, 'example', capability)
+      ).toBeUndefined();
+    }
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'missing',
+        capability
+      )
+    ).toBeUndefined();
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'example',
+        'f'.repeat(64)
+      )
+    ).toBeUndefined();
+    fs.rmSync(pluginRoot, { recursive: true, force: true });
+  });
 
   it('rejects subframe registration and replaces an existing invoke handler', async () => {
     const invokeHandlers = new Map<string, (...args: any[]) => any>();
