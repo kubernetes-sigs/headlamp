@@ -106,7 +106,7 @@ describe('DaemonSet class', () => {
       expect(base.apiVersion).toBe('apps/v1');
       expect(base.metadata.namespace).toBe('');
       expect(base.spec.updateStrategy.type).toBe('RollingUpdate');
-      expect(base.spec.updateStrategy.rollingUpdate.maxUnavailable).toBe(1);
+      expect(base.spec.updateStrategy.rollingUpdate?.maxUnavailable).toBe(1);
       expect(base.spec.selector.matchLabels).toEqual({ app: 'headlamp' });
     });
 

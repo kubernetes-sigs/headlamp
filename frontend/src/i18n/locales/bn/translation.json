@@ -1326,6 +1326,7 @@
   "Ready//context:replicas": "প্রস্তুত:replicas",
   "Up to date//context:replicas": "Up to date:replicas",
   "Available//context:replicas": "Available:replicas",
+  "Max Surge": "",
   "Active: {{ n }}": "সক্রিয়: {{ n }}",
   "Ready: {{ n }}": "প্রস্তুত: {{ n }}",
   "Succeeded: {{ n }}": "সফল: {{ n }}",

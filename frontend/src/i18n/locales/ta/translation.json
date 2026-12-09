@@ -1326,6 +1326,7 @@
   "Ready//context:replicas": "தயாரானவை",
   "Up to date//context:replicas": "அப்டேட்டானவை",
   "Available//context:replicas": "கிடைப்பவை",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

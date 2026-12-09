@@ -27,8 +27,9 @@ export interface KubeDaemonSet extends KubeObjectInterface {
   spec: {
     updateStrategy: {
       type: string;
-      rollingUpdate: {
-        maxUnavailable: number;
+      rollingUpdate?: {
+        maxUnavailable?: number | string;
+        maxSurge?: number | string;
       };
     };
     selector: LabelSelector;

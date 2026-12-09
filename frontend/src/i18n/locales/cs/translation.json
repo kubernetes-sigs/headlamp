@@ -1350,6 +1350,7 @@
   "Ready//context:replicas": "Připraveno",
   "Up to date//context:replicas": "Aktuální",
   "Available//context:replicas": "K dispozici",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

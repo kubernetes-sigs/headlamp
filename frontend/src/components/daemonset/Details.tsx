@@ -28,6 +28,7 @@ import {
 } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
+import { daemonSetExtraInfo } from '../workload/extraInfo';
 
 interface TolerationsSection {
   resource: DaemonSet;
@@ -116,11 +117,7 @@ export default function DaemonSetDetails(props: {
       }}
       extraInfo={item =>
         item && [
-          {
-            name: t('Update Strategy'),
-            value: item.spec?.updateStrategy?.type,
-            hide: !item.spec?.updateStrategy?.type,
-          },
+          ...daemonSetExtraInfo(item, t),
           {
             name: t('Selector'),
             value: <MetadataDictGrid dict={item.spec?.selector?.matchLabels || {}} />,

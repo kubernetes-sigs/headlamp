@@ -1326,6 +1326,7 @@
   "Ready//context:replicas": "تیار",
   "Up to date//context:replicas": "تازہ ترین",
   "Available//context:replicas": "دستیاب",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

@@ -1350,6 +1350,7 @@
   "Ready//context:replicas": "Готовые",
   "Up to date//context:replicas": "Актуальные",
   "Available//context:replicas": "Доступные",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

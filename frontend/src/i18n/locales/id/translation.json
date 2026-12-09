@@ -1314,6 +1314,7 @@
   "Ready//context:replicas": "Siap",
   "Up to date//context:replicas": "Terbaru",
   "Available//context:replicas": "Tersedia",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

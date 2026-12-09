@@ -1338,6 +1338,7 @@
   "Ready//context:replicas": "",
   "Up to date//context:replicas": "",
   "Available//context:replicas": "",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

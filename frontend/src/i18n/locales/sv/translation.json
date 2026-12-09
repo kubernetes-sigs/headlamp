@@ -1326,6 +1326,7 @@
   "Ready//context:replicas": "Redo",
   "Up to date//context:replicas": "Uppdaterat",
   "Available//context:replicas": "Tillgängligt",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",
