@@ -399,7 +399,7 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 	pluginListURLs := make([]string, 0, len(files))
 
 	for _, f := range files {
-		if !f.IsDir() {
+		if !isDirOrLinkToDir(pluginDir, f) {
 			pluginPath := filepath.Join(pluginDir, f.Name())
 			logger.Log(logger.LevelInfo, map[string]string{"pluginPath": pluginPath},
 				nil, "Not including plugin path, it is not a folder")
@@ -437,6 +437,23 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 	}
 
 	return pluginListURLs, nil
+}
+
+// isDirOrLinkToDir reports whether the entry is a folder, or a symbolic link
+// to one. Plugin folders are often links, for example when they come from a
+// mounted ConfigMap or a developer links a plugin build into the folder.
+func isDirOrLinkToDir(pluginDir string, entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		return true
+	}
+
+	if entry.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+
+	info, err := os.Stat(filepath.Join(pluginDir, entry.Name()))
+
+	return err == nil && info.IsDir()
 }
 
 func pluginDirEntries(pluginDir string) ([]fs.DirEntry, error) {

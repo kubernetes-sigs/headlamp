@@ -801,3 +801,25 @@ func TestDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratePluginPathsFollowsSymlinkedFolders(t *testing.T) {
+	pluginDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "linked-plugin")
+	require.NoError(t, os.Mkdir(target, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "main.js"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "package.json"), []byte(`{}`), 0o600))
+
+	if err := os.Symlink(target, filepath.Join(pluginDir, "linked-plugin")); err != nil {
+		t.Skipf("creating symlinks is not allowed here: %v", err)
+	}
+
+	// Links to a file or to nothing are not plugin folders.
+	require.NoError(t, os.Symlink(filepath.Join(target, "main.js"), filepath.Join(pluginDir, "file-link")))
+	require.NoError(t, os.Symlink(filepath.Join(target, "missing"), filepath.Join(pluginDir, "broken-link")))
+
+	pathList, err := plugins.GeneratePluginPaths("", "", pluginDir)
+	require.NoError(t, err)
+	require.Len(t, pathList, 1)
+	assert.Equal(t, "plugins/linked-plugin", pathList[0].Path)
+	assert.Equal(t, "linked-plugin", pathList[0].Name)
+}
