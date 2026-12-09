@@ -591,6 +591,8 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 	t.Run("missing clusterName returns 400", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters//set-token",
 			strings.NewReader(`{"token":"abc"}`))
+		req.Header.Set("Content-Type", "application/json")
+
 		rr := httptest.NewRecorder()
 
 		cfg.handleSetToken(rr, req)
@@ -600,6 +602,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 	t.Run("empty token clears cookie and returns 200", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/dev/set-token",
 			strings.NewReader(`{"token":""}`))
+		req.Header.Set("Content-Type", "application/json")
 		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
 		rr := httptest.NewRecorder()
 
@@ -612,6 +615,7 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 		huge := strings.Repeat("a", 130000)
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/clusters/dev/set-token",
 			strings.NewReader(`{"token":"`+huge+`"}`))
+		req.Header.Set("Content-Type", "application/json")
 		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
 		rr := httptest.NewRecorder()
 
