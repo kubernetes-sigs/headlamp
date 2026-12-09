@@ -942,6 +942,44 @@ func TestDynamicClustersKubeConfig(t *testing.T) {
 	}
 }
 
+func TestDynamicClusterImportFailureDoesNotAddContexts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+
+	kubeConfigByte, err := os.ReadFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	occupiedPath := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(occupiedPath, []byte("occupied"), 0o600))
+
+	kubeConfig := base64.StdEncoding.EncodeToString(kubeConfigByte)
+	store := kubeconfig.NewContextStore()
+	c := HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				EnableDynamicClusters: true,
+				KubeConfigDir:         occupiedPath,
+				KubeConfigStore:       store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+	handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
+
+	response, err := getResponseFromRestrictedEndpoint(handler, http.MethodPost, "/cluster", ClusterReq{
+		KubeConfig: &kubeConfig,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, response.Code)
+
+	contexts, err := store.GetContexts()
+	require.NoError(t, err)
+	assert.Empty(t, contexts)
+}
+
 func TestGetClustersClusterInventorySource(t *testing.T) {
 	kubeConfigStore := kubeconfig.NewContextStore()
 	require.NoError(t, kubeConfigStore.AddContext(clusterInventoryConfigContext()))
