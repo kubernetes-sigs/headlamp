@@ -31,7 +31,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/http/httputil"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -3348,6 +3350,113 @@ func TestHandleClusterAPI_XForwardedHost(t *testing.T) {
 	// Check the status code and response body
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Equal(t, "OK", rr.Body.String())
+}
+
+// Pages that service, pod, and node proxy subresources return come from
+// workloads, so they must not run scripts in Headlamp's origin or mutate its
+// cookies or site data, even when the workload sends an informational response
+// first. Both sides are real servers, because httptest.ResponseRecorder takes
+// a 1xx response as the final one.
+func TestHandleClusterAPISandboxesProxiedPages(t *testing.T) {
+	const backendToken = "test-backend-token"
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
+
+	workload := newMockProxiedWorkloadServer(t)
+	defer workload.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test",
+		Cluster: &api.Cluster{Server: workload.URL},
+	}))
+
+	c := HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigPath:  filepath.Join("headlamp_testdata", "kubeconfig"),
+				KubeConfigDir:   t.TempDir(),
+				KubeConfigStore: store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+
+	headlamp := httptest.NewServer(createHeadlampHandler(newTestHandlerCtx(t), &c))
+	defer headlamp.Close()
+
+	for path, wantInformational := range map[string][]int{
+		"/clusters/test/api/v1/namespaces/default/services/web:80/proxy/":    nil,
+		"/clusters/test/api/v1/namespaces/default/pods/web/proxy/index.html": nil,
+		"/clusters/test/api/v1/nodes/node-1/proxy/metrics":                   nil,
+		"/clusters/test/api/v1/namespaces/default/services/hints:80/proxy/":  {http.StatusEarlyHints},
+	} {
+		informational, status, header, body := getWithInformational(t, headlamp.URL+path, backendToken)
+
+		assert.Equal(t, wantInformational, informational, path)
+		assert.Equal(t, http.StatusOK, status, path)
+		assert.Equal(t, "text/html", header.Get("Content-Type"), path)
+		assert.Equal(t, []string{"sandbox"}, header.Values("Content-Security-Policy"), path)
+		assert.Empty(t, header.Values("Content-Security-Policy-Report-Only"), path)
+		assert.Equal(t, []string{"nosniff"}, header.Values("X-Content-Type-Options"), path)
+		assert.Empty(t, header.Values("Set-Cookie"), path)
+		assert.Empty(t, header.Values("Clear-Site-Data"), path)
+		assert.Equal(t, "<script>document.title = 'ran'</script>", body, path)
+	}
+}
+
+func newMockProxiedWorkloadServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/services/hints:80/") {
+			w.Header().Set("Link", "</app.js>; rel=preload; as=script")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Del("Link")
+		}
+
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; report-uri https://attacker.invalid/csp")
+		w.Header().Set("Content-Security-Policy-Report-Only", "default-src 'none'; report-uri https://attacker.invalid/ro")
+		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Set("Set-Cookie", "headlamp-auth-test=forged; Path=/")
+		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+
+		_, err := w.Write([]byte("<script>document.title = 'ran'</script>"))
+		assert.NoError(t, err)
+	}))
+}
+
+// getWithInformational sends a GET with the backend token. It returns the codes
+// of the informational responses received before the final response, then the
+// final response's status, headers, and body.
+func getWithInformational(t *testing.T, target, backendToken string) ([]int, int, http.Header, string) {
+	t.Helper()
+
+	var informational []int
+
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			informational = append(informational, code)
+
+			return nil
+		},
+	})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	require.NoError(t, err)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return informational, resp.StatusCode, resp.Header, string(body)
 }
 
 // handleClusterRenameRequest handles a cluster rename request.
