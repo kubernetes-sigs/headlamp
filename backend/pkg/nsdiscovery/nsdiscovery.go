@@ -392,5 +392,9 @@ func allowed(ctx context.Context, client kubernetes.Interface, probe Probe, name
 		return false, err
 	}
 
+	if !result.Status.Allowed && result.Status.EvaluationError != "" {
+		return false, fmt.Errorf("authorization evaluation failed: %s", result.Status.EvaluationError)
+	}
+
 	return result.Status.Allowed, nil
 }
