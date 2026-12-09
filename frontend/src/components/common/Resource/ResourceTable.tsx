@@ -568,19 +568,25 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
               header: t('translation|Age'),
               gridTemplate: 'min-content',
               responsivePriority: 1,
-              accessorFn: (item: RowItem) => -new Date(item.metadata.creationTimestamp).getTime(),
+              accessorFn: (item: RowItem) =>
+                item.metadata.creationTimestamp
+                  ? -new Date(item.metadata.creationTimestamp).getTime()
+                  : 0,
               enableColumnFilter: false,
               muiTableBodyCellProps: {
                 align: 'right',
               },
               Cell: ({ row }: { row: MRT_Row<RowItem> }) =>
-                row.original && (
+                row.original &&
+                (row.original.metadata.creationTimestamp ? (
                   <DateLabel
                     date={row.original.metadata.creationTimestamp}
                     format="mini"
                     iconProps={{ color: theme.palette.text.primary }}
                   />
-                ),
+                ) : (
+                  '-'
+                )),
             };
 
           case 'labels':
