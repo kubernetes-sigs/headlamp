@@ -42,7 +42,10 @@ export default function ServiceList() {
           id: 'clusterIP',
           label: t('Cluster IP'),
           gridTemplate: 'min-content',
-          getValue: service => service.spec.clusterIP,
+          getValue: service =>
+            service.spec?.clusterIPs?.length
+              ? service.spec.clusterIPs.join(', ')
+              : service.spec?.clusterIP,
           copyable: true,
         },
         {
