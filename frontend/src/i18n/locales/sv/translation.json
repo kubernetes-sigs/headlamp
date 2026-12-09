@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Är du säker?",
   "Attach: {{ itemName }}": "Anslut: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Ansluter till felsökningscontainer...",
   "Attaching to existing debug container...": "Ansluter till befintlig felsökningscontainer...",
   "Attributes": "",

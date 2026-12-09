@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "Aşağıdaki öğeleri ölçeklendirmek istediğinizden emin misiniz?",
   "Are you sure?": "Emin misiniz?",
   "Attach: {{ itemName }}": "Ekle: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Hata ayıklama kapsayıcısına ekleniyor...",
   "Attaching to existing debug container...": "Mevcut hata ayıklama kapsayıcısına ekleniyor...",
   "Attributes": "",

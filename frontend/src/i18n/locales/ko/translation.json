@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "다음 항목들을 스케일하시겠습니까?",
   "Are you sure?": "확실합니까?",
   "Attach: {{ itemName }}": "연결: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "",
   "Attaching to existing debug container...": "",
   "Attributes": "",

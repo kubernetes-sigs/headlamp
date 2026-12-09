@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "هل أنت متأكد أنك تريد تغيير حجم العناصر التالية؟",
   "Are you sure?": "هل أنت متأكد؟",
   "Attach: {{ itemName }}": "اتصال: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "جارٍ الاتصال بحاوية التصحيح...",
   "Attaching to existing debug container...": "جارٍ الاتصال بحاوية التصحيح الحالية...",
   "Attributes": "",

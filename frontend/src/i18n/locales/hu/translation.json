@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Biztos benne?",
   "Attach: {{ itemName }}": "Csatolás: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Csatolás hibakeresési tárolóhoz...",
   "Attaching to existing debug container...": "Csatolás meglévő hibakeresési tárolóhoz...",
   "Attributes": "",

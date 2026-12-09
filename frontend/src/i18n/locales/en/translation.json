@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "Are you sure you want to scale the following items?",
   "Are you sure?": "Are you sure?",
   "Attach: {{ itemName }}": "Attach: {{ itemName }}",
+  "Attached Routes": "Attached Routes",
   "Attaching to debug container...": "Attaching to debug container...",
   "Attaching to existing debug container...": "Attaching to existing debug container...",
   "Attributes": "Attributes",
