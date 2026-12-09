@@ -136,8 +136,7 @@ export default function DeleteMultipleButton(props: DeleteMultipleButtonProps) {
         )
       );
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [options]
+    [dispatch, location.pathname, options, settingsObj.useEvict, t]
   );
 
   if (!items || items.length === 0) {
