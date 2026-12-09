@@ -419,6 +419,18 @@ describe('Label selector', () => {
     });
     expect(query).toBe('!label2');
   });
+
+  test('Match expression with missing values on single-value operator', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'Equals',
+        } as any,
+      ],
+    });
+    expect(query).toBe('label2=');
+  });
 });
 
 describe('useClustersVersion', () => {
