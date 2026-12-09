@@ -199,4 +199,54 @@ describe('ColorPicker', () => {
     expect(onSelectColor).toHaveBeenCalledWith('rgba(255, 0, 0, 0.5)');
     expect(onClose).toHaveBeenCalled();
   });
+
+  test('resets custom color state when reopened after cancel', () => {
+    const onClose = vi.fn();
+    const onSelectColor = vi.fn();
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <ColorPicker open currentColor="" onClose={onClose} onSelectColor={onSelectColor} />
+      </I18nextProvider>
+    );
+
+    const checkbox = screen.getByRole('checkbox');
+    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByPlaceholderText('#ff0000'), { target: { value: 'bad' } });
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <ColorPicker open={false} currentColor="" onClose={onClose} onSelectColor={onSelectColor} />
+      </I18nextProvider>
+    );
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <ColorPicker open currentColor="" onClose={onClose} onSelectColor={onSelectColor} />
+      </I18nextProvider>
+    );
+
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByPlaceholderText('#ff0000')).toBeNull();
+  });
+
+  test('rejects whitespace-only custom color and trims surrounding spaces on apply', () => {
+    const onSelectColor = vi.fn();
+    const onClose = vi.fn();
+
+    renderComponent({ onSelectColor, onClose });
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    const input = screen.getByPlaceholderText('#ff0000');
+
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(screen.getByRole('button', { name: /apply/i })).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: '  #ff0000  ' } });
+    const applyButton = screen.getByRole('button', { name: /apply/i });
+    expect(applyButton).not.toBeDisabled();
+    fireEvent.click(applyButton);
+
+    expect(onSelectColor).toHaveBeenCalledWith('#ff0000');
+  });
 });

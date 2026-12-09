@@ -69,6 +69,15 @@ export default function ColorPicker({
   const [customColorInput, setCustomColorInput] = React.useState('');
   const [useCustomColor, setUseCustomColor] = React.useState(false);
 
+  // The dialog stays mounted while closed, so reset unsaved custom input each time it opens.
+  React.useEffect(() => {
+    if (open) {
+      setCustomColorInput('');
+      setUseCustomColor(false);
+    }
+  }, [open]);
+
+  const trimmedCustomColor = customColorInput.trim();
   const isValidAccentColor = (color: string): boolean => !color || isValidCssColor(color);
 
   const handlePresetColorClick = (color: string) => {
@@ -78,8 +87,8 @@ export default function ColorPicker({
   };
 
   const handleApplyCustomColor = () => {
-    if (isValidAccentColor(customColorInput)) {
-      onSelectColor(customColorInput);
+    if (trimmedCustomColor && isValidAccentColor(trimmedCustomColor)) {
+      onSelectColor(trimmedCustomColor);
       onClose();
     }
   };
@@ -141,7 +150,7 @@ export default function ColorPicker({
               variant="outlined"
               size="small"
               helperText={t('translation|Hex, rgb(), or rgba()')}
-              error={!!customColorInput && !isValidAccentColor(customColorInput)}
+              error={!!trimmedCustomColor && !isValidAccentColor(trimmedCustomColor)}
               sx={{ mt: 1 }}
             />
           )}
@@ -155,7 +164,7 @@ export default function ColorPicker({
           <Button
             variant="contained"
             onClick={handleApplyCustomColor}
-            disabled={!customColorInput || !isValidAccentColor(customColorInput)}
+            disabled={!trimmedCustomColor || !isValidAccentColor(trimmedCustomColor)}
           >
             {t('translation|Apply')}
           </Button>
