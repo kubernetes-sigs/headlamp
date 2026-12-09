@@ -117,7 +117,9 @@ export default function AddCluster(props: DialogProps & { onChoice: () => void }
             </Card>
           </Grid>
           <Grid item xs={12}>
-            <Typography variant="h4">{t('translation|Providers')}</Typography>
+            <Typography variant="h4" component="h3">
+              {t('translation|Providers')}
+            </Typography>
             {!showAddLocalProvider && localProviderInfo}
           </Grid>
           {showAddLocalProvider && (
@@ -136,7 +138,10 @@ export default function AddCluster(props: DialogProps & { onChoice: () => void }
           {addClusterProviders.length > 0 && (
             <Grid item xs={12}>
               {addClusterProviders.map(addClusterProviderInfo => (
-                <AddClusterProvider {...addClusterProviderInfo} />
+                <AddClusterProvider
+                  key={addClusterProviderInfo.url || addClusterProviderInfo.title}
+                  {...addClusterProviderInfo}
+                />
               ))}
             </Grid>
           )}
