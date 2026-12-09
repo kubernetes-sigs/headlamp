@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import PersistentVolume from '../../lib/k8s/persistentVolume';
 import { TestContext } from '../../test';
 import { BASE_PV } from './storyHelper';
-import { VolumeSource, volumeSourceFields } from './VolumeDetails';
+import { VolumeClaimReference, VolumeSource, volumeSourceFields } from './VolumeDetails';
 
 describe('volumeSourceFields', () => {
   it('lists the fields of a hostPath source', () => {
@@ -55,6 +55,39 @@ describe('volumeSourceFields', () => {
     ).toEqual(['path: /data']);
     expect(volumeSourceFields(undefined)).toEqual([]);
     expect(volumeSourceFields({})).toEqual([]);
+  });
+});
+
+describe('VolumeClaimReference', () => {
+  it.each(['Bound', 'Released'])('shows the claim of a %s volume', phase => {
+    const volume = new PersistentVolume({
+      ...BASE_PV,
+      spec: {
+        ...BASE_PV.spec,
+        claimRef: {
+          kind: 'PersistentVolumeClaim',
+          namespace: 'apps',
+          name: 'data',
+          uid: 'original',
+        },
+      },
+      status: { phase },
+    });
+
+    render(
+      <TestContext>
+        <div>
+          <VolumeClaimReference volume={volume} showNamespace />
+        </div>
+        <div>
+          <VolumeClaimReference volume={volume} />
+        </div>
+      </TestContext>
+    );
+
+    expect(screen.getByText('apps/data')).toBeInTheDocument();
+    expect(screen.getByText('data')).toBeInTheDocument();
+    expect(screen.queryAllByRole('link')).toHaveLength(phase === 'Released' ? 0 : 2);
   });
 });
 

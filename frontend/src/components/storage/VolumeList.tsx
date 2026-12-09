@@ -21,7 +21,7 @@ import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
 import LightTooltip from '../common/Tooltip/TooltipLight';
 import { compareCapacity } from './sortByCapacity';
-import { makePVStatusLabel } from './VolumeDetails';
+import { makePVStatusLabel, VolumeClaimReference } from './VolumeDetails';
 
 export default function VolumeList() {
   const { t } = useTranslation(['glossary', 'translation']);
@@ -91,24 +91,7 @@ export default function VolumeList() {
           id: 'claim',
           label: t('Claim'),
           getValue: volume => volume.spec?.claimRef?.name ?? '',
-          render: volume => {
-            const claim = volume.spec.claimRef?.name;
-            if (!claim) {
-              return null;
-            }
-            const claimNamespace = volume.spec.claimRef?.namespace;
-
-            return (
-              <Link
-                routeName="persistentVolumeClaim"
-                params={{ name: claim, namespace: claimNamespace }}
-                activeCluster={volume.cluster}
-                tooltip
-              >
-                {claim}
-              </Link>
-            );
-          },
+          render: volume => <VolumeClaimReference volume={volume} />,
         },
         {
           id: 'status',

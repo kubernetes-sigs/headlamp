@@ -17,10 +17,9 @@
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import PersistentVolume, { KubeClaimRef } from '../../lib/k8s/persistentVolume';
+import PersistentVolume from '../../lib/k8s/persistentVolume';
 import Link from '../common/Link';
 import { DetailsGrid, metadataStyles } from '../common/Resource';
 import { StatusLabelByPhase } from './utils';
@@ -30,23 +29,33 @@ export function makePVStatusLabel(item: PersistentVolume) {
   return StatusLabelByPhase(status);
 }
 
-function renderClaimRef(claimRef: KubeClaimRef, cluster?: string): ReactNode {
-  if (claimRef.kind === 'PersistentVolumeClaim' && claimRef.name && claimRef.namespace) {
-    return (
-      <Link
-        routeName="persistentVolumeClaim"
-        params={{ namespace: claimRef.namespace, name: claimRef.name }}
-        activeCluster={cluster}
-        tooltip
-      >
-        {`${claimRef.namespace}/${claimRef.name}`}
-      </Link>
-    );
+export function VolumeClaimReference(props: { volume: PersistentVolume; showNamespace?: boolean }) {
+  const { volume, showNamespace } = props;
+  const { name, namespace, kind } = volume.spec?.claimRef ?? {};
+  if (!name) {
+    return null;
   }
-  if (claimRef.name) {
-    return `${claimRef.namespace ? `${claimRef.namespace}/` : ''}${claimRef.name}`;
+
+  const label = showNamespace && namespace ? `${namespace}/${name}` : name;
+  // A released volume retains the reference to the deleted claim. A new claim can reuse its name.
+  if (
+    volume.status?.phase === 'Released' ||
+    !namespace ||
+    (kind && kind !== 'PersistentVolumeClaim')
+  ) {
+    return <>{label}</>;
   }
-  return '';
+
+  return (
+    <Link
+      routeName="persistentVolumeClaim"
+      params={{ namespace, name }}
+      activeCluster={volume.cluster}
+      tooltip
+    >
+      {label}
+    </Link>
+  );
 }
 
 function isEmptyValue(value: unknown) {
@@ -172,7 +181,7 @@ export default function VolumeDetails(props: { name?: string; cluster?: string }
           },
           {
             name: t('Claim'),
-            value: claimRef ? renderClaimRef(claimRef, item.cluster) : '',
+            value: <VolumeClaimReference volume={item} showNamespace />,
             hide: !claimRef,
           },
           {
