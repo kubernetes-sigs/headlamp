@@ -212,6 +212,65 @@ export const Default: Story = {};
   );
   run('npm', ['run', 'tsc']);
 
+  // Verify story snapshot generation, passing re-run, and drift failure.
+  const storybookTestPath = join(PACKAGE_NAME, 'src', 'storybook.test.tsx');
+  const snapshotDirPath = join(PACKAGE_NAME, 'src', '__snapshots__');
+  const snapshotFilePath = join(snapshotDirPath, 'toolkit.Default.stories.storyshot');
+  const originalToolkitStory = fs.readFileSync(
+    join(PACKAGE_NAME, 'src', 'toolkit.stories.tsx'),
+    'utf8'
+  );
+  fs.writeFileSync(
+    storybookTestPath,
+    `import { initTests } from '@kinvolk/headlamp-plugin/config/storyshots/storyshots-test';\n\ninitTests();\n`
+  );
+  const prevUnderTest = process.env.UNDER_TEST;
+  process.env.CI = 'true';
+  process.env.UNDER_TEST = 'true';
+  try {
+    run('npm', ['run', 'tsc']);
+    run('npx', [
+      'vitest',
+      'run',
+      '-c',
+      'node_modules/@kinvolk/headlamp-plugin/config/vite.config.mjs',
+      '-u',
+    ]);
+    checkFileExists(snapshotFilePath);
+    checkFileContains(snapshotFilePath, 'Toolkit story');
+    run('npm', ['run', 'test']);
+
+    fs.writeFileSync(
+      join(PACKAGE_NAME, 'src', 'toolkit.stories.tsx'),
+      originalToolkitStory.replace('Toolkit story', 'Changed story')
+    );
+    const mismatchRes = child_process.spawnSync('npm', ['run', 'test'], {
+      cwd: curDir,
+      env: process.env,
+      encoding: 'utf8',
+    });
+    if (mismatchRes.error) {
+      throw mismatchRes.error;
+    }
+    if (mismatchRes.status === 0) {
+      exit('Error: expected storybook snapshot test to fail after story output changed');
+    }
+  } finally {
+    if (prevCI === undefined) {
+      delete process.env.CI;
+    } else {
+      process.env.CI = prevCI;
+    }
+    if (prevUnderTest === undefined) {
+      delete process.env.UNDER_TEST;
+    } else {
+      process.env.UNDER_TEST = prevUnderTest;
+    }
+    fs.writeFileSync(join(PACKAGE_NAME, 'src', 'toolkit.stories.tsx'), originalToolkitStory);
+    fs.rmSync(storybookTestPath, { force: true });
+    fs.rmSync(snapshotDirPath, { recursive: true, force: true });
+  }
+
   // test the storybook builds
   run('npm', ['run', 'storybook-build']);
   const storyIndexPath = join(PACKAGE_NAME, 'storybook-static', 'index.json');
