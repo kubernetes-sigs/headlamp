@@ -68,6 +68,7 @@ export default function HpaDetails(props: { name?: string; namespace?: string; c
           {
             name: t('translation|MinReplicas'),
             value: item.spec?.minReplicas,
+            hide: item.spec?.minReplicas === undefined,
           },
           {
             name: t('translation|MaxReplicas'),

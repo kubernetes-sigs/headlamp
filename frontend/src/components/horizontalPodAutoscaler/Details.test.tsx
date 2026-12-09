@@ -90,6 +90,28 @@ describe('HpaDetails', () => {
     expect(byName['MaxReplicas']).toBe(5);
   });
 
+  it('hides MinReplicas when spec.minReplicas is undefined but shows 0', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
+        <HpaDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const withoutMin = { ...hpa, spec: { maxReplicas: 5 } };
+    const withoutMinByName = Object.fromEntries(
+      props.extraInfo(withoutMin).map((f: any) => [String(f.name).split('|').pop(), f])
+    );
+    expect(withoutMinByName['MinReplicas'].hide).toBe(true);
+
+    const zeroMin = { ...hpa, spec: { minReplicas: 0, maxReplicas: 5 } };
+    const zeroMinByName = Object.fromEntries(
+      props.extraInfo(zeroMin).map((f: any) => [String(f.name).split('|').pop(), f])
+    );
+    expect(zeroMinByName['MinReplicas'].hide).toBe(false);
+    expect(zeroMinByName['MinReplicas'].value).toBe(0);
+  });
+
   it('renders a raw target reference as plain text after a group mismatch', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
