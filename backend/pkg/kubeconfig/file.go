@@ -119,7 +119,7 @@ func modifyConfigFile(
 		return err
 	}
 
-	if err := clientcmd.WriteToFile(*config, path); err != nil {
+	if err := writeKubeConfigFile(*config, path); err != nil {
 		return err
 	}
 
@@ -167,7 +167,7 @@ func WriteToFile(config clientcmdapi.Config, path string) error {
 		config = *merged
 	}
 
-	return clientcmd.WriteToFile(config, configFile)
+	return writeKubeConfigFile(config, configFile)
 }
 
 // mergeWithExisting writes config to a temp file, then loads and merges
@@ -272,7 +272,7 @@ func RemoveContextFromFile(contextName string, path string) error {
 
 	removeOrphanedClusterAndUser(config, clusterToRemove, userToRemove)
 
-	return clientcmd.WriteToFile(*config, path)
+	return writeKubeConfigFile(*config, path)
 }
 
 // removeOrphanedClusterAndUser deletes the named cluster and user entries
