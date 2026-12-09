@@ -175,7 +175,7 @@ func TestInClusterAndSplitHelpers(t *testing.T) {
 				"bad":  {Cluster: "missing", AuthInfo: "u1"},
 			},
 		}
-		ctxs, errs := LoadContextsFromAPIConfig(cfg, true)
+		ctxs, errs := LoadContextsFromAPIConfig(cfg, KubeConfig, true)
 		assert.Len(t, ctxs, 1)
 		assert.Len(t, errs, 1)
 	})
@@ -266,7 +266,7 @@ func TestContextURLAndClientSetErrors(t *testing.T) {
 		t.Setenv("KUBERNETES_SERVICE_HOST", "")
 		t.Setenv("KUBERNETES_SERVICE_PORT", "")
 
-		_, err := GetInClusterContext("incluster", "", "", "", "", false, "", "", "", false, false, "")
+		_, err := GetInClusterContext("incluster", "", "", "", "", "", false, "", "", "", false, false, "")
 		require.Error(t, err)
 	})
 }

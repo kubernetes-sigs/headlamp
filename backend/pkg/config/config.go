@@ -102,6 +102,7 @@ type Config struct {
 	OidcValidatorClientID        string `koanf:"oidc-validator-client-id"`
 	OidcClientSecret             string `koanf:"oidc-client-secret"`
 	OidcClientSecretFile         string `koanf:"oidc-client-secret-file"`
+	OidcClientAssertionFile      string `koanf:"oidc-client-assertion-file"`
 	OidcIdpIssuerURL             string `koanf:"oidc-idp-issuer-url"`
 	OidcCallbackURL              string `koanf:"oidc-callback-url"`
 	OidcValidatorIdpIssuerURL    string `koanf:"oidc-validator-idp-issuer-url"`
@@ -173,13 +174,13 @@ func (c *Config) warnRedundantThemeDefaults() {
 }
 
 // validateOIDC rejects OIDC flags outside in-cluster mode, cookie mode and cluster
-// discovery, and validates the OIDC CA file and API proxy settings.
+// discovery, and validates the OIDC CA file, client assertion and API proxy settings.
 func (c *Config) validateOIDC() error {
 	if !c.InCluster && !c.OidcUseCookie && !c.discoveryEnabled() &&
-		(c.OidcClientID != "" || c.OidcClientSecret != "" || c.OidcIdpIssuerURL != "" ||
-			c.OidcValidatorClientID != "" || c.OidcValidatorIdpIssuerURL != "") {
-		return errors.New("oidc-client-id, oidc-client-secret, oidc-idp-issuer-url, " +
-			"oidc-validator-client-id, oidc-validator-idp-issuer-url, flags are only " +
+		(c.OidcClientID != "" || c.OidcClientSecret != "" || c.OidcClientAssertionFile != "" ||
+			c.OidcIdpIssuerURL != "" || c.OidcValidatorClientID != "" || c.OidcValidatorIdpIssuerURL != "") {
+		return errors.New("oidc-client-id, oidc-client-secret, oidc-client-assertion-file, " +
+			"oidc-idp-issuer-url, oidc-validator-client-id, oidc-validator-idp-issuer-url, flags are only " +
 			"meant to be used in inCluster mode, with --oidc-use-cookie, or with " +
 			"enabled cluster discovery")
 	}
@@ -190,6 +191,10 @@ func (c *Config) validateOIDC() error {
 	}
 
 	if err := c.validateOIDCCAFile(); err != nil {
+		return err
+	}
+
+	if err := c.validateOIDCClientAssertionFile(); err != nil {
 		return err
 	}
 
@@ -255,21 +260,8 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if c.TracingEnabled != nil && *c.TracingEnabled {
-		if c.ServiceName == "" {
-			return errors.New("service-name is required when tracing is enabled")
-		}
-
-		if (c.JaegerEndpoint != nil && *c.JaegerEndpoint == "") &&
-			(c.OTLPEndpoint != nil && *c.OTLPEndpoint == "") &&
-			(c.StdoutTraceEnabled != nil && *c.StdoutTraceEnabled) {
-			return errors.New("at least one tracing exporter (jaeger, otlp, or stdout) must be configured")
-		}
-
-		if (c.UseOTLPHTTP != nil && *c.UseOTLPHTTP) &&
-			(c.OTLPEndpoint == nil || *c.OTLPEndpoint == "") {
-			return errors.New("otlp-endpoint must be configured when use-otlp-http is enabled")
-		}
+	if err := c.validateTracing(); err != nil {
+		return err
 	}
 
 	if err := c.validateClusterInventory(); err != nil {
@@ -308,6 +300,32 @@ func (c *Config) validateAppName() error {
 		if (character < ' ' && character != '\t') || character == 0x7f {
 			return errors.New("app-name contains invalid HTTP header characters")
 		}
+	}
+
+	return nil
+}
+
+// validateTracing checks the telemetry flags that only apply when tracing is
+// enabled. Extracted to keep Validate's cyclomatic complexity within the
+// linter limit.
+func (c *Config) validateTracing() error {
+	if c.TracingEnabled == nil || !*c.TracingEnabled {
+		return nil
+	}
+
+	if c.ServiceName == "" {
+		return errors.New("service-name is required when tracing is enabled")
+	}
+
+	if (c.JaegerEndpoint != nil && *c.JaegerEndpoint == "") &&
+		(c.OTLPEndpoint != nil && *c.OTLPEndpoint == "") &&
+		(c.StdoutTraceEnabled != nil && *c.StdoutTraceEnabled) {
+		return errors.New("at least one tracing exporter (jaeger, otlp, or stdout) must be configured")
+	}
+
+	if (c.UseOTLPHTTP != nil && *c.UseOTLPHTTP) &&
+		(c.OTLPEndpoint == nil || *c.OTLPEndpoint == "") {
+		return errors.New("otlp-endpoint must be configured when use-otlp-http is enabled")
 	}
 
 	return nil
@@ -369,6 +387,19 @@ func (c *Config) loadOIDCSecretFiles(explicitFlags map[string]bool) error {
 		}
 
 		c.OidcClientSecret = clientSecret
+	}
+
+	return nil
+}
+
+func (c *Config) validateOIDCClientAssertionFile() error {
+	if c.OidcClientAssertionFile == "" {
+		return nil
+	}
+
+	if c.OidcClientSecret != "" {
+		return errors.New("oidc-client-assertion-file is mutually exclusive with " +
+			"oidc-client-secret and oidc-client-secret-file")
 	}
 
 	return nil
@@ -847,6 +878,10 @@ func addOIDCFlags(f *flag.FlagSet) {
 	f.String("oidc-client-id-file", "", "Path to file containing ClientID for OIDC")
 	f.String("oidc-client-secret", "", "ClientSecret for OIDC")
 	f.String("oidc-client-secret-file", "", "Path to file containing ClientSecret for OIDC")
+	f.String("oidc-client-assertion-file", "", "Path to a file holding a JWT sent as client_assertion to "+
+		"authenticate at the OIDC token endpoint (RFC 7523) instead of a client secret. The file is read on "+
+		"every token request, so it can hold a credential rotated in place, such as a Kubernetes projected "+
+		"service account token. Mutually exclusive with oidc-client-secret and oidc-client-secret-file")
 	f.String("oidc-validator-client-id", "", "Override ClientID for OIDC during validation")
 	f.String("oidc-idp-issuer-url", "", "Identity provider issuer URL for OIDC")
 	f.String("oidc-callback-url", "", "OIDC callback URL and trusted logout return origin")
