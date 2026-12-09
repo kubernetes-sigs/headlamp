@@ -298,6 +298,66 @@ func TestDeleteClusterWithoutFileMutation(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
+// A cluster added at runtime is saved in Headlamp's dynamic clusters file. The
+// frontend deletes it without removeKubeConfig, and it must not come back when
+// that file is loaded again on the next start.
+func TestDeleteDynamicClusterRemovesItFromHeadlampFile(t *testing.T) {
+	tests := []struct {
+		name          string
+		loadedAtStart bool
+	}{
+		{name: "added at runtime"},
+		{name: "loaded from the file at start", loadedAtStart: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, sourcePath, _, _ := newClusterDeletionTestConfig(t, "selected", "", false)
+			c.AllowKubeconfigChanges = false
+			c.KubeConfigDir = t.TempDir()
+			c.KubeConfigStore = kubeconfig.NewContextStore()
+
+			encoded := base64.StdEncoding.EncodeToString(readClusterDeletionConfig(t, sourcePath))
+			req, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+			require.NoError(t, err)
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
+
+			w := httptest.NewRecorder()
+			c.addCluster(w, req)
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+			dynamicClustersFile := filepath.Join(c.KubeConfigDir, "config")
+
+			if tt.loadedAtStart {
+				c.KubeConfigStore = kubeconfig.NewContextStore()
+				loadDynamicClusters(c, dynamicClustersFile, func(kubeconfig.Context) bool { return false })
+			}
+
+			w = deleteClusterTestRequest(c, "selected", nil)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+			_, err = c.KubeConfigStore.GetContext("selected")
+			require.Error(t, err)
+
+			persisted, err := clientcmd.LoadFromFile(dynamicClustersFile)
+			require.NoError(t, err)
+			assert.NotContains(t, persisted.Contexts, "selected")
+			assert.Contains(t, persisted.Contexts, "kept")
+
+			// What the next start loads.
+			restarted := kubeconfig.NewContextStore()
+			c.KubeConfigStore = restarted
+			loadDynamicClusters(c, dynamicClustersFile, func(kubeconfig.Context) bool { return false })
+
+			_, err = restarted.GetContext("selected")
+			require.Error(t, err)
+
+			_, err = restarted.GetContext("kept")
+			require.NoError(t, err)
+		})
+	}
+}
+
 //nolint:funlen // Exercise import and rename through the runtime handlers before deletion.
 func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 	tests := []struct {

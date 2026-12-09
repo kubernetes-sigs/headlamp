@@ -3066,8 +3066,12 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Query().Get("removeKubeConfig") == "true" &&
-		!c.handleRemoveKubeConfig(w, ctx, span, name) {
+	removeKubeConfig := r.URL.Query().Get("removeKubeConfig") == "true"
+	if removeKubeConfig && !c.handleRemoveKubeConfig(w, ctx, span, name) {
+		return
+	}
+
+	if !removeKubeConfig && !c.removeFromDynamicClustersFile(w, ctx, span, name) {
 		return
 	}
 
@@ -3082,6 +3086,57 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 		nil, "removed cluster successfully")
 
 	c.getConfig(w, r)
+}
+
+// removeFromDynamicClustersFile removes a cluster that was added at runtime from
+// the kubeconfig file Headlamp keeps such clusters in, so that it does not come
+// back when Headlamp restarts. That file belongs to Headlamp and adding a
+// cluster writes it without allow-kubeconfig-changes, so removing one does not
+// need it either. Other clusters are left alone. It returns false after
+// writing an error response.
+func (c *HeadlampConfig) removeFromDynamicClustersFile(
+	w http.ResponseWriter,
+	ctx context.Context,
+	span trace.Span,
+	name string,
+) bool {
+	clusterContext, err := c.KubeConfigStore.GetContext(name)
+	if err != nil || clusterContext.Source != kubeconfig.DynamicCluster ||
+		clusterContext.KubeConfigPath == "" || clusterContext.KubeConfigContextName == "" {
+		return true
+	}
+
+	dynamicClustersFile, err := defaultHeadlampKubeConfigFile(c.KubeConfigDir)
+	if err != nil || !isSameFile(clusterContext.KubeConfigPath, dynamicClustersFile) {
+		return true
+	}
+
+	if err := kubeconfig.RemoveContextFromFile(
+		clusterContext.KubeConfigContextName, clusterContext.KubeConfigPath,
+	); err != nil {
+		c.handleError(w, ctx, span, err, "failed to remove cluster from the dynamic clusters file",
+			http.StatusInternalServerError)
+
+		return false
+	}
+
+	return true
+}
+
+// isSameFile reports whether two paths name the same file.
+func isSameFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+
+	bInfo, err := os.Stat(b)
+
+	return err == nil && os.SameFile(aInfo, bInfo)
 }
 
 // handleRemoveKubeConfig removes the cluster from the kubeconfig file.
