@@ -31,7 +31,7 @@ import { ConditionsTable, DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import SimpleTable, { NameValueTable } from '../common/SimpleTable';
 
-function GatewayListenerTable(props: {
+export function GatewayListenerTable(props: {
   listener: GatewayListener;
   status: GatewayListenerStatus | null;
 }) {
@@ -66,6 +66,11 @@ function GatewayListenerTable(props: {
     {
       name: t('translation|Protocol'),
       value: listener.protocol,
+    },
+    {
+      name: t('translation|Attached Routes'),
+      value: status?.attachedRoutes,
+      hide: status?.attachedRoutes === undefined,
     },
     {
       name: t('translation|Conditions'),
