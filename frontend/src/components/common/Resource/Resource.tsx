@@ -1220,11 +1220,7 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
   );
 
   // Early return if no env vars
-  if (
-    (!container?.env && !container?.envFrom) ||
-    !pod?.status?.containerStatuses ||
-    !pod?.metadata?.namespace
-  ) {
+  if ((!container?.env && !container?.envFrom) || !pod?.metadata?.namespace) {
     return null;
   }
 

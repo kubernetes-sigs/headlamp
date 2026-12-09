@@ -298,6 +298,27 @@ describe('environment variable resolution', () => {
     });
   });
 
+  it('shows literal values for a Pending pod without container statuses', () => {
+    const pendingPod = {
+      ...pod,
+      status: { conditions: [], phase: 'Pending', startTime: '' },
+    } as unknown as KubePod;
+    const envContainer: KubeContainer = {
+      ...container,
+      env: [{ name: 'DEMO_MODE', value: 'preview' }],
+    };
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={pendingPod} container={envContainer} />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.getByText('DEMO_MODE')).toBeVisible();
+    expect(screen.getByText('preview')).toBeVisible();
+  });
+
   it('extracts literal, downward API and bulk references, preserving optional flags and prefixes', () => {
     const references = extractEnvVarReferences({
       ...container,
