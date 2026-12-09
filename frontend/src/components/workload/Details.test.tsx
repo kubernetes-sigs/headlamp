@@ -16,6 +16,7 @@
 
 import { act, render } from '@testing-library/react';
 import React from 'react';
+import DaemonSet from '../../lib/k8s/daemonSet';
 import { TestContext } from '../../test';
 import WorkloadDetails from './Details';
 
@@ -219,6 +220,38 @@ describe('WorkloadDetails owned-pods diagnostics wiring', () => {
 
     expect(mockDiagnosticsSection.mock.calls.length).toBe(callsAfterFirst);
     expect(lastDiagnosticsProps().pods).toBe(podsAfterFirst);
+  });
+});
+
+describe('WorkloadDetails DaemonSet rollout limits', () => {
+  it.each(['RollingUpdate', 'OnDelete'])('handles the %s strategy', type => {
+    render(
+      <TestContext>
+        <WorkloadDetails workloadKind={DaemonSet} name="agent" namespace="default" />
+      </TestContext>
+    );
+
+    const rows = mockDetailsGrid.mock.lastCall![0].extraInfo({
+      kind: 'DaemonSet',
+      metadata: { name: 'agent', namespace: 'default' },
+      spec: { updateStrategy: { type, rollingUpdate: { maxUnavailable: 0, maxSurge: '25%' } } },
+    });
+    const rolling = type === 'RollingUpdate';
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Update Strategy', value: type }),
+        expect.objectContaining({
+          name: 'Max Unavailable',
+          value: rolling ? 0 : undefined,
+          hide: !rolling,
+        }),
+        expect.objectContaining({
+          name: 'Max Surge',
+          value: rolling ? '25%' : undefined,
+          hide: !rolling,
+        }),
+      ])
+    );
   });
 });
 

@@ -103,6 +103,30 @@ describe('DaemonSetDetails', () => {
     expect(screen.getByText('NoSchedule')).toBeInTheDocument();
   });
 
+  it.each(['RollingUpdate', 'OnDelete'])('shows limits only for the %s rollout strategy', type => {
+    render(
+      <TestContext>
+        <DaemonSetDetails name="test-daemonset" namespace="default" />
+      </TestContext>
+    );
+
+    const info = mockDetailsGrid.mock.calls[0][0].extraInfo({
+      spec: {
+        updateStrategy: { type, rollingUpdate: { maxUnavailable: 0, maxSurge: '25%' } },
+      },
+    });
+    const rolling = type === 'RollingUpdate';
+
+    expect(info.find((row: { name: string }) => row.name === 'Max Unavailable')).toMatchObject({
+      value: rolling ? 0 : undefined,
+      hide: !rolling,
+    });
+    expect(info.find((row: { name: string }) => row.name === 'Max Surge')).toMatchObject({
+      value: rolling ? '25%' : undefined,
+      hide: !rolling,
+    });
+  });
+
   it('handles missing updateStrategy, selector, and template.spec in extraInfo', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'test-daemonset' }}>
@@ -113,9 +137,14 @@ describe('DaemonSetDetails', () => {
     const props = mockDetailsGrid.mock.calls[0][0];
     const info = props.extraInfo({ spec: {} });
 
-    expect(info).toHaveLength(3);
-    expect(info[0]).toMatchObject({ name: 'Update Strategy', value: undefined, hide: true });
-    expect(info[1]).toMatchObject({ name: 'Selector' });
-    expect(info[2]).toMatchObject({ name: 'Node Selector' });
+    expect(info).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Update Strategy', value: undefined, hide: true }),
+        expect.objectContaining({ name: 'Max Unavailable', hide: true }),
+        expect.objectContaining({ name: 'Max Surge', hide: true }),
+        expect.objectContaining({ name: 'Selector' }),
+        expect.objectContaining({ name: 'Node Selector' }),
+      ])
+    );
   });
 });

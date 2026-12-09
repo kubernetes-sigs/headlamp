@@ -15,6 +15,7 @@
  */
 
 import { TFunction } from 'i18next';
+import type DaemonSet from '../../lib/k8s/daemonSet';
 import Deployment from '../../lib/k8s/deployment';
 import Job from '../../lib/k8s/job';
 import StatefulSet from '../../lib/k8s/statefulSet';
@@ -51,6 +52,28 @@ export function deploymentExtraInfo(item: Deployment, t: TFunction): NameValueTa
       name: t('glossary|Revision History Limit'),
       value: spec.revisionHistoryLimit,
       hide: spec.revisionHistoryLimit === undefined,
+    },
+  ];
+}
+
+export function daemonSetExtraInfo(item: DaemonSet, t: TFunction): NameValueTableRow[] {
+  const strategy = item.spec?.updateStrategy;
+  const rollingUpdate = strategy?.type === 'RollingUpdate' ? strategy.rollingUpdate : undefined;
+  return [
+    {
+      name: t('glossary|Update Strategy'),
+      value: strategy?.type,
+      hide: !strategy?.type,
+    },
+    {
+      name: t('translation|Max Unavailable'),
+      value: rollingUpdate?.maxUnavailable,
+      hide: rollingUpdate?.maxUnavailable === undefined,
+    },
+    {
+      name: t('translation|Max Surge'),
+      value: rollingUpdate?.maxSurge,
+      hide: rollingUpdate?.maxSurge === undefined,
     },
   ];
 }
@@ -172,6 +195,7 @@ export const KIND_EXTRA_INFO: Partial<
   Record<string, (item: any, t: TFunction) => NameValueTableRow[]>
 > = {
   Deployment: deploymentExtraInfo,
+  DaemonSet: daemonSetExtraInfo,
   StatefulSet: statefulSetExtraInfo,
   Job: jobExtraInfo,
 };
