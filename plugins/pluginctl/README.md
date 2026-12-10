@@ -69,6 +69,17 @@ An optional `version` must be a complete SemVer string such as `1.2.3`,
 leading zeros in numeric version components, whitespace, and trailing garbage
 are rejected. Omit `version` to use the installer's default version selection.
 
+Bulk installations use the Artifact Hub package name as the installation directory,
+not the configuration `name` alias. Different repositories may publish the same
+package name, so every configured source must resolve to a distinct directory.
+Collisions (including case-only differences for Windows compatibility) are rejected
+before downloads, installation, or cleanup. URL-encoded package names are decoded
+for this comparison, and fetched metadata must match the source package name.
+
+If any installation fails or is skipped, bulk reconciliation leaves existing
+unconfigured plugin directories in place rather than pruning them after a rejected
+installation. Successful batches continue to reconcile the configured directories.
+
 ## Available Classes
 
 The package exports the following classes for programmatic use:
