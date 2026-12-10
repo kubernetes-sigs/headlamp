@@ -118,6 +118,41 @@ func isSafeRetryRequest(req *http.Request) bool {
 	}
 }
 
+// callerTokenRoundTripper sends a request that carries a caller bearer token
+// on tokenOnly. tokenOnly was built without stored user credentials, so that
+// connection cannot present a kubeconfig client certificate or apply exec,
+// auth-provider, basic auth, or impersonation. Every other request uses stored
+// and keeps the kubeconfig credentials.
+//
+// TLS client authentication belongs to the connection, not the request. A
+// shared transport would keep presenting the stored certificate for a caller
+// token, and kube-apiserver authenticates that certificate first.
+type callerTokenRoundTripper struct {
+	stored    http.RoundTripper
+	tokenOnly http.RoundTripper
+}
+
+func (rt *callerTokenRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if requestHasCallerBearer(req) {
+		return rt.tokenOnly.RoundTrip(req)
+	}
+
+	return rt.stored.RoundTrip(req)
+}
+
+// requestHasCallerBearer reports whether req carries a bearer token.
+// The scheme is case-insensitive, matching RFC 6750. Extra fields still count:
+// a malformed bearer must not fall back to the stored client certificate.
+func requestHasCallerBearer(req *http.Request) bool {
+	if req == nil {
+		return false
+	}
+
+	parts := strings.Fields(req.Header.Get("Authorization"))
+
+	return len(parts) >= 2 && strings.EqualFold(parts[0], "Bearer")
+}
+
 // buildUserAgent creates a User-Agent string for Headlamp.
 func buildUserAgent() string {
 	return fmt.Sprintf("%s %s (%s/%s)", AppName, Version, runtime.GOOS, runtime.GOARCH)
@@ -1200,8 +1235,13 @@ func (c *Context) clientSetWithToken(token string, ownTransport bool) (*kubernet
 	}
 
 	if token != "" {
+		// Authenticate as the caller only. A stored client certificate is sent
+		// in the TLS handshake, and kube-apiserver accepts it before the bearer
+		// token. Exec, auth-provider, basic auth, and impersonation are stored
+		// credentials as well. AnonymousClientConfig keeps server trust and
+		// proxy settings, and drops the auth-provider transport wrapper.
+		restConf = rest.AnonymousClientConfig(restConf)
 		restConf.BearerToken = token
-		restConf.BearerTokenFile = ""
 	}
 
 	if ownTransport {
@@ -1271,20 +1311,9 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		return fmt.Errorf("build proxy configuration: %w", err)
 	}
 
-	if c.usesPersistedFileTransport() {
-		useOwnTransport(restConf)
-		retainLastClientCertificate(restConf)
-	}
-
-	roundTripper, err := makeTransportFor(restConf)
+	roundTripper, err := c.proxyTransport(restConf)
 	if err != nil {
-		return fmt.Errorf("build proxy transport: %w", err)
-	}
-
-	// Static bearer/basic auth takes precedence over exec in client-go.
-	if restConf.ExecProvider != nil &&
-		restConf.BearerToken == "" && restConf.BearerTokenFile == "" && restConf.Username == "" {
-		roundTripper = &execCredentialRetryRoundTripper{base: roundTripper}
+		return err
 	}
 
 	// Wrap the round tripper to add Headlamp User-Agent
@@ -1294,6 +1323,39 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 	}
 
 	return nil
+}
+
+// proxyTransport builds the reverse-proxy transport. A caller bearer token uses
+// its own transport, created with rest.AnonymousClientConfig, so the connection
+// presents no stored client certificate and carries none of the kubeconfig's
+// other credentials. Requests without a caller token use the kubeconfig
+// credentials exactly as before.
+func (c *Context) proxyTransport(restConf *rest.Config) (http.RoundTripper, error) {
+	// Taken first: useOwnTransport and retainLastClientCertificate mutate restConf.
+	tokenOnlyConf := rest.AnonymousClientConfig(restConf)
+
+	if c.usesPersistedFileTransport() {
+		useOwnTransport(restConf)
+		retainLastClientCertificate(restConf)
+	}
+
+	stored, err := makeTransportFor(restConf)
+	if err != nil {
+		return nil, fmt.Errorf("build proxy transport: %w", err)
+	}
+
+	// Static bearer/basic auth takes precedence over exec in client-go.
+	if restConf.ExecProvider != nil &&
+		restConf.BearerToken == "" && restConf.BearerTokenFile == "" && restConf.Username == "" {
+		stored = &execCredentialRetryRoundTripper{base: stored}
+	}
+
+	tokenOnly, err := makeTransportFor(tokenOnlyConf)
+	if err != nil {
+		return nil, fmt.Errorf("build proxy transport: %w", err)
+	}
+
+	return &callerTokenRoundTripper{stored: stored, tokenOnly: tokenOnly}, nil
 }
 
 // SetupProxy sets up a reverse proxy for the context.
