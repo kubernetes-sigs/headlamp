@@ -172,6 +172,10 @@ func encodeResponse(rcw *ResponseCapture, generation uint64) (string, error) {
 		return "", nil
 	}
 
+	if headers.Get("Authorization") != "" {
+		return "", nil
+	}
+
 	for _, vary := range headers.Values("Vary") {
 		for _, field := range strings.Split(vary, ",") {
 			if field = strings.TrimSpace(field); field != "" &&

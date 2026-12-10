@@ -1828,7 +1828,7 @@ function startElectron() {
             ...details.responseHeaders,
             'Set-Cookie':
               details.responseHeaders?.['Set-Cookie']?.map(it =>
-                it.replace('SameSite=Strict', 'SameSite=None;Secure=true')
+                it.replace(/SameSite=(?:Strict|Lax)/, 'SameSite=None;Secure=true')
               ) ?? [],
           },
         });

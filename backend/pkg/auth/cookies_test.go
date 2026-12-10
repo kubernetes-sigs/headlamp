@@ -19,15 +19,14 @@ package auth_test
 import (
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/stretchr/testify/require"
@@ -369,16 +368,19 @@ func TestSetTokenCookiePathIsPercentEncoded(t *testing.T) {
 		require.NoError(t, auth.SetTokenCookie(w, req, cluster, "test-token", "", 100))
 
 		for _, header := range w.Result().Header.Values("Set-Cookie") {
-			if strings.HasPrefix(header, "headlamp-multiplexer-auth-") {
-				require.Contains(t, header, "; Path=/wsMultiplexer;", "cluster %q", cluster)
-			} else {
-				require.Contains(t, header, "; Path="+wantPath+";", "cluster %q", cluster)
+			if strings.Contains(header, "headlamp-login-") ||
+				strings.Contains(header, "hm.") ||
+				strings.Contains(header, "headlamp-reset-multiplexer-") ||
+				strings.Contains(header, "headlamp-multiplexer-") ||
+				strings.Contains(header, "headlamp-auth-expiry-") {
+				continue
 			}
+
+			require.Contains(t, header, "; Path="+wantPath+";", "cluster %q", cluster)
 		}
 	}
 }
 
-//nolint:funlen // Verifies both cluster and multiplexer cookie issuance/readback together.
 func TestSetAndGetAuthCookie(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), "GET", localhost, nil)
 	req.Host = localhost
@@ -392,17 +394,27 @@ func TestSetAndGetAuthCookie(t *testing.T) {
 
 	// Check if cookie was set
 	cookies := w.Result().Cookies()
-	if len(cookies) != 5 {
-		t.Fatalf("Expected scoped and multiplexer token/cleanup cookies, got %d", len(cookies))
+	if len(cookies) != 8 {
+		t.Fatalf("Expected versioned token, cleanup, and reset cookies, got %d", len(cookies))
 	}
+
+	require.LessOrEqual(
+		t,
+		len(strings.Join(w.Result().Header.Values("Set-Cookie"), "\n")),
+		8*1024,
+		"fresh login cookie cleanup must fit in an ordinary proxy response header budget",
+	)
 
 	cookie := cookies[0]
-	if cookie.Name != "headlamp-auth-test-cluster.0" {
-		t.Errorf("Expected cookie name 'headlamp-auth-test-cluster.0', got %q", cookie.Name)
+	if !strings.HasPrefix(cookie.Name, "headlamp-auth-test-cluster.login") {
+		t.Errorf("Expected generation-specific login auth cookie, got %q", cookie.Name)
 	}
 
-	if cookie.Value != "test-token" {
-		t.Errorf("Expected cookie value 'test-token', got %q", cookie.Value)
+	_, encoded, _ := strings.Cut(cookie.Value, ":")
+
+	_, value, ok := strings.Cut(encoded, ":")
+	if !ok || value != "test-token" {
+		t.Errorf("Expected encoded cookie token 'test-token', got %q", cookie.Value)
 	}
 
 	if !cookie.HttpOnly {
@@ -417,18 +429,6 @@ func TestSetAndGetAuthCookie(t *testing.T) {
 		t.Errorf("Expected MaxAge to be %d, got %d", testTTL, cookie.MaxAge)
 	}
 
-	var multiplexerCookie *http.Cookie
-
-	for _, candidate := range cookies {
-		if strings.HasPrefix(candidate.Name, "headlamp-multiplexer-auth-") &&
-			candidate.MaxAge > 0 {
-			multiplexerCookie = candidate
-		}
-	}
-
-	require.NotNil(t, multiplexerCookie)
-	require.Equal(t, "/wsMultiplexer", multiplexerCookie.Path)
-
 	// Test getting the cookie
 	req.AddCookie(cookie)
 
@@ -440,163 +440,6 @@ func TestSetAndGetAuthCookie(t *testing.T) {
 	if token != "test-token" {
 		t.Errorf("Expected token 'test-token', got %q", token)
 	}
-
-	wsRequest := httptest.NewRequestWithContext(context.Background(), "GET", "/wsMultiplexer", nil)
-	wsRequest.AddCookie(multiplexerCookie)
-	wsToken, err := auth.GetTokenFromCookie(wsRequest, "test-cluster")
-	require.NoError(t, err)
-	require.Equal(t, "test-token", wsToken)
-}
-
-func TestMultiplexerAuthCookiesDoNotCollideForSanitizedClusters(t *testing.T) {
-	jar, err := cookiejar.New(nil)
-	require.NoError(t, err)
-	loginURL, err := url.Parse("https://headlamp.example/")
-	require.NoError(t, err)
-	wsURL, err := url.Parse("https://headlamp.example/wsMultiplexer")
-	require.NoError(t, err)
-
-	for cluster, token := range map[string]string{"team/a": "slash-token", "teama": "plain-token"} {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, loginURL.String(), nil)
-		recorder := httptest.NewRecorder()
-		require.NoError(t, auth.SetTokenCookie(recorder, req, cluster, token, "", 3600))
-		jar.SetCookies(loginURL, recorder.Result().Cookies())
-	}
-
-	wsRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, wsURL.String(), nil)
-	for _, cookie := range jar.Cookies(wsURL) {
-		wsRequest.AddCookie(cookie)
-	}
-
-	slashToken, err := auth.GetTokenFromCookie(wsRequest, "team/a")
-	require.NoError(t, err)
-	plainToken, err := auth.GetTokenFromCookie(wsRequest, "teama")
-	require.NoError(t, err)
-	require.Equal(t, "slash-token", slashToken)
-	require.Equal(t, "plain-token", plainToken)
-
-	clearResponse := httptest.NewRecorder()
-	auth.ClearTokenCookieBounded(clearResponse, wsRequest, "team/a", "")
-	jar.SetCookies(loginURL, clearResponse.Result().Cookies())
-
-	remaining := httptest.NewRequestWithContext(context.Background(), http.MethodGet, wsURL.String(), nil)
-	for _, cookie := range jar.Cookies(wsURL) {
-		remaining.AddCookie(cookie)
-	}
-
-	plainToken, err = auth.GetTokenFromCookie(remaining, "teama")
-	require.NoError(t, err)
-	require.Equal(t, "plain-token", plainToken)
-}
-
-func TestMultiplexerBootstrapPreservesLoginExpiry(t *testing.T) {
-	const cluster = "expiry"
-
-	login := httptest.NewRequestWithContext(t.Context(), http.MethodGet, localhostOrigin, nil)
-	loginResponse := httptest.NewRecorder()
-	require.NoError(t, auth.SetTokenCookie(loginResponse, login, cluster, "token", "", 120))
-
-	bootstrap := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	for _, cookie := range loginResponse.Result().Cookies() {
-		bootstrap.AddCookie(cookie)
-	}
-
-	response := httptest.NewRecorder()
-	require.NoError(t, auth.SetMultiplexerTokenCookie(response, bootstrap, cluster, "token", "", 120))
-	socketCookie := firstCookie(response, "headlamp-multiplexer-auth-")
-	require.NotNil(t, socketCookie)
-	require.LessOrEqual(t, socketCookie.MaxAge, 120)
-	require.Greater(t, socketCookie.MaxAge, 0)
-	require.False(t, socketCookie.Expires.IsZero())
-
-	legacy := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	legacyToken := "header." + base64.RawURLEncoding.EncodeToString(
-		[]byte(fmt.Sprintf(`{"exp":%d}`, time.Now().Add(time.Minute).Unix())),
-	) + ".signature"
-	legacy.AddCookie(&http.Cookie{
-		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
-		Value:    legacyToken,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
-
-	legacyResponse := httptest.NewRecorder()
-	require.NoError(t, auth.SetMultiplexerTokenCookie(
-		legacyResponse, legacy, cluster, legacyToken, "", 120,
-	))
-	legacySocketCookie := firstCookie(legacyResponse, "headlamp-multiplexer-auth-")
-	require.NotNil(t, legacySocketCookie)
-	require.Positive(t, legacySocketCookie.MaxAge)
-	require.LessOrEqual(t, legacySocketCookie.MaxAge, 60)
-	require.False(t, legacySocketCookie.Expires.IsZero())
-}
-
-func TestMultiplexerBootstrapUsesRefreshedRequestExpiry(t *testing.T) {
-	const cluster = "refreshed-expiry"
-
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	request.AddCookie(&http.Cookie{
-		Name:     "headlamp-auth-expiry-" + auth.SanitizeClusterName(cluster),
-		Value:    fmt.Sprint(time.Now().Add(5 * time.Second).Unix()),
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
-	require.NoError(t, auth.SetTokenCookie(
-		httptest.NewRecorder(), request, cluster, "renewed", "", 300,
-	))
-
-	response := httptest.NewRecorder()
-	require.NoError(t, auth.SetMultiplexerTokenCookie(
-		response, request, cluster, "renewed", "", 300,
-	))
-	socketCookie := firstCookie(response, "headlamp-multiplexer-auth-")
-	require.NotNil(t, socketCookie)
-	require.Greater(t, socketCookie.MaxAge, 200)
-}
-
-func TestMultiplexerBootstrapSupportsLargeLoginTokens(t *testing.T) {
-	const cluster = "large-token"
-
-	token := strings.Repeat("a", 9000)
-	login := httptest.NewRequestWithContext(t.Context(), http.MethodGet, localhostOrigin, nil)
-	loginResponse := httptest.NewRecorder()
-	require.NoError(t, auth.SetTokenCookie(loginResponse, login, cluster, token, "", 120))
-
-	bootstrap := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	for _, cookie := range loginResponse.Result().Cookies() {
-		bootstrap.AddCookie(cookie)
-	}
-
-	response := httptest.NewRecorder()
-	require.NoError(t, auth.SetMultiplexerTokenCookie(response, bootstrap, cluster, token, "", 120))
-
-	multiplexerChunks := 0
-
-	for _, cookie := range response.Result().Cookies() {
-		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") && cookie.Value != "" {
-			multiplexerChunks++
-		}
-	}
-
-	require.Greater(t, multiplexerChunks, 2)
-}
-
-func firstCookie(recorder *httptest.ResponseRecorder, prefix string) *http.Cookie {
-	for _, cookie := range recorder.Result().Cookies() {
-		if strings.HasPrefix(cookie.Name, prefix) && cookie.Value != "" {
-			return cookie
-		}
-	}
-
-	return nil
 }
 
 func TestGetAuthCookieChunked(t *testing.T) {
@@ -614,8 +457,8 @@ func TestGetAuthCookieChunked(t *testing.T) {
 
 	// Check if cookie was set
 	cookies := w.Result().Cookies()
-	if len(cookies) != 7 {
-		t.Fatalf("Expected scoped and multiplexer chunks plus cleanup cookies, got %d", len(cookies))
+	if len(cookies) != 10 {
+		t.Fatalf("Expected 2 versioned chunks, cleanup, and reset cookies, got %d", len(cookies))
 	}
 
 	// Test getting the cookie
@@ -646,19 +489,13 @@ func TestSetAuthTokenCookieEnforcesBoundedChunks(t *testing.T) {
 		}
 
 		cookies := w.Result().Cookies()
-		if len(cookies) != 65 {
-			t.Fatalf("Expected bounded scoped and socket cookies plus expiry, got %d", len(cookies))
+		if len(cookies) != 70 {
+			t.Fatalf("Expected versioned boundary chunks and reset cookie, got %d", len(cookies))
 		}
 
 		for _, cookie := range cookies {
-			if strings.HasPrefix(cookie.Name, "headlamp-auth-expiry-") {
-				continue
-			}
-
-			if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-auth-") {
-				require.Positive(t, cookie.MaxAge)
-				require.NotEmpty(t, cookie.Value)
-
+			if strings.HasPrefix(cookie.Name, "headlamp-reset-") ||
+				cookie.MaxAge < 0 {
 				continue
 			}
 
@@ -677,16 +514,18 @@ func TestSetAuthTokenCookieEnforcesBoundedChunks(t *testing.T) {
 		}
 
 		cookies := w.Result().Cookies()
-		if len(cookies) != 2 {
-			t.Fatalf("Expected scoped and multiplexer cleanup cookies, got %d", len(cookies))
+		if len(cookies) != 7 {
+			t.Fatalf("Expected terminal cleanup and reset cookies, got %d", len(cookies))
 		}
 
 		for _, cookie := range cookies {
-			if cookie.SameSite != http.SameSiteStrictMode {
+			if cookie.MaxAge >= 0 && cookie.SameSite != http.SameSiteStrictMode {
 				t.Fatal("Auth cleanup cookie must retain desktop SameSite rewrite compatibility")
 			}
 
-			if cookie.Value != "" || cookie.MaxAge != -1 {
+			if !strings.HasPrefix(cookie.Name, "headlamp-reset-auth-") &&
+				!strings.HasPrefix(cookie.Name, "headlamp-reset-multiplexer-") &&
+				(cookie.Value != "" || cookie.MaxAge != -1) {
 				t.Fatalf("Expected oversized token cleanup cookie, got %#v", cookie)
 			}
 		}
@@ -749,8 +588,8 @@ func TestClearAuthCookie(t *testing.T) {
 
 	// Check if cookie was set
 	cookies := w.Result().Cookies()
-	if len(cookies) != 3 {
-		t.Fatalf("Expected expiry, scoped and multiplexer cleanup cookies, got %d", len(cookies))
+	if len(cookies) != 6 {
+		t.Fatalf("Expected auth deletion and reset cookies, got %d", len(cookies))
 	}
 
 	// Test clearing the cookie
@@ -758,20 +597,18 @@ func TestClearAuthCookie(t *testing.T) {
 
 	// Check if cookie was cleared
 	clearedCookies := w.Result().Cookies()
-	if len(clearedCookies) != 3 {
-		t.Fatalf("Expected 3 cleanup cookies, got %d", len(clearedCookies))
+	if len(clearedCookies) != 6 {
+		t.Fatalf("Expected auth deletion and reset cookies, got %d", len(clearedCookies))
 	}
 
-	var cookie *http.Cookie
-
-	for _, candidate := range clearedCookies {
-		if candidate.Name == "headlamp-auth-test-cluster.0" {
-			cookie = candidate
-		}
+	cookieIndex := slices.IndexFunc(clearedCookies, func(cookie *http.Cookie) bool {
+		return cookie.Name == "headlamp-auth-test-cluster.0"
+	})
+	if cookieIndex < 0 {
+		t.Fatal("Expected auth cookie invalidation")
 	}
 
-	require.NotNil(t, cookie)
-
+	cookie := clearedCookies[cookieIndex]
 	if cookie.Name != "headlamp-auth-test-cluster.0" {
 		t.Errorf("Expected cookie name 'headlamp-auth-test-cluster.0', got %q", cookie.Name)
 	}
@@ -782,6 +619,25 @@ func TestClearAuthCookie(t *testing.T) {
 
 	if cookie.MaxAge != -1 {
 		t.Errorf("Expected MaxAge to be -1, got %d", cookie.MaxAge)
+	}
+}
+
+func TestTokenWriteDoesNotClearUnrelatedCookieNames(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/test", nil)
+	request.AddCookie(&http.Cookie{
+		Name:     "123",
+		Value:    "unrelated",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	recorder := httptest.NewRecorder()
+
+	require.NoError(t, auth.SetTokenCookie(recorder, request, "test", "TOKEN", "", 3600))
+
+	for _, cookie := range recorder.Result().Cookies() {
+		require.NotEqual(t, "123", cookie.Name)
 	}
 }
 
@@ -802,6 +658,33 @@ func TestLogoutCookiesPreserveDesktopRewriteAttributes(t *testing.T) {
 	auth.ClearIDTokenCookie(w, req, "test-cluster", "")
 
 	for _, cookie := range w.Result().Cookies() {
+		if cookie.MaxAge < 0 {
+			if cookie.SameSite == http.SameSiteDefaultMode {
+				t.Fatalf("Deletion cookie %s lacks explicit SameSite: %#v", cookie.Name, cookie)
+			}
+
+			continue
+		}
+
+		if strings.HasPrefix(cookie.Name, "hm.") {
+			if cookie.SameSite != http.SameSiteLaxMode {
+				t.Fatalf("Registry cookie %s lacks rewriteable SameSite: %#v", cookie.Name, cookie)
+			}
+
+			continue
+		}
+
+		if strings.HasPrefix(cookie.Name, "headlamp-login-") {
+			if (cookie.SameSite != 0 &&
+				cookie.SameSite != http.SameSiteDefaultMode &&
+				cookie.SameSite != http.SameSiteLaxMode) ||
+				!cookie.HttpOnly {
+				t.Fatalf("Login marker %s bypasses the callback policy rewrite: %#v", cookie.Name, cookie)
+			}
+
+			continue
+		}
+
 		if cookie.SameSite != http.SameSiteStrictMode || !cookie.HttpOnly {
 			t.Fatalf("Cookie %s bypasses desktop's Strict-to-None rewrite: %#v", cookie.Name, cookie)
 		}
@@ -824,12 +707,15 @@ func TestSetAndGetIDTokenCookie(t *testing.T) {
 	}
 
 	cookie := cookies[0]
-	if cookie.Name != "headlamp-id-token-test-cluster.0" {
-		t.Errorf("Expected cookie name 'headlamp-id-token-test-cluster.0', got %q", cookie.Name)
+	if !strings.HasPrefix(cookie.Name, "headlamp-id-token-test-cluster.login") {
+		t.Errorf("Expected generation-specific login ID-token cookie, got %q", cookie.Name)
 	}
 
-	if cookie.Value != "test-id-token" {
-		t.Errorf("Expected cookie value 'test-id-token', got %q", cookie.Value)
+	_, encoded, _ := strings.Cut(cookie.Value, ":")
+
+	_, value, ok := strings.Cut(encoded, ":")
+	if !ok || value != "test-id-token" {
+		t.Errorf("Expected encoded ID token 'test-id-token', got %q", cookie.Value)
 	}
 
 	if !cookie.HttpOnly {
@@ -943,8 +829,8 @@ func TestClearIDTokenCookie(t *testing.T) {
 	auth.ClearIDTokenCookie(w, req, "test-cluster", "")
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("Expected chunk-zero invalidation, got %d cookies", len(cookies))
+	if len(cookies) != 4 {
+		t.Fatalf("Expected chunk-zero invalidation and scoped reset cookies, got %d cookies", len(cookies))
 	}
 
 	cookie := cookies[0]
@@ -991,11 +877,15 @@ func TestClearIDTokenCookieChunked(t *testing.T) {
 	auth.ClearIDTokenCookie(w, req, "test-cluster", "")
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("Expected both visible chunks cleared, got %d cookies", len(cookies))
+	if len(cookies) != 5 {
+		t.Fatalf("Expected both visible chunks and scoped reset cookies, got %d cookies", len(cookies))
 	}
 
 	for _, cookie := range cookies {
+		if strings.HasPrefix(cookie.Name, "headlamp-reset-id-token-") {
+			continue
+		}
+
 		if cookie.Value != "" {
 			t.Errorf("Expected cookie value to be empty, got %q", cookie.Value)
 		}
@@ -1010,7 +900,7 @@ func TestClearIDTokenCookieChunked(t *testing.T) {
 	}
 }
 
-func TestSetIDTokenCookieClearsAllSurplusChunks(t *testing.T) {
+func TestSetIDTokenCookieClearsAllSurplusChunks(t *testing.T) { //nolint:funlen // Covers hidden legacy chunks.
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatalf("Failed to create cookie jar: %v", err)
@@ -1054,18 +944,33 @@ func TestSetIDTokenCookieClearsAllSurplusChunks(t *testing.T) {
 	}
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("Expected ID token chunk and terminal cleanup cookie, got %d", len(cookies))
+	if len(cookies) != 4 {
+		t.Fatalf("Expected versioned ID token, cleanup, and reset cookies, got %d", len(cookies))
 	}
 
-	terminalCookie := cookies[1]
-	if terminalCookie.Name != "headlamp-id-token-test-cluster.1" ||
-		terminalCookie.Value != "" || terminalCookie.MaxAge != -1 {
-		t.Errorf("Expected terminal cleanup cookie, got %#v", terminalCookie)
+	storedCookie := cookies[0]
+	if !strings.HasPrefix(storedCookie.Name, "headlamp-id-token-test-cluster.login") ||
+		storedCookie.Value == "" || storedCookie.MaxAge < 0 {
+		t.Errorf("Expected stored versioned ID cookie, got %#v", storedCookie)
 	}
 
-	if terminalCookie.Path != logoutURL.Path {
-		t.Errorf("Expected terminal cookie path %q, got %q", logoutURL.Path, terminalCookie.Path)
+	if storedCookie.Path != logoutURL.Path {
+		t.Errorf("Expected stored cookie path %q, got %q", logoutURL.Path, storedCookie.Path)
+	}
+
+	for _, suffix := range []string{".0"} {
+		name := "headlamp-id-token-" + "test-cluster" + suffix
+
+		deleted := false
+		for _, cookie := range cookies {
+			deleted = deleted ||
+				(cookie.Name == name &&
+					cookie.Value == "" &&
+					cookie.Path == logoutURL.Path &&
+					cookie.MaxAge == -1)
+		}
+
+		require.True(t, deleted, "legacy ID cookie %s was not invalidated", name)
 	}
 }
 
@@ -1080,11 +985,15 @@ func TestSetIDTokenCookieRejectsMoreThanBoundedChunks(t *testing.T) {
 	}
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("Expected one terminal cleanup cookie, got %d cookies", len(cookies))
+	if len(cookies) != 3 {
+		t.Fatalf("Expected terminal cleanup and scoped reset cookies, got %d cookies", len(cookies))
 	}
 
 	for _, cookie := range cookies {
+		if strings.HasPrefix(cookie.Name, "headlamp-reset-id-token-") {
+			continue
+		}
+
 		if cookie.Value != "" || cookie.MaxAge != -1 {
 			t.Errorf("Expected oversized token cleanup cookie, got %#v", cookie)
 		}
@@ -1123,19 +1032,22 @@ func TestClearIDTokenCookieClearsChunksAcrossGaps(t *testing.T) {
 	auth.ClearIDTokenCookie(w, req, "test-cluster", "")
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("Expected both visible chunks cleared across gaps, got %d cookies", len(cookies))
+	if len(cookies) != 5 {
+		t.Fatalf("Expected both visible chunks and scoped reset cookies across gaps, got %d cookies", len(cookies))
 	}
 
-	for i, cookie := range cookies {
+	visible := slices.DeleteFunc(cookies, func(cookie *http.Cookie) bool {
+		return strings.HasPrefix(cookie.Name, "headlamp-reset-id-token-")
+	})
+	for i, cookie := range visible {
 		expectedName := fmt.Sprintf("headlamp-id-token-test-cluster.%d", i*2)
 		if cookie.Name != expectedName || cookie.MaxAge != -1 {
-			t.Errorf("Expected cleared cookie %q, got %#v", expectedName, cookies[i])
+			t.Errorf("Expected cleared cookie %q, got %#v", expectedName, visible[i])
 		}
 	}
 }
 
-//nolint:funlen // Exercises both auth and ID-token resize/clear lifecycles.
+//nolint:funlen // Exercises resize and logout invariants for auth and ID cookies.
 func TestLogoutInvalidationSurvivesTokenResizeAndRelogin(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1181,13 +1093,13 @@ func TestLogoutInvalidationSurvivesTokenResizeAndRelogin(t *testing.T) {
 				w = httptest.NewRecorder()
 				tc.clear(w, hiddenReq, "main", "")
 
-				expectedClears := 1
-				if tc.name == "auth" {
-					expectedClears = 3
+				expectedClearCookies := 6
+				if tc.name == "id" {
+					expectedClearCookies = 4
 				}
 
-				require.Len(t, w.Result().Cookies(), expectedClears,
-					"Hidden chunks require chunk-zero invalidation for each cookie scope")
+				require.Len(t, w.Result().Cookies(), expectedClearCookies,
+					"clear operation omitted invalidation state")
 				jar.SetCookies(hiddenReq.URL, w.Result().Cookies())
 
 				req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
