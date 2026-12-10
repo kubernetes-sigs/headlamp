@@ -460,7 +460,9 @@ func validateFileIdentity(path string, expected os.FileInfo) error {
 		return fmt.Errorf("kubeconfig path changed during modification: %w", err)
 	}
 
-	if !os.SameFile(current, expected) {
+	if !os.SameFile(current, expected) ||
+		current.Size() != expected.Size() ||
+		!current.ModTime().Equal(expected.ModTime()) {
 		return fmt.Errorf("kubeconfig path %q changed during modification", path)
 	}
 
@@ -600,12 +602,19 @@ func writeMergedConfigWithOpsAndMerge(
 		return err
 	}
 
+	committedInfo, err := os.Stat(configFile)
+	if err != nil {
+		return fmt.Errorf("checking committed kubeconfig identity: %w", err)
+	}
+
 	if publish == nil {
 		return nil
 	}
 
 	if err := publish(&config); err != nil {
-		if restoreErr := rollbackMergedConfig(targetPath, originalData, metadata, existed, check, ops); restoreErr != nil {
+		if restoreErr := rollbackMergedConfig(
+			configFile, targetPath, committedInfo, originalData, metadata, existed, check, ops,
+		); restoreErr != nil {
 			return errors.Join(err, restoreErr)
 		}
 
@@ -748,14 +757,23 @@ func loadExistingForMerge(configFile string) ([]byte, fileMetadata, os.FileInfo,
 }
 
 func rollbackMergedConfig(
-	configFile string, originalData []byte, metadata fileMetadata, existed bool,
+	configFile, targetPath string, committedInfo os.FileInfo,
+	originalData []byte, metadata fileMetadata, existed bool,
 	check func() error, ops atomicWriteOps,
 ) error {
-	if existed {
-		return writeFileAtomically(configFile, originalData, metadata, ops, check)
+	if err := validateFileIdentity(configFile, committedInfo); err != nil {
+		return err
 	}
 
-	if err := ops.remove(configFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := validateFileIdentity(targetPath, committedInfo); err != nil {
+		return err
+	}
+
+	if existed {
+		return writeFileAtomically(targetPath, originalData, metadata, ops, check)
+	}
+
+	if err := ops.remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 

@@ -37,7 +37,11 @@ func defaultFileMetadata(mode os.FileMode) fileMetadata {
 	return fileMetadata{mode: mode}
 }
 
-func secureStagingFile(file *os.File, _ string, _ fileMetadata) error {
+func secureStagingFile(file *os.File, path string, _ fileMetadata) error {
+	if err := clearFileAccessACLs(file, path); err != nil {
+		return err
+	}
+
 	return file.Chmod(0o600)
 }
 
@@ -80,16 +84,18 @@ func applyFileMetadata(path string, metadata fileMetadata) error {
 		}
 	}
 
+	if metadata.preserveSystemData {
+		if err := replaceFileAttributes(file, metadata.attributes); err != nil {
+			return err
+		}
+	}
+
 	if err := file.Chmod(metadata.mode); err != nil {
 		return fmt.Errorf("preserving kubeconfig mode: %w", err)
 	}
 
 	if !metadata.preserveSystemData {
 		return nil
-	}
-
-	if err := replaceFileAttributes(file, metadata.attributes); err != nil {
-		return err
 	}
 
 	if err := applyDarwinACL(path, metadata.acl); err != nil {

@@ -19,6 +19,7 @@ limitations under the License.
 package kubeconfig
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -34,7 +35,7 @@ func TestAtomicKubeconfigWritePreservesDarwinACL(t *testing.T) {
 		testAtomicConfig("https://original.example.test", "original"), path,
 	))
 
-	if err := exec.Command("/bin/chmod", "-a", "everyone deny delete", path).Run(); err != nil {
+	if err := exec.Command("/bin/chmod", "+a", "everyone deny execute", path).Run(); err != nil {
 		t.Skipf("Darwin ACL fixture is unavailable: %v", err)
 	}
 
@@ -50,4 +51,30 @@ func TestAtomicKubeconfigWritePreservesDarwinACL(t *testing.T) {
 	after, err := captureDarwinACL(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+}
+
+func TestStagedKubeconfigClearsInheritedDarwinACLBeforeWrite(t *testing.T) {
+	dir := t.TempDir()
+	entry := "everyone allow read,readattr,file_inherit"
+	if err := exec.Command("/bin/chmod", "+a", entry, dir).Run(); err != nil {
+		t.Skipf("Darwin inheritable ACL fixture is unavailable: %v", err)
+	}
+
+	ops := defaultAtomicWriteOps()
+	ops.write = func(file *os.File, data []byte) (int, error) {
+		acl, err := captureDarwinACL(file.Name())
+		require.NoError(t, err)
+		require.Empty(t, acl, "staging must not inherit a readable ACL before credentials are written")
+
+		return file.Write(data)
+	}
+
+	require.NoError(t, writeMergedConfigWithOps(
+		testAtomicConfig("https://uploaded.example.test", "uploaded"),
+		dir,
+		nil,
+		nil,
+		nil,
+		ops,
+	))
 }

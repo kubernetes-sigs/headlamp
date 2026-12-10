@@ -49,6 +49,19 @@ func captureFileAttributes(file *os.File) (map[string][]byte, error) {
 	return attributes, nil
 }
 
+const posixAccessACLAttribute = "system.posix_acl_access"
+
+func clearFileAccessACLs(file *os.File, path string) error {
+	if err := unix.Fremovexattr(int(file.Fd()), posixAccessACLAttribute); err != nil &&
+		!errors.Is(err, unix.ENODATA) &&
+		!errors.Is(err, unix.ENOTSUP) &&
+		!errors.Is(err, unix.EOPNOTSUPP) {
+		return fmt.Errorf("clearing staged kubeconfig access ACL: %w", err)
+	}
+
+	return applyDarwinACL(path, nil)
+}
+
 func replaceFileAttributes(file *os.File, attributes map[string][]byte) error {
 	current, err := captureFileAttributes(file)
 	if err != nil {

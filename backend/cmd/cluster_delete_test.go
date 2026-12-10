@@ -20,18 +20,14 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -482,8 +478,7 @@ func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 	}
 }
 
-//nolint:funlen // Verify concurrent runtime handlers block on the same symlink-origin lock.
-func TestDeleteClusterSerializesWithImportThroughSymlink(t *testing.T) {
+func TestDeleteClusterRejectsManagedPersistenceAlias(t *testing.T) {
 	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", true)
 	c.KubeConfigDir = filepath.Dir(configPath)
 
@@ -499,68 +494,20 @@ func TestDeleteClusterSerializesWithImportThroughSymlink(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
 
-	lock := flock.New(configPath + ".lock")
-	require.NoError(t, lock.Lock())
+	w := httptest.NewRecorder()
+	c.addCluster(w, req)
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "setting up contexts from kubeconfig")
 
-	var wg sync.WaitGroup
-
-	results := make(chan error, 2)
-	started := make(chan struct{}, 2)
-
-	t.Cleanup(func() {
-		assert.NoError(t, lock.Unlock())
-		wg.Wait()
-	})
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-
-		started <- struct{}{}
-
-		w := httptest.NewRecorder()
-		c.addCluster(w, req)
-
-		if w.Code != http.StatusCreated {
-			results <- fmt.Errorf("import returned %d: %s", w.Code, w.Body.String())
-			return
-		}
-
-		results <- nil
-	}()
-
-	go func() {
-		defer wg.Done()
-
-		started <- struct{}{}
-
-		w := deleteClusterTestRequest(c, name, url.Values{"removeKubeConfig": {"true"}})
-
-		if w.Code != http.StatusOK {
-			results <- fmt.Errorf("delete returned %d: %s", w.Code, w.Body.String())
-			return
-		}
-
-		results <- nil
-	}()
-
-	<-started
-	<-started
-	assert.Never(t, func() bool { return len(results) > 0 }, 500*time.Millisecond, 10*time.Millisecond,
-		"neither mutation may bypass the persistence-origin lock")
-	require.NoError(t, lock.Unlock())
-	wg.Wait()
-	close(results)
-
-	for err := range results {
-		require.NoError(t, err)
-	}
+	deletion := deleteClusterTestRequest(c, name, url.Values{"removeKubeConfig": {"true"}})
+	require.Equal(t, http.StatusInternalServerError, deletion.Code, deletion.Body.String())
+	require.Contains(t, deletion.Body.String(), "kubeconfig overlaps managed persistence")
 
 	persisted, err := clientcmd.LoadFromFile(configPath)
 	require.NoError(t, err)
-	assert.NotContains(t, persisted.Contexts, "selected")
+	assert.Contains(t, persisted.Contexts, "selected")
 	assert.Contains(t, persisted.Contexts, "kept")
-	assert.Contains(t, persisted.Contexts, "imported")
+	assert.NotContains(t, persisted.Contexts, "imported")
 
 	info, err := os.Lstat(configPath)
 	require.NoError(t, err)

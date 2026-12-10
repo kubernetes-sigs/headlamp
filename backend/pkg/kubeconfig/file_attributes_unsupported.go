@@ -30,3 +30,5 @@ func captureFileAttributes(*os.File) (map[string][]byte, error) {
 func replaceFileAttributes(*os.File, map[string][]byte) error {
 	return fmt.Errorf("preserving kubeconfig access metadata is unsupported on this platform")
 }
+
+func clearFileAccessACLs(*os.File, string) error { return nil }

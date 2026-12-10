@@ -95,6 +95,28 @@ func TestFilePolicyRejectsManagedDirectoryAliasBeforeCreation(t *testing.T) {
 	}
 }
 
+func TestFilePolicyRejectsMissingManagedPathBeforeCreation(t *testing.T) {
+	root := t.TempDir()
+	shared := filepath.Join(root, "missing", "state", "config")
+	policy := NewFilePolicy(shared)
+
+	require.ErrorIs(t, policy.CheckPath(shared, KubeConfig), ErrPersistenceOverlap)
+
+	aliasParent := filepath.Join(root, "alias-parent")
+	require.NoError(t, os.Mkdir(aliasParent, 0o700))
+
+	if err := os.Symlink(filepath.Join(root, "missing", "state"), filepath.Join(aliasParent, "state")); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	alias := filepath.Join(aliasParent, "state", "config")
+	require.ErrorIs(
+		t,
+		policy.CheckPath(alias, KubeConfig),
+		ErrPersistenceOverlap,
+	)
+}
+
 func TestFilePolicyRejectsManagedPersistenceSymlink(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "..data")
@@ -167,11 +189,15 @@ func TestResolvedPathLocationAndPolicyEdgeCases(t *testing.T) {
 		require.ErrorContains(t, err, "too many symlink levels")
 	})
 
-	t.Run("missing parent and ENOTDIR return non-matching", func(t *testing.T) {
+	t.Run("missing suffix resolves through existing ancestor", func(t *testing.T) {
 		dir := t.TempDir()
-		_, ok, err := resolvedPathLocation(filepath.Join(dir, "missing", "config"))
+		resolved, ok, err := resolvedPathLocation(filepath.Join(dir, "missing", "config"))
 		require.NoError(t, err)
-		require.False(t, ok)
+		require.True(t, ok)
+
+		resolvedDir, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(resolvedDir, "missing", "config"), resolved)
 
 		blocker := filepath.Join(dir, "not-a-dir")
 		require.NoError(t, os.WriteFile(blocker, []byte("file"), 0o600))

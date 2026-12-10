@@ -112,6 +112,8 @@ func (p *FilePolicy) checkOpenedFile(
 	for i, managed := range p.paths {
 		ownsPath := source == DynamicCluster && i == 0
 
+		var err error
+
 		managed, err = filepath.Abs(managed)
 		if err != nil {
 			return err
@@ -158,6 +160,21 @@ func (p *FilePolicy) checkOwnSymlink(path string, source int, rejectOwnSymlink b
 }
 
 func (p *FilePolicy) checkLocation(path string, source int) error {
+	for i, managed := range p.paths {
+		if source == DynamicCluster && i == 0 {
+			continue
+		}
+
+		absolute, err := filepath.Abs(managed)
+		if err != nil {
+			return err
+		}
+
+		if path == absolute {
+			return p.reject(path, source)
+		}
+	}
+
 	target, ok, err := resolvedPathLocation(path)
 	if err != nil || !ok {
 		return err
@@ -191,9 +208,9 @@ func resolvedPathLocation(path string) (string, bool, error) {
 	const maxSymlinkDepth = 40
 
 	for range maxSymlinkDepth {
-		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+		parent, err := resolveExistingAncestor(filepath.Dir(path))
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			if errors.Is(err, syscall.ENOTDIR) {
 				return "", false, nil
 			}
 
@@ -208,11 +225,9 @@ func resolvedPathLocation(path string) (string, bool, error) {
 
 		link, err := os.Readlink(candidate)
 		if err != nil {
-			if errors.Is(err, syscall.ENOTDIR) {
-				return "", false, nil
-			}
-
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
+			if errors.Is(err, os.ErrNotExist) ||
+				errors.Is(err, syscall.ENOTDIR) ||
+				errors.Is(err, syscall.EINVAL) {
 				return candidate, true, nil
 			}
 
@@ -231,6 +246,60 @@ func resolvedPathLocation(path string) (string, bool, error) {
 	}
 
 	return "", false, fmt.Errorf("too many symlink levels resolving %q", path)
+}
+
+func resolveExistingAncestor(path string) (string, error) {
+	return resolveExistingAncestorAt(path, 0)
+}
+
+func resolveExistingAncestorAt(path string, symlinkDepth int) (string, error) {
+	const maxSymlinkDepth = 40
+
+	if symlinkDepth >= maxSymlinkDepth {
+		return "", fmt.Errorf("too many symlink levels resolving %q", path)
+	}
+
+	var suffix []string
+
+	for {
+		if link, linkErr := os.Readlink(path); linkErr == nil {
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(path), link)
+			}
+
+			resolved, resolveErr := resolveExistingAncestorAt(filepath.Clean(link), symlinkDepth+1)
+			if resolveErr != nil {
+				return "", resolveErr
+			}
+
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+
+			return resolved, nil
+		}
+
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+
+			return resolved, nil
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+
+		parent := filepath.Dir(path)
+		if parent == path {
+			return "", err
+		}
+
+		suffix = append(suffix, filepath.Base(path))
+		path = parent
+	}
 }
 
 // CheckPath rejects persistence aliases before a file is created or modified.

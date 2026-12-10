@@ -19,9 +19,11 @@ limitations under the License.
 package kubeconfig //nolint:testpackage // Exercises extended-attribute restoration through the internal helper.
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -56,6 +58,62 @@ func TestAtomicKubeconfigWritePreservesAccessAttributes(t *testing.T) {
 	attributes, err := captureFileAttributes(mustOpenForTest(t, path))
 	require.NoError(t, err)
 	require.Equal(t, value, attributes[attribute])
+}
+
+func TestStagedKubeconfigClearsInheritedLinuxACLBeforeWrite(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("POSIX default ACL inheritance is Linux-specific")
+	}
+
+	dir := t.TempDir()
+	directory, err := os.Open(dir) //nolint:gosec // Test-owned temporary directory.
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+	defaultACL := make([]byte, 4+4*8)
+	binary.LittleEndian.PutUint32(defaultACL, 2)
+
+	entries := []struct {
+		tag  uint16
+		perm uint16
+		id   uint32
+	}{
+		{1, 7, ^uint32(0)},
+		{4, 7, ^uint32(0)},
+		{16, 4, ^uint32(0)},
+		{32, 0, ^uint32(0)},
+	}
+
+	for i, entry := range entries {
+		offset := 4 + i*8
+		binary.LittleEndian.PutUint16(defaultACL[offset:], entry.tag)
+		binary.LittleEndian.PutUint16(defaultACL[offset+2:], entry.perm)
+		binary.LittleEndian.PutUint32(defaultACL[offset+4:], entry.id)
+	}
+
+	err = unix.Fsetxattr(int(directory.Fd()), "system.posix_acl_default", defaultACL, 0)
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+		t.Skip("test filesystem does not support POSIX ACLs")
+	}
+
+	require.NoError(t, err)
+
+	ops := defaultAtomicWriteOps()
+	ops.write = func(file *os.File, data []byte) (int, error) {
+		_, attrErr := unix.Fgetxattr(int(file.Fd()), posixAccessACLAttribute, nil)
+		require.ErrorIs(t, attrErr, unix.ENODATA, "staging must not inherit a readable ACL before credentials are written")
+
+		return file.Write(data)
+	}
+
+	require.NoError(t, writeMergedConfigWithOps(
+		testAtomicConfig("https://uploaded.example.test", "uploaded"),
+		dir,
+		nil,
+		nil,
+		nil,
+		ops,
+	))
 }
 
 func mustOpenForTest(t *testing.T, path string) *os.File {

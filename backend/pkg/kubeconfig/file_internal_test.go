@@ -411,6 +411,7 @@ func TestWriteMergedConfigAtomicFaultRecovery(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Covers restore, removal, rotation, and rollback-error branches.
 func TestWriteMergedConfigPublicationRollback(t *testing.T) {
 	publishErr := errors.New("publish failed")
 
@@ -452,6 +453,44 @@ func TestWriteMergedConfigPublicationRollback(t *testing.T) {
 		require.ErrorIs(t, statErr, os.ErrNotExist)
 		assertNoStagedTempFiles(t, dir)
 	})
+
+	for _, existing := range []bool{false, true} {
+		name := "new file"
+		if existing {
+			name = "existing file"
+		}
+
+		t.Run("does not roll back replacement of "+name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config")
+			original := testAtomicConfig("https://original.example.test", "original")
+
+			if existing {
+				require.NoError(t, clientcmd.WriteToFile(original, path))
+			}
+
+			replacement := testAtomicConfig("https://replacement.example.test", "replacement")
+			err := WriteToFileAndPublish(
+				testAtomicConfig("https://uploaded.example.test", "uploaded"),
+				dir,
+				nil,
+				func(*clientcmdapi.Config) error {
+					require.NoError(t, os.Remove(path))
+					require.NoError(t, clientcmd.WriteToFile(replacement, path))
+
+					return publishErr
+				},
+			)
+			require.ErrorIs(t, err, publishErr)
+			require.ErrorContains(t, err, "changed during modification")
+
+			after, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "https://replacement.example.test", after.Clusters["cluster"].Server)
+			require.Contains(t, after.Contexts, "replacement")
+			require.NotContains(t, after.Contexts, "uploaded")
+		})
+	}
 
 	t.Run("joins rollback remove error on publish failure", func(t *testing.T) {
 		dir := t.TempDir()

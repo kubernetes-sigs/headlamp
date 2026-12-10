@@ -1479,6 +1479,7 @@ func (p *FilePolicy) loadContextsFromMultipleFiles(
 					ContextName: kubeConfigPath,
 					Error:       err,
 				})
+
 				continue
 			}
 
