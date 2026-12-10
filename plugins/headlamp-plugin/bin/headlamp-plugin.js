@@ -2381,7 +2381,12 @@ yargs(process.argv.slice(2))
         if (URL) {
           // Single plugin installation
           try {
-            await PluginManager.install(URL, folderName, headlampVersion, progressCallback);
+            await PluginManager.install(URL, folderName, headlampVersion, data => {
+              if (data.type === 'error') {
+                process.exitCode = 1;
+              }
+              progressCallback(data);
+            });
           } catch (e) {
             console.error(e.message);
             process.exit(1); // Exit with error status
@@ -2461,6 +2466,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -2497,6 +2505,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
