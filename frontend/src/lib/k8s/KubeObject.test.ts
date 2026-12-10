@@ -99,6 +99,7 @@ import { AllowedNamespacesResolutionContext } from './allowedNamespacesContext';
 import { post } from './api/v1/clusterRequests';
 import { ApiClient, ApiWithNamespaceClient } from './api/v1/factories';
 import { useConnectApi, useSelectedClusters } from './api/v1/hooks';
+import type { QueryParameters } from './api/v1/queryParameters';
 import { ScaleApi } from './api/v1/scaleApi';
 import { ApiError } from './api/v2/ApiError';
 import { makeListRequests, useKubeObjectList } from './api/v2/useKubeObjectList';
@@ -281,6 +282,57 @@ describe('KubeObject', () => {
         'east'
       );
       expect(onGet).toHaveBeenCalledWith(expect.objectContaining({ jsonData: data }));
+    });
+
+    it('refetches a get only when the requested object or query changes', async () => {
+      const cancels: Array<ReturnType<typeof vi.fn>> = [];
+      vi.mocked(endpoint.get).mockImplementation(async () => {
+        const cancel = vi.fn();
+        cancels.push(cancel);
+        return cancel;
+      });
+      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
+        actualUseConnectApi.current(calls, deps)
+      );
+      const initialProps = {
+        name: 'n1',
+        namespace: 'a',
+        opts: { cluster: 'east', queryParams: { limit: 5 } as QueryParameters },
+      };
+      const { rerender } = renderHook(
+        ({ name, namespace, opts }) => Widget.useApiGet(vi.fn(), name, namespace, undefined, opts),
+        { initialProps, wrapper: MemoryRouter }
+      );
+
+      rerender({ ...initialProps, opts: { cluster: 'east', queryParams: { limit: '5' } } });
+      expect(endpoint.get).toHaveBeenCalledTimes(1);
+
+      const changes = [
+        { ...initialProps, name: 'n2' },
+        { ...initialProps, name: 'n2', namespace: 'b' },
+        { name: 'n2', namespace: 'b', opts: { ...initialProps.opts, cluster: 'west' } },
+        { name: 'n2', namespace: 'b', opts: { cluster: 'west', queryParams: { limit: 10 } } },
+      ];
+      for (const props of changes) {
+        rerender(props);
+      }
+
+      expect(vi.mocked(endpoint.get).mock.calls.map(call => call.slice(0, 2))).toEqual([
+        ['a', 'n1'],
+        ['a', 'n2'],
+        ['b', 'n2'],
+        ['b', 'n2'],
+        ['b', 'n2'],
+      ]);
+      expect(vi.mocked(endpoint.get).mock.calls.map(call => call[5])).toEqual([
+        'east',
+        'east',
+        'east',
+        'west',
+        'west',
+      ]);
+      await waitFor(() => expect(cancels.slice(0, 4).every(c => c.mock.calls.length)).toBe(true));
+      expect(cancels[4]).not.toHaveBeenCalled();
     });
 
     it('sets background propagation and immediate deletion for a forced Job deletion', () => {
