@@ -64,6 +64,41 @@ describe('runPlugin', () => {
     expect(executePlugin).toHaveBeenCalledOnce();
   });
 
+  test('It should pass syntax errors during compilation to handleError instead of throwing', () => {
+    const handleError = vi.fn();
+
+    expect(() =>
+      runPlugin('function broken( {', 'broken-plugin', '1.2.3', handleError, Function, [], [])
+    ).not.toThrow();
+
+    expect(handleError).toHaveBeenCalledOnce();
+    expect(handleError.mock.calls[0][0]).toBeInstanceOf(SyntaxError);
+    expect(handleError.mock.calls[0][1]).toBe('broken-plugin');
+    expect(handleError.mock.calls[0][2]).toBe('1.2.3');
+  });
+
+  test('It should still run subsequent plugins when an earlier plugin fails to compile', () => {
+    const handleError = vi.fn();
+    const validPluginRan = vi.fn();
+
+    [
+      () => runPlugin('const x = ;', 'broken-plugin', '0.1.0', handleError, Function, [], []),
+      () =>
+        runPlugin(
+          'validPluginRan();',
+          'healthy-plugin',
+          '0.2.0',
+          handleError,
+          Function,
+          ['validPluginRan'],
+          [validPluginRan]
+        ),
+    ].forEach(fn => fn());
+
+    expect(handleError).toHaveBeenCalledOnce();
+    expect(validPluginRan).toHaveBeenCalledOnce();
+  });
+
   test('It should fail to access permissionSecrets defined in the test scope', () => {
     let theError: Error | null = null;
     let errorMessage = '';

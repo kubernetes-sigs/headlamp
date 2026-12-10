@@ -205,22 +205,22 @@ export function runPlugin(
   args: string[],
   values: unknown[]
 ): void {
-  // Build the Function constructor argument list by index. Iterating `args`
-  // would let an earlier plugin replace a parameter name with destructuring code
-  // that exports a private value while the generated function binds arguments.
-  // A null prototype prevents inherited numeric getters or setters from changing
-  // the parameter strings written to and read from this array-like object.
-  const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
-  constructorArgs.length = args.length + 1;
-  for (let index = 0; index < args.length; index += 1) {
-    constructorArgs[index] = args[index];
-  }
-  constructorArgs[args.length] = adjustSourceMapOffsetForFunction(source);
-
-  // Use the private Function reference and avoid the mutable array iterator.
-  const executePlugin = privateConstruct(PrivateFunction, constructorArgs) as Function;
-
   try {
+    // Build the Function constructor argument list by index. Iterating `args`
+    // would let an earlier plugin replace a parameter name with destructuring code
+    // that exports a private value while the generated function binds arguments.
+    // A null prototype prevents inherited numeric getters or setters from changing
+    // the parameter strings written to and read from this array-like object.
+    const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
+    constructorArgs.length = args.length + 1;
+    for (let index = 0; index < args.length; index += 1) {
+      constructorArgs[index] = args[index];
+    }
+    constructorArgs[args.length] = adjustSourceMapOffsetForFunction(source);
+
+    // Use the private Function reference and avoid the mutable array iterator.
+    const executePlugin = privateConstruct(PrivateFunction, constructorArgs) as Function;
+
     // This executes in the global scope,
     //   so the plugin can't access variables in this scope.
     // Meaning, it can NOT access "permissionSecrets".
