@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,6 +169,111 @@ func TestOIDCTokenRefreshMiddlewareContextAndInClusterBranches(t *testing.T) {
 	inClusterCfg.UnsafeUseServiceAccountToken = true
 	inClusterMW := auth.NewOIDCTokenRefreshMiddleware(inClusterCfg)(handler)
 	serveAndAssert(inClusterMW, "/clusters/incluster/pods", 3)
+}
+
+// newExpiringTokenMiddleware returns the refresh middleware for "test-cluster", a token that is
+// about to expire, and a counter of the requests that reach the IdP. The token has a cached refresh
+// token and owner, because the middleware does not attempt a refresh without them.
+func newExpiringTokenMiddleware(t *testing.T) (http.Handler, string, *atomic.Int32) {
+	t.Helper()
+
+	idpHits := &atomic.Int32{}
+
+	idpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idpHits.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(idpServer.Close)
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		OidcConf: &kubeconfig.OidcConfig{
+			ClientID:     "test-client",
+			ClientSecret: "test-secret",
+			IdpIssuerURL: idpServer.URL,
+		},
+	}))
+
+	token := makeJWTWithPayload(t, map[string]interface{}{
+		"exp": float64(time.Now().Add(time.Second).Unix()),
+	})
+	tokenCache := cache.New[interface{}]()
+	require.NoError(t, auth.CacheInitialRefreshToken(
+		context.Background(), tokenCache, token, "refresh", time.Hour))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), tokenCache, token, "test-client", idpServer.URL, time.Hour))
+
+	middleware := auth.NewOIDCTokenRefreshMiddleware(auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:  kubeConfigStore,
+		Cache:            tokenCache,
+		TelemetryHandler: &telemetry.RequestHandler{},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	return middleware, token, idpHits
+}
+
+// TestNewOIDCTokenRefreshMiddleware_SkipsRefreshOnClearRefreshTokenRoute covers the regression
+// where an about-to-expire token reaching the best-effort logout cleanup route
+// (/clusters/{cluster}/clear-refresh-token) could get refreshed by this middleware first. That
+// refresh rotates the cached refresh token, but the cleanup handler reads the auth token from the
+// (unchanged, within this same request) cookie/header, so it would delete the pre-rotation entry
+// and leave the newly-rotated one behind uncleaned. The route must never reach the IdP at all.
+func TestNewOIDCTokenRefreshMiddleware_SkipsRefreshOnClearRefreshTokenRoute(t *testing.T) {
+	middleware, token, idpHits := newExpiringTokenMiddleware(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/clusters/test-cluster/clear-refresh-token", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rec := httptest.NewRecorder()
+	middleware.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Zero(t, idpHits.Load(),
+		"the refresh-token cleanup route must not trigger an OIDC refresh, even with an about-to-expire token")
+}
+
+// TestNewOIDCTokenRefreshMiddleware_OnlyExactCleanupRouteSkipsRefresh covers the regression where
+// any path ending in /clear-refresh-token skipped the OIDC refresh. A Kubernetes request for a
+// Secret with that name would then reach the API server with an expired token and get a 401.
+func TestNewOIDCTokenRefreshMiddleware_OnlyExactCleanupRouteSkipsRefresh(t *testing.T) {
+	tests := []struct {
+		name         string
+		method       string
+		path         string
+		wantIdPCalls bool
+	}{
+		{"exact POST route skips refresh", http.MethodPost, "/clusters/test-cluster/clear-refresh-token", false},
+		{"GET on the route still refreshes", http.MethodGet, "/clusters/test-cluster/clear-refresh-token", true},
+		{
+			"Secret named clear-refresh-token still refreshes", http.MethodGet,
+			"/clusters/test-cluster/api/v1/namespaces/default/secrets/clear-refresh-token", true,
+		},
+		{
+			"POST to a deeper path ending in the suffix still refreshes", http.MethodPost,
+			"/clusters/test-cluster/api/v1/namespaces/default/secrets/clear-refresh-token", true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			middleware, token, idpHits := newExpiringTokenMiddleware(t)
+
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+
+			middleware.ServeHTTP(httptest.NewRecorder(), req)
+
+			if tc.wantIdPCalls {
+				assert.Positive(t, idpHits.Load(), "expected an OIDC refresh attempt")
+			} else {
+				assert.Zero(t, idpHits.Load(), "expected the refresh to be skipped")
+			}
+		})
+	}
 }
 
 func TestSetTokenFromCookie(t *testing.T) {
