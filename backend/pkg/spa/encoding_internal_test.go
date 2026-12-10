@@ -161,3 +161,69 @@ func TestTryBrotliSidecarDoesNotSetEncodingOnOpenFailure(t *testing.T) {
 		t.Fatalf("expected no Content-Encoding on fallback, got %q", got)
 	}
 }
+
+func TestPickEncodingHonorsZeroQAcrossRepeatedEntries(t *testing.T) {
+	tests := []struct {
+		name           string
+		acceptEncoding string
+		want           string
+	}{
+		{name: "br disabled then br enabled", acceptEncoding: "br;q=0, br", want: ""},
+		{name: "br disabled then weighted br", acceptEncoding: "br;q=0, br;q=0.8", want: ""},
+		{name: "gzip and br", acceptEncoding: "gzip, br", want: "br"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pickEncoding(tc.acceptEncoding); got != tc.want {
+				t.Fatalf("pickEncoding(%q) = %q, want %q", tc.acceptEncoding, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTryBrotliSidecarReadsMultipleAcceptEncodingHeaders(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "app.js.br"), []byte("BROTLI"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("multiple headers with br", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/app.js", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Header.Add("Accept-Encoding", "gzip")
+		req.Header.Add("Accept-Encoding", "br")
+
+		rr := httptest.NewRecorder()
+		if !tryBrotliSidecar(rr, req, dir) {
+			t.Fatalf("expected brotli sidecar to be served across multiple Accept-Encoding headers")
+		}
+
+		if got := rr.Header().Get("Content-Encoding"); got != "br" {
+			t.Fatalf("expected Content-Encoding br, got %q", got)
+		}
+	})
+
+	t.Run("br disabled in first header blocks br in second header", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/app.js", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Header.Add("Accept-Encoding", "br;q=0")
+		req.Header.Add("Accept-Encoding", "br")
+
+		rr := httptest.NewRecorder()
+		if tryBrotliSidecar(rr, req, dir) {
+			t.Fatalf("expected brotli sidecar not to be served when disabled by br;q=0")
+		}
+	})
+}

@@ -195,7 +195,7 @@ func ReplaceProductName(content []byte, productName string) []byte {
 func (h embeddedSpaHandler) tryServePrecompressed(
 	w http.ResponseWriter, r *http.Request, fullPath string,
 ) bool {
-	encoding := pickEncoding(r.Header.Get("Accept-Encoding"))
+	encoding := pickRequestEncoding(r)
 	if encoding == "" {
 		return false
 	}
