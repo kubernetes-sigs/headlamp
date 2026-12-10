@@ -72,6 +72,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -4936,9 +4937,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 	token := c.requestTokenForContext(r, drainPayload.Cluster, ctxtProxy)
 
-	if token == "" && (ctxtProxy.RequiresUserAuthentication() ||
-		(c.UseInCluster && ctxtProxy.Source == kubeconfig.InCluster &&
-			!c.shouldUseUnsafeServiceAccountTokenForContext(ctxtProxy))) {
+	if c.drainCredentialsRequired(ctxtProxy, token) {
 		c.handleError(w, ctx, span, errors.New("user authentication is required"),
 			"missing drain credentials", http.StatusUnauthorized)
 
@@ -4975,6 +4974,111 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 		return
 	}
+}
+
+func (c *HeadlampConfig) drainCredentialsRequired(kContext *kubeconfig.Context, token string) bool {
+	return token == "" && (kContext.RequiresUserAuthentication() ||
+		(c.UseInCluster && kContext.Source == kubeconfig.InCluster &&
+			!c.shouldUseUnsafeServiceAccountTokenForContext(kContext)))
+}
+
+// drainStatusRequiresCallerValidation reports whether a drain status response
+// must be backed by a caller credential that Kubernetes itself accepts. This
+// applies to a plain in-cluster context while the unsafe service account token
+// is not enabled: the drain status cache is shared, and the status handler
+// never reaches Kubernetes otherwise, so the presence of a bearer token alone
+// does not prove the caller may read it.
+func (c *HeadlampConfig) drainStatusRequiresCallerValidation(kContext *kubeconfig.Context) bool {
+	return c.UseInCluster && kContext.Source == kubeconfig.InCluster &&
+		!c.shouldUseUnsafeServiceAccountTokenForContext(kContext)
+}
+
+// authorizeDrainStatusCaller validates the caller's credential and node access
+// with Kubernetes before the cached drain status is returned. It writes the
+// error response and returns false when the caller must not read the status.
+// Contexts that do not need this check, and requests without a caller token
+// outside that check, keep their existing behavior.
+func (c *HeadlampConfig) authorizeDrainStatusCaller(
+	w http.ResponseWriter,
+	r *http.Request,
+	kContext *kubeconfig.Context,
+	token string,
+	nodeName string,
+) bool {
+	if !c.drainStatusRequiresCallerValidation(kContext) || token == "" {
+		return true
+	}
+
+	ctx := r.Context()
+
+	clientset, err := kContext.ClientSetWithToken(token)
+	if err != nil {
+		c.handleError(w, ctx, nil, err, "getting client", http.StatusInternalServerError)
+
+		return false
+	}
+
+	reviewCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if _, err = auth.VerifyUserWithClient(reviewCtx, clientset); err != nil {
+		c.handleError(w, ctx, nil, errors.New("user authentication is required"),
+			"invalid drain status credentials", drainReviewErrorStatus(err))
+
+		return false
+	}
+
+	return c.authorizeDrainStatusNodeAccess(w, reviewCtx, clientset, nodeName)
+}
+
+// drainReviewErrorStatus maps a Kubernetes review failure to an HTTP status.
+// Authentication failures are rejected, and any other failure fails closed.
+func drainReviewErrorStatus(err error) int {
+	switch {
+	case apierrors.IsUnauthorized(err) || errors.Is(err, auth.ErrUnauthorizedUser):
+		return http.StatusUnauthorized
+	case apierrors.IsForbidden(err):
+		return http.StatusForbidden
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
+// authorizeDrainStatusNodeAccess checks with a SelfSubjectAccessReview that the
+// caller may get the node whose drain status is requested.
+func (c *HeadlampConfig) authorizeDrainStatusNodeAccess(
+	w http.ResponseWriter,
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+) bool {
+	review := &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Verb:     "get",
+				Resource: "nodes",
+				Name:     nodeName,
+			},
+		},
+	}
+
+	result, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(
+		ctx, review, v1.CreateOptions{})
+	if err != nil {
+		c.handleError(w, ctx, nil, errors.New("user authentication is required"),
+			"checking drain status access", drainReviewErrorStatus(err))
+
+		return false
+	}
+
+	if result == nil || !result.Status.Allowed {
+		c.handleError(w, ctx, nil, errors.New("user is not allowed to read drain status"),
+			"drain status access denied", http.StatusForbidden)
+
+		return false
+	}
+
+	return true
 }
 
 // drainCacheKey is the cache key under which the status of draining a node is kept.
@@ -5505,6 +5609,24 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 	if drainPayload.Cluster == "" {
 		c.handleError(w, ctx, span, errors.New("clusterName is required"), "clusterName is missing", http.StatusBadRequest)
 
+		return
+	}
+
+	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+		return
+	}
+
+	token := c.requestTokenForContext(r, drainPayload.Cluster, kContext)
+	if c.drainCredentialsRequired(kContext, token) {
+		c.handleError(w, ctx, span, errors.New("user authentication is required"),
+			"missing drain credentials", http.StatusUnauthorized)
+
+		return
+	}
+
+	if !c.authorizeDrainStatusCaller(w, r, kContext, token, drainPayload.NodeName) {
 		return
 	}
 

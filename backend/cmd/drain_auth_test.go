@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -206,6 +207,10 @@ func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // creden
 		t.Run(tc.name, func(t *testing.T) {
 			requests := make(chan string, 8)
 			kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveDrainStatusReview(w, r, true) {
+					return
+				}
+
 				requests <- r.Header.Get("Authorization")
 
 				w.Header().Set("Content-Type", "application/json")
@@ -304,6 +309,146 @@ func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // creden
 			require.Equal(t, "success", result.ID)
 		})
 	}
+}
+
+func TestInClusterDrainStatusRequiresCredentials(t *testing.T) {
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name:     "main",
+		Source:   kubeconfig.InCluster,
+		Cluster:  &api.Cluster{Server: "https://kubernetes.default.svc"},
+		AuthInfo: &api.AuthInfo{},
+	})
+
+	const status = "error: evicting pod default/nginx: forbidden"
+	require.NoError(t, cfg.Cache.Set(context.Background(), drainCacheKey("node-1", "main"), status))
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/clusters/main/drain-node", strings.NewReader(`{"cluster":"main","nodeName":"node-1"}`))
+	postReq.Header.Set("Content-Type", "application/json")
+
+	postRec := httptest.NewRecorder()
+	router.ServeHTTP(postRec, postReq)
+	require.Equal(t, http.StatusUnauthorized, postRec.Code, postRec.Body.String())
+
+	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/drain-node-status?nodeName=node-1", nil)
+	getRec := httptest.NewRecorder()
+	router.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusUnauthorized, getRec.Code, getRec.Body.String())
+	require.NotContains(t, getRec.Body.String(), "default/nginx")
+}
+
+// serveDrainStatusReview answers the SelfSubjectReview and node
+// SelfSubjectAccessReview that drain status uses to validate a caller. It
+// reports whether it handled the request. allowed controls the access review.
+func serveDrainStatusReview(w http.ResponseWriter, r *http.Request, allowed bool) bool {
+	w.Header().Set("Content-Type", "application/json")
+
+	switch r.URL.Path {
+	case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+		if r.Header.Get("Authorization") == "Bearer made-up-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure",` +
+				`"reason":"Unauthorized","code":401}`))
+
+			return true
+		}
+
+		_, _ = w.Write([]byte(`{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1",` +
+			`"status":{"userInfo":{"username":"drain-user"}}}`))
+
+		return true
+	case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+		_, _ = fmt.Fprintf(w, `{"kind":"SelfSubjectAccessReview","apiVersion":"authorization.k8s.io/v1",`+
+			`"status":{"allowed":%t}}`, allowed)
+
+		return true
+	}
+
+	return false
+}
+
+func TestInClusterDrainStatusValidatesCallerToken(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		unsafe     bool
+		token      string
+		allowed    bool
+		wantStatus int
+	}{
+		{name: "bogus bearer token", token: "made-up-token", allowed: true, wantStatus: http.StatusUnauthorized},
+		{name: "valid token without node access", token: "viewer-token", allowed: false, wantStatus: http.StatusForbidden},
+		{name: "valid token with node access", token: "drain-user-token", allowed: true, wantStatus: http.StatusOK},
+		{name: "unsafe service account mode", unsafe: true, allowed: true, wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !serveDrainStatusReview(w, r, tc.allowed) {
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(kubeAPI.Close)
+
+			kContext := &kubeconfig.Context{
+				Name:     "main",
+				Source:   kubeconfig.InCluster,
+				Cluster:  &api.Cluster{Server: kubeAPI.URL, InsecureSkipTLSVerify: true},
+				AuthInfo: &api.AuthInfo{},
+			}
+			if tc.unsafe {
+				kContext.AuthInfo.TokenFile = writeTestTokenFile(t)
+			}
+
+			cfg := newDrainAuthConfig(t, kContext)
+			cfg.UnsafeUseServiceAccountToken = tc.unsafe
+
+			const status = "error: evicting pod default/nginx: forbidden"
+			require.NoError(t, cfg.Cache.Set(context.Background(), drainCacheKey("node-1", "main"), status))
+
+			router := mux.NewRouter()
+			handleClusterAPI(cfg, router)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+				"/clusters/main/drain-node-status?nodeName=node-1", nil)
+
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
+
+			if tc.wantStatus == http.StatusOK {
+				require.Contains(t, rec.Body.String(), "default/nginx")
+			} else {
+				require.NotContains(t, rec.Body.String(), "default/nginx")
+			}
+		})
+	}
+}
+
+func TestDrainStatusUnknownContextReturnsNotFound(t *testing.T) {
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name:     "main",
+		Source:   kubeconfig.InCluster,
+		Cluster:  &api.Cluster{Server: "https://kubernetes.default.svc"},
+		AuthInfo: &api.AuthInfo{},
+	})
+
+	const status = "error: evicting pod default/nginx: forbidden"
+	require.NoError(t, cfg.Cache.Set(context.Background(), drainCacheKey("node-1", "removed"), status))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/drain-node-status?cluster=removed&nodeName=node-1", nil)
+	rec := httptest.NewRecorder()
+	cfg.handleNodeDrainStatus(rec, req)
+
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), "default/nginx")
 }
 
 func TestClusterScopedDrainRejectsSimpleContentType(t *testing.T) {
