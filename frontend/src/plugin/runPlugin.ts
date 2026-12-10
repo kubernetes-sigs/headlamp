@@ -230,14 +230,14 @@ export function runPlugin(
   args: string[],
   values: unknown[]
 ): void {
-  const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
-  constructorArgs.length = args.length + 1;
-  for (let index = 0; index < args.length; index += 1) {
-    constructorArgs[index] = args[index];
-  }
-  constructorArgs[args.length] = adjustSourceMapOffsetForFunction(source);
-
   try {
+    const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
+    constructorArgs.length = args.length + 1;
+    for (let index = 0; index < args.length; index += 1) {
+      constructorArgs[index] = args[index];
+    }
+    constructorArgs[args.length] = adjustSourceMapOffsetForFunction(source);
+
     const executePlugin = privateConstruct(PrivateFunction, constructorArgs) as Function;
     privateApply(executePlugin, undefined, values);
   } catch (error) {
