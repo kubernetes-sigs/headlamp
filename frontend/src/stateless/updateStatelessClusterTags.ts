@@ -18,6 +18,7 @@ import * as yaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { ClusterTags } from '../helpers/clusterTags';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
+import { toDNSFriendlyName } from './toDNSFriendlyName';
 
 /** Returns the updated kubeconfig after commit, or null if this is not a stateless context. */
 export function updateStatelessClusterTags(
@@ -120,7 +121,7 @@ function accessStatelessClusterTags(
             const customName = entry.context.extensions?.find(
               extension => extension.name === 'headlamp_info'
             )?.extension.customName;
-            const displayName = customName || entry.name.replace(/\//g, '--').replace(/ /g, '__');
+            const displayName = customName || toDNSFriendlyName(entry.name);
             return displayName === clusterName;
           });
           if (matchingContexts.length > 1) {

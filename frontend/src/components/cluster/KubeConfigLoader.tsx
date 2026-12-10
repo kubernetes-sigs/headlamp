@@ -38,6 +38,7 @@ import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import { mergeStatelessConfigState } from '../../stateless';
+import { toDNSFriendlyName } from '../../stateless/toDNSFriendlyName';
 import { DialogTitle } from '../common/Dialog';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Loader from '../common/Loader';
@@ -62,7 +63,14 @@ interface User {
 interface kubeconfig {
   clusters: Cluster[];
   users: User[];
-  contexts: { name: string; context: { cluster: string; user?: string } }[];
+  contexts: {
+    name: string;
+    context: {
+      cluster: string;
+      user?: string;
+      extensions?: { name: string; extension?: { customName?: string } }[];
+    };
+  }[];
   currentContext: string;
 }
 
@@ -465,9 +473,24 @@ function KubeConfigLoader() {
 
   useEffect(() => {
     if (state === Step.ValidateKubeConfig) {
-      const alreadyConfiguredClusters = selectedClusters.filter(
-        clusterName => configuredClusters && configuredClusters[clusterName]
-      );
+      // The name the backend will report for each selected context.
+      const clusterNames = selectedClusters.map(contextName => {
+        const context = fileContent.contexts.find(context => context.name === contextName);
+        const extensions = context?.context.extensions;
+        const customName = Array.isArray(extensions)
+          ? extensions.find(extension => extension?.name === 'headlamp_info')?.extension?.customName
+          : undefined;
+        return customName || toDNSFriendlyName(contextName);
+      });
+      // Clusters are keyed by these names, so each must be new and unique in the selection.
+      const alreadyConfiguredClusters = selectedClusters.filter((contextName, index) => {
+        const clusterName = clusterNames[index];
+        return (
+          configuredClusters?.[contextName] ||
+          configuredClusters?.[clusterName] ||
+          clusterNames.indexOf(clusterName) !== clusterNames.lastIndexOf(clusterName)
+        );
+      });
 
       if (alreadyConfiguredClusters.length > 0) {
         setError(

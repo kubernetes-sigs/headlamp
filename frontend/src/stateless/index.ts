@@ -31,6 +31,7 @@ import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
+import { toDNSFriendlyName } from './toDNSFriendlyName';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
 /**
@@ -290,17 +291,36 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
   });
 }
 
+/** The custom name of a stored context. Stored kubeconfigs are not validated. */
+function customNameOf(context: KubeconfigObject['contexts'][number]): string | undefined {
+  const extensions = context.context?.extensions;
+  return Array.isArray(extensions)
+    ? extensions.find(extension => extension?.name === 'headlamp_info')?.extension?.customName
+    : undefined;
+}
+
+/**
+ * How a context is matched against a cluster name:
+ * - 'stored': its name or its custom name, as written in the kubeconfig.
+ * - 'current': the stored name it is listed under: its custom name if it has one, else its name.
+ * - 'rewritten': the name the backend rewrites its name to, such as "team--prod" for "team/prod",
+ *   if it has no custom name. Try this only after no stored kubeconfig has a 'current' match.
+ */
+export type NameMatch = 'stored' | 'current' | 'rewritten';
+
 /**
  * Finds the kubeconfig and context with the matching cluster name or custom name in headlamp_info.
  * @param clusterID The ID for a cluster, composed of the kubeconfig path and cluster name
  * @param clusterName The name of the cluster to find.
  * @param parsedKubeconfig The parsed kubeconfig object.
+ * @param nameMatch Which names of a context to match, see {@link NameMatch}.
  * @returns An object containing the matching kubeconfig and context.
  */
 export function findMatchingContexts(
   clusterName: string,
   parsedKubeconfig: KubeconfigObject,
-  clusterID?: string
+  clusterID?: string,
+  nameMatch: NameMatch = 'stored'
 ) {
   let matchingContext;
   let matchingKubeconfig;
@@ -318,13 +338,24 @@ export function findMatchingContexts(
         context => context.context.clusterID === clusterID
       );
     }
+  } else if (nameMatch !== 'stored') {
+    // A renamed context is no longer reached by the name it had before.
+    matchingContext = parsedKubeconfig.contexts.find(context => {
+      const customName = customNameOf(context);
+      if (customName) {
+        return nameMatch === 'current' && customName === clusterName;
+      }
+      // Stored kubeconfigs are not validated, so a context may lack a usable name.
+      if (typeof context.name !== 'string') {
+        return false;
+      }
+      const name = nameMatch === 'current' ? context.name : toDNSFriendlyName(context.name);
+      return name === clusterName;
+    });
   } else {
     // Find the context with the matching cluster name or custom name in headlamp_info
     matchingContext = parsedKubeconfig.contexts.find(
-      context =>
-        context.name === clusterName ||
-        context.context.extensions?.find(extension => extension.name === 'headlamp_info')?.extension
-          .customName === clusterName
+      context => context.name === clusterName || customNameOf(context) === clusterName
     );
 
     matchingKubeconfig = parsedKubeconfig.contexts.find(context => context.name === clusterName);
@@ -351,15 +382,16 @@ export async function findAndReplaceKubeconfig(
   create: boolean = false
 ): Promise<void> {
   try {
-    // First try to find the existing kubeconfig
-    const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
+    // First try to find the existing kubeconfig. Only its stored names count, as a name the
+    // backend rewrites could also belong to an unrelated kubeconfig that must be kept.
+    const existingKubeconfig = await findKubeconfigByClusterName(clusterName, undefined, true);
 
     if (existingKubeconfig) {
       // If found, delete the old one
       // Note: If deletion fails, we continue with storing the new kubeconfig
       // to ensure the new configuration is applied
       try {
-        await deleteClusterKubeconfig(clusterName);
+        await deleteClusterKubeconfig(clusterName, undefined, true);
       } catch (deleteError) {
         console.warn(
           `Failed to delete existing kubeconfig for cluster ${clusterName}, but continuing with replacement:`,
