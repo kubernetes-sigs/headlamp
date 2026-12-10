@@ -16,10 +16,11 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
+import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { createMuiTheme } from '../../../lib/themes';
 import reducers from '../../../redux/reducers/reducers';
 import { TestContext } from '../../../test';
@@ -143,6 +144,56 @@ describe('ResourceTable Column Visibility', () => {
     expect(lastTablePropsHolder.current.state.columnVisibility).toEqual({
       namespace: false,
     });
+  });
+
+  it('shows a watch warning while still passing loaded rows to the table', () => {
+    const warning = new ApiError('Kubernetes watch disconnected', { cluster: 'test-cluster' });
+    const view = renderTable({ columns: [], data: mockData, watchErrors: [warning] });
+    expect(view.getByRole('alert')).toHaveTextContent(warning.message);
+    expect(lastTablePropsHolder.current.data).toEqual(mockData);
+    expect(lastTablePropsHolder.current.errorMessage).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    'retains the resource watch warning alongside caller warnings (provided=%s)',
+    provided => {
+      const resourceWarning = new ApiError('Resource watch stopped', { cluster: 'test-cluster' });
+      const callerWarning = new ApiError('Related resource watch stopped', {
+        cluster: 'test-cluster',
+      });
+      const listed = { items: mockData, errors: null, watchErrors: [resourceWarning] };
+      const resourceClass = {
+        className: 'Pod',
+        pluralName: 'pods',
+        useList: () => listed,
+      };
+      const view = renderTable({
+        resourceClass,
+        columns: [],
+        watchErrors: provided ? [callerWarning] : undefined,
+      });
+
+      expect(view.getByText(resourceWarning.message)).toBeInTheDocument();
+      if (provided) expect(view.getByText(callerWarning.message)).toBeInTheDocument();
+      expect(lastTablePropsHolder.current.data).toEqual(mockData);
+      expect(listed.watchErrors).toEqual([resourceWarning]);
+    }
+  );
+
+  it('deduplicates a watch warning shared by the resource hook and caller', () => {
+    const stopped = new ApiError('Resource watch stopped', { cluster: 'test-cluster' });
+    const related = new ApiError('Related watch stopped', { cluster: 'test-cluster' });
+    const listed = { items: mockData, errors: null, watchErrors: [stopped] };
+    const resourceClass = {
+      pluralName: 'pods',
+      className: 'Pod',
+      useList: () => listed,
+    };
+    const view = renderTable({ resourceClass, columns: [], watchErrors: [related, stopped] });
+    expect(view.getAllByText(stopped.message)).toHaveLength(1);
+    expect(view.getByText(related.message)).toBeVisible();
+    expect(lastTablePropsHolder.current.data).toEqual(mockData);
+    expect(listed.watchErrors).toEqual([stopped]);
   });
 
   it('loads and applies persisted settings from localStorage', async () => {
@@ -489,5 +540,53 @@ describe('ResourceTable noNamespaceFilter row filtering', () => {
     );
 
     expect([...store.getState().filter.namespaces]).toEqual(['namespace-a']);
+  });
+});
+
+describe("ResourceTable shared 'age' column", () => {
+  beforeEach(() => {
+    lastTablePropsHolder.current = null;
+  });
+
+  function renderTableWithAgeColumn(data: any[]) {
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceTable id="age-table" columns={['age']} data={data} />
+        </ThemeProvider>
+      </TestContext>
+    );
+    return lastTablePropsHolder.current.columns.find((c: any) => c.id === 'age');
+  }
+
+  // Regression test: a row lacking metadata.creationTimestamp (e.g. a
+  // namespace placeholder shown when its per-name GET was denied) used to
+  // make accessorFn compute -new Date(undefined).getTime(), which is NaN and
+  // breaks sorting, and hand the missing value straight to DateLabel.
+  it('sorts a row with no creationTimestamp as null instead of NaN', () => {
+    const ageColumn = renderTableWithAgeColumn([{ metadata: { name: 'placeholder' } }]);
+
+    expect(ageColumn.accessorFn({ metadata: { name: 'placeholder' } })).toBeNull();
+  });
+
+  it("renders 'Unknown' for a row with no creationTimestamp, without throwing", () => {
+    const ageColumn = renderTableWithAgeColumn([{ metadata: { name: 'placeholder' } }]);
+    const row = { original: { metadata: { name: 'placeholder' } } };
+
+    expect(() => render(<ageColumn.Cell row={row} />)).not.toThrow();
+    expect(screen.getByText('translation|Unknown')).toBeInTheDocument();
+  });
+
+  it('still renders a real date for a row with a creationTimestamp', () => {
+    const item = {
+      metadata: { name: 'mypod1', creationTimestamp: '2021-12-15T14:57:13Z' },
+    };
+    const ageColumn = renderTableWithAgeColumn([item]);
+    const row = { original: item };
+
+    expect(ageColumn.accessorFn(item)).toBe(-new Date(item.metadata.creationTimestamp).getTime());
+
+    render(<ageColumn.Cell row={row} />);
+    expect(screen.queryByText('translation|Unknown')).not.toBeInTheDocument();
   });
 });

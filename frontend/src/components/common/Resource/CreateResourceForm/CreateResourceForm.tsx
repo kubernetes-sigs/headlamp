@@ -183,7 +183,8 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
             p.port >= 1 &&
             p.port <= 65535 &&
             isValidTargetPort(p.targetPort)
-        )
+        ) &&
+        value.every((_p: unknown, index: number) => !servicePortNameProblem(value, index))
       );
     case 'boolean':
       return true;
@@ -644,6 +645,27 @@ function isValidTargetPort(targetPort: unknown): boolean {
   );
 }
 
+/** Kubernetes lets a Service with one port leave its name out, but once there is more than one
+ *  port, every port needs a name and the names have to be different. Returns what is wrong with
+ *  the name of the port at `index`, or undefined when it is fine. */
+function servicePortNameProblem(
+  ports: readonly unknown[],
+  index: number
+): 'missing' | 'duplicate' | undefined {
+  if (ports.length < 2) {
+    return undefined;
+  }
+  const nameOf = (port: unknown) => {
+    const name = port && typeof port === 'object' ? (port as { name?: unknown }).name : undefined;
+    return typeof name === 'string' ? name : '';
+  };
+  const name = nameOf(ports[index]);
+  if (name.trim() === '') {
+    return 'missing';
+  }
+  return ports.some((port, i) => i !== index && nameOf(port) === name) ? 'duplicate' : undefined;
+}
+
 /** Editor for a Service's `spec.ports` array. Renders one row per port with
  *  name / port / targetPort / nodePort / protocol inputs plus add/remove
  *  controls. `targetPort` accepts either an integer or a string (named
@@ -707,6 +729,17 @@ export function ServicePortsTextField(props: ServicePortsTextFieldProps) {
     onChange(ports.filter((_port, portIndex) => portIndex !== index));
   }
 
+  function portNameHelperText(index: number) {
+    switch (servicePortNameProblem(ports, index)) {
+      case 'missing':
+        return t('translation|Name is required when there is more than one port');
+      case 'duplicate':
+        return t('translation|Port names must be unique');
+      default:
+        return undefined;
+    }
+  }
+
   return (
     <Box>
       {ports.map((port, index) => (
@@ -727,6 +760,8 @@ export function ServicePortsTextField(props: ServicePortsTextFieldProps) {
             label={t('translation|Name')}
             value={port?.name ?? ''}
             onChange={event => updatePort(index, 'name', event.target.value)}
+            error={servicePortNameProblem(ports, index) !== undefined}
+            helperText={portNameHelperText(index)}
           />
           <FormTextField
             label={t('translation|Port')}

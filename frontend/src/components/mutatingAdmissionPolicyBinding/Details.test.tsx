@@ -70,4 +70,42 @@ describe('MutatingAdmissionPolicyBindingDetails', () => {
     const sections = props.extraSections(bindingWithNullRules);
     expect(sections[0].section.props.children.props.data).toEqual([]);
   });
+
+  it('shows match policy, and only the selectors that narrow the match', () => {
+    render(
+      <TestContext routerMap={{ name: 'my-binding' }}>
+        <MutatingAdmissionPolicyBindingDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const rowsByName = (binding: any) =>
+      Object.fromEntries(props.extraInfo(binding).map((row: any) => [row.name, row]));
+
+    // What the API server stores when matchResources leaves the selectors out.
+    let rows = rowsByName({
+      metadata: { name: 'my-binding' },
+      spec: {
+        policyName: 'p',
+        matchResources: { matchPolicy: 'Equivalent', namespaceSelector: {}, objectSelector: {} },
+      },
+    });
+    expect(rows['Match Policy'].hide).toBe(false);
+    expect(rows['Namespace Selector'].hide).toBe(true);
+    expect(rows['Object Selector'].hide).toBe(true);
+
+    rows = rowsByName({
+      metadata: { name: 'my-binding' },
+      spec: {
+        policyName: 'p',
+        matchResources: {
+          namespaceSelector: { matchLabels: { team: 'a' } },
+          objectSelector: { matchExpressions: [{ key: 'skip', operator: 'DoesNotExist' }] },
+        },
+      },
+    });
+    expect(rows['Match Policy'].hide).toBe(true);
+    expect(rows['Namespace Selector'].hide).toBe(false);
+    expect(rows['Object Selector'].hide).toBe(false);
+  });
 });

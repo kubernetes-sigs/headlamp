@@ -435,6 +435,7 @@ func (c *Context) ClientConfig() clientcmd.ClientConfig {
 	}
 
 	conf := api.Config{
+		CurrentContext: c.Name,
 		Clusters: map[string]*api.Cluster{
 			c.KubeContext.Cluster: c.Cluster,
 		},
@@ -510,6 +511,30 @@ func (c *Context) applyAPIProxy(conf *rest.Config) (*rest.Config, error) {
 
 	conf.Host = apiProxy.URL
 	conf.TLSClientConfig = tlsConf
+
+	proxyURL, err := url.Parse(apiProxy.URL)
+	if err != nil {
+		return nil, err
+	}
+
+	// Client-go suppresses bearer tokens when the original cluster URL is
+	// plain HTTP. Once an HTTPS API proxy replaces that transport, it is safe
+	// and necessary to restore the request-scoped bearer credential.
+	if proxyURL.Scheme == "https" &&
+		c.AuthInfo != nil &&
+		c.AuthInfo.Token != "" &&
+		c.AuthInfo.TokenFile == "" &&
+		c.AuthInfo.ClientCertificate == "" &&
+		len(c.AuthInfo.ClientCertificateData) == 0 &&
+		c.AuthInfo.ClientKey == "" &&
+		len(c.AuthInfo.ClientKeyData) == 0 &&
+		c.AuthInfo.Username == "" &&
+		c.AuthInfo.Password == "" &&
+		c.AuthInfo.AuthProvider == nil &&
+		c.AuthInfo.Exec == nil {
+		conf.BearerToken = c.AuthInfo.Token
+		conf.BearerTokenFile = ""
+	}
 
 	return conf, nil
 }
@@ -741,6 +766,16 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	return transport.New(cfg)
 }
 
+// maxOIDCCertificateAuthorityFileSize bounds the OIDC CA file named by a
+// kubeconfig's idp-certificate-authority setting.
+const maxOIDCCertificateAuthorityFileSize int64 = 1 << 20
+
+// readOIDCCertificateAuthorityFile bounds an OIDC CA to a regular file so
+// malformed or special files cannot block or consume unbounded memory.
+func readOIDCCertificateAuthorityFile(path string) ([]byte, error) {
+	return ReadBoundedRegularFile(path, maxOIDCCertificateAuthorityFileSize, "OIDC CA")
+}
+
 // OidcConfig returns the oidc config for the context.
 func (c *Context) OidcConfig() (*OidcConfig, error) {
 	if c.OidcConf != nil {
@@ -758,7 +793,7 @@ func (c *Context) OidcConfig() (*OidcConfig, error) {
 	// Refer: https://kubernetes.io/docs/reference/access-authn-authz/authentication/#using-kubectl.
 	caFilePath, ok := c.AuthInfo.AuthProvider.Config["idp-certificate-authority"]
 	if ok {
-		caFileContents, err := os.ReadFile(caFilePath) //nolint:gosec // CA certificate file path is loaded from kubeconfig
+		caFileContents, err := readOIDCCertificateAuthorityFile(caFilePath)
 		if err != nil {
 			return nil, fmt.Errorf("error reading ca file: %w", err)
 		}

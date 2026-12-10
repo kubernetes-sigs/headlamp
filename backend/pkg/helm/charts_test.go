@@ -20,7 +20,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -28,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/helmpath"
 )
 
 var settings = cli.New()
@@ -70,12 +74,14 @@ func TestListChart(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), "non-existing-chart")
 }
 
-func TestListChartReturnsErrorWithoutSuccessPayload(t *testing.T) {
+func TestListChartReturnsEmptyListForMissingConfig(t *testing.T) {
 	cache := cache.New[interface{}]()
 	require.NotNil(t, cache)
 
 	customSettings := cli.New()
-	customSettings.RepositoryConfig = filepath.Join(t.TempDir(), "missing", "repositories.yaml")
+	storeRoot := t.TempDir()
+	customSettings.RepositoryConfig = filepath.Join(storeRoot, "config", "repositories.yaml")
+	customSettings.RepositoryCache = filepath.Join(storeRoot, "cache")
 
 	helmHandler, err := helm.NewHandlerWithSettings(cache, customSettings)
 	require.NoError(t, err)
@@ -87,8 +93,15 @@ func TestListChartReturnsErrorWithoutSuccessPayload(t *testing.T) {
 	rr := httptest.NewRecorder()
 	helmHandler.ListCharts(rr, listChartsRequest)
 
-	assert.Equal(t, http.StatusInternalServerError, rr.Code)
-	assert.NotContains(t, rr.Body.String(), "\"charts\"")
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"charts":[]}`, rr.Body.String())
+
+	entries, err := os.ReadDir(storeRoot)
+	require.NoError(t, err)
+
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), ".helm-read-snapshot-"))
+	}
 }
 
 func TestListChartContentType(t *testing.T) {
@@ -112,4 +125,105 @@ func TestListChartContentType(t *testing.T) {
 
 	// Verify Content-Type header is correctly set.
 	assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+}
+
+func TestListChartReturnsEmptyArrayWhenNoChartsMatch(t *testing.T) {
+	tempDir := t.TempDir()
+	customSettings := cli.New()
+	customSettings.RepositoryConfig = filepath.Join(tempDir, "repositories.yaml")
+	customSettings.RepositoryCache = tempDir
+
+	repoYAML := "apiVersion: \"\"\nrepositories:\n- name: local_test_repo\n  url: https://example.com/charts\n"
+	require.NoError(t, os.WriteFile(customSettings.RepositoryConfig, []byte(repoYAML), 0o600))
+
+	indexYAML := "apiVersion: v1\nentries:\n  sample:\n" +
+		"  - name: sample\n    version: 0.1.0\n    appVersion: 0.1.0\n" +
+		"    description: Sample chart\n"
+	indexPath := filepath.Join(tempDir, helmpath.CacheIndexFile("local_test_repo"))
+	require.NoError(t, os.WriteFile(indexPath, []byte(indexYAML), 0o600))
+
+	helmHandler, err := helm.NewHandlerWithSettings(cache.New[interface{}](), customSettings)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(context.Background(),
+		"GET", "/clusters/minikube/helm/repositories/charts?filter=non-existing-chart", nil)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	helmHandler.ListCharts(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"charts":[]}`, rr.Body.String())
+}
+
+func TestListChartReturnsEmptyArrayWhenNoRepositoriesAreConfigured(t *testing.T) {
+	tempDir := t.TempDir()
+	customSettings := cli.New()
+	customSettings.RepositoryConfig = filepath.Join(tempDir, "repositories.yaml")
+	customSettings.RepositoryCache = tempDir
+	require.NoError(t, os.WriteFile(customSettings.RepositoryConfig,
+		[]byte("apiVersion: \"\"\nrepositories: []\n"), 0o600))
+
+	helmHandler, err := helm.NewHandlerWithSettings(cache.New[interface{}](), customSettings)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(context.Background(),
+		"GET", "/clusters/minikube/helm/repositories/charts", nil)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	helmHandler.ListCharts(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"charts":[]}`, rr.Body.String())
+}
+
+func TestListChartReturnsReferenceForUnexpectedErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, settings *cli.EnvSettings)
+	}{
+		{
+			name: "invalid repositories.yaml",
+			setup: func(t *testing.T, settings *cli.EnvSettings) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(settings.RepositoryConfig, []byte(":::invalid-yaml"), 0o600))
+			},
+		},
+		{
+			name: "missing repository cache",
+			setup: func(t *testing.T, settings *cli.EnvSettings) {
+				t.Helper()
+
+				repoYAML := "apiVersion: \"\"\nrepositories:\n- name: missing_cache\n  url: https://example.com/charts\n"
+				require.NoError(t, os.WriteFile(settings.RepositoryConfig, []byte(repoYAML), 0o600))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			customSettings := cli.New()
+			customSettings.RepositoryConfig = filepath.Join(tempDir, "repositories.yaml")
+			customSettings.RepositoryCache = filepath.Join(tempDir, "cache")
+			tc.setup(t, customSettings)
+
+			helmHandler, err := helm.NewHandlerWithSettings(cache.New[interface{}](), customSettings)
+			require.NoError(t, err)
+
+			req, err := http.NewRequestWithContext(context.Background(),
+				"GET", "/clusters/minikube/helm/repositories/charts", nil)
+			require.NoError(t, err)
+
+			rr := httptest.NewRecorder()
+			helmHandler.ListCharts(rr, req)
+
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Regexp(t,
+				regexp.MustCompile(`^repository operation failed \(reference: [0-9a-f]{16}\)\n$`),
+				rr.Body.String())
+			assert.NotContains(t, rr.Body.String(), tempDir)
+		})
+	}
 }

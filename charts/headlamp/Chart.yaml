@@ -23,6 +23,11 @@ maintainers:
 version: 0.46.0
 appVersion: 0.46.0
 annotations:
+  artifacthub.io/changes: |
+    - kind: security
+      description: Fresh installations no longer bind the Headlamp ServiceAccount to cluster-admin.
+    - kind: changed
+      description: Existing Helm-managed bindings are preserved during upgrades until an operator explicitly migrates them.
   artifacthub.io/signKey: |
     fingerprint: 2956B7F7167769370C93730C7264DA7B85D08A37
     url: https://keys.openpgp.org/vks/v1/by-fingerprint/2956B7F7167769370C93730C7264DA7B85D08A37

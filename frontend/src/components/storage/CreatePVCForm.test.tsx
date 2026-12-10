@@ -15,7 +15,7 @@
  */
 
 import '../../i18n/config';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -28,7 +28,7 @@ const { default: CreatePVCForm } = await import('./CreatePVCForm');
 
 /** Renders the form with its resource kept in state, like the create dialog does. */
 function renderForm(initial: Record<string, any> = {}) {
-  const latest: { resource: Record<string, any> } = { resource: initial };
+  const latest: { resource: Record<string, any>; valid?: boolean } = { resource: initial };
   function Harness() {
     const [resource, setResource] = React.useState(initial);
     return (
@@ -37,6 +37,9 @@ function renderForm(initial: Record<string, any> = {}) {
         onChange={next => {
           latest.resource = next;
           setResource(next);
+        }}
+        onValidChange={valid => {
+          latest.valid = valid;
         }}
       />
     );
@@ -81,6 +84,113 @@ describe('CreatePVCForm StorageClass field', () => {
 
   it('picks the mode from an existing resource', () => {
     renderForm({ spec: { storageClassName: '' } });
+    expect(radio('No StorageClass (static provisioning)').checked).toBe(true);
+  });
+});
+
+/** A claim with every required field filled in, so only the StorageClass decides validity. */
+function filledClaim(spec: Record<string, any> = {}) {
+  return {
+    metadata: { name: 'data' },
+    spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '1Gi' } }, ...spec },
+  };
+}
+
+describe('CreatePVCForm StorageClass validity', () => {
+  it('is invalid when Specify StorageClass is picked without typing a name', async () => {
+    const latest = renderForm(filledClaim());
+    await waitFor(() => expect(latest.valid).toBe(true));
+
+    fireEvent.click(radio('Specify StorageClass'));
+
+    await waitFor(() => expect(latest.valid).toBe(false));
+    expect(storageClassInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(storageClassInput()).toHaveAccessibleDescription('Enter a StorageClass name');
+    expect(latest.resource.spec.storageClassName).toBeUndefined();
+  });
+
+  it('is invalid when the typed name is only spaces', async () => {
+    const latest = renderForm(filledClaim({ storageClassName: 'fast-ssd' }));
+    await waitFor(() => expect(latest.valid).toBe(true));
+
+    fireEvent.change(storageClassInput()!, { target: { value: '   ' } });
+
+    await waitFor(() => expect(latest.valid).toBe(false));
+    expect(storageClassInput()).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('is invalid when an existing resource has a whitespace-only name', async () => {
+    const latest = renderForm(filledClaim({ storageClassName: '  ' }));
+
+    await waitFor(() => expect(latest.valid).toBe(false));
+    expect(radio('Specify StorageClass').checked).toBe(true);
+    expect(storageClassInput()).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('is valid and sends the trimmed name once one is typed', async () => {
+    const latest = renderForm(filledClaim());
+    fireEvent.click(radio('Specify StorageClass'));
+    await waitFor(() => expect(latest.valid).toBe(false));
+
+    fireEvent.change(storageClassInput()!, { target: { value: ' fast-ssd ' } });
+
+    await waitFor(() => expect(latest.valid).toBe(true));
+    expect(latest.resource.spec.storageClassName).toBe('fast-ssd');
+    expect(storageClassInput()).toHaveAttribute('aria-invalid', 'false');
+    expect(storageClassInput()).not.toHaveAccessibleDescription();
+  });
+
+  it('is invalid again when a typed name is cleared', async () => {
+    const latest = renderForm(filledClaim());
+    fireEvent.click(radio('Specify StorageClass'));
+    fireEvent.change(storageClassInput()!, { target: { value: 'fast-ssd' } });
+    await waitFor(() => expect(latest.valid).toBe(true));
+
+    fireEvent.change(storageClassInput()!, { target: { value: '' } });
+
+    await waitFor(() => expect(latest.valid).toBe(false));
+    expect(latest.resource.spec.storageClassName).toBeUndefined();
+  });
+
+  it('is valid without a storageClassName after switching from a blank name to the default', async () => {
+    const latest = renderForm(filledClaim());
+    fireEvent.click(radio('Specify StorageClass'));
+    await waitFor(() => expect(latest.valid).toBe(false));
+
+    fireEvent.click(radio('Use default StorageClass'));
+
+    await waitFor(() => expect(latest.valid).toBe(true));
+    expect(latest.resource.spec).not.toHaveProperty('storageClassName');
+  });
+
+  it('is valid with an empty storageClassName after switching from a blank name to none', async () => {
+    const latest = renderForm(filledClaim());
+    fireEvent.click(radio('Specify StorageClass'));
+    await waitFor(() => expect(latest.valid).toBe(false));
+
+    fireEvent.click(radio('No StorageClass (static provisioning)'));
+
+    await waitFor(() => expect(latest.valid).toBe(true));
+    expect(latest.resource.spec.storageClassName).toBe('');
+  });
+
+  it('follows a storageClassName set from outside, like the YAML editor does', async () => {
+    const onValidChange = vi.fn();
+    const { rerender } = render(
+      <CreatePVCForm resource={filledClaim()} onChange={() => {}} onValidChange={onValidChange} />
+    );
+    fireEvent.click(radio('Specify StorageClass'));
+    await waitFor(() => expect(onValidChange).toHaveBeenLastCalledWith(false));
+
+    rerender(
+      <CreatePVCForm
+        resource={filledClaim({ storageClassName: '' })}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+
+    await waitFor(() => expect(onValidChange).toHaveBeenLastCalledWith(true));
     expect(radio('No StorageClass (static provisioning)').checked).toBe(true);
   });
 });

@@ -112,9 +112,4 @@ config:
   baseURL: /headlamp
 ```
 
-Headlamp is then available at `/headlamp/` (with the trailing slash). To log
-in, create a token for the chart's service account:
-
-```bash
-kubectl create token headlamp --namespace headlamp
-```
+Headlamp is then available at `/headlamp/` (with the trailing slash).

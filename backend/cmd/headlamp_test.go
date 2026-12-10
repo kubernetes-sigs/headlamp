@@ -4838,6 +4838,7 @@ func newHeadlampConfig(t *testing.T, fakeK8s *httptest.Server) *HeadlampConfig {
 			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store, CacheEnabled: true},
 			TelemetryHandler: &telemetry.RequestHandler{},
 			Cache:            cache.New[interface{}](),
+			ClientsetCache:   k8cache.NewClientsetCache(),
 		},
 	}
 }
@@ -5107,6 +5108,7 @@ func newRealK8sHeadlampConfig(t *testing.T) (*HeadlampConfig, string) {
 				UserPluginDir:   userPluginDir,
 			},
 			Cache:            cache.New[interface{}](),
+			ClientsetCache:   k8cache.NewClientsetCache(),
 			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
 			TelemetryHandler: &telemetry.RequestHandler{},
 		},
@@ -5505,12 +5507,16 @@ func TestHelmRouteReleaseHandlerTokenExtraction(t *testing.T) {
 	// #nosec G101 -- test credential, not a real secret
 	testToken := "non-oidc-test-token"
 
+	selfSubjectReview, certificateAuthority := newTLSMockSelfSubjectReviewServer(t, map[string]string{
+		"Bearer " + testToken: "release-user",
+	})
 	kubeConfigStore := kubeconfig.NewContextStore()
 
 	err := kubeConfigStore.AddContext(&kubeconfig.Context{
 		Name: clusterName,
 		Cluster: &api.Cluster{
-			Server: "https://test-cluster.example.com",
+			Server:                   selfSubjectReview.URL,
+			CertificateAuthorityData: certificateAuthority,
 		},
 		AuthInfo: &api.AuthInfo{},
 	})
@@ -5669,7 +5675,7 @@ func TestHelmRouteRepositoryHandlerUsesServiceAccountToken(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/helm/repositories", nil)
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer proxy-token")
+	req.Header.Set("Authorization", "Basic proxy-token")
 
 	w := httptest.NewRecorder()
 
@@ -5985,6 +5991,8 @@ func TestClusterRequestHandlerStripsProxyAuthTokenHeader(t *testing.T) {
 // The refresh middleware renews an expired cookie token and puts the new one in
 // Authorization. The request's cookie still holds the expired token, so the
 // proxy must forward the header rather than read the cookie again.
+//
+//nolint:funlen // Covers discovery, refresh, proxy forwarding and browser cookie update.
 func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 	expiredToken := "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1}`)) + ".signature"
 
@@ -6027,6 +6035,9 @@ func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 	})
 	cfg.SessionTTL = 3600
 	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
+	))
 
 	router := mux.NewRouter()
 	handleClusterAPI(cfg, router)
@@ -6181,6 +6192,9 @@ func TestServiceProxyForwardsRefreshedOIDCToken(t *testing.T) { //nolint:funlen 
 	})
 	cfg.SessionTTL = 3600
 	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
+	))
 
 	router := mux.NewRouter()
 	handleClusterServiceProxy(cfg, router)
@@ -6639,9 +6653,9 @@ func TestSetTokenEndpointPreservesLegacyLeadingTildeContext(t *testing.T) {
 	createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.Len(t, rr.Result().Cookies(), 1)
-	assert.Equal(t, "headlamp-auth-YWJj.0", rr.Result().Cookies()[0].Name)
-	assert.Equal(t, "/clusters/~YWJj", rr.Result().Cookies()[0].Path)
+	require.Len(t, rr.Result().Cookies(), 3)
+	assert.Equal(t, "headlamp-auth-YWJj.0", rr.Result().Cookies()[1].Name)
+	assert.Equal(t, "/clusters/~YWJj", rr.Result().Cookies()[1].Path)
 }
 
 func TestClearTokenEndpointWithSpecialContext(t *testing.T) {
@@ -6670,10 +6684,11 @@ func TestClearTokenEndpointWithSpecialContext(t *testing.T) {
 			createHeadlampHandler(newTestHandlerCtx(t), cfg).ServeHTTP(rr, req)
 
 			require.Equal(t, http.StatusOK, rr.Code)
-			require.Len(t, rr.Result().Cookies(), 1)
-			assert.Equal(t, "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0", rr.Result().Cookies()[0].Name)
-			assert.Equal(t, "/clusters/"+cluster, rr.Result().Cookies()[0].Path)
-			assert.Equal(t, -1, rr.Result().Cookies()[0].MaxAge)
+			require.Len(t, rr.Result().Cookies(), 3)
+			assert.Equal(t, "headlamp-auth-"+auth.SanitizeClusterName(cluster)+".0", rr.Result().Cookies()[1].Name)
+			assert.Equal(t, "/clusters/"+cluster, rr.Result().Cookies()[1].Path)
+			assert.Equal(t, -1, rr.Result().Cookies()[1].MaxAge)
+			assert.Equal(t, "/wsMultiplexer", rr.Result().Cookies()[2].Path)
 		})
 	}
 }
@@ -7403,11 +7418,19 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 
 			req, err := http.NewRequestWithContext(context.Background(), "GET", "/config", nil)
 			require.NoError(t, err)
+			req.Header.Set("Origin", "http://localhost:3000")
 
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 
 			assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+
+			if tc.devMode {
+				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
+					"X-Headlamp-Multiplexer-Auth")
+				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
+					"X-Headlamp-Auth-Changed")
+			}
 		})
 	}
 }

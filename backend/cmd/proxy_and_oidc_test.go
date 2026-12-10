@@ -32,6 +32,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
@@ -747,10 +748,17 @@ func TestPluginRoutesAndCheckUniqueName(t *testing.T) {
 	})
 
 	t.Run("helmRouteRepositoryHandler requires token in-cluster", func(t *testing.T) {
+		store := kubeconfig.NewContextStore()
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:        "c1",
+			KubeContext: &api.Context{Cluster: "c1", AuthInfo: "u1"},
+			Cluster:     &api.Cluster{Server: "https://127.0.0.1:6443"},
+			AuthInfo:    &api.AuthInfo{},
+		}))
 		hc := &HeadlampConfig{
 			HeadlampConfig: &headlampconfig.HeadlampConfig{
 				HeadlampCFG: &headlampconfig.HeadlampCFG{
-					KubeConfigStore: kubeconfig.NewContextStore(),
+					KubeConfigStore: store,
 					UseInCluster:    true,
 					EnableHelm:      true,
 				},
@@ -997,7 +1005,7 @@ func TestDispatchHelmRoutes(t *testing.T) {
 		req := httptest.NewRequestWithContext(
 			context.Background(),
 			http.MethodGet,
-			"/clusters/c1/helm/action/status?action=uninstall&name=my-rel",
+			"/clusters/c1/helm/action/status?action=uninstall&name=my-rel&namespace=default",
 			nil,
 		)
 		rec := httptest.NewRecorder()
@@ -1011,6 +1019,12 @@ func testDispatchHelmListCharts(t *testing.T) {
 	t.Helper()
 
 	cfg := newCmdTestConfig(t)
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        "c1",
+		KubeContext: &api.Context{Cluster: "c1", AuthInfo: "u1"},
+		Cluster:     &api.Cluster{Server: "http://127.0.0.1:1"},
+		AuthInfo:    &api.AuthInfo{Token: "tok"},
+	}))
 	helmDir := t.TempDir()
 	helmSettings := cli.New()
 	helmSettings.RepositoryConfig = filepath.Join(helmDir, "repositories.yaml")
@@ -1419,7 +1433,7 @@ func TestMultiplexerWebSocketErrorHelpers(t *testing.T) {
 	lock := &WSConnLock{conn: clientConn}
 	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
 
-	m.sendClientError(lock, "c1", "/pods", "watch=1", "u1", assert.AnError)
+	m.sendClientErrorContext(t.Context(), lock, "c1", "/pods", "watch=1", "u1", assert.AnError)
 	m.handleConnectionError(lock, Message{ClusterID: "c1", Path: "/pods"}, errWatchExpired)
 	m.handleConnectionError(lock, Message{ClusterID: "c1", Path: "/pods"}, assert.AnError)
 
@@ -1431,7 +1445,7 @@ func TestMultiplexerWebSocketErrorHelpers(t *testing.T) {
 		Status:    ConnectionStatus{State: StateError, Error: "failed"},
 		Done:      make(chan struct{}),
 	}
-	_ = conn.writeStatusLocked()
+	require.NoError(t, conn.writeStatus())
 	m.endExpiredWatch(conn)
 }
 
@@ -1449,10 +1463,14 @@ func TestMultiplexerMonitorAndReconnect(t *testing.T) {
 	conn2 := &Connection{
 		ClusterID: "missing-cluster",
 		UserID:    "u1",
+		Client:    &WSConnLock{},
 		Done:      make(chan struct{}),
 	}
-	_, recErr := m.reconnect(conn2)
-	require.Error(t, recErr)
+	connKey := m.createConnectionKey(conn2.ClusterID, conn2.Path, conn2.UserID, conn2.Client, conn2.Query)
+	m.connections[connKey] = conn2
+	replacement, recErr := m.reconnect(conn2, conn2.Query, nil)
+	require.ErrorContains(t, recErr, "key not found")
+	assert.Nil(t, replacement)
 }
 
 func TestHandleServerStartErrorAndClusterDiscovery(t *testing.T) {
@@ -1600,11 +1618,11 @@ func TestOIDCLogoutAndTokenHelpers(t *testing.T) {
 		assert.False(t, validateOIDCLogoutState("s1", "s2", "c1", time.Now()))
 	})
 
-	t.Run("applyRequestTokenToContext copies bearer token", func(t *testing.T) {
+	t.Run("ApplyHelmRequestTokenToContext copies bearer token", func(t *testing.T) {
 		kCtx := &kubeconfig.Context{Name: "c1", AuthInfo: &api.AuthInfo{}}
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", "Bearer my-tok")
-		applyRequestTokenToContext(req, "c1", kCtx)
+		require.NoError(t, auth.ApplyHelmRequestTokenToContext(req, "c1", kCtx))
 		assert.Equal(t, "my-tok", kCtx.AuthInfo.Token)
 	})
 

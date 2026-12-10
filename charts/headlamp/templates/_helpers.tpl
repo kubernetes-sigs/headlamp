@@ -77,6 +77,66 @@ Create the name of the service account to use
 
 
 {{/*
+Resolve the chart-managed ClusterRoleBinding state. Return JSON so all
+templates use the same live lookup, ownership, and tracking decisions.
+*/}}
+{{- define "headlamp.clusterRoleBinding.state" -}}
+{{- $create := .Values.clusterRoleBinding.create -}}
+{{- $automaticUpgrade := and .Release.IsUpgrade (not (kindIs "bool" $create)) -}}
+{{- $name := printf "%s-admin" (include "headlamp.fullname" .) -}}
+{{- $previouslyManaged := true -}}
+{{- $deploymentFound := false -}}
+{{- if $automaticUpgrade -}}
+  {{- /* Missing tracking identifies a legacy release. Preserve its binding
+         only if the binding itself still proves Helm ownership. */}}
+  {{- $deployment := lookup "apps/v1" "Deployment" (include "headlamp.namespace" .) (include "headlamp.fullname" .) -}}
+  {{- if not (empty $deployment) -}}
+    {{- $deploymentFound = true -}}
+    {{- $annotations := default (dict) $deployment.metadata.annotations -}}
+    {{- if hasKey $annotations "headlamp.dev/cluster-role-binding-managed" -}}
+      {{- $previouslyManaged = eq (get $annotations "headlamp.dev/cluster-role-binding-managed") "true" -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $existing := dict -}}
+{{- if and $automaticUpgrade $previouslyManaged -}}
+  {{- $existing = lookup "rbac.authorization.k8s.io/v1" "ClusterRoleBinding" "" $name -}}
+{{- end -}}
+{{- $owned := false -}}
+{{- if not (empty $existing) -}}
+  {{- $annotations := default (dict) $existing.metadata.annotations -}}
+  {{- $owned = and
+        (eq (get $annotations "meta.helm.sh/release-name") .Release.Name)
+        (eq (get $annotations "meta.helm.sh/release-namespace") .Release.Namespace) -}}
+{{- end -}}
+{{- $enabled := and $automaticUpgrade $owned -}}
+{{- if kindIs "bool" $create -}}
+  {{- $enabled = $create -}}
+{{- end -}}
+{{- $serviceAccountName := include "headlamp.serviceAccountName" . -}}
+{{- $serviceAccountNamespace := include "headlamp.namespace" . -}}
+{{- $bindsServiceAccount := false -}}
+{{- range (default (list) $existing.subjects) -}}
+  {{- if and (eq (get . "kind") "ServiceAccount") (eq (get . "name") $serviceAccountName) (eq (default "" (get . "namespace")) $serviceAccountNamespace) -}}
+    {{- $bindsServiceAccount = true -}}
+  {{- end -}}
+{{- end -}}
+{{- dict
+      "automaticUpgrade" $automaticUpgrade
+      "bindsServiceAccount" $bindsServiceAccount
+      "deploymentFound" $deploymentFound
+      "enabled" $enabled
+      "existing" $existing
+      "name" $name
+      "owned" $owned
+      "previouslyManaged" $previouslyManaged
+      "serviceAccountName" $serviceAccountName
+      "serviceAccountNamespace" $serviceAccountNamespace
+      | toJson -}}
+{{- end -}}
+
+
+{{/*
 Expand Kubernetes-style environment references once, preserving pod-only values
 as unknown and escaped dollars as literals. Return JSON state.
 */}}
