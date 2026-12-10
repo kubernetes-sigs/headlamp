@@ -21,26 +21,6 @@ metadata:
 type: Opaque
 data:
 ---
-# Source: headlamp/templates/clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: headlamp-admin
-  labels:
-    helm.sh/chart: headlamp-0.46.0
-    app.kubernetes.io/name: headlamp
-    app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
-    app.kubernetes.io/managed-by: Helm
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-- kind: ServiceAccount
-  name: headlamp
-  namespace: default
----
 # Source: headlamp/templates/service.yaml
 apiVersion: v1
 kind: Service
@@ -80,6 +60,8 @@ metadata:
     app.kubernetes.io/instance: headlamp
     app.kubernetes.io/version: "0.46.0"
     app.kubernetes.io/managed-by: Helm
+  annotations:
+    headlamp.dev/cluster-role-binding-managed: "false"
 spec:
   replicas: 1
   selector:
@@ -100,14 +82,27 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
           
           env:
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
+            - name: HOME
+              value: /tmp
             - name: CONFIG_ROOT
               valueFrom:
                 secretKeyRef:
@@ -148,3 +143,9 @@ spec:
             failureThreshold: 3
           resources:
             {}
+          volumeMounts:
+            - name: headlamp-tmp
+              mountPath: /tmp
+      volumes:
+        - name: headlamp-tmp
+          emptyDir: {}

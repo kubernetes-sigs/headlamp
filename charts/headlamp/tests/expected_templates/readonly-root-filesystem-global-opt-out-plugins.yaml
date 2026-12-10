@@ -36,26 +36,6 @@ metadata:
 data:
   plugin.yml: |
 ---
-# Source: headlamp/templates/clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: headlamp-admin
-  labels:
-    helm.sh/chart: headlamp-0.46.0
-    app.kubernetes.io/name: headlamp
-    app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
-    app.kubernetes.io/managed-by: Helm
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-- kind: ServiceAccount
-  name: headlamp
-  namespace: default
----
 # Source: headlamp/templates/service.yaml
 apiVersion: v1
 kind: Service
@@ -95,6 +75,8 @@ metadata:
     app.kubernetes.io/instance: headlamp
     app.kubernetes.io/version: "0.46.0"
     app.kubernetes.io/managed-by: Helm
+  annotations:
+    headlamp.dev/cluster-role-binding-managed: "false"
 spec:
   replicas: 1
   selector:
@@ -115,11 +97,17 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
             readOnlyRootFilesystem: false
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
           
@@ -182,11 +170,17 @@ spec:
           resources:
             null
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
             readOnlyRootFilesystem: false
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
       volumes:
         - name: plugins-dir
           emptyDir: {}

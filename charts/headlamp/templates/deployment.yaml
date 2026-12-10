@@ -36,7 +36,10 @@
 {{- $readOnlyRootFs := eq (include "headlamp.readOnlyRootFilesystem" .Values) "true" }}
 {{- $pluginManagerSecurityContext := dict }}
 {{- if .Values.pluginsManager.securityContext }}
-{{- $pluginManagerSecurityContext = .Values.pluginsManager.securityContext }}
+{{- $pluginManagerSecurityContext = deepCopy .Values.pluginsManager.securityContext }}
+{{- if and (hasKey (.Values.securityContext | default dict) "readOnlyRootFilesystem") (not (hasKey $pluginManagerSecurityContext "readOnlyRootFilesystem")) }}
+{{- $_ := set $pluginManagerSecurityContext "readOnlyRootFilesystem" .Values.securityContext.readOnlyRootFilesystem }}
+{{- end }}
 {{- else if .Values.securityContext }}
 {{- $pluginManagerSecurityContext = .Values.securityContext }}
 {{- end }}
@@ -52,7 +55,11 @@
   {{- if hasKey . "value" }}
     {{- $value = .value | toString }}
   {{- end }}
-  {{- $entry := include "headlamp.literalEnvValue" (dict "state" (dict "known" (hasKey . "value") "value" $value) "environment" $environment) | fromJson }}
+  {{- $presence := $value }}
+  {{- if hasKey . "valueFrom" }}
+    {{- $presence = "__VALUE_FROM__" }}
+  {{- end }}
+  {{- $entry := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey . "valueFrom")) "value" $value) "environment" $environment) | fromJson }}
   {{- $_ := set $environment .name $entry }}
   {{- if or (not $entry.known) (ne $entry.value "") }}
     {{- if eq .name "HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY" }}
@@ -63,46 +70,171 @@
     {{- end }}
   {{- end }}
   {{- if eq .name "OIDC_CLIENT_ID" }}
-    {{- $clientID = .value }}
+    {{- $clientID = $presence }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_CLIENT_ID" }}
-    {{- $backendEnvClientID = .value }}
+    {{- $backendEnvClientID = $presence }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_CLIENT_ID_FILE" }}
     {{- $oidcClientFileConfigured = or (not (empty .value)) (not (empty .valueFrom)) }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_IDP_ISSUER_URL" }}
-    {{- $backendEnvIssuerURL = .value }}
+    {{- $backendEnvIssuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_CLIENT_SECRET" }}
-    {{- $clientSecret = .value }}
+    {{- $clientSecret = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_ISSUER_URL" }}
-    {{- $issuerURL = .value }}
+    {{- $issuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_SCOPES" }}
-    {{- $scopes = .value }}
+    {{- $scopes = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_CALLBACK_URL" }}
-    {{- $callbackURL = .value }}
+    {{- $callbackURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_VALIDATOR_CLIENT_ID" }}
-    {{- $validatorClientID = .value }}
+    {{- $validatorClientID = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_VALIDATOR_ISSUER_URL" }}
-    {{- $validatorIssuerURL = .value }}
+    {{- $validatorIssuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_USE_ACCESS_TOKEN" }}
-    {{- $useAccessToken = .value | toString }}
+    {{- $useAccessToken = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_USE_PKCE" }}
-    {{- $usePKCE = .value | toString }}
+    {{- $usePKCE = $presence }}
   {{- end }}
   {{- if eq .name "ME_USER_INFO_URL" }}
-    {{- $meUserInfoURL = .value | toString }}
+    {{- $meUserInfoURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_AUTO_LOGIN" }}
-    {{- $oidcAutoLogin = .value | toString }}
+    {{- $oidcAutoLogin = $presence }}
+  {{- end }}
+{{- end }}
+
+{{- $booleanFlags := list
+    "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
+    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
+    "enable-namespace-discovery"
+    "enable-helm" "unsafe-use-service-account-token" "oidc-auto-login"
+    "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
+    "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
+    "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
+    "use-otlp-http" "stdout-trace-enabled" "enable-cluster-inventory" "enable-cluster-api" }}
+{{- $writableRootEnv := list }}
+{{- $writablePathDefaults := dict
+      "XDG_CONFIG_HOME" "/tmp/.config"
+      "XDG_CACHE_HOME" "/tmp/.cache"
+      "XDG_DATA_HOME" "/tmp/.local/share" }}
+{{- $normalizedEnvironment := dict }}
+{{- $needsHomeFallback := false }}
+{{- $sourceDependentEnvironment := dict }}
+{{- if $readOnlyRootFs }}
+  {{- $_ := set $normalizedEnvironment "XDG_CONFIG_HOME" (dict "known" true "value" "/tmp/.config" "expanded" true) }}
+  {{- range $envEntry := $env }}
+    {{- $value := "" }}
+    {{- if hasKey $envEntry "value" }}
+      {{- $value = $envEntry.value | toString }}
+    {{- end }}
+    {{- $sourceDependent := hasKey $envEntry "valueFrom" }}
+    {{- range $reference := regexFindAll "\\$\\([^)]*\\)" $value -1 }}
+      {{- $referencedName := trimPrefix "$(" (trimSuffix ")" $reference) }}
+      {{- if and (ne $referencedName "HOME") (hasKey $sourceDependentEnvironment $referencedName) (get $sourceDependentEnvironment $referencedName) }}
+        {{- $sourceDependent = true }}
+      {{- end }}
+    {{- end }}
+    {{- $_ := set $sourceDependentEnvironment $envEntry.name $sourceDependent }}
+    {{- if and $sourceDependent (has $envEntry.name (list "XDG_CONFIG_HOME" "XDG_CACHE_HOME" "XDG_DATA_HOME")) }}
+      {{- $needsHomeFallback = true }}
+    {{- end }}
+    {{- $resolved := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey $envEntry "valueFrom")) "value" $value) "environment" $normalizedEnvironment) | fromJson }}
+    {{- if and (eq $envEntry.name "XDG_CONFIG_HOME") $resolved.known (eq $resolved.value "") (not (hasKey $envEntry "valueFrom")) }}
+      {{- $resolved = dict "known" true "value" (get $writablePathDefaults $envEntry.name) "expanded" true }}
+    {{- end }}
+    {{- $_ := set $normalizedEnvironment $envEntry.name $resolved }}
+  {{- end }}
+{{- end }}
+{{- if $readOnlyRootFs }}
+  {{- $hasKubeconfigArgument := false }}
+  {{- range $argument := .Values.config.extraArgs }}
+    {{- if regexMatch "^--?kubeconfig(=|$)" $argument }}
+      {{- $hasKubeconfigArgument = true }}
+    {{- end }}
+  {{- end }}
+  {{- range .Values.volumeMounts }}
+    {{- $mountPath := .mountPath }}
+    {{- if hasPrefix "/home/headlamp/.config" $mountPath }}
+      {{- $overrideNames := list "XDG_CONFIG_HOME" }}
+      {{- if hasPrefix "/home/headlamp/.config/helm" $mountPath }}
+        {{- $overrideNames = append $overrideNames "HELM_CONFIG_HOME" }}
+      {{- end }}
+      {{- if hasPrefix "/home/headlamp/.config/Headlamp/kubeconfigs" $mountPath }}
+        {{- $overrideNames = concat $overrideNames (list "HEADLAMP_CONFIG_KUBECONFIG" "HEADLAMP_CONFIG_KUBECONFIG_DIR") }}
+      {{- end }}
+      {{- if hasPrefix "/home/headlamp/.config/Headlamp/user-plugins" $mountPath }}
+        {{- $overrideNames = append $overrideNames "HEADLAMP_CONFIG_USER_PLUGINS_DIR" }}
+      {{- end }}
+      {{- $mountCovered := false }}
+      {{- range $overrideName := $overrideNames }}
+        {{- if hasKey $environment $overrideName }}
+          {{- $override := get $environment $overrideName }}
+          {{- if not $override.known }}
+            {{- $mountCovered = true }}
+          {{- else }}
+            {{- $overridePath := trimSuffix "/" $override.value }}
+            {{- $mountCovered = or $mountCovered
+                  (eq $mountPath $overridePath)
+                  (and (ne $overridePath "") (hasPrefix $mountPath (printf "%s/" $overridePath)))
+                  (and (ne $overridePath "") (hasPrefix $overridePath (printf "%s/" $mountPath))) }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- if and $hasKubeconfigArgument (hasPrefix "/home/headlamp/.config/Headlamp/kubeconfigs" $mountPath) }}
+        {{- $mountCovered = true }}
+      {{- end }}
+      {{- if not $mountCovered }}
+        {{- fail (printf "volumeMount %q uses the previous Headlamp config path; with readOnlyRootFilesystem=true Headlamp reads XDG_CONFIG_HOME=/tmp/.config. Move the mount below /tmp/.config, set the matching XDG/Helm/kubeconfig/user-plugin path explicitly, or set readOnlyRootFilesystem=false" $mountPath) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- $writablePathEntries := list
+        (dict "name" "XDG_CONFIG_HOME" "value" "/tmp/.config")
+        (dict "name" "XDG_CACHE_HOME" "value" "/tmp/.cache")
+        (dict "name" "XDG_DATA_HOME" "value" "/tmp/.local/share") }}
+  {{- range $entry := $writablePathEntries }}
+    {{- $useDefault := not (hasKey $environment $entry.name) }}
+    {{- if $useDefault }}
+      {{- $writableRootEnv = append $writableRootEnv (dict "name" $entry.name "value" $entry.value) }}
+    {{- end }}
+  {{- end }}
+  {{- if and $needsHomeFallback (not (hasKey $environment "HOME")) }}
+    {{- $writableRootEnv = append $writableRootEnv (dict "name" "HOME" "value" "/tmp") }}
+  {{- end }}
+{{- end }}
+{{- $renderedEnv := $env }}
+{{- if $readOnlyRootFs }}
+  {{- $renderedEnv = list }}
+  {{- $renderedEnvironment := dict }}
+  {{- $managedWritablePaths := list "XDG_CONFIG_HOME" "XDG_CACHE_HOME" "XDG_DATA_HOME" }}
+  {{- range $envEntry := $writableRootEnv }}
+    {{- $_ := set $renderedEnvironment $envEntry.name (dict "known" true "value" $envEntry.value "expanded" true) }}
+  {{- end }}
+  {{- range $envEntry := $env }}
+    {{- $value := "" }}
+    {{- if hasKey $envEntry "value" }}
+      {{- $value = $envEntry.value | toString }}
+    {{- end }}
+    {{- $resolved := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey $envEntry "valueFrom")) "value" $value) "environment" $renderedEnvironment) | fromJson }}
+    {{- $renderedValue := $resolved }}
+    {{- if and (has $envEntry.name $managedWritablePaths) (not (hasKey $envEntry "valueFrom")) $resolved.known (eq $resolved.value "") }}
+      {{- $envEntry = deepCopy $envEntry }}
+      {{- $defaultValue := get $writablePathDefaults $envEntry.name }}
+      {{- $_ := set $envEntry "value" $defaultValue }}
+      {{- $renderedValue = dict "known" true "value" $defaultValue "expanded" true }}
+    {{- end }}
+    {{- $renderedEnv = append $renderedEnv $envEntry }}
+    {{- $_ := set $renderedEnvironment $envEntry.name $renderedValue }}
   {{- end }}
 {{- end }}
 
@@ -121,15 +253,6 @@
 {{- $oidcArgs := dict }}
 {{- /* Keep boolean flag names in sync with backend/pkg/config. Other bare
        flags consume the next argument, even when that value looks like a flag. */}}
-{{- $booleanFlags := list
-    "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
-    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
-    "enable-namespace-discovery"
-    "enable-helm" "unsafe-use-service-account-token" "oidc-auto-login"
-    "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
-    "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
-    "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
-    "use-otlp-http" "stdout-trace-enabled" "enable-cluster-inventory" "enable-cluster-api" }}
 {{- $skipNext := false }}
 {{- $parseArgs := true }}
 {{- $argumentScanKnown := true }}
@@ -288,15 +411,18 @@ spec:
             {{- end }}
           image: "{{ .Values.image.registry}}/{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{ if or $oidc .Values.env $staticPluginsDisabled }}
+          {{ if or $oidc $renderedEnv $staticPluginsDisabled $writableRootEnv }}
           {{- if $oidc.externalSecret.enabled }}
           # Check if externalSecret is enabled
           envFrom:
           - secretRef:
               name: {{ $oidc.externalSecret.name }}
-          {{- if or .Values.env $staticPluginsDisabled }}
+          {{- if or $renderedEnv $staticPluginsDisabled $writableRootEnv }}
           env:
-            {{- with .Values.env }}
+            {{- with $writableRootEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with $renderedEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- if $staticPluginsDisabled }}
@@ -306,6 +432,9 @@ spec:
           {{- end }}
           {{- else }}
           env:
+            {{- with $writableRootEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
             {{- if $oidc.secret.create }}
             {{- if $oidc.clientID }}
             - name: OIDC_CLIENT_ID
@@ -427,8 +556,8 @@ spec:
               value: {{ $oidc.autoLogin | quote }}
             {{- end }}
             {{- end }}
-            {{- if .Values.env }}
-            {{- toYaml .Values.env | nindent 12 }}
+            {{- if $renderedEnv }}
+            {{- toYaml $renderedEnv | nindent 12 }}
             {{- end }}
             {{- if $staticPluginsDisabled }}
             - name: HEADLAMP_STATIC_PLUGINS_DIR
@@ -537,13 +666,13 @@ spec:
             # Check if useAccessToken is non false either from env or oidc.config
             - "-oidc-use-access-token=$(OIDC_USE_ACCESS_TOKEN)"
             {{- end }}
-            {{- if or (eq ($oidc.usePKCE | toString) "true") (eq $usePKCE "true") }}
+            {{- if or (eq ($oidc.usePKCE | toString) "true") (has $usePKCE (list "true" "__VALUE_FROM__")) }}
             - "-oidc-use-pkce=$(OIDC_USE_PKCE)"
             {{- end }}
             {{- if or (ne $oidc.meUserInfoURL "") (ne $meUserInfoURL "") }}
             - "-me-user-info-url=$(ME_USER_INFO_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.autoLogin | toString) "true") (eq $oidcAutoLogin "true") }}
+            {{- if or (eq ($oidc.autoLogin | toString) "true") (has $oidcAutoLogin (list "true" "__VALUE_FROM__")) }}
             - "-oidc-auto-login=$(OIDC_AUTO_LOGIN)"
             {{- end }}
             {{- else }}
@@ -557,7 +686,7 @@ spec:
             # Check if callbackURL is non empty either from env or oidc.config
             - "-oidc-callback-url=$(OIDC_CALLBACK_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.usePKCE | toString) "true") (eq $usePKCE "true") }}
+            {{- if or (eq ($oidc.usePKCE | toString) "true") (has $usePKCE (list "true" "__VALUE_FROM__")) }}
             - "-oidc-use-pkce=$(OIDC_USE_PKCE)"
             {{- end }}
             {{- if or (ne $oidc.validatorClientID "") (ne $validatorClientID "") }}
@@ -568,17 +697,17 @@ spec:
             # Check if validatorIssuerURL is non empty either from env or oidc.config
             - "-oidc-validator-idp-issuer-url=$(OIDC_VALIDATOR_ISSUER_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.useAccessToken | toString) "true") (eq $useAccessToken "true") }}
+            {{- if or (eq ($oidc.useAccessToken | toString) "true") (has $useAccessToken (list "true" "__VALUE_FROM__")) }}
             # Check if useAccessToken is non false either from env or oidc.config
             - "-oidc-use-access-token=$(OIDC_USE_ACCESS_TOKEN)"
             {{- end }}
             {{- if or (ne $oidc.meUserInfoURL "") (ne $meUserInfoURL "") }}
             - "-me-user-info-url=$(ME_USER_INFO_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.autoLogin | toString) "true") (eq $oidcAutoLogin "true") }}
+            {{- if or (eq ($oidc.autoLogin | toString) "true") (has $oidcAutoLogin (list "true" "__VALUE_FROM__")) }}
             {{- if eq ($oidc.autoLogin | toString) "true" }}
             - "-oidc-auto-login=true"
-            {{- else if eq $oidcAutoLogin "true" }}
+            {{- else if has $oidcAutoLogin (list "true" "__VALUE_FROM__") }}
             - "-oidc-auto-login=$(OIDC_AUTO_LOGIN)"
             {{- end }}
             {{- end }}
@@ -681,10 +810,8 @@ spec:
           resources:
             {{- toYaml .Values.pluginsManager.resources | nindent 12 }}
           securityContext:
-            {{- if .Values.pluginsManager.securityContext }}
-              {{- toYaml .Values.pluginsManager.securityContext | nindent 12 }}
-            {{- else if $.Values.securityContext }}
-              {{- toYaml $.Values.securityContext | nindent 12 }}
+            {{- if $pluginManagerSecurityContext }}
+              {{- toYaml $pluginManagerSecurityContext | nindent 12 }}
             {{- else }}
               {{- $defaultSC := dict "allowPrivilegeEscalation" false "runAsNonRoot" true "seccompProfile" (dict "type" "RuntimeDefault") "capabilities" (dict "drop" (list "ALL")) }}
               {{- toYaml $defaultSC | nindent 12 }}

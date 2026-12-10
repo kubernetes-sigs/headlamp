@@ -9,6 +9,7 @@
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml  text eol=lf
+charts/headlamp/tests/expected_templates/*.yaml text eol=lf whitespace=-blank-at-eol
 *.css  text eol=lf
 *.md   text eol=lf
 *.storyshot text eol=lf whitespace=-blank-at-eol

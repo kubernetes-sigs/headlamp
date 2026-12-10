@@ -1,0 +1,4 @@
+env:
+  - name: OIDC_USE_ACCESS_TOKEN
+  - name: OIDC_USE_PKCE
+  - name: OIDC_AUTO_LOGIN
