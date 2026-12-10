@@ -118,4 +118,36 @@ describe('LinkStringFormat', () => {
     expect(screen.getByRole('link', { name: '/unknown' })).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
+
+  it('uses https:// for every host when spec.tls[].hosts lists multiple hosts', () => {
+    const item = makeIngress({
+      tls: [{ hosts: ['app.example.com', 'api.example.com'], secretName: 'shared-tls' }],
+    });
+
+    const { unmount } = render(<LinkStringFormat url="app.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'https://app.example.com/' })).toHaveAttribute(
+      'href',
+      'https://app.example.com/'
+    );
+    unmount();
+
+    render(<LinkStringFormat url="api.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'https://api.example.com/' })).toHaveAttribute(
+      'href',
+      'https://api.example.com/'
+    );
+  });
+
+  it('skips TLS entries without hosts without breaking HTTPS detection on later entries', () => {
+    const item = makeIngress({
+      tls: [{ secretName: 'default-cert' }, { hosts: ['secure.example.com'] }],
+    });
+
+    const { unmount } = render(<LinkStringFormat url="secure.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'https://secure.example.com/' })).toBeInTheDocument();
+    unmount();
+
+    render(<LinkStringFormat url="plain.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'http://plain.example.com/' })).toBeInTheDocument();
+  });
 });
