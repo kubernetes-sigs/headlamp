@@ -725,7 +725,22 @@ type InstallRequest struct {
 
 func (req *InstallRequest) Validate() error {
 	validate := validator.New()
-	return validate.Struct(req)
+	if err := validate.Struct(req); err != nil {
+		return err
+	}
+
+	return req.validateValues()
+}
+
+// validateValues rejects values that installRelease and upgradeRelease could not
+// decode, so the request fails with 400 instead of being accepted and failing
+// in the background.
+func (req *CommonInstallUpdateRequest) validateValues() error {
+	if _, err := decodeReleaseValues(req.Values); err != nil {
+		return fmt.Errorf("invalid values: %w", err)
+	}
+
+	return nil
 }
 
 func handleError(w http.ResponseWriter, releaseName string, err error, message string, status int) {
@@ -1373,7 +1388,11 @@ type UpgradeReleaseRequest struct {
 
 func (req *UpgradeReleaseRequest) Validate() error {
 	validate := validator.New()
-	return validate.Struct(req)
+	if err := validate.Struct(req); err != nil {
+		return err
+	}
+
+	return req.validateValues()
 }
 
 func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
