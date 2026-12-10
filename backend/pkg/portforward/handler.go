@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -208,6 +209,46 @@ type portForward struct {
 	Status           string       `json:"status"`
 	Error            string       `json:"error"`
 	rConf            *rest.Config `json:"-"` // needed for reconnect on pod restart
+	// userStop records a stop or delete request. Every snapshot of the port
+	// forward shares it, so a reconnect that started before the request sees it.
+	userStop *atomic.Int32 `json:"-"`
+}
+
+// Values of portForward.userStop.
+const (
+	userStopNone int32 = iota
+	userStopStopped
+	userStopDeleted
+)
+
+// stopRequested reports whether the user stopped or deleted the port forward.
+func (pf *portForward) stopRequested() bool {
+	return pf.userStop != nil && pf.userStop.Load() != userStopNone
+}
+
+// replaceCloseChanAndStore installs closeChan and stores a snapshot with status
+// and that channel, so a stop request that reads the store from now on closes
+// the new channel. It returns the previous channel.
+func (pf *portForward) replaceCloseChanAndStore(
+	cache cache.Cache[interface{}], closeChan chan struct{}, status string,
+) chan struct{} {
+	if pf.mu != nil {
+		pf.mu.Lock()
+	}
+
+	oldCloseChan := pf.closeChan
+	pf.closeChan = closeChan
+	pf.Status = status
+	pf.Error = ""
+	snapshot := *pf
+
+	if pf.mu != nil {
+		pf.mu.Unlock()
+	}
+
+	portforwardstore(cache, snapshot)
+
+	return oldCloseChan
 }
 
 // setStatusAndSnapshot updates the Status and Error fields and returns a
@@ -584,22 +625,20 @@ func handlePodCheck(
 		logger.Log(logger.LevelInfo, logParams, err,
 			"pod unavailable, attempting reconnect via service")
 
-		pfSnapshot := pfDetails.setStatusAndSnapshot(RECONNECTING, "")
-		portforwardstore(cache, pfSnapshot)
-
-		// Close the old forwarder's stop channel so its goroutine
-		// exits, then allocate a fresh one. attemptReconnect's
-		// backoff select listens on closeChan for user-initiated
-		// cancellation; without a new channel, the select would
-		// fire immediately on the already-closed channel.
-		safeCloseChan(pfDetails.closeChan)
-
-		pfDetails.mu.Lock()
-		pfDetails.closeChan = make(chan struct{})
-		pfDetails.mu.Unlock()
+		// Allocate a fresh stop channel, store it with the RECONNECTING
+		// status, then close the old forwarder's channel so its goroutine
+		// exits. attemptReconnect's backoff select listens on the new
+		// channel, and a stop request reads it from the store, so it must
+		// be stored before anyone can act on the RECONNECTING status.
+		safeCloseChan(pfDetails.replaceCloseChanAndStore(cache, make(chan struct{}), RECONNECTING))
 
 		if attemptReconnect(clientset, cache, pfDetails) {
 			return true // new monitor goroutine started by runAndMonitorPortForward
+		}
+
+		if pfDetails.stopRequested() {
+			logger.Log(logger.LevelInfo, logParams, nil, "reconnect ended by a stop or delete request")
+			return true
 		}
 		// All reconnect attempts failed — fall through to stop
 	}
@@ -677,6 +716,10 @@ func attemptReconnect(
 			return false
 		}
 
+		if pfDetails.stopRequested() {
+			return false
+		}
+
 		ok, abort := tryReconnectOnce(clientset, cache, pfDetails, logParams)
 		if abort {
 			return false
@@ -737,25 +780,32 @@ func tryReconnectOnce(
 		return false, false
 	}
 
-	// Swap closeChan to the new forwarder's stopChan and update pod info.
+	// Update pod info, then swap closeChan to the new forwarder's stopChan.
 	pfDetails.mu.Lock()
-	oldCloseChan := pfDetails.closeChan
-	pfDetails.closeChan = stopChan
 	pfDetails.Pod = newPod
 	pfDetails.Namespace = podNamespace
 	pfDetails.mu.Unlock()
 
-	safeCloseChan(oldCloseChan)
+	safeCloseChan(pfDetails.replaceCloseChanAndStore(cache, stopChan, RECONNECTING))
+
+	// stopChan is stored now, so a stop request from here on closes it and
+	// stops the new forwarder. One that came earlier is seen here.
+	if pfDetails.stopRequested() {
+		safeCloseChan(stopChan)
+		return false, true
+	}
 
 	err = runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "reconnected forwarder failed readiness")
+
+		if pfDetails.stopRequested() {
+			return false, true
+		}
+
 		// handlePortForwardError closed closeChan; allocate a fresh one
 		// so the next backoff select doesn't abort remaining retries.
-		pfDetails.mu.Lock()
-		pfDetails.closeChan = make(chan struct{})
-		pfDetails.mu.Unlock()
-		storeReconnecting(cache, pfDetails)
+		pfDetails.replaceCloseChanAndStore(cache, make(chan struct{}), RECONNECTING)
 
 		return false, false
 	}
@@ -959,6 +1009,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		Port:             p.Port,
 		Error:            "",
 		rConf:            rConf,
+		userStop:         new(atomic.Int32),
 	}
 
 	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)

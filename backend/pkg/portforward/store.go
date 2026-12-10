@@ -69,6 +69,17 @@ func portforwardKeyGenerator(p portForward) string {
 
 // portforwardstore stores a port forward in the cache.
 func portforwardstore(cache cache.Cache[interface{}], p portForward) {
+	// After a stop or delete request, a port forward that is still shutting
+	// down or reconnecting must not bring its entry back or show it as running.
+	if p.userStop != nil {
+		switch p.userStop.Load() {
+		case userStopDeleted:
+			return
+		case userStopStopped:
+			p.Status = STOPPED
+		}
+	}
+
 	key := portforwardKeyGenerator(p)
 
 	err := cache.Set(context.Background(), key, p)
@@ -89,6 +100,22 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 			err, "getting portforward")
 
 		return err
+	}
+
+	// Record the request first, then close the channel of the entry as stored
+	// after that. A reconnect checks the request after storing a new channel,
+	// so it either sees the request or has that channel closed here.
+	if portforward.userStop != nil {
+		state := userStopDeleted
+		if isStopRequest {
+			state = userStopStopped
+		}
+
+		portforward.userStop.Store(state)
+
+		if latest, err := getPortForwardByID(cache, cluster, id); err == nil {
+			portforward = latest
+		}
 	}
 
 	// Always signal the portforward to stop, whether it's a stop or delete request.
