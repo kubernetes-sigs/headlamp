@@ -16,15 +16,16 @@
 
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import type { GatewayBackendReference } from '../../lib/k8s/gateway';
 import HTTPRoute, { HTTPRouteRule } from '../../lib/k8s/httpRoute';
 import EmptyContent from '../common/EmptyContent';
 import InnerTable from '../common/InnerTable';
 import LabelListItem from '../common/LabelListItem';
-import Link from '../common/Link';
 import NameValueTable from '../common/NameValueTable';
 import { DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import {
+  GatewayBackendRefTable,
   GatewayParentRefSection,
   ROUTE_FILTER_CONFIGURATION_WIDTH,
   ROUTE_FILTER_TYPE_WIDTH,
@@ -214,61 +215,17 @@ export interface RuleBackendRefsProps {
   namespace?: string;
   /** Cluster of the route, so backend links open in that cluster. */
   cluster?: string;
-  backendRefs?: {
-    group?: string;
-    kind?: string;
-    name: string;
-    namespace?: string;
-    port?: string;
-    weight?: number;
-  }[];
+  backendRefs?: GatewayBackendReference[];
 }
 
 export function RuleBackendRefs(props: RuleBackendRefsProps) {
   const { backendRefs, namespace, cluster } = props;
-  const { t } = useTranslation();
   if (!backendRefs) {
     return null;
   }
 
   return (
-    <InnerTable
-      columns={[
-        {
-          label: t('translation|Name'),
-          getter: (data: any) => (
-            <Link
-              routeName={data.kind?.toLowerCase()}
-              params={{ namespace: data?.namespace ?? namespace, name: data.name }}
-              activeCluster={cluster}
-            >
-              {data.name}
-            </Link>
-          ),
-        },
-        {
-          label: t('translation|Namespace'),
-          getter: (data: any) => data.namespace,
-        },
-        {
-          label: t('translation|Kind'),
-          getter: (data: any) => data.kind,
-        },
-        {
-          label: t('translation|Group'),
-          getter: (data: any) => data.group,
-        },
-        {
-          label: t('translation|Port'),
-          getter: (data: any) => data.port,
-        },
-        {
-          label: t('translation|Weight'),
-          getter: (data: any) => data.weight,
-        },
-      ]}
-      data={backendRefs}
-    />
+    <GatewayBackendRefTable backendRefs={backendRefs} namespace={namespace} cluster={cluster} />
   );
 }
 
