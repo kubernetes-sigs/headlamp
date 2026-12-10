@@ -307,12 +307,39 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   }
 
   // Handler for reconnecting to logs stream
-  function handleReconnect() {
-    if (pods.length && selectedContainer) {
-      setShowReconnectButton(false);
-      setLogs({ logs: [], lastLineShown: -1 });
-      setReconnectCount(count => count + 1);
+  async function handleReconnect() {
+    if (!pods.length || !selectedContainer) {
+      return;
     }
+
+    if (selectedPodIndex === 'all' && isLoggableWorkload(item)) {
+      try {
+        const fetchedPods = await getRelatedPods();
+        if (fetchedPods.length === 0) {
+          enqueueSnackbar(t('translation|No pods found for this workload'), {
+            variant: 'warning',
+            autoHideDuration: 3000,
+          });
+          return;
+        }
+        setPods(fetchedPods);
+      } catch (error) {
+        enqueueSnackbar(
+          t('translation|Failed to fetch pods: {{error}}', {
+            error: error instanceof Error ? error.message : t('translation|unknown error'),
+          }),
+          {
+            variant: 'error',
+            autoHideDuration: 5000,
+          }
+        );
+        return;
+      }
+    }
+
+    setShowReconnectButton(false);
+    setLogs({ logs: [], lastLineShown: -1 });
+    setReconnectCount(count => count + 1);
   }
 
   // Function to process and display all logs
