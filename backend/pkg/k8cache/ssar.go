@@ -23,7 +23,22 @@ func (c *ClientsetCache) requestSSAR(
 	token string,
 	resourceAttributes *authorizationv1.ResourceAttributes,
 ) (bool, error) {
-	clientset, err := c.GetClientSet(headlampContextKey, k, token)
+	contextCacheKey, err := ContextCacheKey(headlampContextKey, k)
+	if err != nil {
+		return false, err
+	}
+
+	return c.requestSSARForConnection(ctx, headlampContextKey, contextCacheKey, k, token, resourceAttributes)
+}
+
+func (c *ClientsetCache) requestSSARForConnection(
+	ctx context.Context,
+	headlampContextKey, contextCacheKey string,
+	k *kubeconfig.Context,
+	token string,
+	resourceAttributes *authorizationv1.ResourceAttributes,
+) (bool, error) {
+	clientset, err := c.GetClientSetForConnection(contextCacheKey, k, token)
 	if err != nil {
 		return false, err
 	}
@@ -112,19 +127,27 @@ func ssarCachePrefixFromCacheKey(cacheKey string) string {
 		prefix = prefix[:separator]
 	}
 
-	return prefix
+	return stripClientsetCredentialGeneration(prefix)
 }
 
 func (c *ClientsetCache) acquireSSARRequest(key string) (bool, bool, *ssarInFlightEntry, bool) {
+	return c.acquireSSARRequestWithCaching(key, true)
+}
+
+func (c *ClientsetCache) acquireSSARRequestWithCaching(
+	key string, cacheResult bool,
+) (bool, bool, *ssarInFlightEntry, bool) {
 	c.ssarMu.Lock()
 	defer c.ssarMu.Unlock()
 
-	if entry, found := c.ssarCache[key]; found {
-		if time.Now().Before(entry.expiresAt) {
-			return entry.allowed, true, nil, false
-		}
+	if cacheResult {
+		if entry, found := c.ssarCache[key]; found {
+			if time.Now().Before(entry.expiresAt) {
+				return entry.allowed, true, nil, false
+			}
 
-		c.deleteSSARCacheEntryLocked(key)
+			c.deleteSSARCacheEntryLocked(key)
+		}
 	}
 
 	if entry, found := c.ssarInFlight[key]; found {
@@ -135,7 +158,11 @@ func (c *ClientsetCache) acquireSSARRequest(key string) (bool, bool, *ssarInFlig
 		return false, false, nil, false
 	}
 
-	entry := &ssarInFlightEntry{waitCh: make(chan struct{}), workerActive: true}
+	entry := &ssarInFlightEntry{
+		waitCh:       make(chan struct{}),
+		workerActive: true,
+		cacheResult:  cacheResult,
+	}
 	c.ssarInFlight[key] = entry
 	c.ssarWorkerCount++
 
@@ -167,8 +194,34 @@ func (c *ClientsetCache) startSSARRequestWithTimeout(
 	timeout time.Duration,
 	request func(context.Context) (bool, error),
 ) {
+	if err := parent.Err(); err != nil {
+		c.finishSSARRequest(key, entry, false, err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), timeout)
+
+	c.ssarMu.Lock()
+
+	current, attached := c.ssarInFlight[key]
+	if !attached || current != entry {
+		if !entry.completed {
+			entry.err = context.Canceled
+			entry.completed = true
+			c.finishSSARWorkerLocked(entry)
+			close(entry.waitCh)
+		}
+		c.ssarMu.Unlock()
+		cancel()
+
+		return
+	}
+
+	entry.cancel = cancel
+	c.ssarMu.Unlock()
+
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), timeout)
 		defer cancel()
 
 		requestDone := make(chan struct{})
@@ -216,7 +269,7 @@ func (c *ClientsetCache) finishSSARRequest(key string, entry *ssarInFlightEntry,
 	entry.completed = true
 	c.finishSSARWorkerLocked(entry)
 
-	if err == nil && !blocked && attached && current == entry {
+	if err == nil && entry.cacheResult && !blocked && attached && current == entry {
 		c.storeSSARCacheResultLocked(key, allowed)
 	}
 
@@ -279,12 +332,26 @@ func (c *ClientsetCache) deleteSSARCacheEntryLocked(key string) {
 }
 
 func (c *ClientsetCache) evictSSARCacheForPrefix(prefix string) {
+	c.evictSSARCache(func(key string) bool {
+		return strings.HasPrefix(key, prefix+"\x00")
+	})
+}
+
+func (c *ClientsetCache) evictSSARCacheForToken(prefix, token string) {
+	tokenPrefix := prefix + "\x00" + token + "\x00"
+
+	c.evictSSARCache(func(key string) bool {
+		return strings.HasPrefix(key, tokenPrefix)
+	})
+}
+
+func (c *ClientsetCache) evictSSARCache(matches func(string) bool) {
 	c.ssarMu.Lock()
 	evicted := 0
-	prefixWithNul := prefix + "\x00"
+	cancels := make([]context.CancelFunc, 0)
 
 	for key := range c.ssarCache {
-		if strings.HasPrefix(key, prefixWithNul) {
+		if matches(key) {
 			c.deleteSSARCacheEntryLocked(key)
 
 			evicted++
@@ -292,16 +359,30 @@ func (c *ClientsetCache) evictSSARCacheForPrefix(prefix string) {
 	}
 
 	for key := range c.ssarInFlight {
-		if strings.HasPrefix(key, prefixWithNul) {
+		if matches(key) {
+			entry := c.ssarInFlight[key]
+			if entry.cancel != nil {
+				cancels = append(cancels, entry.cancel)
+			} else if !entry.completed {
+				entry.err = context.Canceled
+				entry.completed = true
+				c.finishSSARWorkerLocked(entry)
+				close(entry.waitCh)
+			}
+
 			delete(c.ssarInFlight, key)
 		}
 	}
 
 	c.ssarMu.Unlock()
 
+	for _, cancel := range cancels {
+		cancel()
+	}
+
 	if evicted > 0 {
 		logger.Log(logger.LevelInfo, nil, nil,
-			fmt.Sprintf("evicted %d cached SSAR result(s) for prefix %s", evicted, redactContextKey(prefix)))
+			fmt.Sprintf("evicted %d cached SSAR result(s)", evicted))
 	}
 }
 
@@ -338,18 +419,15 @@ func (c *ClientsetCache) isAllowedCached(
 		return false, err
 	}
 
-	if token == "" || !isSSARCacheable(attrs.Verb) {
-		return c.requestSSAR(r.Context(), headlampContextKey, k, token, attrs)
-	}
-
 	contextCacheKey, err := ContextCacheKey(headlampContextKey, k)
 	if err != nil {
 		return false, err
 	}
 
 	key := buildSSARCacheKey(contextCacheKey, token, attrs)
+	cacheResult := token != "" && isSSARCacheable(attrs.Verb)
 
-	allowed, found, inFlight, leader := c.acquireSSARRequest(key)
+	allowed, found, inFlight, leader := c.acquireSSARRequestWithCaching(key, cacheResult)
 	if found {
 		return allowed, nil
 	}
@@ -361,6 +439,65 @@ func (c *ClientsetCache) isAllowedCached(
 	if leader {
 		c.startSSARRequest(r.Context(), key, inFlight, func(ctx context.Context) (bool, error) {
 			return c.requestSSAR(ctx, headlampContextKey, k, token, attrs)
+		})
+	}
+
+	return waitForSSARRequest(r.Context(), inFlight)
+}
+
+func (c *ClientsetCache) IsAllowedForConnection(
+	headlampContextKey, contextCacheKey string,
+	k *kubeconfig.Context,
+	r *http.Request,
+) (bool, error) {
+	if err := r.Context().Err(); err != nil {
+		return false, err
+	}
+
+	if c.ClientsetConnectionRetired(contextCacheKey) {
+		return false, errClientsetConnectionReset
+	}
+
+	token := auth.BearerTokenValue(r.Header.Get("Authorization"))
+
+	attrs, err := getResourceAttributes(r)
+	if err != nil {
+		return false, err
+	}
+
+	key := buildSSARCacheKey(contextCacheKey, token, attrs)
+	cacheResult := token != "" && isSSARCacheable(attrs.Verb)
+
+	allowed, found, inFlight, leader := c.acquireSSARRequestWithCaching(key, cacheResult)
+	if found {
+		return allowed, nil
+	}
+
+	if inFlight == nil {
+		return false, errSSARWorkersAtCapacity
+	}
+
+	if err := r.Context().Err(); err != nil {
+		if leader {
+			c.finishSSARRequest(key, inFlight, false, err)
+		}
+
+		return false, err
+	}
+
+	if c.ClientsetConnectionRetired(contextCacheKey) {
+		if leader {
+			c.finishSSARRequest(key, inFlight, false, errClientsetConnectionReset)
+		}
+
+		return false, errClientsetConnectionReset
+	}
+
+	if leader {
+		c.startSSARRequest(r.Context(), key, inFlight, func(ctx context.Context) (bool, error) {
+			return c.requestSSARForConnection(
+				ctx, headlampContextKey, contextCacheKey, k, token, attrs,
+			)
 		})
 	}
 

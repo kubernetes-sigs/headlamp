@@ -17,15 +17,94 @@ limitations under the License.
 package kubeconfig //nolint:testpackage // tests inspect the unexported proxy transport.
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestResetProxyCancelsActiveRequest(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		close(cancelled)
+	}))
+	t.Cleanup(upstream.Close)
+
+	kContext := &Context{
+		Name:        "cancel",
+		Source:      DynamicCluster,
+		KubeContext: &api.Context{Cluster: "cancel", AuthInfo: "cancel"},
+		Cluster:     &api.Cluster{Server: upstream.URL},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	require.NoError(t, kContext.SetupProxy())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)
+		_ = kContext.ProxyRequest(httptest.NewRecorder(), request)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("proxy request did not reach the upstream")
+	}
+
+	kContext.ResetProxy()
+
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reset did not cancel the active proxy request")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("proxy request did not finish after reset")
+	}
+}
+
+func TestProxyRequestRejectsStaleConnectionGeneration(t *testing.T) {
+	requests := atomic.Int32{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	t.Cleanup(upstream.Close)
+
+	kContext := &Context{
+		Name:        "stale",
+		Source:      DynamicCluster,
+		KubeContext: &api.Context{Cluster: "stale", AuthInfo: "stale"},
+		Cluster:     &api.Cluster{Server: upstream.URL},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	generation := kContext.ProxyGeneration()
+	kContext.ResetProxy()
+
+	err := kContext.ProxyRequestForGeneration(
+		httptest.NewRecorder(),
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil),
+		generation,
+	)
+
+	require.ErrorIs(t, err, ErrProxyReset)
+	assert.Zero(t, requests.Load())
+}
 
 // minimal valid self-signed CA certificate so transport creation succeeds.
 const testCACert = `-----BEGIN CERTIFICATE-----

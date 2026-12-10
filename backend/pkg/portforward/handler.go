@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,6 +68,53 @@ const (
 var portForwardBodyReadTimeout = 5 * time.Second
 
 var inFlightPortForwards sync.Map
+
+func registerPendingPortForward(r *http.Request, contextKey, token string) (*http.Request, func()) {
+	requestContext, cancel := context.WithCancel(r.Context())
+	disconnect := make(chan struct{})
+	key := inFlightPortForwardPrefix(contextKey) +
+		"pending:" + PortForwardPendingTokenKey(token) + ":" + uuid.NewString()
+	inFlightPortForwards.Store(key, disconnect)
+
+	go func() {
+		select {
+		case <-disconnect:
+			cancel()
+		case <-requestContext.Done():
+		}
+	}()
+
+	return r.WithContext(requestContext), func() {
+		cancel()
+		inFlightPortForwards.Delete(key)
+	}
+}
+
+func bindRequestCancellation(requestContext context.Context, disconnect chan struct{}) func() {
+	detach := make(chan struct{})
+	done := make(chan struct{})
+
+	var detached atomic.Bool
+
+	go func() {
+		defer close(done)
+
+		select {
+		case <-requestContext.Done():
+			if !detached.Load() {
+				safeCloseChan(disconnect)
+			}
+		case <-disconnect:
+		case <-detach:
+		}
+	}()
+
+	return func() {
+		detached.Store(true)
+		safeCloseChan(detach)
+		<-done
+	}
+}
 
 type portForwardRequest struct {
 	ID               string `json:"id"`
@@ -197,16 +245,20 @@ type portForward struct {
 	mu               *sync.Mutex
 	ID               string `json:"id"`
 	closeChan        chan struct{}
-	Pod              string       `json:"pod"`
-	Service          string       `json:"service"`
-	ServiceNamespace string       `json:"serviceNamespace"`
-	Namespace        string       `json:"namespace"`
-	Cluster          string       `json:"cluster"`
-	cacheKey         string       `json:"-"`
-	Port             string       `json:"port"`
-	TargetPort       string       `json:"targetPort"`
-	Status           string       `json:"status"`
-	Error            string       `json:"error"`
+	Pod              string   `json:"pod"`
+	Service          string   `json:"service"`
+	ServiceNamespace string   `json:"serviceNamespace"`
+	Namespace        string   `json:"namespace"`
+	Cluster          string   `json:"cluster"`
+	cacheKey         string   `json:"-"`
+	contextKey       string   `json:"-"`
+	ownerTokenKeys   []string `json:"-"`
+	disconnect       chan struct{}
+	Port             string `json:"port"`
+	TargetPort       string `json:"targetPort"`
+	Status           string `json:"status"`
+	Error            string `json:"error"`
+	clientset        *kubernetes.Clientset
 	rConf            *rest.Config `json:"-"` // needed for reconnect on pod restart
 }
 
@@ -294,18 +346,6 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		return
 	}
 
-	// Reject duplicates before any resource-consuming work (port alloc, kubeconfig lookup).
-	inFlightKey := strings.Join([]string{cacheKey, p.ID}, "\x00")
-	if _, loaded := inFlightPortForwards.LoadOrStore(inFlightKey, struct{}{}); loaded {
-		logger.Log(logger.LevelError, map[string]string{"cluster": contextKey, "id": p.ID},
-			nil, "portforward ID is already starting")
-		http.Error(w, "portforward with this ID is already starting", http.StatusConflict)
-
-		return
-	}
-
-	defer inFlightPortForwards.Delete(inFlightKey)
-
 	if p.Port == "" {
 		freePort, err := getFreePort()
 		if err != nil || freePort == 0 {
@@ -318,18 +358,17 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		p.Port = strconv.Itoa(freePort)
 	}
 
-	token := ""
+	callerToken, err := requestToken(r)
+	if err != nil {
+		logger.Log(logger.LevelWarn, nil, err, "reading portforward credentials")
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 
-	if !unsafeUseServiceAccountToken || !kContext.UsesInClusterServiceAccountToken() {
-		var err error
+		return
+	}
 
-		token, err = requestToken(r)
-		if err != nil {
-			logger.Log(logger.LevelWarn, nil, err, "reading portforward credentials")
-			http.Error(w, "invalid credentials", http.StatusUnauthorized)
-
-			return
-		}
+	token := callerToken
+	if unsafeUseServiceAccountToken && kContext.UsesInClusterServiceAccountToken() {
+		token = ""
 	}
 
 	if token != "" {
@@ -337,7 +376,27 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		kContext.AuthInfo = &api.AuthInfo{Token: token}
 	}
 
-	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName)
+	// Reject duplicates before the authentication check or Kubernetes calls.
+	inFlightKey := inFlightPortForwardPrefix(contextKey) + cacheKey + "\x00" + p.ID
+
+	disconnect := make(chan struct{})
+	if _, loaded := inFlightPortForwards.LoadOrStore(inFlightKey, disconnect); loaded {
+		logger.Log(logger.LevelError, map[string]string{"cluster": contextKey, "id": p.ID},
+			nil, "portforward ID is already starting")
+		http.Error(w, "portforward with this ID is already starting", http.StatusConflict)
+
+		return
+	}
+
+	defer inFlightPortForwards.Delete(inFlightKey)
+
+	detachRequestCancellation := bindRequestCancellation(r.Context(), disconnect)
+	defer detachRequestCancellation()
+
+	err = startPortForward(
+		kContext, cache, p, token, cacheKey, contextKey, requestClusterName,
+		PortForwardPendingTokenKey(callerToken), disconnect,
+	)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
 
@@ -360,8 +419,16 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 // It uses SelfSubjectAccessReview to verify RBAC permissions for the specified namespace and pod.
 // Returns an error if permission is denied or if the permission check fails.
 func checkPortForwardPermission(clientset *kubernetes.Clientset, namespace, podName string) error {
-	ctx := context.Background()
+	return checkPortForwardPermissionWithContext(
+		context.Background(), clientset, namespace, podName,
+	)
+}
 
+func checkPortForwardPermissionWithContext(
+	ctx context.Context,
+	clientset *kubernetes.Clientset,
+	namespace, podName string,
+) error {
 	// Create a SelfSubjectAccessReview to check permissions
 	ssar := &authv1.SelfSubjectAccessReview{
 		Spec: authv1.SelfSubjectAccessReviewSpec{
@@ -420,13 +487,36 @@ func getKubeClientAndConfig(kContext *kubeconfig.Context, token string) (*kubern
 func buildPortForwardDialer(
 	rConf *rest.Config, fullURL *url.URL,
 	upgrader spdy.Upgrader, roundTripper http.RoundTripper,
+	lifetime ...context.Context,
 ) httpstream.Dialer {
 	spdyDialer := spdy.NewDialer(upgrader, &http.Client{Transport: roundTripper}, http.MethodPost, fullURL)
 	if strings.HasPrefix(fullURL.Path, "/api/") {
 		return spdyDialer
 	}
 
-	tunnelingDialer, err := portforward.NewSPDYOverWebsocketDialer(fullURL, rConf)
+	websocketConfig := rest.CopyConfig(rConf)
+	originalConfig := rest.CopyConfig(rConf)
+	websocketConfig.ExecProvider = nil
+
+	wrap := originalConfig.WrapTransport
+	websocketConfig.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		if wrap != nil {
+			rt = wrap(rt)
+		}
+
+		wrapped, err := kubeconfig.WrapExecRoundTripper(originalConfig, rt)
+		if err != nil {
+			return errorRoundTripper{err: err}
+		}
+
+		if len(lifetime) > 0 && lifetime[0] != nil {
+			return lifetimeRoundTripper{base: wrapped, ctx: lifetime[0]}
+		}
+
+		return wrapped
+	}
+
+	tunnelingDialer, err := portforward.NewSPDYOverWebsocketDialer(fullURL, websocketConfig)
 	if err != nil {
 		// WebSocket dialer not available (e.g. config conversion failed);
 		// keep SPDY-only behavior.
@@ -485,12 +575,37 @@ func buildPortForwardURL(host, namespace, podName, targetPort string) (*url.URL,
 // initPortForwarder sets up the SPDY dialer and creates a new port forwarder.
 // It requires a REST config, namespace, pod name, and the port mapping string (e.g., "8080:80").
 // It returns the port forwarder instance, stop/ready channels, an error buffer, or an error.
-func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targetPort string) (
+type lifetimeRoundTripper struct {
+	base http.RoundTripper
+	ctx  context.Context
+}
+
+type errorRoundTripper struct {
+	err error
+}
+
+func (rt errorRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, rt.err
+}
+
+func (rt lifetimeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return rt.base.RoundTrip(req.WithContext(rt.ctx))
+}
+
+func initPortForwarder(
+	rConf *rest.Config,
+	namespace, podName, portMapping, targetPort string,
+	lifetime ...context.Context,
+) (
 	*portforward.PortForwarder, chan struct{}, chan struct{}, *bytes.Buffer, error,
 ) {
-	roundTripper, upgrader, err := spdy.RoundTripperFor(rConf)
+	roundTripper, upgrader, err := kubeconfig.SPDYRoundTripperFor(rConf)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("failed to create SPDY round tripper: %w", err)
+	}
+
+	if len(lifetime) > 0 && lifetime[0] != nil {
+		roundTripper = lifetimeRoundTripper{base: roundTripper, ctx: lifetime[0]}
 	}
 
 	fullURL, err := buildPortForwardURL(rConf.Host, namespace, podName, targetPort)
@@ -499,7 +614,12 @@ func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targ
 	}
 
 	// Path-routed proxies use WebSocket first; direct API endpoints use SPDY.
-	dialer := buildPortForwardDialer(rConf, fullURL, upgrader, roundTripper)
+	var ctx context.Context
+	if len(lifetime) > 0 {
+		ctx = lifetime[0]
+	}
+
+	dialer := buildPortForwardDialer(rConf, fullURL, upgrader, roundTripper, ctx)
 
 	stopChan, readyChan := make(chan struct{}), make(chan struct{}, 1)
 	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
@@ -526,6 +646,20 @@ func safeCloseChan(ch chan struct{}) {
 	}
 }
 
+func portForwardLifetimeContext(disconnect <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	go func() {
+		select {
+		case <-disconnect:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	return ctx, cancel
+}
+
 // monitorPodAndManagePortForward runs in a goroutine and periodically checks if the
 // target pod for a port-forward is still running. If the pod is not running
 // (or if an unrecoverable error occurs during check), it signals the port-forward
@@ -540,12 +674,17 @@ func monitorPodAndManagePortForward(
 	ticker := time.NewTicker(PodAvailabilityCheckTimer * time.Second)
 	defer ticker.Stop()
 
+	monitorContext, cancelMonitor := portForwardLifetimeContext(pfDetails.disconnect)
+	defer cancelMonitor()
+
 	logParams := map[string]string{"id": pfDetails.ID, "pod": pfDetails.Pod, "namespace": pfDetails.Namespace}
 
 	for {
 		select {
 		case <-ticker.C:
-			if handlePodCheck(clientset, cache, pfDetails, logParams) {
+			if handlePodCheckWithContext(
+				monitorContext, clientset, cache, pfDetails, logParams,
+			) {
 				return
 			}
 		case <-pfDetails.closeChan:
@@ -553,6 +692,13 @@ func monitorPodAndManagePortForward(
 			// (forwardPortsAsync does NOT close it).
 			logger.Log(logger.LevelInfo, logParams, nil,
 				"Pod monitor stopping: port forward closeChan was closed.")
+
+			return
+		case <-pfDetails.disconnect:
+			pfDetails.mu.Lock()
+			closeChan := pfDetails.closeChan
+			pfDetails.mu.Unlock()
+			safeCloseChan(closeChan)
 
 			return
 		}
@@ -568,7 +714,23 @@ func handlePodCheck(
 	pfDetails *portForward,
 	logParams map[string]string,
 ) bool {
-	err := checkIfPodIsRunning(clientset, pfDetails.Namespace, pfDetails.Pod)
+	return handlePodCheckWithContext(
+		context.Background(), clientset, cache, pfDetails, logParams,
+	)
+}
+
+func handlePodCheckWithContext(
+	ctx context.Context,
+	clientset *kubernetes.Clientset,
+	cache cache.Cache[interface{}],
+	pfDetails *portForward,
+	logParams map[string]string,
+) bool {
+	err := checkIfPodIsRunningWithContext(ctx, clientset, pfDetails.Namespace, pfDetails.Pod)
+	if ctx.Err() != nil {
+		return true
+	}
+
 	if err == nil {
 		return false // pod is fine
 	}
@@ -598,7 +760,7 @@ func handlePodCheck(
 		pfDetails.closeChan = make(chan struct{})
 		pfDetails.mu.Unlock()
 
-		if attemptReconnect(clientset, cache, pfDetails) {
+		if attemptReconnectWithContext(ctx, clientset, cache, pfDetails) {
 			return true // new monitor goroutine started by runAndMonitorPortForward
 		}
 		// All reconnect attempts failed — fall through to stop
@@ -619,8 +781,18 @@ func handlePodCheck(
 func resolveServicePod(
 	clientset kubernetes.Interface, serviceNamespace, serviceName string,
 ) (podName string, podNamespace string, err error) {
+	return resolveServicePodWithContext(
+		context.Background(), clientset, serviceNamespace, serviceName,
+	)
+}
+
+func resolveServicePodWithContext(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	serviceNamespace, serviceName string,
+) (podName string, podNamespace string, err error) {
 	slices, err := clientset.DiscoveryV1().EndpointSlices(serviceNamespace).List(
-		context.Background(), v1.ListOptions{
+		ctx, v1.ListOptions{
 			LabelSelector: discoveryv1.LabelServiceName + "=" + serviceName,
 		})
 	if err != nil {
@@ -658,6 +830,17 @@ func attemptReconnect(
 	cache cache.Cache[interface{}],
 	pfDetails *portForward,
 ) bool {
+	return attemptReconnectWithContext(
+		context.Background(), clientset, cache, pfDetails,
+	)
+}
+
+func attemptReconnectWithContext(
+	ctx context.Context,
+	clientset *kubernetes.Clientset,
+	cache cache.Cache[interface{}],
+	pfDetails *portForward,
+) bool {
 	logParams := map[string]string{
 		"id": pfDetails.ID, "service": pfDetails.Service,
 		"serviceNamespace": pfDetails.ServiceNamespace,
@@ -675,9 +858,18 @@ func attemptReconnect(
 		case <-pfDetails.closeChan:
 			logger.Log(logger.LevelInfo, logParams, nil, "reconnect cancelled during backoff")
 			return false
+		case <-pfDetails.disconnect:
+			logger.Log(logger.LevelInfo, logParams, nil, "reconnect cancelled by disconnect")
+			return false
 		}
 
-		ok, abort := tryReconnectOnce(clientset, cache, pfDetails, logParams)
+		select {
+		case <-pfDetails.disconnect:
+			return false
+		default:
+		}
+
+		ok, abort := tryReconnectOnceWithContext(ctx, clientset, cache, pfDetails, logParams)
 		if abort {
 			return false
 		}
@@ -699,19 +891,40 @@ func storeReconnecting(cache cache.Cache[interface{}], pfDetails *portForward) {
 	portforwardstore(cache, pfDetails.setStatusAndSnapshot(RECONNECTING, ""))
 }
 
+func portForwardDisconnected(pfDetails *portForward) bool {
+	select {
+	case <-pfDetails.disconnect:
+		return true
+	default:
+		return false
+	}
+}
+
 // tryReconnectOnce resolves a new pod for the service, initialises a fresh
 // port-forwarder, swaps closeChan safely, and starts monitoring.
 // It returns (true, false) on success, (false, true) to abort retries,
 // or (false, false) when the caller should retry.
-//
-//nolint:cyclop // Reconnection state machine handles complex recovery branches
 func tryReconnectOnce(
 	clientset *kubernetes.Clientset,
 	cache cache.Cache[interface{}],
 	pfDetails *portForward,
 	logParams map[string]string,
 ) (ok bool, abort bool) {
-	newPod, podNamespace, err := resolveServicePod(
+	return tryReconnectOnceWithContext(
+		context.Background(), clientset, cache, pfDetails, logParams,
+	)
+}
+
+//nolint:cyclop,funlen // Reconnection state machine handles complex recovery branches
+func tryReconnectOnceWithContext(
+	ctx context.Context,
+	clientset *kubernetes.Clientset,
+	cache cache.Cache[interface{}],
+	pfDetails *portForward,
+	logParams map[string]string,
+) (ok bool, abort bool) {
+	newPod, podNamespace, err := resolveServicePodWithContext(
+		ctx,
 		clientset, pfDetails.ServiceNamespace, pfDetails.Service)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "resolving service endpoint for reconnect")
@@ -728,7 +941,7 @@ func tryReconnectOnce(
 	portMapping := pfDetails.Port + ":" + pfDetails.TargetPort
 
 	forwarder, stopChan, readyChan, errOut, err := initPortForwarder(
-		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort,
+		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort, ctx,
 	)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "re-initializing port forwarder")
@@ -736,6 +949,20 @@ func tryReconnectOnce(
 
 		return false, false
 	}
+
+	if portForwardDisconnected(pfDetails) {
+		safeCloseChan(stopChan)
+
+		return false, true
+	}
+
+	go func() {
+		select {
+		case <-pfDetails.disconnect:
+			safeCloseChan(stopChan)
+		case <-stopChan:
+		}
+	}()
 
 	// Swap closeChan to the new forwarder's stopChan and update pod info.
 	pfDetails.mu.Lock()
@@ -914,16 +1141,31 @@ func runAndMonitorPortForward(
 
 // startPortForward starts a port forward. This is the internal function that was refactored.
 // It sets up Kubernetes clients, initializes the port forwarder, and manages its lifecycle.
+//
+//nolint:funlen // Keeps setup, permission checks, and readiness in one cancellable lifecycle.
 func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
-	p portForwardRequest, token string, clusterName string, requestClusterName string,
+	p portForwardRequest, token, cacheKey, contextKey, requestClusterName string,
+	ownerTokenKey string, disconnect chan struct{},
 ) error {
+	startContext, cancelStart := context.WithCancel(context.Background())
+
+	go func() {
+		select {
+		case <-disconnect:
+			cancelStart()
+		case <-startContext.Done():
+		}
+	}()
+
+	defer cancelStart()
+
 	clientset, rConf, err := getKubeClientAndConfig(kContext, token)
 	if err != nil {
 		return fmt.Errorf("failed to setup Kubernetes client/config: %w", err)
 	}
 
 	// Check RBAC permissions before attempting port forward
-	err = checkPortForwardPermission(clientset, p.Namespace, p.Pod)
+	err = checkPortForwardPermissionWithContext(startContext, clientset, p.Namespace, p.Pod)
 	if err != nil {
 		return fmt.Errorf("permission check failed: %w", err)
 	}
@@ -938,10 +1180,16 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 	)
 
 	forwarder, stopChan, readyChan, errOut, errInit = initPortForwarder(
-		rConf, p.Namespace, p.Pod, portMapping, p.TargetPort,
+		rConf, p.Namespace, p.Pod, portMapping, p.TargetPort, startContext,
 	)
 	if errInit != nil {
 		return fmt.Errorf("failed to initialize port forwarder: %w", errInit)
+	}
+
+	if startContext.Err() != nil {
+		safeCloseChan(stopChan)
+
+		return startContext.Err()
 	}
 
 	pfDetails := &portForward{
@@ -950,7 +1198,11 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		closeChan:        stopChan,
 		Pod:              p.Pod,
 		Cluster:          requestClusterName,
-		cacheKey:         clusterName,
+		cacheKey:         cacheKey,
+		contextKey:       contextKey,
+		ownerTokenKeys:   []string{ownerTokenKey},
+		disconnect:       disconnect,
+		clientset:        clientset,
 		Namespace:        p.Namespace,
 		Service:          p.Service,
 		ServiceNamespace: p.ServiceNamespace,
@@ -961,12 +1213,28 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		rConf:            rConf,
 	}
 
+	go func() {
+		select {
+		case <-disconnect:
+			safeCloseChan(stopChan)
+		case <-stopChan:
+		}
+	}()
+
 	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
 }
 
 func checkIfPodIsRunning(clientset *kubernetes.Clientset, namespace string, pod string) error {
-	ctx := context.Background()
+	return checkIfPodIsRunningWithContext(
+		context.Background(), clientset, namespace, pod,
+	)
+}
 
+func checkIfPodIsRunningWithContext(
+	ctx context.Context,
+	clientset *kubernetes.Clientset,
+	namespace, pod string,
+) error {
 	p, err := clientset.CoreV1().Pods(namespace).Get(ctx, pod, v1.GetOptions{})
 	if err != nil {
 		return err

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getClusterConnectionSignal } from '../../../../helpers/clusterAutoConnect';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
 import type { KubeMetrics } from '../../cluster';
@@ -36,15 +37,24 @@ export async function metrics(
   onError?: (err: ApiError) => void,
   cluster?: string
 ) {
-  const handle = setInterval(getMetrics, 10000);
-
-  const clusterName = cluster || getCluster();
+  const clusterName = cluster || getCluster() || '';
+  const connectionSignal = getClusterConnectionSignal(clusterName);
+  let handle: ReturnType<typeof setInterval> | undefined;
+  let pollingStopped = false;
+  const signalCancel = () => cancel();
+  connectionSignal.addEventListener('abort', signalCancel, { once: true });
 
   async function getMetrics() {
+    if (pollingStopped || connectionSignal.aborted) return;
     try {
-      const metric = await clusterRequest(url, { cluster: clusterName });
+      const metric = await clusterRequest(url, {
+        cluster: clusterName,
+        signal: connectionSignal,
+      });
+      if (connectionSignal.aborted) return;
       onMetrics(metric.items || metric);
     } catch (err) {
+      if (connectionSignal.aborted) return;
       if (isDebugVerbose('k8s/apiProxy@metrics')) {
         console.debug('k8s/apiProxy@metrics', { err, url });
       }
@@ -56,10 +66,18 @@ export async function metrics(
   }
 
   function cancel() {
-    clearInterval(handle);
+    if (pollingStopped) return;
+    pollingStopped = true;
+    connectionSignal.removeEventListener('abort', signalCancel);
+    if (handle) clearInterval(handle);
   }
 
-  getMetrics();
+  if (!connectionSignal.aborted) {
+    handle = setInterval(getMetrics, 10000);
+    getMetrics();
+  } else {
+    cancel();
+  }
 
   return cancel;
 }

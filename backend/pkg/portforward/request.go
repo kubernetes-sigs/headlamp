@@ -30,6 +30,101 @@ func portForwardOwnerKey(contextKey string, cluster *api.Cluster, user authentic
 	return fmt.Sprintf("portforward-owner:%x", sha256.Sum256([]byte(identity)))
 }
 
+type discardResponseWriter struct {
+	header http.Header
+}
+
+func (w *discardResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *discardResponseWriter) Write(data []byte) (int, error) {
+	return len(data), nil
+}
+
+func (w *discardResponseWriter) WriteHeader(int) {}
+
+// ResolvePortForwardOwnerKey reuses the same trust and Kubernetes
+// authentication path as port-forward creation. Disconnect uses it only as a
+// best-effort scope guard for shared contexts.
+func ResolvePortForwardOwnerKey(
+	ctx context.Context,
+	kContext *kubeconfig.Context,
+	contextKey, token string,
+	allowServiceAccount bool,
+) (string, error) {
+	if token == "" && !allowServiceAccount {
+		return "", errors.New("request token is required for shared portforward cleanup")
+	}
+
+	kContext = kContext.Copy()
+	writer := &discardResponseWriter{header: make(http.Header)}
+
+	authority, ok := preparePortForwardTrust(kContext, token, true, writer)
+	if !ok {
+		return "", errors.New("failed to prepare portforward trust")
+	}
+
+	if allowServiceAccount && kContext.UsesInClusterServiceAccountToken() {
+		token = ""
+	}
+
+	if token != "" {
+		kContext.AuthInfo = &api.AuthInfo{Token: token}
+	}
+
+	clientset, err := kContext.ClientSetWithToken(token)
+	if err != nil {
+		return "", err
+	}
+
+	review, err := clientset.AuthenticationV1().SelfSubjectReviews().Create(
+		ctx, &authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{},
+	)
+	if err != nil {
+		return "", err
+	}
+
+	user := review.Status.UserInfo
+	if user.Username == "" || user.Username == "system:anonymous" {
+		return "", errors.New("anonymous portforward identity")
+	}
+
+	return portForwardOwnerKey(contextKey, authority, user), nil
+}
+
+func PortForwardPendingTokenKey(token string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+}
+
+// PortForwardOwnerForToken returns a previously verified caller-to-owner
+// association so disconnect cleanup remains possible after token expiry.
+func PortForwardOwnerForToken(
+	sessions cache.Cache[interface{}], contextKey, token string,
+) (string, bool) {
+	entries, err := sessions.GetAll(context.Background(), nil)
+	if err != nil {
+		return "", false
+	}
+
+	tokenKey := PortForwardPendingTokenKey(token)
+
+	for _, value := range entries {
+		pf, ok := value.(portForward)
+		if !ok || pf.contextKey != contextKey {
+			continue
+		}
+
+		for _, ownerTokenKey := range pf.ownerTokenKeys {
+			if ownerTokenKey == tokenKey {
+				return pf.cacheKey, true
+			}
+		}
+	}
+
+	return "", false
+}
+
 func requestToken(r *http.Request) (string, error) {
 	if headers, supplied := r.Header["Authorization"]; supplied {
 		if len(headers) != 1 {
@@ -203,6 +298,9 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 		return
 	}
 
+	r, finishPending := registerPendingPortForward(r, contextKey, token)
+	defer finishPending()
+
 	if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
 		logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
 		http.Error(w, "authentication required", http.StatusUnauthorized)
@@ -274,6 +372,9 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 	}
 
 	cacheKey := portForwardOwnerKey(contextKey, authority, user)
+	if r.Method == http.MethodPost || token != "" {
+		AssociatePortForwardOwnerToken(sessions, contextKey, cacheKey, token)
+	}
 
 	switch r.Method {
 	case http.MethodPost:

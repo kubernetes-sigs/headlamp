@@ -85,6 +85,15 @@ describe('configSlice storage initialization', () => {
     expect(initialState.settings.useEvict).toBe(false);
   });
 
+  it('preserves an explicit none auto-connect policy as a user choice', async () => {
+    localStorage.setItem('settings', JSON.stringify({ autoConnectPolicy: 'none' }));
+
+    const { initialState } = await import('./configSlice');
+
+    expect(initialState.settings.autoConnectPolicy).toBe('none');
+    expect(initialState.userSettings?.autoConnectPolicy).toBe('none');
+  });
+
   it('falls back to default timezone when stored timezone is an invalid IANA string', async () => {
     localStorage.setItem(
       'settings',

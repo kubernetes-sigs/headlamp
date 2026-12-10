@@ -174,6 +174,15 @@ func (c *HeadlampConfig) handleAccessibleNamespaces(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Register before client setup so a disconnect can cancel work even while
+	// client construction is blocked. Discover still registers its own
+	// singleflight run once setup completes.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), c.namespaceDiscoveryTimeout())
+	trackedCtx, release := namespaceDiscoverer.Track(ctx, nsdiscovery.CacheKey(contextKey, token))
+
+	defer cancel()
+	defer release()
+
 	lister, userClient, err := accessibleNamespacesClients(kContext, token, c.namespaceDiscoveryQPS())
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err, "creating discovery clients")
@@ -184,12 +193,11 @@ func (c *HeadlampConfig) handleAccessibleNamespaces(w http.ResponseWriter, r *ht
 
 	// Detach from the request so a cancelled caller does not fail other callers
 	// sharing the same in-flight discovery.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), c.namespaceDiscoveryTimeout())
-	defer cancel()
-
-	result, err := namespaceDiscoverer.Discover(ctx, nsdiscovery.CacheKey(contextKey, token), lister, userClient)
+	result, err := namespaceDiscoverer.Discover(
+		trackedCtx, nsdiscovery.CacheKey(contextKey, token), lister, userClient,
+	)
 	if err != nil {
-		writeAccessibleNamespacesError(ctx, w, clusterName, err)
+		writeAccessibleNamespacesError(trackedCtx, w, clusterName, err)
 		return
 	}
 

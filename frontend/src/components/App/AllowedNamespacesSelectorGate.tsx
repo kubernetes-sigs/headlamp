@@ -25,6 +25,10 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../helpers/clusterAutoConnect';
+import {
   getDiscoveryGeneration,
   loadClusterSettings,
   loadResolvedAllowedNamespaces,
@@ -42,8 +46,6 @@ import {
 } from '../../lib/k8s/allowedNamespacesContext';
 import { useTypedSelector } from '../../redux/hooks';
 import { Loader } from '../common';
-
-const NO_CLUSTERS: string[] = [];
 
 /** Result state for a single allowed namespace selector. */
 interface SelectorResolution {
@@ -142,6 +144,7 @@ export function AllowedNamespacesSelectorProvider({
   const [resolutions, setResolutions] = useState<Record<string, SelectorResolution>>({});
   const [discovered, setDiscovered] = useState<Record<string, DiscoveryResolution>>({});
   const [requestedClusters, setRequestedClusters] = useState<Record<string, number>>({});
+  useClusterConnectionRevision([...clusters, ...Object.keys(requestedClusters)]);
   const registerCluster = useCallback((cluster: string) => {
     setRequestedClusters(current => {
       const count = Object.prototype.hasOwnProperty.call(current, cluster) ? current[cluster] : 0;
@@ -177,10 +180,20 @@ export function AllowedNamespacesSelectorProvider({
     );
   }, []);
 
-  const allClusters = [...new Set([...clusters, ...Object.keys(requestedClusters)])].sort();
+  const activeProviderClusters = clusters.filter(
+    cluster => !getClusterConnectionSignal(cluster).aborted
+  );
+  const activeClusters = [
+    ...new Set([
+      ...activeProviderClusters,
+      ...Object.keys(requestedClusters).filter(
+        cluster => !getClusterConnectionSignal(cluster).aborted
+      ),
+    ]),
+  ].sort();
   const getSettingsSnapshot = () =>
     JSON.stringify(
-      allClusters.map(cluster => {
+      activeClusters.map(cluster => {
         const settings = loadClusterSettings(cluster);
         const selector = settings.allowedNamespacesSelector?.trim() || '';
         const cache = selector ? loadResolvedAllowedNamespaces(cluster) : null;
@@ -198,7 +211,7 @@ export function AllowedNamespacesSelectorProvider({
     getSettingsSnapshot
   );
   const resolutionKeys = Object.fromEntries(
-    allClusters.map((cluster): [string, string | null] => {
+    activeClusters.map((cluster): [string, string | null] => {
       const selector = (loadClusterSettings(cluster).allowedNamespacesSelector || '').trim();
       const cache = selector ? loadResolvedAllowedNamespaces(cluster) : null;
       const cachedResultKey =
@@ -216,7 +229,7 @@ export function AllowedNamespacesSelectorProvider({
     })
   );
   const discoveryKeys = Object.fromEntries(
-    allClusters.map((cluster): [string, string | null] => [
+    activeClusters.map((cluster): [string, string | null] => [
       cluster,
       shouldDiscoverNamespaces(cluster, discoveryEnabled)
         ? discovered[cluster]?.generation === discoveryGeneration
@@ -226,11 +239,11 @@ export function AllowedNamespacesSelectorProvider({
     ])
   );
   // On-demand clusters must not unmount the route that registered them.
-  const selectorWaiting = clusters.some(cluster => resolutionKeys[cluster] === null);
+  const selectorWaiting = activeProviderClusters.some(cluster => resolutionKeys[cluster] === null);
   const discoveryPendingKey = JSON.stringify(
-    clusters.filter(cluster => discoveryKeys[cluster] === null)
+    activeProviderClusters.filter(cluster => discoveryKeys[cluster] === null)
   );
-  const clustersKey = JSON.stringify(clusters);
+  const clustersKey = JSON.stringify(activeProviderClusters);
   const discoveryPendingClusters = useMemo(
     () => JSON.parse(discoveryPendingKey) as string[],
     [discoveryPendingKey]
@@ -251,20 +264,16 @@ export function AllowedNamespacesSelectorProvider({
     [registerCluster, waiting, discoveryWaiting, contextClusters, discoveryPendingClusters]
   );
 
-  // Keep one return shape regardless of how many clusters there are. Swapping
-  // the element type at this slot would remount `children` the moment the
-  // cluster list goes from empty to populated (e.g. while cluster
-  // configuration is still loading).
   return (
     <AllowedNamespacesSelectorContext.Provider value={selectorContext}>
-      {allClusters.map(cluster => (
+      {activeClusters.map(cluster => (
         <AllowedNamespacesSelectorResolver
           key={cluster}
           cluster={cluster}
           onResolved={onResolved}
         />
       ))}
-      {allClusters.map(cluster => (
+      {activeClusters.map(cluster => (
         <AccessibleNamespacesResolver
           key={cluster}
           cluster={cluster}
@@ -281,10 +290,7 @@ export function AllowedNamespacesSelectorProvider({
 
 /**
  * Gates the initial route render, then preserves mounted content during selector refresh.
- * Namespace discovery for a new identity always holds content back. A cluster that joins
- * after the content mounted only waits for its first discovery, so the content stays
- * mounted; consumers leave it out of their queries meanwhile (see
- * {@link useDiscoveryPendingClusters}).
+ * Namespace discovery for a new identity always holds content back.
  */
 export default function AllowedNamespacesSelectorGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -315,13 +321,10 @@ export default function AllowedNamespacesSelectorGate({ children }: { children: 
   );
 }
 
+const NO_CLUSTERS: string[] = [];
+
 /**
- * Clusters of the nearest selector provider whose namespace discovery has no result yet.
- * Until it has, their requests would not be limited to the discovered namespaces, so
- * consumers that stay mounted while such a cluster joins must not query it and should treat
- * its data as still loading.
- *
- * @returns The pending clusters, empty outside a provider.
+ * Returns clusters whose namespace discovery is currently pending.
  */
 export function useDiscoveryPendingClusters(): string[] {
   return useContext(AllowedNamespacesSelectorContext)?.discoveryPendingClusters ?? NO_CLUSTERS;

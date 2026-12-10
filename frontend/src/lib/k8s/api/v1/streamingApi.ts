@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getClusterConnectionSignal } from '../../../../helpers/clusterAutoConnect';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
@@ -65,6 +66,8 @@ export function streamResult<T extends KubeObjectInterface>(
   let isCancelled = false;
   let socket: ReturnType<typeof stream>;
   const clusterName = cluster || getCluster() || '';
+  const connectionSignal = getClusterConnectionSignal(clusterName);
+  connectionSignal.addEventListener('abort', cancel, { once: true });
 
   if (isDebugVerbose('k8s/apiProxy@streamResult')) {
     console.debug('k8s/apiProxy@streamResult', { url, name, queryParams });
@@ -76,11 +79,13 @@ export function streamResult<T extends KubeObjectInterface>(
 
   async function run() {
     try {
+      connectionSignal.throwIfAborted();
       const item = await clusterRequest(`${url}/${name}` + asQuery(queryParams), {
         cluster: clusterName,
+        signal: connectionSignal,
       });
 
-      if (isCancelled) return;
+      if (isCancelled || connectionSignal.aborted) return;
 
       if (isDebugVerbose('k8s/apiProxy@streamResult run cb(item)')) {
         console.debug('k8s/apiProxy@streamResult run cb(item)', { item });
@@ -95,8 +100,13 @@ export function streamResult<T extends KubeObjectInterface>(
         url +
         asQuery({ ...queryParams, ...{ watch: '1', fieldSelector: `metadata.name=${name}` } });
 
-      socket = stream(watchUrl, (x: any) => cb(x.object), { isJson: true, cluster: clusterName });
+      socket = stream(watchUrl, (x: any) => cb(x.object), {
+        isJson: true,
+        cluster: clusterName,
+        signal: connectionSignal,
+      });
     } catch (err) {
+      if (connectionSignal.aborted) return;
       console.error('Error in api request', { err, url });
       // @todo: sometimes errCb is {}, the typing for apiProxy needs improving.
       //        See https://github.com/kinvolk/headlamp/pull/833
@@ -107,6 +117,7 @@ export function streamResult<T extends KubeObjectInterface>(
   function cancel() {
     if (isCancelled) return;
     isCancelled = true;
+    connectionSignal.removeEventListener('abort', cancel);
 
     if (socket) socket.cancel();
   }
@@ -163,6 +174,8 @@ export function streamResultsForCluster(
   const results: Record<string, any> = {};
   let isCancelled = false;
   let socket: ReturnType<typeof stream>;
+  const connectionSignal = getClusterConnectionSignal(clusterName);
+  connectionSignal.addEventListener('abort', cancel, { once: true });
 
   if (isDebugVerbose('k8s/apiProxy@streamResults')) {
     console.debug('k8s/apiProxy@streamResults', { url, queryParams });
@@ -180,11 +193,13 @@ export function streamResultsForCluster(
 
   async function run() {
     try {
+      connectionSignal.throwIfAborted();
       const { kind, items, metadata } = await clusterRequest(url + asQuery(queryParams), {
         cluster: clusterName,
+        signal: connectionSignal,
       });
 
-      if (isCancelled) return;
+      if (isCancelled || connectionSignal.aborted) return;
 
       add(items, kind);
 
@@ -194,8 +209,13 @@ export function streamResultsForCluster(
       const watchUrl =
         url +
         asQuery({ ...queryParams, ...{ watch: '1', resourceVersion: metadata.resourceVersion } });
-      socket = stream(watchUrl, update, { isJson: true, cluster: clusterName });
+      socket = stream(watchUrl, update, {
+        isJson: true,
+        cluster: clusterName,
+        signal: connectionSignal,
+      });
     } catch (err) {
+      if (connectionSignal.aborted) return;
       console.error('Error in api request', { err, url });
       if (errCb && typeof errCb === 'function') {
         errCb(err as ApiError, cancel);
@@ -206,6 +226,7 @@ export function streamResultsForCluster(
   function cancel() {
     if (isCancelled) return;
     isCancelled = true;
+    connectionSignal.removeEventListener('abort', cancel);
 
     if (socket) socket.cancel();
   }
@@ -313,6 +334,7 @@ export interface StreamArgs {
   stdout?: boolean;
   stderr?: boolean;
   cluster?: string;
+  signal?: AbortSignal;
 }
 
 /**
@@ -329,7 +351,13 @@ export interface StreamArgs {
 export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs) {
   let connection: StreamConnection | null = null;
   let isCancelled = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const { failCb, cluster = '' } = args;
+  const clusterName = cluster || getCluster() || '';
+  const clusterSignal = getClusterConnectionSignal(clusterName);
+  const connectionSignal = args.signal
+    ? AbortSignal.any([args.signal, clusterSignal])
+    : clusterSignal;
   // We only set reconnectOnFailure as true by default if the failCb has not been provided.
   const { isJson = false, additionalProtocols, connectCb, reconnectOnFailure = !failCb } = args;
 
@@ -337,6 +365,7 @@ export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs)
     console.debug('k8s/apiProxy@stream', { url, args });
   }
 
+  connectionSignal.addEventListener('abort', cancel, { once: true });
   connect();
 
   return { cancel, getSocket };
@@ -346,33 +375,52 @@ export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs)
   }
 
   function cancel() {
-    if (connection) connection.close();
     isCancelled = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = undefined;
+    connectionSignal.removeEventListener('abort', cancel);
+    if (connection) connection.close();
   }
 
   async function connect() {
+    if (isCancelled || connectionSignal.aborted) return;
     if (connectCb) connectCb();
     try {
-      connection = await connectStream(url, cb, onFail, isJson, additionalProtocols, cluster);
+      const nextConnection = await connectStream(
+        url,
+        cb,
+        onFail,
+        isJson,
+        additionalProtocols,
+        clusterName,
+        connectionSignal
+      );
+      if (isCancelled || connectionSignal.aborted) {
+        nextConnection.close();
+        return;
+      }
+      connection = nextConnection;
     } catch (error) {
+      if (isCancelled || connectionSignal.aborted) return;
       console.error('Error connecting stream:', error);
       onFail();
     }
   }
 
   function retryOnFail() {
-    if (isCancelled) return;
+    if (isCancelled || connectionSignal.aborted) return;
 
     if (reconnectOnFailure) {
       if (isDebugVerbose('k8s/apiProxy@stream retryOnFail')) {
         console.debug('k8s/apiProxy@stream retryOnFail', 'Reconnecting in 3 seconds', { url });
       }
 
-      setTimeout(connect, 3000);
+      retryTimer = setTimeout(connect, 3000);
     }
   }
 
   function onFail() {
+    if (isCancelled || connectionSignal.aborted) return;
     if (!!failCb) {
       failCb();
     }
@@ -401,12 +449,14 @@ export async function connectStream<T>(
   onFail: () => void,
   isJson: boolean,
   additionalProtocols: string[] = [],
-  cluster = ''
+  cluster = '',
+  signal?: AbortSignal
 ): Promise<StreamConnection> {
   return connectStreamWithParams(path, cb, onFail, {
     isJson,
     cluster: cluster || getCluster() || '',
     additionalProtocols,
+    signal,
   });
 }
 
@@ -420,6 +470,7 @@ interface StreamParams {
   isJson?: boolean;
   /** Additional WebSocket protocols to use when connecting. */
   additionalProtocols?: string[];
+  signal?: AbortSignal;
 }
 
 /**
@@ -445,7 +496,7 @@ export async function connectStreamWithParams<T>(
   onFail: () => void,
   params?: StreamParams
 ): Promise<StreamConnection> {
-  const { isJson = false, additionalProtocols = [], cluster = '' } = params || {};
+  const { isJson = false, additionalProtocols = [], cluster = '', signal } = params || {};
   let isClosing = false;
 
   const userID = getUserIdFromLocalStorage();
@@ -461,7 +512,9 @@ export async function connectStreamWithParams<T>(
   if (cluster) {
     fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
     try {
+      signal?.throwIfAborted();
       const kubeconfig = await findKubeconfigByClusterName(cluster);
+      signal?.throwIfAborted();
 
       if (kubeconfig !== null) {
         protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
@@ -475,6 +528,7 @@ export async function connectStreamWithParams<T>(
     }
   }
 
+  signal?.throwIfAborted();
   let socket: WebSocket | null = null;
   try {
     socket = new WebSocket(url, protocols);

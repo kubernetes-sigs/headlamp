@@ -28,6 +28,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
@@ -40,6 +41,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -253,6 +255,81 @@ func TestAccessibleNamespacesInvalidUserToken(t *testing.T) {
 	rr := getAccessibleNamespaces(router, "wrong-token")
 
 	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+}
+
+//nolint:funlen // Keeps the blocked setup and disconnect race deterministic.
+func TestDisconnectCancelsNamespaceDiscoveryDuringClientSetup(t *testing.T) {
+	router := setupAccessibleNamespacesTestWithConfig(
+		t, true, kubeconfig.InCluster, "https://unused.invalid",
+		func(config *HeadlampConfig) {
+			config.Cache = cache.New[interface{}]()
+		},
+		"team-a",
+	)
+	clientSetupStarted := make(chan struct{})
+	releaseClientSetup := make(chan struct{})
+
+	oldUserClientFactory := newUserClient
+	oldListerFactory := newServiceAccountClient
+
+	serviceAccountClientMu.Lock()
+	serviceAccountClient = nil
+	serviceAccountClientMu.Unlock()
+
+	newUserClient = func(
+		*kubeconfig.Context, string, float64,
+	) (kubernetes.Interface, error) {
+		close(clientSetupStarted)
+		<-releaseClientSetup
+
+		return fake.NewClientset(), nil
+	}
+
+	var listCalls atomic.Int32
+
+	newServiceAccountClient = func() (kubernetes.Interface, error) {
+		client := fake.NewClientset()
+		client.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			listCalls.Add(1)
+
+			return true, &corev1.NamespaceList{}, nil
+		})
+
+		return client, nil
+	}
+
+	t.Cleanup(func() {
+		newUserClient = oldUserClientFactory
+		newServiceAccountClient = oldListerFactory
+	})
+
+	discoveryDone := make(chan *httptest.ResponseRecorder, 1)
+
+	go func() {
+		discoveryDone <- getAccessibleNamespaces(router, accessibleNamespacesUserToken)
+	}()
+
+	<-clientSetupStarted
+
+	disconnect := httptest.NewRequestWithContext(
+		t.Context(), http.MethodDelete, "/clusters/main/connection", nil,
+	)
+	disconnect.Header.Set("Authorization", "Bearer "+accessibleNamespacesUserToken)
+
+	disconnectRecorder := httptest.NewRecorder()
+	router.ServeHTTP(disconnectRecorder, disconnect)
+
+	require.Equal(t, http.StatusOK, disconnectRecorder.Code, disconnectRecorder.Body.String())
+
+	close(releaseClientSetup)
+
+	select {
+	case recorder := <-discoveryDone:
+		assert.Equal(t, http.StatusGatewayTimeout, recorder.Code)
+		assert.Zero(t, listCalls.Load(), "disconnected setup must not start namespace discovery")
+	case <-time.After(time.Second):
+		t.Fatal("namespace discovery did not stop after client setup")
+	}
 }
 
 func TestAccessibleNamespacesErrorStatus(t *testing.T) {

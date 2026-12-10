@@ -27,6 +27,11 @@ import React, {
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import {
+  connectCluster,
+  isClusterTeardownPending,
+  useAutoConnectClusters,
+} from '../../helpers/clusterAutoConnect';
 import { useClustersConf } from '../../lib/k8s';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import ResourceQuota from '../../lib/k8s/resourceQuota';
@@ -40,10 +45,8 @@ import {
   ProjectDetailsTab,
   ProjectOverviewSection,
 } from '../../redux/projectsSlice';
+import { useSetting } from '../../settings/useAdminSettings';
 import { Activity } from '../activity/Activity';
-import AllowedNamespacesSelectorGate, {
-  AllowedNamespacesSelectorProvider,
-} from '../App/AllowedNamespacesSelectorGate';
 import { ButtonStyle, EditButton, EditorDialog, Loader, StatusLabel } from '../common';
 import Link from '../common/Link';
 import ResourceTable from '../common/Resource/ResourceTable';
@@ -101,43 +104,68 @@ const DEFAULT_TABS: Record<string, ProjectDetailsTab> = {
   },
 };
 
-function ProjectDetailsPage() {
+export default function ProjectDetails() {
   const { t } = useTranslation();
   const { name } = useParams<ProjectDetailsParams>();
+  const clusterConf = useClustersConf();
+  const clusterNames = useMemo(
+    () => Object.values(clusterConf ?? {}).map(cluster => cluster.name),
+    [clusterConf]
+  );
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const { connect, connectedClusters } = useAutoConnectClusters(
+    clusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
   const { project, isLoading: isProjectLoading } = useProject(name);
 
   const pluginApiResources = useTypedSelector(state => state.projects.apiResources);
 
-  if (isProjectLoading || !project || !name) {
+  if (isProjectLoading) {
     return <Loader title={t('Loading')} />;
   }
+  const disconnectedClusters = clusterNames.filter(cluster => !connectedClusters.has(cluster));
+  if (name && (!project || project.clusters.length === 0) && disconnectedClusters.length > 0) {
+    return (
+      <Box sx={{ display: 'grid', gap: 2, p: 3 }}>
+        <Typography>{t('Select clusters')}</Typography>
+        {disconnectedClusters.map(clusterName => (
+          <Button key={clusterName} onClick={() => connect(clusterName)} variant="outlined">
+            {t('Connect')} {clusterName}
+          </Button>
+        ))}
+      </Box>
+    );
+  }
+  if (!project || !name) {
+    return <Loader title={t('Loading')} />;
+  }
+
+  const connectionControls =
+    disconnectedClusters.length > 0 ? (
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+        <Typography>{t('Clusters')}</Typography>
+        {disconnectedClusters.map(clusterName => (
+          <Button
+            key={clusterName}
+            onClick={() => connect(clusterName)}
+            size="small"
+            variant="outlined"
+          >
+            {t('Connect')} {clusterName}
+          </Button>
+        ))}
+      </Box>
+    ) : null;
+
   // Key forces remount when project name or plugin resource list changes,
   // which is required because useProjectItems → useKubeLists calls hooks
   // per resource in a loop (the array length must stay stable per mount).
-  return <ProjectDetailsContent key={`${name}-${pluginApiResources.length}`} project={project} />;
-}
-
-/**
- * Resolves configured namespace selectors before querying the project details.
- *
- * @returns The gated project details page.
- */
-export default function ProjectDetails() {
-  const { t } = useTranslation();
-  const clusterConf = useClustersConf();
-
-  if (clusterConf === null) {
-    return <Loader title={t('Loading')} />;
-  }
-
-  const clusters = Object.values(clusterConf).map(cluster => cluster.name);
-
   return (
-    <AllowedNamespacesSelectorProvider clusters={clusters}>
-      <AllowedNamespacesSelectorGate>
-        <ProjectDetailsPage />
-      </AllowedNamespacesSelectorGate>
-    </AllowedNamespacesSelectorProvider>
+    <>
+      {connectionControls}
+      <ProjectDetailsContent key={`${name}-${pluginApiResources.length}`} project={project} />
+    </>
   );
 }
 
@@ -446,10 +474,39 @@ const ProjectDetailsContext = createContext<
  */
 export function ProjectDetailsContent({ project }: { project: ProjectDefinition }) {
   const { t } = useTranslation();
+  const clusterKey = useMemo(
+    () => JSON.stringify([...project.clusters].sort()),
+    [project.clusters]
+  );
+  const [readyClusterKey, setReadyClusterKey] = useState(() =>
+    project.clusters.some(isClusterTeardownPending) ? '' : clusterKey
+  );
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all(project.clusters.map(connectCluster)).then(() => {
+      if (active) {
+        setReadyClusterKey(clusterKey);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [clusterKey, project.clusters]);
+
+  if (readyClusterKey !== clusterKey) {
+    return <Loader title={t('Connecting…')} />;
+  }
+
+  return <ProjectDetailsContentInner project={project} />;
+}
+
+function ProjectDetailsContentInner({ project }: { project: ProjectDefinition }) {
+  const { t } = useTranslation();
   const registeredTabs = useTypedSelector(state => state.projects.detailsTabs);
   const customDeleteButton = useTypedSelector(state => state.projects.projectDeleteButton);
   const registeredHeaderActions = useTypedSelector(state => state.projects.headerActions);
-
   const [DeleteButton, setDeleteButton] = useState<
     (p: { project: ProjectDefinition; buttonStyle?: ButtonStyle }) => ReactNode
   >(() => ProjectDeleteButton);
