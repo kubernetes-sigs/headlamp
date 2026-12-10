@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getClusterConnectionSignal } from '../../../../helpers/clusterAutoConnect';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
 import type { ApiError } from './ApiError';
@@ -49,17 +50,24 @@ export async function nodeSummaryStats(
     return () => {};
   }
 
-  const handle = setInterval(getNodeSummaryStats, 10000);
   const clusterName = cluster || getCluster() || '';
+  const connectionSignal = getClusterConnectionSignal(clusterName);
+  let handle: ReturnType<typeof setInterval> | undefined;
+  let pollingStopped = false;
+  const signalCancel = () => cancel();
+  connectionSignal.addEventListener('abort', signalCancel, { once: true });
 
   async function getNodeSummaryStats() {
+    if (pollingStopped || connectionSignal.aborted) return;
     try {
       const summary: KubeNodeSummaryStats = await clusterFetch(
         `/api/v1/nodes/${encodeURIComponent(nodeName)}/proxy/stats/summary`,
-        { cluster: clusterName }
+        { cluster: clusterName, signal: connectionSignal }
       ).then(response => response.json());
+      if (connectionSignal.aborted) return;
       onStats(summary);
     } catch (err) {
+      if (connectionSignal.aborted) return;
       if (isDebugVerbose('k8s/apiProxy@nodeSummaryStats')) {
         console.debug('k8s/apiProxy@nodeSummaryStats', { err, nodeName });
       }
@@ -71,10 +79,18 @@ export async function nodeSummaryStats(
   }
 
   function cancel() {
-    clearInterval(handle);
+    if (pollingStopped) return;
+    pollingStopped = true;
+    connectionSignal.removeEventListener('abort', signalCancel);
+    if (handle) clearInterval(handle);
   }
 
-  getNodeSummaryStats();
+  if (!connectionSignal.aborted) {
+    handle = setInterval(getNodeSummaryStats, 10000);
+    getNodeSummaryStats();
+  } else {
+    cancel();
+  }
 
   return cancel;
 }

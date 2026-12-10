@@ -22,7 +22,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import Link from '@mui/material/Link';
 import { styled } from '@mui/material/styles';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
@@ -30,6 +30,7 @@ import {
   getTrustedBackstageOrigins,
   setupBackstageMessageReceiver,
 } from '../../helpers/backstageMessageReceiver';
+import { useAutoConnectClusters } from '../../helpers/clusterAutoConnect';
 import { isBackstage } from '../../helpers/isBackstage';
 import { getCluster } from '../../lib/cluster';
 import { getSelectedClusters } from '../../lib/cluster';
@@ -109,13 +110,60 @@ export default function Layout({}: LayoutProps) {
   const isFullWidth = useTypedSelector(state => state.ui.isFullWidth);
   const { t } = useTranslation();
   const allClusters = useClustersConf();
-  // Browser-stored clusters load after the server configuration. A cluster joining later
-  // could make a mounted route wait for namespace discovery again and lose its state.
-  const areStatelessClustersLoading = useTypedSelector(
-    state => state.config.isDynamicClusterEnabled && state.config.statelessClusters === null
+  const location = useLocation();
+  const cluster = useCluster();
+  const selectedClusters = useSelectedClusters();
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const allClusterNames = useMemo(
+    () => Object.values(allClusters ?? {}).map(item => item.name),
+    [allClusters]
   );
+  const { connectAndWait, connectedClusters } = useAutoConnectClusters(
+    allClusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
+  const { pathname } = location;
+  const configuredClusters = useMemo(
+    () => (pathname.startsWith('/project/') ? Object.keys(allClusters || {}) : []),
+    [allClusters, pathname]
+  );
+  const openClusterNames = useMemo(
+    () => [...new Set([...(cluster ? [cluster] : []), ...selectedClusters].filter(Boolean))],
+    [cluster, selectedClusters]
+  );
+  const openClusterKey = useMemo(
+    () => JSON.stringify([...openClusterNames].sort()),
+    [openClusterNames]
+  );
+  const [readyOpenClusterKey, setReadyOpenClusterKey] = useState('');
 
-  useClusterDefinedSettings();
+  useEffect(() => {
+    let active = true;
+    void Promise.all(openClusterNames.map(connectAndWait)).then(() => {
+      if (active) {
+        setReadyOpenClusterKey(openClusterKey);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [connectAndWait, openClusterKey, openClusterNames]);
+  const openClustersReady = openClusterNames.length === 0 || readyOpenClusterKey === openClusterKey;
+
+  useEffect(() => {
+    const trayClusterNames = [
+      ...new Set(
+        [...connectedClusters].map(clusterName => {
+          const cluster = allClusters?.[clusterName];
+          return cluster?.meta_data?.originalName || cluster?.name || clusterName;
+        })
+      ),
+    ];
+    window.desktopApi?.send?.('connected-clusters-changed', trayClusterNames);
+  }, [allClusters, connectedClusters]);
+
+  useClusterDefinedSettings(connectedClusters);
 
   // Bridge the admin theme to the active theme state. CLI forceTheme has
   // precedence and is applied via applyBackendThemeConfig. A restricted admin
@@ -170,7 +218,6 @@ export default function Layout({}: LayoutProps) {
     }
   }, [dispatch, error, isThemeConfigReady]);
 
-  const cluster = useCluster();
   useEffect(() => {
     if (cluster) {
       const saved = getSavedNamespaces(cluster);
@@ -199,9 +246,9 @@ export default function Layout({}: LayoutProps) {
     }
   }, [backstageOrigin]);
 
-  const selectedClusters = useSelectedClusters();
-  const { pathname } = useLocation();
-  const clustersToResolve = [...new Set([cluster || '', ...selectedClusters].filter(Boolean))];
+  const clustersToResolve = [
+    ...new Set([...configuredClusters, cluster || '', ...selectedClusters].filter(Boolean)),
+  ].filter(clusterName => connectedClusters.has(clusterName));
 
   const urlClusters = getSelectedClusters();
   const clustersNotInURL =
@@ -216,16 +263,6 @@ export default function Layout({}: LayoutProps) {
   const panels = useUIPanelsGroupedBySide();
 
   if (!arePluginsLoaded || !isThemeConfigReady) {
-    return <Loader title={t('Loading')} color="inherit" style={{ color: 'GrayText' }} />;
-  }
-
-  // Selector-dependent routes stay unmounted until cluster configuration
-  // arrives. A failed initial fetch never sets it, so report the failure
-  // instead of loading indefinitely; the periodic refetch can still recover.
-  if (allClusters === null || areStatelessClustersLoading) {
-    if (allClusters === null && error) {
-      return <ErrorPage message={<Trans>Failed to connect to the backend</Trans>} error={error} />;
-    }
     return <Loader title={t('Loading')} color="inherit" style={{ color: 'GrayText' }} />;
   }
 
@@ -266,7 +303,7 @@ export default function Layout({}: LayoutProps) {
   }
 
   return (
-    <AllowedNamespacesSelectorProvider clusters={clustersToResolve}>
+    <AllowedNamespacesSelectorProvider clusters={openClustersReady ? clustersToResolve : []}>
       <Link
         href="#main"
         sx={{
@@ -333,19 +370,19 @@ export default function Layout({}: LayoutProps) {
                 <Div />
                 <Container {...containerProps} sx={{ height: '100%' }}>
                   <NavigationTabs />
-                  {/* The key only derives from the URL, never from cluster
-                      configuration, so config arriving does not remount routes. */}
-                  <AllowedNamespacesSelectorGate
-                    key={JSON.stringify([pathname, [...clustersToResolve].sort()])}
-                  >
-                    <RouteSwitcher
-                      requiresToken={() => {
-                        const clusterName = getCluster() || '';
-                        const cluster = clusters ? clusters[clusterName] : undefined;
-                        return cluster?.useToken === undefined || cluster?.useToken;
-                      }}
-                    />
-                  </AllowedNamespacesSelectorGate>
+                  {openClustersReady ? (
+                    <AllowedNamespacesSelectorGate key={pathname}>
+                      <RouteSwitcher
+                        requiresToken={() => {
+                          const clusterName = getCluster() || '';
+                          const cluster = clusters ? clusters[clusterName] : undefined;
+                          return cluster?.useToken === undefined || cluster?.useToken;
+                        }}
+                      />
+                    </AllowedNamespacesSelectorGate>
+                  ) : (
+                    <Loader title={t('Connecting…')} />
+                  )}
                 </Container>
               </Box>
             </Main>

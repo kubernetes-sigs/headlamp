@@ -14,22 +14,34 @@
  * limitations under the License.
  */
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { onTestFinished, vi } from 'vitest';
+import { vi } from 'vitest';
+import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
-import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
-import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
-import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
+import {
+  CreateNew,
+  resetProjectYamlDraft,
+  splitKubernetesResources,
+} from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
-const { apply, push, namespaces, pendingClusters, capturedTableColumns } = vi.hoisted(() => ({
+const {
+  apply,
+  queryFetch,
+  push,
+  namespaces,
+  connectionSignal,
+  shouldDiscoverNamespaces,
+  capturedTableColumns,
+} = vi.hoisted(() => ({
   apply: vi.fn(),
+  queryFetch: vi.fn(),
   push: vi.fn(),
   namespaces: vi.fn(),
-  pendingClusters: vi.fn((): string[] => []),
+  connectionSignal: vi.fn(),
+  shouldDiscoverNamespaces: vi.fn(),
   capturedTableColumns: [] as Array<{
     id: string;
     accessorFn?: (item: KubeObjectInterface) => unknown;
@@ -37,6 +49,23 @@ const { apply, push, namespaces, pendingClusters, capturedTableColumns } = vi.ho
   }>,
 }));
 
+vi.mock('../../helpers/clusterAutoConnect', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../helpers/clusterAutoConnect')>()),
+  getClusterConnectionSignal: connectionSignal,
+}));
+vi.mock('../../lib/k8s/api/v2/useKubeObjectList', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>()),
+  kubeObjectListQuery: () => ({
+    queryKey: ['test-project-namespaces'],
+    queryFn: async () => ({ items: [] }),
+  }),
+}));
+vi.mock('@tanstack/react-query', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({
+    fetchQuery: queryFetch,
+  }),
+}));
 vi.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'cluster-a': { name: 'cluster-a' } }),
 }));
@@ -50,10 +79,7 @@ vi.mock('../../lib/k8s/namespace', async importOriginal => {
   };
 });
 vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
-vi.mock('../App/AllowedNamespacesSelectorGate', async importOriginal => ({
-  ...(await importOriginal<typeof import('../App/AllowedNamespacesSelectorGate')>()),
-  useDiscoveryPendingClusters: pendingClusters,
-}));
+vi.mock('../../lib/k8s/accessibleNamespaces', () => ({ shouldDiscoverNamespaces }));
 vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useHistory: () => ({ push }),
@@ -110,9 +136,7 @@ metadata:
 function renderForm() {
   return render(
     <TestContext>
-      <QueryClientProvider client={new QueryClient()}>
-        <CreateNew />
-      </QueryClientProvider>
+      <CreateNew />
     </TestContext>
   );
 }
@@ -137,8 +161,11 @@ async function loadUrl(content = yaml) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  namespaces.mockReturnValue({ items: [], hasCompleteSnapshot: true });
-  pendingClusters.mockReturnValue([]);
+  queryFetch.mockResolvedValue({ list: { items: [] }, cluster: 'cluster-a' });
+  connectionSignal.mockReturnValue(new AbortController().signal);
+  shouldDiscoverNamespaces.mockReturnValue(false);
+  resetProjectYamlDraft();
+  namespaces.mockReturnValue({ items: [] });
   apply.mockResolvedValue({});
 });
 
@@ -164,7 +191,6 @@ it('blocks duplicate normalized project names from existing namespaces', () => {
       { metadata: { labels: {} } },
       { metadata: { labels: { [PROJECT_ID_LABEL]: 'New Project' } } },
     ],
-    hasCompleteSnapshot: true,
   });
   renderForm();
   fillProject();
@@ -174,75 +200,60 @@ it('blocks duplicate normalized project names from existing namespaces', () => {
   expect(apply).not.toHaveBeenCalled();
 });
 
-it.each([
-  [
-    'a namespace could not be read',
-    { items: [], hasCompleteSnapshot: true, isPartial: true },
-    true,
-  ],
-  [
-    'a cluster failed',
-    { items: [], hasCompleteSnapshot: true, isError: true, errors: [new Error('nope')] },
-    true,
-  ],
-  ['a cluster is still loading', { items: [], hasCompleteSnapshot: false }, false],
-])('does not create a project while %s', async (_case, list, showsReason) => {
-  // A namespace missing from the lookup may already carry the project ID.
-  namespaces.mockReturnValue(list);
-  renderForm();
+it('preserves a remote duplicate validation error across a form remount', async () => {
+  let finishValidation!: (value: {
+    list: { items: Array<{ metadata: { labels: Record<string, string> } }> };
+    cluster: string;
+  }) => void;
+  queryFetch.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finishValidation = resolve;
+      })
+  );
+  const form = renderForm();
   fillProject();
   await loadUrl();
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() => expect(queryFetch).toHaveBeenCalled());
+  expect(screen.getByText('Loading')).toBeInTheDocument();
 
-  const createBtn = screen.getByRole('button', { name: 'Create' });
-  expect(createBtn).toBeDisabled();
-  expect(
-    screen.queryByText(
-      "Not every namespace could be read, so the project name can't be checked for duplicates"
-    ) !== null
-  ).toBe(showsReason);
-  fireEvent.submit(createBtn.closest('form')!);
-  expect(apply).not.toHaveBeenCalled();
-});
-
-it('does not create a project while browser-stored clusters could not be loaded', async () => {
-  // A namespace in those clusters may already carry the project ID.
-  store.dispatch(setConfig({ clusters: null, isDynamicClusterEnabled: true }));
-  store.dispatch(setStatelessClustersUnavailable(true));
-  onTestFinished(() => {
-    store.dispatch(setConfig({ clusters: null, isDynamicClusterEnabled: false }));
-    store.dispatch(setStatelessClustersUnavailable(false));
+  form.unmount();
+  renderForm();
+  await act(async () => {
+    finishValidation({
+      list: { items: [{ metadata: { labels: { [PROJECT_ID_LABEL]: 'New Project' } } }] },
+      cluster: 'cluster-a',
+    });
   });
-  renderForm();
-  fillProject();
-  await loadUrl();
 
-  expect(
-    screen.getByText(
-      "Not every namespace could be read, so the project name can't be checked for duplicates"
-    )
-  ).toBeInTheDocument();
-  const createBtn = screen.getByRole('button', { name: 'Create' });
-  expect(createBtn).toBeDisabled();
-  fireEvent.submit(createBtn.closest('form')!);
+  expect(await screen.findByText('A project with this name already exists')).toBeInTheDocument();
   expect(apply).not.toHaveBeenCalled();
 });
 
-it('does not query or create while a cluster waits for namespace discovery', async () => {
-  // Its requests would not be limited to the discovered namespaces yet.
-  pendingClusters.mockReturnValue(['cluster-a']);
-  renderForm();
+it('recovers the YAML draft when the cluster disconnects during namespace discovery', async () => {
+  const connection = new AbortController();
+  connectionSignal.mockReturnValue(connection.signal);
+  shouldDiscoverNamespaces.mockReturnValue(true);
+  const form = renderForm();
   fillProject();
   await loadUrl();
 
-  expect(namespaces).toHaveBeenLastCalledWith({ clusters: [], labelSelector: PROJECT_ID_LABEL });
-  const createBtn = screen.getByRole('button', { name: 'Create' });
-  expect(createBtn).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByText('Loading')).toBeInTheDocument();
+
+  form.unmount();
+  await act(async () => {
+    connection.abort();
+  });
+
+  renderForm();
+
+  expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   expect(
-    screen.queryByText(
-      "Not every namespace could be read, so the project name can't be checked for duplicates"
-    )
-  ).not.toBeInTheDocument();
-  fireEvent.submit(createBtn.closest('form')!);
+    await screen.findByText('Not connected. Connect to load this cluster.')
+  ).toBeInTheDocument();
+  expect(queryFetch).not.toHaveBeenCalled();
   expect(apply).not.toHaveBeenCalled();
 });
 
@@ -438,6 +449,18 @@ it('creates the namespace first, reports progress, then applies resources in tha
     }),
     'cluster-a'
   );
+  expect(push).toHaveBeenCalledWith('/projects/new-project');
+});
+
+it('continues creating when namespace preflight is forbidden', async () => {
+  queryFetch.mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+  await waitFor(() => expect(apply).toHaveBeenCalledTimes(3));
   expect(push).toHaveBeenCalledWith('/projects/new-project');
 });
 

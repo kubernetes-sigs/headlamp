@@ -17,6 +17,10 @@
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import {
+  getClusterConnectionSignal,
+  useClusterConnectionRevision,
+} from '../../helpers/clusterAutoConnect';
+import {
   getDiscoveryGeneration,
   loadClusterSettings,
   setDiscoveredNamespaces,
@@ -72,14 +76,21 @@ export function accessibleNamespacesQueryOptions(
 ) {
   return {
     queryKey: accessibleNamespacesQueryKey(cluster, generation),
-    queryFn: () => fetchAccessibleNamespaces(cluster),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      fetchAccessibleNamespaces(
+        cluster,
+        AbortSignal.any([signal, getClusterConnectionSignal(cluster)])
+      ),
     enabled,
     staleTime: ACCESSIBLE_NAMESPACES_REFRESH_MS,
     refetchInterval: ACCESSIBLE_NAMESPACES_REFRESH_MS,
     // 401/403 will not change by retrying (e.g. the user is not logged in yet);
     // a token change resets discovery instead.
     retry: (failureCount: number, error: unknown) =>
-      failureCount < 1 && ![401, 403].includes((error as ApiError)?.status ?? 0),
+      failureCount < 1 &&
+      error instanceof Error &&
+      error.name !== 'AbortError' &&
+      ![401, 403].includes((error as ApiError)?.status ?? 0),
   };
 }
 
@@ -90,9 +101,10 @@ export function accessibleNamespacesQueryOptions(
  * @returns The discovery result.
  */
 export async function fetchAccessibleNamespaces(
-  cluster: string
+  cluster: string,
+  signal?: AbortSignal
 ): Promise<AccessibleNamespacesResult> {
-  const response = await clusterFetch('accessible-namespaces', { cluster });
+  const response = await clusterFetch('accessible-namespaces', { cluster, signal });
   const body = await response.json();
   return {
     status: body?.status ?? 'unsupported',
@@ -139,7 +151,9 @@ export function useAccessibleNamespaces(cluster: string): {
   namespaces: string[] | undefined;
 } {
   const discoveryEnabled = useTypedSelector(state => state.config.namespaceDiscoveryEnabled);
-  const enabled = shouldDiscoverNamespaces(cluster, discoveryEnabled);
+  useClusterConnectionRevision(cluster);
+  const connectionSignal = getClusterConnectionSignal(cluster);
+  const enabled = shouldDiscoverNamespaces(cluster, discoveryEnabled) && !connectionSignal.aborted;
   const generation = React.useSyncExternalStore(
     subscribeDiscoveredNamespaces,
     getDiscoveryGeneration

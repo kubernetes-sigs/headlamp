@@ -109,6 +109,11 @@ export interface ConfigState {
      * tutorialTooltips shows guided tooltips that help new users navigate Headlamp.
      */
     tutorialTooltips: boolean;
+    /**
+     * Controls which clusters are automatically connected to at startup:
+     * 'none' (only clusters opened by the user), 'recent', or 'all'.
+     */
+    autoConnectPolicy?: 'none' | 'recent' | 'all';
     [key: string]: any;
   };
   /**
@@ -191,6 +196,13 @@ function loadStoredSettings(): Partial<ConfigState['settings']> {
     if (isBoolean(parsedSettings.tutorialTooltips)) {
       sanitizedSettings.tutorialTooltips = parsedSettings.tutorialTooltips;
     }
+    if (
+      parsedSettings.autoConnectPolicy === 'none' ||
+      parsedSettings.autoConnectPolicy === 'recent' ||
+      parsedSettings.autoConnectPolicy === 'all'
+    ) {
+      sanitizedSettings.autoConnectPolicy = parsedSettings.autoConnectPolicy;
+    }
 
     return sanitizedSettings;
   } catch {
@@ -205,6 +217,7 @@ export const builtInSettings: Record<string, any> = {
   expandLargeGraph: false,
   useEvict: true,
   tutorialTooltips: true,
+  autoConnectPolicy: 'none',
 };
 
 /**
@@ -217,7 +230,9 @@ function withoutBuiltInValues(
 ): Partial<ConfigState['settings']> {
   return Object.fromEntries(
     Object.entries(settings).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(builtInSettings[key])
+      ([key, value]) =>
+        key === 'autoConnectPolicy' ||
+        JSON.stringify(value) !== JSON.stringify(builtInSettings[key])
     )
   );
 }
@@ -245,6 +260,7 @@ export const initialState: ConfigState = {
     expandLargeGraph: storedSettings.expandLargeGraph ?? builtInSettings.expandLargeGraph,
     useEvict: storedSettings.useEvict ?? builtInSettings.useEvict,
     tutorialTooltips: storedSettings.tutorialTooltips ?? builtInSettings.tutorialTooltips,
+    autoConnectPolicy: storedSettings.autoConnectPolicy ?? builtInSettings.autoConnectPolicy,
   },
   userSettings: storedSettings,
 };

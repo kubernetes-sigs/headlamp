@@ -65,11 +65,51 @@ describe('clusterFetch', () => {
 
   it('Successfully makes a request', async () => {
     nock(BASE_HTTP_URL).get(`/clusters/${clusterName}${testUrl}`).reply(200, mockResponse);
+    const caller = new AbortController();
+    const requestInit = { cluster: clusterName, signal: caller.signal };
 
-    const response = await clusterFetch(testUrl, { cluster: clusterName });
+    const response = await clusterFetch(testUrl, requestInit);
     const responseBody = await response.json();
 
     expect(responseBody).toEqual(mockResponse);
+    expect(requestInit.signal).toBe(caller.signal);
+  });
+
+  it('does not send a request when aborted during kubeconfig lookup', async () => {
+    let resolveLookup!: (value: string) => void;
+    (findKubeconfigByClusterName as Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveLookup = resolve;
+      })
+    );
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const controller = new AbortController();
+    const pending = clusterFetch(testUrl, {
+      cluster: clusterName,
+      signal: controller.signal,
+    });
+
+    controller.abort();
+    resolveLookup(kubeconfig);
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('does not start discovery traffic for a disconnected cluster', async () => {
+    sessionStorage.setItem(
+      'session_disconnected_clusters',
+      JSON.stringify(['disconnected-v2-cluster'])
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    await expect(
+      clusterFetch(testUrl, { cluster: 'disconnected-v2-cluster' })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it('signals a successful OIDC refresh before returning the response', async () => {

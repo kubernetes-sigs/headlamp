@@ -15,7 +15,7 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { Suspense, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   loadResolvedAllowedNamespaces,
@@ -524,6 +524,39 @@ describe('allowed namespace resolution for plugin consumers', () => {
     act(() => streams[streams.length - 1].deliver([resource]));
     expect(onList).toHaveBeenLastCalledWith([resource]);
     expect(panelUnmounted).not.toHaveBeenCalled();
+  });
+
+  it('does not gate a route while an on-demand cluster is discovering namespaces', () => {
+    namespaceLists.mockReturnValue({
+      items: [],
+      error: null,
+      isError: false,
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+    vi.mocked(shouldDiscoverNamespaces).mockImplementation(cluster => cluster === 'remote');
+    vi.mocked(useAccessibleNamespaces).mockImplementation(cluster => ({
+      isPending: cluster === 'remote',
+      namespaces: undefined,
+    }));
+
+    function Consumer() {
+      const provider = useContext(AllowedNamespacesSelectorContext);
+      useEffect(() => provider?.registerCluster('remote'), [provider]);
+      return null;
+    }
+
+    render(
+      <AllowedNamespacesSelectorProvider clusters={['selected']}>
+        <Consumer />
+        <AllowedNamespacesSelectorGate>
+          <span>route stays mounted</span>
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    expect(screen.getByText('route stays mounted')).toBeInTheDocument();
+    expect(screen.queryByText('Loading')).not.toBeInTheDocument();
   });
 
   it('rejects results and errors when a selector resolves empty while the consumer is suspended', async () => {

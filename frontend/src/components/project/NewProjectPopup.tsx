@@ -32,6 +32,7 @@ import { uniq } from 'lodash';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router';
+import { connectCluster } from '../../helpers/clusterAutoConnect';
 import { useClustersConf } from '../../lib/k8s';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { isUnverifiedNamespace } from '../../lib/k8s/api/v2/useKubeObjectList';
@@ -481,8 +482,9 @@ function ProjectFromExistingNamespace({ onBack }: { onBack: () => void }) {
           multiple
           options={clusters.map(it => it.name)}
           value={selectedClusters}
-          onChange={(e, newValue) => {
+          onChange={async (e, newValue) => {
             setSelectedClusters(newValue);
+            await Promise.all(newValue.map(clusterName => connectCluster(clusterName)));
           }}
           renderInput={params => (
             <TextField

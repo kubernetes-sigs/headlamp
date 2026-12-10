@@ -127,6 +127,13 @@ type Discoverer struct {
 	mu    sync.Mutex
 	cache map[string]cacheEntry
 	group singleflight.Group
+	// beforeGroupDo is reserved for deterministic cancellation tests.
+	beforeGroupDo func()
+
+	activeMu     sync.Mutex
+	nextActiveID uint64
+	active       map[string]map[uint64]context.CancelFunc
+	generation   map[string]uint64
 }
 
 // New returns a Discoverer with default settings.
@@ -191,17 +198,38 @@ func (d *Discoverer) Discover(
 	lister kubernetes.Interface,
 	userClient kubernetes.Interface,
 ) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
 	if result, ok := d.cached(cacheKey); ok {
 		return result, nil
 	}
 
-	value, err, _ := d.group.Do(cacheKey, func() (interface{}, error) {
-		result, err := d.discover(ctx, lister, userClient)
+	runCtx, runCancel := context.WithCancel(ctx)
+
+	runID, generation := d.registerActive(cacheKey, runCancel)
+
+	defer d.unregisterActive(cacheKey, runID)
+	defer runCancel()
+
+	if err := runCtx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	if d.beforeGroupDo != nil {
+		d.beforeGroupDo()
+	}
+
+	groupKey := fmt.Sprintf("%s:%d", cacheKey, generation)
+
+	value, err, _ := d.group.Do(groupKey, func() (interface{}, error) {
+		result, err := d.discover(runCtx, lister, userClient)
 		if err != nil {
 			return Result{}, err
 		}
 
-		d.store(cacheKey, result)
+		d.storeIfCurrent(cacheKey, generation, result)
 
 		return result, nil
 	})
@@ -210,6 +238,83 @@ func (d *Discoverer) Discover(
 	}
 
 	return value.(Result), nil
+}
+
+// Track registers namespace discovery before potentially blocking client
+// setup. Cancel stops the returned context so setup that finishes after a
+// disconnect cannot start a discovery run. The release function must be
+// called when the handler is done.
+func (d *Discoverer) Track(ctx context.Context, cacheKey string) (context.Context, func()) {
+	runCtx, runCancel := context.WithCancel(ctx)
+	runID, _ := d.registerActive(cacheKey, runCancel)
+
+	return runCtx, func() {
+		d.unregisterActive(cacheKey, runID)
+		runCancel()
+	}
+}
+
+// Cancel stops in-flight discovery for one cluster and credential identity.
+func (d *Discoverer) Cancel(cacheKey string) {
+	d.activeMu.Lock()
+
+	registrations := d.active[cacheKey]
+	generation := d.generation[cacheKey]
+
+	if len(registrations) > 0 {
+		if d.generation == nil {
+			d.generation = make(map[string]uint64)
+		}
+
+		d.generation[cacheKey]++
+	}
+
+	d.group.Forget(fmt.Sprintf("%s:%d", cacheKey, generation))
+	d.deleteCached(cacheKey)
+
+	cancels := make([]context.CancelFunc, 0, len(registrations))
+	for _, cancel := range registrations {
+		cancels = append(cancels, cancel)
+	}
+	d.activeMu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (d *Discoverer) registerActive(
+	cacheKey string,
+	cancel context.CancelFunc,
+) (id, generation uint64) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+
+	if d.active == nil {
+		d.active = make(map[string]map[uint64]context.CancelFunc)
+	}
+
+	if d.active[cacheKey] == nil {
+		d.active[cacheKey] = make(map[uint64]context.CancelFunc)
+	}
+
+	d.nextActiveID++
+	id = d.nextActiveID
+	d.active[cacheKey][id] = cancel
+
+	return id, d.generation[cacheKey]
+}
+
+func (d *Discoverer) unregisterActive(cacheKey string, id uint64) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+
+	delete(d.active[cacheKey], id)
+
+	if len(d.active[cacheKey]) == 0 {
+		delete(d.active, cacheKey)
+		delete(d.generation, cacheKey)
+	}
 }
 
 func (d *Discoverer) cached(key string) (Result, bool) {
@@ -247,6 +352,24 @@ func (d *Discoverer) store(key string, result Result) {
 	}
 
 	d.cache[key] = cacheEntry{result: result, expiresAt: now.Add(d.ttl())}
+}
+
+func (d *Discoverer) storeIfCurrent(key string, generation uint64, result Result) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+
+	if d.generation[key] != generation {
+		return
+	}
+
+	d.store(key, result)
+}
+
+func (d *Discoverer) deleteCached(key string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	delete(d.cache, key)
 }
 
 // Invalidate drops all cached results.

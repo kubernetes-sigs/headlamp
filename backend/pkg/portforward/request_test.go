@@ -3,12 +3,14 @@ package portforward
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -82,6 +84,145 @@ func portForwardTestStore(t *testing.T, upstream string) kubeconfig.ContextStore
 	}
 
 	return store
+}
+
+func TestResolvePortForwardOwnerKeyUsesUnsafeServiceAccountIdentity(t *testing.T) {
+	upstream := newPortForwardTestAPI(t)
+	tokenFile := filepath.Join(t.TempDir(), "service-account-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("alice"), 0o600))
+
+	kContext := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: upstream.server.URL, InsecureSkipTLSVerify: true},
+		KubeContext: &api.Context{Cluster: "shared", AuthInfo: "service-account"},
+		AuthInfo:    &api.AuthInfo{TokenFile: tokenFile},
+	}
+
+	key, err := ResolvePortForwardOwnerKey(t.Context(), kContext, "shared", "bob", true)
+	require.NoError(t, err)
+	require.Equal(
+		t,
+		portForwardOwnerKey("shared", kContext.Cluster, authenticationv1.UserInfo{
+			Username: "alice",
+			UID:      "alice-id",
+		}),
+		key,
+	)
+}
+
+func TestPortForwardOwnerAssociationFollowsActiveForwards(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	ownerKey := "owner-alice"
+	tokenKey := PortForwardPendingTokenKey("alice")
+	first := portForward{
+		ID: "first", Cluster: "shared", cacheKey: ownerKey,
+		contextKey: "shared", ownerTokenKeys: []string{tokenKey},
+	}
+	second := first
+	second.ownerTokenKeys = []string{tokenKey}
+	second.ID = "second"
+
+	portforwardstore(sessions, first)
+	portforwardstore(sessions, second)
+	AssociatePortForwardOwnerToken(sessions, "shared", ownerKey, "alice-refreshed")
+
+	owner, ok := PortForwardOwnerForToken(sessions, "shared", "alice-refreshed")
+	require.True(t, ok)
+	require.Equal(t, ownerKey, owner)
+
+	require.NoError(t, sessions.Delete(t.Context(), portforwardKeyGenerator(first)))
+	owner, ok = PortForwardOwnerForToken(sessions, "shared", "alice-refreshed")
+	require.True(t, ok)
+	require.Equal(t, ownerKey, owner)
+
+	require.NoError(t, sessions.Delete(t.Context(), portforwardKeyGenerator(second)))
+	_, ok = PortForwardOwnerForToken(sessions, "shared", "alice-refreshed")
+	require.False(t, ok)
+}
+
+func TestPortForwardSnapshotPreservesAssociatedTokens(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	pf := portForward{
+		mu:         &sync.Mutex{},
+		ID:         "active",
+		Cluster:    "shared",
+		cacheKey:   "owner-alice",
+		contextKey: "shared",
+		disconnect: make(chan struct{}),
+		closeChan:  make(chan struct{}),
+	}
+	portforwardstore(sessions, pf)
+	AssociatePortForwardOwnerToken(sessions, "shared", "owner-alice", "refreshed")
+
+	snapshot := pf
+	snapshot.Status = RECONNECTING
+	portforwardstore(sessions, snapshot)
+
+	owner, ok := PortForwardOwnerForToken(sessions, "shared", "refreshed")
+	require.True(t, ok)
+	require.Equal(t, "owner-alice", owner)
+}
+
+func TestConcurrentOwnerTokenAssociationsAreMerged(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	pf := portForward{
+		mu:         &sync.Mutex{},
+		ID:         "active",
+		Cluster:    "shared",
+		cacheKey:   "owner-alice",
+		contextKey: "shared",
+		disconnect: make(chan struct{}),
+		closeChan:  make(chan struct{}),
+	}
+	portforwardstore(sessions, pf)
+
+	const tokenCount = 16
+
+	var wg sync.WaitGroup
+	for index := range tokenCount {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			AssociatePortForwardOwnerToken(
+				sessions, "shared", "owner-alice", fmt.Sprintf("token-%d", index),
+			)
+		}()
+	}
+
+	wg.Wait()
+
+	for index := range tokenCount {
+		owner, ok := PortForwardOwnerForToken(
+			sessions, "shared", fmt.Sprintf("token-%d", index),
+		)
+		require.True(t, ok)
+		require.Equal(t, "owner-alice", owner)
+	}
+}
+
+func TestAssociatePortForwardOwnerTokenSkipsDisconnectedEntry(t *testing.T) {
+	sessions := cache.New[interface{}]()
+	disconnect := make(chan struct{})
+	close(disconnect)
+	pf := portForward{
+		mu:         &sync.Mutex{},
+		ID:         "disconnected",
+		Cluster:    "shared",
+		cacheKey:   "owner-alice",
+		contextKey: "shared",
+		disconnect: disconnect,
+	}
+	key := portforwardKeyGenerator(pf)
+	require.NoError(t, sessions.Set(t.Context(), key, pf))
+
+	AssociatePortForwardOwnerToken(sessions, "shared", "owner-alice", "alice")
+
+	stored, err := sessions.Get(t.Context(), key)
+	require.NoError(t, err)
+	require.Empty(t, stored.(portForward).ownerTokenKeys)
 }
 
 func TestPortForwardUnknownProvenanceRequiresDesktopTrust(t *testing.T) {
@@ -160,7 +301,7 @@ func TestPortForwardAuthenticatedOwnershipEndToEnd(t *testing.T) {
 	closed := make(chan struct{})
 	victim := portForward{
 		ID: "victim", Cluster: "shared", cacheKey: ownerKey, Pod: "private-pod",
-		Namespace: "private", Status: RUNNING, closeChan: closed,
+		Namespace: "private", Status: RUNNING, contextKey: "shared", closeChan: closed,
 	}
 	portforwardstore(sessions, victim)
 	legacy := victim
@@ -223,6 +364,10 @@ func TestPortForwardAuthenticatedOwnershipEndToEnd(t *testing.T) {
 	require.Contains(t, body, "private-pod")
 	require.NotContains(t, body, "unowned-legacy")
 	require.NotContains(t, body, ownerKey)
+
+	associatedOwner, associated := PortForwardOwnerForToken(sessions, "shared", "alice-refreshed")
+	require.True(t, associated)
+	require.Equal(t, ownerKey, associatedOwner)
 
 	status, _ = portForwardTestRequest(t, server.URL, http.MethodGet,
 		"/clusters/shared/portforward?id=victim", "alice", "")

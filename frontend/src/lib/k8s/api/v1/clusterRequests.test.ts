@@ -80,6 +80,54 @@ describe('clusterRequest transports', () => {
     expect(headers.get('X-HEADLAMP-USER-ID')).toBe('desktop-user');
   });
 
+  it('does not fetch when the caller disconnects during kubeconfig lookup', async () => {
+    let resolveLookup!: (value: string) => void;
+    vi.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveLookup = resolve;
+      })
+    );
+    const controller = new AbortController();
+    const pending = clusterRequest('/api/v1/pods', {
+      cluster: 'desktop-cluster',
+      signal: controller.signal,
+    });
+
+    controller.abort();
+    resolveLookup('encoded-kubeconfig');
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not start an ordinary request for a disconnected cluster', async () => {
+    sessionStorage.setItem(
+      'session_disconnected_clusters',
+      JSON.stringify(['disconnected-v1-cluster'])
+    );
+
+    await expect(
+      clusterRequest('/api/v1/pods', { cluster: 'disconnected-v1-cluster' })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('allows the disconnect request to reach the backend', async () => {
+    sessionStorage.setItem(
+      'session_disconnected_clusters',
+      JSON.stringify(['disconnect-endpoint-cluster'])
+    );
+    (fetch as Mock).mockResolvedValue(new Response(null, { status: 204 }));
+
+    await clusterRequest('/connection', {
+      cluster: 'disconnect-endpoint-cluster',
+      method: 'DELETE',
+      isJSON: false,
+    });
+
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('adds the backend token to requests without a cluster', async () => {
     (fetch as Mock).mockResolvedValue(
       new Response(JSON.stringify({ clusters: [] }), { status: 200 })

@@ -30,31 +30,44 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import { useQueryClient } from '@tanstack/react-query';
 import { loadAll } from 'js-yaml';
-import { Dispatch, FormEvent, SetStateAction, useMemo, useState } from 'react';
+import {
+  Dispatch,
+  FormEvent,
+  SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Trans, useTranslation } from 'react-i18next';
 import { Redirect, useHistory } from 'react-router';
+import {
+  getClusterConnectionSignal,
+  useAutoConnectClusters,
+} from '../../helpers/clusterAutoConnect';
+import {
+  hasCompletedNamespaceDiscovery,
+  subscribeDiscoveredNamespaces,
+} from '../../helpers/clusterSettings';
 import { useClustersConf } from '../../lib/k8s';
+import { shouldDiscoverNamespaces } from '../../lib/k8s/accessibleNamespaces';
 import { apply } from '../../lib/k8s/api/v1/apply';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
+import { kubeObjectListQuery } from '../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
+import { useTypedSelector } from '../../redux/hooks';
+import { useSetting } from '../../settings/useAdminSettings';
 import { ViewYaml } from '../advancedSearch/ResourceSearch';
-import AllowedNamespacesSelectorGate, {
-  AllowedNamespacesSelectorProvider,
-  useDiscoveryPendingClusters,
-} from '../App/AllowedNamespacesSelectorGate';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Table from '../common/Table';
 import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
-import {
-  getNamespaceLookupState,
-  PROJECT_ID_LABEL,
-  toKubernetesName,
-  useStatelessClustersUnavailable,
-} from './projectUtils';
+import { PROJECT_ID_LABEL, toKubernetesName } from './projectUtils';
 
 /** A YAML document that cannot be created as a Kubernetes resource, and why. */
 export interface RejectedYamlDocument {
@@ -176,6 +189,7 @@ interface FailedResource {
 
 type CreationState =
   | { stage: 'form' }
+  | { stage: 'validating' }
   | {
       stage: 'creating';
       createdResources: KubeObjectInterface[];
@@ -190,39 +204,156 @@ type CreationState =
     }
   | { stage: 'error'; error: ApiError };
 
-/**
- * Resolves configured namespace selectors on every cluster before the form
- * looks up existing project names across them.
- *
- * @returns The gated project creation form.
- */
-export function CreateNew() {
-  const clusterConf = useClustersConf();
-  const clusters = Object.values(clusterConf ?? {}).map(cluster => cluster.name);
+type ProjectYamlDraft = {
+  items: KubeObjectInterface[];
+  name: string;
+  selectedClusters: string | null;
+  creationState: CreationState;
+  errors: Record<string, string>;
+};
 
-  return (
-    <AllowedNamespacesSelectorProvider clusters={clusters}>
-      <AllowedNamespacesSelectorGate>
-        <CreateNewForm />
-      </AllowedNamespacesSelectorGate>
-    </AllowedNamespacesSelectorProvider>
-  );
+let projectYamlDraft: ProjectYamlDraft = {
+  items: [],
+  name: '',
+  selectedClusters: null,
+  creationState: { stage: 'form' },
+  errors: {},
+};
+const projectYamlDraftListeners = new Set<() => void>();
+
+function subscribeProjectYamlDraft(listener: () => void) {
+  projectYamlDraftListeners.add(listener);
+  return () => projectYamlDraftListeners.delete(listener);
 }
 
-function CreateNewForm() {
+function getProjectYamlDraft() {
+  return projectYamlDraft;
+}
+
+function updateProjectYamlDraft(next: ProjectYamlDraft) {
+  projectYamlDraft = next;
+  projectYamlDraftListeners.forEach(listener => listener());
+}
+
+export function resetProjectYamlDraft() {
+  updateProjectYamlDraft({
+    items: [],
+    name: '',
+    selectedClusters: null,
+    creationState: { stage: 'form' },
+    errors: {},
+  });
+}
+
+function waitForNamespaceDiscovery(
+  cluster: string,
+  discoveryEnabled: boolean,
+  connectionSignal: AbortSignal
+): Promise<void> {
+  if (
+    !shouldDiscoverNamespaces(cluster, discoveryEnabled) ||
+    hasCompletedNamespaceDiscovery(cluster)
+  ) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      connectionSignal.removeEventListener('abort', onAbort);
+      unsubscribe();
+      callback();
+    };
+    const onAbort = () => {
+      finish(() => {
+        reject(
+          connectionSignal.reason ??
+            new DOMException('The cluster connection was aborted.', 'AbortError')
+        );
+      });
+    };
+    const unsubscribe = subscribeDiscoveredNamespaces(() => {
+      if (hasCompletedNamespaceDiscovery(cluster)) {
+        finish(resolve);
+      }
+    });
+
+    connectionSignal.addEventListener('abort', onAbort, { once: true });
+
+    if (hasCompletedNamespaceDiscovery(cluster)) {
+      finish(resolve);
+    } else if (connectionSignal.aborted) {
+      onAbort();
+    }
+  });
+}
+
+export function CreateNew() {
   const { t } = useTranslation();
-  const [items, setItems] = useState<KubeObjectInterface[]>([]);
-  const [name, setName] = useState('');
+  const queryClient = useQueryClient();
+  const [initialDraft] = useState(() => {
+    if (
+      projectYamlDraft.creationState.stage === 'partialFailure' ||
+      projectYamlDraft.creationState.stage === 'error' ||
+      projectYamlDraft.creationState.stage === 'success'
+    ) {
+      projectYamlDraft = { ...projectYamlDraft, creationState: { stage: 'form' } };
+    }
+    return projectYamlDraft;
+  });
+  const draft = useSyncExternalStore(
+    subscribeProjectYamlDraft,
+    getProjectYamlDraft,
+    getProjectYamlDraft
+  );
+  const [items, setItems] = useState<KubeObjectInterface[]>(() => initialDraft.items);
+  const [name, setName] = useState(() => initialDraft.name);
   const allClusters = useClustersConf();
-  const [selectedClusters, setSelectedClusters] = useState<string | null>(null);
+  const allClusterNames = useMemo(() => Object.keys(allClusters ?? {}), [allClusters]);
+  const autoConnectPolicy = useSetting<'none' | 'recent' | 'all'>('autoConnectPolicy');
+  const { connectAndWait, connectedClusters } = useAutoConnectClusters(
+    allClusterNames,
+    autoConnectPolicy.value ?? 'none'
+  );
+  const connectedClusterNames = useMemo(
+    () => allClusterNames.filter(clusterName => connectedClusters.has(clusterName)),
+    [allClusterNames, connectedClusters]
+  );
+  const namespaceDiscoveryEnabled = useTypedSelector(
+    state => state.config.namespaceDiscoveryEnabled
+  );
+  const [selectedClusters, setSelectedClusters] = useState<string | null>(
+    () => initialDraft.selectedClusters
+  );
   const k8sName = toKubernetesName(name);
   const history = useHistory();
 
-  const [creationState, setCreationState] = useState<CreationState>({
-    stage: 'form',
-  });
+  const creationState = draft.creationState;
+  const errors = draft.errors;
+  const setCreationState = useCallback<Dispatch<SetStateAction<CreationState>>>(nextState => {
+    const resolved =
+      typeof nextState === 'function' ? nextState(projectYamlDraft.creationState) : nextState;
+    updateProjectYamlDraft({ ...projectYamlDraft, creationState: resolved });
+  }, []);
+  const setErrors = useCallback<Dispatch<SetStateAction<Record<string, string>>>>(nextErrors => {
+    const resolved =
+      typeof nextErrors === 'function' ? nextErrors(projectYamlDraft.errors) : nextErrors;
+    updateProjectYamlDraft({ ...projectYamlDraft, errors: resolved });
+  }, []);
 
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  useEffect(() => {
+    updateProjectYamlDraft({
+      items,
+      name,
+      selectedClusters,
+      creationState,
+      errors,
+    });
+  }, [creationState, errors, items, name, selectedClusters]);
 
   // YAML documents that were loaded but cannot be created, one message per document.
   const [rejectedDocuments, setRejectedDocuments] = useState<string[]>([]);
@@ -236,27 +367,10 @@ function CreateNewForm() {
       return t('{{source}}, document {{index}}: {{reason}}', { source, index, reason });
     });
 
-  const pendingClusters = useDiscoveryPendingClusters();
-  const clusterNames = allClusters ? Object.keys(allClusters) : [];
-  const queriedClusters = clusterNames.filter(cluster => !pendingClusters.includes(cluster));
-  const projectNamespaceList = Namespace.useList({
-    clusters: queriedClusters,
+  const { items: allProjectNamespaces } = Namespace.useList({
+    clusters: connectedClusterNames,
     labelSelector: PROJECT_ID_LABEL,
   });
-  const allProjectNamespaces = projectNamespaceList.items;
-  // A namespace missing from the lookup (still loading, failed, unreadable, or in a cluster
-  // still waiting for namespace discovery or not loaded at all) may already carry the project
-  // ID, and creating the project would then silently join it.
-  const areStatelessClustersUnavailable = useStatelessClustersUnavailable();
-  const namespaceLookupState = areStatelessClustersUnavailable
-    ? 'failed'
-    : queriedClusters.length < clusterNames.length
-    ? 'pending'
-    : getNamespaceLookupState(projectNamespaceList);
-  const namespaceLookupError =
-    namespaceLookupState === 'failed'
-      ? t("Not every namespace could be read, so the project name can't be checked for duplicates")
-      : undefined;
 
   const existingProjectNames = useMemo(() => {
     const result = new Set<string>();
@@ -373,7 +487,7 @@ function CreateNewForm() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (namespaceLookupState !== 'complete') {
+    if (projectYamlDraft.creationState.stage !== 'form') {
       return;
     }
 
@@ -398,7 +512,45 @@ function CreateNewForm() {
       setErrors({});
     }
 
+    setCreationState({ stage: 'validating' });
     try {
+      await connectAndWait(selectedClusters!);
+      await waitForNamespaceDiscovery(
+        selectedClusters!,
+        namespaceDiscoveryEnabled,
+        getClusterConnectionSignal(selectedClusters!)
+      );
+      let namespaceItems: Array<{ metadata?: { labels?: Record<string, string> } }> = [];
+      try {
+        const namespaceList = await queryClient.fetchQuery(
+          kubeObjectListQuery(
+            Namespace,
+            { version: 'v1', resource: 'namespaces' },
+            '',
+            selectedClusters!,
+            { labelSelector: PROJECT_ID_LABEL }
+          )
+        );
+        namespaceItems = namespaceList?.list.items ?? [];
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 403) {
+          throw error;
+        }
+      }
+      const targetProjectNames = new Set<string>();
+      for (const namespace of namespaceItems) {
+        const labelValue = namespace.metadata?.labels?.[PROJECT_ID_LABEL];
+        if (labelValue) {
+          targetProjectNames.add(labelValue);
+          targetProjectNames.add(toKubernetesName(labelValue));
+        }
+      }
+      if (targetProjectNames.has(k8sName) || targetProjectNames.has(name.trim())) {
+        setErrors({ name: t('A project with this name already exists') });
+        setCreationState({ stage: 'form' });
+        return;
+      }
+
       const allCreated = await createProjectFromYaml({
         items,
         k8sName,
@@ -406,9 +558,22 @@ function CreateNewForm() {
         setCreationState,
       });
       if (allCreated) {
+        projectYamlDraft = {
+          items: [],
+          name: '',
+          selectedClusters: null,
+          creationState: { stage: 'form' },
+          errors: {},
+        };
         history.push(createRouteURL('projectDetails', { name: k8sName }));
       }
     } catch (e) {
+      if (typeof e === 'object' && e !== null && 'name' in e && e.name === 'AbortError') {
+        setErrors({ clusters: t('Not connected. Connect to load this cluster.') });
+        setCreationState({ stage: 'form' });
+        return;
+      }
+
       setCreationState({
         stage: 'error',
         error: e as ApiError,
@@ -419,6 +584,12 @@ function CreateNewForm() {
   return (
     <>
       <DialogContent>
+        {creationState.stage === 'validating' && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 3 }}>
+            <CircularProgress size={18} />
+            <Typography>{t('Loading')}</Typography>
+          </Box>
+        )}
         {creationState.stage === 'form' && (
           <>
             <form onSubmit={handleCreate}>
@@ -444,12 +615,10 @@ function CreateNewForm() {
                     sx={{ minWidth: 400 }}
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    error={!!errors.name || projectNameExists || !!namespaceLookupError}
+                    error={!!errors.name || projectNameExists}
                     helperText={
                       errors.name ||
-                      (projectNameExists
-                        ? t('A project with this name already exists')
-                        : namespaceLookupError)
+                      (projectNameExists ? t('A project with this name already exists') : undefined)
                     }
                   />
                 </Grid>
@@ -464,7 +633,7 @@ function CreateNewForm() {
                 </Grid>
                 <Grid item xs={9}>
                   <Autocomplete
-                    options={allClusters ? Object.keys(allClusters) : []}
+                    options={allClusterNames}
                     value={selectedClusters}
                     onChange={(e, newValue) => {
                       setSelectedClusters(newValue);
@@ -477,10 +646,12 @@ function CreateNewForm() {
                         size="small"
                         sx={{ maxWidth: 400 }}
                         required
+                        error={!!errors.clusters}
+                        helperText={errors.clusters}
                       />
                     )}
                     noOptionsText={t('No available clusters')}
-                    disabled={!allClusters || Object.keys(allClusters).length === 0}
+                    disabled={allClusterNames.length === 0}
                   />
                 </Grid>
 
@@ -663,11 +834,7 @@ function CreateNewForm() {
                 >
                   <Trans>Cancel</Trans>
                 </Button>
-                <Button
-                  variant="contained"
-                  type="submit"
-                  disabled={namespaceLookupState !== 'complete'}
-                >
+                <Button variant="contained" type="submit">
                   <Trans>Create</Trans>
                 </Button>
               </DialogActions>

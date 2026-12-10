@@ -335,9 +335,11 @@ const createWebSocketManager = (
     query: string,
     onMessage: (data: any) => void,
     onError?: (err: Error) => void,
-    options: { retryWatch?: boolean; onReady?: () => void } = {}
+    options: { retryWatch?: boolean; onReady?: () => void; signal?: AbortSignal } = {}
   ): Promise<() => void> {
+    options.signal?.throwIfAborted();
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    options.signal?.throwIfAborted();
     const handshakeHasCookie =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
         ? this.socketCookieClusters.has(clusterId)
@@ -390,10 +392,20 @@ const createWebSocketManager = (
 
     const { onReady } = options;
     if (onReady) subscription.readyListeners.add(onReady);
-    const cleanup = () => {
+    let abort: (() => void) | undefined;
+    let cleanedUp = false;
+    const cleanup = (immediate = false) => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+
+      if (abort) options.signal?.removeEventListener('abort', abort);
       if (onReady) subscription.readyListeners.delete(onReady);
-      this.unsubscribe(key, clusterId, path, query, onMessage, onError);
+      this.unsubscribe(key, clusterId, path, query, onMessage, onError, immediate);
     };
+    if (options.signal) {
+      abort = () => cleanup(true);
+      options.signal.addEventListener('abort', abort, { once: true });
+    }
 
     if (
       (subscription.missedUpdate || subscription.needsSnapshot) &&
@@ -409,6 +421,10 @@ const createWebSocketManager = (
       cleanup();
       throw error;
     });
+    if (options.signal?.aborted) {
+      cleanup();
+      options.signal.throwIfAborted();
+    }
     if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
       onReady?.();
       return cleanup;
@@ -454,7 +470,8 @@ const createWebSocketManager = (
     path: string,
     query: string,
     onMessage: (data: any) => void,
-    onError?: (err: Error) => void
+    onError?: (err: Error) => void,
+    immediate = false
   ): void {
     // Clear any pending unsubscribe for this key
     const pendingTimeout = this.pendingUnsubscribes.get(key);
@@ -482,7 +499,7 @@ const createWebSocketManager = (
         // Delay unsubscription to handle rapid re-subscriptions
         // This prevents unnecessary WebSocket churn when a component quickly unmounts and remounts
         // For example: during route changes or component updates in React's strict mode
-        const timeout = setTimeout(() => {
+        const removeSubscription = () => {
           // Only unsubscribe if there are still no listeners
           if (!this.listeners.has(key)) {
             const subscription = this.activeSubscriptions.get(key);
@@ -507,9 +524,14 @@ const createWebSocketManager = (
             }
           }
           this.pendingUnsubscribes.delete(key);
-        }, 100); // 100ms debounce
+        };
 
-        this.pendingUnsubscribes.set(key, timeout);
+        if (immediate) {
+          removeSubscription();
+        } else {
+          const timeout = setTimeout(removeSubscription, 100);
+          this.pendingUnsubscribes.set(key, timeout);
+        }
       }
     }
 
@@ -1007,6 +1029,7 @@ export function useWebSocket<T>({
   retryWatch = false,
   recoveryOwner,
   generation = 0,
+  signal,
 }: {
   /** Function that returns the WebSocket URL to connect to */
   url: () => string;
@@ -1025,8 +1048,13 @@ export function useWebSocket<T>({
   /** Renewed object snapshots need a new session: frames have no stream-generation ID. */
   recoveryOwner?: object;
   generation?: number;
+  /** Aborts the subscription and prevents reconnects. */
+  signal?: AbortSignal;
 }) {
-  const url = useMemo(() => (enabled ? createUrl() : ''), [enabled, createUrl]);
+  const url = useMemo(
+    () => (enabled && !signal?.aborted ? createUrl() : ''),
+    [enabled, createUrl, signal]
+  );
   const manager = useMemo(
     () => (recoveryOwner ? watchManager(recoveryOwner, generation) : WebSocketManager),
     [recoveryOwner, generation]
@@ -1076,7 +1104,7 @@ export function useWebSocket<T>({
           subscriptionQuery,
           stableOnMessage,
           stableOnError,
-          onReady ? { retryWatch, onReady } : { retryWatch }
+          { retryWatch, onReady, signal }
         );
         if (isCancelled) {
           unsubscribe();
@@ -1112,7 +1140,7 @@ export function useWebSocket<T>({
         cleanup();
       }
     };
-  }, [url, enabled, cluster, stableOnMessage, onError, onReady, retryWatch, manager]);
+  }, [url, enabled, cluster, stableOnMessage, onError, onReady, retryWatch, manager, signal]);
 }
 
 /**

@@ -124,6 +124,7 @@ func BeginCacheRead(
 	k *kubeconfig.Context,
 	token string,
 	authCache *ClientsetCache,
+	authorizationConnection ...string,
 ) *CacheRead {
 	if authCache == nil {
 		return nil
@@ -144,7 +145,8 @@ func BeginCacheRead(
 	watcherMu.Lock()
 	defer watcherMu.Unlock()
 
-	if authCache.IsPrefixBlocked(scope.Context) {
+	if authCache.IsPrefixBlocked(scope.Context) ||
+		(len(authorizationConnection) > 0 && authCache.ClientsetConnectionRetired(authorizationConnection[0])) {
 		return nil
 	}
 
@@ -518,6 +520,51 @@ func SyncWatchers(c cache.Cache[string], authCache *ClientsetCache, activeContex
 			cleanupRemovedContext(c, authCache, key)
 		}
 	}
+}
+
+// DisconnectContext retires a complete connection revision and all of its cache state.
+func DisconnectContext(c cache.Cache[string], contextKey string, authCaches ...*ClientsetCache) {
+	if contextKey == "" {
+		return
+	}
+
+	watcherMu.Lock()
+
+	for scope, watcher := range resourceWatchers {
+		if scope.Context == contextKey {
+			retireLocked(watcher)
+		}
+	}
+
+	if len(authCaches) > 0 && authCaches[0] != nil {
+		cleanupRemovedContext(c, authCaches[0], contextKey)
+	} else {
+		PurgeCacheForContext(c, contextKey)
+	}
+	watcherMu.Unlock()
+}
+
+// DisconnectContextForToken retires cache and authorization work belonging to
+// one caller while preserving other callers in a shared connection.
+func DisconnectContextForToken(contextKey, token string, authCaches ...*ClientsetCache) {
+	if contextKey == "" {
+		return
+	}
+
+	credential := sha256.Sum256([]byte(token))
+
+	watcherMu.Lock()
+
+	if len(authCaches) > 0 && authCaches[0] != nil {
+		authCaches[0].EvictClientsetsForToken(contextKey, token)
+	}
+
+	for scope, watcher := range resourceWatchers {
+		if scope.Context == contextKey && watcher.credential == credential {
+			retireLocked(watcher)
+		}
+	}
+	watcherMu.Unlock()
 }
 
 // InvalidatesCache reports whether r is an API resource mutation that must fence

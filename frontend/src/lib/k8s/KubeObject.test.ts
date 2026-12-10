@@ -57,7 +57,10 @@ vi.mock('../../helpers/clusterSettings', () => ({
 }));
 vi.mock('../router/createRouteURL', () => ({ createRouteURL: vi.fn() }));
 vi.mock('../util', () => ({ timeAgo: vi.fn() }));
-vi.mock('./api/v1/clusterRequests', () => ({ post: vi.fn() }));
+vi.mock('./api/v1/clusterRequests', () => ({
+  post: vi.fn(),
+  request: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('./api/v1/factories', () => ({
   apiFactory: vi.fn(),
   apiFactoryWithNamespace: vi.fn(),
@@ -89,6 +92,7 @@ vi.mock('./patchUtils', () => ({
   computeRawPatchCount: vi.fn(),
 }));
 
+import { disconnectCluster } from '../../helpers/clusterAutoConnect';
 import {
   getCombinedAllowedNamespaces,
   hasAllowedNamespacesRestriction,
@@ -540,7 +544,7 @@ describe('KubeObject', () => {
           spec: { resourceAttributes: { verb: 'list', group: 'batch', resource: 'jobs' } },
         }),
         false,
-        { cluster: 'cluster-a' }
+        { cluster: 'cluster-a', signal: expect.any(AbortSignal) }
       );
     });
 
@@ -553,6 +557,27 @@ describe('KubeObject', () => {
 
       await waitFor(() => expect(post).toHaveBeenCalled());
       expect(lastRouting()).toEqual({ allowed: [], restricted: false });
+    });
+
+    it('cancels cluster-wide authorization probes on disconnect', async () => {
+      let authorizationSignal: AbortSignal | undefined;
+      vi.mocked(post).mockImplementation((_url, _body, _autoLogout, options) => {
+        authorizationSignal = options?.signal ?? undefined;
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
+          });
+        });
+      });
+
+      renderHook(() => MyJob.useList({ clusters: ['authorization-cluster'] }), {
+        wrapper: queryWrapper(),
+      });
+      await waitFor(() => expect(authorizationSignal).toBeDefined());
+
+      act(() => disconnectCluster('authorization-cluster'));
+
+      await waitFor(() => expect(authorizationSignal?.aborted).toBe(true));
     });
 
     it('treats an empty namespace as all namespaces, not as an explicit request', async () => {

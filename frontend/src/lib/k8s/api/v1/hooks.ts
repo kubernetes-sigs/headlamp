@@ -16,6 +16,7 @@
 
 import React, { useContext } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
+import { useClusterConnectionRevision } from '../../../../helpers/clusterAutoConnect';
 import { getCluster, getSelectedClusters } from '../../../cluster';
 import { SelectedClustersContext } from '../../SelectedClustersContext';
 
@@ -91,12 +92,15 @@ export function useSelectedClusters(): string[] {
  * @param apiCallsOrFirstCall - a single API call or a list of API calls
  *                             (functions returning cancellable promises).
  * @param apiCallsOrDeps - with the variadic form, further API calls; with the
- *                         list form, the optional dependency list.
+ *                         list form, the optional dependency list followed by
+ *                         the cluster or clusters whose connection changes
+ *                         should restart these calls.
  */
 export function useConnectApi(...apiCalls: (() => CancellablePromise)[]): void;
 export function useConnectApi(
   apiCalls: (() => CancellablePromise)[],
-  deps?: React.DependencyList
+  deps?: React.DependencyList,
+  connectionClusters?: string | string[]
 ): void;
 export function useConnectApi(
   apiCallsOrFirstCall: (() => CancellablePromise) | (() => CancellablePromise)[],
@@ -119,6 +123,14 @@ export function useConnectApi(
   // Use the location to make sure the API calls are changed, as they may depend on the cluster
   // (defined in the URL ATM).
   const cluster = useCluster();
+  const connectionClusters =
+    typeof apiCallsOrFirstCall === 'function'
+      ? cluster
+      : (apiCallsOrDeps[1] as string | string[] | undefined) ?? cluster;
+  const connectionClustersKey = Array.isArray(connectionClusters)
+    ? JSON.stringify(connectionClusters)
+    : connectionClusters;
+  const connectionRevision = useClusterConnectionRevision(connectionClusters ?? undefined);
 
   React.useEffect(
     () => {
@@ -131,6 +143,6 @@ export function useConnectApi(
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cluster, ...deps]
+    [cluster, connectionClustersKey, connectionRevision, ...deps]
   );
 }

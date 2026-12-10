@@ -28,6 +28,7 @@ test('lists allowed namespaces without cluster-wide namespace access', async ({ 
       'cluster_settings.test',
       JSON.stringify({ allowedNamespaces: namespaces })
     );
+    window.localStorage.setItem('home-tab-view', JSON.stringify('projects'));
   }, allowedNamespaces);
   page.on('websocket', socket => {
     if (socket.url().includes('/api/v1/namespaces')) {
@@ -42,7 +43,10 @@ test('lists allowed namespaces without cluster-wide namespace access', async ({ 
     );
 
     if (!name) {
-      await route.fulfill({ status: 403, json: { message: 'namespace list is forbidden' } });
+      await route.fulfill({
+        status: 403,
+        json: { message: 'namespace list is forbidden' },
+      });
       return;
     }
 
@@ -62,10 +66,15 @@ test('lists allowed namespaces without cluster-wide namespace access', async ({ 
 
   const headlampPage = new HeadlampPage(page);
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
+  await page.goto('/');
 
   for (const namespace of allowedNamespaces) {
     await expect
-      .poll(() => namespaceRequests.some(request => request.endsWith(`/namespaces/${namespace}`)))
+      .poll(() =>
+        namespaceRequests.some(request =>
+          request.split('?')[0].endsWith(`/namespaces/${namespace}`)
+        )
+      )
       .toBe(true);
   }
   expect(namespaceRequests.some(request => /\/namespaces(?:\?|$)/.test(request))).toBe(false);

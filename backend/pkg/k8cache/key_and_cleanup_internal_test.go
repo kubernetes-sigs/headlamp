@@ -46,6 +46,18 @@ func TestK8CacheKeyAndCleanupEdgeCases(t *testing.T) {
 		require.NoError(t, c.Set(context.Background(), "conn1|key1", "v1"))
 		PurgeCacheForContext(c, "conn1")
 	})
+
+	t.Run("ResetProxy creates a new cache connection revision", func(t *testing.T) {
+		kContext := &kubeconfig.Context{Name: "c1"}
+		before, err := ContextCacheKey("c1", kContext)
+		require.NoError(t, err)
+
+		kContext.ResetProxy()
+		after, err := ContextCacheKey("c1", kContext)
+		require.NoError(t, err)
+
+		assert.NotEqual(t, before, after)
+	})
 }
 
 func TestK8CacheAuthAndCaptureEdgeCases(t *testing.T) {
