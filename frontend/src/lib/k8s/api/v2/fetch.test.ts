@@ -107,6 +107,20 @@ describe('clusterFetch', () => {
     window.removeEventListener('headlamp-credentials-changed', credentialChange);
   });
 
+  it('signals a refresh of a shared token to every cluster', async () => {
+    const credentialChange = vi.fn();
+    window.addEventListener('headlamp-credentials-changed', credentialChange);
+    nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(200, mockResponse, { 'X-Headlamp-Auth-Changed': 'all' });
+
+    await clusterFetch(testUrl, { cluster: clusterName });
+
+    expect(credentialChange).toHaveBeenCalledTimes(1);
+    expect(credentialChange.mock.calls[0][0].detail?.cluster).toBeUndefined();
+    window.removeEventListener('headlamp-credentials-changed', credentialChange);
+  });
+
   it('scopes an inferred credential refresh to the request cluster', async () => {
     const credentialChange = vi.fn();
     const path = `/clusters/${encodeURIComponent(clusterName)}${testUrl}`;

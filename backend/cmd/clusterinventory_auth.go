@@ -325,9 +325,12 @@ func (c *HeadlampConfig) setNormalizedRequestToken(
 		hasCookie = hasCookie || tokenFromCookie(r, k.Name) != ""
 	}
 
+	// The OIDC middleware hands the shared (broadcast) cookie token on in
+	// Authorization: it is a browser cookie credential like the cluster's own.
 	cookieCredential := !proxyCredential &&
-		hasCookie &&
-		(strings.TrimSpace(r.Header.Get("Authorization")) == "" || auth.IsOIDCRefreshedRequest(r))
+		(auth.IsSharedTokenRequest(r) ||
+			hasCookie &&
+				(strings.TrimSpace(r.Header.Get("Authorization")) == "" || auth.IsOIDCRefreshedRequest(r)))
 	headerCredential := proxyCredential ||
 		(!cookieCredential && strings.TrimSpace(r.Header.Get("Authorization")) != "")
 
