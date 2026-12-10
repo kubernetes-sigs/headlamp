@@ -105,7 +105,10 @@ export function getServiceAccountSubjects(
       return subject.name === `system:serviceaccount:${namespace}:${name}`;
     }
     if (subject.kind === 'Group') {
+      // A service account token authenticates in these three groups, so a binding to any
+      // of them grants the account its role (system:authenticated covers every user).
       return (
+        subject.name === 'system:authenticated' ||
         subject.name === 'system:serviceaccounts' ||
         subject.name === `system:serviceaccounts:${namespace}`
       );

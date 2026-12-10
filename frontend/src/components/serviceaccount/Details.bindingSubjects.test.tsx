@@ -66,6 +66,20 @@ describe('getServiceAccountSubjects', () => {
     ]);
   });
 
+  it('matches the group of all authenticated users', () => {
+    const subject = { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:authenticated' };
+    expect(getServiceAccountSubjects(binding(undefined, [subject]), 'builder', 'team-a')).toEqual([
+      subject,
+    ]);
+  });
+
+  it('skips the group of unauthenticated users', () => {
+    const subject = { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:unauthenticated' };
+    expect(getServiceAccountSubjects(binding(undefined, [subject]), 'builder', 'team-a')).toEqual(
+      []
+    );
+  });
+
   it("matches the group of the service accounts in the account's namespace only", () => {
     const own = { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:serviceaccounts:team-a' };
     const other = { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:serviceaccounts:team-b' };
@@ -89,7 +103,6 @@ describe('getServiceAccountSubjects', () => {
   it('skips other groups and users', () => {
     const subjects = [
       { apiGroup: RBAC_GROUP, kind: 'Group', name: 'developers' },
-      { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:authenticated' },
       { apiGroup: RBAC_GROUP, kind: 'Group', name: 'system:serviceaccount:team-a:builder' },
       { apiGroup: RBAC_GROUP, kind: 'User', name: 'system:serviceaccounts' },
       { apiGroup: RBAC_GROUP, kind: 'User', name: 'system:serviceaccount:team-a:other' },
