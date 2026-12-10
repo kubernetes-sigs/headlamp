@@ -110,6 +110,10 @@ type Connection struct {
 	Path string
 	// Query is the query of the connection.
 	Query string
+	// contextKey is the context store key the subscription was opened with: the key of
+	// the user's stateless cluster, or the cluster ID. A reconnect uses only this key, so
+	// it cannot move the subscription to another cluster that has the same name.
+	contextKey string
 	// WSConn is the WebSocket connection to the cluster.
 	WSConn *websocket.Conn
 	// Status is the status of the connection.
@@ -603,12 +607,13 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	token *string,
 ) (*Connection, error) {
 	return m.establishOwnedClusterConnectionContext(
-		ctx, clusterID, userID, userID, path, query, dialQuery, clientConn, token)
+		ctx, "", clusterID, userID, userID, path, query, dialQuery, clientConn, token)
 }
 
 // establishOwnedClusterConnectionContext dials the subscription for path and
-// dialQuery on clusterID using the context selected by ownerID, revalidating a
-// shared dynamic context's trusted binding first. userID is the client's
+// dialQuery on clusterID using the context selected by ownerID, or only the
+// context stored under contextKey when it is set, as for a reconnect, and
+// revalidates a shared dynamic context's trusted binding first. userID is the client's
 // routing ID kept on the connection, query the subscription query it is
 // registered under, and token the caller's credential, used only when the
 // context may receive it.
@@ -616,11 +621,11 @@ func (m *Multiplexer) establishClusterConnectionContext(
 //nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	ctx context.Context,
-	clusterID, userID, ownerID, path, query, dialQuery string,
+	contextKey, clusterID, userID, ownerID, path, query, dialQuery string,
 	clientConn *WSConnLock,
 	token *string,
 ) (*Connection, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, ownerID)
+	clusterContext, contextKey, err := m.resolveClusterContext(contextKey, clusterID, ownerID)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
 		return nil, err
@@ -650,6 +655,7 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 
 	connection.OwnerID = ownerID
 	connection.RequestToken = token
+	connection.contextKey = contextKey
 
 	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
 		connection.usesServiceAccountToken = true
@@ -813,25 +819,43 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 // stateless connection capability never falls back, so an expired capability
 // cannot reach another context.
 func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
-	if userID != "" {
+	clusterContext, _, err := m.resolveClusterContext("", clusterID, userID)
+
+	return clusterContext, err
+}
+
+// resolveClusterContext returns the context for a subscription and the key it is
+// stored under. Without a contextKey it prefers the user's stateless cluster and
+// falls back to the cluster ID, except for a stateless connection capability. With
+// one, as for a reconnect, it uses only that key: a stateless cluster expires from
+// the store when it is not used, and falling back then would reconnect the
+// subscription to a different cluster with the same name and other credentials.
+func (m *Multiplexer) resolveClusterContext(
+	contextKey, clusterID, userID string,
+) (*kubeconfig.Context, string, error) {
+	if contextKey == "" && userID != "" {
 		key := statelessContextKey(clusterID, userID)
 
 		clusterContext, err := m.getClusterContext(key)
 		if err == nil {
-			return clusterContext, nil
+			return clusterContext, key, nil
 		}
 
 		if isStatelessConnectionCapability(userID) {
-			return nil, fmt.Errorf("getting scoped cluster context: %w", err)
+			return nil, "", fmt.Errorf("getting scoped cluster context: %w", err)
 		}
 	}
 
-	clusterContext, err := m.getClusterContext(clusterID)
-	if err != nil {
-		return nil, fmt.Errorf("getting cluster config: %w", err)
+	if contextKey == "" {
+		contextKey = clusterID
 	}
 
-	return clusterContext, nil
+	clusterContext, err := m.getClusterContext(contextKey)
+	if err != nil {
+		return nil, "", fmt.Errorf("getting cluster config: %w", err)
+	}
+
+	return clusterContext, contextKey, nil
 }
 
 // clusterConnectionToken returns the token to dial clusterContext with. A
@@ -1214,7 +1238,7 @@ func (m *Multiplexer) reconnectContext(
 	conn.mu.RUnlock()
 
 	newConn, err := m.establishOwnedClusterConnectionContext(
-		ctx, conn.ClusterID, conn.UserID, conn.OwnerID, conn.Path, query, dialQuery, key.client, token,
+		ctx, conn.contextKey, conn.ClusterID, conn.UserID, conn.OwnerID, conn.Path, query, dialQuery, key.client, token,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -2059,7 +2083,7 @@ func (m *Multiplexer) dialInitialConnection(
 	}()
 
 	conn, err := m.establishOwnedClusterConnectionContext(
-		ctx, previous.ClusterID, previous.UserID, previous.OwnerID, previous.Path,
+		ctx, "", previous.ClusterID, previous.UserID, previous.OwnerID, previous.Path,
 		previous.Query, previous.Query, connKey.client, previous.Token)
 	if err != nil {
 		call.err = err
