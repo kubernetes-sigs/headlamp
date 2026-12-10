@@ -41,7 +41,7 @@ import { useClusterPresentation } from '../../helpers/useClusterPresentation';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import { Cluster } from '../../lib/k8s/cluster';
 import { createRouteURL } from '../../lib/router/createRouteURL';
-import { getCluster, getClusterPrefixedPath } from '../../lib/util';
+import { getClusterPrefixedPath } from '../../lib/util';
 import ClusterBadge from '../Sidebar/ClusterBadge';
 
 function ClusterListItem(props: {
@@ -180,7 +180,11 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
   function selectCluster(cluster: Cluster) {
     handleClose();
 
-    if (cluster.name !== getCluster()) {
+    // In a multi-cluster view every selected cluster is current, so picking one of them
+    // still has to switch to it alone.
+    const isOnlyCurrentCluster =
+      selectedClusters.length === 1 && selectedClusters[0] === cluster.name;
+    if (!isOnlyCurrentCluster) {
       setRecentCluster(cluster);
       history.push({
         pathname: generatePath(getClusterPrefixedPath(), {

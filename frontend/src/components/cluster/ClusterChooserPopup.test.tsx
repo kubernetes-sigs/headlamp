@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
 import { setRecentCluster } from '../../helpers/recentClusters';
 import { TestContext } from '../../test';
 import ClusterChooserPopup from './ClusterChooserPopup';
@@ -23,10 +24,33 @@ import ClusterChooserPopup from './ClusterChooserPopup';
 // ClusterChooserPopup transitively pulls in k8s resource classes which have a
 // circular dependency that breaks module initialisation in the test
 // environment. Mock the two hooks it needs from there.
+const selectedClusters = vi.hoisted(() => ({ value: ['cluster0'] }));
+
 vi.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ cluster0: { name: 'cluster0' }, cluster1: { name: 'cluster1' } }),
-  useSelectedClusters: () => ['cluster0'],
+  useSelectedClusters: () => selectedClusters.value,
 }));
+
+afterEach(() => {
+  selectedClusters.value = ['cluster0'];
+  window.history.pushState({}, '', '/');
+});
+
+function CurrentPath() {
+  return <div data-testid="current-path">{useLocation().pathname}</div>;
+}
+
+function renderInClusterView(clusterParam: string) {
+  selectedClusters.value = clusterParam.split('+');
+  // Some cluster helpers read the browser location, so keep it in step with the router.
+  window.history.pushState({}, '', `/c/${clusterParam}`);
+  render(
+    <TestContext routerMap={{ cluster: clusterParam }} urlPrefix="/c">
+      <ClusterChooserPopup anchor={document.body} />
+      <CurrentPath />
+    </TestContext>
+  );
+}
 
 it('names the cluster listbox after the filter field', () => {
   render(
@@ -50,4 +74,20 @@ it('keeps the recent-cluster divider out of the listbox accessibility tree', () 
   const listbox = screen.getByRole('listbox', { name: 'Choose cluster' });
   expect(within(listbox).getAllByRole('option')).toHaveLength(2);
   expect(within(listbox).queryByRole('separator')).not.toBeInTheDocument();
+});
+
+it('switches to a cluster picked from a multi-cluster view', () => {
+  renderInClusterView('cluster0+cluster1');
+
+  fireEvent.click(screen.getByRole('option', { name: /cluster0/ }));
+
+  expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/c\/cluster0$/);
+});
+
+it('stays put when the only current cluster is picked', () => {
+  renderInClusterView('cluster0');
+
+  fireEvent.click(screen.getByRole('option', { name: /cluster0/ }));
+
+  expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/c\/cluster0$/);
 });
