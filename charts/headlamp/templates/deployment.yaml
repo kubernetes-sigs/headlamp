@@ -131,7 +131,9 @@
 {{- $needsHomeFallback := false }}
 {{- $sourceDependentEnvironment := dict }}
 {{- if $readOnlyRootFs }}
-  {{- $_ := set $normalizedEnvironment "XDG_CONFIG_HOME" (dict "known" true "value" "/tmp/.config" "expanded" true) }}
+  {{- range $name, $value := $writablePathDefaults }}
+    {{- $_ := set $normalizedEnvironment $name (dict "known" true "value" $value "expanded" true) }}
+  {{- end }}
   {{- range $envEntry := $env }}
     {{- $value := "" }}
     {{- if hasKey $envEntry "value" }}
@@ -155,26 +157,81 @@
     {{- $_ := set $normalizedEnvironment $envEntry.name $resolved }}
   {{- end }}
 {{- end }}
+{{- $extraArgs := .Values.config.extraArgs }}
+{{- $argumentStates := list }}
+{{- range $extraArgs }}
+  {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $environment) | fromJson }}
+  {{- $argumentStates = append $argumentStates $state }}
+{{- end }}
 {{- if $readOnlyRootFs }}
-  {{- $hasKubeconfigArgument := false }}
-  {{- range $argument := .Values.config.extraArgs }}
-    {{- if regexMatch "^--?kubeconfig(=|$)" $argument }}
-      {{- $hasKubeconfigArgument = true }}
+  {{- $pathArgumentStates := list }}
+  {{- range $extraArgs }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $normalizedEnvironment) | fromJson }}
+    {{- $pathArgumentStates = append $pathArgumentStates $state }}
+  {{- end }}
+  {{- $effectivePathSettings := dict }}
+  {{- range $item := list
+        (dict "flag" "kubeconfig" "env" "HEADLAMP_CONFIG_KUBECONFIG")
+        (dict "flag" "kubeconfig-dir" "env" "HEADLAMP_CONFIG_KUBECONFIG_DIR")
+        (dict "flag" "plugins-dir" "env" "HEADLAMP_CONFIG_PLUGINS_DIR")
+        (dict "flag" "user-plugins-dir" "env" "HEADLAMP_CONFIG_USER_PLUGINS_DIR") }}
+    {{- if hasKey $environment $item.env }}
+      {{- $_ := set $effectivePathSettings $item.flag (get $environment $item.env) }}
+    {{- end }}
+  {{- end }}
+  {{- /* config.pluginsDir is emitted before extraArgs. Apply extraArgs last
+         because explicit CLI flags override environment values and the last
+         occurrence wins in Go's flag parser. */}}
+  {{- with .Values.config.pluginsDir }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $normalizedEnvironment) | fromJson }}
+    {{- $_ := set $effectivePathSettings "plugins-dir" $state }}
+  {{- end }}
+  {{- $parsePathArgs := true }}
+  {{- $skipPathNext := false }}
+  {{- range $index, $argument := $pathArgumentStates }}
+    {{- if $parsePathArgs }}
+      {{- $arg := $argument.value }}
+      {{- if $skipPathNext }}
+        {{- $skipPathNext = false }}
+      {{- else if or (eq $arg "--") (eq $arg "-") (not (hasPrefix "-" $arg)) }}
+        {{- $parsePathArgs = false }}
+      {{- else }}
+        {{- $flagToken := first (splitList "=" $arg) }}
+        {{- $flagName := trimPrefix "-" (trimPrefix "-" $flagToken) }}
+        {{- if has $flagName (list "kubeconfig" "kubeconfig-dir" "plugins-dir" "user-plugins-dir") }}
+          {{- $state := dict "known" $argument.known "value" "" "expanded" true }}
+          {{- if contains "=" $arg }}
+            {{- $state = dict "known" $argument.known "value" (trimPrefix (printf "%s=" $flagToken) $arg) "expanded" true }}
+          {{- else if lt (add1 $index) (len $pathArgumentStates) }}
+            {{- $state = deepCopy (index $pathArgumentStates (add1 $index)) }}
+          {{- end }}
+          {{- $_ := set $effectivePathSettings $flagName $state }}
+        {{- end }}
+        {{- $skipPathNext = and (not (contains "=" $arg)) (not (has $flagName $booleanFlags)) }}
+      {{- end }}
     {{- end }}
   {{- end }}
   {{- range .Values.volumeMounts }}
     {{- $mountPath := .mountPath }}
-    {{- if hasPrefix "/home/headlamp/.config" $mountPath }}
-      {{- $overrideNames := list "XDG_CONFIG_HOME" }}
-      {{- if hasPrefix "/home/headlamp/.config/helm" $mountPath }}
-        {{- $overrideNames = append $overrideNames "HELM_CONFIG_HOME" }}
-      {{- end }}
-      {{- if hasPrefix "/home/headlamp/.config/Headlamp/kubeconfigs" $mountPath }}
-        {{- $overrideNames = concat $overrideNames (list "HEADLAMP_CONFIG_KUBECONFIG" "HEADLAMP_CONFIG_KUBECONFIG_DIR") }}
-      {{- end }}
-      {{- if hasPrefix "/home/headlamp/.config/Headlamp/user-plugins" $mountPath }}
-        {{- $overrideNames = append $overrideNames "HEADLAMP_CONFIG_USER_PLUGINS_DIR" }}
-      {{- end }}
+    {{- $legacyMount := false }}
+    {{- range $legacyRoot := list
+          "/home/headlamp/.config/Headlamp"
+          "/home/headlamp/.config/helm" }}
+      {{- $legacyMount = or $legacyMount
+            (eq $mountPath $legacyRoot)
+            (hasPrefix (printf "%s/" $legacyRoot) $mountPath)
+            (hasPrefix (printf "%s/" $mountPath) $legacyRoot) }}
+    {{- end }}
+    {{- if $legacyMount }}
+      {{- $overrideNames := list
+            "XDG_CONFIG_HOME"
+            "HELM_CONFIG_HOME"
+            "HELM_CACHE_HOME"
+            "HELM_DATA_HOME"
+            "HELM_REPOSITORY_CONFIG"
+            "HELM_REPOSITORY_CACHE"
+            "HELM_REGISTRY_CONFIG"
+            "HELM_PLUGINS" }}
       {{- $mountCovered := false }}
       {{- range $overrideName := $overrideNames }}
         {{- if hasKey $environment $overrideName }}
@@ -190,11 +247,27 @@
           {{- end }}
         {{- end }}
       {{- end }}
-      {{- if and $hasKubeconfigArgument (hasPrefix "/home/headlamp/.config/Headlamp/kubeconfigs" $mountPath) }}
-        {{- $mountCovered = true }}
+      {{- range $settingName, $setting := $effectivePathSettings }}
+        {{- $settingPaths := list }}
+        {{- if not $setting.known }}
+          {{- $mountCovered = true }}
+        {{- else }}
+          {{- if eq $settingName "kubeconfig" }}
+            {{- $settingPaths = splitList ":" $setting.value }}
+          {{- else }}
+            {{- $settingPaths = append $settingPaths (trimSuffix "/" $setting.value) }}
+          {{- end }}
+        {{- end }}
+        {{- range $settingPath := $settingPaths }}
+          {{- $settingPath = trimSuffix "/" $settingPath }}
+          {{- $mountCovered = or $mountCovered
+                (and (ne $settingPath "") (eq $mountPath $settingPath))
+                (and (ne $settingPath "") (hasPrefix $mountPath (printf "%s/" $settingPath)))
+                (and (ne $settingPath "") (hasPrefix $settingPath (printf "%s/" $mountPath))) }}
+        {{- end }}
       {{- end }}
       {{- if not $mountCovered }}
-        {{- fail (printf "volumeMount %q uses the previous Headlamp config path; with readOnlyRootFilesystem=true Headlamp reads XDG_CONFIG_HOME=/tmp/.config. Move the mount below /tmp/.config, set the matching XDG/Helm/kubeconfig/user-plugin path explicitly, or set readOnlyRootFilesystem=false" $mountPath) }}
+        {{- fail (printf "volumeMount %q uses the previous Headlamp config path; with readOnlyRootFilesystem=true Headlamp reads XDG_CONFIG_HOME=/tmp/.config. Move the mount below /tmp/.config, set the matching XDG/Helm/kubeconfig/plugin path explicitly, or set readOnlyRootFilesystem=false" $mountPath) }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -238,12 +311,6 @@
   {{- end }}
 {{- end }}
 
-{{- $extraArgs := .Values.config.extraArgs }}
-{{- $argumentStates := list }}
-{{- range $extraArgs }}
-  {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $environment) | fromJson }}
-  {{- $argumentStates = append $argumentStates $state }}
-{{- end }}
 {{- if $clusterInventoryEnabled }}
   {{- $_ := set $discoveryFlags "enable-cluster-inventory" (dict "known" true "value" "true") }}
 {{- end }}
