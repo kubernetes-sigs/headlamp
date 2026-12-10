@@ -1453,15 +1453,39 @@ func LoadContextsFromBase64String(kubeConfig string, source int) ([]Context, []C
 	return loadContextsFromData(kubeConfigByte, source, skipProxySetup, "")
 }
 
-// LoadContextsFromMultipleFiles loads contexts from the given kubeconfig files.
-func LoadContextsFromMultipleFiles(kubeConfigs string, source int) ([]Context, []ContextLoadError, error) {
+// LoadContextsFromMultipleFiles loads contexts from kubeconfig files while
+// rejecting administrator paths that overlap Headlamp-managed persistence.
+func LoadContextsFromMultipleFiles(
+	kubeConfigs string, source int, managedPaths ...string,
+) ([]Context, []ContextLoadError, error) {
+	policy := NewFilePolicy(managedPaths...)
+
+	return policy.loadContextsFromMultipleFiles(kubeConfigs, source)
+}
+
+func (p *FilePolicy) loadContextsFromMultipleFiles(
+	kubeConfigs string, source int,
+) ([]Context, []ContextLoadError, error) {
 	var contexts []Context
 
 	var contextErrors []ContextLoadError
 
 	kubeConfigPaths := splitKubeConfigPath(kubeConfigs)
 	for _, kubeConfigPath := range kubeConfigPaths {
-		kubeConfigContexts, errs, err := LoadContextsFromFile(kubeConfigPath, source)
+		data, fileSource, err := p.ReadFile(kubeConfigPath, source)
+		if err != nil {
+			if errors.Is(err, ErrPersistenceOverlap) {
+				contextErrors = append(contextErrors, ContextLoadError{
+					ContextName: kubeConfigPath,
+					Error:       err,
+				})
+				continue
+			}
+
+			return nil, nil, err
+		}
+
+		kubeConfigContexts, errs, err := loadContextsFromFileData(data, kubeConfigPath, fileSource)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2383,27 +2407,35 @@ func SkipKubeContextInCommaSeparatedString(blackKubeContextNameStr string) shoul
 	}
 }
 
-// LoadAndStoreKubeConfigs loads contexts from the given kubeconfig files and
-// stores them in the given context store.
+// LoadAndStoreKubeConfigs loads contexts from kubeconfig files and rejects
+// administrator paths overlapping Headlamp-managed persistence.
 // It stores the valid contexts and returns the errors if any.
 // Note: No need to remove contexts from the store, since
 // adding a context with the same name will overwrite the old one.
 func LoadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, source int,
-	ignoreFunc shouldBeSkippedFunc,
+	ignoreFunc shouldBeSkippedFunc, managedPaths ...string,
+) error {
+	policy := NewFilePolicy(managedPaths...)
+
+	return policy.LoadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
+}
+
+// LoadAndStoreKubeConfigs loads kubeconfigs through this policy.
+func (p *FilePolicy) LoadAndStoreKubeConfigs(
+	kubeConfigStore ContextStore, kubeConfigs string, source int, ignoreFunc shouldBeSkippedFunc,
 ) error {
 	return withKubeConfigLocks(kubeConfigs, func() error {
-		return loadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
+		return p.loadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
 	})
 }
 
-// loadAndStoreKubeConfigs is LoadAndStoreKubeConfigs for callers already
-// holding the locks for kubeConfigs.
-func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, source int,
+func (p *FilePolicy) loadAndStoreKubeConfigs(
+	kubeConfigStore ContextStore, kubeConfigs string, source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) error {
 	var errs []error
 
-	kubeConfigContexts, contextErrors, err := LoadContextsFromMultipleFiles(kubeConfigs, source)
+	kubeConfigContexts, contextErrors, err := p.loadContextsFromMultipleFiles(kubeConfigs, source)
 	if err != nil {
 		return fmt.Errorf("error loading kubeconfig files: %w", err)
 	}

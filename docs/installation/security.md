@@ -70,6 +70,13 @@ Headlamp has two primary deployment models with different trust boundaries:
   Operator-loaded trusted kubeconfigs and desktop kubeconfigs, including those
   loaded through the desktop UI, retain file-backed and plugin-based
   credential support.
+- **Desktop persistence paths:** Keep administrator-selected kubeconfig files
+  separate from the directory configured with `-kubeconfig-dir` (Headlamp
+  persists desktop imports in `<kubeconfig-dir>/config`). A configured
+  kubeconfig path is rejected if it is, resolves to, or is a hard link of the
+  managed file, including when the file is missing and is created later.
+  Headlamp mutations reject symlinked or hard-linked managed files and commit
+  validated kubeconfigs by atomic replacement while preserving file metadata.
 - **Shared stateless ownership:** Stateless kubeconfig requests in shared mode
   always require a Headlamp login that the trusted cluster validates; a
   kubeconfig alone is never accepted as proof of ownership, so deployments
