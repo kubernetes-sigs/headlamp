@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -533,6 +534,203 @@ func TestCreateWebSocketURLEdgeCases(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+// TestCreateWebSocketURLCleansDotSegments is the regression for a client path
+// whose ".." segments would otherwise be joined onto the cluster server prefix.
+func TestCreateWebSocketURLCleansDotSegments(t *testing.T) {
+	got := createWebSocketURL("https://gateway.example/tenant-a", "/../../tenant-b/api/v1/secrets", "watch=1")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, got, nil)
+	require.NoError(t, err)
+
+	require.NotContains(t, req.URL.RequestURI(), "..", "dial target %s request-uri %s", got, req.URL.RequestURI())
+	require.NotContains(t, req.URL.Path, "tenant-b")
+	require.True(t, req.URL.Path == "/tenant-a" || strings.HasPrefix(req.URL.Path, "/tenant-a/"),
+		"dial target %s path %s", got, req.URL.Path)
+}
+
+// TestCreateWebSocketURLDotSegmentEdges covers encoded dots, repeated encoding,
+// and leading or trailing parent segments.
+func TestCreateWebSocketURLDotSegmentEdges(t *testing.T) {
+	const (
+		host   = "https://gateway.example/tenant-a"
+		prefix = "/tenant-a"
+		query  = "watch=1"
+	)
+
+	rejected := []struct {
+		name string
+		path string
+	}{
+		{name: "leading parent segments", path: "/../../tenant-b/api/v1/secrets"},
+		{name: "relative parent segments", path: "../../tenant-b/api/v1/secrets"},
+		{name: "trailing parent segment", path: "/api/v1/secrets/.."},
+		{name: "trailing parent segment with slash", path: "/api/v1/secrets/../"},
+		{name: "middle parent segment", path: "/api/../v1/secrets"},
+		{name: "parent segment only", path: ".."},
+		{name: "absolute parent segment only", path: "/.."},
+		{name: "encoded dots lowercase", path: "/%2e%2e/%2e%2e/tenant-b/api/v1/secrets"},
+		{name: "encoded dots uppercase", path: "/%2E%2E/%2E%2E/tenant-b/api/v1/secrets"},
+		{name: "mixed encoded dots", path: "/%2e%2E/.%2e/tenant-b/api/v1/secrets"},
+		{name: "double encoded dots", path: "/%252e%252e/%252E%252E/tenant-b/api/v1/secrets"},
+		{name: "triple encoded dots", path: "/%25252e%25252E/tenant-b/api/v1/secrets"},
+		{name: "encoded dot beside a literal dot", path: "/%2e./tenant-b"},
+		{name: "leading encoded parent segment", path: "/%2e%2e/api/v1/pods"},
+		{name: "trailing encoded parent segment", path: "/api/v1/pods/%2E%2e"},
+		{name: "encoded parent segment and encoded slash", path: "/%2e%2e%2fetc/passwd"},
+		{name: "double encoded parent segment and slash", path: "/%252e%252e%252fetc/passwd"},
+		{name: "leading and trailing parent segments", path: "/../../api/v1/secrets/.."},
+	}
+
+	for _, tt := range rejected {
+		t.Run(tt.name, func(t *testing.T) {
+			assertClientPathStaysInPrefix(t, host, tt.path, prefix)
+			req := mustWebSocketRequest(t, createWebSocketURL(host, tt.path, query))
+			require.NotContains(t, req.URL.Path, "tenant-b")
+		})
+	}
+}
+
+func TestCreateWebSocketURLRemovesSingleDotSegments(t *testing.T) {
+	const (
+		host   = "https://gateway.example/tenant-a"
+		prefix = "/tenant-a"
+		query  = "watch=1"
+	)
+
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods?watch=1",
+		createWebSocketURL(host, "/api/./v1/pods", query))
+	assertClientPathStaysInPrefix(t, host, "/./api/./v1/./pods/", prefix)
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods/?watch=1",
+		createWebSocketURL(host, "/./api/./v1/./pods/", query))
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods?watch=1",
+		createWebSocketURL(host, "/api/%2e/v1/%2E/pods", query))
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods?watch=1",
+		createWebSocketURL(host, "/api/%252e/v1/%252E/pods", query))
+}
+
+func TestCreateWebSocketURLPreservesOrdinaryDotNames(t *testing.T) {
+	const (
+		host  = "https://gateway.example/tenant-a"
+		query = "watch=1"
+	)
+
+	const clientPath = "/api/v1/namespaces/default/services/kube.dns"
+
+	assert.Equal(t, "wss://gateway.example/tenant-a"+clientPath+"?watch=1",
+		createWebSocketURL(host, clientPath, query))
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods/foo..bar?watch=1",
+		createWebSocketURL(host, "/api/v1/pods/foo..bar", query))
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods/...?watch=1",
+		createWebSocketURL(host, "/api/v1/pods/...", query))
+
+	got := createWebSocketURL(host, "/api/v1/pods/foo%2ebar", query)
+	assert.Equal(t, "wss://gateway.example/tenant-a/api/v1/pods/foo%252ebar?watch=1", got)
+	assertClientPathStaysInPrefix(t, host, "/api/v1/pods/foo%2ebar", "/tenant-a")
+}
+
+func TestCreateWebSocketURLKeepsServerPrefix(t *testing.T) {
+	const prefixed = "https://k8s.example.com:443/dev-primary-cluster"
+
+	assertClientPathStaysInPrefix(t, prefixed, "/../../other/api/v1/secrets", "/dev-primary-cluster")
+
+	req := mustWebSocketRequest(t, createWebSocketURL(prefixed, "/../../other/api/v1/secrets", "watch=1"))
+	require.NotContains(t, req.URL.Path, "other")
+
+	got := createWebSocketURL("https://kubernetes.default.svc:443", "/../../secrets", "watch=1")
+	req = mustWebSocketRequest(t, got)
+	require.NotContains(t, req.URL.RequestURI(), "..")
+	require.NotContains(t, req.URL.Path, "secrets")
+	assert.Equal(t, "wss://kubernetes.default.svc:443?watch=1", got)
+}
+
+func TestEstablishClusterConnectionRejectsDotSegments(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+	mockServer := createMockKubeAPIServer()
+
+	defer mockServer.Close()
+
+	err := store.AddContext(&kubeconfig.Context{
+		Name: "test-cluster",
+		Cluster: &api.Cluster{
+			Server:                mockServer.URL,
+			InsecureSkipTLSVerify: true,
+		},
+	})
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	for _, clientPath := range []string{
+		"/../../tenant-b/api/v1/secrets",
+		"/%2e%2e/%2E%2E/tenant-b/api/v1/secrets",
+		"/%252e%252e/tenant-b/api/v1/secrets",
+	} {
+		t.Run(clientPath, func(t *testing.T) {
+			conn, dialErr := m.establishClusterConnectionContext(
+				t.Context(), "test-cluster", "test-user", clientPath, "watch=1", "watch=1", clientConn, nil)
+			require.ErrorContains(t, dialErr, "invalid subscription path")
+			assert.Nil(t, conn)
+		})
+	}
+}
+
+func mustWebSocketRequest(t *testing.T, rawURL string) *http.Request {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
+	require.NoError(t, err)
+
+	return req
+}
+
+func assertClientPathStaysInPrefix(t *testing.T, host, clientPath, prefix string) {
+	t.Helper()
+
+	got := createWebSocketURL(host, clientPath, "watch=1")
+	req := mustWebSocketRequest(t, got)
+
+	require.Falsef(t, pathContainsDotSegment(req.URL.Path),
+		"dial target %s request-uri %s", got, req.URL.RequestURI())
+	require.Falsef(t, pathContainsDotSegment(req.URL.RequestURI()),
+		"dial target %s request-uri %s", got, req.URL.RequestURI())
+	require.Truef(t, urlPathWithinPrefix(req.URL.Path, prefix),
+		"dial target %s path %s", got, req.URL.Path)
+}
+
+func pathContainsDotSegment(raw string) bool {
+	current := raw
+
+	for i := 0; i < 8; i++ {
+		for _, segment := range strings.Split(current, "/") {
+			if segment == "." || segment == ".." {
+				return true
+			}
+		}
+
+		next, err := url.PathUnescape(current)
+		if err != nil || next == current {
+			return false
+		}
+
+		current = next
+	}
+
+	return true
+}
+
+func urlPathWithinPrefix(requestPath, prefix string) bool {
+	if requestPath == "" {
+		requestPath = "/"
+	}
+
+	if prefix == "" || prefix == "/" {
+		return strings.HasPrefix(requestPath, "/")
+	}
+
+	return requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/")
 }
 
 func TestMonitorConnection(t *testing.T) {

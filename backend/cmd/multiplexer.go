@@ -79,6 +79,9 @@ var (
 	// errMultiplexerIdentityChanged rejects work submitted on a socket whose
 	// stateless owner was invalidated by an account change.
 	errMultiplexerIdentityChanged = errors.New("multiplexer identity changed; reconnect required")
+	// errInvalidSubscriptionPath rejects a client path that contains a parent
+	// dot segment, including percent-encoded forms.
+	errInvalidSubscriptionPath = errors.New("invalid subscription path")
 )
 
 // watchExpiredEvent is the watch event the cluster sends when a resource version expires.
@@ -594,8 +597,6 @@ func (c *Connection) closeTransport() bool {
 }
 
 // establishClusterConnectionContext creates and dials a connection without registering it.
-//
-//nolint:unparam // The legacy test helper keeps every routing field explicit.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, path, query, dialQuery string,
@@ -620,6 +621,10 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	clientConn *WSConnLock,
 	token *string,
 ) (*Connection, error) {
+	if _, ok := prepareClientPath(path); !ok {
+		return nil, errInvalidSubscriptionPath
+	}
+
 	clusterContext, err := m.getClusterContextWithFallback(clusterID, ownerID)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
@@ -2733,7 +2738,12 @@ func (m *Multiplexer) createConnectionKey(
 // It converts HTTP schemes to WebSocket schemes: https:// -> wss://, http:// -> ws://.
 // If url.Parse fails, a warning is logged and a fallback invalid WebSocket URL is returned,
 // which will cause the connection attempt to fail with a clear error.
+// "." segments in the client path are removed before the join. A ".." segment,
+// including percent-encoded and repeatedly encoded dots, is not appended, so the
+// dial target stays on the cluster server path prefix.
 func createWebSocketURL(host, path, query string) string {
+	prepared, pathOK := prepareClientPath(path)
+
 	// If host doesn't have a scheme, prepend https:// for proper parsing
 	if !strings.Contains(host, "://") {
 		host = "https://" + host
@@ -2743,8 +2753,13 @@ func createWebSocketURL(host, path, query string) string {
 	if err != nil {
 		// Log a warning but continue with best effort - the connection will fail anyway
 		logger.Log(logger.LevelWarn, nil, err, "parsing cluster host URL")
-		// Return a fallback URL that will cause a clear connection error
-		return SecureWebSocketScheme + "://invalid-url" + path
+		// Return a fallback URL that will cause a clear connection error.
+		// A client path with ".." is omitted so the fallback cannot carry it.
+		if !pathOK {
+			return SecureWebSocketScheme + "://invalid-url"
+		}
+
+		return SecureWebSocketScheme + "://invalid-url" + prepared
 	}
 
 	// Convert HTTP/HTTPS scheme to WebSocket scheme and preserve existing ws/wss schemes.
@@ -2760,7 +2775,11 @@ func createWebSocketURL(host, path, query string) string {
 		u.Scheme = SecureWebSocketScheme
 	}
 
-	u.Path = singleJoiningSlash(u.Path, path)
+	// Keep the server prefix unchanged when the client path contains "..".
+	if pathOK {
+		u.Path = singleJoiningSlash(u.Path, prepared)
+	}
+
 	u.RawQuery = query
 
 	return u.String()
@@ -2769,7 +2788,8 @@ func createWebSocketURL(host, path, query string) string {
 // singleJoiningSlash joins two URL paths with a single slash, mirroring the
 // helper used by net/http/httputil. It preserves the cluster server's path
 // prefix (e.g. when the kubeconfig points at a reverse-proxy that routes by
-// URL path such as Warpgate).
+// URL path such as Warpgate). The client path must already be free of dot
+// segments; cleaning the joined result would let ".." erase that prefix.
 func singleJoiningSlash(a, b string) string {
 	aslash := strings.HasSuffix(a, "/")
 	bslash := strings.HasPrefix(b, "/")
@@ -2782,6 +2802,79 @@ func singleJoiningSlash(a, b string) string {
 	}
 
 	return a + b
+}
+
+// prepareClientPath normalizes a client subscription path before it is joined
+// onto the cluster server prefix. "." segments are removed. ok is false when
+// the path contains a ".." segment after percent-decoding, including mixed-case
+// encodings (%2e, %2E) and repeated encoding (%252e); the path must not be joined.
+func prepareClientPath(clientPath string) (string, bool) {
+	if clientPath == "" {
+		return "", true
+	}
+
+	if pathHasParentSegment(clientPath) {
+		return "", false
+	}
+
+	return removeDotSegments(clientPath), true
+}
+
+// pathHasParentSegment reports whether clientPath contains a ".." segment once
+// percent-encoding, including repeated encoding, has been decoded.
+func pathHasParentSegment(clientPath string) bool {
+	decoded, ok := unescapePathRepeatedly(clientPath)
+	if !ok {
+		return true
+	}
+
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+
+	return false
+}
+
+// unescapePathRepeatedly applies URL path unescaping until the value is stable.
+// ok is false when an escape sequence is invalid or decoding does not finish.
+func unescapePathRepeatedly(raw string) (string, bool) {
+	current := raw
+
+	for i := 0; i <= len(raw); i++ {
+		next, err := url.PathUnescape(current)
+		if err != nil {
+			return "", false
+		}
+
+		if next == current {
+			return current, true
+		}
+
+		current = next
+	}
+
+	return "", false
+}
+
+// removeDotSegments drops "." segments, including a segment whose encoding
+// decodes to ".". Other segments are preserved, so a name that merely contains
+// an encoded dot is not rewritten.
+func removeDotSegments(clientPath string) string {
+	parts := strings.Split(clientPath, "/")
+	kept := make([]string, 0, len(parts))
+
+	for _, part := range parts {
+		decoded, ok := unescapePathRepeatedly(part)
+		if ok && decoded == "." {
+			continue
+		}
+
+		kept = append(kept, part)
+	}
+
+	return strings.Join(kept, "/")
 }
 
 type clientWriteError struct {
