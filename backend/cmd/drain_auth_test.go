@@ -304,6 +304,56 @@ func TestClusterScopedDrainCredentials(t *testing.T) { //nolint:funlen // creden
 	}
 }
 
+func TestInClusterDrainStatusRequiresCredentials(t *testing.T) {
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name:     "main",
+		Source:   kubeconfig.InCluster,
+		Cluster:  &api.Cluster{Server: "https://kubernetes.default.svc"},
+		AuthInfo: &api.AuthInfo{},
+	})
+
+	const status = "error: evicting pod default/nginx: forbidden"
+	require.NoError(t, cfg.Cache.Set(context.Background(), drainCacheKey("node-1", "main"), status))
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/clusters/main/drain-node", strings.NewReader(`{"cluster":"main","nodeName":"node-1"}`))
+	postReq.Header.Set("Content-Type", "application/json")
+
+	postRec := httptest.NewRecorder()
+	router.ServeHTTP(postRec, postReq)
+	require.Equal(t, http.StatusUnauthorized, postRec.Code, postRec.Body.String())
+
+	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/drain-node-status?nodeName=node-1", nil)
+	getRec := httptest.NewRecorder()
+	router.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusUnauthorized, getRec.Code, getRec.Body.String())
+	require.NotContains(t, getRec.Body.String(), "default/nginx")
+}
+
+func TestDrainStatusUnknownContextReturnsNotFound(t *testing.T) {
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{
+		Name:     "main",
+		Source:   kubeconfig.InCluster,
+		Cluster:  &api.Cluster{Server: "https://kubernetes.default.svc"},
+		AuthInfo: &api.AuthInfo{},
+	})
+
+	const status = "error: evicting pod default/nginx: forbidden"
+	require.NoError(t, cfg.Cache.Set(context.Background(), drainCacheKey("node-1", "removed"), status))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/drain-node-status?cluster=removed&nodeName=node-1", nil)
+	rec := httptest.NewRecorder()
+	cfg.handleNodeDrainStatus(rec, req)
+
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), "default/nginx")
+}
+
 func TestClusterScopedDrainRejectsSimpleContentType(t *testing.T) {
 	requests := make(chan struct{}, 1)
 	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
