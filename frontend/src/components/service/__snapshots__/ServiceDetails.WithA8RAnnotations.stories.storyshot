@@ -151,7 +151,7 @@
                     class="MuiGrid-root MuiGrid-item MuiGrid-grid-xs-12 MuiGrid-grid-sm-9 MuiGrid-grid-md-10 css-1dbzfsd-MuiGrid-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="/"
                     >
                       default
@@ -420,7 +420,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://slack.example.com/channels/platform-team"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -441,7 +441,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://docs.example.com/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -462,7 +462,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://github.com/example/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -483,7 +483,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://logs.example.com/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -504,7 +504,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://github.com/example/api-gateway/issues"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -525,7 +525,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://runbooks.example.com/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -546,7 +546,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://incidents.example.com/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"
@@ -567,7 +567,7 @@
                     </strong>
                      
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://status.example.com/api-gateway"
                       rel="noopener noreferrer"
                       target="_blank"

@@ -69,7 +69,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-1"
                   >
                     cluster-1
@@ -88,7 +88,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-2"
                   >
                     cluster-2
@@ -107,7 +107,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-3"
                   >
                     cluster-3
@@ -126,7 +126,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-4"
                   >
                     cluster-4
@@ -145,7 +145,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-5"
                   >
                     cluster-5
@@ -164,7 +164,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-6"
                   >
                     cluster-6
@@ -183,7 +183,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-7"
                   >
                     cluster-7
@@ -202,7 +202,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-8"
                   >
                     cluster-8
@@ -221,7 +221,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-9"
                   >
                     cluster-9
@@ -240,7 +240,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-10"
                   >
                     cluster-10
@@ -259,7 +259,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-11"
                   >
                     cluster-11
@@ -278,7 +278,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-12"
                   >
                     cluster-12
@@ -297,7 +297,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-13"
                   >
                     cluster-13
@@ -316,7 +316,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-14"
                   >
                     cluster-14
@@ -335,7 +335,7 @@
                   class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                 >
                   <a
-                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                    class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                     href="/settings/cluster?c=cluster-15"
                   >
                     cluster-15

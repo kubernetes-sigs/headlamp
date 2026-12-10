@@ -423,7 +423,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/default-dashboard/shipped"
                       >
                         default-dashboard
@@ -455,7 +455,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://headlamp.dev/plugins/dashboard"
                     >
                       Unknown
@@ -486,7 +486,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/flux/user"
                       >
                         flux
@@ -518,7 +518,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://artifacthub.io/packages/headlamp/headlamp/flux"
                     >
                       Unknown
@@ -549,7 +549,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/my-dev-plugin/development"
                       >
                         my-dev-plugin
@@ -581,7 +581,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://example.com/my-dev-plugin"
                     >
                       Unknown
@@ -612,7 +612,7 @@
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
                     >
                       <a
-                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-12snkzy-MuiTypography-root-MuiLink-root"
+                        class="MuiTypography-root MuiTypography-inherit MuiTypography-alignRight MuiLink-root MuiLink-underlineHover css-135jjra-MuiTypography-root-MuiLink-root"
                         href="/settings/plugins/prometheus/user"
                       >
                         prometheus
@@ -644,7 +644,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1yl63d8-MuiTableCell-root"
                   >
                     <a
-                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
                       href="https://artifacthub.io/packages/headlamp/headlamp/prometheus"
                     >
                       Unknown

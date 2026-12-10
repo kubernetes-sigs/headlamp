@@ -43,7 +43,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://kubernetes.slack.com/messages/headlamp"
             rel="noopener noreferrer"
             target="_blank"
@@ -64,7 +64,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://headlamp.dev/docs/latest/"
             rel="noopener noreferrer"
             target="_blank"
@@ -85,7 +85,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://github.com/kubernetes-sigs/headlamp"
             rel="noopener noreferrer"
             target="_blank"
@@ -106,7 +106,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://grafana.example.com/logs"
             rel="noopener noreferrer"
             target="_blank"
@@ -127,7 +127,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://github.com/kubernetes-sigs/headlamp/issues"
             rel="noopener noreferrer"
             target="_blank"
@@ -148,7 +148,7 @@
           </strong>
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="https://status.example.com"
             rel="noopener noreferrer"
             target="_blank"

@@ -13,7 +13,7 @@
           :
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="/c/minikube/secrets/default/my-secret"
             style="text-decoration: underline; font-weight: bold;"
           >
@@ -30,7 +30,7 @@
           :
            
           <a
-            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-1sy8eh8-MuiTypography-root-MuiLink-root"
             href="/c/minikube/configmaps/default/app-config"
             style="text-decoration: underline; font-weight: bold;"
           >
