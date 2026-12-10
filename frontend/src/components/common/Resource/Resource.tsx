@@ -1950,9 +1950,22 @@ function OwnedJobsSectionContent({ resource }: OwnedJobsSectionProps) {
     cluster: resource.cluster,
   });
 
+  const jobSetUid = resource.metadata.uid;
+  const ownedJobs = React.useMemo(() => {
+    if (!jobs) {
+      return null;
+    }
+    if (!jobSetUid) {
+      return [];
+    }
+    return jobs.filter(job =>
+      job.metadata.ownerReferences?.some(ref => ref.kind === 'JobSet' && ref.uid === jobSetUid)
+    );
+  }, [jobs, jobSetUid]);
+
   return (
     <JobsListRenderer
-      jobs={jobs}
+      jobs={ownedJobs}
       errors={errors}
       watchErrors={watchErrors}
       hasCompleteSnapshot={hasCompleteSnapshot}
