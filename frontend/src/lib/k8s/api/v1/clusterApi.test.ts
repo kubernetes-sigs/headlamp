@@ -16,13 +16,24 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
+import { encodeBase64 } from '../../../../helpers/base64';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
+import { hasClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
 import { ConfigState, setConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { storeStatelessClusterKubeconfig } from '../../../../stateless';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
+import {
+  beginClusterConnectionKubeconfigMutation,
+  beginClusterConnectionPreparation,
+  completeClusterConnectionPreparation,
+  getPreparedClusterConnection,
+  resetPreparedClusterConnections,
+  resolveClusterRequestKubeconfig,
+  retainPreparedClusterConnection,
+} from '../../../preparedClusterConnection';
 import { renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
@@ -56,6 +67,10 @@ vi.mock('../../../../stateless/updateStatelessClusterKubeconfig', () => ({
   updateStatelessClusterKubeconfig: vi.fn(),
 }));
 
+vi.mock('../../../../plugin/clusterPreOpen', () => ({
+  hasClusterPreOpenHooks: vi.fn(() => false),
+}));
+
 vi.mock('../../../cluster', () => ({
   getCluster: vi.fn(),
   getSelectedClusters: vi.fn(() => []),
@@ -70,6 +85,7 @@ vi.mock('./clusterRequests', () => ({
 describe('setCluster', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetPreparedClusterConnections();
     store.dispatch(setConfig({ clusters: null }));
   });
 
@@ -222,6 +238,75 @@ describe('setCluster', () => {
       false,
       false
     );
+  });
+
+  it('finalizes a same-name stored replacement when no pre-open hooks are registered', async () => {
+    const kubeconfig = encodeBase64(`contexts:
+  - name: same-name
+    context: {}
+`);
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    vi.mocked(storeStatelessClusterKubeconfig).mockImplementation(async stored => {
+      beginClusterConnectionKubeconfigMutation(stored);
+    });
+    vi.mocked(request).mockResolvedValue({ clusters: [{ name: 'same-name', auth_type: '' }] });
+    completeClusterConnectionPreparation('same-name', {
+      stored: true,
+      kubeconfig: 'old-kubeconfig',
+    });
+
+    await setCluster({ kubeconfig });
+
+    beginClusterConnectionPreparation('same-name');
+    expect(getPreparedClusterConnection('same-name')).toEqual({
+      stored: true,
+      kubeconfig,
+    });
+  });
+
+  it('releases an imported-only marker when hooks will not run for a combined view', async () => {
+    const kubeconfig = encodeBase64(`contexts:
+  - name: imported
+    context: {}
+`);
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    vi.mocked(storeStatelessClusterKubeconfig).mockImplementation(async stored => {
+      beginClusterConnectionKubeconfigMutation(stored);
+    });
+    vi.mocked(request).mockResolvedValue({ clusters: [{ name: 'imported', auth_type: '' }] });
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(kubeconfig);
+    completeClusterConnectionPreparation('imported', {
+      stored: false,
+      kubeconfig: null,
+    });
+
+    await setCluster({ kubeconfig });
+
+    await expect(resolveClusterRequestKubeconfig('imported')).resolves.toBe(kubeconfig);
+    expect(findKubeconfigByClusterName).toHaveBeenCalledWith('imported');
+  });
+
+  it('retains the previous connection while a prepared view is mounted', async () => {
+    const kubeconfig = encodeBase64(`contexts:
+  - name: active
+    context: {}
+`);
+    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    vi.mocked(storeStatelessClusterKubeconfig).mockImplementation(async stored => {
+      beginClusterConnectionKubeconfigMutation(stored);
+    });
+    vi.mocked(request).mockResolvedValue({ clusters: [{ name: 'active', auth_type: '' }] });
+    completeClusterConnectionPreparation('active', {
+      stored: true,
+      kubeconfig: 'old-kubeconfig',
+    });
+    const release = retainPreparedClusterConnection('active');
+
+    await setCluster({ kubeconfig });
+
+    await expect(resolveClusterRequestKubeconfig('active')).resolves.toBe('old-kubeconfig');
+    expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    release();
   });
 });
 
