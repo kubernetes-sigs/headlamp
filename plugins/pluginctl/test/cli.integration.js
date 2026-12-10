@@ -94,6 +94,19 @@ test('extracts one package or a directory of packages without including unrelate
   assert.deepEqual(fs.readdirSync(all).sort(), ['first', 'second']);
 });
 
+test('extracts the current package folder into a folder named after it', () => {
+  const first = plugin('first');
+  for (const packagePath of ['.', `.${path.sep}`]) {
+    const output = path.join(directory, `out-${packagePath.length}`);
+    run(['extract', packagePath, output], 0, first);
+    assert.deepEqual(fs.readdirSync(output), ['first']);
+    assert.equal(
+      fs.readFileSync(path.join(output, 'first/main.js'), 'utf8'),
+      '// first plugin'
+    );
+  }
+});
+
 test('rejects nonexistent packages, empty directories, and invalid package metadata', () => {
   const missing = path.join(directory, 'missing');
   const empty = path.join(directory, 'empty');
