@@ -14,9 +14,26 @@
  * limitations under the License.
  */
 
-import { ConfigStore, Settings } from '@kinvolk/headlamp-plugin/lib';
+import { Settings } from '@kinvolk/headlamp-plugin/lib';
 import { Typography } from '@mui/material';
-import { useSelector } from 'react-redux';
+
+export interface PodCounterSettings {
+  errorMessage?: string;
+}
+
+type ValidatedPodCounterSettings = { valid: true; value: PodCounterSettings } | { valid: false };
+
+export function displayedErrorMessage(
+  effective: ValidatedPodCounterSettings,
+  draft: ValidatedPodCounterSettings,
+  data: PodCounterSettings | undefined
+): string {
+  const hasDraft = data && Object.prototype.hasOwnProperty.call(data, 'errorMessage');
+  if (hasDraft && draft.valid && draft.value.errorMessage !== undefined) {
+    return draft.value.errorMessage;
+  }
+  return effective.valid ? effective.value.errorMessage ?? 'Uh, pods!?' : 'Uh, pods!?';
+}
 
 export interface MessageProps {
   /** String to display. */
@@ -37,21 +54,13 @@ export interface MessageProps {
  *
  */
 export default function Message({ msg, error, cluster }: MessageProps) {
-  const config = new ConfigStore<{ errorMessage?: string }>('@kinvolk/headlamp-pod-counter');
-  const useConf = config.useConfig();
-  const conf = useConf();
-  const adminSettings = useSelector((state: any) => state.adminSettings);
-  const errorMessage = adminSettings
-    ? Settings.get('@kinvolk/headlamp-pod-counter', 'errorMessage', cluster ?? undefined)
-    : undefined;
+  const settings = Settings.useValidated<PodCounterSettings>('@kinvolk/headlamp-pod-counter', {
+    clusterName: cluster ?? undefined,
+  });
 
   return (
     <Typography color="textPrimary" sx={{ fontStyle: 'italic' }}>
-      {!error
-        ? `# Pods: ${msg}`
-        : adminSettings
-        ? errorMessage ?? 'Uh, pods!?'
-        : conf?.errorMessage ?? 'Uh, pods!?'}
+      {!error ? `# Pods: ${msg}` : displayedErrorMessage(settings, settings, undefined)}
     </Typography>
   );
 }

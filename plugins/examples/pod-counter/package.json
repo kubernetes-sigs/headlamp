@@ -14,10 +14,11 @@
           "type": "string",
           "title": "Custom Error Message",
           "description": "The message shown when the pod count cannot be retrieved.",
-          "default": "Uh... pods!?"
+          "default": "Uh, pods!?"
         }
       }
-    }
+    },
+    "i18n": []
   },
   "scripts": {
     "start": "headlamp-plugin start",
@@ -61,8 +62,5 @@
     "i18next": "^26.3.4",
     "css-what": "^8.1.0",
     "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
-  },
-  "headlamp": {
-    "i18n": []
   }
 }

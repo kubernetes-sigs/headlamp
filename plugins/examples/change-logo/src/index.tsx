@@ -26,10 +26,9 @@ import {
   Settings as PluginSettings,
 } from '@kinvolk/headlamp-plugin/lib';
 import { Avatar, SvgIcon } from '@mui/material';
-import { useSelector } from 'react-redux';
 import LogoWithTextLight from './icon-large-light.svg';
 import LogoLight from './icon-small-light.svg';
-import Settings, { store } from './settings';
+import Settings, { type ChangeLogoSettings } from './settings';
 /**
  * A simple logo using two different SVG files.
  * One for the small logo (used in mobile view), and a larger one used in desktop view.
@@ -40,10 +39,7 @@ import Settings, { store } from './settings';
 function SimpleLogo(props: AppLogoProps) {
   const { logoType, className, sx } = props;
 
-  const useConf = store.useConfig();
-  useConf();
-  const adminSettings = useSelector((state: any) => state.adminSettings);
-  const url = adminSettings ? PluginSettings.get('change-logo', 'url') : undefined;
+  const url = PluginSettings.useValidated<ChangeLogoSettings>('change-logo').value?.url;
 
   return url ? (
     <Avatar src={url} alt="logo" className={className} sx={sx} />
