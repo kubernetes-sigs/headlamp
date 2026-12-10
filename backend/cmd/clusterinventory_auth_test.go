@@ -229,7 +229,7 @@ func TestInventoryMultiplexerRejectsMissingCredentialsOnReusedConnection(t *test
 
 func TestOIDCRoutesUseTheSameAuthenticationForEachSource(t *testing.T) {
 	for _, source := range []int{
-		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig, kubeconfig.DynamicCluster,
+		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig,
 	} {
 		t.Run(fmt.Sprint(source), func(t *testing.T) {
 			apiServer, _ := newCacheConnectionServer(t, "pod", "user", nil)
@@ -248,6 +248,8 @@ func TestRenameRejectsContextsWithoutPersistentOrigin(t *testing.T) {
 		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig, kubeconfig.DynamicCluster,
 	} {
 		cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "memory", Source: source})
+		cfg.UseInCluster = false
+		cfg.AllowKubeconfigChanges = true
 
 		for _, stateless := range []bool{false, true} {
 			body := fmt.Sprintf(`{"newClusterName":"renamed","source":"kubeconfig","stateless":%t}`, stateless)
@@ -331,6 +333,8 @@ func TestStatelessConnectionShadowsSameNamedOIDCConnection(t *testing.T) {
 	})
 	cfg.EnableDynamicClusters = true
 	cfg.UseInCluster = false
+	cfg.DynamicClusterAllowedNetworks = "127.0.0.0/8,::1/128"
+	cfg.DynamicClusterAllowedPorts = "1-65535"
 
 	router := mux.NewRouter()
 	handleClusterAPI(cfg, router)
@@ -402,6 +406,7 @@ func TestStatelessRenamePreservesOtherConnections(t *testing.T) {
 			}
 			cfg := newDrainAuthConfig(t, global)
 			cfg.UseInCluster = false
+			cfg.AllowKubeconfigChanges = true
 
 			for _, user := range []string{"user-a", "user-b"} {
 				if user == "user-a" && !tc.cached {

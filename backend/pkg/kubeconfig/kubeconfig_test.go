@@ -41,6 +41,38 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestLoadDynamicContextsDoesNotReplaceTrustedContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	config := api.NewConfig()
+	config.Clusters["trusted"] = &api.Cluster{Server: "https://replacement.example"}
+	config.Contexts["trusted"] = &api.Context{Cluster: "trusted"}
+	config.Clusters["independent"] = &api.Cluster{Server: "https://independent.example"}
+	config.Contexts["independent"] = &api.Context{Cluster: "independent"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:        "trusted",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{},
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	err := kubeconfig.LoadAndStoreKubeConfigs(
+		store, path, kubeconfig.DynamicCluster, nil)
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	stored, err := store.GetContext("trusted")
+	require.NoError(t, err)
+	require.Same(t, trusted, stored)
+	assert.Equal(t, "https://trusted.example", stored.Cluster.Server)
+
+	independent, err := store.GetContext("independent")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, independent.Source)
+}
+
 func TestLoadOIDCConfigFromFileAndMemory(t *testing.T) {
 	config := api.NewConfig()
 	config.Clusters["cluster"] = &api.Cluster{

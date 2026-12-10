@@ -89,6 +89,8 @@ func TestClusterScopedDrainStatelessUserIsolation(t *testing.T) { //nolint:funle
 	cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "unrelated"})
 	cfg.UseInCluster = false
 	cfg.EnableDynamicClusters = true
+	cfg.DynamicClusterAllowedNetworks = "127.0.0.0/8"
+	cfg.DynamicClusterAllowedPorts = "1-65535"
 	router := mux.NewRouter()
 	handleClusterAPI(cfg, router)
 
@@ -447,6 +449,45 @@ func TestDrainRejectsClusterMismatch(t *testing.T) {
 	router.ServeHTTP(response, req)
 	require.Equal(t, http.StatusBadRequest, response.Code)
 	require.True(t, strings.Contains(response.Body.String(), "cluster"))
+}
+
+func TestLegacyDrainRoutesRejectInternalContextKeys(t *testing.T) {
+	// A scoped key names a cached dynamic connection whose embedded
+	// credentials belong to one owner. Legacy routes must never accept it as
+	// a public cluster name.
+	public := "shared"
+	internal := statelessContextKey(public, "connection-owned-by-alice")
+	cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "unrelated"})
+	require.NoError(t, cfg.KubeConfigStore.AddContextWithKeyAndTTL(
+		&kubeconfig.Context{
+			Name:     public,
+			Internal: true,
+			Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+			AuthInfo: &api.AuthInfo{Token: "alice-token"},
+		}, internal, time.Minute))
+
+	t.Run("submit", func(t *testing.T) {
+		body, err := json.Marshal(map[string]string{
+			"cluster":  internal,
+			"nodeName": "test-node",
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/drain-node", strings.NewReader(string(body)))
+		response := httptest.NewRecorder()
+		cfg.handleNodeDrain(response, req)
+
+		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	})
+
+	t.Run("status", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"/drain-node-status?cluster="+url.QueryEscape(internal)+"&nodeName=test-node", nil)
+		response := httptest.NewRecorder()
+		cfg.handleNodeDrainStatus(response, req)
+
+		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	})
 }
 
 func TestDrainPreservesUserRBACDenial(t *testing.T) {

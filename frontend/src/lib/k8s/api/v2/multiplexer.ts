@@ -30,6 +30,14 @@ const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
 const MAX_WATCH_RECOVERIES = 3;
 const multiplexerAuthBootstraps = new Map<string, Promise<boolean>>();
 const multiplexerCookieBootstraps = new Set<string>();
+/**
+ * Per-cluster count of reconnect hints from the backend. The backend sends
+ * `X-Headlamp-Multiplexer-Reconnect: true` after clearing a multiplexer owner
+ * cookie that named an expired stateless connection. A socket whose handshake
+ * saw a lower count authenticated with that stale cookie, so subscribe()
+ * reconnects it before subscribing again.
+ */
+const multiplexerAuthGenerations = new Map<string, number>();
 const multiplexerCredentialVersions = new Map<string, number>();
 let allMultiplexerCredentialVersion = 0;
 
@@ -37,6 +45,15 @@ function multiplexerCredentialVersion(cluster: string): string {
   return `${allMultiplexerCredentialVersion}:${multiplexerCredentialVersions.get(cluster) ?? 0}`;
 }
 
+/**
+ * Asks the backend how the multiplexer socket for a cluster authenticates,
+ * sharing one request per cluster. A reconnect hint bumps the cluster's auth
+ * generation (see multiplexerAuthGenerations), and a credential change during
+ * the request restarts it.
+ *
+ * @param cluster - The cluster whose multiplexer auth to bootstrap.
+ * @returns Whether the socket must carry the stateless owner cookie.
+ */
 function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   const existing = multiplexerAuthBootstraps.get(cluster);
   if (existing) return existing;
@@ -49,6 +66,15 @@ function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   }).then(
     response => {
       if (credentialVersion === multiplexerCredentialVersion(cluster)) {
+        // The backend cleared a stale owner cookie. Bump the generation so
+        // sockets that handshook with that cookie reconnect without it.
+        if (response.headers?.get('X-Headlamp-Multiplexer-Reconnect') === 'true') {
+          multiplexerAuthGenerations.set(
+            cluster,
+            (multiplexerAuthGenerations.get(cluster) ?? 0) + 1
+          );
+        }
+
         const usesCookie = response.headers?.get('X-Headlamp-Multiplexer-Auth') === 'cookie';
         if (usesCookie) multiplexerCookieBootstraps.add(cluster);
         else multiplexerCookieBootstraps.delete(cluster);
@@ -79,9 +105,11 @@ async function refreshMultiplexerAuth(clusters: Iterable<string>): Promise<void>
   );
 }
 
+/** Clears all cached multiplexer auth state. For tests only. */
 export function resetMultiplexerAuthForTesting(): void {
   multiplexerAuthBootstraps.clear();
   multiplexerCookieBootstraps.clear();
+  multiplexerAuthGenerations.clear();
   multiplexerCredentialVersions.clear();
   allMultiplexerCredentialVersion = 0;
 }
@@ -91,6 +119,14 @@ export function resetMultiplexerAuthForTesting(): void {
  * Provides a singleton-like interface for managing WebSocket connections,
  * subscriptions, and message handling. Implements connection multiplexing
  * to optimize network usage.
+ *
+ * @param isolated - Whether the manager serves a single owner and closes its
+ *   socket once its last subscription ends.
+ * @param budget - Overload recovery budget, shared with earlier managers of
+ *   the same owner.
+ * @param isCurrent - Reports whether this manager is still the owner's
+ *   current one; stale managers neither recover watches nor spend the budget.
+ * @returns A new manager.
  */
 const createWebSocketManager = (
   isolated = false,
@@ -135,6 +171,10 @@ const createWebSocketManager = (
   staleCredentialClusters: new Set<string>(),
   socketCookieClusters: new Set<string>(),
   connectionCookieClusters: new Set<string>(),
+  /** Auth generations per cluster when the open socket's handshake started. */
+  socketAuthGenerations: new Map<string, number>(),
+  /** Auth generations per cluster for the connection attempt in progress. */
+  connectionAuthGenerations: new Map<string, number>(),
 
   /** Only known watch callers opt in; arbitrary/exec subscriptions never retry here. */
   retryableWatches: new Set<string>(),
@@ -199,6 +239,7 @@ const createWebSocketManager = (
     }
     const generation = ++this.connectionGeneration;
     this.connectionCookieClusters = new Set(multiplexerCookieBootstraps);
+    this.connectionAuthGenerations = new Map(multiplexerAuthGenerations);
     this.connecting = true;
     const wsUrl = `${getBaseWsUrl()}${MULTIPLEXER_ENDPOINT}`;
 
@@ -226,6 +267,7 @@ const createWebSocketManager = (
         this.cancelWatchRecovery();
         this.socketMultiplexer = socket;
         this.socketCookieClusters = new Set(this.connectionCookieClusters);
+        this.socketAuthGenerations = new Map(this.connectionAuthGenerations);
         this.connecting = false;
         this.staleCredentialClusters.clear();
         const pendingCredentialReconnect = this.pendingCredentialReconnect;
@@ -338,13 +380,22 @@ const createWebSocketManager = (
     options: { retryWatch?: boolean; onReady?: () => void } = {}
   ): Promise<() => void> {
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    const authGeneration = multiplexerAuthGenerations.get(clusterId) ?? 0;
+    const handshakeAuthGeneration =
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+        ? this.socketAuthGenerations.get(clusterId) ?? 0
+        : this.connectionAuthGenerations.get(clusterId) ?? 0;
+    const reconnectRequired = authGeneration > handshakeAuthGeneration;
     const handshakeHasCookie =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
         ? this.socketCookieClusters.has(clusterId)
         : this.connectionPromise
         ? this.connectionCookieClusters.has(clusterId)
         : true;
-    if (usesCookie && !handshakeHasCookie && (this.socketMultiplexer || this.connectionPromise)) {
+    if (
+      (reconnectRequired || (usesCookie && !handshakeHasCookie)) &&
+      (this.socketMultiplexer || this.connectionPromise)
+    ) {
       this.reconnectForCredentials(clusterId);
     }
     if (
@@ -957,11 +1008,15 @@ const createWebSocketManager = (
 });
 
 export const WebSocketManager = createWebSocketManager();
+export const createWebSocketManagerForTesting = createWebSocketManager;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('headlamp-credentials-changed', event => {
     const detail = (event as CustomEvent<{ cluster?: string; changeId?: number }>).detail;
     WebSocketManager.credentialsChanged(detail?.cluster, detail?.changeId);
+  });
+  window.addEventListener('headlamp-dynamic-owner-changed', () => {
+    WebSocketManager.credentialsChanged();
   });
 }
 
@@ -1099,14 +1154,19 @@ export function useWebSocket<T>({
       if (manager !== WebSocketManager && (!changedCluster || changedCluster === cluster))
         manager.credentialsChanged(cluster, detail?.changeId);
     };
+    const handleDynamicOwnerChange = () => {
+      if (manager !== WebSocketManager) manager.credentialsChanged(cluster);
+    };
     if (manager !== WebSocketManager) {
       window.addEventListener('headlamp-credentials-changed', handleCredentialChange);
+      window.addEventListener('headlamp-dynamic-owner-changed', handleDynamicOwnerChange);
     }
 
     return () => {
       isCancelled = true;
       if (manager !== WebSocketManager) {
         window.removeEventListener('headlamp-credentials-changed', handleCredentialChange);
+        window.removeEventListener('headlamp-dynamic-owner-changed', handleDynamicOwnerChange);
       }
       if (cleanup) {
         cleanup();

@@ -914,19 +914,20 @@ func TestHelmRejectsRequestKubeconfigInCluster(t *testing.T) {
 	require.NoError(t, err)
 
 	// The expiring token also passes through the OIDC refresh middleware's Helm resolver.
-	for _, token := range []string{"alice-valid-token", expiringToken} {
-		req := httptest.NewRequestWithContext(
-			context.Background(), http.MethodGet, "/clusters/main/helm/repositories", nil,
-		)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("KUBECONFIG", suppliedKubeconfig)
+	// Repository and chart routes need no cluster client, and are rejected too.
+	for _, path := range []string{"/clusters/main/helm/repositories", "/clusters/main/helm/charts"} {
+		for _, token := range []string{"alice-valid-token", expiringToken} {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("KUBECONFIG", suppliedKubeconfig)
 
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusBadRequest, rec.Code)
-		assert.Equal(t, errHelmRequestKubeconfigUnsupported.Error()+"\n", rec.Body.String())
-		assert.Empty(t, rec.Result().Cookies(), "a rejected request must not refresh credentials")
+			assert.Equal(t, http.StatusBadRequest, rec.Code, path)
+			assert.Equal(t, errHelmRequestKubeconfigUnsupported.Error()+"\n", rec.Body.String(), path)
+			assert.Empty(t, rec.Result().Cookies(), "a rejected request must not refresh credentials")
+		}
 	}
 
 	assert.Zero(t, suppliedRequests.Load(), "the supplied kubeconfig's server must not be contacted")
@@ -949,20 +950,34 @@ func TestHelmRejectsCachedRequestKubeconfigInCluster(t *testing.T) {
 	handler, err := serverHandler(newTestHandlerCtx(t), hc)
 	require.NoError(t, err)
 
-	// Without a user ID, an ordinary request caches its kubeconfig under the bare
-	// cluster name, which a later Helm request without the header resolves.
+	// A logged-in stateless request caches its kubeconfig, which a later Helm
+	// request without the header must not resolve.
 	cacheReq := httptest.NewRequestWithContext(
 		context.Background(), http.MethodGet, "/clusters/dynamic/version", nil,
 	)
+	cacheReq.Header.Set("Authorization", "Bearer alice-valid-token")
 	cacheReq.Header.Set(
 		"KUBECONFIG",
 		base64.StdEncoding.EncodeToString(userKubeconfigFor(t, "dynamic", server.URL)),
 	)
-	handler.ServeHTTP(httptest.NewRecorder(), cacheReq)
 
-	cached, err := hc.KubeConfigStore.GetContext("dynamic")
+	cacheResponse := httptest.NewRecorder()
+	handler.ServeHTTP(cacheResponse, cacheReq)
+
+	keys, err := hc.KubeConfigStore.GetContextKeys()
 	require.NoError(t, err)
-	require.Equal(t, kubeconfig.DynamicCluster, cached.Source)
+
+	var cached *kubeconfig.Context
+
+	for _, key := range keys {
+		context, getErr := hc.KubeConfigStore.GetContext(key)
+		if getErr == nil && context.Source == kubeconfig.DynamicCluster {
+			cached = context
+			break
+		}
+	}
+
+	require.NotNil(t, cached)
 
 	contacted := requests.Load()
 
@@ -971,11 +986,15 @@ func TestHelmRejectsCachedRequestKubeconfigInCluster(t *testing.T) {
 	)
 	req.Header.Set("Authorization", "Bearer alice-valid-token")
 
+	for _, cookie := range cacheResponse.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Equal(t, errHelmRequestKubeconfigUnsupported.Error()+"\n", rec.Body.String())
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, http.StatusText(http.StatusNotFound)+"\n", rec.Body.String())
 	assert.Equal(t, contacted, requests.Load(), "the cached kubeconfig's server must not be contacted")
 }
 
@@ -1770,6 +1789,11 @@ func TestPersistedUploadedKubeconfigKeepsHelmRepositoryScope(t *testing.T) {
 	uploaded, setupErrors := hc.processKubeConfig(ClusterReq{KubeConfig: &encoded})
 	require.Empty(t, setupErrors)
 	require.Len(t, uploaded, 1)
+
+	persistedPath, err := hc.writeKubeConfig(encoded)
+	require.NoError(t, err)
+
+	uploaded[0].KubeConfigPath = persistedPath
 
 	reloaded, loadErrors, err := kubeconfig.LoadContextsFromFile(
 		uploaded[0].KubeConfigPath,
