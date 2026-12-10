@@ -251,7 +251,13 @@ export function LogViewer(props: LogViewerProps) {
         },
       })}
     >
-      <Grid container justifyContent="space-between" alignItems="center" wrap="nowrap">
+      <Grid
+        container
+        justifyContent="space-between"
+        alignItems="center"
+        wrap="wrap"
+        sx={{ flexShrink: 0 }}
+      >
         <Grid item container spacing={1}>
           {topActions.map((component, i) => (
             <Grid item key={i}>
