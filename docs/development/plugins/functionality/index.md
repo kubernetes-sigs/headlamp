@@ -328,6 +328,37 @@ validate and document them.
 Schema metadata and generated settings forms are **Experimental / Preview**;
 validate them before production use.
 
+Use the exported `Settings.useValidated(pluginName)` hook for the common
+runtime path. It loads the plugin's package schema, resolves user, cluster, and
+administrator precedence, applies defaults, and returns a typed value with one
+compact error:
+
+```ts
+import { Settings } from '@kinvolk/headlamp-plugin/lib';
+
+function Connect({ clusterName }: { clusterName: string }) {
+  const settings = Settings.useValidated<{ endpoint: string; retries: number }>('my-plugin', {
+    clusterName,
+  });
+
+  if (!settings.valid) {
+    return <Error message={settings.error} />;
+  }
+  return <Client endpoint={settings.value.endpoint} retries={settings.value.retries} />;
+}
+```
+
+Outside React, use `Settings.getValidated(pluginName, options)`. Custom
+settings forms can pass a draft as `{ candidate }` to the hook or call
+`Settings.validateForPlugin(pluginName, candidate)` before saving. The
+lower-level `Settings.validate(schema, candidate)` and
+`Settings.createValidator(schema)` remain available for tooling or schemas
+not loaded from a package, together with Headlamp-owned result and error types.
+Plugins should use these stable Headlamp surfaces instead of importing or
+bundling AJV or duplicating schema rules. See the
+[settings validation tutorial](../../../tutorials/plugin-development/getting-started/validating-plugin-settings/)
+for defaults, invalid-value fencing, and advanced use.
+
 - Example plugin: [How to create plugin settings and use them](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/change-logo)
 
 ![screenshot of the plugin settings](../images/plugin-settings.png)

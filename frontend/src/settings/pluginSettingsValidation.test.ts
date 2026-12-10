@@ -1,0 +1,213 @@
+/*
+ * Copyright 2026 The Kubernetes Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { createPluginSettingsValidator, validatePluginSettings } from './pluginSettingsValidation';
+
+describe('validatePluginSettings', () => {
+  it('applies defaults without mutating the candidate and validates the result', () => {
+    const candidate = { endpoint: 'https://example.test' };
+    const result = validatePluginSettings<{ endpoint: string; retries: number }>(
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['endpoint'],
+        properties: {
+          endpoint: { type: 'string', format: 'uri' },
+          retries: { type: 'integer', minimum: 1, default: 3 },
+        },
+      },
+      candidate
+    );
+
+    expect(result.valid).toBe(true);
+    if (result.valid) {
+      expect(result.settings).toEqual({
+        endpoint: 'https://example.test',
+        retries: 3,
+      });
+    }
+    expect(candidate).toEqual({ endpoint: 'https://example.test' });
+  });
+
+  it('returns structured errors without AJV types', () => {
+    const result = validatePluginSettings(
+      {
+        type: 'object',
+        required: ['endpoint'],
+        properties: { endpoint: { type: 'string', format: 'uri' } },
+      },
+      { endpoint: 42 }
+    );
+
+    expect(result).toMatchObject({
+      valid: false,
+      errors: [
+        {
+          keyword: 'type',
+          instancePath: '/endpoint',
+          params: { type: 'string' },
+        },
+      ],
+    });
+    expect(result.errors[0]).not.toHaveProperty('parentSchema');
+  });
+
+  it.each([
+    [{ type: ['integer'] }, 4, true],
+    [{ type: ['integer', 'null'] }, null, true],
+    [{ type: ['integer', 'null'] }, 4.5, false],
+    [{ type: ['boolean'] }, true, true],
+    [{ type: 'null' }, null, true],
+    [{ type: 'null' }, false, false],
+  ])('honors primitive and nullable Draft 7 type semantics (%j)', (schema, value, valid) => {
+    expect(validatePluginSettings(schema, value).valid).toBe(valid);
+  });
+
+  it('follows chained local references', () => {
+    const schema = {
+      type: 'object',
+      definitions: {
+        RetryCount: { $ref: '#/definitions/PositiveInteger' },
+        PositiveInteger: { type: 'integer', minimum: 1 },
+      },
+      properties: {
+        retries: { $ref: '#/definitions/RetryCount' },
+      },
+    };
+
+    expect(validatePluginSettings(schema, { retries: 2 }).valid).toBe(true);
+    expect(validatePluginSettings(schema, { retries: 0 }).valid).toBe(false);
+  });
+
+  it('preserves boolean schema semantics', () => {
+    expect(validatePluginSettings(true, { anything: true })).toMatchObject({
+      valid: true,
+      settings: { anything: true },
+    });
+    expect(validatePluginSettings(false, {})).toMatchObject({
+      valid: false,
+      errors: [{ keyword: 'false schema' }],
+    });
+  });
+
+  it('does not read inherited candidate properties or mutate object prototypes', () => {
+    const schema = JSON.parse(
+      '{"type":"object","properties":{"__proto__":{"type":"object","default":{"safe":true}}}}'
+    );
+    const candidate = Object.create({ inherited: 'ignored' });
+    const result = validatePluginSettings(schema, candidate);
+
+    expect(result.valid).toBe(true);
+    expect((result.settings as Record<string, unknown>).__proto__).toEqual({ safe: true });
+    expect(Object.prototype).not.toHaveProperty('safe');
+    expect((result.settings as Record<string, unknown>).inherited).toBeUndefined();
+  });
+
+  it('reports prototype-named required fields and preserves colliding field names', () => {
+    const schema = JSON.parse(
+      '{"type":"object","additionalProperties":false,"required":["__proto__"],"properties":{"__proto__":{"type":"string"},"__headlamp_json_key__proto":{"type":"number"}}}'
+    );
+    const missing = validatePluginSettings(schema, {});
+    const valid = validatePluginSettings(
+      schema,
+      JSON.parse('{"__proto__":"safe","__headlamp_json_key__proto":2}')
+    );
+
+    expect(missing).toMatchObject({
+      valid: false,
+      errors: [{ keyword: 'required', params: { missingProperty: '__proto__' } }],
+    });
+    expect(valid.valid).toBe(true);
+    if (valid.valid) {
+      expect(Object.hasOwn(valid.settings, '__proto__')).toBe(true);
+      expect(valid.settings.__proto__).toBe('safe');
+      expect(valid.settings.__headlamp_json_key__proto).toBe(2);
+    }
+  });
+
+  it('reports malformed schemas and non-JSON candidates clearly', () => {
+    expect(validatePluginSettings({ type: 'not-a-json-type' }, {})).toMatchObject({
+      valid: false,
+      errors: [{ keyword: 'schema' }],
+    });
+    expect(validatePluginSettings({ type: 'object' }, { cycle: null })).not.toHaveProperty(
+      'throws'
+    );
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(validatePluginSettings({ type: 'object' }, circular)).toMatchObject({
+      valid: false,
+      errors: [
+        {
+          keyword: 'input',
+          message: 'Settings values must not contain circular references',
+        },
+      ],
+    });
+  });
+
+  it('reuses one compiled schema through the returned API validator', () => {
+    const validate = createPluginSettingsValidator<{ enabled: boolean }>({
+      type: 'object',
+      additionalProperties: false,
+      properties: { enabled: { type: 'boolean', default: true } },
+    });
+
+    expect(validate({})).toMatchObject({ valid: true, settings: { enabled: true } });
+    expect(validate({ enabled: 'yes' }).valid).toBe(false);
+  });
+
+  it('does not reinterpret schema-keyword-like candidate values', () => {
+    const settings = {
+      required: ['__proto__'],
+      $ref: '#/properties/__proto__',
+    };
+
+    expect(validatePluginSettings(true, settings)).toMatchObject({
+      valid: true,
+      settings,
+    });
+  });
+
+  it('does not rewrite schema keywords inside literal JSON values', () => {
+    const literal = JSON.parse(
+      '{"required":["__proto__"],"properties":{"$ref":"#/literal/__proto__","__proto__":null}}'
+    );
+    const schema = JSON.parse(
+      JSON.stringify({
+        type: 'object',
+        properties: {
+          payload: {
+            type: 'object',
+            default: literal,
+            const: literal,
+            enum: [literal],
+            examples: [literal],
+          },
+        },
+      })
+    );
+
+    const result = validatePluginSettings(schema, { payload: literal });
+
+    expect(result).toMatchObject({
+      valid: true,
+      settings: { payload: literal },
+    });
+  });
+});

@@ -21,13 +21,16 @@ import FormHelperText from '@mui/material/FormHelperText';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import Ajv, { ErrorObject } from 'ajv';
-import addFormats from 'ajv-formats';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation as useAppTranslation } from 'react-i18next';
 import { useTranslation } from '../../../plugin/pluginI18n';
 import { AdminSettingsState } from '../../../settings/adminSettingsSlice';
 import { PluginSettingsAPI } from '../../../settings/pluginSettings';
+import {
+  createPluginSettingsValidator,
+  PluginSettingsValidationError,
+  PluginSettingsValidator,
+} from '../../../settings/pluginSettingsValidation';
 import { joinSettingsPath } from '../../../settings/settingsPath';
 import { getNestedValue } from '../../../settings/settingsResolution';
 
@@ -60,7 +63,7 @@ export function schemaAllowsKey(schema: Record<string, any>, key: string): boole
   return false;
 }
 
-function errorField(error: ErrorObject): string {
+function errorField(error: PluginSettingsValidationError): string {
   if (error.keyword === 'required') {
     return String(error.params.missingProperty);
   }
@@ -72,29 +75,28 @@ function errorField(error: ErrorObject): string {
 }
 
 function acceptsFieldValue(
-  validate: ((value: any) => boolean) & { errors?: ErrorObject[] | null },
+  validate: PluginSettingsValidator,
   value: Record<string, any>,
   fieldName: string
 ): boolean {
-  const valid = validate(value);
-  const errors = [...(validate.errors ?? [])];
-  if (valid || errors.some(error => errorField(error) === fieldName)) {
-    return Boolean(valid);
+  const result = validate(value);
+  if (result.valid || result.errors.some(error => errorField(error) === fieldName)) {
+    return result.valid;
   }
 
-  const rootErrors = errors.filter(error => error.instancePath === '');
+  const rootErrors = result.errors.filter(error => error.instancePath === '');
   if (rootErrors.length === 0) {
     return true;
   }
 
   const withoutField = { ...value };
   delete withoutField[fieldName];
-  const validWithoutField = validate(withoutField);
-  if (validWithoutField) {
+  const withoutFieldResult = validate(withoutField);
+  if (withoutFieldResult.valid) {
     return false;
   }
 
-  const remainingRootErrors = (validate.errors ?? []).filter(error => error.instancePath === '');
+  const remainingRootErrors = withoutFieldResult.errors.filter(error => error.instancePath === '');
   return !rootErrors.some(
     error =>
       !remainingRootErrors.some(
@@ -106,7 +108,10 @@ function acceptsFieldValue(
   );
 }
 
-function schemaErrorMessage(schema: Record<string, any>, error: ErrorObject): string | undefined {
+function schemaErrorMessage(
+  schema: Record<string, any>,
+  error: PluginSettingsValidationError
+): string | undefined {
   const field = errorField(error);
   const target = field ? schema.properties?.[field] : schema;
   const message = target?.errorMessage ?? schema.errorMessage;
@@ -117,7 +122,7 @@ function schemaErrorMessage(schema: Record<string, any>, error: ErrorObject): st
 }
 
 export function createErrorsByField(
-  errors: ErrorObject[],
+  errors: PluginSettingsValidationError[],
   schema: Record<string, any>,
   translate: (message: string) => string
 ): Record<string, string> {
@@ -175,56 +180,7 @@ export function getFieldType(
 }
 
 export function createValidator(schema: Record<string, any>) {
-  const fieldNames = Object.keys(schema.properties ?? {});
-  let protoToken = fieldNames.includes('__proto__') ? '__headlamp_proto__' : undefined;
-  while (protoToken && fieldNames.includes(protoToken)) {
-    protoToken += '_';
-  }
-  const encodeFieldName = (name: string) =>
-    name === '__proto__' && protoToken ? protoToken : name;
-  const validationSchema = protoToken
-    ? {
-        ...schema,
-        properties: Object.fromEntries(
-          Object.entries(schema.properties ?? {}).map(([name, field]) => [
-            encodeFieldName(name),
-            field,
-          ])
-        ),
-        required: schema.required?.map(encodeFieldName),
-      }
-    : schema;
-  const ajv = new Ajv({ allErrors: true, ownProperties: true, strict: false });
-  addFormats(ajv);
-  const compiled = ajv.compile(validationSchema);
-
-  const validate = (data: Record<string, any>) => {
-    const validationData = protoToken
-      ? Object.fromEntries(
-          Object.entries(data).map(([name, value]) => [encodeFieldName(name), value])
-        )
-      : data;
-    const valid = compiled(validationData);
-    validate.errors = (compiled.errors ?? []).map(error => ({
-      ...error,
-      instancePath: error.instancePath
-        .split('/')
-        .map(part => (part === protoToken ? '__proto__' : part))
-        .join('/'),
-      schemaPath: protoToken
-        ? error.schemaPath.replaceAll(protoToken, '__proto__')
-        : error.schemaPath,
-      params: Object.fromEntries(
-        Object.entries(error.params).map(([name, value]) => [
-          name,
-          value === protoToken ? '__proto__' : value,
-        ])
-      ),
-    }));
-    return valid;
-  };
-  validate.errors = null as ErrorObject[] | null;
-  return validate;
+  return createPluginSettingsValidator(schema);
 }
 
 export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaFormProps) {
@@ -232,19 +188,10 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
   const { t } = useTranslation(pluginName);
   const { t: tApp } = useAppTranslation();
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
-  const validator = useMemo(() => {
-    try {
-      return { validate: createValidator(schema) };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
-    }
-  }, [schema]);
-  const effectiveData = useMemo(() => {
-    if (!validator.validate) {
-      return {};
-    }
+  const validator = useMemo(() => createValidator(schema), [schema]);
+  const candidateData = useMemo(() => {
     const knownValues = Object.fromEntries(
-      Object.entries<Record<string, any>>(schema.properties ?? {}).flatMap(([name, field]) => {
+      Object.entries(schema.properties ?? {}).flatMap(([name]) => {
         const path = joinSettingsPath('plugins', pluginName, name);
         const display = adminSettings.display[path];
         const adminControlled = display === 'hidden' || display === 'disabled';
@@ -255,7 +202,7 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
           ? data[name]
           : adminDefault !== undefined
           ? adminDefault
-          : field.default;
+          : undefined;
         return value === undefined ? [] : [[name, value]];
       })
     );
@@ -266,28 +213,16 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
       Object.entries(data).filter(([name]) => schemaAllowsKey(schema, name))
     );
     return { ...allowedExistingValues, ...knownValues };
-  }, [adminSettings, clearedFields, data, pluginName, schema, validator.validate]);
+  }, [adminSettings, clearedFields, data, pluginName, schema]);
   const validation = useMemo(() => {
-    if (!validator.validate) {
-      return {
-        valid: false,
-        errors: [
-          {
-            keyword: 'schema',
-            instancePath: '',
-            schemaPath: '',
-            params: {},
-            message: validator.error ?? 'Invalid schema',
-          } as ErrorObject,
-        ],
-      };
-    }
-    const valid = validator.validate(effectiveData);
-    return {
-      valid: Boolean(valid),
-      errors: validator.validate.errors ? [...validator.validate.errors] : [],
-    };
-  }, [effectiveData, validator]);
+    return validator(candidateData);
+  }, [candidateData, validator]);
+  const effectiveData =
+    validation.settings &&
+    typeof validation.settings === 'object' &&
+    !Array.isArray(validation.settings)
+      ? (validation.settings as Record<string, any>)
+      : candidateData;
 
   useEffect(() => {
     onValidityChange(validation.valid);
@@ -298,10 +233,12 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
     [schema, t, validation.errors]
   );
 
-  if (!validator.validate) {
+  if (validation.errors.some(error => error.keyword === 'schema')) {
     return (
       <Stack spacing={2} sx={{ p: 1 }}>
-        <Alert severity="error">{validator.error ?? 'Invalid schema'}</Alert>
+        <Alert severity="error">
+          {validation.errors.find(error => error.keyword === 'schema')?.message ?? 'Invalid schema'}
+        </Alert>
       </Stack>
     );
   }
@@ -387,7 +324,7 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
               const isOptionalString =
                 fieldType === 'string' && !schema.required?.includes(name) && value === '';
               const validateFieldValue = (candidate: Record<string, any>) =>
-                validator.validate && acceptsFieldValue(validator.validate, candidate, name);
+                acceptsFieldValue(validator, candidate, name);
               const emptyStringIsValid =
                 isOptionalString && validateFieldValue({ ...effectiveData, [name]: '' });
               const unsetValueIsValid =

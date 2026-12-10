@@ -14,8 +14,12 @@
  * limitations under the License.
  */
 
+import { act, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPluginConfig } from '../plugin/pluginConfigSlice';
+import { setPluginSettings } from '../plugin/pluginsSlice';
 import store from '../redux/stores/store';
 import {
   initialAdminSettingsState,
@@ -42,6 +46,19 @@ function setAdmin(overrides: Partial<AdminPayload> = {}) {
   );
 }
 
+function setSchema(settingsSchema: Record<string, unknown>) {
+  store.dispatch(
+    setPluginSettings([
+      {
+        name: PLUGIN,
+        description: '',
+        homepage: '',
+        headlamp: { settingsSchema },
+      },
+    ])
+  );
+}
+
 describe('PluginSettingsAPI', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -57,6 +74,205 @@ describe('PluginSettingsAPI', () => {
     );
     store.dispatch(setClusterSettings({}));
     store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: {} }));
+    store.dispatch(setPluginSettings([]));
+  });
+
+  describe('schema-aware convenience API', () => {
+    beforeEach(() => {
+      setSchema({
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          theme: { type: 'string', enum: ['light', 'dark'], default: 'light' },
+          retries: { type: 'integer', minimum: 0, default: 3 },
+        },
+      });
+    });
+
+    it('resolves effective values, applies defaults, and returns a compact value', () => {
+      setAdmin({ defaults: { plugins: { [PLUGIN]: { [KEY]: 'dark' } } } });
+
+      expect(PluginSettingsAPI.getValidated<{ theme: string; retries: number }>(PLUGIN)).toEqual({
+        valid: true,
+        value: { theme: 'dark', retries: 3 },
+        errors: [],
+      });
+    });
+
+    it('fences invalid managed values and exposes one compact error plus diagnostics', () => {
+      setAdmin({ defaults: { plugins: { [PLUGIN]: { [KEY]: 'unknown' } } } });
+
+      const result = PluginSettingsAPI.getValidated<{ theme: string }>(PLUGIN);
+
+      expect(result).toMatchObject({
+        valid: false,
+        error: 'must be equal to one of the allowed values',
+        errors: [{ keyword: 'enum', instancePath: '/theme' }],
+      });
+      expect(result).not.toHaveProperty('value');
+    });
+
+    it('validates a supplied custom-form candidate with automatic schema lookup', () => {
+      const valid = PluginSettingsAPI.validateForPlugin(PLUGIN, {
+        theme: 'dark',
+      });
+      const invalid = PluginSettingsAPI.validateForPlugin(PLUGIN, {
+        theme: 42,
+        extra: true,
+      });
+
+      expect(valid).toMatchObject({
+        valid: true,
+        settings: { theme: 'dark', retries: 3 },
+      });
+      expect(invalid.valid).toBe(false);
+      expect(invalid.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ keyword: 'type', instancePath: '/theme' }),
+          expect.objectContaining({ keyword: 'additionalProperties', instancePath: '' }),
+        ])
+      );
+    });
+
+    it('does not revive a stale value fenced by hidden settings', () => {
+      setAdmin({
+        display: { [PATH]: 'hidden' },
+      });
+      store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: { [KEY]: 'dark' } }));
+
+      expect(PluginSettingsAPI.getValidated<{ theme: string }>(PLUGIN)).toMatchObject({
+        valid: true,
+        value: { theme: 'light', retries: 3 },
+      });
+    });
+
+    it('reports a missing package schema clearly', () => {
+      store.dispatch(setPluginSettings([]));
+
+      expect(PluginSettingsAPI.getValidated(PLUGIN)).toMatchObject({
+        valid: false,
+        error: 'Plugin "my-plugin" does not declare headlamp.settingsSchema',
+        errors: [{ keyword: 'schema' }],
+      });
+    });
+
+    it('uses the schema metadata from the loaded plugin version', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            description: '',
+            homepage: '',
+            isEnabled: false,
+            type: 'development',
+            headlamp: {
+              settingsSchema: {
+                type: 'object',
+                properties: { theme: { type: 'number' } },
+              },
+            },
+          },
+          {
+            name: PLUGIN,
+            description: '',
+            homepage: '',
+            isLoaded: true,
+            type: 'user',
+            headlamp: {
+              settingsSchema: {
+                type: 'object',
+                properties: { theme: { type: 'string' } },
+              },
+            },
+          },
+        ])
+      );
+      store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: { theme: 'dark' } }));
+
+      expect(PluginSettingsAPI.getValidated(PLUGIN)).toMatchObject({
+        valid: true,
+        value: { theme: 'dark' },
+      });
+      expect(PluginSettingsAPI.validateForPlugin(PLUGIN, { theme: 4 }).valid).toBe(false);
+    });
+
+    it('resolves additionalProperties keys and cluster precedence through a ref schema', () => {
+      setSchema({
+        $ref: '#/definitions/settings',
+        definitions: {
+          settings: {
+            type: 'object',
+            additionalProperties: { $ref: '#/definitions/clusterConfig' },
+          },
+          clusterConfig: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { endpoint: { type: 'string' } },
+          },
+        },
+      });
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: {
+              prod: { endpoint: 'https://default.example.test' },
+            },
+          },
+        },
+        clusterDefinedSettings: ['prod'],
+      });
+      store.dispatch(
+        setClusterSettings({
+          prod: {
+            plugins: {
+              [PLUGIN]: {
+                prod: { endpoint: 'https://cluster.example.test' },
+              },
+            },
+          },
+        })
+      );
+
+      const expected = {
+        valid: true,
+        value: { prod: { endpoint: 'https://cluster.example.test' } },
+        errors: [],
+      };
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'prod' })).toEqual(expected);
+
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(Provider, { store, children });
+      const { result } = renderHook(
+        () =>
+          PluginSettingsAPI.useValidated(PLUGIN, {
+            clusterName: 'prod',
+          }),
+        { wrapper }
+      );
+      expect(result.current).toEqual(expected);
+    });
+
+    it('subscribes one-call consumers to effective setting updates', () => {
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(Provider, { store, children });
+      const { result } = renderHook(
+        () => PluginSettingsAPI.useValidated<{ theme: string; retries: number }>(PLUGIN),
+        { wrapper }
+      );
+
+      expect(result.current).toMatchObject({
+        valid: true,
+        value: { theme: 'light', retries: 3 },
+      });
+
+      act(() => {
+        store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: { theme: 'dark' } }));
+      });
+      expect(result.current).toMatchObject({
+        valid: true,
+        value: { theme: 'dark', retries: 3 },
+      });
+    });
   });
 
   describe('get and getSource', () => {

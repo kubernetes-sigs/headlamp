@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import type { ErrorObject } from 'ajv';
 import { describe, expect, it } from 'vitest';
+import type { PluginSettingsValidationError } from '../../../settings/pluginSettingsValidation';
 import { createErrorsByField, createValidator, getFieldType } from './PluginSettingsSchemaForm';
 
 describe('createValidator', () => {
@@ -27,8 +27,7 @@ describe('createValidator', () => {
         properties: { [name]: { type: 'string' } },
       });
 
-      expect(validate({})).toBe(true);
-      expect(validate.errors).toEqual([]);
+      expect(validate({})).toMatchObject({ valid: true, errors: [] });
     }
   );
 });
@@ -43,7 +42,7 @@ describe('createErrorsByField', () => {
           schemaPath: '#/properties/__proto__/type',
           params: { type: 'string' },
           message: 'must be string',
-        } as ErrorObject,
+        } as PluginSettingsValidationError,
       ],
       {
         properties: JSON.parse('{"__proto__":{"errorMessage":{"type":"Invalid value"}}}'),

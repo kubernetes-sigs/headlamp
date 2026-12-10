@@ -77,15 +77,65 @@ string-enum properties. Use standard JSON Schema keywords such as `required`,
 `format`. Keep `additionalProperties: false` unless the plugin intentionally
 accepts undeclared keys.
 
-Read the effective value with the package name and, for cluster-aware settings,
-the cluster name:
+Read and validate the effective values in one call. Headlamp loads the named
+plugin's package schema, resolves user/cluster/administrator precedence, and
+applies defaults:
 
 ```ts
 import { Settings } from '@kinvolk/headlamp-plugin/lib';
 
-const endpoint =
-  Settings.get('@example/metrics', 'endpoint', clusterName) ?? 'https://default.example.com';
+function MetricsClient({ clusterName }: { clusterName: string }) {
+  const settings = Settings.useValidated<{ endpoint: string; retries: number }>(
+    '@example/metrics',
+    { clusterName }
+  );
+
+  if (!settings.valid) {
+    return <ConfigurationError message={settings.error} errors={settings.errors} />;
+  }
+  return <Client endpoint={settings.value.endpoint} retries={settings.value.retries} />;
+}
 ```
+
+Outside React, use `Settings.getValidated(pluginName, options)`. Both APIs
+return `PluginSettingsValueResult<T>`:
+
+```ts
+{
+  valid: true,
+  value: { endpoint: 'https://example.com', retries: 3 },
+  errors: []
+}
+```
+
+or, for invalid input:
+
+```ts
+{
+  valid: false,
+  error: 'must be string',
+  errors: [{
+    keyword: 'type',
+    instancePath: '/endpoint',
+    schemaPath: '#/properties/endpoint/type',
+    params: { type: 'string' },
+    message: 'must be string'
+  }]
+}
+```
+
+Narrow on `valid` before reading `value`. Invalid managed or persisted values
+have no value, so they cannot reach runtime consumers accidentally. For custom
+form drafts, pass `{ candidate }` to `useValidated`, or call
+`Settings.validateForPlugin(pluginName, candidate)` in an event handler.
+
+The lower-level `Settings.validate(schema, candidate)` and
+`Settings.createValidator(schema)` APIs remain available to tooling and
+advanced schemas that are not loaded from a plugin package. All APIs are
+Headlamp-owned Draft 7 validators with formats, defaults, nullable primitive
+type arrays, chained local references, boolean schemas, and structured errors.
+They omit JavaScript `undefined` object properties from cloned JSON. Headlamp
+does not expose AJV types, so plugins do not need an AJV dependency.
 
 Use `Settings.getSource(...)` when the UI needs to explain whether a value came
 from the user, cluster, administrator, or plugin default. The
@@ -97,8 +147,10 @@ Schema defaults initialize generated forms and participate in validation, but
 an untouched default is not written to the user's saved settings object.
 Saving another field therefore does not turn the schema default into a user
 override; a later cluster or administrator value can still take precedence.
-`Settings.get()` does not read the package schema, so plugin runtime code must
-retain its own fallback for users who have not saved the field.
+`Settings.useValidated()` and `Settings.getValidated()` keep the package schema
+as the single authority for defaults and accepted values. Their normalized
+value includes declared defaults, which can replace duplicated plugin fallback
+constants.
 
 ## Custom settings components
 
@@ -107,13 +159,28 @@ Existing plugins can continue to use
 component takes precedence over the generated form. Still provide a schema so
 administrators and packaging tools can discover and validate the settings.
 Headlamp prints a developer warning when a loaded plugin registers settings
-without one. A custom component remains responsible for its own interactive
-validation; the schema validates generated forms and structured deployment
-configuration.
+without one. A custom component should use `Settings.useValidated()` for its
+displayed draft/effective value and call `Settings.validateForPlugin()` before
+saving; generated forms use the same implementation for interactive
+validation.
 
 The package name passed to `registerPluginSettings` must match `package.json`
 `name`. Settings are stored as an object whose keys match the schema's
 `properties`.
+
+### Migrating existing validators
+
+1. Add the existing accepted shape to `headlamp.settingsSchema` and keep
+   `package.json` as the authoritative schema.
+2. Remove plugin-local AJV imports and duplicated type, URL, path, or range
+   validation.
+3. Read runtime values with `Settings.useValidated(...)` or
+   `Settings.getValidated(...)`. For custom forms, validate staged values
+   before `onDataChange` or save with `Settings.validateForPlugin(...)`.
+4. Keep an older-host fallback only where that package still supports Headlamp
+   versions predating the schema settings API.
+5. Test valid values, schema defaults, invalid types, undeclared keys, and any
+   nullable or boundary values.
 
 ## Localization
 
@@ -128,11 +195,13 @@ Schemas are additive. Plugins without one keep their existing custom settings
 UI and stored values. Add a schema that describes the settings already accepted
 by the plugin; do not rename existing keys solely to introduce a schema.
 
-See the
+The canonical reference implementations are the
 [change-logo example](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/change-logo)
 and
 [pod-counter example](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/pod-counter)
-for schemas paired with custom settings components.
+whose custom forms use `Settings.validateForPlugin()` and runtime consumers use
+`Settings.useValidated()` without importing package metadata into runtime code,
+importing AJV, or maintaining parallel validators.
 
 ## For administrators
 
