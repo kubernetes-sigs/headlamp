@@ -809,6 +809,7 @@ func writeUninstallAcceptedResponse(w http.ResponseWriter, req UninstallReleaseR
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
+
 func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
 	// Parse request
 	req, err := decodeUninstallReleaseRequest(r)
