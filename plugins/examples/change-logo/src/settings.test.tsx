@@ -15,9 +15,47 @@
  */
 
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { AutoSaveInput } from './settings';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Settings, { AutoSaveInput } from './settings';
+
+const { setConfig } = vi.hoisted(() => ({ setConfig: vi.fn() }));
+
+vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
+  const actual = await importOriginal<typeof import('@kinvolk/headlamp-plugin/lib')>();
+  return {
+    ...actual,
+    ConfigStore: class {
+      useConfig() {
+        return () => ({});
+      }
+      set = setConfig;
+    },
+    Settings: {
+      ...actual.Settings,
+      isHidden: () => false,
+      isDisabled: () => false,
+      useValidated: () => ({ valid: true, value: {}, errors: [] }),
+      validateForPlugin: (_pluginName, candidate) =>
+        candidate.url === undefined || candidate.url === 'https://valid.example.test/logo.svg'
+          ? { valid: true, settings: candidate, errors: [] }
+          : {
+              valid: false,
+              settings: candidate,
+              errors: [{ message: 'must match format "uri"' }],
+            },
+    },
+  };
+});
+
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
+  NameValueTable: ({ rows }: { rows: Array<{ value: ReactNode }> }) => rows.map(row => row.value),
+}));
+
+beforeEach(() => {
+  setConfig.mockReset();
+});
 
 describe('AutoSaveInput', () => {
   it('displays the latest managed value when disabled', () => {
@@ -50,5 +88,53 @@ describe('AutoSaveInput', () => {
       <AutoSaveInput defaultValue="https://new-default.example.com" onSave={onSave} delay={10000} />
     );
     expect(screen.getByRole('textbox')).toHaveValue('https://draft.example.com');
+  });
+});
+
+describe('validated settings form', () => {
+  it('saves a candidate accepted by the Headlamp API', () => {
+    vi.useFakeTimers();
+    render(<Settings />);
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'https://valid.example.test/logo.svg' },
+    });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(setConfig).toHaveBeenCalledWith({
+      url: 'https://valid.example.test/logo.svg',
+    });
+    vi.useRealTimers();
+  });
+
+  it('does not save a candidate rejected by the Headlamp API', () => {
+    vi.useFakeTimers();
+    render(<Settings />);
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'invalid' },
+    });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(setConfig).not.toHaveBeenCalled();
+    expect(screen.getByText('must match format "uri"')).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toHaveValue('invalid');
+    vi.useRealTimers();
+  });
+
+  it('clears an optional URL override by saving an object without url', () => {
+    vi.useFakeTimers();
+    render(<Settings />);
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'https://draft.example.test/logo.svg' },
+    });
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: '' },
+    });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(setConfig).toHaveBeenCalledWith({});
+    vi.useRealTimers();
   });
 });

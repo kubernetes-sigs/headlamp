@@ -24,41 +24,50 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { beforeEach, vi } from 'vitest';
-import Message from './Message';
+import Message, { displayedErrorMessage } from './Message';
 
-const { mockSetting, mockConfig } = vi.hoisted(() => ({
-  mockSetting: { value: undefined as string | null | undefined },
-  mockConfig: { value: undefined as string | undefined },
+const { mockSetting } = vi.hoisted(() => ({
+  mockSetting: { value: undefined as string | null | number | undefined },
 }));
 
-vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  ConfigStore: class {
-    useConfig() {
-      return () =>
-        mockConfig.value === undefined ? undefined : { errorMessage: mockConfig.value };
-    }
-  },
-  Settings: {
-    get: vi.fn(() => mockSetting.value),
-  },
-}));
+vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
+  const actual = await importOriginal<typeof import('@kinvolk/headlamp-plugin/lib')>();
+  return {
+    ...actual,
+    Settings: {
+      ...actual.Settings,
+      useValidated: vi.fn(() => {
+        return typeof mockSetting.value === 'string'
+          ? {
+              valid: true,
+              value: { errorMessage: mockSetting.value },
+              errors: [],
+            }
+          : {
+              valid: false,
+              error: 'Invalid plugin settings',
+              errors: [{ keyword: 'type', message: 'Invalid plugin settings' }],
+            };
+      }),
+    },
+  };
+});
+
+function createStore(adminSettings = { defaults: null, clusterSettings: {} }) {
+  return configureStore({
+    reducer: {
+      pluginConfigs: () => ({}),
+      adminSettings: (state = adminSettings, action) =>
+        action.type === 'test/setAdminSettings' ? action.payload : state,
+    },
+  });
+}
 
 describe('Message', () => {
   beforeEach(() => {
     mockSetting.value = undefined;
-    mockConfig.value = undefined;
     vi.clearAllMocks();
   });
-
-  function createStore(adminSettings = { defaults: null, clusterSettings: {} }) {
-    return configureStore({
-      reducer: {
-        pluginConfigs: () => ({}),
-        adminSettings: (state = adminSettings, action) =>
-          action.type === 'test/setAdminSettings' ? action.payload : state,
-      },
-    });
-  }
 
   it('renders a message', async () => {
     // Arrange
@@ -106,7 +115,7 @@ describe('Message', () => {
         },
       },
     });
-    const getSetting = vi.spyOn(settings, 'get');
+    const useValidated = vi.spyOn(settings, 'useValidated');
 
     render(
       <Provider store={store}>
@@ -115,17 +124,13 @@ describe('Message', () => {
     );
 
     expect(screen.getByText('Cluster-specific error')).toBeInTheDocument();
-    expect(getSetting).toHaveBeenCalledWith(
-      '@kinvolk/headlamp-pod-counter',
-      'errorMessage',
-      'cluster-b'
-    );
-    getSetting.mockReset();
+    expect(useValidated).toHaveBeenCalledWith('@kinvolk/headlamp-pod-counter', {
+      clusterName: 'cluster-b',
+    });
   });
 
   it('does not restore a saved user message when the effective admin setting is null', () => {
     mockSetting.value = null;
-    mockConfig.value = 'User override';
 
     render(
       <Provider store={createStore()}>
@@ -139,7 +144,7 @@ describe('Message', () => {
 
   it('updates when administrator settings change', async () => {
     const store = createStore();
-    render(
+    const { rerender } = render(
       <Provider store={store}>
         <Message msg="Hello World" error />
       </Provider>
@@ -156,7 +161,54 @@ describe('Message', () => {
         clusterSettings: {},
       },
     });
+    rerender(
+      <Provider store={store}>
+        <Message msg="Hello World" error />
+      </Provider>
+    );
 
     expect(await screen.findByText('Managed message')).toBeInTheDocument();
+  });
+});
+
+describe('pod counter settings validation', () => {
+  it('uses the effective administrator value when no draft property exists', () => {
+    expect(
+      displayedErrorMessage(
+        { valid: true, value: { errorMessage: 'Managed message' } },
+        { valid: true, value: { errorMessage: 'Schema default' } },
+        {}
+      )
+    ).toBe('Managed message');
+  });
+
+  it('uses a real staged draft when the property exists', () => {
+    expect(
+      displayedErrorMessage(
+        { valid: true, value: { errorMessage: 'Managed message' } },
+        { valid: true, value: { errorMessage: 'Draft message' } },
+        { errorMessage: 'Draft message' }
+      )
+    ).toBe('Draft message');
+  });
+
+  it('uses a valid Headlamp-normalized value', () => {
+    mockSetting.value = 'Try again';
+    render(
+      <Provider store={createStore()}>
+        <Message msg="Hello World" error />
+      </Provider>
+    );
+    expect(screen.getByText('Try again')).toBeInTheDocument();
+  });
+
+  it('fences invalid values from runtime use', () => {
+    mockSetting.value = 7;
+    render(
+      <Provider store={createStore()}>
+        <Message msg="Hello World" error />
+      </Provider>
+    );
+    expect(screen.getByText('Uh, pods!?')).toBeInTheDocument();
   });
 });

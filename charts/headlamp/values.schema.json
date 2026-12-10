@@ -1269,7 +1269,7 @@
                 "type": "string",
                 "title": "Custom Error Message",
                 "description": "The message shown when the pod count cannot be retrieved.",
-                "default": "Uh... pods!?"
+                "default": "Uh, pods!?"
               },
               {
                 "type": "object",
@@ -1282,7 +1282,7 @@
                     "type": "string",
                     "title": "Custom Error Message",
                     "description": "The message shown when the pod count cannot be retrieved.",
-                    "default": "Uh... pods!?"
+                    "default": "Uh, pods!?"
                   },
                   "$display": {
                     "enum": [

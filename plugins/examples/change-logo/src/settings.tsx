@@ -19,7 +19,6 @@ import { NameValueTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import { useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
 
 /**
  * The Settings component for the change-logo plugin allows users to configure certain properties, such as the logo URL.
@@ -31,7 +30,7 @@ import { useSelector } from 'react-redux';
  * A text input component with auto-save functionality. It debounces the input value changes and triggers the onSave callback after a specified delay, allowing for efficient data saving with minimal performance impact.
  *
  * @param {Object} props - The component props.
- * @param {function(string): void} props.onSave - Callback function to save the value. It receives the current value as its only argument.
+ * @param {function(string): boolean | void} props.onSave - Callback function to save the value. Return false to keep the draft dirty.
  * @param {string} [props.defaultValue=''] - The default value of the input.
  * @param {number} [props.delay=1000] - The delay in milliseconds before the onSave callback is invoked after the user stops typing.
  * @param {string} [props.helperText=''] - Optional helper text to display below the input.
@@ -46,6 +45,7 @@ export function AutoSaveInput({
   helperText = '',
   ariaLabel = '',
   disabled = false,
+  error = false,
 }) {
   const [value, setValue] = useState(defaultValue);
   const [isDirty, setIsDirty] = useState(false);
@@ -67,8 +67,9 @@ export function AutoSaveInput({
     }
 
     const newTimer = setTimeout(() => {
-      onSave(newValue);
-      setIsDirty(false);
+      if (onSave(newValue) !== false) {
+        setIsDirty(false);
+      }
     }, delay);
     setTimer(newTimer);
   };
@@ -93,6 +94,7 @@ export function AutoSaveInput({
       }}
       inputProps={ariaLabel ? { 'aria-label': ariaLabel } : {}}
       helperText={helperText}
+      error={error}
       value={disabled ? defaultValue : value}
       onChange={handleChange}
       variant="standard"
@@ -100,11 +102,11 @@ export function AutoSaveInput({
   );
 }
 
-interface pluginConfig {
-  url: string;
+export interface ChangeLogoSettings {
+  url?: string;
 }
 
-export const store = new ConfigStore<pluginConfig>('change-logo');
+export const store = new ConfigStore<ChangeLogoSettings>('change-logo');
 
 /**
  * Settings component for managing plugin configuration details.
@@ -116,8 +118,11 @@ export const store = new ConfigStore<pluginConfig>('change-logo');
 export default function Settings() {
   const useConfig = store.useConfig();
   const currentConfig = useConfig();
-  const adminSettings = useSelector((state: any) => state.adminSettings);
-  const effectiveUrl = adminSettings ? PluginSettings.get('change-logo', 'url') : undefined;
+  const effective = PluginSettings.useValidated<ChangeLogoSettings>('change-logo');
+  const current = PluginSettings.useValidated<ChangeLogoSettings>('change-logo', {
+    candidate: currentConfig ?? {},
+  });
+  const [validationError, setValidationError] = useState('');
   if (PluginSettings.isHidden('change-logo', 'url')) {
     return null;
   }
@@ -131,9 +136,22 @@ export default function Settings() {
    * @param {string} value - The new value for the configuration property to be updated.
    */
   function handleSave(value) {
-    const updatedConfig = { url: value };
+    const candidate: ChangeLogoSettings = { ...currentConfig };
+    if (value === '') {
+      delete candidate.url;
+    } else {
+      candidate.url = value;
+    }
+    const result = PluginSettings.validateForPlugin<ChangeLogoSettings>('change-logo', candidate);
+    if (!result.valid) {
+      setValidationError(result.errors[0]?.message ?? 'Invalid logo URL');
+      return false;
+    }
+    setValidationError('');
+    const updatedConfig = result.settings;
     // Save the updated configuration to the store
     store.set(updatedConfig);
+    return true;
   }
 
   // Define rows for the settings table, including the AutoSaveInput component for the logo URL
@@ -142,11 +160,14 @@ export default function Settings() {
       name: 'Logo URL',
       value: (
         <AutoSaveInput
-          defaultValue={disabled ? effectiveUrl : currentConfig?.url ?? effectiveUrl}
+          defaultValue={
+            disabled ? effective.value?.url : current.value?.url ?? effective.value?.url
+          }
           disabled={disabled}
           onSave={handleSave}
           delay={1000}
-          helperText={'Enter the URL of your logo.'}
+          helperText={validationError || 'Enter the URL of your logo.'}
+          error={Boolean(validationError)}
           ariaLabel="Logo URL"
         />
       ),

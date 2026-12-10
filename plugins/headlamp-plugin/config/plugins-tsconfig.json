@@ -2,6 +2,7 @@
   "compilerOptions": {
     "target": "es2017",
     "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
     "jsx": "react-jsx",
     "moduleResolution": "bundler",
     "esModuleInterop": true,
