@@ -374,3 +374,59 @@ func TestPortForwardCookieOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestHandlerForStoredContext(t *testing.T) {
+	upstream := newPortForwardTestAPI(t)
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	t.Run("nil context returns 404", func(t *testing.T) {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"/clusters/shared/portforward/list", nil)
+		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+
+		response := httptest.NewRecorder()
+		RequestHandlerForStoredContext(nil, sessions, false, true, "shared", response, request)
+		require.Equal(t, http.StatusNotFound, response.Code)
+		require.Zero(t, upstream.calls.Load())
+	})
+
+	t.Run("cached internal context never borrows embedded credentials", func(t *testing.T) {
+		internalCtx := &kubeconfig.Context{
+			Name:        "shared",
+			Source:      kubeconfig.DynamicCluster,
+			Internal:    true,
+			Cluster:     &api.Cluster{Server: upstream.server.URL, InsecureSkipTLSVerify: true},
+			KubeContext: &api.Context{Cluster: "shared", AuthInfo: "shared"},
+			AuthInfo:    &api.AuthInfo{Token: "alice"},
+		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"/clusters/shared/portforward/list", nil)
+		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+
+		response := httptest.NewRecorder()
+		RequestHandlerForStoredContext(internalCtx, sessions, false, true, "shared\x00user", response, request)
+		require.Equal(t, http.StatusUnauthorized, response.Code)
+		require.Zero(t, upstream.calls.Load())
+	})
+
+	t.Run("trusted context authenticates caller token", func(t *testing.T) {
+		trustedCtx := &kubeconfig.Context{
+			Name:        "shared",
+			Source:      kubeconfig.KubeConfig,
+			Cluster:     &api.Cluster{Server: upstream.server.URL, InsecureSkipTLSVerify: true},
+			KubeContext: &api.Context{Cluster: "shared", AuthInfo: "shared"},
+			AuthInfo:    &api.AuthInfo{},
+		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"/clusters/shared/portforward/list", nil)
+		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared"})
+		request.Header.Set("Authorization", "Bearer alice")
+
+		response := httptest.NewRecorder()
+		RequestHandlerForStoredContext(trustedCtx, sessions, false, false, "shared", response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.EqualValues(t, 1, upstream.calls.Load())
+	})
+}
