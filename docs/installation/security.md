@@ -49,11 +49,18 @@ Headlamp has two primary deployment models with different trust boundaries:
   for all users.
 - **Least-privilege service account:** When running in-cluster, grant the
   Headlamp pod's own ServiceAccount only the permissions required for its
-  configured features (for example, `SelfSubjectReview` / discovery or
-  cluster-inventory access if enabled). Note that the Helm chart binds the
-  pod's ServiceAccount to `cluster-admin` by default
-  (`clusterRoleBinding.clusterRoleName`); replace it with a reviewed
-  least-privilege role before production use.
+  configured features. A fresh install of the Helm chart does not create a
+  `ClusterRoleBinding`; the automatic `null` value preserves a legacy
+  chart-created binding during Helm upgrades until an administrator explicitly
+  sets `create=false`. Namespace discovery needs to list `namespaces`; Cluster
+  Inventory needs to get, list, and watch `ClusterProfile` resources in watched
+  namespaces; Cluster API discovery needs the same operations on `Cluster`
+  resources and their kubeconfig `Secret` objects. Normal per-user requests use
+  the user's credentials instead of the pod ServiceAccount. If a server-side
+  feature needs cluster-wide access, explicitly bind a reviewed role with
+  `clusterRoleBinding.create=true` and `clusterRoleBinding.clusterRoleName`.
+  Avoid retaining `cluster-admin`; enabling the unsafe ServiceAccount-token mode
+  makes users share the ServiceAccount's permissions.
 
 ## Transport security (TLS)
 
@@ -158,9 +165,63 @@ bounded in size and time before Helm parses it; a repository whose index
 exceeds the limit can't be added or updated, so serve oversized catalogs from
 a curated mirror.
 
+When a repository index can't be downloaded or parsed, repository add and
+update requests return `502` with a reference ID, for example
+`failed to download or parse the repository index (reference: 3f9a0c1d2b4e5f67)`.
+Install and upgrade action statuses use the same message when a dependency
+repository index fails. Other unexpected repository errors return `500` with a
+reference ID. The Headlamp server log contains the full error under that
+reference, with user info, query strings, and passwords removed from
+repository URLs.
+
 When the action-status route is polled without a `namespace`, Headlamp returns
 the most recently updated status for that release and action from the
 caller's own scope.
+
+### Failed repository fetches
+
+When a repository index can't be downloaded or parsed, Headlamp responds after
+a short minimum delay, 1 second by default plus up to 250 ms of random jitter,
+so clients that retry in a loop are slowed down. This applies to repository
+add and update requests, and to dependency repository indexes refreshed during
+an install or upgrade, where the delay holds back the reported action status.
+Successful requests and validation errors aren't delayed.
+
+Each repository store also has a budget for failed index fetches. A user has
+their own store for each connection; in desktop mode and with
+`-unsafe-use-service-account-token`, all users share one store, and so one
+budget. Only index download or parse failures use the budget, whether they
+come from adding or updating a repository or from an install or upgrade.
+Once it's used up, Headlamp doesn't contact the repository until the budget
+refills: add and update requests return `429 Too Many Requests` with
+`Retry-After: 60`, and installs and upgrades fail with the same message. With
+the defaults, a store can fail 5 times in a row, then about once every 6
+seconds. Charts whose dependencies are all `file://` or OCI references don't
+download a repository index, so they don't use the budget.
+
+Requests that are still running hold part of the remaining budget, even ones
+that will succeed, so concurrent requests can't fail more often than the budget
+allows. A request that would exceed it returns `429` with `Retry-After: 5` and
+a message saying requests are in progress. With the default burst of 5, a sixth
+concurrent repository add, update or dependency refresh on the same store gets
+this response even if nothing has failed. Where users share one store, this
+limit is shared too, so raise the burst if many users change repositories at
+the same time.
+
+Budgets are kept in memory by each Headlamp replica, for up to 10,000 stores.
+When that many are tracked, a store is dropped only once it has no requests
+running and its full budget back; until then, requests from stores that
+aren't tracked return `429` with `Retry-After: 5`.
+
+| Flag                             | Environment variable                            | Default | Meaning                                                   |
+| -------------------------------- | ----------------------------------------------- | ------- | --------------------------------------------------------- |
+| `-helm-repository-failure-rate`  | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_RATE`  | `10/m`  | Refill rate, as `N/s`, `N/m` or `N/h`                     |
+| `-helm-repository-failure-burst` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_BURST` | `5`     | Failures allowed in a row; at least 1                     |
+| `-helm-repository-failure-delay` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_DELAY` | `1s`    | Minimum response time for failures; `0` disables, max 10s |
+
+The values are checked only when Helm is enabled, and invalid values then stop
+Headlamp at startup. With the Helm chart, pass the flags through
+`config.extraArgs`.
 
 ### Upgrading
 
@@ -173,20 +234,21 @@ template variables above before rolling out.
 
 ### Limits
 
-| Limit                                    | Value                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Repository stores                        | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
-| Repositories per dynamic store           | 16                                                                                          |
-| Index size                               | 32 MiB; 8 MiB in dynamic stores                                                             |
-| Index cache per dynamic store            | 32 MiB                                                                                      |
-| `repositories.yaml` per dynamic store    | 256 KiB                                                                                     |
-| Repository add or update request body    | 64 KiB                                                                                      |
-| Index download timeout                   | 120 s; 30 s in dynamic stores                                                               |
-| Chart preparation for install or upgrade | 120 s, including dependencies                                                               |
-| Concurrent chart preparations            | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
-| Concurrent repository snapshots          | 8; callers wait up to 30 s for a slot                                                       |
-| Template file size                       | 32 MiB                                                                                      |
-| Action status retention                  | 20 minutes                                                                                  |
+| Limit                                              | Value                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Repository stores                                  | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
+| Repositories per dynamic store                     | 16                                                                                          |
+| Index size                                         | 32 MiB; 8 MiB in dynamic stores                                                             |
+| Index cache per dynamic store                      | 32 MiB                                                                                      |
+| `repositories.yaml` per dynamic store              | 256 KiB                                                                                     |
+| Repository add or update request body              | 64 KiB                                                                                      |
+| Index download timeout                             | 120 s; 30 s in dynamic stores                                                               |
+| Chart preparation for install or upgrade           | 120 s, including dependencies                                                               |
+| Concurrent chart preparations                      | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
+| Concurrent repository snapshots                    | 8; callers wait up to 30 s for a slot                                                       |
+| Template file size                                 | 32 MiB                                                                                      |
+| Action status retention                            | 20 minutes                                                                                  |
+| Background install, upgrade, rollback or uninstall | 10 minutes for each Helm hook or wait step; not started once Headlamp is shutting down      |
 
 ## Plugins and release verification
 

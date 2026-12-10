@@ -184,10 +184,12 @@ serviceAccount:
   name: ""
 
 clusterRoleBinding:
-  # -- Specified whether a cluster role binding should be created
-  create: true
-  # -- Set name of the Cluster Role with limited permissions from you cluster
-  # for example - clusterRoleName: user-ro
+  # -- Controls creation of a ClusterRoleBinding for the ServiceAccount.
+  # null (default) creates none on install and preserves an existing chart binding on Helm upgrades.
+  # Set explicitly to false to remove an existing binding, or true to opt in.
+  create: null
+  # -- Name of an existing ClusterRole to bind when create is true.
+  # Review the role carefully before granting permissions to the pod's ServiceAccount.
   clusterRoleName: cluster-admin
   # -- Annotations to add to the cluster role binding
   annotations: {}

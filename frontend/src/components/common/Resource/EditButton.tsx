@@ -21,6 +21,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
+import { isUnverifiedNamespace } from '../../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeObject, KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { normalizeBaselineForPatch } from '../../../lib/k8s/patchUtils';
 import {
@@ -267,7 +268,11 @@ export default function EditButton(props: EditButtonProps) {
   const { t } = useTranslation(['translation', 'resource']);
   const { enqueueSnackbar } = useSnackbar();
   const dispatchHeadlampEditEvent = useEventCallback(HeadlampEventType.EDIT_RESOURCE);
-  const activityId = 'edit-' + item.metadata.uid;
+  // A namespace placeholder has no uid, so it is told apart by its cluster and name instead.
+  const activityId =
+    'edit-' +
+    (item.metadata.uid ??
+      `${item.cluster}/${item.kind}/${item.metadata.namespace ?? ''}/${item.metadata.name}`);
   const editRequestRef = React.useRef(0);
   const identityGeneration = captureObjectIdentityGeneration(item, item.cluster);
 
@@ -326,7 +331,13 @@ export default function EditButton(props: EditButtonProps) {
                   err
                 );
                 const isPartialSecret = item.kind === 'Secret' && 'dataCount' in item.jsonData;
-                if (!isPartialSecret && (status === 401 || status === 403)) {
+                // A placeholder for a namespace the user cannot get has none of its real
+                // labels, so saving an edit based on it would overwrite them.
+                if (
+                  !isPartialSecret &&
+                  !isUnverifiedNamespace(item) &&
+                  (status === 401 || status === 403)
+                ) {
                   enqueueSnackbar(message, { variant: 'warning' });
                   editorItem = item;
                 } else {

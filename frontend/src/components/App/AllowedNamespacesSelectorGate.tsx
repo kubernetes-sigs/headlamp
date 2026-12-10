@@ -43,6 +43,8 @@ import {
 import { useTypedSelector } from '../../redux/hooks';
 import { Loader } from '../common';
 
+const NO_CLUSTERS: string[] = [];
+
 /** Result state for a single allowed namespace selector. */
 interface SelectorResolution {
   /** Selector associated with the result. */
@@ -225,15 +227,34 @@ export function AllowedNamespacesSelectorProvider({
   );
   // On-demand clusters must not unmount the route that registered them.
   const selectorWaiting = clusters.some(cluster => resolutionKeys[cluster] === null);
+  const discoveryPendingKey = JSON.stringify(
+    clusters.filter(cluster => discoveryKeys[cluster] === null)
+  );
+  const clustersKey = JSON.stringify(clusters);
+  const discoveryPendingClusters = useMemo(
+    () => JSON.parse(discoveryPendingKey) as string[],
+    [discoveryPendingKey]
+  );
+  const contextClusters = useMemo(() => JSON.parse(clustersKey) as string[], [clustersKey]);
   // Unlike selector refreshes, a new identity must never see content built for the previous one.
-  const discoveryWaiting = clusters.some(cluster => discoveryKeys[cluster] === null);
+  const discoveryWaiting = discoveryPendingClusters.length > 0;
   const waiting = selectorWaiting || discoveryWaiting;
   const resolutionKey = JSON.stringify([settingsKey, resolutionKeys, discoveryKeys]);
   const selectorContext = useMemo(
-    () => ({ registerCluster, waiting, discoveryWaiting }),
-    [registerCluster, waiting, discoveryWaiting]
+    () => ({
+      registerCluster,
+      waiting,
+      discoveryWaiting,
+      clusters: contextClusters,
+      discoveryPendingClusters,
+    }),
+    [registerCluster, waiting, discoveryWaiting, contextClusters, discoveryPendingClusters]
   );
 
+  // Keep one return shape regardless of how many clusters there are. Swapping
+  // the element type at this slot would remount `children` the moment the
+  // cluster list goes from empty to populated (e.g. while cluster
+  // configuration is still loading).
   return (
     <AllowedNamespacesSelectorContext.Provider value={selectorContext}>
       {allClusters.map(cluster => (
@@ -260,20 +281,48 @@ export function AllowedNamespacesSelectorProvider({
 
 /**
  * Gates the initial route render, then preserves mounted content during selector refresh.
- * Namespace discovery for a new identity always holds content back.
+ * Namespace discovery for a new identity always holds content back. A cluster that joins
+ * after the content mounted only waits for its first discovery, so the content stays
+ * mounted; consumers leave it out of their queries meanwhile (see
+ * {@link useDiscoveryPendingClusters}).
  */
 export default function AllowedNamespacesSelectorGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const selectorContext = useContext(AllowedNamespacesSelectorContext);
   const waiting = selectorContext?.waiting ?? false;
-  const discoveryWaiting = selectorContext?.discoveryWaiting ?? false;
+  const clusters = selectorContext?.clusters ?? NO_CLUSTERS;
+  const pendingClusters = selectorContext?.discoveryPendingClusters ?? NO_CLUSTERS;
   const [hasRenderedContent, setHasRenderedContent] = useState(!waiting);
   if (!waiting && !hasRenderedContent) {
     setHasRenderedContent(true);
   }
-  return (waiting && !hasRenderedContent) || discoveryWaiting ? (
+  // Clusters whose discovery completed while the content was mounted: the content may hold
+  // results for them, so discovery starting over for one means a new identity.
+  const [discoveredClusters, setDiscoveredClusters] = useState<string[]>(NO_CLUSTERS);
+  const newlyDiscovered = hasRenderedContent
+    ? clusters.filter(
+        cluster => !pendingClusters.includes(cluster) && !discoveredClusters.includes(cluster)
+      )
+    : NO_CLUSTERS;
+  if (newlyDiscovered.length > 0) {
+    setDiscoveredClusters([...discoveredClusters, ...newlyDiscovered]);
+  }
+  const isRediscovering = pendingClusters.some(cluster => discoveredClusters.includes(cluster));
+  return (waiting && !hasRenderedContent) || isRediscovering ? (
     <Loader title={t('Loading')} />
   ) : (
     <>{children}</>
   );
+}
+
+/**
+ * Clusters of the nearest selector provider whose namespace discovery has no result yet.
+ * Until it has, their requests would not be limited to the discovered namespaces, so
+ * consumers that stay mounted while such a cluster joins must not query it and should treat
+ * its data as still loading.
+ *
+ * @returns The pending clusters, empty outside a provider.
+ */
+export function useDiscoveryPendingClusters(): string[] {
+  return useContext(AllowedNamespacesSelectorContext)?.discoveryPendingClusters ?? NO_CLUSTERS;
 }
