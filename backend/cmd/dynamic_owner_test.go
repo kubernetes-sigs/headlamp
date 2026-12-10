@@ -1343,3 +1343,50 @@ func TestDesktopMultiplexerIgnoresBackendConnectionSentinel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, owner)
 }
+
+func TestWebSocketUpgradeHeaderCaseInsensitiveCapabilityConsumption(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+
+	// Register a cached stateless connection owned by Alice.
+	registerReq := dynamicRequest(t, "alice-token", "")
+	key, err := c.handleStatelessReq(registerReq, dynamicKubeconfig())
+	require.NoError(t, err)
+
+	stored, err := c.KubeConfigStore.GetContext(key)
+	require.NoError(t, err)
+
+	t.Run("without-kubeconfig", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+		req = mux.SetURLVars(req, map[string]string{"clusterName": "shared"})
+		req.Header.Set("Upgrade", "WebSocket")
+		req.Header.Set("Authorization", "Bearer alice-token")
+		req.Header.Set(
+			"Sec-WebSocket-Protocol",
+			"base64url.headlamp.authorization.k8s.io."+stored.ConnectionID,
+		)
+
+		gotKey, err := c.getContextKeyForRequest(req)
+		require.NoError(t, err)
+		assert.Equal(t, key, gotKey)
+		assert.Empty(t, req.Header.Get("Sec-WebSocket-Protocol"))
+	})
+
+	t.Run("with-kubeconfig", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+		req = mux.SetURLVars(req, map[string]string{"clusterName": "shared"})
+		req.Header.Set("Upgrade", "WebSocket")
+		req.Header.Set("Authorization", "Bearer alice-token")
+		req.Header.Set("KUBECONFIG", dynamicKubeconfig())
+		req.Header.Set(
+			"Sec-WebSocket-Protocol",
+			"base64url.headlamp.authorization.k8s.io."+stored.ConnectionID,
+		)
+
+		gotKey, err := c.getContextKeyForRequest(req)
+		require.NoError(t, err)
+		assert.Equal(t, key, gotKey)
+		assert.Empty(t, req.Header.Get("Sec-WebSocket-Protocol"))
+	})
+}
