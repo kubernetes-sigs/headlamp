@@ -112,6 +112,41 @@ function isKubeconfig(
   );
 }
 
+function decodeTextBuffer(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le', { fatal: true }).decode(bytes);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
+  }
+  if (bytes.length >= 4 && bytes.length % 2 === 0) {
+    const limit = Math.min(bytes.length, 512);
+    let lePairs = 0;
+    let bePairs = 0;
+    for (let i = 0; i + 1 < limit; i += 2) {
+      if (bytes[i] !== 0 && bytes[i + 1] === 0) {
+        lePairs++;
+      } else if (bytes[i] === 0 && bytes[i + 1] !== 0) {
+        bePairs++;
+      }
+    }
+    if (lePairs >= 2 && lePairs > bePairs * 2) {
+      const decoded = new TextDecoder('utf-16le', { fatal: true }).decode(bytes);
+      if (!decoded.includes('\u0000')) {
+        return decoded;
+      }
+    }
+    if (bePairs >= 2 && bePairs > lePairs * 2) {
+      const decoded = new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
+      if (!decoded.includes('\u0000')) {
+        return decoded;
+      }
+    }
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
 function readFileAsText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -122,7 +157,11 @@ function readFileAsText(file: File): Promise<string> {
         reject(new Error('Expected file contents as an ArrayBuffer'));
         return;
       }
-      resolve(new TextDecoder().decode(reader.result));
+      try {
+        resolve(decodeTextBuffer(reader.result));
+      } catch (err) {
+        reject(err);
+      }
     };
     reader.readAsArrayBuffer(file);
   });
