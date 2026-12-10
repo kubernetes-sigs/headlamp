@@ -47,7 +47,6 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc/v3/oidc"
-	"github.com/gobwas/glob"
 	"github.com/google/uuid"
 	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
@@ -87,11 +86,15 @@ const (
 	httpsScheme = "https"
 )
 
+// HeadlampConfig augments persisted and CLI configuration with runtime state
+// shared by the server's handlers.
 type HeadlampConfig struct {
 	*headlampconfig.HeadlampConfig
-	proxyURLMu        sync.Mutex
+	// proxyURLMu guards compilation and publication of immutable matchers.
+	proxyURLMu sync.Mutex
+	// compiledProxyURLs contains complete, independently compiled URL tuples.
+	compiledProxyURLs []proxyURLMatcher
 	statelessCacheMu  sync.Mutex
-	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	helmHandler       *helm.Handler
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
@@ -100,47 +103,6 @@ type HeadlampConfig struct {
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
-}
-
-func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
-	compiledProxyURLs := make([]glob.Glob, 0, len(patterns))
-
-	for _, pattern := range patterns {
-		g, err := glob.Compile(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("compiling proxy URL pattern %q: %w", pattern, err)
-		}
-
-		compiledProxyURLs = append(compiledProxyURLs, g)
-	}
-
-	return compiledProxyURLs, nil
-}
-
-func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
-	c.proxyURLMu.Lock()
-
-	if c.compiledProxyURLs == nil && len(c.ProxyURLs) > 0 {
-		compiledProxyURLs, err := compileProxyURLPatterns(c.ProxyURLs)
-		if err != nil {
-			c.proxyURLMu.Unlock()
-
-			return false, err
-		}
-
-		c.compiledProxyURLs = compiledProxyURLs
-	}
-
-	compiledProxyURLs := c.compiledProxyURLs
-	c.proxyURLMu.Unlock()
-
-	for _, g := range compiledProxyURLs {
-		if g.Match(proxyURL) {
-			return true, nil
-		}
-	}
-
-	return false, nil
 }
 
 const DrainNodeCacheTTL = 20 // seconds
