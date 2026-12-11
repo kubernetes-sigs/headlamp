@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory } from 'history';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
@@ -517,7 +517,13 @@ describe('PodDetails volumes section', () => {
       </TestContext>
     );
 
-    const sections = capturedExtraSections!({ ...mockPod, cluster: 'cluster-b' }, { events: [] });
+    // Pod.resourceClaims is a getter that always returns an array in
+    // production, but on a plain mock object it is undefined. Set it here so
+    // extraSections does not crash on item.resourceClaims.length.
+    const sections = capturedExtraSections!(
+      { ...mockPod, cluster: 'cluster-b', resourceClaims: [] },
+      { events: [] }
+    );
     const volumes = sections.find(section => section.id === 'headlamp.pod-volumes');
 
     expect(volumes.section.props.cluster).toBe('cluster-b');
@@ -605,5 +611,58 @@ describe('PodLogViewer prettifyLogs persistence', () => {
       (args: any[]) => args[2]?.prettifyLogs === true
     );
     expect(anyWithPrettify).toBe(false);
+  });
+});
+
+describe('PodLogViewer container Select null guard', () => {
+  // Regression guard for the crash when a pod is being deleted and the
+  // cached object no longer has spec.containers populated. Before the fix,
+  // rendering the Logs dialog threw
+  // "Cannot read properties of undefined (reading 'map')".
+  it('renders a graceful empty Select when spec.containers is undefined', async () => {
+    vi.resetModules();
+    // The file-level useLocalStorageState mock returns false for every key,
+    // which breaks the severity filter effect. Return the default value
+    // instead so PodLogViewer renders cleanly.
+    vi.doMock('../globalSearch/useLocalStorageState', () => ({
+      useLocalStorageState: (_key: string, defaultValue: any) => [defaultValue, vi.fn()],
+    }));
+    // Expose topActions so the container Select actually mounts in the DOM.
+    vi.doMock('../common/LogViewer', async () => {
+      const React = await vi.importActual<typeof import('react')>('react');
+      return {
+        LogViewer: ({ topActions }: any) => (
+          <div data-testid="mock-log-viewer">{React.Children.toArray(topActions)}</div>
+        ),
+      };
+    });
+
+    const { PodLogViewer: PodLogViewerLocal } = await import('./Details');
+
+    const partialPod = {
+      getName: () => 'test-pod',
+      // spec.containers (and the other container lists) are absent: mirrors a
+      // pod in deletion whose spec was partially stripped from the cache.
+      spec: {},
+      status: {},
+      getLogs: vi.fn(() => () => {}),
+    };
+
+    await act(async () => {
+      render(
+        <TestContext routerMap={{}} urlPrefix="">
+          <PodLogViewerLocal open item={partialPod as any} onClose={() => {}} />
+        </TestContext>
+      );
+    });
+
+    // The dialog mounted end-to-end without a crash.
+    expect(screen.getByTestId('mock-log-viewer')).toBeInTheDocument();
+
+    // Opening the container Select shows no options: a graceful empty state.
+    const containerSelect = screen.getByRole('combobox', { name: /Container/ });
+    expect(containerSelect).toBeInTheDocument();
+    fireEvent.mouseDown(containerSelect);
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 });
