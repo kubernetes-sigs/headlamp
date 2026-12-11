@@ -1070,6 +1070,8 @@
   "No cluster selected": "Aucun cluster sélectionné",
   "Failed to create node shell pod": "Échec de la création du pod shell du nœud",
   "Failed to open node shell: {{message}}": "Échec de l'ouverture du shell du nœud : {{message}}",
+  "Recursive Read-Only Mounts": "",
+  "User Namespaces": "",
   "Cordon": "Bloquer",
   "Drain": "Vider",
   "Reimage": "Réinstaller l'image",

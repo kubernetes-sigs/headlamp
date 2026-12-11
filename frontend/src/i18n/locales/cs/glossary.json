@@ -204,6 +204,7 @@
   "Debug Node": "Uzel ladění",
   "Debug node is not supported in this OS: {{ nodeOS }}": "Uzel ladění není v tomto operačním systému podporován: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Prostředí: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "Sekundy",
   "State": "Stav",
   "Host IP": "IP adresa hostitele",

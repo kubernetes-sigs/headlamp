@@ -204,6 +204,7 @@
   "Debug Node": "노드 디버그",
   "Debug node is not supported in this OS: {{ nodeOS }}": "이 OS에서는 노드 디버그를 지원하지 않습니다: {{ nodeOS }}",
   "Shell: {{ itemName }}": "{{ itemName }} 셸",
+  "Runtime Handlers": "",
   "Seconds": "초",
   "State": "상태",
   "Host IP": "호스트 IP",

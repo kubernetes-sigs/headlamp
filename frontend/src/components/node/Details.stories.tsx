@@ -18,7 +18,7 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { API_BASE, TestContext } from '../../test';
 import Details from './Details';
-import { NODE_DETAILED_DATA, NODE_METRICS_DATA } from './storyHelper';
+import { NODE_DETAILED_DATA, NODE_METRICS_DATA, NODE_WITH_RUNTIME_HANDLERS } from './storyHelper';
 
 const emptyList = {
   kind: 'List',
@@ -105,6 +105,23 @@ NoMetrics.parameters = {
   msw: {
     handlers: {
       story: [...commonHandlers, ...noMetricsHandlers],
+    },
+  },
+};
+
+/** A node that reports its container runtime handlers. */
+export const WithRuntimeHandlers = Template.bind({});
+WithRuntimeHandlers.parameters = {
+  msw: {
+    handlers: {
+      // The first matching handler wins, so this node replaces the one in commonHandlers.
+      story: [
+        http.get(`${API_BASE}/api/v1/nodes/node`, () =>
+          HttpResponse.json(NODE_WITH_RUNTIME_HANDLERS)
+        ),
+        ...commonHandlers,
+        ...metricsHandlers,
+      ],
     },
   },
 };

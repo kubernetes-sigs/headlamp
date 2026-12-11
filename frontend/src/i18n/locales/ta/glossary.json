@@ -204,6 +204,7 @@
   "Debug Node": "பிழைத்திருத்த முனை",
   "Debug node is not supported in this OS: {{ nodeOS }}": "இந்த ஓஎஸ் இல் பிழைத்திருத்த முனை ஆதரிக்கப்படவில்லை: {{ nodeOS }}",
   "Shell: {{ itemName }}": "ஷெல்: {{ itemName }}",
+  "Runtime Handlers": "",
   "Seconds": "வினாடிகள்",
   "State": "நிலை",
   "Host IP": "ஹோஸ்ட் ஐபி",
