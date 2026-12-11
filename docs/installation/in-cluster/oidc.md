@@ -41,6 +41,20 @@ Credential files are read only at startup. Restart Headlamp or roll its pods
 after rotating credentials. Kubernetes Secret and CSI volume updates alone do
 not reload the client ID or secret used for sign-in and token refresh.
 
+### Standalone server with a kubeconfig
+
+If you run the Headlamp server outside Kubernetes, configure OIDC on the
+server's kubeconfig users. For each cluster context that needs OIDC, set
+`users[].user.auth-provider.name` to `oidc` for the user referenced by that
+context. Set `client-id`, `client-secret` if your provider requires one,
+and `idp-issuer-url` under `auth-provider.config`.
+
+Start Headlamp with `-kubeconfig=/path/to/config` and register the Headlamp
+callback URL with your identity provider. Headlamp reads the selected
+context's provider settings when the user starts sign-in. Each target
+Kubernetes API server must trust the provider and authorize the signed-in
+user through its own RBAC configuration.
+
 ### Callback URL
 
 You must tell your OIDC provider the callback URL that Headlamp will use after login. This is your Headlamp URL plus `/oidc-callback`, for example:
