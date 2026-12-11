@@ -166,6 +166,183 @@ describe('ResourceClaimAllocatedDevices', () => {
 
     expect(healthLabels()).toEqual(['Unknown', 'Unknown']);
   });
+
+  it('does not reuse loaded pod state when switching to a different claim with the same consumer pod name', () => {
+    const claimA = new ResourceClaim(
+      {
+        ...RESOURCE_CLAIM_DUMMY_DATA[3],
+        metadata: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].metadata,
+          namespace: 'ns-a',
+          uid: 'claim-a-uid',
+        },
+        status: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].status,
+          reservedFor: [{ resource: 'pods', name: 'worker-0', uid: 'pod-a-uid' }],
+        },
+      },
+      'cluster-a'
+    );
+    const claimB = new ResourceClaim(
+      {
+        ...RESOURCE_CLAIM_DUMMY_DATA[3],
+        metadata: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].metadata,
+          namespace: 'ns-b',
+          uid: 'claim-b-uid',
+        },
+        status: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].status,
+          reservedFor: [{ resource: 'pods', name: 'worker-0', uid: 'pod-b-uid' }],
+        },
+      },
+      'cluster-b'
+    );
+
+    const podA = new Pod({
+      ...DEVICE_HEALTH_POD,
+      metadata: {
+        ...DEVICE_HEALTH_POD.metadata,
+        name: 'worker-0',
+        namespace: 'ns-a',
+        uid: 'pod-a-uid',
+      },
+    });
+    const podB = new Pod({
+      ...DEVICE_HEALTH_POD,
+      metadata: {
+        ...DEVICE_HEALTH_POD.metadata,
+        name: 'worker-0',
+        namespace: 'ns-b',
+        uid: 'pod-b-uid',
+      },
+      status: {
+        ...DEVICE_HEALTH_POD.status,
+        containerStatuses: DEVICE_HEALTH_POD.status?.containerStatuses?.map(status => ({
+          ...status,
+          allocatedResourcesStatus: status.allocatedResourcesStatus?.map(entry => ({
+            ...entry,
+            resources: entry.resources?.map(resource => ({ ...resource, health: 'Healthy' })),
+          })),
+        })),
+      },
+    });
+
+    let claimBPending = true;
+    vi.spyOn(Pod, 'useGet').mockImplementation(((
+      name: string,
+      namespace?: string,
+      opts?: { cluster?: string }
+    ) => {
+      if (name === 'worker-0' && namespace === 'ns-a' && opts?.cluster === 'cluster-a') {
+        return [podA, null];
+      }
+      if (name === 'worker-0' && namespace === 'ns-b' && opts?.cluster === 'cluster-b') {
+        return claimBPending ? [null, null] : [podB, null];
+      }
+      return [null, { status: 404, message: 'not found' }];
+    }) as any);
+
+    const { rerender } = renderInContext(<ResourceClaimAllocatedDevices claim={claimA} />);
+    expect(healthLabels()).toEqual(['Healthy', 'Unhealthy']);
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceClaimAllocatedDevices claim={claimB} />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    // Claim B's pod request is still pending, so health must not be evaluated from Claim A's cache.
+    expect(healthLabels()).toEqual([]);
+
+    claimBPending = false;
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceClaimAllocatedDevices claim={claimB} />
+        </ThemeProvider>
+      </TestContext>
+    );
+    expect(healthLabels()).toEqual(['Healthy', 'Healthy']);
+  });
+
+  it('does not reuse a cached error from a prior claim in the same namespace and cluster', () => {
+    const claimA = new ResourceClaim(
+      {
+        ...RESOURCE_CLAIM_DUMMY_DATA[3],
+        metadata: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].metadata,
+          namespace: 'default',
+          uid: 'claim-a-uid',
+        },
+        status: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].status,
+          reservedFor: [{ resource: 'pods', name: 'worker-0', uid: 'pod-a-uid' }],
+        },
+      },
+      cluster
+    );
+    const claimB = new ResourceClaim(
+      {
+        ...RESOURCE_CLAIM_DUMMY_DATA[3],
+        metadata: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].metadata,
+          namespace: 'default',
+          uid: 'claim-b-uid',
+        },
+        status: {
+          ...RESOURCE_CLAIM_DUMMY_DATA[3].status,
+          reservedFor: [{ resource: 'pods', name: 'worker-0', uid: 'pod-b-uid' }],
+        },
+      },
+      cluster
+    );
+
+    let claimBState: [Pod | null, any] = [null, null];
+    let currentClaim = 'a';
+    vi.spyOn(Pod, 'useGet').mockImplementation((() => {
+      if (currentClaim === 'a') {
+        return [null, { status: 404, message: 'not found' }];
+      }
+      return claimBState;
+    }) as any);
+
+    const { rerender } = renderInContext(<ResourceClaimAllocatedDevices claim={claimA} />);
+    expect(healthLabels()).toEqual(['Unknown', 'Unknown']);
+
+    currentClaim = 'b';
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceClaimAllocatedDevices claim={claimB} />
+        </ThemeProvider>
+      </TestContext>
+    );
+    expect(healthLabels()).toEqual([]);
+
+    claimBState = [
+      new Pod({
+        ...DEVICE_HEALTH_POD,
+        metadata: {
+          ...DEVICE_HEALTH_POD.metadata,
+          name: 'worker-0',
+          namespace: 'default',
+          uid: 'pod-b-uid',
+        },
+      }),
+      null,
+    ];
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <ResourceClaimAllocatedDevices claim={claimB} />
+        </ThemeProvider>
+      </TestContext>
+    );
+    expect(healthLabels()).toEqual(['Healthy', 'Unhealthy']);
+  });
 });
 
 describe('ResourceClaimConsumers', () => {
