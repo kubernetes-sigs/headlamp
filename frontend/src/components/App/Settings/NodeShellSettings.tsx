@@ -100,7 +100,7 @@ export default function NodeShellSettings(props: SettingsProps) {
             ),
           },
           {
-            name: 'Linux Image',
+            name: t('translation|Linux image'),
             hide: adminLinuxImage.hidden,
             value: (
               <TextField
@@ -126,7 +126,7 @@ export default function NodeShellSettings(props: SettingsProps) {
             ),
           },
           {
-            name: 'Namespace',
+            name: t('translation|Namespace'),
             value: (
               <TextField
                 onChange={event => {

@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import IconPicker, { PRESET_ICONS } from './IconPicker';
+
+// Fake translations that tests can fill in. When empty, t() returns the English key.
+const { testTranslations } = vi.hoisted(() => ({
+  testTranslations: {} as Record<string, string>,
+}));
 
 // Mock i18n
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key.split('|')[1] || key,
+    t: (key: string) => {
+      const name = key.split('|')[1] || key;
+      return testTranslations[name] ?? name;
+    },
   }),
 }));
 
@@ -159,5 +167,44 @@ describe('IconPicker Component', () => {
     );
 
     expect(screen.queryByText('Choose Cluster Icon')).not.toBeInTheDocument();
+  });
+});
+
+describe('IconPicker translations', () => {
+  beforeEach(() => {
+    // Kubernetes gets a fake translation too, to prove the component skips it.
+    PRESET_ICONS.forEach(icon => {
+      testTranslations[icon.name] = `${icon.name} (test)`;
+    });
+  });
+
+  afterEach(() => {
+    Object.keys(testTranslations).forEach(key => delete testTranslations[key]);
+  });
+
+  const renderPicker = () =>
+    render(<IconPicker open currentIcon="" onClose={vi.fn()} onSelectIcon={vi.fn()} />);
+
+  it('translates the accessible name and tooltip of each preset icon', async () => {
+    renderPicker();
+
+    for (const icon of PRESET_ICONS.filter(icon => icon.name !== 'Kubernetes')) {
+      const button = screen.getByRole('button', { name: `${icon.name} (test)` });
+      act(() => button.focus());
+
+      expect(
+        await screen.findByRole('tooltip', { name: `${icon.name} (test)` })
+      ).toBeInTheDocument();
+    }
+  });
+
+  it('keeps the Kubernetes product name untranslated', async () => {
+    renderPicker();
+
+    const button = screen.getByRole('button', { name: 'Kubernetes' });
+    act(() => button.focus());
+
+    expect(await screen.findByRole('tooltip', { name: 'Kubernetes' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Kubernetes (test)' })).not.toBeInTheDocument();
   });
 });
