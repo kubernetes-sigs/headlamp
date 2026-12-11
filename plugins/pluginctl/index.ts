@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 /*
  * Copyright 2025 The Kubernetes Authors
  *
@@ -16,7 +14,5 @@
  * limitations under the License.
  */
 
-const { PluginManager } = require("./src/plugin-management");
-const MultiPluginManager = require("./src/multi-plugin-management");
-
-module.exports = { PluginManager, MultiPluginManager };
+export { MultiPluginManager } from './src/multi-plugin-management';
+export { PluginManager } from './src/plugin-management';

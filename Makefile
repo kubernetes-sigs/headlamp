@@ -421,8 +421,9 @@ plugins-test:
 	cd plugins/headlamp-plugin && ./test-headlamp-plugin.js
 	cd plugins/headlamp-plugin && ./test-plugins-examples.sh
 	cd plugins/pluginctl && npm ci
-	cd plugins/pluginctl/src && node ./plugin-management.e2e.js
+	cd plugins/pluginctl && npm run build:tests && node ./dist/src/plugin-management.e2e.js
 	cd plugins/pluginctl && npm run test:unit -- --runInBand
+	cd plugins/pluginctl && npm run test:desktop-characterization
 	cd plugins/pluginctl && npm run test:cli
 	cd plugins/pluginctl && npm run test
 

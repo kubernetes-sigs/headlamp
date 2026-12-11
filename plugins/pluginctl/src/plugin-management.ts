@@ -24,13 +24,16 @@
  * - app/ to manage plugins.
  */
 import crypto from 'crypto';
-import { app } from 'electron';
+import envPaths from 'env-paths';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import envPaths from './env-paths';
 
 let appConfigDirName = 'Headlamp';
+let pluginDataPath: string | undefined;
+let installationIntegrityEnabled = false;
+let extraFileDownloadsEnabled = false;
+let localhostDownloadsEnabledForTesting = false;
 
 /**
  * Sets the application name used for per-user storage directories.
@@ -39,6 +42,40 @@ let appConfigDirName = 'Headlamp';
  */
 export function setAppConfigDirName(name: string): void {
   appConfigDirName = name;
+}
+
+/**
+ * Sets the application-owned state directory used by desktop installations.
+ *
+ * @param directory - Absolute directory for receipts and prepared files.
+ */
+export function setPluginDataPath(directory: string): void {
+  pluginDataPath = directory;
+  PREPARED_PLUGIN_EXECUTABLES_PATH = preparedPluginExecutablesPath();
+  PREPARED_PLUGIN_SCRIPTS_PATH = preparedPluginScriptsPath();
+  PLUGIN_INSTALLATION_RECEIPTS_PATH = pluginInstallationReceiptsPath();
+}
+
+/**
+ * Controls whether Artifact Hub provenance receipts are recorded during installation.
+ *
+ * @param enabled - Whether installation provenance is required and recorded.
+ */
+export function setInstallationIntegrityEnabled(enabled: boolean): void {
+  installationIntegrityEnabled = enabled;
+}
+
+/**
+ * Controls whether platform-specific plugin executables are downloaded.
+ *
+ * @param enabled - Whether matching platform extra files should be installed.
+ */
+export function setExtraFileDownloadsEnabled(enabled: boolean): void {
+  extraFileDownloadsEnabled = enabled;
+}
+
+export function setLocalhostDownloadsEnabledForTesting(enabled: boolean): void {
+  localhostDownloadsEnabledForTesting = process.env.NODE_ENV === 'test' && enabled;
 }
 
 /**
@@ -89,6 +126,59 @@ function extractTlsErrorCode(err: unknown, tlsErrorCodes: string[]): string | un
 }
 
 /**
+ * Fetches a resource with bounded retries for transient HTTP and network failures.
+ *
+ * Aborted requests are not retried. Successful and permanent-error responses are
+ * returned to the caller for normal response handling.
+ *
+ * @param url - Resource URL to fetch.
+ * @param options - Fetch options, including an optional abort signal.
+ * @param maxRetries - Maximum retries after the initial attempt.
+ * @returns The final response, or the first non-transient failure response.
+ * @throws When retries are exhausted or the request is aborted.
+ */
+export async function fetchWithRetry(
+  url: string,
+  options: RequestInit & { follow?: number } = {},
+  maxRetries = 3
+): Promise<Response> {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(url, options);
+      const transient =
+        response.status === 408 || response.status === 429 || response.status >= 500;
+      if (response.ok || !transient || attempt === maxRetries) return response;
+      await response.body?.cancel().catch(() => {});
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      if (attempt === maxRetries) throw error;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const rejectAbort = () => {
+        const error = new Error('The operation was aborted');
+        error.name = 'AbortError';
+        reject(error);
+      };
+      if (options.signal?.aborted) {
+        rejectAbort();
+        return;
+      }
+      const abortHandler = () => {
+        clearTimeout(timeout);
+        rejectAbort();
+      };
+      const timeout = setTimeout(() => {
+        options.signal?.removeEventListener('abort', abortHandler);
+        resolve();
+      }, Math.pow(2, attempt) * 1000);
+      options.signal?.addEventListener('abort', abortHandler, { once: true });
+    });
+  }
+  throw new Error('Retry limit exhausted');
+}
+
+/**
  * `ProgressResp` is an interface for progress response.
  *
  * @interface
@@ -96,29 +186,43 @@ function extractTlsErrorCode(err: unknown, tlsErrorCodes: string[]): string | un
  * @property {string} message - The message of the progress response.
  * @property {Record<string, any>} data - Additional data for the progress response. Optional.
  */
-interface ProgressResp {
+/** Progress event emitted by plugin lifecycle operations. */
+export interface ProgressResp {
+  /** Event category. */
   type: string;
+  /** Human-readable status text. */
   message: string;
+  /** Optional operation-specific data. */
   data?: Record<string, any>;
 }
 
-type ProgressCallback = (progress: ProgressResp) => void;
+/** Receives status updates from plugin lifecycle operations. */
+export type ProgressCallback = (progress: ProgressResp) => void;
 
-interface PluginData {
+/** Installed plugin metadata returned by {@link PluginManager.list}. */
+export interface PluginData {
+  /** Package name, falling back to the inventory folder name. */
   pluginName: string;
+  /** Display title from Artifact Hub metadata. */
   pluginTitle: string;
+  /** Installed package version. */
   pluginVersion: string;
+  /** Bundle directory name within the plugin inventory. */
   folderName: string;
+  /** Artifact Hub package URL recorded at installation time. */
   artifacthubURL: string;
+  /** Artifact Hub repository name. */
   repoName: string;
+  /** Artifact Hub publisher name. */
   author: string;
+  /** Artifact Hub version recorded at installation time. */
   artifacthubVersion: string;
 }
 
 /**
  * ExtraFile is a type for extra files that can be downloaded and extracted.
  */
-type ExtraFile = {
+export type ExtraFile = {
   /** URL of the file to download. */
   url: string;
   /** Checksum of the file in the format "sha256:checksum". */
@@ -149,19 +253,32 @@ type ExtraFile = {
     };
   };
 };
+/** Validated subset of Artifact Hub package metadata used by the installer. */
 export interface ArtifactHubHeadlampPkg {
+  /** Immutable Artifact Hub package identifier. */
   packageId: string;
+  /** Package slug used as the plugin name. */
   name: string;
+  /** Human-readable package title. */
   display_name: string;
+  /** Artifact Hub repository containing the package. */
   repository: {
+    /** Immutable Artifact Hub repository identifier. */
     repositoryId: string;
+    /** Repository name. */
     name: string;
+    /** Publisher alias. */
     user_alias: string;
   };
+  /** Package version. */
   version: string;
+  /** HTTPS URL of the plugin archive. */
   archiveURL: string;
+  /** SHA-256 digest of the archive bytes. */
   archiveChecksum: string;
+  /** Distribution compatibility selector. */
   distroCompat: string;
+  /** SemVer range of compatible Headlamp versions. */
   versionCompat: string;
   /**
    * Optional extra files to download.
@@ -182,9 +299,13 @@ export interface ArtifactHubPluginIdentity {
   repositoryId?: string;
 }
 
-interface PluginInstallationReceipt extends Required<ArtifactHubPluginIdentity> {
+/** App-owned provenance and digest state for one installed plugin bundle. */
+export interface PluginInstallationReceipt extends Required<ArtifactHubPluginIdentity> {
+  /** Canonical parent directory containing the plugin inventory. */
   inventoryPath: string;
+  /** Bundle directory name within the inventory. */
   bundleName: string;
+  /** Relative file paths and their lowercase SHA-256 digests. */
   files: Record<string, string>;
 }
 
@@ -206,16 +327,31 @@ interface PluginPackageIntegrity {
   executables?: Record<string, string>;
 }
 
-const PLUGIN_DATA_PATH = app?.getPath('userData') || path.join(os.tmpdir(), 'headlamp-testing');
-export const PREPARED_PLUGIN_EXECUTABLES_PATH = path.join(
-  PLUGIN_DATA_PATH,
-  'prepared-plugin-executables'
-);
-export const PREPARED_PLUGIN_SCRIPTS_PATH = path.join(PLUGIN_DATA_PATH, 'prepared-plugin-scripts');
-export const PLUGIN_INSTALLATION_RECEIPTS_PATH = path.join(
-  PLUGIN_DATA_PATH,
-  'plugin-installation-receipts.json'
-);
+function getPluginDataPath(): string {
+  return pluginDataPath || defaultAppDataDir();
+}
+
+/** Current app-owned root for one-time executable copies. */
+export let PREPARED_PLUGIN_EXECUTABLES_PATH = preparedPluginExecutablesPath();
+/** Current app-owned root for one-time script copies. */
+export let PREPARED_PLUGIN_SCRIPTS_PATH = preparedPluginScriptsPath();
+/** Current app-owned installation receipt file. */
+export let PLUGIN_INSTALLATION_RECEIPTS_PATH = pluginInstallationReceiptsPath();
+
+/** Returns the app-owned root for one-time plugin script copies. */
+export function preparedPluginScriptsPath(): string {
+  return path.join(getPluginDataPath(), 'prepared-plugin-scripts');
+}
+
+/** Returns the app-owned file containing installation receipts. */
+export function pluginInstallationReceiptsPath(): string {
+  return path.join(getPluginDataPath(), 'plugin-installation-receipts.json');
+}
+
+/** Returns the app-owned root for one-time plugin executable copies. */
+export function preparedPluginExecutablesPath(): string {
+  return path.join(getPluginDataPath(), 'prepared-plugin-executables');
+}
 
 /**
  * Computes the SHA-256 digest of a plugin file.
@@ -324,17 +460,37 @@ function updatePluginPackage(
 ): void {
   const bundle = fs.realpathSync(bundlePath);
   const packagePath = path.join(bundle, 'package.json');
-  if (fs.lstatSync(packagePath).isSymbolicLink()) {
+  const packageStats = fs.lstatSync(packagePath);
+  if (packageStats.isSymbolicLink()) {
     throw new Error('Invalid plugin package.json');
   }
+  const packageMode = packageStats.mode & 0o777;
   const packageJson: Record<string, unknown> = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
   update(packageJson);
   const temporaryFile = `${packagePath}.${crypto.randomBytes(8).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(temporaryFile, `${JSON.stringify(packageJson, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temporaryFile, packagePath);
+    fs.writeFileSync(temporaryFile, `${JSON.stringify(packageJson, null, 2)}\n`, {
+      mode: packageMode,
+    });
+    renameWithRetry(temporaryFile, packagePath);
   } finally {
     fs.rmSync(temporaryFile, { force: true });
+  }
+}
+
+function renameWithRetry(source: string, target: string): void {
+  let attempts = 0;
+  while (true) {
+    try {
+      fs.renameSync(source, target);
+      return;
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      if ((code !== 'EPERM' && code !== 'EACCES') || attempts >= 20) throw error;
+      attempts++;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
   }
 }
 
@@ -358,30 +514,36 @@ function writePluginIntegrity(
 }
 
 /** Reads structurally valid installation receipts from app-owned state. */
+function isPluginInstallationReceipt(value: unknown): value is PluginInstallationReceipt {
+  if (!value || typeof value !== 'object') return false;
+  const receipt = value as PluginInstallationReceipt;
+  const validFiles =
+    receipt.files &&
+    typeof receipt.files === 'object' &&
+    !Array.isArray(receipt.files) &&
+    Object.entries(receipt.files).every(
+      ([file, digest]) => file !== '' && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)
+    );
+  return (
+    typeof receipt.inventoryPath === 'string' &&
+    path.isAbsolute(receipt.inventoryPath) &&
+    typeof receipt.bundleName === 'string' &&
+    receipt.bundleName !== '' &&
+    typeof receipt.repository === 'string' &&
+    typeof receipt.package === 'string' &&
+    typeof receipt.packageId === 'string' &&
+    typeof receipt.repositoryId === 'string' &&
+    Boolean(validFiles)
+  );
+}
+
 function readPluginInstallationReceipts(receiptFile: string): PluginInstallationReceipt[] {
   try {
     const store = JSON.parse(
       fs.readFileSync(receiptFile, 'utf8')
     ) as PluginInstallationReceiptStore;
     if (store.version !== 1 || !Array.isArray(store.receipts)) return [];
-    return store.receipts.filter(receipt => {
-      const validFiles =
-        receipt.files &&
-        Object.entries(receipt.files).every(
-          ([file, digest]) => file !== '' && /^[a-f0-9]{64}$/.test(digest)
-        );
-      return (
-        typeof receipt.inventoryPath === 'string' &&
-        path.isAbsolute(receipt.inventoryPath) &&
-        typeof receipt.bundleName === 'string' &&
-        receipt.bundleName !== '' &&
-        typeof receipt.repository === 'string' &&
-        typeof receipt.package === 'string' &&
-        typeof receipt.packageId === 'string' &&
-        typeof receipt.repositoryId === 'string' &&
-        Boolean(validFiles)
-      );
-    });
+    return store.receipts.filter(isPluginInstallationReceipt);
   } catch {
     return [];
   }
@@ -419,7 +581,7 @@ function writePluginInstallationReceipts(
 export function readPluginInstallationReceipt(
   bundlePath: string,
   identity: ArtifactHubPluginIdentity,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
+  receiptFile = pluginInstallationReceiptsPath()
 ): PluginInstallationReceipt | undefined {
   const canonicalBundle = fs.realpathSync(bundlePath);
   const inventoryPath = path.dirname(canonicalBundle);
@@ -450,7 +612,7 @@ export function readPluginInstallationReceipt(
 export async function recordPluginInstallationIntegrity(
   bundlePath: string,
   identity: Required<ArtifactHubPluginIdentity>,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
+  receiptFile = pluginInstallationReceiptsPath()
 ): Promise<void> {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   const name = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -469,12 +631,17 @@ export async function recordPluginInstallationIntegrity(
     bundleName: path.basename(canonicalBundle),
     files: await pluginBundleFiles(canonicalBundle),
   };
-  const receipts = readPluginInstallationReceipts(receiptFile).filter(
-    candidate =>
-      candidate.inventoryPath !== receipt.inventoryPath ||
-      candidate.bundleName !== receipt.bundleName
-  );
-  writePluginInstallationReceipts(receiptFile, [...receipts, receipt]);
+  const releaseReceiptLock = await acquireDiskPluginLifecycleLock(receiptFile, null);
+  try {
+    const receipts = readPluginInstallationReceipts(receiptFile).filter(
+      candidate =>
+        candidate.inventoryPath !== receipt.inventoryPath ||
+        candidate.bundleName !== receipt.bundleName
+    );
+    writePluginInstallationReceipts(receiptFile, [...receipts, receipt]);
+  } finally {
+    releaseReceiptLock();
+  }
 }
 
 /**
@@ -492,7 +659,7 @@ export async function recordPluginInstallationIntegrity(
 export async function verifyPluginInstallationIntegrity(
   bundlePath: string,
   identity: ArtifactHubPluginIdentity,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
+  receiptFile = pluginInstallationReceiptsPath()
 ): Promise<boolean> {
   try {
     const canonicalBundle = fs.realpathSync(bundlePath);
@@ -509,23 +676,241 @@ export async function verifyPluginInstallationIntegrity(
   }
 }
 
-/** Removes app-owned provenance for an uninstalled bundle. */
-function removePluginInstallationReceipt(
-  bundlePath: string,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
-): void {
-  const canonicalBundle = fs.existsSync(bundlePath)
-    ? fs.realpathSync(bundlePath)
-    : path.resolve(bundlePath);
-  const inventoryPath = path.dirname(canonicalBundle);
-  const bundleName = path.basename(canonicalBundle);
-  const receipts = readPluginInstallationReceipts(receiptFile);
-  const retained = receipts.filter(
-    receipt => receipt.inventoryPath !== inventoryPath || receipt.bundleName !== bundleName
+const RECEIPT_STORE_FILENAME = 'plugin-installation-receipts.json';
+const RECEIPT_LOCK_SYNC_WAIT_MS = 10;
+const RECEIPT_LOCK_SYNC_MAX_WAITS = 500;
+const RECEIPT_LOCK_SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function isPathInsideDirectory(candidatePath: string, directoryPath: string): boolean {
+  const relative = path.relative(directoryPath, candidatePath);
+  return (
+    relative === '' ||
+    (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
   );
-  if (retained.length !== receipts.length) {
-    writePluginInstallationReceipts(receiptFile, retained);
+}
+
+function withReceiptStoreLockSync<T>(receiptFile: string, fn: () => T): T {
+  const createdDirs: string[] = [];
+  let consecutiveEnoent = 0;
+  let release: (() => void) | undefined;
+  try {
+    for (let waited = 0; waited < RECEIPT_LOCK_SYNC_MAX_WAITS; waited++) {
+      const attempt = tryAcquireDiskLockOnce(receiptFile, createdDirs);
+      if (attempt.status === 'acquired') {
+        release = attempt.release;
+        return fn();
+      }
+      if (attempt.status === 'retry' && attempt.error) {
+        if (++consecutiveEnoent >= MAX_DISK_LOCK_RETRIES) throw attempt.error;
+      }
+      Atomics.wait(RECEIPT_LOCK_SLEEP_BUFFER, 0, 0, RECEIPT_LOCK_SYNC_WAIT_MS);
+    }
+    throw new Error('Plugin receipt store is busy');
+  } finally {
+    if (release) release();
+    else cleanupLockRoot(diskLifecycleLockPaths(receiptFile).root, createdDirs);
   }
+}
+
+/** Removes app-owned provenance for an uninstalled bundle. */
+function removePluginInstallationReceipt(bundlePath: string, receiptFile: string): void {
+  if (!fs.existsSync(receiptFile)) return;
+  const { inventoryPath, bundleName } = pluginInstallationReceiptKey(bundlePath);
+  withReceiptStoreLockSync(receiptFile, () => {
+    const receipts = readPluginInstallationReceipts(receiptFile);
+    const retained = receipts.filter(
+      receipt => receipt.inventoryPath !== inventoryPath || receipt.bundleName !== bundleName
+    );
+    if (retained.length !== receipts.length) {
+      writePluginInstallationReceipts(receiptFile, retained);
+    }
+  });
+}
+
+function pluginInstallationReceiptKey(bundlePath: string): {
+  inventoryPath: string;
+  bundleName: string;
+} {
+  const resolvedBundle = path.resolve(bundlePath);
+  const canonicalBundle = fs.existsSync(resolvedBundle)
+    ? fs.realpathSync(resolvedBundle)
+    : path.join(fs.realpathSync(path.dirname(resolvedBundle)), path.basename(resolvedBundle));
+  return {
+    inventoryPath: path.dirname(canonicalBundle),
+    bundleName: path.basename(canonicalBundle),
+  };
+}
+
+function pluginInstallationReceiptForBundle(
+  bundlePath: string,
+  receiptFile: string
+): PluginInstallationReceipt | undefined {
+  const key = pluginInstallationReceiptKey(bundlePath);
+  return readPluginInstallationReceipts(receiptFile).find(
+    receipt => receipt.inventoryPath === key.inventoryPath && receipt.bundleName === key.bundleName
+  );
+}
+
+function resolveReceiptStoreForMarker(
+  bundlePath: string,
+  markerPath: string,
+  fallbackReceiptFile: string
+): string {
+  let rawMarker: unknown;
+  try {
+    rawMarker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+  } catch {
+    return fallbackReceiptFile;
+  }
+  if (!rawMarker || typeof rawMarker !== 'object' || !('receiptFile' in rawMarker)) {
+    return fallbackReceiptFile;
+  }
+  const markerReceiptFile = (rawMarker as { receiptFile?: unknown }).receiptFile;
+  if (
+    typeof markerReceiptFile !== 'string' ||
+    !path.isAbsolute(markerReceiptFile) ||
+    path.normalize(markerReceiptFile) !== markerReceiptFile ||
+    path.basename(markerReceiptFile) !== RECEIPT_STORE_FILENAME
+  ) {
+    throw new Error('Invalid plugin installation receipt snapshot marker');
+  }
+  const key = pluginInstallationReceiptKey(bundlePath);
+  const canonicalInventory = fs.realpathSync.native(key.inventoryPath);
+  const receiptDir = path.dirname(markerReceiptFile);
+  const canonicalReceiptDir = fs.existsSync(receiptDir)
+    ? fs.realpathSync.native(receiptDir)
+    : receiptDir;
+  if (isPathInsideDirectory(canonicalReceiptDir, canonicalInventory)) {
+    throw new Error('Invalid plugin installation receipt snapshot marker');
+  }
+  if (fs.existsSync(markerReceiptFile) && fs.lstatSync(markerReceiptFile).isSymbolicLink()) {
+    throw new Error('Invalid plugin installation receipt snapshot marker');
+  }
+  return path.join(canonicalReceiptDir, RECEIPT_STORE_FILENAME);
+}
+
+function savePluginInstallationReceiptSnapshot(
+  bundlePath: string,
+  snapshotPath: string,
+  receiptFile = pluginInstallationReceiptsPath()
+): boolean {
+  const receipt = fs.existsSync(receiptFile)
+    ? withReceiptStoreLockSync(
+        receiptFile,
+        () => pluginInstallationReceiptForBundle(bundlePath, receiptFile) ?? null
+      )
+    : null;
+  if (!installationIntegrityEnabled && receipt === null) return false;
+  const appSnapshotPath = appPluginInstallationReceiptSnapshotPath(
+    bundlePath,
+    snapshotPath,
+    receiptFile
+  );
+  // Inventory staging only records the random token and originating store path; receipt bytes
+  // remain in app-owned state.
+  fs.mkdirSync(path.dirname(appSnapshotPath), { recursive: true, mode: 0o700 });
+  const canonicalReceiptFile = path.join(
+    fs.realpathSync.native(path.dirname(path.resolve(receiptFile))),
+    path.basename(receiptFile)
+  );
+  fs.writeFileSync(appSnapshotPath, `${JSON.stringify(receipt)}\n`, {
+    flag: 'wx',
+    mode: 0o600,
+  });
+  try {
+    fs.writeFileSync(
+      snapshotPath,
+      `${JSON.stringify({ version: 1, receiptFile: canonicalReceiptFile })}\n`,
+      {
+        flag: 'wx',
+        mode: 0o600,
+      }
+    );
+  } catch (error) {
+    fs.rmSync(appSnapshotPath, { force: true });
+    throw error;
+  }
+  return true;
+}
+
+function restorePluginInstallationReceiptSnapshot(
+  bundlePath: string,
+  snapshotPath: string,
+  receiptFile = pluginInstallationReceiptsPath()
+): void {
+  const key = pluginInstallationReceiptKey(bundlePath);
+  const targetReceiptFile = resolveReceiptStoreForMarker(bundlePath, snapshotPath, receiptFile);
+  const appSnapshotPath = appPluginInstallationReceiptSnapshotPath(
+    bundlePath,
+    snapshotPath,
+    targetReceiptFile
+  );
+  if (fs.lstatSync(appSnapshotPath).isSymbolicLink()) {
+    throw new Error('Invalid plugin installation receipt snapshot');
+  }
+  const saved: unknown = JSON.parse(fs.readFileSync(appSnapshotPath, 'utf8'));
+  if (
+    saved !== null &&
+    (!isPluginInstallationReceipt(saved) ||
+      saved.inventoryPath !== key.inventoryPath ||
+      saved.bundleName !== key.bundleName)
+  ) {
+    throw new Error('Invalid plugin installation receipt snapshot');
+  }
+  withReceiptStoreLockSync(targetReceiptFile, () => {
+    const current = pluginInstallationReceiptForBundle(bundlePath, targetReceiptFile) ?? null;
+    if (JSON.stringify(current) === JSON.stringify(saved)) return;
+    const retained = readPluginInstallationReceipts(targetReceiptFile).filter(
+      receipt =>
+        receipt.inventoryPath !== key.inventoryPath || receipt.bundleName !== key.bundleName
+    );
+    writePluginInstallationReceipts(
+      targetReceiptFile,
+      saved === null ? retained : [...retained, saved]
+    );
+  });
+}
+
+function appPluginInstallationReceiptSnapshotPath(
+  bundlePath: string,
+  markerPath: string,
+  receiptFile: string
+): string {
+  const entry = parseStagedPluginEntry(path.basename(markerPath));
+  const key = pluginInstallationReceiptKey(bundlePath);
+  if (!entry || entry.kind !== 'receipt' || entry.bundleName !== key.bundleName) {
+    throw new Error('Invalid plugin installation receipt snapshot marker');
+  }
+  const token = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        inventoryPath: key.inventoryPath,
+        bundleName: key.bundleName,
+        operation: entry.operation,
+        token: entry.token,
+      })
+    )
+    .digest('hex');
+  return `${receiptFile}.${token}.snapshot`;
+}
+
+function removePluginInstallationReceiptSnapshot(
+  bundlePath: string,
+  markerPath: string,
+  receiptFile = pluginInstallationReceiptsPath()
+): string {
+  const targetReceiptFile = resolveReceiptStoreForMarker(bundlePath, markerPath, receiptFile);
+  const appSnapshotPath = appPluginInstallationReceiptSnapshotPath(
+    bundlePath,
+    markerPath,
+    targetReceiptFile
+  );
+  if (fs.existsSync(appSnapshotPath) && !fs.lstatSync(appSnapshotPath).isSymbolicLink()) {
+    fs.rmSync(appSnapshotPath, { force: true });
+  }
+  fs.rmSync(markerPath, { force: true });
+  return targetReceiptFile;
 }
 
 /**
@@ -541,8 +926,8 @@ export async function preparePluginScript(
   bundlePath: string,
   scriptPath: string,
   identity: ArtifactHubPluginIdentity,
-  preparedRoot = PREPARED_PLUGIN_SCRIPTS_PATH,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
+  preparedRoot = preparedPluginScriptsPath(),
+  receiptFile = pluginInstallationReceiptsPath()
 ): Promise<{ ok: true; scriptPath: string } | { ok: false; reason: string }> {
   let preparedDirectory: string | undefined;
   try {
@@ -588,7 +973,7 @@ export async function preparePluginScript(
  */
 export function removePreparedPluginScript(
   scriptPath: string,
-  preparedRoot = PREPARED_PLUGIN_SCRIPTS_PATH
+  preparedRoot = preparedPluginScriptsPath()
 ): void {
   const preparedDirectory = path.dirname(path.resolve(scriptPath));
   if (path.dirname(preparedDirectory) !== path.resolve(preparedRoot)) {
@@ -694,9 +1079,9 @@ export async function preparePluginExecutable(
   bundlePath: string,
   executablePath: string,
   absoluteExecutablePath: string,
-  preparedRoot = PREPARED_PLUGIN_EXECUTABLES_PATH,
+  preparedRoot = preparedPluginExecutablesPath(),
   identity?: ArtifactHubPluginIdentity,
-  receiptFile = PLUGIN_INSTALLATION_RECEIPTS_PATH
+  receiptFile = pluginInstallationReceiptsPath()
 ): Promise<{ ok: true; executablePath: string } | { ok: false; reason: string }> {
   let preparedDirectory: string | undefined;
   try {
@@ -735,7 +1120,7 @@ export async function preparePluginExecutable(
  */
 export function removePreparedPluginExecutable(
   executablePath: string,
-  preparedRoot = PREPARED_PLUGIN_EXECUTABLES_PATH
+  preparedRoot = preparedPluginExecutablesPath()
 ): void {
   const preparedDirectory = path.dirname(path.resolve(executablePath));
   if (path.dirname(preparedDirectory) !== path.resolve(preparedRoot)) {
@@ -744,22 +1129,606 @@ export function removePreparedPluginExecutable(
   fs.rmSync(preparedDirectory, { recursive: true, force: true });
 }
 
-/**
- * Move directories from currentPath to newPath by copying.
- * @param currentPath from this path
- * @param newPath to this path
- */
-function moveDirs(currentPath: string, newPath: string) {
+const IGNORABLE_RMDIR_CODES = new Set<unknown>(['ENOENT', 'ENOTEMPTY', 'EEXIST']);
+
+function removeStagingRootIfEmpty(stagingRoot: string): void {
   try {
-    fs.cpSync(currentPath, newPath, { recursive: true, force: true });
-    fs.rmSync(currentPath, { recursive: true });
-    console.log(`Moved directory from ${currentPath} to ${newPath}`);
-  } catch (err) {
-    console.error(`Error moving directory from ${currentPath} to ${newPath}:`, err);
-    throw err;
+    fs.rmdirSync(stagingRoot);
+  } catch (error) {
+    if (!IGNORABLE_RMDIR_CODES.has(errorCode(error))) {
+      throw error;
+    }
   }
 }
 
+function hasCorePluginFiles(bundlePath: string): boolean {
+  try {
+    return (
+      fs.existsSync(path.join(bundlePath, 'main.js')) &&
+      typeof JSON.parse(fs.readFileSync(path.join(bundlePath, 'package.json'), 'utf8')) === 'object'
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface StagedPluginEntry {
+  bundleName: string;
+  operation: 'install' | 'update';
+  kind: 'backup' | 'incoming' | 'ready' | 'begin' | 'commit' | 'receipt';
+  token: string;
+  name: string;
+}
+
+function parseStagedPluginEntry(entry: string): StagedPluginEntry | undefined {
+  const match =
+    /^(.*)\.(install|update)-(backup|incoming|ready|begin|commit|receipt)-([^.]+)$/.exec(entry);
+  if (!match || !validatePluginName(match[1])) return undefined;
+  return {
+    bundleName: match[1],
+    operation: match[2] as StagedPluginEntry['operation'],
+    kind: match[3] as StagedPluginEntry['kind'],
+    token: match[4],
+    name: entry,
+  };
+}
+
+function readStagingEntries(stagingRoot: string): string[] {
+  try {
+    return fs.readdirSync(stagingRoot);
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function recoverPluginStaging(
+  bundlePath: string,
+  stagingRoot: string,
+  operation: 'install' | 'update',
+  signal: AbortSignal | null = null
+): void {
+  if (signal?.aborted) throw pluginLifecycleAbortError();
+  const rawEntries = readStagingEntries(stagingRoot);
+  if (rawEntries.length === 0) {
+    removeStagingRootIfEmpty(stagingRoot);
+    return;
+  }
+  const bundleName = path.basename(bundlePath);
+  const entries = rawEntries
+    .map(parseStagedPluginEntry)
+    .filter(
+      (entry): entry is StagedPluginEntry =>
+        entry?.bundleName === bundleName && entry.operation === operation
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const backups = entries.filter(entry => entry.kind === 'backup');
+  const begins = entries.filter(entry => entry.kind === 'begin');
+  const commits = entries.filter(entry => entry.kind === 'commit');
+  const receipts = entries.filter(entry => entry.kind === 'receipt');
+  const pending = entries.filter(entry => entry.kind === 'incoming' || entry.kind === 'ready');
+  const latestBackup = backups.at(-1);
+  const latestBegin = begins.at(-1);
+  const latestCommit = commits.find(entry => latestBackup && entry.token === latestBackup.token);
+  const latestReceipt = receipts.find(entry => latestBackup && entry.token === latestBackup.token);
+  const uncommittedFirstInstall =
+    operation === 'install' &&
+    latestBegin !== undefined &&
+    !backups.some(entry => entry.token === latestBegin.token) &&
+    !commits.some(entry => entry.token === latestBegin.token);
+  const shouldRestoreBackup =
+    latestBackup !== undefined && (!latestCommit || !hasCorePluginFiles(bundlePath));
+
+  if (shouldRestoreBackup || uncommittedFirstInstall) {
+    const recoveryReceipt = shouldRestoreBackup
+      ? latestReceipt
+      : latestBegin
+      ? receipts.find(entry => entry.token === latestBegin.token)
+      : undefined;
+    if (recoveryReceipt) {
+      if (signal?.aborted) throw pluginLifecycleAbortError();
+      restorePluginInstallationReceiptSnapshot(
+        bundlePath,
+        path.join(stagingRoot, recoveryReceipt.name)
+      );
+    }
+    if (signal?.aborted) throw pluginLifecycleAbortError();
+    fs.rmSync(bundlePath, { recursive: true, force: true });
+    if (shouldRestoreBackup) {
+      for (const entry of begins) {
+        fs.rmSync(path.join(stagingRoot, entry.name), { force: true });
+      }
+      renameWithRetry(path.join(stagingRoot, latestBackup.name), bundlePath);
+    }
+  }
+  if (signal?.aborted) throw pluginLifecycleAbortError();
+  for (const entry of [...backups, ...pending, ...begins, ...commits]) {
+    fs.rmSync(path.join(stagingRoot, entry.name), {
+      recursive: true,
+      force: true,
+    });
+  }
+  for (const entry of receipts) {
+    removePluginInstallationReceiptSnapshot(bundlePath, path.join(stagingRoot, entry.name));
+  }
+  removeStagingRootIfEmpty(stagingRoot);
+}
+
+function discardPluginStaging(
+  bundlePath: string,
+  stagingRoot: string,
+  operation: 'install' | 'update',
+  receiptStores: Set<string>
+): void {
+  const rawEntries = readStagingEntries(stagingRoot);
+  if (rawEntries.length === 0) return;
+  const bundleName = path.basename(bundlePath);
+  const entries = rawEntries
+    .map(parseStagedPluginEntry)
+    .filter(
+      (entry): entry is StagedPluginEntry =>
+        entry?.bundleName === bundleName && entry.operation === operation
+    );
+  for (const entry of entries) {
+    if (entry.kind === 'receipt') {
+      receiptStores.add(
+        removePluginInstallationReceiptSnapshot(bundlePath, path.join(stagingRoot, entry.name))
+      );
+    } else {
+      fs.rmSync(path.join(stagingRoot, entry.name), { recursive: true, force: true });
+    }
+  }
+  removeStagingRootIfEmpty(stagingRoot);
+}
+
+/**
+ * Lists plugin bundle folder names that currently have staged install or update entries.
+ *
+ * @internal
+ */
+export function listStagedPluginBundleNames(destinationFolder: string): string[] {
+  const operations = ['install', 'update'] as const;
+  const bundleNames = new Set<string>();
+  for (const operation of operations) {
+    const stagingRoot = path.join(
+      destinationFolder,
+      operation === 'install' ? '.headlamp-plugin-installs' : '.headlamp-plugin-updates'
+    );
+    for (const entry of readStagingEntries(stagingRoot).map(parseStagedPluginEntry)) {
+      if (entry?.operation === operation) bundleNames.add(entry.bundleName);
+    }
+  }
+  return [...bundleNames];
+}
+
+function reconcileAndRemovePluginBundle(
+  bundlePath: string,
+  beforeRemove?: (folderName: string) => void
+): void {
+  const destinationFolder = path.dirname(bundlePath);
+  if (fs.existsSync(bundlePath)) {
+    beforeRemove?.(path.basename(bundlePath));
+    fs.rmSync(bundlePath, { recursive: true, force: true });
+  }
+  const receiptStores = new Set<string>([pluginInstallationReceiptsPath()]);
+  discardPluginStaging(
+    bundlePath,
+    path.join(destinationFolder, '.headlamp-plugin-installs'),
+    'install',
+    receiptStores
+  );
+  discardPluginStaging(
+    bundlePath,
+    path.join(destinationFolder, '.headlamp-plugin-updates'),
+    'update',
+    receiptStores
+  );
+  for (const store of receiptStores) {
+    removePluginInstallationReceipt(bundlePath, store);
+  }
+}
+
+/**
+ * Reconciles and removes one bundle without touching another plugin's lifecycle transaction.
+ *
+ * @internal
+ */
+export function removePluginBundle(
+  bundlePath: string,
+  beforeRemove?: (folderName: string) => void
+): void {
+  if (activePluginLifecycleLocks.has(pluginLifecycleKey(bundlePath))) {
+    throw new Error('Plugin lifecycle operation in progress');
+  }
+  const releaseLifecycleLock = acquireDiskPluginLifecycleLockSync(bundlePath);
+  try {
+    reconcileAndRemovePluginBundle(bundlePath, beforeRemove);
+  } finally {
+    releaseLifecycleLock();
+  }
+}
+
+async function recoverAllPluginStaging(
+  destinationFolder: string,
+  signal: AbortSignal | null = null
+): Promise<void> {
+  if (signal?.aborted) throw pluginLifecycleAbortError();
+  const operations = ['install', 'update'] as const;
+  const stagingRoots = operations.map(operation =>
+    path.join(
+      destinationFolder,
+      operation === 'install' ? '.headlamp-plugin-installs' : '.headlamp-plugin-updates'
+    )
+  );
+  for (const bundleName of listStagedPluginBundleNames(destinationFolder)) {
+    if (signal?.aborted) throw pluginLifecycleAbortError();
+    const bundlePath = path.join(destinationFolder, bundleName);
+    const release = await acquirePluginLifecycleLock(bundlePath, signal);
+    try {
+      for (const [index, operation] of operations.entries()) {
+        recoverPluginStaging(bundlePath, stagingRoots[index], operation, signal);
+      }
+    } finally {
+      release();
+    }
+  }
+  for (const stagingRoot of stagingRoots) removeStagingRootIfEmpty(stagingRoot);
+}
+
+function stagePluginBundle(
+  tempFolder: string,
+  stagingRoot: string,
+  bundleName: string,
+  operation: 'install' | 'update'
+): { readyPath: string; token: string } {
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const token = crypto.randomBytes(8).toString('hex');
+  const incoming = path.join(stagingRoot, `${bundleName}.${operation}-incoming-${token}`);
+  const ready = path.join(stagingRoot, `${bundleName}.${operation}-ready-${token}`);
+  fs.cpSync(tempFolder, incoming, { recursive: true, force: true });
+  renameWithRetry(incoming, ready);
+  return { readyPath: ready, token };
+}
+
+const pluginLifecycleLocks = new Map<string, Promise<void>>();
+const activePluginLifecycleLocks = new Set<string>();
+
+interface PluginLifecycleOwner {
+  pid: number;
+}
+
+function pluginLifecycleAbortError(): Error {
+  const error = new Error('Download cancelled');
+  error.name = 'AbortError';
+  return error;
+}
+
+const LOCK_CONTENTION_CODES = new Set<unknown>(['EEXIST', 'ENOTEMPTY']);
+const WINDOWS_LOCK_CONTENTION_CODES = new Set<unknown>(['EPERM', 'EACCES', 'EBUSY']);
+const MAX_DISK_LOCK_RETRIES = 10;
+
+function errorCode(error: unknown): unknown {
+  return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+}
+
+function ensureDirectoryRecordingCreated(dirPath: string): string[] {
+  const missing: string[] = [];
+  let current = path.resolve(dirPath);
+  while (!fs.existsSync(current) && path.dirname(current) !== current) {
+    missing.unshift(current);
+    current = path.dirname(current);
+  }
+  const created: string[] = [];
+  for (const dir of missing) {
+    try {
+      fs.mkdirSync(dir);
+      created.push(dir);
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST' || !fs.existsSync(dir)) throw error;
+    }
+  }
+  return created;
+}
+
+function removeEmptyDirectories(dirs: string[]): void {
+  for (const dir of [...dirs].reverse()) {
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      break;
+    }
+  }
+}
+
+function diskLifecycleLockPaths(bundlePath: string): {
+  root: string;
+  lock: string;
+} {
+  const canonicalBundlePath = pluginLifecycleKey(bundlePath);
+  const key = crypto.createHash('sha256').update(canonicalBundlePath).digest('hex');
+  const root = path.join(path.dirname(canonicalBundlePath), '.headlamp-plugin-locks');
+  return { root, lock: path.join(root, `${key}.lock`) };
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) !== 'ESRCH';
+  }
+}
+
+function isOwnerFileStale(filePath: string): boolean {
+  try {
+    const owner = JSON.parse(fs.readFileSync(filePath, 'utf8')) as PluginLifecycleOwner;
+    return !Number.isInteger(owner.pid) || !processExists(owner.pid);
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return false;
+    try {
+      return Date.now() - fs.statSync(filePath).mtimeMs > 1000;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function tryReclaimStaleLock(lock: string): boolean {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(lock);
+  } catch {
+    return false;
+  }
+  if (entries.length === 0) {
+    try {
+      if (Date.now() - fs.statSync(lock).mtimeMs <= 1000) return false;
+      fs.rmdirSync(lock);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const ownerFiles = entries.filter(entry => /^owner(?:-[a-f0-9]+)?\.json$/.test(entry));
+  if (ownerFiles.length !== entries.length) return false;
+  if (!ownerFiles.every(entry => isOwnerFileStale(path.join(lock, entry)))) return false;
+  let unlinkedAny = false;
+  for (const entry of ownerFiles) {
+    try {
+      fs.unlinkSync(path.join(lock, entry));
+      unlinkedAny = true;
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') return false;
+    }
+  }
+  if (!unlinkedAny) return false;
+  try {
+    fs.rmdirSync(lock);
+  } catch {
+    // Another contender may already have replaced or removed the empty lock directory.
+  }
+  return true;
+}
+
+function cleanupLockRoot(root: string, createdDirs: string[]): void {
+  try {
+    fs.rmdirSync(root);
+  } catch {
+    try {
+      for (const entry of fs.readdirSync(root)) {
+        if (/\.claim-[a-f0-9]+$/.test(entry)) {
+          tryReclaimStaleLock(path.join(root, entry));
+        }
+      }
+      fs.rmdirSync(root);
+    } catch {
+      return;
+    }
+  }
+  removeEmptyDirectories(createdDirs);
+}
+
+type DiskLockAttempt =
+  | { status: 'acquired'; release: () => void }
+  | { status: 'retry'; error?: unknown }
+  | { status: 'contended' };
+
+function isLockContentionError(error: unknown, lock: string): boolean {
+  const code = errorCode(error);
+  return (
+    LOCK_CONTENTION_CODES.has(code) ||
+    (WINDOWS_LOCK_CONTENTION_CODES.has(code) && fs.existsSync(lock))
+  );
+}
+
+function tryAcquireDiskLockOnce(bundlePath: string, createdDirs: string[]): DiskLockAttempt {
+  const token = crypto.randomBytes(8).toString('hex');
+  const ownerFileName = `owner-${token}.json`;
+  let lock = '';
+  let claimDir = '';
+
+  try {
+    for (const dir of ensureDirectoryRecordingCreated(path.dirname(path.resolve(bundlePath)))) {
+      createdDirs.push(dir);
+    }
+    const paths = diskLifecycleLockPaths(bundlePath);
+    const { root } = paths;
+    lock = paths.lock;
+    claimDir = `${lock}.claim-${token}`;
+    try {
+      fs.mkdirSync(root);
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+    }
+    fs.mkdirSync(claimDir);
+    fs.writeFileSync(
+      path.join(claimDir, ownerFileName),
+      JSON.stringify({ pid: process.pid } satisfies PluginLifecycleOwner)
+    );
+    fs.renameSync(claimDir, lock);
+    return {
+      status: 'acquired',
+      release: () => {
+        fs.rmSync(path.join(lock, ownerFileName), { force: true });
+        try {
+          fs.rmdirSync(lock);
+        } catch {
+          // Another contender may have already replaced or removed the empty lock directory.
+        }
+        cleanupLockRoot(root, createdDirs);
+      },
+    };
+  } catch (error) {
+    if (claimDir) {
+      fs.rmSync(claimDir, { recursive: true, force: true });
+    }
+    if (errorCode(error) === 'ENOENT') return { status: 'retry', error };
+    if (!lock || !isLockContentionError(error, lock)) throw error;
+    return tryReclaimStaleLock(lock) ? { status: 'retry' } : { status: 'contended' };
+  }
+}
+
+async function acquireDiskPluginLifecycleLock(
+  bundlePath: string,
+  signal: AbortSignal | null
+): Promise<() => void> {
+  if (signal?.aborted) throw pluginLifecycleAbortError();
+  const createdDirs: string[] = [];
+  let consecutiveRetries = 0;
+
+  try {
+    while (true) {
+      if (signal?.aborted) throw pluginLifecycleAbortError();
+      const attempt = tryAcquireDiskLockOnce(bundlePath, createdDirs);
+      if (attempt.status === 'acquired') return attempt.release;
+      if (attempt.status === 'retry') {
+        if (++consecutiveRetries >= MAX_DISK_LOCK_RETRIES) {
+          throw attempt.error ?? new Error('Plugin lifecycle operation in progress');
+        }
+        if (!attempt.error && consecutiveRetries === 1) continue;
+      } else {
+        consecutiveRetries = 0;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timeout);
+          reject(pluginLifecycleAbortError());
+        };
+        const timeout = setTimeout(() => {
+          signal?.removeEventListener('abort', abort);
+          resolve();
+        }, 25);
+        signal?.addEventListener('abort', abort, { once: true });
+      });
+    }
+  } catch (error) {
+    cleanupLockRoot(diskLifecycleLockPaths(bundlePath).root, createdDirs);
+    throw error;
+  }
+}
+
+function acquireDiskPluginLifecycleLockSync(bundlePath: string): () => void {
+  // The public CLI uninstall API is synchronous, so occupied disk locks are rejected rather than
+  // awaited while stale owner directories still receive the same recovery treatment.
+  const createdDirs: string[] = [];
+  const contention = () => new Error('Plugin lifecycle operation in progress');
+
+  try {
+    let lastRetryError: unknown;
+    for (let retries = 0; retries < MAX_DISK_LOCK_RETRIES; retries++) {
+      const attempt = tryAcquireDiskLockOnce(bundlePath, createdDirs);
+      if (attempt.status === 'acquired') return attempt.release;
+      if (attempt.status === 'retry') {
+        lastRetryError = attempt.error;
+        continue;
+      }
+      throw contention();
+    }
+    throw lastRetryError ?? contention();
+  } catch (error) {
+    cleanupLockRoot(diskLifecycleLockPaths(bundlePath).root, createdDirs);
+    throw error;
+  }
+}
+
+function pluginLifecycleKey(bundlePath: string): string {
+  let current = path.resolve(bundlePath);
+  const missing: string[] = [];
+  while (true) {
+    try {
+      const canonical = fs.realpathSync.native(current);
+      return path.join(canonical, ...missing);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        return path.resolve(bundlePath);
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(bundlePath);
+      }
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function acquirePluginLifecycleLock(
+  bundlePath: string,
+  signal: AbortSignal | null
+): Promise<() => void> {
+  const key = pluginLifecycleKey(bundlePath);
+  const previous = pluginLifecycleLocks.get(key) ?? Promise.resolve();
+  let releaseCurrent = () => {};
+  const current = new Promise<void>(resolve => {
+    releaseCurrent = resolve;
+  });
+  const tail = previous.catch(() => {}).then(() => current);
+  pluginLifecycleLocks.set(key, tail);
+  let releaseDisk: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => {
+        signal?.removeEventListener('abort', abort);
+        const error = new Error('Download cancelled');
+        error.name = 'AbortError';
+        reject(error);
+      };
+      if (signal?.aborted) {
+        abort();
+        return;
+      }
+      signal?.addEventListener('abort', abort, { once: true });
+      previous
+        .catch(() => {})
+        .then(() => {
+          signal?.removeEventListener('abort', abort);
+          resolve();
+        });
+    });
+    releaseDisk = await acquireDiskPluginLifecycleLock(bundlePath, signal);
+  } catch (error) {
+    releaseCurrent();
+    tail.then(() => {
+      if (pluginLifecycleLocks.get(key) === tail) {
+        pluginLifecycleLocks.delete(key);
+      }
+    });
+    throw error;
+  }
+  activePluginLifecycleLocks.add(key);
+  return () => {
+    activePluginLifecycleLocks.delete(key);
+    releaseDisk?.();
+    releaseCurrent();
+    if (pluginLifecycleLocks.get(key) === tail) {
+      pluginLifecycleLocks.delete(key);
+    }
+  };
+}
+
+/** Installs, updates, lists, and removes Headlamp plugins. */
 export class PluginManager {
   /**
    * Installs a plugin from the specified URL.
@@ -768,6 +1737,7 @@ export class PluginManager {
    * @param {string} [headlampVersion=""] - The version of Headlamp for compatibility checking.
    * @param {function} [progressCallback=null] - Optional callback for progress updates.
    * @param {AbortSignal} [signal=null] - Optional AbortSignal for cancellation.
+   * @param pluginVersion - Optional Artifact Hub package version to install.
    * @returns {Promise<void>} A promise that resolves when the installation is complete.
    */
   static async install(
@@ -775,14 +1745,19 @@ export class PluginManager {
     destinationFolder: string = defaultUserPluginsDir(),
     headlampVersion: string = '',
     progressCallback: null | ProgressCallback = null,
-    signal: AbortSignal | null = null
-  ) {
+    signal: AbortSignal | null = null,
+    pluginVersion = ''
+  ): Promise<void> {
     let pluginInfo: ArtifactHubHeadlampPkg | undefined = undefined;
     try {
-      pluginInfo = await fetchPluginInfo(URL, progressCallback, signal);
+      pluginInfo = await fetchPluginInfo(URL, progressCallback, signal, pluginVersion, false);
     } catch (e) {
       if (progressCallback) {
-        progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+        const message = e instanceof Error ? e.message : String(e);
+        progressCallback({
+          type: 'error',
+          message: `${message}. Unable to fetch plugin metadata. Please check the plugin details.`,
+        });
       } else {
         throw e;
       }
@@ -813,14 +1788,36 @@ export class PluginManager {
     headlampVersion = '',
     progressCallback: null | ProgressCallback = null,
     signal: AbortSignal | null = null
-  ) {
+  ): Promise<void> {
+    let temporaryFolder: string | undefined;
+    let releaseLifecycleLock: (() => void) | undefined;
     try {
+      if (!validatePluginName(pluginData.name)) {
+        throw new Error('Invalid plugin name');
+      }
+      releaseLifecycleLock = await acquirePluginLifecycleLock(
+        path.join(destinationFolder, path.basename(pluginData.name)),
+        signal
+      );
+      if (signal?.aborted) {
+        throw new Error('Download cancelled');
+      }
+      const expectedBundlePath = path.join(destinationFolder, path.basename(pluginData.name));
+      const expectedStagingRoot = path.join(destinationFolder, '.headlamp-plugin-installs');
+      recoverPluginStaging(expectedBundlePath, expectedStagingRoot, 'install', signal);
+      recoverPluginStaging(
+        expectedBundlePath,
+        path.join(destinationFolder, '.headlamp-plugin-updates'),
+        'update',
+        signal
+      );
       const [name, tempFolder, executablePaths] = await downloadExtractArchive(
         pluginData,
         headlampVersion,
         progressCallback,
         signal
       );
+      temporaryFolder = tempFolder;
 
       // sleep(2000);  // comment out for testing
 
@@ -830,19 +1827,103 @@ export class PluginManager {
       }
       // move the plugin to the destination folder
       const bundlePath = path.join(destinationFolder, path.basename(name));
-      moveDirs(tempFolder, bundlePath);
+      const stagingRoot = path.join(destinationFolder, '.headlamp-plugin-installs');
+      if (bundlePath !== expectedBundlePath) {
+        recoverPluginStaging(bundlePath, stagingRoot, 'install', signal);
+        recoverPluginStaging(
+          bundlePath,
+          path.join(destinationFolder, '.headlamp-plugin-updates'),
+          'update',
+          signal
+        );
+      }
+      const { readyPath, token } = stagePluginBundle(
+        tempFolder,
+        stagingRoot,
+        path.basename(bundlePath),
+        'install'
+      );
+      const backupPath = fs.existsSync(bundlePath)
+        ? path.join(stagingRoot, `${path.basename(bundlePath)}.install-backup-${token}`)
+        : null;
+      const beginPath = path.join(
+        stagingRoot,
+        `${path.basename(bundlePath)}.install-begin-${token}`
+      );
+      const commitPath = path.join(
+        stagingRoot,
+        `${path.basename(bundlePath)}.install-commit-${token}`
+      );
+      const receiptMarkerPath = path.join(
+        stagingRoot,
+        `${path.basename(bundlePath)}.install-receipt-${token}`
+      );
+      const receiptSnapshotSaved = savePluginInstallationReceiptSnapshot(
+        bundlePath,
+        receiptMarkerPath
+      );
+      let backupMoved = false;
       try {
-        await recordPluginExecutableIntegrity(bundlePath, executablePaths);
-        await recordPluginInstallationIntegrity(bundlePath, {
-          repository: pluginData.repository.name,
-          package: pluginData.name,
-          packageId: pluginData.packageId,
-          repositoryId: pluginData.repository.repositoryId,
-        });
+        if (backupPath) {
+          fs.mkdirSync(stagingRoot, { recursive: true });
+          renameWithRetry(bundlePath, backupPath);
+          backupMoved = true;
+        } else {
+          fs.writeFileSync(beginPath, JSON.stringify({ pid: process.pid }));
+        }
+        renameWithRetry(readyPath, bundlePath);
+        try {
+          await recordPluginExecutableIntegrity(bundlePath, executablePaths);
+          if (installationIntegrityEnabled) {
+            await recordPluginInstallationIntegrity(bundlePath, {
+              repository: pluginData.repository.name,
+              package: pluginData.name,
+              packageId: pluginData.packageId,
+              repositoryId: pluginData.repository.repositoryId,
+            });
+          }
+          fs.writeFileSync(commitPath, JSON.stringify({ pid: process.pid }));
+        } catch (error) {
+          fs.rmSync(bundlePath, { recursive: true, force: true });
+          throw error;
+        }
+        if (backupPath) {
+          try {
+            fs.rmSync(backupPath, { recursive: true, force: true });
+            fs.rmSync(beginPath, { force: true });
+            fs.rmSync(commitPath, { force: true });
+            if (receiptSnapshotSaved) {
+              removePluginInstallationReceiptSnapshot(bundlePath, receiptMarkerPath);
+            }
+          } catch (error) {
+            console.error(`Failed to remove plugin installation backup ${backupPath}:`, error);
+          }
+        } else {
+          fs.rmSync(beginPath, { force: true });
+          fs.rmSync(commitPath, { force: true });
+          if (receiptSnapshotSaved) {
+            removePluginInstallationReceiptSnapshot(bundlePath, receiptMarkerPath);
+          }
+        }
       } catch (error) {
-        fs.rmSync(bundlePath, { recursive: true, force: true });
+        fs.rmSync(readyPath, { recursive: true, force: true });
+        if (receiptSnapshotSaved) {
+          restorePluginInstallationReceiptSnapshot(bundlePath, receiptMarkerPath);
+        }
+        if (!backupPath || backupMoved) {
+          fs.rmSync(bundlePath, { recursive: true, force: true });
+        }
+        fs.rmSync(beginPath, { force: true });
+        if (backupPath && fs.existsSync(backupPath)) {
+          renameWithRetry(backupPath, bundlePath);
+        }
+        fs.rmSync(commitPath, { force: true });
+        if (receiptSnapshotSaved) {
+          removePluginInstallationReceiptSnapshot(bundlePath, receiptMarkerPath);
+        }
         throw error;
       }
+      removeStagingRootIfEmpty(stagingRoot);
       if (progressCallback) {
         progressCallback({ type: 'success', message: 'Plugin Installed' });
       }
@@ -854,9 +1935,20 @@ export class PluginManager {
       }
     } catch (e) {
       if (progressCallback) {
-        progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+        progressCallback({
+          type: 'error',
+          message: e instanceof Error ? e.message : String(e),
+        });
       } else {
         throw e;
+      }
+    } finally {
+      releaseLifecycleLock?.();
+      if (temporaryFolder) {
+        fs.rmSync(path.dirname(temporaryFolder), {
+          recursive: true,
+          force: true,
+        });
       }
     }
   }
@@ -879,7 +1971,11 @@ export class PluginManager {
     progressCallback: null | ProgressCallback = null,
     signal: AbortSignal | null = null
   ): Promise<void> {
+    let temporaryFolder: string | undefined;
+    let releaseLifecycleLock: (() => void) | undefined;
     try {
+      await recoverAllPluginStaging(destinationFolder, signal);
+      if (signal?.aborted) throw pluginLifecycleAbortError();
       // @todo: should list call take progressCallback?
       const installedPlugins = PluginManager.list(destinationFolder);
       if (!installedPlugins) {
@@ -891,11 +1987,33 @@ export class PluginManager {
       }
 
       const pluginDir = path.join(destinationFolder, plugin.folderName);
+      releaseLifecycleLock = await acquirePluginLifecycleLock(pluginDir, signal);
+      if (signal?.aborted) {
+        throw new Error('Download cancelled');
+      }
+      recoverPluginStaging(
+        pluginDir,
+        path.join(destinationFolder, '.headlamp-plugin-updates'),
+        'update',
+        signal
+      );
+      recoverPluginStaging(
+        pluginDir,
+        path.join(destinationFolder, '.headlamp-plugin-installs'),
+        'install',
+        signal
+      );
       // read the package.json of the plugin
       const packageJsonPath = path.join(pluginDir, 'package.json');
       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
 
-      const pluginData = await fetchPluginInfo(plugin.artifacthubURL, progressCallback, signal);
+      const pluginData = await fetchPluginInfo(
+        plugin.artifacthubURL,
+        progressCallback,
+        signal,
+        '',
+        false
+      );
 
       const latestVersion = pluginData.version;
       const currentVersion = packageJson.artifacthub.version;
@@ -913,6 +2031,7 @@ export class PluginManager {
         progressCallback,
         signal
       );
+      temporaryFolder = tempFolder;
 
       // sleep(2000);  // comment out for testing
 
@@ -922,39 +2041,76 @@ export class PluginManager {
       }
 
       const updateRoot = path.join(destinationFolder, '.headlamp-plugin-updates');
-      fs.mkdirSync(updateRoot, { recursive: true });
-      const backupDir = path.join(
+      const { readyPath, token } = stagePluginBundle(
+        tempFolder,
         updateRoot,
-        `${plugin.folderName}.update-backup-${crypto.randomBytes(8).toString('hex')}`
+        plugin.folderName,
+        'update'
       );
-      fs.renameSync(pluginDir, backupDir);
+      const backupDir = path.join(updateRoot, `${plugin.folderName}.update-backup-${token}`);
+      const commitPath = path.join(updateRoot, `${plugin.folderName}.update-commit-${token}`);
+      const receiptMarkerPath = path.join(
+        updateRoot,
+        `${plugin.folderName}.update-receipt-${token}`
+      );
+      const receiptSnapshotSaved = savePluginInstallationReceiptSnapshot(
+        pluginDir,
+        receiptMarkerPath
+      );
+      renameWithRetry(pluginDir, backupDir);
       try {
-        moveDirs(tempFolder, pluginDir);
+        renameWithRetry(readyPath, pluginDir);
         await recordPluginExecutableIntegrity(pluginDir, executablePaths);
-        await recordPluginInstallationIntegrity(pluginDir, {
-          repository: pluginData.repository.name,
-          package: pluginData.name,
-          packageId: pluginData.packageId,
-          repositoryId: pluginData.repository.repositoryId,
-        });
+        if (installationIntegrityEnabled) {
+          await recordPluginInstallationIntegrity(pluginDir, {
+            repository: pluginData.repository.name,
+            package: pluginData.name,
+            packageId: pluginData.packageId,
+            repositoryId: pluginData.repository.repositoryId,
+          });
+        }
+        fs.writeFileSync(commitPath, JSON.stringify({ pid: process.pid }));
       } catch (error) {
+        fs.rmSync(readyPath, { recursive: true, force: true });
+        if (receiptSnapshotSaved) {
+          restorePluginInstallationReceiptSnapshot(pluginDir, receiptMarkerPath);
+        }
         fs.rmSync(pluginDir, { recursive: true, force: true });
-        fs.renameSync(backupDir, pluginDir);
+        renameWithRetry(backupDir, pluginDir);
+        if (receiptSnapshotSaved) {
+          removePluginInstallationReceiptSnapshot(pluginDir, receiptMarkerPath);
+        }
         throw error;
       }
       try {
         fs.rmSync(backupDir, { recursive: true, force: true });
+        fs.rmSync(commitPath, { force: true });
+        if (receiptSnapshotSaved) {
+          removePluginInstallationReceiptSnapshot(pluginDir, receiptMarkerPath);
+        }
       } catch (error) {
         console.warn('Failed to remove plugin update backup:', error);
       }
+      removeStagingRootIfEmpty(updateRoot);
       if (progressCallback) {
         progressCallback({ type: 'success', message: 'Plugin Updated' });
       }
     } catch (e) {
       if (progressCallback) {
-        progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+        progressCallback({
+          type: 'error',
+          message: e instanceof Error ? e.message : String(e),
+        });
       } else {
         throw e;
+      }
+    } finally {
+      releaseLifecycleLock?.();
+      if (temporaryFolder) {
+        fs.rmSync(path.dirname(temporaryFolder), {
+          recursive: true,
+          force: true,
+        });
       }
     }
   }
@@ -974,7 +2130,7 @@ export class PluginManager {
     folder = defaultUserPluginsDir(),
     progressCallback: null | ProgressCallback = null,
     beforeRemove?: (folderName: string) => void
-  ) {
+  ): void {
     try {
       // @todo: should list call take progressCallback?
       const installedPlugins = PluginManager.list(folder);
@@ -987,23 +2143,27 @@ export class PluginManager {
       }
 
       const pluginDir = path.join(folder, plugin.folderName);
-      if (!checkValidPluginFolder(pluginDir)) {
-        throw new Error('Invalid plugin folder');
+      if (activePluginLifecycleLocks.has(pluginLifecycleKey(pluginDir))) {
+        throw new Error('Plugin lifecycle operation in progress');
       }
-
-      if (fs.existsSync(pluginDir)) {
-        beforeRemove?.(plugin.folderName);
-        fs.rmSync(pluginDir, { recursive: true, force: true });
-        removePluginInstallationReceipt(pluginDir);
-      } else {
-        throw new Error('Plugin not found');
+      const releaseLifecycleLock = acquireDiskPluginLifecycleLockSync(pluginDir);
+      try {
+        if (!checkValidPluginFolder(pluginDir)) {
+          throw new Error('Invalid plugin folder');
+        }
+        reconcileAndRemovePluginBundle(pluginDir, beforeRemove);
+      } finally {
+        releaseLifecycleLock();
       }
       if (progressCallback) {
         progressCallback({ type: 'success', message: 'Plugin Uninstalled' });
       }
     } catch (e) {
       if (progressCallback) {
-        progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+        progressCallback({
+          type: 'error',
+          message: e instanceof Error ? e.message : String(e),
+        });
       } else {
         throw e;
       }
@@ -1012,13 +2172,27 @@ export class PluginManager {
 
   /**
    * Lists all valid plugins in the specified folder.
-   * @param {string} [folder=defaultPluginsDir()] - The folder to list plugins from.
+   * @param {string} [folder=defaultUserPluginsDir()] - The folder to list plugins from.
    * @param {function} [progressCallback=null] - Optional callback for progress updates.
    * @returns {Array<object>} An array of objects representing valid plugins.
    */
-  static list(folder = defaultPluginsDir(), progressCallback: null | ProgressCallback = null) {
+  static list(
+    folder = defaultUserPluginsDir(),
+    progressCallback: null | ProgressCallback = null
+  ): PluginData[] | void {
     try {
       const pluginsData: PluginData[] = [];
+      if (!fs.existsSync(folder)) {
+        if (progressCallback) {
+          progressCallback({
+            type: 'success',
+            message: 'No plugins folder found',
+            data: [],
+          });
+          return;
+        }
+        return pluginsData;
+      }
 
       // Read all entries in the specified folder
       const entries = fs.readdirSync(folder, { withFileTypes: true });
@@ -1035,14 +2209,14 @@ export class PluginManager {
           const packageJsonPath = path.join(pluginDir, 'package.json');
           const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
           const pluginName = packageJson.name || pluginFolder.name;
-          const pluginTitle = packageJson.artifacthub.title;
-          const pluginVersion = packageJson.version || null;
-          const artifacthubURL = packageJson.artifacthub ? packageJson.artifacthub.url : null;
-          const repoName = packageJson.artifacthub ? packageJson.artifacthub.repoName : null;
-          const author = packageJson.artifacthub ? packageJson.artifacthub.author : null;
+          const pluginTitle = packageJson.artifacthub?.title || pluginName;
+          const pluginVersion = packageJson.version || '';
+          const artifacthubURL = packageJson.artifacthub?.url || '';
+          const repoName = packageJson.artifacthub?.repoName || '';
+          const author = packageJson.artifacthub?.author || '';
           const artifacthubVersion = packageJson.artifacthub
-            ? packageJson.artifacthub.version
-            : null;
+            ? packageJson.artifacthub.version || ''
+            : '';
           // Store plugin data (folder name and plugin name)
           pluginsData.push({
             pluginName,
@@ -1058,25 +2232,43 @@ export class PluginManager {
       }
 
       if (progressCallback) {
-        progressCallback({ type: 'success', message: 'Plugins Listed', data: pluginsData });
+        progressCallback({
+          type: 'success',
+          message: 'Plugins Listed',
+          data: pluginsData,
+        });
       } else {
         return pluginsData;
       }
     } catch (e) {
       if (progressCallback) {
-        progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+        progressCallback({
+          type: 'error',
+          message: e instanceof Error ? e.message : String(e),
+        });
       } else {
         throw e;
       }
     }
   }
 
+  /**
+   * Fetches and validates Artifact Hub metadata for a plugin.
+   *
+   * @param URL - Artifact Hub package URL.
+   * @param options - Optional progress, cancellation, and version selection.
+   * @returns Installer-ready metadata for the requested package.
+   */
   static async fetchPluginInfo(
     URL: string,
-    options: { progressCallback?: null | ProgressCallback; signal?: AbortSignal | null } = {}
-  ) {
-    const { progressCallback = null, signal = null } = options;
-    return fetchPluginInfo(URL, progressCallback, signal);
+    options: {
+      progressCallback?: null | ProgressCallback;
+      signal?: AbortSignal | null;
+      pluginVersion?: string;
+    } = {}
+  ): Promise<ArtifactHubHeadlampPkg> {
+    const { progressCallback = null, signal = null, pluginVersion = '' } = options;
+    return fetchPluginInfo(URL, progressCallback, signal, pluginVersion, true);
   }
 }
 
@@ -1091,9 +2283,22 @@ export class PluginManager {
  */
 function validatePluginName(pluginName: string): boolean {
   const invalidPattern = /[\/\\]|(\.\.)/;
-  return !invalidPattern.test(pluginName);
+  return (
+    typeof pluginName === 'string' &&
+    pluginName.length > 0 &&
+    pluginName !== '.' &&
+    !invalidPattern.test(pluginName) &&
+    !/[\u0000-\u001f\u007f]/.test(pluginName)
+  );
 }
 
+/**
+ * Normalizes and validates a SHA-256 checksum annotation.
+ *
+ * @param checksum - Lowercase, uppercase, or prefixed SHA-256 digest.
+ * @returns Lowercase 64-character hexadecimal digest.
+ * @throws When the value is not a valid SHA-256 digest.
+ */
 export function normalizeChecksum(checksum: string): string {
   const normalized = checksum
     .trim()
@@ -1111,7 +2316,7 @@ export function normalizeChecksum(checksum: string): string {
  * @param {string} archiveURL - the one to validate
  * @returns true if the archiveURL looks good.
  */
-function validateArchiveURL(archiveURL: string): boolean {
+export function validateArchiveURL(archiveURL: string): boolean {
   const githubRegex = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(releases|archive)\/.*$/;
   const bitbucketRegex = /^https:\/\/bitbucket\.org\/[^/]+\/[^/]+\/(downloads|get)\/.*$/;
   const gitlabRegex = /^https:\/\/gitlab\.com\/[^/]+\/[^/]+\/(-\/archive|releases)\/.*$/;
@@ -1127,7 +2332,7 @@ function validateArchiveURL(archiveURL: string): boolean {
     gitlabRegex.test(archiveURL) ||
     archiveURL.startsWith('https://github.com/yolossn/headlamp-plugins/');
 
-  if (process.env.NODE_ENV === 'test') {
+  if (localhostDownloadsEnabledForTesting) {
     return urlGood || localRegex.test(archiveURL);
   }
   return urlGood;
@@ -1163,11 +2368,17 @@ async function downloadExtractArchive(
     // Compatibility checks are optional, so load semver only when one is required.
     const { default: semver } = await import('semver');
     if (progressCallback) {
-      progressCallback({ type: 'info', message: 'Checking compatibility with Headlamp version' });
+      progressCallback({
+        type: 'info',
+        message: 'Checking compatibility with Headlamp version',
+      });
     }
     if (semver.satisfies(headlampVersion, pluginInfo.versionCompat)) {
       if (progressCallback) {
-        progressCallback({ type: 'info', message: 'Headlamp version is compatible' });
+        progressCallback({
+          type: 'info',
+          message: 'Headlamp version is compatible',
+        });
       }
     } else {
       throw new Error('Headlamp version is not compatible with the plugin');
@@ -1185,35 +2396,94 @@ async function downloadExtractArchive(
 
   // First, download and extract the main archive
   if (progressCallback) {
-    progressCallback({ type: 'info', message: 'Downloading main plugin archive' });
+    progressCallback({
+      type: 'info',
+      message: 'Downloading main plugin archive',
+    });
   }
 
-  await downloadAndExtractSingleArchive(
-    pluginInfo.archiveURL,
-    pluginInfo.archiveChecksum,
-    tempFolder,
-    progressCallback,
-    signal
-  );
+  try {
+    await downloadAndExtractSingleArchive(
+      pluginInfo.archiveURL,
+      pluginInfo.archiveChecksum,
+      tempFolder,
+      progressCallback,
+      signal
+    );
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
 
-  const executablePaths = await downloadExtraFiles(
-    pluginInfo.extraFiles,
-    tempFolder,
-    progressCallback,
-    signal
-  );
+  try {
+    const mainPath = path.join(tempFolder, 'main.js');
+    const packagePath = path.join(tempFolder, 'package.json');
+    if (!fs.lstatSync(mainPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('main.js must be a file');
+    }
+    if (!fs.lstatSync(packagePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('package.json must be a file');
+    }
+    let packageJson: Record<string, unknown>;
+    try {
+      packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+    } catch {
+      throw new Error('package.json must contain valid JSON');
+    }
+    const { default: semver } = await import('semver');
+    if (
+      !packageJson ||
+      Array.isArray(packageJson) ||
+      typeof packageJson.name !== 'string' ||
+      !packageJson.name.trim() ||
+      typeof packageJson.version !== 'string' ||
+      !semver.valid(packageJson.version)
+    ) {
+      throw new Error('package.json must contain a nonempty name and a valid version');
+    }
+    await pluginBundleFiles(tempFolder);
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw new Error(
+      `Invalid plugin archive: ${error instanceof Error ? error.message : String(error)}. ` +
+        'Rebuild the plugin package and publish a corrected archive.'
+    );
+  }
 
-  updatePluginPackage(tempFolder, packageJson => {
-    packageJson.artifacthub = {
-      name: pluginName,
-      title: pluginInfo.display_name,
-      url: `https://artifacthub.io/packages/headlamp/${pluginInfo.repository.name}/${pluginName}`,
-      version: pluginInfo.version,
-      repoName: pluginInfo.repository.name,
-      author: pluginInfo.repository.user_alias,
-    };
-    packageJson.isManagedByHeadlampPlugin = true;
-  });
+  if (signal?.aborted) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw new Error('Download cancelled');
+  }
+
+  let executablePaths: string[];
+  try {
+    executablePaths = await downloadExtraFiles(
+      pluginInfo.extraFiles,
+      tempFolder,
+      progressCallback,
+      signal
+    );
+  } catch (error) {
+    fs.rmSync(path.dirname(tempFolder), { recursive: true, force: true });
+    throw error;
+  }
+
+  try {
+    updatePluginPackage(tempFolder, packageJson => {
+      packageJson.artifacthub = {
+        name: pluginName,
+        title: pluginInfo.display_name,
+        url: `https://artifacthub.io/packages/headlamp/${pluginInfo.repository.name}/${pluginName}`,
+        version: pluginInfo.version,
+        repoName: pluginInfo.repository.name,
+        author: pluginInfo.repository.user_alias,
+      };
+      packageJson.isManagedByHeadlampPlugin = true;
+    });
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
 
   return [pluginName, tempFolder, executablePaths];
 }
@@ -1257,7 +2527,7 @@ async function downloadExtraFiles(
   progressCallback: null | ProgressCallback,
   signal: AbortSignal | null
 ): Promise<string[]> {
-  if (!extraFiles || Object.keys(extraFiles).length === 0) {
+  if (!extraFileDownloadsEnabled || !extraFiles || Object.keys(extraFiles).length === 0) {
     return [];
   }
   const { matchingExtraFiles, currentArchString } = getMatchingExtraFiles(extraFiles);
@@ -1322,19 +2592,17 @@ async function downloadExtraFiles(
         signal,
         0 // tarStrip
       );
+      await pluginBundleFiles(binDir);
     } catch (e) {
-      if (progressCallback) {
-        progressCallback({
-          type: 'error',
-          message: `Failed to download extra file ${file.url}: ${
-            e instanceof Error ? e.message : String(e)
-          }`,
-        });
-      } else {
-        throw e;
-      }
+      const message = `Failed to download extra file ${file.url}: ${
+        e instanceof Error ? e.message : String(e)
+      }`;
+      progressCallback?.({ type: 'error', message });
+      throw new Error(message);
     }
-
+    if (signal?.aborted) {
+      throw new Error('Download cancelled');
+    }
     // move the files to the correct output location
     for (const { inputFile, logicalOutput, outputFile } of outputMappings) {
       if (inputFile !== outputFile) {
@@ -1344,7 +2612,7 @@ async function downloadExtraFiles(
         // remove the input file folder... if it's empty
         const inputDir = path.dirname(inputFile);
         if (inputDir !== binDir && fs.readdirSync(inputDir).length === 0) {
-          fs.rmSync(inputDir);
+          fs.rmdirSync(inputDir);
         }
       }
       executablePaths.add(path.posix.join('bin', logicalOutput));
@@ -1405,7 +2673,11 @@ async function downloadAndExtractSingleArchive(
   let archResponse: Awaited<ReturnType<typeof fetch>>;
 
   try {
-    archResponse = await fetch(archiveURL, { redirect: 'follow', signal });
+    archResponse = await fetchWithRetry(archiveURL, {
+      redirect: 'follow',
+      follow: 10,
+      signal,
+    });
   } catch (err) {
     const tlsCode = extractTlsErrorCode(err, TLS_ERROR_CODES);
     if (tlsCode) {
@@ -1469,7 +2741,31 @@ async function downloadAndExtractSingleArchive(
       });
     }
     // Extract the archive
-    await tar.extract({ input: archBuffer, cwd: extractFolder, strip: tarStrip });
+    let unsupportedArchiveEntry: string | undefined;
+
+    try {
+      await tar.extract({
+        input: archBuffer,
+        cwd: extractFolder,
+        strip: tarStrip,
+        filter: (entryPath, entry) => {
+          if (
+            'type' in entry &&
+            ['Link', 'SymbolicLink', 'CharacterDevice', 'BlockDevice', 'FIFO'].includes(entry.type)
+          ) {
+            unsupportedArchiveEntry ??= `${entry.type} ${entryPath}`;
+            return false;
+          }
+          return true;
+        },
+      });
+      if (unsupportedArchiveEntry) {
+        throw new Error(`Unsupported plugin archive entry: ${unsupportedArchiveEntry}`);
+      }
+    } catch (error) {
+      fs.rmSync(path.dirname(extractFolder), { recursive: true, force: true });
+      throw error;
+    }
 
     if (signal && signal.aborted) {
       throw new Error('Download cancelled');
@@ -1608,8 +2904,15 @@ export function getExtraFiles(
 
   // Validate URLs. Only allow downloads from github.com/kubernetes/minikube for now.
   for (const file of Object.values(extraFiles)) {
-    // For testing purposes, we allow localhost URLs.
-    const underTest = process.env.NODE_ENV === 'test' && file.url.includes('localhost');
+    const underTest =
+      localhostDownloadsEnabledForTesting &&
+      (() => {
+        try {
+          return new URL(file.url).hostname === 'localhost';
+        } catch {
+          return false;
+        }
+      })();
     const validURL =
       file.url &&
       (file.url.startsWith('https://github.com/kubernetes/minikube/releases/download/') ||
@@ -1633,7 +2936,9 @@ export function getExtraFiles(
 async function fetchPluginInfo(
   URL: string,
   progressCallback: null | ProgressCallback,
-  signal: AbortSignal | null
+  signal: AbortSignal | null,
+  pluginVersion: string,
+  reportErrors: boolean
 ): Promise<ArtifactHubHeadlampPkg> {
   try {
     if (!URL.startsWith('https://artifacthub.io/packages/headlamp/')) {
@@ -1650,7 +2955,11 @@ async function fetchPluginInfo(
     }
     let response: Awaited<ReturnType<typeof fetch>>;
     try {
-      response = await fetch(apiURL, { redirect: 'follow', signal });
+      response = await fetchWithRetry(apiURL, {
+        redirect: 'follow',
+        follow: 10,
+        signal,
+      });
     } catch (err) {
       const tlsCode = extractTlsErrorCode(err, TLS_ERROR_CODES);
       if (tlsCode) {
@@ -1660,22 +2969,47 @@ async function fetchPluginInfo(
           { cause: err }
         );
       }
-      throw new Error('Failed to fetch plugin metadata. Please check your network connection.');
+      throw new Error(
+        `Failed to fetch plugin metadata. Please check your network connection. ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
     }
 
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    const pkgResponse = await response.json();
+    let pkgResponse = await response.json();
+    if (pluginVersion && pluginVersion !== pkgResponse.version) {
+      if (
+        !pkgResponse.available_versions?.some(
+          (version: { version: string }) => version.version === pluginVersion
+        )
+      ) {
+        throw new Error(
+          `Plugin version ${pluginVersion} not found. Please check the plugin details.`
+        );
+      }
+      const versionURL = `${apiURL.replace(/\/+$/, '')}/${pluginVersion}`;
+      const versionResponse = await fetchWithRetry(versionURL, {
+        redirect: 'follow',
+        follow: 10,
+        signal,
+      });
+      if (!versionResponse.ok) {
+        throw new Error(`HTTP error! status: ${versionResponse.status}`);
+      }
+      pkgResponse = await versionResponse.json();
+    }
     const pkg: ArtifactHubHeadlampPkg = {
-      packageId: pkgResponse.package_id,
+      packageId: pkgResponse.package_id || '',
       name: pkgResponse.name,
       display_name: pkgResponse.display_name,
       version: pkgResponse.version,
       repository: {
-        repositoryId: pkgResponse.repository.repository_id,
-        name: pkgResponse.repository.name,
-        user_alias: pkgResponse.repository.user_alias,
+        repositoryId: pkgResponse.repository?.repository_id || '',
+        name: pkgResponse.repository?.name || '',
+        user_alias: pkgResponse.repository?.user_alias || '',
       },
       archiveURL: pkgResponse.data['headlamp/plugin/archive-url'],
       archiveChecksum: pkgResponse.data['headlamp/plugin/archive-checksum'],
@@ -1683,7 +3017,7 @@ async function fetchPluginInfo(
       versionCompat: pkgResponse.data['headlamp/plugin/version-compat'],
     };
 
-    const extraFiles = getExtraFiles(pkgResponse.data);
+    const extraFiles = extraFileDownloadsEnabled ? getExtraFiles(pkgResponse.data) : undefined;
 
     if (extraFiles) {
       pkg.extraFiles = extraFiles;
@@ -1697,10 +3031,12 @@ async function fetchPluginInfo(
 
     return pkg;
   } catch (e) {
-    if (progressCallback) {
-      progressCallback({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+    if (reportErrors && progressCallback) {
+      progressCallback({
+        type: 'error',
+        message: e instanceof Error ? e.message : String(e),
+      });
     }
-
     throw e;
   }
 }

@@ -14,6 +14,16 @@
  * limitations under the License.
  */
 
+import {
+  defaultPluginsDir,
+  defaultUserPluginsDir,
+  preparedPluginScriptsPath,
+  preparePluginExecutable,
+  preparePluginScript,
+  removePreparedPluginExecutable,
+  removePreparedPluginScript,
+  verifyPluginInstallationIntegrity,
+} from '@headlamp-k8s/pluginctl/plugin-management';
 import { ChildProcessWithoutNullStreams } from 'child_process';
 import spawn from 'cross-spawn';
 import { BrowserWindow, dialog } from 'electron';
@@ -23,16 +33,6 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'path';
 import i18n from './i18next.config';
-import {
-  defaultPluginsDir,
-  defaultUserPluginsDir,
-  PREPARED_PLUGIN_SCRIPTS_PATH,
-  preparePluginExecutable,
-  preparePluginScript,
-  removePreparedPluginExecutable,
-  removePreparedPluginScript,
-  verifyPluginInstallationIntegrity,
-} from './plugin-management';
 import { isRunCommandAllowed, RunCommandGrant } from './runCommandPolicy';
 import { isTrustedDocumentUrl } from './secureStorage';
 import { loadSettings, saveSettings, SETTINGS_PATH } from './settings';
@@ -1236,7 +1236,7 @@ export function runScript() {
   const baseDir = path.resolve(defaultPluginsDir());
   const userPluginsDir = path.resolve(defaultUserPluginsDir());
   const staticPluginsDir = path.resolve(path.join(process.resourcesPath, '.plugins'));
-  const preparedScriptsDir = path.resolve(PREPARED_PLUGIN_SCRIPTS_PATH);
+  const preparedScriptsDir = path.resolve(preparedPluginScriptsPath());
   const scriptPath = path.resolve(process.argv[1]);
 
   const isWithin = (root: string) => {

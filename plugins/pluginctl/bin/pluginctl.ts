@@ -17,17 +17,22 @@
  */
 
 // @ts-check
-"use strict";
+'use strict';
 
-const crypto = require("crypto");
-const fs = require("fs-extra");
-const os = require("os");
-const path = require("path");
-const yargs = require("yargs/yargs");
-const PluginManager = require("../src/plugin-management").PluginManager;
-const { table } = require("table");
-const tar = require("tar");
-const MultiPluginManager = require("../src/multi-plugin-management");
+export {};
+
+import fs from 'fs-extra';
+import crypto from 'node:crypto';
+import type { Dirent } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { table } from 'table';
+import * as tar from 'tar';
+import yargs from 'yargs/yargs';
+import type { BulkProgressCallback } from '../src/multi-plugin-management';
+import MultiPluginManager from '../src/multi-plugin-management';
+import type { PluginData, ProgressCallback, ProgressResp } from '../src/plugin-management';
+import { PluginManager } from '../src/plugin-management';
 
 /**
  * extract copies folders of packages in the form:
@@ -39,7 +44,7 @@ const MultiPluginManager = require("../src/multi-plugin-management");
  * @param {boolean} logSteps - whether to print the steps of the extraction (true by default).
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
-function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
+function extract(pluginPackagesPath: string, outputPlugins: string, logSteps = true): 0 | 1 {
   if (!fs.existsSync(pluginPackagesPath)) {
     console.error(`"${pluginPackagesPath}" does not exist. Not extracting.`);
     return 1;
@@ -55,8 +60,8 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
    * pluginPackagesPath is a package folder, not a folder of packages.
    */
   function extractPackage() {
-    if (fs.existsSync(path.join(pluginPackagesPath, "dist", "main.js"))) {
-      const distPath = path.join(pluginPackagesPath, "dist");
+    if (fs.existsSync(path.join(pluginPackagesPath, 'dist', 'main.js'))) {
+      const distPath = path.join(pluginPackagesPath, 'dist');
       const trimmedPath =
         pluginPackagesPath.slice(-1) === path.sep
           ? pluginPackagesPath.slice(0, -1)
@@ -67,15 +72,15 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
       fs.ensureDirSync(plugName);
 
       const files = fs.readdirSync(distPath);
-      files.forEach((file) => {
+      files.forEach((file: string) => {
         const srcFile = path.join(distPath, file);
         const destFile = path.join(plugName, file);
         console.log(`Copying "${srcFile}" to "${destFile}".`);
         fs.copyFileSync(srcFile, destFile);
       });
 
-      const inputPackageJson = path.join(pluginPackagesPath, "package.json");
-      const outputPackageJson = path.join(plugName, "package.json");
+      const inputPackageJson = path.join(pluginPackagesPath, 'package.json');
+      const outputPackageJson = path.join(plugName, 'package.json');
       console.log(`Copying "${inputPackageJson}" to "${outputPackageJson}".`);
       fs.copyFileSync(inputPackageJson, outputPackageJson);
 
@@ -85,37 +90,30 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
   }
 
   function extractFolderOfPackages() {
-    const folders = fs
-      .readdirSync(pluginPackagesPath, { withFileTypes: true })
-      .filter((fileName) => {
-        return (
-          fileName.isDirectory() &&
-          fs.existsSync(
-            path.join(pluginPackagesPath, fileName.name, "dist", "main.js")
-          )
-        );
-      });
+    const entries = fs.readdirSync(pluginPackagesPath, { withFileTypes: true }) as Dirent[];
+    const folders = entries.filter((fileName: Dirent) => {
+      return (
+        fileName.isDirectory() &&
+        fs.existsSync(path.join(pluginPackagesPath, fileName.name, 'dist', 'main.js'))
+      );
+    });
 
-    folders.forEach((folder) => {
-      const distPath = path.join(pluginPackagesPath, folder.name, "dist");
+    folders.forEach((folder: Dirent) => {
+      const distPath = path.join(pluginPackagesPath, folder.name, 'dist');
       const plugName = path.join(outputPlugins, folder.name);
 
       fs.ensureDirSync(plugName);
 
       const files = fs.readdirSync(distPath);
-      files.forEach((file) => {
+      files.forEach((file: string) => {
         const srcFile = path.join(distPath, file);
         const destFile = path.join(plugName, file);
         console.log(`Copying "${srcFile}" to "${destFile}".`);
         fs.copyFileSync(srcFile, destFile);
       });
 
-      const inputPackageJson = path.join(
-        pluginPackagesPath,
-        folder.name,
-        "package.json"
-      );
-      const outputPackageJson = path.join(plugName, "package.json");
+      const inputPackageJson = path.join(pluginPackagesPath, folder.name, 'package.json');
+      const outputPackageJson = path.join(plugName, 'package.json');
       console.log(`Copying "${inputPackageJson}" to "${outputPackageJson}".`);
       fs.copyFileSync(inputPackageJson, outputPackageJson);
     });
@@ -123,9 +121,7 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
   }
 
   if (!(extractPackage() || extractFolderOfPackages())) {
-    console.error(
-      `"${pluginPackagesPath}" does not contain packages. Not extracting.`
-    );
+    console.error(`"${pluginPackagesPath}" does not contain packages. Not extracting.`);
     return 1;
   }
 
@@ -138,15 +134,15 @@ function extract(pluginPackagesPath, outputPlugins, logSteps = true) {
  * @param {*} filePath
  * @returns
  */
-async function calculateChecksum(filePath) {
+async function calculateChecksum(filePath: string): Promise<string> {
   try {
     const fileBuffer = await fs.readFile(filePath);
-    const hashSum = crypto.createHash("sha256");
+    const hashSum = crypto.createHash('sha256');
     hashSum.update(fileBuffer);
-    const hex = hashSum.digest("hex");
+    const hex = hashSum.digest('hex');
     return hex;
   } catch (error) {
-    console.error("Error calculating checksum:", error);
+    console.error('Error calculating checksum:', error);
     throw error; // Rethrow the error if you want to handle it further up the call stack
   }
 }
@@ -157,20 +153,22 @@ async function calculateChecksum(filePath) {
  * @param {string} [packagePath='.'] - Path to the package root containing package.json
  * @returns {Promise<void>}
  */
-async function copyExtraDistFiles(packagePath = ".") {
+async function copyExtraDistFiles(packagePath: string): Promise<void> {
   try {
-    const packageJsonPath = path.join(packagePath, "package.json");
+    const packageJsonPath = path.join(packagePath, 'package.json');
     if (!fs.existsSync(packageJsonPath)) {
       return; // No package.json, nothing to do
     }
 
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
+      headlamp?: { extraDist?: Record<string, string> };
+    };
     if (!packageJson.headlamp || !packageJson.headlamp.extraDist) {
       return; // No extra files to copy
     }
 
     const extraDist = packageJson.headlamp.extraDist;
-    const distFolder = path.resolve(packagePath, "dist");
+    const distFolder = path.resolve(packagePath, 'dist');
 
     // Create dist folder if it doesn't exist (although it should by this point)
     if (!fs.existsSync(distFolder)) {
@@ -184,9 +182,7 @@ async function copyExtraDistFiles(packagePath = ".") {
 
       // Skip if source doesn't exist
       if (!fs.existsSync(sourcePath)) {
-        console.warn(
-          `Warning: extraDist source "${sourcePath}" does not exist, skipping.`
-        );
+        console.warn(`Warning: extraDist source "${sourcePath}" does not exist, skipping.`);
         continue;
       }
 
@@ -196,9 +192,7 @@ async function copyExtraDistFiles(packagePath = ".") {
       // Copy based on whether it's a directory or file
       const sourceStats = fs.statSync(sourcePath);
       if (sourceStats.isDirectory()) {
-        console.log(
-          `Copying extra directory "${sourcePath}" to "${targetPath}"`
-        );
+        console.log(`Copying extra directory "${sourcePath}" to "${targetPath}"`);
         fs.copySync(sourcePath, targetPath);
       } else {
         console.log(`Copying extra file "${sourcePath}" to "${targetPath}"`);
@@ -206,9 +200,9 @@ async function copyExtraDistFiles(packagePath = ".") {
       }
     }
 
-    console.log("Successfully copied extra dist files");
+    console.log('Successfully copied extra dist files');
   } catch (error) {
-    console.error("Error copying extra dist files:", error);
+    console.error('Error copying extra dist files:', error);
   }
 }
 
@@ -224,28 +218,24 @@ async function copyExtraDistFiles(packagePath = ".") {
  *
  * @returns {Promise<0 | 1>} Exit code, where 0 is success, 1 is failure.
  */
-async function createArchive(pluginDir, outputDir) {
+async function createArchive(pluginDir: string, outputDir: string): Promise<0 | 1> {
   const pluginPath = path.resolve(pluginDir);
   if (!fs.existsSync(pluginPath)) {
-    console.error(
-      `Error: "${pluginPath}" does not exist. Not creating archive.`
-    );
+    console.error(`Error: "${pluginPath}" does not exist. Not creating archive.`);
     return 1;
   }
 
   // Extract name + version from plugin's package.json
-  const packageJsonPath = path.join(pluginPath, "package.json");
-  let packageJson = "";
+  const packageJsonPath = path.join(pluginPath, 'package.json');
+  let packageJson: { name: string; version: string };
   try {
-    packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+    packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
   } catch (e) {
-    console.error(
-      `Error: Failed to read package.json from "${pluginPath}". Not creating archive.`
-    );
+    console.error(`Error: Failed to read package.json from "${pluginPath}". Not creating archive.`);
     return 1;
   }
 
-  const sanitizedName = packageJson.name.replace(/@/g, "").replace(/\//g, "-");
+  const sanitizedName = packageJson.name.replace(/@/g, '').replace(/\//g, '-');
   const tarballName = `${sanitizedName}-${packageJson.version}.tar.gz`;
 
   const outputFolderPath = path.resolve(outputDir);
@@ -255,14 +245,12 @@ async function createArchive(pluginDir, outputDir) {
     console.log(`"${outputFolderPath}" did not exist, making folder.`);
     fs.mkdirSync(outputFolderPath, { recursive: true });
   } else if (fs.existsSync(tarballPath)) {
-    console.error(
-      `Error: Tarball "${tarballPath}" already exists. Not creating archive.`
-    );
+    console.error(`Error: Tarball "${tarballPath}" already exists. Not creating archive.`);
     return 1;
   }
 
   // Create temporary folder
-  const tempFolder = fs.mkdtempSync(path.join(os.tmpdir(), "pluginctl-"));
+  const tempFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-'));
 
   // Make sure any extraDist files are in the dist folder before extraction
   await copyExtraDistFiles(pluginPath);
@@ -303,53 +291,52 @@ async function createArchive(pluginDir, outputDir) {
 
 yargs(process.argv.slice(2))
   .command(
-    "extract <pluginPackages> <outputPlugins>",
-    "Copies folders of packages from pluginPackages/packageName/dist/main.js " +
-      "to outputPlugins/packageName/main.js.",
-    (yargs) => {
-      yargs.positional("pluginPackages", {
+    'extract <pluginPackages> <outputPlugins>',
+    'Copies folders of packages from pluginPackages/packageName/dist/main.js ' +
+      'to outputPlugins/packageName/main.js.',
+    yargs => {
+      yargs.positional('pluginPackages', {
         describe:
-          "A folder of plugin packages that have been built with dist/main.js in them." +
-          "Can also be a single package folder.",
-        type: "string",
+          'A folder of plugin packages that have been built with dist/main.js in them.' +
+          'Can also be a single package folder.',
+        type: 'string',
       });
-      yargs.positional("outputPlugins", {
+      yargs.positional('outputPlugins', {
         describe:
           'A plugins folder (eg. ".plugins") to extract plugins to. ' +
-          "The output is a series of packageName/main.js. " +
-          "Creates this folder if it does not exist.",
-        type: "string",
+          'The output is a series of packageName/main.js. ' +
+          'Creates this folder if it does not exist.',
+        type: 'string',
       });
     },
-    (argv) => {
-      // @ts-ignore
-      process.exitCode = extract(argv.pluginPackages, argv.outputPlugins);
+    argv => {
+      process.exitCode = extract(argv.pluginPackages as string, argv.outputPlugins as string);
     }
   )
   .command(
-    "package [pluginPath] [outputDir]",
-    "Creates a tarball of the plugin package in the format Headlamp expects.",
-    (yargs) => {
-      yargs.positional("pluginPath", {
+    'package [pluginPath] [outputDir]',
+    'Creates a tarball of the plugin package in the format Headlamp expects.',
+    yargs => {
+      yargs.positional('pluginPath', {
         describe:
-          "A folder of a plugin package that have been built with dist/main.js in it." +
-          " Defaults to current working directory.",
-        type: "string",
+          'A folder of a plugin package that have been built with dist/main.js in it.' +
+          ' Defaults to current working directory.',
+        type: 'string',
       });
-      yargs.positional("outputDir", {
+      yargs.positional('outputDir', {
         describe:
-          "The destination folder in which to create the archive." +
-          "Creates this folder if it does not exist.",
-        type: "string",
+          'The destination folder in which to create the archive.' +
+          'Creates this folder if it does not exist.',
+        type: 'string',
       });
     },
-    async (argv) => {
-      let pluginPath = argv.pluginPath;
+    async argv => {
+      let pluginPath = argv.pluginPath as string | undefined;
       if (!pluginPath) {
         pluginPath = process.cwd();
       }
 
-      let outputDir = argv.outputDir;
+      let outputDir = argv.outputDir as string | undefined;
       if (!outputDir) {
         outputDir = process.cwd();
       }
@@ -358,73 +345,72 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    "install [URL]",
-    "Install plugin(s) from a configuration file or a plugin artifact Hub URL",
-    (yargs) => {
+    'install [URL]',
+    'Install plugin(s) from a configuration file or a plugin artifact Hub URL',
+    yargs => {
       return yargs
-        .positional("URL", {
-          describe: "URL of the plugin to install",
-          type: "string",
+        .positional('URL', {
+          describe: 'URL of the plugin to install',
+          type: 'string',
         })
-        .option("config", {
-          alias: "c",
-          describe: "Path to plugin configuration file",
-          type: "string",
+        .option('config', {
+          alias: 'c',
+          describe: 'Path to plugin configuration file',
+          type: 'string',
         })
-        .option("folderName", {
-          describe: "Name of the folder to install the plugin into",
-          type: "string",
+        .option('folderName', {
+          describe: 'Name of the folder to install the plugin into',
+          type: 'string',
         })
-        .option("headlampVersion", {
-          describe: "Version of headlamp to install the plugin into",
-          type: "string",
+        .option('headlampVersion', {
+          describe: 'Version of headlamp to install the plugin into',
+          type: 'string',
         })
-        .option("quiet", {
-          alias: "q",
-          describe: "Do not print logs",
-          type: "boolean",
+        .option('quiet', {
+          alias: 'q',
+          describe: 'Do not print logs',
+          type: 'boolean',
         })
-        .option("watch", {
-          alias: "w",
-          describe:
-            "Watch config file for changes and automatically reinstall plugins",
-          type: "boolean",
+        .option('watch', {
+          alias: 'w',
+          describe: 'Watch config file for changes and automatically reinstall plugins',
+          type: 'boolean',
         })
-        .check((argv) => {
+        .check(argv => {
           if (!argv.URL && !argv.config) {
-            throw new Error("Either URL or --config must be specified");
+            throw new Error('Either URL or --config must be specified');
           }
           if (argv.URL && argv.config) {
-            throw new Error("Cannot specify both URL and --config");
+            throw new Error('Cannot specify both URL and --config');
           }
           if (argv.watch && !argv.config) {
-            throw new Error("Watch option can only be used with --config");
+            throw new Error('Watch option can only be used with --config');
           }
           return true;
         });
     },
-    async (argv) => {
+    async argv => {
       const { URL, config, folderName, headlampVersion, quiet, watch } = argv;
       try {
-        const progressCallback = quiet
+        const progressCallback: BulkProgressCallback = quiet
           ? () => {}
-          : (data) => {
-              const { type = "info", message, raise = true } = data;
+          : data => {
+              const { type = 'info', message, raise = true } = data;
               if (config && !URL) {
                 // bulk installation
-                let prefix = "";
+                let prefix = '';
                 if (data.current || data.total || data.plugin) {
                   prefix = `${data.current} of ${data.total} (${data.plugin}): `;
                 }
-                if (type === "info" || type === "success") {
+                if (type === 'info' || type === 'success') {
                   console.log(`${prefix}${type}: ${message}`);
-                } else if (type === "error" && raise) {
-                  throw new Error(message);
+                } else if (type === 'error' && raise) {
+                  throw new Error(String(message));
                 } else {
                   console.error(`${prefix}${type}: ${message}`);
                 }
               } else {
-                if (type === "error" || type === "success") {
+                if (type === 'error' || type === 'success') {
                   console.error(`${type}: ${message}`);
                 }
               }
@@ -433,12 +419,8 @@ yargs(process.argv.slice(2))
         /**
          * @param {string} configPath
          */
-        async function installFromConfig(configPath) {
-          const installer = new MultiPluginManager(
-            folderName,
-            headlampVersion,
-            progressCallback
-          );
+        async function installFromConfig(configPath: string): Promise<void> {
+          const installer = new MultiPluginManager(folderName, headlampVersion, progressCallback);
           const result = await installer.installFromConfig(configPath);
           if (result.failed > 0) {
             throw new Error(`${result.failed} plugins failed to install`);
@@ -452,7 +434,7 @@ yargs(process.argv.slice(2))
               URL,
               folderName,
               headlampVersion,
-              progressCallback
+              progressCallback as unknown as ProgressCallback
             );
           } catch (e) {
             console.error(e.message);
@@ -463,7 +445,7 @@ yargs(process.argv.slice(2))
           try {
             await installFromConfig(config);
           } catch (error) {
-            console.error("Installation failed", {
+            console.error('Installation failed', {
               error: error.message,
               stack: error.stack,
             });
@@ -472,14 +454,14 @@ yargs(process.argv.slice(2))
 
           if (watch) {
             console.log(`Watching ${config} for changes...`);
-            fs.watch(config, async (eventType) => {
-              if (eventType === "change") {
+            fs.watch(config, async (eventType: string) => {
+              if (eventType === 'change') {
                 console.log(`Config file changed, reinstalling plugins...`);
                 try {
                   await installFromConfig(config);
-                  console.log("Plugins reinstalled successfully");
+                  console.log('Plugins reinstalled successfully');
                 } catch (error) {
-                  console.error("Installation failed", {
+                  console.error('Installation failed', {
                     error: error.message,
                     stack: error.stack,
                   });
@@ -491,14 +473,14 @@ yargs(process.argv.slice(2))
             process.stdin.resume();
 
             // Handle graceful shutdown
-            process.on("SIGINT", () => {
-              console.log("\nStopping config file watch");
+            process.on('SIGINT', () => {
+              console.log('\nStopping config file watch');
               process.exit(0);
             });
           }
         }
       } catch (error) {
-        console.error("Installation failed", {
+        console.error('Installation failed', {
           error: error.message,
           stack: error.stack,
         });
@@ -507,42 +489,42 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    "update <pluginName> [folderName] [headlampVersion]",
-    "Update a plugin to the latest version",
-    (yargs) => {
+    'update <pluginName> [folderName] [headlampVersion]',
+    'Update a plugin to the latest version',
+    yargs => {
       yargs
-        .positional("pluginName", {
-          describe: "Name of the plugin to update",
-          type: "string",
+        .positional('pluginName', {
+          describe: 'Name of the plugin to update',
+          type: 'string',
         })
-        .positional("folderName", {
-          describe: "Name of the folder that contains the plugin",
-          type: "string",
+        .positional('folderName', {
+          describe: 'Name of the folder that contains the plugin',
+          type: 'string',
         })
-        .positional("headlampVersion", {
-          describe: "Version of headlamp to update the plugin into",
-          type: "string",
+        .positional('headlampVersion', {
+          describe: 'Version of headlamp to update the plugin into',
+          type: 'string',
         })
-        .option("quiet", {
-          alias: "q",
-          describe: "Do not print logs",
-          type: "boolean",
+        .option('quiet', {
+          alias: 'q',
+          describe: 'Do not print logs',
+          type: 'boolean',
         });
     },
-    async (argv) => {
+    async argv => {
       const { pluginName, folderName, headlampVersion, quiet } = argv;
-      const progressCallback = quiet
+      const progressCallback: ProgressCallback | null = quiet
         ? null
-        : (data) => {
-            if (data.type === "error" || data.type === "success") {
-              console.error(data.type, ":", data.message);
+        : (data: ProgressResp) => {
+            if (data.type === 'error' || data.type === 'success') {
+              console.error(data.type, ':', data.message);
             }
           }; // Use console.log for logs if not in quiet mode
       try {
         await PluginManager.update(
-          pluginName,
-          folderName,
-          headlampVersion,
+          pluginName as string,
+          folderName as string | undefined,
+          headlampVersion as string | undefined,
           progressCallback
         );
       } catch (e) {
@@ -552,35 +534,39 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    "uninstall <pluginName>",
-    "Uninstall a plugin",
-    (yargs) => {
+    'uninstall <pluginName>',
+    'Uninstall a plugin',
+    yargs => {
       yargs
-        .positional("pluginName", {
-          describe: "Name of the plugin to uninstall",
-          type: "string",
+        .positional('pluginName', {
+          describe: 'Name of the plugin to uninstall',
+          type: 'string',
         })
-        .option("folderName", {
-          describe: "Name of the folder that contains the plugin",
-          type: "string",
+        .option('folderName', {
+          describe: 'Name of the folder that contains the plugin',
+          type: 'string',
         })
-        .option("quiet", {
-          alias: "q",
-          describe: "Do not print logs",
-          type: "boolean",
+        .option('quiet', {
+          alias: 'q',
+          describe: 'Do not print logs',
+          type: 'boolean',
         });
     },
-    async (argv) => {
+    async argv => {
       const { pluginName, folderName, quiet } = argv;
-      const progressCallback = quiet
+      const progressCallback: ProgressCallback | null = quiet
         ? null
-        : (data) => {
-            if (data.type === "error" || data.type === "success") {
-              console.error(data.type, ":", data.message);
+        : (data: ProgressResp) => {
+            if (data.type === 'error' || data.type === 'success') {
+              console.error(data.type, ':', data.message);
             }
           }; // Use console.log for logs if not in quiet mode
       try {
-        await PluginManager.uninstall(pluginName, folderName, progressCallback);
+        await PluginManager.uninstall(
+          pluginName as string,
+          folderName as string | undefined,
+          progressCallback
+        );
       } catch (e) {
         console.error(e.message);
         process.exit(1); // Exit with error status
@@ -588,29 +574,29 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    "list",
-    "List installed plugins",
-    (yargs) => {
+    'list',
+    'List installed plugins',
+    yargs => {
       yargs
-        .option("folderName", {
-          describe: "Name of the folder that contains the plugins",
-          type: "string",
+        .option('folderName', {
+          describe: 'Name of the folder that contains the plugins',
+          type: 'string',
         })
-        .option("json", {
-          alias: "j",
-          describe: "Output in JSON format",
-          type: "boolean",
+        .option('json', {
+          alias: 'j',
+          describe: 'Output in JSON format',
+          type: 'boolean',
         });
     },
-    async (argv) => {
+    async argv => {
       const { folderName, json } = argv;
-      const progressCallback = (data) => {
+      const progressCallback: ProgressCallback = data => {
         if (json) {
           console.log(JSON.stringify(data.data));
         } else {
           // display table
-          const rows = [["Name", "Version", "Folder Name", "Repo", "Author"]];
-          data.data.forEach((plugin) => {
+          const rows: string[][] = [['Name', 'Version', 'Folder Name', 'Repo', 'Author']];
+          (data.data as PluginData[]).forEach((plugin: PluginData) => {
             rows.push([
               plugin.pluginName,
               plugin.pluginVersion,
@@ -623,13 +609,13 @@ yargs(process.argv.slice(2))
         }
       };
       try {
-        await PluginManager.list(folderName, progressCallback);
+        await PluginManager.list(folderName as string | undefined, progressCallback);
       } catch (e) {
         console.error(e.message);
         process.exit(1); // Exit with error status
       }
     }
   )
-  .demandCommand(1, "")
+  .demandCommand(1, '')
   .strict()
   .help().argv;
