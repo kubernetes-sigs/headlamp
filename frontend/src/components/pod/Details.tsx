@@ -231,6 +231,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
         xtermRef.current?.clear();
         setLogs({ logs: [], lastLineShown: -1 });
         setHasJsonLogs(false);
+        setShowReconnectButton(false);
 
         cancelLogsStreamRef.current = startLogsStream();
       }
