@@ -742,6 +742,7 @@
   "Spec": "স্পেক",
   "Schedule": "",
   "Cron expression, e.g. \"*/5 * * * *\".": "",
+  "Enter a valid cron expression with five fields, or a macro like \"@daily\".": "",
   "Time Zone": "",
   "IANA time zone name, e.g. \"Etc/UTC\".": "",
   "Concurrency Policy": "",

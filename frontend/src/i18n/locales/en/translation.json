@@ -742,6 +742,7 @@
   "Spec": "Spec",
   "Schedule": "Schedule",
   "Cron expression, e.g. \"*/5 * * * *\".": "Cron expression, e.g. \"*/5 * * * *\".",
+  "Enter a valid cron expression with five fields, or a macro like \"@daily\".": "Enter a valid cron expression with five fields, or a macro like \"@daily\".",
   "Time Zone": "Time Zone",
   "IANA time zone name, e.g. \"Etc/UTC\".": "IANA time zone name, e.g. \"Etc/UTC\".",
   "Concurrency Policy": "Concurrency Policy",

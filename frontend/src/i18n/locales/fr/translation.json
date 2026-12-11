@@ -748,6 +748,7 @@
   "Spec": "Spécification",
   "Schedule": "Planning",
   "Cron expression, e.g. \"*/5 * * * *\".": "Expression cron, par exemple \"*/5 * * * *\".",
+  "Enter a valid cron expression with five fields, or a macro like \"@daily\".": "",
   "Time Zone": "Fuseau horaire",
   "IANA time zone name, e.g. \"Etc/UTC\".": "Nom de fuseau horaire IANA, par exemple \"Etc/UTC\".",
   "Concurrency Policy": "Politique de concurrence",
