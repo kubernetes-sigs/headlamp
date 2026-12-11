@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "",
   "Shell: {{ itemName }}": "",
   "Seconds": "Secondi",
+  "Scheduling Gates": "",
   "State": "Stato",
   "Host IP": "IP dell'host",
   "Host IPs": "",

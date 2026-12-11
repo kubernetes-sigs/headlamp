@@ -524,6 +524,92 @@ describe('PodDetails volumes section', () => {
   });
 });
 
+describe('PodDetails scheduling gates section', () => {
+  beforeEach(() => {
+    capturedExtraSections = undefined;
+  });
+
+  function getSchedulingGatesSection(schedulingGates?: { name: string }[]) {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    const sections = capturedExtraSections!(
+      {
+        ...mockPod,
+        spec: { ...mockPod.spec, schedulingGates },
+      },
+      { events: [] }
+    );
+
+    return sections.find(section => section.id === 'headlamp.pod-scheduling-gates');
+  }
+
+  it('hides the section when schedulingGates is undefined', () => {
+    expect(getSchedulingGatesSection(undefined)).toBeUndefined();
+  });
+
+  it('hides the section when schedulingGates is empty', () => {
+    expect(getSchedulingGatesSection([])).toBeUndefined();
+  });
+
+  it('includes the section with the gate when one gate is present', () => {
+    const section = getSchedulingGatesSection([{ name: 'example.com/gate-1' }]);
+
+    expect(section).toBeDefined();
+    expect(section.section.props.schedulingGates).toEqual([{ name: 'example.com/gate-1' }]);
+  });
+
+  it('updates and hides the section as schedulingGates change', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    const withTwoGates = capturedExtraSections!(
+      {
+        ...mockPod,
+        spec: {
+          ...mockPod.spec,
+          schedulingGates: [{ name: 'example.com/gate-1' }, { name: 'example.com/gate-2' }],
+        },
+      },
+      { events: [] }
+    ).find(section => section.id === 'headlamp.pod-scheduling-gates');
+
+    expect(withTwoGates?.section.props.schedulingGates).toEqual([
+      { name: 'example.com/gate-1' },
+      { name: 'example.com/gate-2' },
+    ]);
+
+    const withOneGate = capturedExtraSections!(
+      {
+        ...mockPod,
+        spec: {
+          ...mockPod.spec,
+          schedulingGates: [{ name: 'example.com/gate-2' }],
+        },
+      },
+      { events: [] }
+    ).find(section => section.id === 'headlamp.pod-scheduling-gates');
+
+    expect(withOneGate?.section.props.schedulingGates).toEqual([{ name: 'example.com/gate-2' }]);
+
+    const cleared = capturedExtraSections!(
+      {
+        ...mockPod,
+        spec: { ...mockPod.spec, schedulingGates: [] },
+      },
+      { events: [] }
+    ).find(section => section.id === 'headlamp.pod-scheduling-gates');
+
+    expect(cleared).toBeUndefined();
+  });
+});
+
 describe('PodLogViewer prettifyLogs persistence', () => {
   beforeEach(() => {
     localStorage.clear();

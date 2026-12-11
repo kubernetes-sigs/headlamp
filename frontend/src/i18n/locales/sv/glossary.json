@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "Felsökningsnoden stöds inte i det här operativsystemet: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Gränssnitt: {{ itemName }}",
   "Seconds": "Sekunder",
+  "Scheduling Gates": "",
   "State": "Region",
   "Host IP": "Värd-IP",
   "Host IPs": "Värd-IP-adresser",

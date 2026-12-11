@@ -205,6 +205,7 @@
   "Debug node is not supported in this OS: {{ nodeOS }}": "A hibakeresési csomópont nem támogatott ebben az operációs rendszerben: {{ nodeOS }}",
   "Shell: {{ itemName }}": "Felület: {{ itemName }}",
   "Seconds": "Másodperc",
+  "Scheduling Gates": "",
   "State": "Állam",
   "Host IP": "Gazdagép IP-címe",
   "Host IPs": "Gazdagép IP-címei",
