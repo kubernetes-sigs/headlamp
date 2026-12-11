@@ -298,6 +298,50 @@ describe('environment variable resolution', () => {
     });
   });
 
+  it('shows the variables of a pending pod whose containers have no status yet', () => {
+    const pendingPod = {
+      ...pod,
+      status: { conditions: [], phase: 'Pending', startTime: '' },
+    } as unknown as KubePod;
+    const envContainer: KubeContainer = {
+      ...container,
+      env: [{ name: 'DEMO_MODE', value: 'preview' }],
+    };
+
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={pendingPod} container={envContainer} />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.getByText('DEMO_MODE')).toBeVisible();
+    expect(screen.getByText('preview')).toBeVisible();
+  });
+
+  it('shows no variables for a workload, whose pod template has no pod values', () => {
+    const deployment = {
+      kind: 'Deployment',
+      metadata,
+      spec: { template: { spec: { containers: [container] } } },
+    } as unknown as KubePod;
+    const envContainer: KubeContainer = {
+      ...container,
+      env: [{ name: 'DEMO_MODE', value: 'preview' }],
+    };
+
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ContainerEnvironmentVariables pod={deployment} container={envContainer} />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.queryByText('DEMO_MODE')).not.toBeInTheDocument();
+  });
+
   it('extracts literal, downward API and bulk references, preserving optional flags and prefixes', () => {
     const references = extractEnvVarReferences({
       ...container,

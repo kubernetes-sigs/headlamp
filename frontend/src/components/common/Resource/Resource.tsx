@@ -1219,10 +1219,11 @@ export function ContainerEnvironmentVariables(props: EnvironmentVariablesProps) 
     [enqueueSnackbar, t]
   );
 
-  // Early return if no env vars
+  // Early return if no env vars. A Pod's variables show even before its containers have
+  // a status, but not a workload's: values like fieldRef ones are read from a Pod.
   if (
     (!container?.env && !container?.envFrom) ||
-    !pod?.status?.containerStatuses ||
+    pod?.kind !== 'Pod' ||
     !pod?.metadata?.namespace
   ) {
     return null;
