@@ -115,7 +115,7 @@ func TestPortForwardRequestTokensPreserveAPIProxy(t *testing.T) {
 			if method == http.MethodGet {
 				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			} else {
-				require.Equal(t, http.StatusInternalServerError, response.Code)
+				require.Equal(t, http.StatusForbidden, response.Code)
 				require.Contains(t, response.Body.String(), "gateway permission check reached")
 			}
 
@@ -282,7 +282,7 @@ func TestPortForwardAPIProxyReplacementIsolatesSessions(t *testing.T) {
 
 			status, body = portForwardTestRequest(t, server.URL, http.MethodPost, "/clusters/shared/portforward",
 				"alice", `{"id":"victim","pod":"p","namespace":"default","port":"8080","targetPort":"80"}`)
-			require.Equal(t, http.StatusInternalServerError, status, body)
+			require.Equal(t, http.StatusForbidden, status, body)
 			require.Contains(t, body, "replacement gateway permission check reached")
 
 			select {
