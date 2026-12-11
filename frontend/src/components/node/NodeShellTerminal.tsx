@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { loadClusterSettings } from '../../helpers/clusterSettings';
 import { getCluster } from '../../lib/cluster';
 import { apply } from '../../lib/k8s/api/v1/apply';
+import { remove } from '../../lib/k8s/api/v1/clusterRequests';
 import { stream, StreamResultsCb } from '../../lib/k8s/api/v1/streamingApi';
 import Node from '../../lib/k8s/node';
 import { KubePod } from '../../lib/k8s/pod';
@@ -189,8 +190,9 @@ async function shell(
   if (signal.aborted) {
     return {};
   }
+  let createdPod: KubePod | undefined;
   try {
-    await apply(kubePod, cluster);
+    createdPod = await apply(kubePod, cluster);
   } catch (e) {
     if (signal.aborted) {
       return {};
@@ -200,6 +202,18 @@ async function shell(
     return {};
   }
   if (signal.aborted) {
+    const createdNamespace = createdPod?.metadata?.namespace || namespace;
+    const createdName = createdPod?.metadata?.name || podName;
+    try {
+      await remove(
+        `/api/v1/namespaces/${encodeURIComponent(createdNamespace)}/pods/${encodeURIComponent(
+          createdName
+        )}`,
+        { cluster }
+      );
+    } catch (e) {
+      console.error('Error:DebugNode: cleaning up cancelled pod', e);
+    }
     return {};
   }
   const tty = true;

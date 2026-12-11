@@ -27,6 +27,7 @@ const {
   mockEnqueueSnackbar,
   mockGetCluster,
   mockApply,
+  mockRemove,
   mockStream,
   mockSend,
   mockCancel,
@@ -39,6 +40,7 @@ const {
   mockEnqueueSnackbar: vi.fn(),
   mockGetCluster: vi.fn(),
   mockApply: vi.fn(),
+  mockRemove: vi.fn(),
   mockStream: vi.fn(),
   mockSend: vi.fn(),
   mockCancel: vi.fn(),
@@ -67,6 +69,10 @@ vi.mock('../../lib/cluster', async importOriginal => {
 
 vi.mock('../../lib/k8s/api/v1/apply', () => ({
   apply: (...args: any[]) => mockApply(...args),
+}));
+
+vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+  remove: (...args: any[]) => mockRemove(...args),
 }));
 
 vi.mock('../../lib/k8s/api/v1/streamingApi', () => ({
@@ -112,6 +118,7 @@ describe('NodeShellTerminal', () => {
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
     mockApply.mockResolvedValue({});
+    mockRemove.mockResolvedValue({});
     mockStream.mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel });
     store.dispatch(setAdminSettings(parseAdminSettings({})));
   });
@@ -296,12 +303,12 @@ describe('NodeShellTerminal', () => {
     expect(mockWrite).toHaveBeenCalledWith('Failed to connect…\r\n');
   });
 
-  it('does not stream or notify errors if closed while pod apply is in flight, and allows reconnect after cleanup', async () => {
-    let resolveApply: () => void = () => {};
+  it('cleans up the created pod and does not stream if closed or reconnected while pod apply is in flight', async () => {
+    let resolveFirstApply: (pod?: any) => void = () => {};
     mockApply.mockImplementationOnce(
-      () =>
-        new Promise<void>(resolve => {
-          resolveApply = resolve;
+      pod =>
+        new Promise(resolve => {
+          resolveFirstApply = () => resolve(pod);
         })
     );
 
@@ -313,19 +320,45 @@ describe('NodeShellTerminal', () => {
 
     const pendingLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
     await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    const firstPodName = mockApply.mock.calls[0][0].metadata.name;
+    const firstNamespace = mockApply.mock.calls[0][0].metadata.namespace;
     terminalHookArgsRef.current.onClose();
-    resolveApply();
+    resolveFirstApply();
     const abortedResult = await pendingLaunch;
 
     expect(abortedResult).toEqual({ stream: undefined });
     expect(mockStream).not.toHaveBeenCalled();
     expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+    expect(mockRemove).toHaveBeenCalledWith(
+      `/api/v1/namespaces/${firstNamespace}/pods/${firstPodName}`,
+      { cluster: 'test-cluster' }
+    );
 
-    // A subsequent connectStream gets a fresh AbortController instead of staying aborted.
+    // Reconnecting while an earlier apply() is still in flight cancels and cleans up the earlier pod.
+    let resolveSecondApply: (pod?: any) => void = () => {};
+    mockApply.mockImplementationOnce(
+      pod =>
+        new Promise(resolve => {
+          resolveSecondApply = () => resolve(pod);
+        })
+    );
     mockApply.mockResolvedValueOnce({});
-    const nextResult = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    expect(mockApply).toHaveBeenCalledTimes(2);
+
+    const supersededLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
+    const secondPodName = mockApply.mock.calls[1][0].metadata.name;
+    const secondNamespace = mockApply.mock.calls[1][0].metadata.namespace;
+
+    const activeResult = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    expect(mockApply).toHaveBeenCalledTimes(3);
     expect(mockStream).toHaveBeenCalledTimes(1);
-    expect(nextResult.stream).toBeDefined();
+    expect(activeResult.stream).toBeDefined();
+
+    resolveSecondApply();
+    expect(await supersededLaunch).toEqual({ stream: undefined });
+    expect(mockRemove).toHaveBeenCalledWith(
+      `/api/v1/namespaces/${secondNamespace}/pods/${secondPodName}`,
+      { cluster: 'test-cluster' }
+    );
   });
 });
