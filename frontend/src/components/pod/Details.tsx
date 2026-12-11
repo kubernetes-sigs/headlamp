@@ -913,7 +913,8 @@ export default function PodDetails(props: PodDetailsProps) {
           {
             id: DefaultHeaderAction.POD_ATTACH,
             action: (
-              <AuthVisible item={item} authVerb="get" subresource="attach">
+              // The API server only allows attaching with create on pods/attach.
+              <AuthVisible item={item} authVerb="create" subresource="attach">
                 <ActionButton
                   description={t('Attach')}
                   icon="mdi:connection"
