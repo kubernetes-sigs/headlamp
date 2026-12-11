@@ -1,0 +1,6 @@
+volumeMounts:
+  - name: gcloud-config
+    mountPath: /home/headlamp/.config/gcloud
+volumes:
+  - name: gcloud-config
+    emptyDir: {}

@@ -116,6 +116,12 @@ spec:
           imagePullPolicy: IfNotPresent
           
           env:
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
           args:
             - "-in-cluster"
             - "-in-cluster-context-name=main"

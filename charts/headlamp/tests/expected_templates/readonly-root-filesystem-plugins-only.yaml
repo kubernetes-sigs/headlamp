@@ -97,11 +97,17 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
             readOnlyRootFilesystem: false
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
           

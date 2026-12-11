@@ -226,9 +226,15 @@ podSecurityContext:
   # fsGroup: 2000
 
 # -- Headlamp containers Security Context
-# When readOnlyRootFilesystem: true is set, the chart automatically adds a
+# The root filesystem is read-only by default. The chart automatically adds a
 # writable emptyDir volume named "headlamp-tmp" mounted at /tmp so the
-# application can write temporary files.
+# application can write temporary and XDG configuration, cache, and data files.
+# Helm derives its writable paths from those XDG defaults when its feature
+# specific environment variables are not configured.
+# Set readOnlyRootFilesystem: false to restore the previous writable behavior,
+# for example for a custom image or plugin that writes outside these mounts.
+# Custom paths should instead get narrow volumeMounts/volumes at only the
+# required path and permissions.
 # You can override this behavior in two ways:
 #   1. Supply your own volumeMount with mountPath: /tmp — the chart will skip
 #      adding both the automatic mount and the automatic volume.
@@ -236,10 +242,13 @@ podSecurityContext:
 #      the chart will skip creating the volume but will still add the /tmp mount
 #      pointing to your volume.
 securityContext:
-  # capabilities:
-  #   drop:
-  #   - ALL
-  # readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+  readOnlyRootFilesystem: true
   runAsNonRoot: true
   privileged: false
   runAsUser: 100
@@ -484,8 +493,10 @@ pluginsManager:
   #   limits:
   #     cpu: "1000m"
   #     memory: "4096Mi"
-  # If omitted, the plugin manager will inherit the global securityContext.
-  # When readOnlyRootFilesystem: true is active (set here or inherited), the
+  # If omitted, the plugin manager inherits the global securityContext. When
+  # specified, this context replaces the global context, except that an omitted
+  # readOnlyRootFilesystem field inherits the global value.
+  # When readOnlyRootFilesystem is active (set here or inherited), the
   # chart automatically adds a writable emptyDir volume named
   # "headlamp-plugins-tmp" mounted at /tmp in the plugin manager container.
   # Override behavior mirrors the main container: supply your own /tmp

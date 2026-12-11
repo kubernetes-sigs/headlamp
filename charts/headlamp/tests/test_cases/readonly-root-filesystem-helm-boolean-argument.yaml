@@ -1,0 +1,5 @@
+config:
+  enableHelm: false
+  extraArgs:
+    - -enable-namespace-discovery
+    - -enable-helm

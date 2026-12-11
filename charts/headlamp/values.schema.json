@@ -543,6 +543,14 @@
             "not": {
               "required": ["value"]
             }
+          },
+          {
+            "not": {
+              "anyOf": [
+                { "required": ["value"] },
+                { "required": ["valueFrom"] }
+              ]
+            }
           }
         ],
         "additionalProperties": false

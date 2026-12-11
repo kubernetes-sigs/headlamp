@@ -97,15 +97,27 @@ spec:
       containers:
         - name: headlamp
           securityContext:
-            privileged: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            privileged: true
             readOnlyRootFilesystem: true
-            runAsGroup: 101
+            runAsGroup: 2020
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
           
           env:
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
           args:
             - "-in-cluster"
             - "-in-cluster-context-name=main"
@@ -168,11 +180,8 @@ spec:
           resources:
             null
           securityContext:
-            privileged: false
             readOnlyRootFilesystem: true
-            runAsGroup: 101
-            runAsNonRoot: true
-            runAsUser: 100
+            runAsUser: 1001
       volumes:
         - name: plugins-dir
           emptyDir: {}

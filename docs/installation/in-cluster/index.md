@@ -155,7 +155,15 @@ to the behaviour without discovery.
 
 We also maintain a simple/vanilla [file](https://github.com/kubernetes-sigs/headlamp/blob/main/kubernetes-headlamp.yaml)
 for setting up a Headlamp deployment and service. Be sure to review it and change
-anything you need.
+anything you need. Like the Helm chart, the sample now runs Headlamp with a
+read-only root filesystem as UID/GID 100/101. It mounts `emptyDir` volumes at
+`/tmp` and places Headlamp's XDG and user-plugin configuration below it. The
+raw manifest leaves Helm disabled, so it does not grant Helm-specific
+configuration, cache, or data paths. Its `/headlamp/plugins` image directory
+remains read-only; catalog-installed user plugins use
+`/tmp/.config/Headlamp/user-plugins` and remain writable. This keeps readiness
+and user-plugin updates writable without masking image-baked plugins or making
+other image paths writable.
 
 If you're happy with the options in this deployment file, and assuming
 you have a running Kubernetes cluster and your `kubeconfig` pointing to it,
@@ -164,6 +172,36 @@ you can run:
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/kubernetes-headlamp.yaml
 ```
+
+**Custom images/plugins that write outside `/tmp`, configured XDG/Helm paths,
+or the configured plugin directory require extra narrow mounts or the
+documented opt-out.** Mount only the specific additional path at the required
+permissions; do not make the root filesystem writable for one custom path.
+For example:
+
+```yaml
+containers:
+  - name: headlamp
+    volumeMounts:
+      - name: custom-data
+        mountPath: /var/lib/headlamp-custom
+volumes:
+  - name: custom-data
+    emptyDir: {}
+```
+
+Custom `plugins-dir` paths likewise need their own writable mount. If you
+intentionally need the previous compatibility behavior, set
+`readOnlyRootFilesystem: false` in the Headlamp container's `securityContext`;
+this is the raw-YAML equivalent of the chart opt-out. Changing only the chart
+value does not affect this manifest. When enabling Helm, add only the writable
+configuration, cache, and data paths it needs. When overriding XDG or Helm
+environment paths, add writable volumes only at the selected paths.
+
+To reproduce the former raw-manifest locations rather than merely re-enable
+root writes, also remove `XDG_CONFIG_HOME=/tmp/.config` (or point it back to
+the desired mounted path) and adjust any existing mounts for kubeconfigs and
+catalog-installed user plugins.
 
 ## Optional TLS Backend Termination
 

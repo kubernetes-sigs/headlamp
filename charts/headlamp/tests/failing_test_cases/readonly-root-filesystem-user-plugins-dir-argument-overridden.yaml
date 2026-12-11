@@ -1,0 +1,12 @@
+env:
+  - name: HEADLAMP_CONFIG_USER_PLUGINS_DIR
+    value: /home/headlamp/.config/Headlamp/user-plugins
+config:
+  extraArgs:
+    - -user-plugins-dir=/tmp/user-plugins
+volumeMounts:
+  - name: user-plugins
+    mountPath: /home/headlamp/.config/Headlamp/user-plugins
+volumes:
+  - name: user-plugins
+    emptyDir: {}
