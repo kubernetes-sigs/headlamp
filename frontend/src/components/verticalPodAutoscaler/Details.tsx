@@ -67,8 +67,18 @@ export default function VpaDetails(props: { name?: string; namespace?: string; c
             value: (
               <>
                 {t('glossary|Update Mode')}:{item?.spec?.updatePolicy?.updateMode}
+                {item?.spec?.updatePolicy?.minReplicas !== undefined && (
+                  <div>
+                    {t('translation|Min Replicas')}: {item.spec.updatePolicy.minReplicas}
+                  </div>
+                )}
               </>
             ),
+          },
+          {
+            name: t('translation|Recommenders'),
+            value: item.spec?.recommenders?.map(recommender => recommender.name).join(', '),
+            hide: !item.spec?.recommenders?.length,
           },
         ]
       }

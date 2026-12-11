@@ -1309,6 +1309,8 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Min Replicas": "",
+  "Recommenders": "",
   "Controlled Resources": "کنٹرول شدہ وسائل",
   "Controlled Values": "کنٹرول شدہ اقدار",
   "Min Allowed": "کم از کم اجازت",
