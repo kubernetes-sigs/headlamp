@@ -54,6 +54,8 @@ vi.mock('react-i18next', async importOriginal => {
   };
 });
 
+let latestColumns: Array<any> = [];
+
 // Mock heavy presentational components so the test focuses on branch logic
 // rather than re-rendering MUI/theme internals.
 vi.mock('../common/', async importOriginal => {
@@ -65,25 +67,30 @@ vi.mock('../common/', async importOriginal => {
       title,
       errorMessage,
       data,
+      columns,
       errors,
       watchErrors,
     }: {
       title: string;
       errorMessage?: string;
       data: Array<Record<string, any>>;
+      columns?: Array<any>;
       errors?: ApiError[];
       watchErrors?: ApiError[];
-    }) => (
-      <div data-testid="mock-resource-list-view">
-        <span data-testid="rlv-title">{title}</span>
-        <span data-testid="rlv-row-count">{data?.length ?? 0}</span>
-        {data?.map(item => (
-          <span key={item.metadata.name}>{item.metadata.name}</span>
-        ))}
-        <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
-        {errorMessage ? <span data-testid="rlv-error-message">{errorMessage}</span> : null}
-      </div>
-    ),
+    }) => {
+      latestColumns = columns ?? [];
+      return (
+        <div data-testid="mock-resource-list-view">
+          <span data-testid="rlv-title">{title}</span>
+          <span data-testid="rlv-row-count">{data?.length ?? 0}</span>
+          {data?.map(item => (
+            <span key={`${item.cluster ?? ''}-${item.metadata.name}`}>{item.metadata.name}</span>
+          ))}
+          <ClusterGroupErrorMessage errors={errors} watchErrors={watchErrors} />
+          {errorMessage ? <span data-testid="rlv-error-message">{errorMessage}</span> : null}
+        </div>
+      );
+    },
   };
 });
 
@@ -118,7 +125,7 @@ function makeMockCrd(name: string, queryResult: QueryResult, crdClass?: typeof K
   return {
     cluster: 'test-cluster',
     metadata: { name, namespace: 'default' },
-    jsonData: { status: { acceptedNames: { categories: [] } } },
+    jsonData: { status: { acceptedNames: { categories: [] as string[] } } },
     makeCRClassOrNull: () => crdClass ?? { useList },
   };
 }
@@ -147,6 +154,7 @@ function renderList() {
 describe('CrInstanceList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    latestColumns = [];
   });
 
   it.each(['isLoading', 'isFetching'] as const)(
@@ -530,7 +538,7 @@ describe('CrInstanceList', () => {
     const incompleteCrd = {
       cluster: 'test-cluster',
       metadata: { name: 'incomplete.example.com', namespace: 'default' },
-      jsonData: { status: { acceptedNames: { categories: [] } } },
+      jsonData: { status: { acceptedNames: { categories: [] as string[] } } },
       makeCRClassOrNull: () => null,
     } as unknown as ReturnType<typeof makeMockCrd>;
     const okCrd = makeMockCrd('ok.example.com', {
@@ -549,5 +557,100 @@ describe('CrInstanceList', () => {
 
     expect(screen.getByTestId('rlv-row-count')).toHaveTextContent('1');
     expect(screen.queryByText('Failed to load custom resource instances')).not.toBeInTheDocument();
+  });
+
+  it('links each CR instance and category to its own CRD when multiple CRDs share the same kind', () => {
+    const alphaItem = {
+      kind: 'Backup',
+      metadata: { name: 'alpha-daily-backup', namespace: 'default' },
+      cluster: 'test-cluster',
+      jsonData: { apiVersion: 'alpha.example.io/v1' },
+    };
+    const betaItem = {
+      kind: 'Backup',
+      metadata: { name: 'beta-daily-backup', namespace: 'default' },
+      cluster: 'test-cluster',
+      jsonData: { apiVersion: 'beta.example.io/v1' },
+    };
+    const alphaCrd = {
+      ...makeMockCrd('backups.alpha.example.io', { items: [alphaItem] }),
+      jsonData: {
+        spec: { group: 'alpha.example.io', names: { kind: 'Backup' } },
+        status: { acceptedNames: { categories: ['alpha-cat'] } },
+      },
+    };
+    const betaCrd = {
+      ...makeMockCrd('backups.beta.example.io', { items: [betaItem] }),
+      jsonData: {
+        spec: { group: 'beta.example.io', names: { kind: 'Backup' } },
+        status: { acceptedNames: { categories: ['beta-cat'] } },
+      },
+    };
+
+    setOuterCrdsList([alphaCrd, betaCrd]);
+    renderList();
+
+    const instanceCol = latestColumns.find(col => col?.label === 'Instance name');
+    const crdCol = latestColumns.find(col => col?.label === 'CRD');
+    const categoriesCol = latestColumns.find(col => col?.label === 'Categories');
+
+    expect(instanceCol.render(alphaItem).props.params).toEqual({
+      crName: 'alpha-daily-backup',
+      crd: 'backups.alpha.example.io',
+      namespace: 'default',
+    });
+    expect(instanceCol.render(betaItem).props.params).toEqual({
+      crName: 'beta-daily-backup',
+      crd: 'backups.beta.example.io',
+      namespace: 'default',
+    });
+
+    expect(crdCol.render(alphaItem).props.params).toEqual({
+      name: 'backups.alpha.example.io',
+    });
+    expect(crdCol.render(betaItem).props.params).toEqual({
+      name: 'backups.beta.example.io',
+    });
+
+    expect(categoriesCol.getValue(alphaItem)).toBe('alpha-cat');
+    expect(categoriesCol.getValue(betaItem)).toBe('beta-cat');
+  });
+
+  it('resolves CRDs per cluster when multiple clusters define CRDs with the same kind', () => {
+    const clusterAItem = {
+      kind: 'Backup',
+      metadata: { name: 'backup-a', namespace: 'default' },
+      cluster: 'cluster-a',
+      jsonData: { apiVersion: 'example.io/v1' },
+    };
+    const clusterBItem = {
+      kind: 'Backup',
+      metadata: { name: 'backup-b', namespace: 'default' },
+      cluster: 'cluster-b',
+      jsonData: { apiVersion: 'example.io/v1' },
+    };
+    const clusterACrd = {
+      ...makeMockCrd('backups.example.io', { items: [clusterAItem] }),
+      cluster: 'cluster-a',
+      jsonData: {
+        spec: { group: 'example.io', names: { kind: 'Backup' } },
+        status: { acceptedNames: { categories: ['cluster-a-cat'] } },
+      },
+    };
+    const clusterBCrd = {
+      ...makeMockCrd('backups.example.io', { items: [clusterBItem] }),
+      cluster: 'cluster-b',
+      jsonData: {
+        spec: { group: 'example.io', names: { kind: 'Backup' } },
+        status: { acceptedNames: { categories: ['cluster-b-cat'] } },
+      },
+    };
+
+    setOuterCrdsList([clusterACrd, clusterBCrd]);
+    renderList();
+
+    const categoriesCol = latestColumns.find(col => col?.label === 'Categories');
+    expect(categoriesCol.getValue(clusterAItem)).toBe('cluster-a-cat');
+    expect(categoriesCol.getValue(clusterBItem)).toBe('cluster-b-cat');
   });
 });
