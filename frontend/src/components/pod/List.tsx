@@ -840,14 +840,18 @@ export default function PodList() {
   }, [loadMore, loadMoreMetrics]);
 
   const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.LIST_VIEW);
+  const dispatchHeadlampEventRef = React.useRef(dispatchHeadlampEvent);
 
   React.useEffect(() => {
-    dispatchHeadlampEvent({
+    dispatchHeadlampEventRef.current = dispatchHeadlampEvent;
+  }, [dispatchHeadlampEvent]);
+
+  React.useEffect(() => {
+    dispatchHeadlampEventRef.current({
       resources: currentItems ?? [],
       resourceKind: 'Pod',
       error: errors?.[0] || undefined,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentItems, errors]);
 
   return (
