@@ -149,4 +149,24 @@ describe('PDBDetails', () => {
 
     expect(policyRow(pdb).hide).toBe(true);
   });
+
+  it('hides Max Unavailable or Min Available when unset and keeps 0 visible', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const row = (item: any, label: string) =>
+      props.extraInfo(item).find((f: any) => String(f.name).endsWith(label));
+
+    const minOnly = { ...pdb, spec: { minAvailable: 1 } };
+    expect(row(minOnly, 'Min Available').hide).toBe(false);
+    expect(row(minOnly, 'Max Unavailable').hide).toBe(true);
+
+    const maxZero = { ...pdb, spec: { maxUnavailable: 0 } };
+    expect(row(maxZero, 'Max Unavailable').hide).toBe(false);
+    expect(row(maxZero, 'Min Available').hide).toBe(true);
+  });
 });
