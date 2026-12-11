@@ -865,6 +865,12 @@ describe('SecretField', () => {
     );
     expect(screen.queryByDisplayValue('private')).not.toBeInTheDocument();
   });
+
+  it('reveals a missing value as empty instead of crashing', () => {
+    render(<SecretField value={undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'toggle field visibility' }));
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
 });
 
 describe('ConditionsTable', () => {
