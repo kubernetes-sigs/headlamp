@@ -225,8 +225,13 @@ func TestContextPropagation_HandleServiceProxyStreaming(t *testing.T) {
 	}
 	done := make(chan struct{})
 
+	var recovered any
+
 	go func() {
 		defer close(done)
+
+		// The response was cut off mid-stream, so the proxy aborts it.
+		defer func() { recovered = recover() }()
 
 		handleServiceProxy(ctx, conn, "/stream", w)
 	}()
@@ -238,6 +243,10 @@ func TestContextPropagation_HandleServiceProxyStreaming(t *testing.T) {
 	requireSignal(t, reqCancelled, "streaming upstream was not cancelled")
 	requireError(t, errCh, context.Canceled, "timed out waiting for streaming Get()")
 	requireSignal(t, done, "handleServiceProxy hung after mid-stream cancellation")
+
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("expected the response to be aborted with http.ErrAbortHandler, got %v", recovered)
+	}
 
 	if w.Code != http.StatusOK || w.Body.String() != initialChunk {
 		t.Fatalf("unexpected streamed response: status %d, body %q", w.Code, w.Body.String())
