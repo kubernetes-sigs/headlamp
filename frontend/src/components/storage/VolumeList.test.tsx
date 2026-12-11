@@ -72,4 +72,27 @@ describe('VolumeList', () => {
       'ten',
     ]);
   });
+
+  it('handles missing spec and status fields without throwing', () => {
+    render(<VolumeList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const bareVolume = new PersistentVolume({
+      apiVersion: 'v1',
+      kind: 'PersistentVolume',
+      metadata: { name: 'bare-pv' },
+    } as any);
+
+    const col = (id: string) => props.columns.find((c: any) => c.id === id);
+
+    expect(col('className').getValue(bareVolume)).toBe('');
+    expect(col('className').render(bareVolume)).toBe('');
+    expect(col('capacity').getValue(bareVolume)).toBe('');
+    expect(col('reclaimPolicy').getValue(bareVolume)).toBe('');
+    expect(col('reason').getValue(bareVolume)).toBe('');
+    expect(col('reason').render(bareVolume)).toBe('');
+    expect(col('claim').getValue(bareVolume)).toBe('');
+    expect(col('claim').render(bareVolume)).toBeNull();
+    expect(col('status').getValue(bareVolume)).toBeUndefined();
+  });
 });
