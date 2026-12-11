@@ -104,7 +104,22 @@ async function fetchSourceResult(
       return { data: null, failed: false };
     }
 
-    return { data: JSON.parse(raw), failed: false };
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        console.warn(
+          `Ignoring ${resourceType}/${source.name} (${SETTINGS_DATA_KEY}) in cluster "${clusterName}": expected a JSON object.`
+        );
+        return { data: null, failed: true };
+      }
+      return { data: parsed, failed: false };
+    } catch (err) {
+      console.warn(
+        `Failed to parse ${SETTINGS_DATA_KEY} from ${resourceType}/${source.name} in cluster "${clusterName}":`,
+        err
+      );
+      return { data: null, failed: true };
+    }
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       return { data: null, failed: false };
