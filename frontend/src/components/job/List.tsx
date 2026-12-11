@@ -207,7 +207,7 @@ export function JobsListRenderer(props: JobsListRendererProps) {
             job
               .getContainers()
               .map(c => c.name)
-              .join(''),
+              .join(', '),
           render: job => {
             const containerNames = job.getContainers().map((c: KubeContainer) => c.name);
             const containerTooltip = containerNames.join('\n');
@@ -227,7 +227,7 @@ export function JobsListRenderer(props: JobsListRendererProps) {
             job
               .getContainers()
               .map(c => c.image)
-              .join(''),
+              .join(', '),
           render: job => {
             const containerImages = job.getContainers().map((c: KubeContainer) => c.image);
             const containerTooltip = containerImages.join('\n');

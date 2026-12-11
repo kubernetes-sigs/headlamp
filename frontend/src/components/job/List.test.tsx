@@ -72,4 +72,22 @@ describe('JobsListRenderer', () => {
     expect(button.props.buttonStyle).toBe('menu');
     expect(button.props.afterConfirm).toBe(closeMenu);
   });
+
+  it('joins multiple container names and images with ", " in getValue', () => {
+    const job: any = {
+      ...fakeJob,
+      getContainers: () => [
+        { name: 'web', image: 'nginx:1.25' },
+        { name: 'sidecar', image: 'busybox:latest' },
+      ],
+    };
+    render(<JobsListRenderer jobs={[job]} />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const containersCol = props.columns.find((c: any) => c.id === 'containers');
+    expect(containersCol.getValue(job)).toBe('web, sidecar');
+
+    const imagesCol = props.columns.find((c: any) => c.id === 'images');
+    expect(imagesCol.getValue(job)).toBe('nginx:1.25, busybox:latest');
+  });
 });

@@ -104,7 +104,7 @@ export default function DeploymentsList() {
           id: 'conditions',
           label: t('translation|Conditions'),
           getValue: deployment =>
-            deployment.status?.conditions?.map((c: any) => c.type)?.join('') ?? '',
+            deployment.status?.conditions?.map((c: any) => c.type)?.join(', ') ?? '',
           render: deployment => renderConditions(deployment),
           gridTemplate: 'auto',
           cellProps: {

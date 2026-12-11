@@ -99,7 +99,7 @@ export default function ReplicaSetList() {
         {
           id: 'selector',
           label: t('Selector'),
-          getValue: replicaSet => replicaSet.getMatchLabelsList().join(''),
+          getValue: replicaSet => replicaSet.getMatchLabelsList().join(', '),
           render: replicaSet => {
             const matchLabels = replicaSet.spec?.selector?.matchLabels;
             return matchLabels && <MetadataDictGrid dict={matchLabels} />;
