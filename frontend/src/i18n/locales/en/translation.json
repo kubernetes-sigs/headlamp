@@ -1052,6 +1052,8 @@
   "Peer {{ number }}": "Peer {{ number }}",
   "All pods": "All pods",
   "Both selectors must match (AND).": "Both selectors must match (AND).",
+  "All {{ protocol }} ports": "All {{ protocol }} ports",
+  "All ports": "All ports",
   "used": "used",
   "Scheduling Enabled": "Scheduling Enabled",
   "Scheduling Disabled (Drained)": "Scheduling Disabled (Drained)",

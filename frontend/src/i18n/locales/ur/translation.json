@@ -1052,6 +1052,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "استعمال شدہ",
   "Scheduling Enabled": "شیڈولنگ فعال",
   "Scheduling Disabled (Drained)": "",

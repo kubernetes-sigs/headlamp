@@ -1052,6 +1052,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "ব্যবহৃত",
   "Scheduling Enabled": "Scheduling Enable করা হয়েছে",
   "Scheduling Disabled (Drained)": "",

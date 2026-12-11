@@ -1080,6 +1080,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "مستخدم",
   "Scheduling Enabled": "تم تفعيل الجدولة",
   "Scheduling Disabled (Drained)": "",

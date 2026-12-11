@@ -1066,6 +1066,8 @@
   "Peer {{ number }}": "",
   "All pods": "",
   "Both selectors must match (AND).": "",
+  "All {{ protocol }} ports": "",
+  "All ports": "",
   "used": "использовано",
   "Scheduling Enabled": "Планирование включено",
   "Scheduling Disabled (Drained)": "",
