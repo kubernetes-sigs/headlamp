@@ -1987,6 +1987,71 @@ func TestReconnect_WithToken(t *testing.T) {
 	assert.Equal(t, &originalToken, reconnConn.Token)
 }
 
+// A stateless cluster expires from the store when it is not used. Reconnecting a
+// subscription opened on it must not fall back to another cluster with the same name.
+func TestReconnectKeepsStatelessClusterContext(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	const (
+		cluster = "shared"
+		userID  = "user"
+	)
+
+	userServer := createMockKubeAPIServer()
+	defer userServer.Close()
+
+	var globalDials atomic.Int32
+
+	globalServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		globalDials.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer globalServer.Close()
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    cluster,
+		Cluster: &api.Cluster{Server: globalServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	statelessKey := statelessContextKey(cluster, userID)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    statelessKey,
+		Cluster: &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	conn, err := m.establishClusterConnectionContext(
+		context.Background(), cluster, userID, "/api/v1/namespaces", "watch=true", "watch=true", clientConn, nil)
+	require.NoError(t, err)
+	t.Cleanup(conn.safeClose)
+
+	connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+	m.mutex.Lock()
+	m.connections[connKey] = conn
+	m.mutex.Unlock()
+
+	require.NoError(t, store.RemoveContext(statelessKey))
+
+	newConn, err := m.reconnect(conn, conn.Query, nil)
+	require.ErrorContains(t, err, "getting context: key not found")
+	assert.Nil(t, newConn)
+	assert.Zero(t, globalDials.Load(), "reconnect must not dial the other cluster with the same name")
+
+	// Once the stateless cluster is stored again, the subscription reconnects to it.
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    statelessKey,
+		Cluster: &api.Cluster{Server: userServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	newConn, err = m.reconnect(conn, conn.Query, nil)
+	require.NoError(t, err)
+	t.Cleanup(newConn.safeClose)
+	assert.Zero(t, globalDials.Load())
+}
+
 func TestMonitorConnection_Reconnect(t *testing.T) {
 	contextStore := kubeconfig.NewContextStore()
 	m := NewMultiplexer(contextStore, false)
