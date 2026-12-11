@@ -58,16 +58,11 @@ const Container = styled('div')<{
   ':hover': {
     borderColor: isSelected ? undefined : alpha(theme.palette.action.active, 0.2),
     boxShadow: '4px 4px 6px rgba(0,0,0,0.06)',
-    '& .label-container': {
-      overflow: 'visible',
-    },
-    '& .node-title': {
-      WebkitLineClamp: 'unset',
-      overflow: 'visible',
-    },
   },
 
-  ':focus-within': {
+  // Reveal the full label together with the card expansion (after EXPAND_DELAY)
+  // instead of on raw :hover/:focus-within, so text and card grow in sync.
+  ...(isExpanded && {
     '& .label-container': {
       overflow: 'visible',
     },
@@ -75,7 +70,7 @@ const Container = styled('div')<{
       WebkitLineClamp: 'unset',
       overflow: 'visible',
     },
-  },
+  }),
 
   '::before':
     childrenCount > 1
@@ -303,7 +298,9 @@ export const KubeObjectNodeComponent = memo(({ id }: NodeProps) => {
         {icon}
         <LabelContainer className="label-container" isCollapsed={isCollapsed}>
           <Subtitle>{subtitle}</Subtitle>
-          <Title className="node-title">{label}</Title>
+          <Title className="node-title" title={label}>
+            {label}
+          </Title>
         </LabelContainer>
       </TextContainer>
       {isExpanded && <NodeGlance node={node} />}
