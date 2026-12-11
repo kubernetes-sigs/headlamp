@@ -123,7 +123,7 @@ vi.mock('@xterm/xterm', () => ({
 }));
 
 // Must import after mocks are set up
-const { default: PodDetails } = await import('./Details');
+const { default: PodDetails, getPodResourceRows } = await import('./Details');
 
 const mockPod = {
   metadata: {
@@ -521,6 +521,51 @@ describe('PodDetails volumes section', () => {
     const volumes = sections.find(section => section.id === 'headlamp.pod-volumes');
 
     expect(volumes.section.props.cluster).toBe('cluster-b');
+  });
+});
+
+describe('PodDetails resources', () => {
+  it('combines pod-level requests and limits in resource-name order', () => {
+    expect(
+      getPodResourceRows({
+        requests: { memory: '1Gi', cpu: '500m', 'hugepages-2Mi': '64Mi' },
+        limits: { memory: '2Gi', cpu: '1', 'ephemeral-storage': '4Gi' },
+      })
+    ).toEqual([
+      { name: 'cpu', request: '500m', limit: '1' },
+      { name: 'ephemeral-storage', request: '', limit: '4Gi' },
+      { name: 'hugepages-2Mi', request: '64Mi', limit: '' },
+      { name: 'memory', request: '1Gi', limit: '2Gi' },
+    ]);
+  });
+
+  it('adds the resources section only when the pod-level field is present', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    const withoutResources = capturedExtraSections!(mockPod, { events: [] });
+    expect(withoutResources).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'headlamp.pod-resources' })])
+    );
+
+    const withResources = capturedExtraSections!(
+      { ...mockPod, spec: { ...mockPod.spec, resources: { requests: { cpu: '500m' } } } },
+      { events: [] }
+    );
+    expect(withResources).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'headlamp.pod-resources' })])
+    );
+
+    const withEmptyResources = capturedExtraSections!(
+      { ...mockPod, spec: { ...mockPod.spec, resources: {} } },
+      { events: [] }
+    );
+    expect(withEmptyResources).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'headlamp.pod-resources' })])
+    );
   });
 });
 
