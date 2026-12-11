@@ -1286,6 +1286,7 @@
   "No pod group templates in this workload.": "Nenhum modelo de grupo de Pods nesta carga de trabalho.",
   "Composite Pod Group Templates": "",
   "No data in this secret": "Sem dados neste secret",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Hide Helm Secrets": "Ocultar Segredos do Helm",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",

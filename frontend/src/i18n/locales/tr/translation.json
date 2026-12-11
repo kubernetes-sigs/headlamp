@@ -1274,6 +1274,7 @@
   "No pod group templates in this workload.": "",
   "Composite Pod Group Templates": "",
   "No data in this secret": "Bu gizli dizide veri yok",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Hide Helm Secrets": "Helm Gizli Dizilerini Gizle",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",

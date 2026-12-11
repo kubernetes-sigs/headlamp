@@ -1274,6 +1274,7 @@
   "No pod group templates in this workload.": "اس ورک لوڈ میں کوئی پوڈ گروپ ٹیمپلیٹ نہیں ہے۔",
   "Composite Pod Group Templates": "مرکب پوڈ گروپ ٹیمپلیٹس",
   "No data in this secret": "اس سیکرٹ میں کوئی ڈیٹا نہیں",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Hide Helm Secrets": "Helm سیکرٹس چھپائیں",
   "Cluster IP": "",
   "Leave empty to have Kubernetes assign an IP.": "",
