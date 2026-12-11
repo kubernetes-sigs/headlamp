@@ -1,0 +1,28 @@
+config:
+  settings:
+    defaults:
+      plugins:
+        change-logo:
+          $value:
+            url: https://example.com/logo.svg
+          $display: disabled
+          $clusterDefined: []
+        "@kinvolk/headlamp-pod-counter":
+          $value:
+            errorMessage: Locked pod count error
+          $display: hidden
+pluginsManager:
+  enabled: true
+  config:
+    plugins:
+    - name: change-logo
+      source: https://artifacthub.io/packages/headlamp/example/change-logo
+      settings:
+        url: https://manager.example.com/logo.svg
+    - name: headlamp-pod-counter
+      settingsName: "@kinvolk/headlamp-pod-counter"
+      source: https://artifacthub.io/packages/headlamp/example/headlamp-pod-counter
+      settings:
+        $value:
+          errorMessage: Manager error
+        $display: disabled

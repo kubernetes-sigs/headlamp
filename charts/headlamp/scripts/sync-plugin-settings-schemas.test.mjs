@@ -57,10 +57,22 @@ test('adds deterministic conditional schemas for known plugins', () => {
   const result = updateValuesSchema(chartSchema, packages);
 
   const knownSchema = result.definitions.knownPluginSettings.plugin_93457ce1c3d1;
-  assert.equal(knownSchema.required, undefined);
-  assert.deepEqual(knownSchema.properties.endpoint.anyOf[0], { type: 'string' });
-  assert.deepEqual(knownSchema.properties.endpoint.anyOf[1].properties.$value, {
+  const innerSchema = knownSchema.else;
+  const wrapperSchema = knownSchema.then;
+  assert.deepEqual(knownSchema.if, { type: 'object', required: ['$value'] });
+  assert.equal(innerSchema.required, undefined);
+  assert.deepEqual(innerSchema.properties.endpoint.anyOf[0], { type: 'string' });
+  assert.deepEqual(innerSchema.properties.endpoint.anyOf[1].properties.$value, {
     type: 'string',
+  });
+  assert.deepEqual(wrapperSchema.required, ['$value']);
+  assert.equal(wrapperSchema.additionalProperties, false);
+  assert.equal(
+    wrapperSchema.properties.$value.$ref,
+    '#/definitions/knownPluginSettings/plugin_93457ce1c3d1/else'
+  );
+  assert.deepEqual(wrapperSchema.properties.$display, {
+    enum: ['normal', 'disabled', 'hidden'],
   });
   assert.equal(
     result.properties.pluginsManager.properties.config.properties.plugins.items.allOf[0].then
@@ -127,7 +139,7 @@ test('removes required constraints from assertion branches only', () => {
       },
     },
   ]);
-  const settingsSchema = Object.values(result.definitions.knownPluginSettings)[0];
+  const settingsSchema = Object.values(result.definitions.knownPluginSettings)[0].else;
   const endpoint = settingsSchema.allOf[0].properties.endpoint;
 
   assert.deepEqual(endpoint.anyOf[0], { type: 'string', format: 'uri' });
@@ -354,9 +366,11 @@ test('bundles local references in public-API-compatible schemas', () => {
     },
   ]);
   const generated = Object.entries(result.definitions.knownPluginSettings)[0];
-  const [schemaName, schema] = generated;
-  const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+  const [schemaName, wrappedSchema] = generated;
+  const schema = wrappedSchema.else;
+  const rootReference = `#/definitions/knownPluginSettings/${schemaName}/else`;
 
+  assert.equal(wrappedSchema.then.properties.$value.$ref, rootReference);
   assert.equal(
     schema.additionalProperties.anyOf[0].$ref,
     `${rootReference}/definitions/clusterConfig`
@@ -423,8 +437,9 @@ test('resolves combinator $ref against root schema, strips embedded $id/$schema,
     },
   ]);
 
-  const [schemaName, schema] = Object.entries(result.definitions.knownPluginSettings)[0];
-  const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+  const [schemaName, wrappedSchema] = Object.entries(result.definitions.knownPluginSettings)[0];
+  const schema = wrappedSchema.else;
+  const rootReference = `#/definitions/knownPluginSettings/${schemaName}/else`;
 
   assert.equal(schema.$id, undefined);
   assert.equal(schema.$schema, undefined);
@@ -504,8 +519,9 @@ test('treats dependencies and custom root $ref containers as schema maps', () =>
   const result = updateValuesSchema(chartSchema, [
     { name: 'maps-plugin', headlamp: { settingsSchema } },
   ]);
-  const [schemaName, schema] = Object.entries(result.definitions.knownPluginSettings)[0];
-  const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+  const [schemaName, wrappedSchema] = Object.entries(result.definitions.knownPluginSettings)[0];
+  const schema = wrappedSchema.else;
+  const rootReference = `#/definitions/knownPluginSettings/${schemaName}/else`;
 
   assert.deepEqual(schema.dependencies.id, ['name']);
   assert.equal(
@@ -667,8 +683,11 @@ test('remaps wrapped property pointers, preserves nested required semantics, and
   const wrappedResult = updateValuesSchema(chartSchema, [
     { name: 'wrapped-ref', headlamp: { settingsSchema: wrappedRefSchema } },
   ]);
-  const [wrappedName, wrappedOut] = Object.entries(wrappedResult.definitions.knownPluginSettings)[0];
-  const wrappedRoot = `#/definitions/knownPluginSettings/${wrappedName}`;
+  const [wrappedName, wrappedOuter] = Object.entries(
+    wrappedResult.definitions.knownPluginSettings
+  )[0];
+  const wrappedOut = wrappedOuter.else;
+  const wrappedRoot = `#/definitions/knownPluginSettings/${wrappedName}/else`;
   assert.equal(
     wrappedOut.properties.single.anyOf[0].$ref,
     `${wrappedRoot}/properties/arr/anyOf/0/items`
@@ -712,8 +731,9 @@ test('remaps wrapped property pointers, preserves nested required semantics, and
   const combinatorResult = updateValuesSchema(chartSchema, [
     { name: 'combinator-plugin', headlamp: { settingsSchema: combinatorSchema } },
   ]);
-  const [combName, combOut] = Object.entries(combinatorResult.definitions.knownPluginSettings)[0];
-  const combRoot = `#/definitions/knownPluginSettings/${combName}`;
+  const [combName, combOuter] = Object.entries(combinatorResult.definitions.knownPluginSettings)[0];
+  const combOut = combOuter.else;
+  const combRoot = `#/definitions/knownPluginSettings/${combName}/else`;
 
   assert.equal(combOut.allOf[0].customDefs.endpoint.$ref, `${combRoot}/definitions/url`);
   assert.deepEqual(combOut.allOf[0].customDefs.endpoint.default, {
@@ -750,7 +770,10 @@ test('remaps wrapped property pointers, preserves nested required semantics, and
   const customCombinatorResult = updateValuesSchema(chartSchema, [
     { name: 'custom-combinator-literal', headlamp: { settingsSchema: customCombinatorLiteral } },
   ]);
-  const [, customCombOut] = Object.entries(customCombinatorResult.definitions.knownPluginSettings)[0];
+  const [, customCombOuter] = Object.entries(
+    customCombinatorResult.definitions.knownPluginSettings
+  )[0];
+  const customCombOut = customCombOuter.else;
   assert.deepEqual(customCombOut.allOf[0].properties.profile.anyOf[0].default, {
     id: 'default-profile',
     $id: 'keep',
@@ -809,8 +832,11 @@ test('handles 1-segment custom targets, multi-level containers, embedded $id str
   const complexResult = updateValuesSchema(chartSchema, [
     { name: 'complex-plugin', headlamp: { settingsSchema: complexSchema } },
   ]);
-  const [complexName, complexOut] = Object.entries(complexResult.definitions.knownPluginSettings)[0];
-  const complexRootRef = `#/definitions/knownPluginSettings/${complexName}`;
+  const [complexName, complexOuter] = Object.entries(
+    complexResult.definitions.knownPluginSettings
+  )[0];
+  const complexOut = complexOuter.else;
+  const complexRootRef = `#/definitions/knownPluginSettings/${complexName}/else`;
 
   assert.equal(complexOut.alias.$id, undefined);
   assert.deepEqual(complexOut.alias.properties.id, { type: 'string' });
@@ -841,8 +867,9 @@ test('handles 1-segment custom targets, multi-level containers, embedded $id str
   const nestedResult = updateValuesSchema(chartSchema, [
     { name: 'nested-defs-plugin', headlamp: { settingsSchema: nestedDefsRoot } },
   ]);
-  const [nestedName, nestedOut] = Object.entries(nestedResult.definitions.knownPluginSettings)[0];
-  const nestedRootRef = `#/definitions/knownPluginSettings/${nestedName}`;
+  const [nestedName, nestedOuter] = Object.entries(nestedResult.definitions.knownPluginSettings)[0];
+  const nestedOut = nestedOuter.else;
+  const nestedRootRef = `#/definitions/knownPluginSettings/${nestedName}/else`;
 
   assert.deepEqual(nestedOut.definitions.shared, { type: 'string' });
   assert.deepEqual(nestedOut.definitions.root.definitions.local, { type: 'number' });

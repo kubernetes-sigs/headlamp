@@ -777,6 +777,32 @@ function adminSettingsSchema(
   return result;
 }
 
+function wrapRootAdminSchema(schema, innerRootReference) {
+  if (typeof schema === 'boolean') {
+    return schema;
+  }
+  return {
+    if: {
+      type: 'object',
+      required: ['$value'],
+    },
+    then: {
+      type: 'object',
+      required: ['$value'],
+      additionalProperties: false,
+      properties: {
+        $value: { $ref: innerRootReference },
+        $display: { enum: ['normal', 'disabled', 'hidden'] },
+        $clusterDefined: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+    },
+    else: schema,
+  };
+}
+
 export function updateValuesSchema(valuesSchema, packages) {
   const pluginItems =
     valuesSchema.properties.pluginsManager.properties.config.properties.plugins.items;
@@ -808,12 +834,14 @@ export function updateValuesSchema(valuesSchema, packages) {
       .digest('hex')
       .slice(0, 12)}`;
     const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+    const innerRootReference = `${rootReference}/else`;
     assertSettingsSchema(packageJson.headlamp.settingsSchema, packageJson.name);
-    const generated = adminSettingsSchema(
+    const innerSchema = adminSettingsSchema(
       packageJson.headlamp.settingsSchema,
       true,
-      rootReference
+      innerRootReference
     );
+    const generated = wrapRootAdminSchema(innerSchema, innerRootReference);
     assertGeneratedAdminSchema(generated, rootReference, packageJson.name);
     schemas[schemaName] = generated;
     conditions.push({

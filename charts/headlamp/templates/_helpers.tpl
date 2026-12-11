@@ -38,11 +38,58 @@ act as defaults; explicit config.settings values take precedence.
           {{- $explicit = deepCopy $rawExplicit -}}
         {{- end -}}
       {{- end -}}
-      {{- $merged := deepCopy .settings -}}
-      {{- range $key, $value := $explicit -}}
-        {{- $_ := set $merged $key $value -}}
+      {{- $managerWrapped := hasKey .settings "$value" -}}
+      {{- $explicitWrapped := hasKey $explicit "$value" -}}
+      {{- if and $managerWrapped $explicitWrapped -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- range $key, $value := $explicit -}}
+          {{- if ne $key "$value" -}}
+            {{- $_ := set $merged $key $value -}}
+          {{- end -}}
+        {{- end -}}
+        {{- $mgrVal := index .settings "$value" -}}
+        {{- $expVal := index $explicit "$value" -}}
+        {{- if and (kindIs "map" $mgrVal) (kindIs "map" $expVal) -}}
+          {{- $mergedVal := deepCopy $mgrVal -}}
+          {{- range $key, $value := $expVal -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- else -}}
+          {{- $_ := set $merged "$value" $expVal -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else if $explicitWrapped -}}
+        {{- $merged := deepCopy $explicit -}}
+        {{- $expVal := index $explicit "$value" -}}
+        {{- if kindIs "map" $expVal -}}
+          {{- $mergedVal := deepCopy .settings -}}
+          {{- range $key, $value := $expVal -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else if $managerWrapped -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- $mgrVal := index .settings "$value" -}}
+        {{- if kindIs "map" $mgrVal -}}
+          {{- $mergedVal := deepCopy $mgrVal -}}
+          {{- range $key, $value := $explicit -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- else if $explicit -}}
+          {{- $merged = $explicit -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- range $key, $value := $explicit -}}
+          {{- $_ := set $merged $key $value -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
       {{- end -}}
-      {{- $_ := set $pluginDefaults $settingsName $merged -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

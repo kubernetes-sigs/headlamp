@@ -1262,90 +1262,156 @@
   "definitions": {
     "knownPluginSettings": {
       "plugin_b1e9b087f366": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "errorMessage": {
-            "anyOf": [
-              {
-                "type": "string",
-                "title": "Custom Error Message",
-                "description": "The message shown when the pod count cannot be retrieved.",
-                "default": "Uh, pods!?"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "$value"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "$value": {
-                    "type": "string",
-                    "title": "Custom Error Message",
-                    "description": "The message shown when the pod count cannot be retrieved.",
-                    "default": "Uh, pods!?"
-                  },
-                  "$display": {
-                    "enum": [
-                      "normal",
-                      "disabled",
-                      "hidden"
-                    ]
-                  },
-                  "$clusterDefined": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
+        "if": {
+          "type": "object",
+          "required": [
+            "$value"
+          ]
+        },
+        "then": {
+          "type": "object",
+          "required": [
+            "$value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "$value": {
+              "$ref": "#/definitions/knownPluginSettings/plugin_b1e9b087f366/else"
+            },
+            "$display": {
+              "enum": [
+                "normal",
+                "disabled",
+                "hidden"
+              ]
+            },
+            "$clusterDefined": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "else": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "errorMessage": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "title": "Custom Error Message",
+                  "description": "The message shown when the pod count cannot be retrieved.",
+                  "default": "Uh, pods!?"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "$value"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "$value": {
+                      "type": "string",
+                      "title": "Custom Error Message",
+                      "description": "The message shown when the pod count cannot be retrieved.",
+                      "default": "Uh, pods!?"
+                    },
+                    "$display": {
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "hidden"
+                      ]
+                    },
+                    "$clusterDefined": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
-              }
-            ]
+              ]
+            }
           }
         }
       },
       "plugin_577421e1c66f": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uri",
-                "title": "Logo URL",
-                "description": "Enter the URL of your logo."
-              },
-              {
-                "type": "object",
-                "required": [
-                  "$value"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "$value": {
-                    "type": "string",
-                    "format": "uri",
-                    "title": "Logo URL",
-                    "description": "Enter the URL of your logo."
-                  },
-                  "$display": {
-                    "enum": [
-                      "normal",
-                      "disabled",
-                      "hidden"
-                    ]
-                  },
-                  "$clusterDefined": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
+        "if": {
+          "type": "object",
+          "required": [
+            "$value"
+          ]
+        },
+        "then": {
+          "type": "object",
+          "required": [
+            "$value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "$value": {
+              "$ref": "#/definitions/knownPluginSettings/plugin_577421e1c66f/else"
+            },
+            "$display": {
+              "enum": [
+                "normal",
+                "disabled",
+                "hidden"
+              ]
+            },
+            "$clusterDefined": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "else": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri",
+                  "title": "Logo URL",
+                  "description": "Enter the URL of your logo."
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "$value"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "$value": {
+                      "type": "string",
+                      "format": "uri",
+                      "title": "Logo URL",
+                      "description": "Enter the URL of your logo."
+                    },
+                    "$display": {
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "hidden"
+                      ]
+                    },
+                    "$clusterDefined": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
-              }
-            ]
+              ]
+            }
           }
         }
       }
