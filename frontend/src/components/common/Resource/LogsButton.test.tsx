@@ -799,6 +799,37 @@ describe('LogsButton', () => {
     }
   );
 
+  it('refreshes workload pods before reconnecting all-pod logs', async () => {
+    const replacementPod = {
+      ...mockPodData,
+      metadata: { ...mockPodData.metadata, name: 'test-pod-2', uid: 'pod-456' },
+    };
+    mockClusterFetch
+      .mockResolvedValueOnce({ json: async () => ({ items: [mockPodData] }) })
+      .mockResolvedValueOnce({ json: async () => ({ items: [replacementPod] }) });
+
+    let onReconnectStop: (() => void) | undefined;
+    const streamedPods: string[] = [];
+    Pod.prototype.getLogs = vi.fn(function (this: Pod, ...args: any[]) {
+      streamedPods.push(this.getName());
+      onReconnectStop = args[2]?.onReconnectStop;
+      return () => {};
+    }) as any;
+
+    render(
+      <TestContext>
+        <WorkloadLogs item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+
+    await waitFor(() => expect(streamedPods).toEqual(['test-pod-1']));
+    act(() => onReconnectStop?.());
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect test stream' }));
+
+    await waitFor(() => expect(mockClusterFetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(streamedPods.at(-1)).toBe('test-pod-2'));
+  });
+
   it('updates stream options for a restarted container', async () => {
     const restartedPod = {
       ...mockPodData,
