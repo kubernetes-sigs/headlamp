@@ -106,19 +106,50 @@ export interface ShortcutsState {
   isShortcutsDialogOpen: boolean;
 }
 
+const SHORTCUTS_STORAGE_KEY = 'keyboardShortcuts';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function persistShortcuts(shortcuts: Record<string, ShortcutConfig>): void {
+  const toStore: Record<string, { key: string }> = {};
+  for (const shortcutId of Object.keys(shortcuts)) {
+    toStore[shortcutId] = { key: shortcuts[shortcutId].key };
+  }
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(toStore));
+  } catch (e) {
+    console.warn('Failed to save keyboard shortcuts to localStorage:', e);
+  }
+}
+
 function loadStoredShortcuts(): Record<string, ShortcutConfig> {
   try {
-    const stored = localStorage.getItem('keyboardShortcuts');
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      const merged = { ...DEFAULT_SHORTCUTS };
-      for (const id in parsed) {
-        if (merged[id]) {
-          merged[id] = { ...merged[id], key: parsed[id].key };
-        }
-      }
-      return merged;
+    const stored = localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+    if (!stored) {
+      return { ...DEFAULT_SHORTCUTS };
     }
+
+    const parsed: unknown = JSON.parse(stored);
+    if (!isPlainObject(parsed)) {
+      return { ...DEFAULT_SHORTCUTS };
+    }
+
+    const merged = { ...DEFAULT_SHORTCUTS };
+    for (const id of Object.keys(parsed)) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_SHORTCUTS, id)) {
+        continue;
+      }
+
+      const entry = parsed[id];
+      if (!isPlainObject(entry) || typeof entry.key !== 'string' || !entry.key.trim()) {
+        continue;
+      }
+
+      merged[id] = { ...merged[id], key: entry.key };
+    }
+    return merged;
   } catch (e) {
     console.error('Failed to load keyboard shortcuts from localStorage:', e);
   }
@@ -136,32 +167,28 @@ export const shortcutsSlice = createSlice({
   reducers: {
     setShortcut(state, action: PayloadAction<{ id: string; key: string }>) {
       const { id, key } = action.payload;
-      if (state.shortcuts[id]) {
+      if (Object.prototype.hasOwnProperty.call(state.shortcuts, id)) {
         state.shortcuts[id] = { ...state.shortcuts[id], key };
-        const toStore: Record<string, { key: string }> = {};
-        for (const shortcutId in state.shortcuts) {
-          toStore[shortcutId] = { key: state.shortcuts[shortcutId].key };
-        }
-        localStorage.setItem('keyboardShortcuts', JSON.stringify(toStore));
+        persistShortcuts(state.shortcuts);
       }
     },
     resetShortcut(state, action: PayloadAction<string>) {
       const id = action.payload;
-      if (state.shortcuts[id]) {
+      if (Object.prototype.hasOwnProperty.call(state.shortcuts, id)) {
         state.shortcuts[id] = {
           ...state.shortcuts[id],
           key: state.shortcuts[id].defaultKey,
         };
-        const toStore: Record<string, { key: string }> = {};
-        for (const shortcutId in state.shortcuts) {
-          toStore[shortcutId] = { key: state.shortcuts[shortcutId].key };
-        }
-        localStorage.setItem('keyboardShortcuts', JSON.stringify(toStore));
+        persistShortcuts(state.shortcuts);
       }
     },
     resetAllShortcuts(state) {
       state.shortcuts = { ...DEFAULT_SHORTCUTS };
-      localStorage.removeItem('keyboardShortcuts');
+      try {
+        localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
+      } catch (e) {
+        console.warn('Failed to remove keyboard shortcuts from localStorage:', e);
+      }
     },
     setShortcutsDialogOpen(state, action: PayloadAction<boolean>) {
       state.isShortcutsDialogOpen = action.payload;
