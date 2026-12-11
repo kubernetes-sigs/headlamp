@@ -520,6 +520,8 @@ export function registerDetailsViewHeaderAction(headerAction: DetailsViewHeaderA
  *  return headerActions.filter(action => action.name !== DetailsViewDefaultHeaderActions.EDIT);
  * });
  *
+ * ```
+ *
  * More complete detail view example in plugins/examples/details-view:
  * @see {@link https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/details-view Detail View Example}
  *
