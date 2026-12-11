@@ -20,6 +20,7 @@ import Button from '@mui/material/Button';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { styled } from '@mui/system';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { AppLogo } from '../App/AppLogo';
 
 export interface HeadlampButtonProps {
@@ -51,17 +52,29 @@ export default function HeadlampButton({
   }
 
   return (
-    <Box>
+    <Box sx={{ display: 'flex', alignItems: 'center' }}>
       <Button
-        color="inherit"
         onClick={onToggleOpen}
-        sx={{
+        sx={theme => ({
           padding: isSmall && !open ? `10px 10px` : '6px 8px',
-        }}
+          color: theme.palette.text.primary,
+          minWidth: 'auto',
+        })}
         aria-label={open ? t('Shrink sidebar') : t('Expand sidebar')}
         disabled={disabled}
       >
-        <StyledIcon icon={open ? 'mdi:backburger' : 'mdi:menu'} width="1.5rem" />
+        <StyledIcon
+          icon={open ? 'mdi:backburger' : 'mdi:menu'}
+          width="1.5rem"
+          sx={{ marginRight: 0 }}
+        />
+      </Button>
+      <Box
+        component={Link}
+        to="/"
+        aria-label={t('translation|Home')}
+        sx={{ display: 'flex', alignItems: 'center', textDecoration: 'none', ml: 1 }}
+      >
         <AppLogo
           logoType={'large'}
           sx={{
@@ -69,7 +82,7 @@ export default function HeadlampButton({
             width: 'auto',
           }}
         />
-      </Button>
+      </Box>
     </Box>
   );
 }
