@@ -323,6 +323,48 @@ func TestSyncContextsMissingFile(t *testing.T) {
 	require.Equal(t, dynamicName, contexts[0].Name)
 }
 
+func TestSyncContextsKeepsMalformedFileContextsWhileReloadingOtherFiles(t *testing.T) {
+	tempDir := t.TempDir()
+	firstPath := filepath.Join(tempDir, "first")
+	secondPath := filepath.Join(tempDir, "second")
+
+	writeConfig := func(path, contextName, server string) {
+		config := clientcmdapi.NewConfig()
+		config.Clusters[contextName+"-cluster"] = &clientcmdapi.Cluster{Server: server}
+		config.AuthInfos[contextName+"-user"] = &clientcmdapi.AuthInfo{Token: contextName + "-token"}
+		config.Contexts[contextName] = &clientcmdapi.Context{
+			Cluster:  contextName + "-cluster",
+			AuthInfo: contextName + "-user",
+		}
+		require.NoError(t, clientcmd.WriteToFile(*config, path))
+	}
+
+	writeConfig(firstPath, "first-context", "https://first.example.com")
+	writeConfig(secondPath, "second-context", "https://old.example.com")
+	paths := strings.Join([]string{firstPath, secondPath}, string(os.PathListSeparator))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+
+	first, err := store.GetContext("first-context")
+	require.NoError(t, err)
+
+	// The malformed file should not prevent a valid change in another file
+	// from being applied during the same reload.
+	require.NoError(t, os.WriteFile(firstPath, []byte("clusters: ["), 0o600))
+	writeConfig(secondPath, "second-context", "https://new.example.com")
+
+	require.Error(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+
+	keptFirst, err := store.GetContext("first-context")
+	require.NoError(t, err)
+	require.Same(t, first, keptFirst)
+
+	updatedSecond, err := store.GetContext("second-context")
+	require.NoError(t, err)
+	require.Equal(t, "https://new.example.com", updatedSecond.Cluster.Server)
+}
+
 // removalRecorder records the contexts removed from the store.
 type removalRecorder struct {
 	kubeconfig.ContextStore
