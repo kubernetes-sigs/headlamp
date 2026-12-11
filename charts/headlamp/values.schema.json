@@ -329,6 +329,10 @@
                   "type": "boolean",
                   "description": "Enable the external secret"
                 },
+                "useNativeEnv": {
+                  "type": "boolean",
+                  "description": "Read HEADLAMP_CONFIG_* keys directly from the external secret"
+                },
                 "hasScopes": {
                   "type": "boolean",
                   "description": "Set to true if the external secret contains an OIDC_SCOPES key"

@@ -153,4 +153,16 @@ if [ -d "${FAILING_TEST_CASES_DIR}" ] && [ "$(ls -A ${FAILING_TEST_CASES_DIR})" 
     done
 fi
 
+native_oidc_output=$(helm template headlamp "${CHART_DIR}" \
+    --show-only templates/deployment.yaml \
+    --set config.oidc.externalSecret.enabled=true \
+    --set config.oidc.externalSecret.name=native-oidc \
+    --set config.oidc.externalSecret.useNativeEnv=true \
+    --set config.oidc.externalSecret.hasScopes=true)
+if [[ "$native_oidc_output" != *"name: native-oidc"* ||
+      "$native_oidc_output" == *'$(OIDC_'* ]]; then
+    echo "Native OIDC mode must import the secret without legacy OIDC arguments"
+    exit 1
+fi
+
 echo "Template testing completed."
