@@ -115,18 +115,15 @@ function resolveSchemaReference(
       return {};
     }
     references.add(current.$ref);
-    let decodedFragment: string;
-    try {
-      decodedFragment = decodeURIComponent(current.$ref.slice(1));
-    } catch {
-      return {};
-    }
-    if (!decodedFragment.startsWith('/')) {
-      return {};
-    }
     let target: any = document;
-    for (const part of decodedFragment.slice(1).split('/')) {
-      const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
+    for (const part of current.$ref.slice(2).split('/')) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(part);
+      } catch {
+        return {};
+      }
+      const key = decoded.replace(/~1/g, '/').replace(/~0/g, '~');
       if (!target || typeof target !== 'object' || !Object.hasOwn(target, key)) {
         return {};
       }

@@ -171,4 +171,19 @@ describe('resolveRootSchema and schemaAllowsKey', () => {
       ).endpoint
     ).toBe('Endpoint must be text');
   });
+
+  it('matches AJV per-segment URI-fragment decoding for %2F and rejects malformed %ZZ', () => {
+    const slashDefSchema = {
+      definitions: {
+        'a/b': { type: 'integer' },
+        sub: { type: 'string' },
+        '%ZZ': { type: 'string' },
+      },
+    };
+
+    expect(getFieldType(slashDefSchema, { $ref: '#/definitions/a%2Fb' })).toBe('integer');
+    expect(getFieldType(slashDefSchema, { $ref: '#/definitions/a~1b' })).toBe('integer');
+    expect(getFieldType(slashDefSchema, { $ref: '#/definitions%2Fsub' })).toBeUndefined();
+    expect(getFieldType(slashDefSchema, { $ref: '#/definitions/%ZZ' })).toBeUndefined();
+  });
 });

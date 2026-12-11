@@ -114,40 +114,36 @@ function encodeLocalRef(ref: string): string {
     return ref;
   }
   let context: CopyContext = 'schema';
-  return (
-    '#/' +
-    ref
-      .slice(2)
-      .split('/')
-      .map(segment => {
-        let decoded: string;
-        try {
-          decoded = decodeURIComponent(segment);
-        } catch {
-          decoded = segment;
-        }
-        const unescaped = decoded.replaceAll('~1', '/').replaceAll('~0', '~');
-        const encoded = context === 'patternMap' ? unescaped : encodeJsonKey(unescaped);
+  const encodedSegments: string[] = [];
+  for (const segment of ref.slice(2).split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      // Preserve malformed percent-encoding so AJV rejects the invalid URI fragment.
+      return ref;
+    }
+    const unescaped = decoded.replaceAll('~1', '/').replaceAll('~0', '~');
+    const encoded = context === 'patternMap' ? unescaped : encodeJsonKey(unescaped);
 
-        if (context === 'schema') {
-          if (unescaped === 'patternProperties') {
-            context = 'patternMap';
-          } else if (SCHEMA_MAP_KEYWORDS.has(unescaped)) {
-            context = 'schemaMap';
-          } else if (SCHEMA_DEPENDENCIES_KEYWORDS.has(unescaped)) {
-            context = 'dependenciesMap';
-          } else if (SCHEMA_DATA_KEYWORDS.has(unescaped)) {
-            context = 'data';
-          }
-        } else if (context !== 'data') {
-          context = 'schema';
-        }
+    if (context === 'schema') {
+      if (unescaped === 'patternProperties') {
+        context = 'patternMap';
+      } else if (SCHEMA_MAP_KEYWORDS.has(unescaped)) {
+        context = 'schemaMap';
+      } else if (SCHEMA_DEPENDENCIES_KEYWORDS.has(unescaped)) {
+        context = 'dependenciesMap';
+      } else if (SCHEMA_DATA_KEYWORDS.has(unescaped)) {
+        context = 'data';
+      }
+    } else if (context !== 'data') {
+      context = 'schema';
+    }
 
-        const reescaped = encoded.replaceAll('~', '~0').replaceAll('/', '~1');
-        return encodeURIComponent(reescaped).replaceAll('%7E', '~');
-      })
-      .join('/')
-  );
+    const reescaped = encoded.replaceAll('~', '~0').replaceAll('/', '~1');
+    encodedSegments.push(encodeURIComponent(reescaped).replaceAll('%7E', '~'));
+  }
+  return `#/${encodedSegments.join('/')}`;
 }
 
 function copyOwnJsonValue(
@@ -276,7 +272,7 @@ function decodeSchemaPointer(path: string): string {
       try {
         decoded = decodeURIComponent(part);
       } catch {
-        decoded = part;
+        return part;
       }
       const unescaped = decoded.replaceAll('~1', '/').replaceAll('~0', '~');
       const restored = context === 'patternMap' ? unescaped : decodeJsonKey(unescaped);

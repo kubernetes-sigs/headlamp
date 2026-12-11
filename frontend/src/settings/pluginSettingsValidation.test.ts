@@ -434,4 +434,21 @@ describe('validatePluginSettings', () => {
       '#/patternProperties/__headlamp_json_key__prop_toString/type'
     );
   });
+
+  it('rejects malformed percent-encoded $ref fragments instead of escaping % into %25', () => {
+    const result = validatePluginSettings(
+      {
+        type: 'object',
+        definitions: {
+          '%ZZ': { type: 'string' },
+        },
+        properties: {
+          a: { $ref: '#/definitions/%ZZ' },
+        },
+      },
+      { a: 'hello' }
+    );
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].keyword).toBe('schema');
+  });
 });
