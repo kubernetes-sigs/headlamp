@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getDiscoveredNamespaces,
   hasAllowedNamespacesRestriction,
-  loadClusterSettings,
+  resolveClusterSetting,
 } from '../../../../helpers/clusterSettings';
 import {
   getClusterIdentityGeneration,
@@ -190,9 +190,12 @@ function allowedNamespaceListQuery<K extends KubeObject>(
   queryParams: QueryParameters,
   refetchInterval?: number
 ): QueryObserverOptions<ListResponse<K> | undefined | null, ApiError> {
-  const settings = loadClusterSettings(cluster);
-  const allowedNamespaces = settings.allowedNamespaces ?? [];
-  const configuredSelector = settings.allowedNamespacesSelector?.trim();
+  const allowedNamespaces =
+    resolveClusterSetting<string[]>('clusters.*.allowedNamespaces', cluster).value ?? [];
+  const configuredSelector = resolveClusterSetting<string>(
+    'clusters.*.allowedNamespacesSelector',
+    cluster
+  ).value?.trim();
   // JavaScript's trim() also strips whitespace the apiserver rejects, which would turn an
   // invalid caller selector into a valid (or empty) one before it is evaluated here.
   const requestedSelector = trimSelectorWhitespace(queryParams.labelSelector ?? '') || undefined;
@@ -413,7 +416,8 @@ export function kubeObjectListQuery<K extends KubeObject>(
   asTable = false
 ): QueryObserverOptions<ListResponse<K> | undefined | null, ApiError> {
   const configuredSelector =
-    loadClusterSettings(cluster).allowedNamespacesSelector?.trim() || undefined;
+    resolveClusterSetting<string>('clusters.*.allowedNamespacesSelector', cluster).value?.trim() ||
+    undefined;
   const isResolvingAllowedNamespaces =
     configuredSelector !== undefined && queryParams.labelSelector?.trim() === configuredSelector;
 
