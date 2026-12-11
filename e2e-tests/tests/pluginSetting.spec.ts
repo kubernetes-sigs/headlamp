@@ -14,10 +14,75 @@
  * limitations under the License.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
 import { HeadlampPage } from './headlampPage';
 
+const pluginName = '@kinvolk/headlamp-pod-counter';
+const pluginDisplayName = 'headlamp-pod-counter';
+
 let headlampPage: HeadlampPage;
+
+async function openPodCounterSettings(page: Page) {
+  await headlampPage.navigateTopage('/settings/plugins', /Plugins/);
+  const pluginRow = page.getByRole('row').filter({ hasText: pluginDisplayName });
+  await expect(pluginRow).toBeVisible();
+  await headlampPage.clickOnPlugin(pluginDisplayName);
+  await headlampPage.hasTitleContaining(/Plugin Details/);
+}
+
+async function loadAdminPluginSettings(
+  page: Page,
+  errorMessage: string,
+  display: 'disabled' | 'hidden'
+) {
+  await page.route('**/config', async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...config,
+        adminSettings: {
+          defaults: {
+            plugins: {
+              [pluginName]: {
+                errorMessage: { $value: errorMessage, $display: display },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+  await page.reload();
+}
+
+async function loadAdminClusterSettings(
+  page: Page,
+  source: { name: string; namespace: string; type: 'ConfigMap' | 'Secret' }
+) {
+  await page.route('**/config', async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...config,
+        adminSettings: {
+          defaults: {
+            plugins: {
+              [pluginName]: { errorMessage: 'Administrator fallback' },
+            },
+          },
+          clusterDefinedSettings: {
+            test: [source],
+          },
+        },
+      },
+    });
+  });
+  await page.reload();
+}
 
 test.beforeEach(async ({ page }) => {
   headlampPage = new HeadlampPage(page);
@@ -35,13 +100,192 @@ test('plugin settings page should have a table', async () => {
 });
 
 test('pod counter plugin should have setting option', async ({ page }) => {
-  const pluginName = 'headlamp-pod-counter';
-
   await headlampPage.navigateTopage('/settings/plugins', /Plugin/);
-  const pluginRow = page.getByRole('row').filter({ hasText: pluginName });
+  const pluginRow = page.getByRole('row').filter({ hasText: 'headlamp-pod-counter' });
   await expect(pluginRow).toBeVisible();
-  await headlampPage.clickOnPlugin(pluginName);
+  await headlampPage.clickOnPlugin('headlamp-pod-counter');
   await headlampPage.hasTitleContaining(/Plugin Details/);
   await headlampPage.checkPageContent('Custom Error Message');
   await headlampPage.a11y();
+});
+
+test('plugin settings save and persist after reload', async ({ page }) => {
+  const errorMessage = `E2E custom message ${Date.now()}`;
+  await openPodCounterSettings(page);
+
+  await page.getByRole('textbox', { name: 'Custom Error Message' }).fill(errorMessage);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page).toHaveURL(/\/settings\/plugins$/);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (name) => JSON.parse(localStorage.getItem('pluginConfigs') || '{}')[name]?.errorMessage,
+        pluginName
+      )
+    )
+    .toBe(errorMessage);
+
+  await page.reload();
+  await openPodCounterSettings(page);
+  await expect(page.getByRole('textbox', { name: 'Custom Error Message' })).toHaveValue(
+    errorMessage
+  );
+});
+
+test('administrator-disabled settings show the policy value read-only', async ({ page }) => {
+  const adminValue = `E2E managed message ${Date.now()}`;
+  await page.evaluate(
+    ({ name, value }) => {
+      localStorage.setItem('pluginConfigs', JSON.stringify({ [name]: { errorMessage: value } }));
+    },
+    { name: pluginName, value: 'User override' }
+  );
+  await loadAdminPluginSettings(page, adminValue, 'disabled');
+  await openPodCounterSettings(page);
+
+  const field = page.getByRole('textbox', { name: 'Custom Error Message' });
+  await expect(field).toHaveValue(adminValue);
+  await expect(field).toBeDisabled();
+});
+
+test('administrator-hidden settings are omitted', async ({ page }) => {
+  await loadAdminPluginSettings(page, `E2E hidden message ${Date.now()}`, 'hidden');
+  await openPodCounterSettings(page);
+
+  await expect(page.getByRole('textbox', { name: 'Custom Error Message' })).toHaveCount(0);
+});
+
+test('cluster settings are loaded and refreshed from their ConfigMap', async ({ page }) => {
+  const token = process.env.HEADLAMP_TEST_TOKEN;
+  test.skip(!token, 'HEADLAMP_TEST_TOKEN is required to create a settings ConfigMap');
+
+  const configMapName = `settings-e2e-${Date.now().toString(36)}`;
+  const configMapURL = `/clusters/test/api/v1/namespaces/default/configmaps/${configMapName}`;
+  const headers = { Authorization: 'Bearer ' + (token ?? '') };
+  const settingsFor = (errorMessage: string) => ({
+    plugins: { [pluginName]: { errorMessage } },
+  });
+  const createResponse = await page.request.post(
+    '/clusters/test/api/v1/namespaces/default/configmaps',
+    {
+      headers,
+      data: {
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        metadata: { name: configMapName, namespace: 'default' },
+        data: { 'settings.json': JSON.stringify(settingsFor('Cluster value one')) },
+      },
+    }
+  );
+  expect(createResponse.status(), await createResponse.text()).toBe(201);
+
+  try {
+    await loadAdminClusterSettings(page, {
+      name: configMapName,
+      namespace: 'default',
+      type: 'ConfigMap',
+    });
+    const effectiveValue = () =>
+      page.evaluate(
+        ({ name, cluster }) =>
+          (window as any).pluginLib.Settings.get(name, 'errorMessage', cluster),
+        { name: pluginName, cluster: 'test' }
+      );
+    const effectiveSource = () =>
+      page.evaluate(
+        ({ name, cluster }) =>
+          (window as any).pluginLib.Settings.getSource(name, 'errorMessage', cluster),
+        { name: pluginName, cluster: 'test' }
+      );
+    await expect.poll(effectiveValue, { timeout: 30_000 }).toBe('Cluster value one');
+    await expect.poll(effectiveSource, { timeout: 30_000 }).toBe('cluster');
+
+    const configMapResponse = await page.request.get(configMapURL, { headers });
+    expect(configMapResponse.status()).toBe(200);
+    const configMap = await configMapResponse.json();
+    const updateResponse = await page.request.put(configMapURL, {
+      headers,
+      data: {
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        metadata: {
+          name: configMapName,
+          namespace: 'default',
+          resourceVersion: configMap.metadata.resourceVersion,
+        },
+        data: { 'settings.json': JSON.stringify(settingsFor('Cluster value two')) },
+      },
+    });
+    expect(updateResponse.status(), await updateResponse.text()).toBe(200);
+
+    await page.reload();
+    await expect.poll(effectiveValue, { timeout: 30_000 }).toBe('Cluster value two');
+  } finally {
+    const deleteResponse = await page.request.delete(configMapURL, { headers });
+    expect([200, 202, 404]).toContain(deleteResponse.status());
+  }
+});
+
+test('cluster Secret settings decode UTF-8 and fall back after the Secret is deleted', async ({
+  page,
+}) => {
+  const token = process.env.HEADLAMP_TEST_TOKEN;
+  test.skip(!token, 'HEADLAMP_TEST_TOKEN is required to create a settings Secret');
+
+  const secretName = `settings-secret-e2e-${Date.now().toString(36)}`;
+  const secretURL = `/clusters/test/api/v1/namespaces/default/secrets/${secretName}`;
+  const headers = { Authorization: 'Bearer ' + (token ?? '') };
+  const secretMessage = `E2E Secret 你好 🌍 ${Date.now()}`;
+  const secretSettings = {
+    plugins: { [pluginName]: { errorMessage: secretMessage } },
+  };
+  const createResponse = await page.request.post(
+    '/clusters/test/api/v1/namespaces/default/secrets',
+    {
+      headers,
+      data: {
+        apiVersion: 'v1',
+        kind: 'Secret',
+        metadata: { name: secretName, namespace: 'default' },
+        type: 'Opaque',
+        data: {
+          'settings.json': Buffer.from(JSON.stringify(secretSettings), 'utf8').toString('base64'),
+        },
+      },
+    }
+  );
+  expect(createResponse.status(), await createResponse.text()).toBe(201);
+
+  try {
+    await loadAdminClusterSettings(page, {
+      name: secretName,
+      namespace: 'default',
+      type: 'Secret',
+    });
+    const effectiveValue = () =>
+      page.evaluate(
+        ({ name, cluster }) =>
+          (window as any).pluginLib.Settings.get(name, 'errorMessage', cluster),
+        { name: pluginName, cluster: 'test' }
+      );
+    const effectiveSource = () =>
+      page.evaluate(
+        ({ name, cluster }) =>
+          (window as any).pluginLib.Settings.getSource(name, 'errorMessage', cluster),
+        { name: pluginName, cluster: 'test' }
+      );
+
+    await expect.poll(effectiveValue, { timeout: 30_000 }).toBe(secretMessage);
+    await expect.poll(effectiveSource, { timeout: 30_000 }).toBe('cluster');
+
+    const deleteResponse = await page.request.delete(secretURL, { headers });
+    expect([200, 202]).toContain(deleteResponse.status());
+
+    await page.reload();
+    await expect.poll(effectiveValue, { timeout: 30_000 }).toBe('Administrator fallback');
+    await expect.poll(effectiveSource, { timeout: 30_000 }).toBe('default');
+  } finally {
+    const deleteResponse = await page.request.delete(secretURL, { headers });
+    expect([200, 202, 404]).toContain(deleteResponse.status());
+  }
 });

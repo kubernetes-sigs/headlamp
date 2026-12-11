@@ -20,7 +20,7 @@ import type { ConfigState } from '../redux/configSlice';
 import { builtInSettings } from '../redux/configSlice';
 import { useTypedSelector } from '../redux/hooks';
 import type { RootState } from '../redux/stores/store';
-import { resolveSettingValue } from './settingsResolution';
+import { getDisplayMode, getNestedValue, resolveSettingValue } from './settingsResolution';
 
 const noUserSettings: Partial<ConfigState['settings']> = {};
 
@@ -38,7 +38,12 @@ export const selectEffectiveSettings = createSelector(
     Object.fromEntries(
       Object.keys(builtInSettings).map(key => [
         key,
-        resolveSettingValue(key, userSettings[key], builtInSettings[key], adminSettings).value,
+        resolveSettingValue(
+          key,
+          getNestedValue(userSettings, key),
+          builtInSettings[key],
+          adminSettings
+        ).value,
       ])
     ) as ConfigState['settings']
 );
@@ -59,7 +64,7 @@ export function useSetting<T = any>(
   clusterName?: string
 ): { value: T | undefined; hidden: boolean; disabled: boolean } {
   const adminSettings = useTypedSelector(state => state.adminSettings ?? null);
-  const userValue = useTypedSelector(state => state.config?.userSettings?.[path]);
+  const userValue = useTypedSelector(state => getNestedValue(state.config?.userSettings, path));
   const builtInDefault = builtInSettings[path];
 
   return useMemo(() => {
@@ -70,7 +75,7 @@ export function useSetting<T = any>(
       adminSettings,
       clusterName
     );
-    const mode = adminSettings?.display[path];
+    const mode = getDisplayMode(adminSettings, path);
     return {
       value: value as T | undefined,
       hidden: mode === 'hidden',

@@ -1,0 +1,71 @@
+/*
+Copyright 2026 The Kubernetes Authors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestIsValidPolicyProductSlug(t *testing.T) {
+	for _, valid := range []string{"headlamp", "example-desktop", "a", "app-2"} {
+		assert.True(t, isValidPolicyProductSlug(valid), valid)
+	}
+
+	for _, invalid := range []string{"", "-headlamp", "Headlamp", "a\\b", "../other", "a b", "headlamp/sub"} {
+		assert.False(t, isValidPolicyProductSlug(invalid), invalid)
+	}
+}
+
+func TestWriteWindowsPolicyOutput(t *testing.T) {
+	var buf bytes.Buffer
+
+	rawPolicy := `{"defaults":{"plugins":{"example":{"label":"こんにちは 🌐"}}}}`
+	want := windowsPolicyOutput{
+		ProgramData: `D:\ProgramData`,
+		Found:       true,
+		RawPolicy:   &rawPolicy,
+	}
+
+	require.NoError(t, writeWindowsPolicyOutput(&buf, want))
+
+	var got windowsPolicyOutput
+
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, want, got)
+
+	var emptyBuf bytes.Buffer
+
+	emptyPolicy := ""
+	emptyWant := windowsPolicyOutput{
+		ProgramData: `D:\ProgramData`,
+		Found:       true,
+		RawPolicy:   &emptyPolicy,
+	}
+
+	require.NoError(t, writeWindowsPolicyOutput(&emptyBuf, emptyWant))
+	assert.Contains(t, emptyBuf.String(), `"rawPolicy":""`)
+
+	var emptyGot windowsPolicyOutput
+
+	require.NoError(t, json.Unmarshal(emptyBuf.Bytes(), &emptyGot))
+	assert.Equal(t, emptyWant, emptyGot)
+}

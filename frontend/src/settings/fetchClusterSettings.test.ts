@@ -23,18 +23,41 @@ import { describe, expect, it, vi } from 'vitest';
 import { encodeBase64 } from '../helpers/base64';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
-import { IDENTITY_RESET_EVENT, resetAccessibleNamespaces } from '../lib/queryClient';
+import { resetAccessibleNamespaces } from '../lib/queryClient';
 import configReducer, { setConfig } from '../redux/configSlice';
-import adminSettingsReducer, { setAdminSettings, setClusterSettings } from './adminSettingsSlice';
+import adminSettingsReducer, {
+  markClusterSettingsReady,
+  setAdminSettings,
+  setClusterSettings,
+} from './adminSettingsSlice';
 import {
   fetchAllClusterSettings,
   fetchSource,
+  hasConfiguredClusterSettingsSources,
   useClusterDefinedSettings,
 } from './fetchClusterSettings';
 
 vi.mock('../lib/k8s/api/v2/fetch', () => ({
   clusterFetch: vi.fn(),
 }));
+
+describe('hasConfiguredClusterSettingsSources', () => {
+  it.each(['constructor', 'hasOwnProperty', '__proto__'])(
+    'ignores inherited sources for %s',
+    clusterName => {
+      expect(hasConfiguredClusterSettingsSources({}, clusterName)).toBe(false);
+    }
+  );
+
+  it('counts explicitly declared own cluster sources', () => {
+    expect(
+      hasConfiguredClusterSettingsSources(
+        { constructor: [{ name: 'settings', type: 'ConfigMap' }] },
+        'constructor'
+      )
+    ).toBe(true);
+  });
+});
 
 describe('fetchSource', () => {
   const clusterName = 'bravo';
@@ -143,6 +166,56 @@ describe('fetchSource', () => {
 });
 
 describe('fetchAllClusterSettings', () => {
+  it('preserves prototype-named values while merging multiple sources', async () => {
+    vi.mocked(clusterFetch)
+      .mockResolvedValueOnce(
+        Response.json({
+          data: {
+            'settings.json': JSON.stringify(
+              JSON.parse(
+                '{"plugins":{"example":{"constructor":"first","__proto__":{"first":true}}}}'
+              )
+            ),
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          data: {
+            'settings.json': JSON.stringify(
+              JSON.parse('{"plugins":{"example":{"prototype":"last","__proto__":{"second":true}}}}')
+            ),
+          },
+        })
+      );
+
+    const result = await fetchAllClusterSettings(
+      { prod: [{ name: 'first' }, { name: 'second' }] },
+      ['prod']
+    );
+    const settings = result.settings.prod.plugins.example;
+
+    expect(settings.constructor).toBe('first');
+    expect(settings.prototype).toBe('last');
+    expect(Object.hasOwn(settings, '__proto__')).toBe(true);
+    expect(settings.__proto__).toEqual({ first: true, second: true });
+  });
+
+  it('stores settings for a cluster named __proto__ as an own property', async () => {
+    vi.mocked(clusterFetch).mockResolvedValueOnce(
+      Response.json({
+        data: { 'settings.json': JSON.stringify({ retained: true }) },
+      })
+    );
+    const sources = Object.fromEntries([['__proto__', [{ name: 'settings', type: 'ConfigMap' }]]]);
+
+    const result = await fetchAllClusterSettings(sources, ['__proto__']);
+
+    expect(Object.hasOwn(result.settings, '__proto__')).toBe(true);
+    expect(result.settings.__proto__).toEqual({ retained: true });
+    expect(result.completeClusters).toEqual(['__proto__']);
+  });
+
   it('continues past authoritative missing sources while retaining later settings', async () => {
     vi.mocked(clusterFetch)
       .mockRejectedValueOnce(new ApiError('not found', { status: 404 }))
@@ -216,9 +289,12 @@ describe('fetchAllClusterSettings', () => {
       customStore.dispatch(setConfig({ clusters: { prod: {} as any } }));
       customStore.dispatch(setClusterSettings({ prod: { private: true } }));
       const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-      client.setQueryData(['cluster-defined-settings', sources, ['prod']], {
-        settings: { prod: { private: true } },
-        completeClusters: ['prod'],
+      const initialRevision = customStore.getState().adminSettings.clusterSettingsRevision;
+      client.setQueryData(['cluster-defined-settings', 'prod', sources.prod, initialRevision], {
+        clusterName: 'prod',
+        data: { private: true },
+        failed: false,
+        identityCurrent: true,
       });
       let resolveNext!: (value: Response) => void;
       vi.mocked(clusterFetch).mockReturnValueOnce(
@@ -236,12 +312,13 @@ describe('fetchAllClusterSettings', () => {
         })
       );
 
+      const fetchCountBeforeReset = vi.mocked(clusterFetch).mock.calls.length;
       resetAccessibleNamespaces('prod');
 
       await waitFor(() => expect(customStore.getState().adminSettings.clusterSettings).toEqual({}));
-      expect(
-        client.getQueryState(['cluster-defined-settings', sources, ['prod']])?.fetchStatus
-      ).toBe('fetching');
+      await waitFor(() =>
+        expect(vi.mocked(clusterFetch).mock.calls.length).toBeGreaterThan(fetchCountBeforeReset)
+      );
 
       resolveNext({
         json: async () => ({
@@ -269,10 +346,8 @@ describe('fetchAllClusterSettings', () => {
       renderHook(() => useClusterDefinedSettings(), { wrapper });
 
       act(() => {
-        window.dispatchEvent(
-          new CustomEvent(IDENTITY_RESET_EVENT, { detail: { cluster: 'prod' } })
-        );
-        window.dispatchEvent(new CustomEvent(IDENTITY_RESET_EVENT, { detail: { cluster: 'dev' } }));
+        resetAccessibleNamespaces('prod');
+        resetAccessibleNamespaces('dev');
       });
 
       expect(customStore.getState().adminSettings.clusterSettings).toEqual({});
@@ -321,6 +396,48 @@ describe('fetchAllClusterSettings', () => {
       remounted.unmount();
     });
 
+    it('clears readiness when a cluster disappears from the inventory', async () => {
+      const customStore = configureStore({
+        reducer: { adminSettings: adminSettingsReducer, config: configReducer },
+      });
+      const sources = {
+        prod: [{ name: 'settings', type: 'ConfigMap' }],
+      };
+      customStore.dispatch(
+        setAdminSettings({
+          defaults: {},
+          display: {},
+          clusterDefinedSettings: {},
+          clusterDefined: {},
+          sources,
+        })
+      );
+      customStore.dispatch(setConfig({ clusters: { prod: {} as any } }));
+      customStore.dispatch(setClusterSettings({}));
+      customStore.dispatch(markClusterSettingsReady(['prod']));
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(Provider, {
+          store: customStore,
+          children: createElement(QueryClientProvider, { client, children }),
+        });
+      vi.mocked(clusterFetch).mockResolvedValue(Response.json({ data: {} }));
+      const view = renderHook(() => useClusterDefinedSettings(), { wrapper });
+
+      await waitFor(() =>
+        expect(customStore.getState().adminSettings.clusterSettingsReady.prod).toBe(true)
+      );
+      act(() => customStore.dispatch(setConfig({ clusters: {} })));
+      await waitFor(() =>
+        expect(
+          Object.hasOwn(customStore.getState().adminSettings.clusterSettingsReady, 'prod')
+        ).toBe(false)
+      );
+      view.unmount();
+    });
+
     it('clears a removed settings entry on a consecutive identical refetch', async () => {
       const customStore = configureStore({
         reducer: { adminSettings: adminSettingsReducer, config: configReducer },
@@ -361,7 +478,12 @@ describe('fetchAllClusterSettings', () => {
 
       await act(async () => {
         await client.refetchQueries({
-          queryKey: ['cluster-defined-settings', sources, ['prod']],
+          queryKey: [
+            'cluster-defined-settings',
+            'prod',
+            sources.prod,
+            customStore.getState().adminSettings.clusterSettingsRevision,
+          ],
           exact: true,
         });
       });

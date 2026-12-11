@@ -1,0 +1,7 @@
+pluginsManager:
+  enabled: true
+  config:
+    plugins:
+      - name: example-plugin
+        source: https://artifacthub.io/packages/headlamp/example/example-plugin
+        version: 1.2.3garbage

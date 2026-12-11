@@ -1,0 +1,19 @@
+{
+  "sources": [
+    {
+      "packageJson": "plugins/examples/change-logo/package.json"
+    },
+    {
+      "packageJson": "plugins/examples/pod-counter/package.json",
+      "pluginName": "headlamp-pod-counter"
+    },
+    {
+      "packageJson": "charts/headlamp/plugin-settings-schema-cache/ai-assistant-package.json",
+      "upstream": "https://raw.githubusercontent.com/headlamp-k8s/plugins/e6cc25a08ce6d9daf9a83e8a9242d3005ea208e0/ai-assistant/package.json"
+    },
+    {
+      "packageJson": "charts/headlamp/plugin-settings-schema-cache/prometheus-package.json",
+      "upstream": "https://raw.githubusercontent.com/headlamp-k8s/plugins/e6cc25a08ce6d9daf9a83e8a9242d3005ea208e0/prometheus/package.json"
+    }
+  ]
+}

@@ -97,7 +97,16 @@ import Registry, {
   runCommand,
 } from './plugin/registry';
 import type { ClusterDeleteHandler, ClusterEmptyStateProps } from './redux/clusterProviderSlice';
+import { PluginSettingsAPI as Settings } from './settings/pluginSettings';
 export type { ApiResource } from './plugin/registry';
+export type { PluginSettingsValidatedOptions } from './settings/pluginSettings';
+export type {
+  PluginSettingsSchema,
+  PluginSettingsValidationError,
+  PluginSettingsValidationResult,
+  PluginSettingsValueResult,
+  PluginSettingsValidator,
+} from './settings/pluginSettingsValidation';
 
 // We export k8s (lowercase) since someone may use it as we do in the Headlamp source code.
 export {
@@ -163,6 +172,7 @@ export {
   registerProjectApiResource,
   registerProjectDeleteButton,
   Activity,
+  Settings,
 };
 
 export type {

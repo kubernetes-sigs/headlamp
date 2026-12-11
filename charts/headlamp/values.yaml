@@ -148,6 +148,9 @@ config:
   # -- Comma-separated ports or ranges (e.g. "8443,30000-32767") that shared dynamic cluster upstreams
   # may use in addition to 443 and 6443. Only used with `-enable-dynamic-clusters`.
   dynamicClusterAllowedPorts: ""
+  # -- Experimental / Preview: Organization-wide Headlamp and plugin settings.
+  # Validate schema and rollout behavior before production use. See the admin settings documentation.
+  settings: null
   # tlsCertPath: "/headlamp-cert/headlamp-ca.crt"
   # tlsKeyPath: "/headlamp-cert/headlamp-tls.key"
   clusterAPI:
@@ -462,9 +465,18 @@ probes:
 pluginsManager:
   # -- Enable plugin manager
   enabled: false
+  # -- Structured plugin manager configuration. Prefer this over configContent so values.schema.json can validate plugin settings.
+  config: null
+  # config:
+  #   plugins:
+  #     - name: example-plugin
+  #       source: https://artifacthub.io/packages/headlamp/example/example-plugin
+  #       # settingsName: "@scope/example-plugin" # Set when package.json name differs from name.
+  #       settings:
+  #         endpoint: https://api.example.com
   # -- Plugin configuration file name
   configFile: "plugin.yml"
-  # -- Plugin configuration content in YAML format. This is required if plugins.enabled is true.
+  # -- Legacy plugin configuration content in YAML format. Ignored when pluginsManager.config is set.
   configContent: ""
   # -- Base node image to use
   baseImage: node:lts-alpine

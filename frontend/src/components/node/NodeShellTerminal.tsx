@@ -20,18 +20,19 @@ import _ from 'lodash';
 import { useSnackbar } from 'notistack';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DEFAULT_NODE_SHELL_LINUX_IMAGE,
-  DEFAULT_NODE_SHELL_NAMESPACE,
-  loadClusterSettings,
-} from '../../helpers/clusterSettings';
+import { loadClusterSettings } from '../../helpers/clusterSettings';
 import { getCluster } from '../../lib/cluster';
 import { apply } from '../../lib/k8s/api/v1/apply';
+import { remove } from '../../lib/k8s/api/v1/clusterRequests';
 import { stream, StreamResultsCb } from '../../lib/k8s/api/v1/streamingApi';
 import Node from '../../lib/k8s/node';
 import { KubePod } from '../../lib/k8s/pod';
 import { Channel, useTerminalStream, XTerminalConnected } from '../../lib/k8s/useTerminalStream';
 import store from '../../redux/stores/store';
+import {
+  hasConfiguredNodeShellSettingsSources,
+  resolveNodeShellSettings,
+} from '../../settings/nodeShellSettings';
 
 interface NodeShellTerminalProps {
   item: Node;
@@ -106,6 +107,46 @@ function uniqueString() {
   return res;
 }
 
+function waitForClusterSettingsReadiness(cluster: string, signal: AbortSignal): Promise<void> {
+  const isReady = () => {
+    const adminSettings = store.getState().adminSettings;
+    return (
+      adminSettings.defaults !== null &&
+      (!hasConfiguredNodeShellSettingsSources(adminSettings, cluster) ||
+        adminSettings.clusterSettingsReady[cluster] === true)
+    );
+  };
+
+  if (signal.aborted || isReady()) {
+    return Promise.resolve();
+  }
+
+  return new Promise(resolve => {
+    let settled = false;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      unsubscribe();
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+
+    signal.addEventListener('abort', finish, { once: true });
+    unsubscribe = store.subscribe(() => {
+      if (isReady()) {
+        finish();
+      }
+    });
+
+    if (signal.aborted || isReady()) {
+      finish();
+    }
+  });
+}
+
 /**
  * Creates the node debugger pod and opens an attach stream to it.
  *
@@ -123,21 +164,56 @@ async function shell(
   cluster: string,
   onExec: StreamResultsCb,
   onConnect: () => void,
-  onError: (message?: string) => void
+  onError: (message?: string) => void,
+  disabledMessage: string,
+  signal: AbortSignal
 ) {
+  await waitForClusterSettingsReadiness(cluster, signal);
+  if (signal.aborted) {
+    return {};
+  }
+
   const clusterSettings = loadClusterSettings(cluster);
-  const config = clusterSettings.nodeShellTerminal;
-  const defaultNamespace = store.getState().config.defaultNodeShellNamespace;
-  const defaultImage = store.getState().config.defaultNodeShellImage;
-  const linuxImage = config?.linuxImage || defaultImage || DEFAULT_NODE_SHELL_LINUX_IMAGE;
-  const namespace = config?.namespace || defaultNamespace || DEFAULT_NODE_SHELL_NAMESPACE;
+  const { config, adminSettings } = store.getState();
+  const { linuxImage, namespace, isEnabled } = resolveNodeShellSettings(
+    cluster,
+    clusterSettings,
+    adminSettings,
+    config
+  );
+  if (!isEnabled) {
+    onError(disabledMessage);
+    return {};
+  }
   const podName = `node-debugger-${item.getName()}-${uniqueString()}`;
   const kubePod = shellPod(podName, namespace, item.getName(), linuxImage);
+  if (signal.aborted) {
+    return {};
+  }
+  let createdPod: KubePod | undefined;
   try {
-    await apply(kubePod, cluster);
+    createdPod = await apply(kubePod, cluster);
   } catch (e) {
+    if (signal.aborted) {
+      return {};
+    }
     console.error('Error:DebugNode: creating pod', e);
     onError(e instanceof Error ? e.message : undefined);
+    return {};
+  }
+  if (signal.aborted) {
+    const createdNamespace = createdPod?.metadata?.namespace || namespace;
+    const createdName = createdPod?.metadata?.name || podName;
+    try {
+      await remove(
+        `/api/v1/namespaces/${encodeURIComponent(createdNamespace)}/pods/${encodeURIComponent(
+          createdName
+        )}`,
+        { cluster }
+      );
+    } catch (e) {
+      console.error('Error:DebugNode: cleaning up cancelled pod', e);
+    }
     return {};
   }
   const tty = true;
@@ -168,13 +244,14 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   const [terminalContainerRef, setTerminalContainerRef] = useState<HTMLElement | null>(null);
   const exitSentRef = useRef(false);
   const pendingExitRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const { t } = useTranslation(['translation']);
   const { enqueueSnackbar } = useSnackbar();
 
   const { xtermRef, streamRef, send } = useTerminalStream({
     containerRef: terminalContainerRef,
     connectStream: async (onDataCallback, onConnect) => {
-      const cluster = getCluster();
+      const cluster = item.cluster || getCluster();
       if (!cluster) {
         const message = t('translation|No cluster selected');
         enqueueSnackbar(message, { variant: 'error' });
@@ -183,6 +260,10 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
           initialMessage: `${t('translation|Error')}: ${message}`,
         };
       }
+
+      abortControllerRef.current?.abort();
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
 
       xtermRef.current?.xterm.writeln('Trying to open a shell');
       const { stream } = await shell(
@@ -196,7 +277,9 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
             variant: 'error',
           });
           xtermRef.current?.xterm.writeln(`\r\n${t('translation|Error')}: ${message}\r\n`);
-        }
+        },
+        t('translation|Node shells are disabled in settings'),
+        abortController.signal
       );
       return {
         stream,
@@ -242,6 +325,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   };
 
   function wrappedOnClose() {
+    abortControllerRef.current?.abort();
     requestShellExit('dialog-close');
     if (onClose) {
       onClose();
@@ -310,6 +394,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
 
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      abortControllerRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

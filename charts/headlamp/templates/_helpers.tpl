@@ -6,6 +6,115 @@ Expand the name of the chart.
 {{- end }}
 
 {{/*
+Build the name of the administrator settings ConfigMap.
+*/}}
+{{- define "headlamp.adminSettingsName" -}}
+{{- printf "%s-admin-settings" (include "headlamp.fullname" . | trunc 48 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+Build the admin settings document. Per-plugin settings in pluginsManager configuration
+act as defaults; explicit config.settings values take precedence.
+*/}}
+{{- define "headlamp.adminSettings" -}}
+{{- $settings := deepCopy (.Values.config.settings | default dict) -}}
+{{- $defaults := deepCopy (get $settings "defaults" | default dict) -}}
+{{- $pluginDefaults := deepCopy (get $defaults "plugins" | default dict) -}}
+{{- if .Values.pluginsManager.enabled -}}
+  {{- $managerConfig := .Values.pluginsManager.config | default (fromYaml (.Values.pluginsManager.configContent | default "{}")) -}}
+  {{- range ($managerConfig.plugins | default list) -}}
+    {{- if .settings -}}
+      {{- if not (kindIs "map" .settings) -}}
+        {{- fail (printf "pluginsManager plugin %q settings must be a mapping" (.name | default "")) -}}
+      {{- end -}}
+      {{- $settingsName := .settingsName | default .name -}}
+      {{- $explicit := dict -}}
+      {{- if hasKey $pluginDefaults $settingsName -}}
+        {{- $rawExplicit := index $pluginDefaults $settingsName -}}
+        {{- if and (not (kindIs "invalid" $rawExplicit)) (not (kindIs "map" $rawExplicit)) -}}
+          {{- fail (printf "config.settings.defaults.plugins.%s must be a mapping" $settingsName) -}}
+        {{- end -}}
+        {{- if kindIs "map" $rawExplicit -}}
+          {{- $explicit = deepCopy $rawExplicit -}}
+        {{- end -}}
+      {{- end -}}
+      {{- $managerWrapped := hasKey .settings "$value" -}}
+      {{- $explicitWrapped := hasKey $explicit "$value" -}}
+      {{- if and $managerWrapped $explicitWrapped -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- range $key, $value := $explicit -}}
+          {{- if ne $key "$value" -}}
+            {{- $_ := set $merged $key $value -}}
+          {{- end -}}
+        {{- end -}}
+        {{- $mgrVal := index .settings "$value" -}}
+        {{- $expVal := index $explicit "$value" -}}
+        {{- if and (kindIs "map" $mgrVal) (kindIs "map" $expVal) -}}
+          {{- $mergedVal := deepCopy $mgrVal -}}
+          {{- range $key, $value := $expVal -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- else -}}
+          {{- $_ := set $merged "$value" $expVal -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else if $explicitWrapped -}}
+        {{- $merged := deepCopy $explicit -}}
+        {{- $expVal := index $explicit "$value" -}}
+        {{- if kindIs "map" $expVal -}}
+          {{- $mergedVal := deepCopy .settings -}}
+          {{- range $key, $value := $expVal -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else if $managerWrapped -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- $mgrVal := index .settings "$value" -}}
+        {{- if kindIs "map" $mgrVal -}}
+          {{- $mergedVal := deepCopy $mgrVal -}}
+          {{- range $key, $value := $explicit -}}
+            {{- $_ := set $mergedVal $key $value -}}
+          {{- end -}}
+          {{- $_ := set $merged "$value" $mergedVal -}}
+        {{- else if $explicit -}}
+          {{- $merged = $explicit -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- else -}}
+        {{- $merged := deepCopy .settings -}}
+        {{- range $key, $value := $explicit -}}
+          {{- $_ := set $merged $key $value -}}
+        {{- end -}}
+        {{- $_ := set $pluginDefaults $settingsName $merged -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $pluginDefaults -}}
+  {{- $_ := set $defaults "plugins" $pluginDefaults -}}
+{{- end -}}
+{{- if $defaults -}}
+  {{- $_ := set $settings "defaults" $defaults -}}
+{{- end -}}
+{{- toJson $settings -}}
+{{- end }}
+
+{{/*
+Return the plugin manager configuration as YAML. Structured config takes
+precedence over the legacy configContent string.
+*/}}
+{{- define "headlamp.pluginsManagerConfig" -}}
+{{- if .Values.pluginsManager.config -}}
+{{- toYaml .Values.pluginsManager.config -}}
+{{- else -}}
+{{- .Values.pluginsManager.configContent -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create a default fully qualified app name.
 We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
 If release name contains chart name it will be used as a full name.

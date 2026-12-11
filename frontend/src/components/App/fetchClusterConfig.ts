@@ -97,8 +97,21 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     });
     dispatch(setConfig({ ...configToStore, clusters: mergedClusters }));
   }
-  if (config?.adminSettings) {
-    dispatch(setAdminSettings(parseAdminSettings(config.adminSettings)));
+  const nextAdminSettings = parseAdminSettings(config?.adminSettings ?? {});
+  const currentAdminSettings = store.getState().adminSettings;
+  if (
+    !isEqual(
+      {
+        defaults: currentAdminSettings.defaults,
+        display: currentAdminSettings.display,
+        clusterDefinedSettings: currentAdminSettings.clusterDefinedSettings,
+        clusterDefined: currentAdminSettings.clusterDefined,
+        sources: currentAdminSettings.sources,
+      },
+      nextAdminSettings
+    )
+  ) {
+    dispatch(setAdminSettings(nextAdminSettings));
   }
   dispatch(
     applyBackendThemeConfig({
