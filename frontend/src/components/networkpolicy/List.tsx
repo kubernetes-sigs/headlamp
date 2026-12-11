@@ -35,10 +35,15 @@ export function NetworkPolicyList() {
           gridTemplate: 'auto',
           label: t('translation|Type'),
           getValue: networkpolicy => {
+            const policyTypes = networkpolicy.jsonData?.spec?.policyTypes ?? [];
             const isIngressAvailable =
-              networkpolicy.jsonData.spec.ingress && networkpolicy.jsonData.spec.ingress.length > 0;
+              policyTypes.includes('Ingress') ||
+              (networkpolicy.jsonData?.spec?.ingress &&
+                networkpolicy.jsonData.spec.ingress.length > 0);
             const isEgressAvailable =
-              networkpolicy.jsonData.spec.egress && networkpolicy.jsonData.spec.egress.length > 0;
+              policyTypes.includes('Egress') ||
+              (networkpolicy.jsonData?.spec?.egress &&
+                networkpolicy.jsonData.spec.egress.length > 0);
             return isIngressAvailable && isEgressAvailable
               ? 'Ingress and Egress'
               : isIngressAvailable
