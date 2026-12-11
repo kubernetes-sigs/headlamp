@@ -1297,6 +1297,7 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Node Affinity": "",
   "Controlled Resources": "Sumber Daya Terkontrol",
   "Controlled Values": "Nilai Terkontrol",
   "Min Allowed": "Menit Diizinkan",

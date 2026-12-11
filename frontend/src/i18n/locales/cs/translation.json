@@ -1333,6 +1333,7 @@
   "No StorageClass (static provisioning)": "",
   "Specify StorageClass": "",
   "Enter a StorageClass name": "",
+  "Node Affinity": "",
   "Controlled Resources": "Řízené prostředky",
   "Controlled Values": "Řízené hodnoty",
   "Min Allowed": "Minimální povolený počet",

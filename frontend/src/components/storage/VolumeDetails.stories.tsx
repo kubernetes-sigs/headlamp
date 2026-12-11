@@ -16,6 +16,7 @@
 
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
+import { KubePersistentVolume } from '../../lib/k8s/persistentVolume';
 import { API_BASE, TestContext } from '../../test';
 import { BASE_PV } from './storyHelper';
 import Details from './VolumeDetails';
@@ -79,6 +80,54 @@ WithCsiSource.parameters = {
               },
             },
           })
+        ),
+        http.get(`${API_BASE}/api/v1/persistentvolumes`, () => HttpResponse.error()),
+        http.get(`${API_BASE}/api/v1/namespaces/default/events`, () =>
+          HttpResponse.json({
+            kind: 'EventList',
+            items: [],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
+
+// A CSI volume that can only be used from the nodes its node affinity selects,
+// and was provisioned with a VolumeAttributesClass (which needs a CSI volume).
+const TOPOLOGY_PV: KubePersistentVolume = {
+  ...BASE_PV,
+  spec: {
+    ...BASE_PV.spec,
+    csi: { driver: 'hostpath.csi.k8s.io', volumeHandle: 'vol-1234' },
+    mountOptions: ['noatime', 'nodiratime'],
+    volumeAttributesClassName: 'gold',
+    nodeAffinity: {
+      required: {
+        nodeSelectorTerms: [
+          {
+            matchExpressions: [
+              { key: 'kubernetes.io/hostname', operator: 'In', values: ['node-1', 'node-2'] },
+              { key: 'disk-count', operator: 'Gt', values: ['3'] },
+            ],
+          },
+          {
+            matchFields: [{ key: 'metadata.name', operator: 'In', values: ['node-3'] }],
+          },
+        ],
+      },
+    },
+  },
+};
+
+export const WithNodeAffinityAndMountOptions = Template.bind({});
+WithNodeAffinityAndMountOptions.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/persistentvolumes/my-pv`, () =>
+          HttpResponse.json(TOPOLOGY_PV)
         ),
         http.get(`${API_BASE}/api/v1/persistentvolumes`, () => HttpResponse.error()),
         http.get(`${API_BASE}/api/v1/namespaces/default/events`, () =>
