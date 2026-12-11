@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { configureStore } from '@reduxjs/toolkit';
 import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
@@ -893,6 +894,53 @@ describe('PluginSettingsAPI', () => {
             params: { type: 'object' },
           },
         ],
+      });
+    });
+
+    it('does not throw in useValidated when plugins or adminSettings slices are absent from the Redux store', () => {
+      const emptyStore = configureStore({ reducer: {} });
+      const emptyWrapper = ({ children }: { children: ReactNode }) =>
+        createElement(Provider, { store: emptyStore, children });
+
+      const { result: emptyResult } = renderHook(
+        () => PluginSettingsAPI.useValidated<{ enabled: boolean }>(PLUGIN),
+        { wrapper: emptyWrapper }
+      );
+      expect(emptyResult.current).toMatchObject({
+        valid: false,
+        errors: [{ keyword: 'schema' }],
+      });
+
+      const pluginsOnlyStore = configureStore({
+        reducer: {
+          plugins: () => ({
+            pluginSettings: [
+              {
+                name: PLUGIN,
+                isLoaded: true,
+                description: '',
+                homepage: '',
+                headlamp: {
+                  settingsSchema: {
+                    type: 'object',
+                    properties: { enabled: { type: 'boolean', default: true } },
+                  },
+                },
+              },
+            ],
+          }),
+        },
+      });
+      const pluginsOnlyWrapper = ({ children }: { children: ReactNode }) =>
+        createElement(Provider, { store: pluginsOnlyStore, children });
+
+      const { result: partialResult } = renderHook(
+        () => PluginSettingsAPI.useValidated<{ enabled: boolean }>(PLUGIN),
+        { wrapper: pluginsOnlyWrapper }
+      );
+      expect(partialResult.current).toMatchObject({
+        valid: true,
+        value: { enabled: true },
       });
     });
   });

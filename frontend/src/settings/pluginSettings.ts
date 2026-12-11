@@ -17,7 +17,11 @@
 import { useMemo } from 'react';
 import { shallowEqual, useSelector } from 'react-redux';
 import store, { type RootState } from '../redux/stores/store';
-import type { AdminSettingsState, SettingSource } from './adminSettingsSlice';
+import {
+  type AdminSettingsState,
+  initialAdminSettingsState,
+  type SettingSource,
+} from './adminSettingsSlice';
 import {
   createPluginSettingsValidator,
   type PluginSettingsSchema,
@@ -39,13 +43,16 @@ export interface PluginSettingsValidatedOptions {
   candidate?: unknown;
 }
 
-type PluginSettingsValidationState = Pick<RootState, 'plugins' | 'pluginConfigs' | 'adminSettings'>;
+type PluginSettingsValidationState = Partial<
+  Pick<RootState, 'plugins' | 'pluginConfigs' | 'adminSettings'>
+>;
 
 function getPluginSchema(
   state: PluginSettingsValidationState,
   pluginName: string
 ): PluginSettingsSchema | undefined {
-  const matches = state.plugins.pluginSettings.filter(plugin => plugin.name === pluginName);
+  const pluginSettings = state.plugins?.pluginSettings ?? [];
+  const matches = pluginSettings.filter(plugin => plugin.name === pluginName);
   const loaded = matches.find(plugin => plugin.isLoaded === true);
   if (loaded) {
     return loaded.headlamp?.settingsSchema;
@@ -120,7 +127,7 @@ function resolveEffectiveObject(
   inheritedLock: 'hidden' | 'disabled' | undefined
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-  const adminSettings = state.adminSettings;
+  const adminSettings = state.adminSettings ?? initialAdminSettingsState;
   const hasAdminDefaults = adminSettings.defaults !== null;
   const currentPath = joinSettingsPath(...segments);
   const currentDisplay = hasAdminDefaults ? getDisplayMode(adminSettings, currentPath) : undefined;
@@ -243,11 +250,12 @@ function effectiveCandidate(
 ): Record<string, unknown> {
   const pluginPath = joinSettingsPath(pluginName);
   const adminPluginPath = joinSettingsPath('plugins', pluginName);
+  const adminSettings = state.adminSettings ?? initialAdminSettingsState;
   const userObj = getNestedValue(state.pluginConfigs, pluginPath);
-  const adminObj = getNestedValue(state.adminSettings.defaults, adminPluginPath);
+  const adminObj = getNestedValue(adminSettings.defaults, adminPluginPath);
   const clusterObj = clusterName
     ? getNestedValue(
-        getNestedValue(state.adminSettings.clusterSettings, joinSettingsPath(clusterName)),
+        getNestedValue(adminSettings.clusterSettings, joinSettingsPath(clusterName)),
         adminPluginPath
       )
     : undefined;
@@ -298,7 +306,7 @@ function findMalformedRoot<T>(
 ): PluginSettingsValueResult<T> | undefined {
   const pluginPath = joinSettingsPath(pluginName);
   const adminPluginPath = joinSettingsPath('plugins', pluginName);
-  const adminSettings = state.adminSettings;
+  const adminSettings = state.adminSettings ?? initialAdminSettingsState;
   const hasAdminDefaults = adminSettings.defaults !== null;
   const rootDisplay = hasAdminDefaults ? getDisplayMode(adminSettings, adminPluginPath) : undefined;
   const rootLocked = rootDisplay === 'hidden' || rootDisplay === 'disabled';
@@ -469,7 +477,7 @@ export const PluginSettingsAPI = {
    */
   get(pluginName: string, key: string, clusterName?: string): any {
     const state = store.getState();
-    const adminSettings = state.adminSettings;
+    const adminSettings = state.adminSettings ?? initialAdminSettingsState;
     const path = joinSettingsPath('plugins', pluginName, key);
     const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
 
@@ -505,7 +513,7 @@ export const PluginSettingsAPI = {
   isHidden(pluginName: string, key: string): boolean {
     const state = store.getState();
     const path = joinSettingsPath('plugins', pluginName, key);
-    return getDisplayMode(state.adminSettings, path) === 'hidden';
+    return getDisplayMode(state.adminSettings ?? null, path) === 'hidden';
   },
 
   /**
@@ -514,7 +522,7 @@ export const PluginSettingsAPI = {
   isDisabled(pluginName: string, key: string): boolean {
     const state = store.getState();
     const path = joinSettingsPath('plugins', pluginName, key);
-    return getDisplayMode(state.adminSettings, path) === 'disabled';
+    return getDisplayMode(state.adminSettings ?? null, path) === 'disabled';
   },
 
   /**
@@ -522,7 +530,7 @@ export const PluginSettingsAPI = {
    */
   getSource(pluginName: string, key: string, clusterName?: string): SettingSource {
     const state = store.getState();
-    const adminSettings = state.adminSettings;
+    const adminSettings = state.adminSettings ?? initialAdminSettingsState;
     const path = joinSettingsPath('plugins', pluginName, key);
     const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
 
@@ -535,13 +543,11 @@ export const PluginSettingsAPI = {
    */
   getAdminDefault(pluginName: string, key: string): any {
     const state = store.getState();
-    if (!state.adminSettings.defaults) {
+    const adminSettings = state.adminSettings ?? initialAdminSettingsState;
+    if (!adminSettings.defaults) {
       return undefined;
     }
-    return getNestedValue(
-      state.adminSettings.defaults,
-      joinSettingsPath('plugins', pluginName, key)
-    );
+    return getNestedValue(adminSettings.defaults, joinSettingsPath('plugins', pluginName, key));
   },
 
   /**
@@ -549,8 +555,9 @@ export const PluginSettingsAPI = {
    */
   getClusterSetting(pluginName: string, key: string, clusterName: string): any {
     const state = store.getState();
-    const clusterData = Object.hasOwn(state.adminSettings.clusterSettings, clusterName)
-      ? state.adminSettings.clusterSettings[clusterName]
+    const adminSettings = state.adminSettings ?? initialAdminSettingsState;
+    const clusterData = Object.hasOwn(adminSettings.clusterSettings, clusterName)
+      ? adminSettings.clusterSettings[clusterName]
       : undefined;
     if (!clusterData) {
       return undefined;
