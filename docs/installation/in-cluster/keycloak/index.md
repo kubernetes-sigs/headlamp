@@ -178,6 +178,24 @@ kubectl port-forward svc/headlamp-oidc 4466:80 -n headlamp
 ![Headlamp access](./headlamp-access2.jpg)
 ![Headlamp access](./headlamp-access3.jpg)
 
+## Troubleshoot a return to the sign-in screen
+
+Keycloak can complete sign-in even if the Kubernetes API server rejects the
+token it issues. If Headlamp returns to the sign-in screen, check the API
+server's authentication logs for the request that failed.
+
+- **401 Unauthorized:** Check that Headlamp's `config.oidc.issuerURL` matches
+  the issuer trusted by the API server, including the Keycloak realm. In
+  this guide's setup, use the same Keycloak client ID for
+  `config.oidc.clientID` and the API server's `--oidc-client-id` so the
+  ID token has the expected audience.
+- **403 Forbidden for your signed-in user:** Check Kubernetes RBAC for the
+  username and groups that the API server derives from the token. Grant the
+  permissions the user needs for their resources.
+
+See [Kubernetes OIDC authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#openid-connect-tokens)
+for the API server's issuer, audience, and claim requirements.
+
 ## Conclusion
 
 In this tutorial, we've set up Headlamp within a Kubernetes cluster and integrated it with OIDC (OpenID Connect) authentication provided by Keycloak. By following the steps outlined in this guide, you've successfully configured Headlamp to enhance your Kubernetes cluster management.
