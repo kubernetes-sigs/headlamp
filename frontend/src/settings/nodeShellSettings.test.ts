@@ -105,4 +105,44 @@ describe('node shell runtime settings', () => {
     expect(resolveNodeShellSettings('prod', {}, admin, config).namespace).toBe('cluster-shells');
     expect(resolveNodeShellSettings('dev', {}, admin, config).namespace).toBe('admin-shells');
   });
+
+  it('enforces parent nodeShellTerminal $display and $clusterDefined locks on leaf fields', () => {
+    const admin = applyAdminSettings(
+      parseAdminSettings({
+        clusterDefinedSettings: ['*'],
+        defaults: {
+          clusters: {
+            '*': {
+              nodeShellTerminal: {
+                $value: {
+                  isEnabled: false,
+                  namespace: 'locked-ns',
+                  linuxImage: 'corp.io/safe:1',
+                },
+                $display: 'disabled',
+                $clusterDefined: [],
+              },
+            },
+          },
+        },
+      }),
+      {
+        clusterSettings: {
+          dev: {
+            nodeShellTerminal: {
+              isEnabled: true,
+              namespace: 'kube-system',
+              linuxImage: 'evil/shell:latest',
+            },
+          },
+        },
+      }
+    );
+
+    expect(resolveNodeShellSettings('dev', user, admin, config)).toEqual({
+      linuxImage: 'corp.io/safe:1',
+      namespace: 'locked-ns',
+      isEnabled: false,
+    });
+  });
 });

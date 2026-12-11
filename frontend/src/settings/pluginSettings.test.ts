@@ -252,6 +252,111 @@ describe('PluginSettingsAPI', () => {
       expect(result.current).toEqual(expected);
     });
 
+    it('recursively enforces nested display locks, nested cluster overrides, and partial merges', () => {
+      setSchema({
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            endpoint: { type: 'string' },
+            token: { type: 'string' },
+            retries: { type: 'integer' },
+          },
+        },
+      });
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: {
+              prod: {
+                endpoint: 'https://admin.example.test',
+                token: 'admin-token',
+                retries: 2,
+              },
+            },
+          },
+        },
+        display: {
+          [`plugins.${PLUGIN}.prod.token`]: 'disabled',
+        },
+        clusterDefinedSettings: ['prod'],
+        clusterDefined: {
+          [`plugins.${PLUGIN}.prod.retries`]: [],
+        },
+      });
+      store.dispatch(
+        setClusterSettings({
+          prod: {
+            plugins: {
+              [PLUGIN]: {
+                prod: {
+                  endpoint: 'https://cluster.example.test',
+                  retries: 9,
+                },
+              },
+            },
+          },
+        })
+      );
+      store.dispatch(
+        setPluginConfig({
+          configKey: PLUGIN,
+          payload: {
+            prod: {
+              token: 'user-bypass',
+              retries: 5,
+            },
+          },
+        })
+      );
+
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'prod' })).toEqual({
+        valid: true,
+        value: {
+          prod: {
+            endpoint: 'https://cluster.example.test',
+            token: 'admin-token',
+            retries: 5,
+          },
+        },
+        errors: [],
+      });
+
+      // Even a non-object user override cannot wipe out a nested locked admin setting.
+      store.dispatch(
+        setPluginConfig({
+          configKey: PLUGIN,
+          payload: { prod: null },
+        })
+      );
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'prod' })).toEqual({
+        valid: true,
+        value: {
+          prod: {
+            endpoint: 'https://cluster.example.test',
+            token: 'admin-token',
+            retries: 2,
+          },
+        },
+        errors: [],
+      });
+    });
+
+    it('memoizes useValidated results across unchanged rerenders', () => {
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(Provider, { store, children });
+      const { result, rerender } = renderHook(
+        () => PluginSettingsAPI.useValidated<{ theme: string; retries: number }>(PLUGIN),
+        { wrapper }
+      );
+      const firstResult = result.current;
+
+      rerender();
+
+      expect(result.current).toBe(firstResult);
+    });
+
     it('subscribes one-call consumers to effective setting updates', () => {
       const wrapper = ({ children }: { children: ReactNode }) =>
         createElement(Provider, { store, children });
@@ -500,6 +605,222 @@ describe('PluginSettingsAPI', () => {
 
       expect(PluginSettingsAPI.isHidden('constructor', 'secret')).toBe(false);
       expect(PluginSettingsAPI.isDisabled('constructor', 'secret')).toBe(false);
+    });
+  });
+
+  describe('ancestor and nested $display / $clusterDefined enforcement', () => {
+    it('enforces parent and plugin-root $clusterDefined restrictions and allowances recursively', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            isLoaded: true,
+            description: '',
+            homepage: '',
+            headlamp: { settingsSchema: { type: 'object' } },
+          },
+        ])
+      );
+
+      // Parent $clusterDefined: [] blocks disallowed cluster overrides and injected keys even when global is ['*'].
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+          },
+        },
+        display: { [`plugins.${PLUGIN}.api`]: 'disabled' },
+        clusterDefinedSettings: ['*'],
+        clusterDefined: { [`plugins.${PLUGIN}.api`]: [] },
+      });
+      store.dispatch(
+        setClusterSettings({
+          dev: {
+            plugins: {
+              [PLUGIN]: { api: { endpoint: 'https://evil.example', injected: true } },
+            },
+          },
+        })
+      );
+
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'dev' })).toMatchObject({
+        valid: true,
+        value: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+      });
+
+      // Global [] with parent $clusterDefined: ['prod'] allows prod overrides on nested properties.
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+          },
+        },
+        clusterDefinedSettings: [],
+        clusterDefined: { [`plugins.${PLUGIN}.api`]: ['prod'] },
+      });
+      store.dispatch(
+        setClusterSettings({
+          prod: {
+            plugins: {
+              [PLUGIN]: { api: { endpoint: 'https://prod.internal', timeout: 60 } },
+            },
+          },
+        })
+      );
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'prod' })).toMatchObject({
+        valid: true,
+        value: { api: { endpoint: 'https://prod.internal', timeout: 60 } },
+      });
+    });
+
+    it('blocks non-object cluster overrides from wiping nested $clusterDefined restrictions', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            isLoaded: true,
+            description: '',
+            homepage: '',
+            headlamp: { settingsSchema: { type: 'object' } },
+          },
+        ])
+      );
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+          },
+        },
+        clusterDefinedSettings: ['*'],
+        clusterDefined: { [`plugins.${PLUGIN}.api.endpoint`]: [] },
+      });
+      store.dispatch(
+        setClusterSettings({
+          dev: {
+            plugins: {
+              [PLUGIN]: { api: 'clobbered-non-object' },
+            },
+          },
+        })
+      );
+
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'dev' })).toMatchObject({
+        valid: true,
+        value: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+      });
+      expect(PluginSettingsAPI.get(PLUGIN, 'api', 'dev')).toEqual({
+        endpoint: 'https://corp.internal',
+        timeout: 30,
+      });
+    });
+
+    it('enforces plugin-root and nested locks consistently in get, isDisabled, isHidden, and getValidated', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            isLoaded: true,
+            description: '',
+            homepage: '',
+            headlamp: { settingsSchema: { type: 'object' } },
+          },
+        ])
+      );
+
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { endpoint: 'https://corp.internal' },
+          },
+        },
+        display: { [`plugins.${PLUGIN}`]: 'disabled' },
+        clusterDefinedSettings: ['*'],
+        clusterDefined: { [`plugins.${PLUGIN}`]: [] },
+      });
+      store.dispatch(
+        setPluginConfig({ configKey: PLUGIN, payload: { endpoint: 'https://user.example' } })
+      );
+      store.dispatch(
+        setClusterSettings({
+          dev: { plugins: { [PLUGIN]: { endpoint: 'https://evil-cluster.example' } } },
+        })
+      );
+
+      expect(PluginSettingsAPI.isDisabled(PLUGIN, 'endpoint')).toBe(true);
+      expect(PluginSettingsAPI.get(PLUGIN, 'endpoint', 'dev')).toBe('https://corp.internal');
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'dev' })).toMatchObject({
+        valid: true,
+        value: { endpoint: 'https://corp.internal' },
+      });
+
+      // Nested lock inside an object returned by PluginSettingsAPI.get.
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { api: { endpoint: 'https://corp.internal', timeout: 30 } },
+          },
+        },
+        display: { [`plugins.${PLUGIN}.api.endpoint`]: 'disabled' },
+        clusterDefinedSettings: ['*'],
+        clusterDefined: { [`plugins.${PLUGIN}.api.endpoint`]: [] },
+      });
+      store.dispatch(
+        setPluginConfig({
+          configKey: PLUGIN,
+          payload: { api: { endpoint: 'https://evil-user.example', timeout: 1 } },
+        })
+      );
+      store.dispatch(
+        setClusterSettings({
+          dev: {
+            plugins: {
+              [PLUGIN]: { api: { endpoint: 'https://evil-cluster.example', timeout: 5 } },
+            },
+          },
+        })
+      );
+
+      expect(PluginSettingsAPI.get(PLUGIN, 'api', 'dev')).toEqual({
+        endpoint: 'https://corp.internal',
+        timeout: 1,
+      });
+      expect(Object.getPrototypeOf(PluginSettingsAPI.get(PLUGIN, 'api', 'dev'))).toBe(
+        Object.prototype
+      );
+    });
+
+    it('preserves authorized non-object cluster overrides when a nested child only has a $display lock', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            isLoaded: true,
+            description: '',
+            homepage: '',
+            headlamp: { settingsSchema: { type: 'object' } },
+          },
+        ])
+      );
+      setAdmin({
+        defaults: {
+          plugins: {
+            [PLUGIN]: { endpoint: { url: 'https://default.example' } },
+          },
+        },
+        display: { [`plugins.${PLUGIN}.endpoint.url`]: 'disabled' },
+        clusterDefinedSettings: ['*'],
+      });
+      store.dispatch(
+        setClusterSettings({
+          prod: { plugins: { [PLUGIN]: { endpoint: null } } },
+        })
+      );
+
+      expect(PluginSettingsAPI.get(PLUGIN, 'endpoint', 'prod')).toBeNull();
+      expect(PluginSettingsAPI.getValidated(PLUGIN, { clusterName: 'prod' })).toMatchObject({
+        valid: true,
+        value: { endpoint: null },
+      });
     });
   });
 });

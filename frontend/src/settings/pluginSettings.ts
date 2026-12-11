@@ -17,7 +17,7 @@
 import { useMemo } from 'react';
 import { shallowEqual, useSelector } from 'react-redux';
 import store, { type RootState } from '../redux/stores/store';
-import type { SettingSource } from './adminSettingsSlice';
+import type { AdminSettingsState, SettingSource } from './adminSettingsSlice';
 import {
   createPluginSettingsValidator,
   type PluginSettingsSchema,
@@ -27,7 +27,12 @@ import {
   validatePluginSettings,
 } from './pluginSettingsValidation';
 import { joinSettingsPath } from './settingsPath';
-import { getNestedValue, resolveSettingValue } from './settingsResolution';
+import {
+  getDisplayMode,
+  getNestedValue,
+  isSettingClusterDefined,
+  resolveSettingValue,
+} from './settingsResolution';
 
 export interface PluginSettingsValidatedOptions {
   clusterName?: string;
@@ -48,8 +53,186 @@ function getPluginSchema(
   return matches.length === 1 ? matches[0].headlamp?.settingsSchema : undefined;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function ownKeys(value: unknown): string[] {
-  return value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
+  return isPlainObject(value) ? Object.keys(value) : [];
+}
+
+function hasNestedDisplayLock(display: AdminSettingsState['display'], pathPrefix: string): boolean {
+  const prefix = `${pathPrefix}.`;
+  return Object.entries(display).some(
+    ([key, mode]) => key.startsWith(prefix) && (mode === 'hidden' || mode === 'disabled')
+  );
+}
+
+function hasNestedClusterAllowance(
+  clusterDefined: AdminSettingsState['clusterDefined'],
+  pathPrefix: string,
+  clusterName: string
+): boolean {
+  const prefix = `${pathPrefix}.`;
+  return Object.entries(clusterDefined).some(
+    ([key, clusters]) =>
+      key.startsWith(prefix) &&
+      Array.isArray(clusters) &&
+      clusters.some(c => c === '*' || c === clusterName)
+  );
+}
+
+function hasNestedClusterRestriction(
+  clusterDefined: AdminSettingsState['clusterDefined'],
+  pathPrefix: string,
+  clusterName: string
+): boolean {
+  const prefix = `${pathPrefix}.`;
+  return Object.entries(clusterDefined).some(
+    ([key, clusters]) =>
+      key.startsWith(prefix) &&
+      Array.isArray(clusters) &&
+      !clusters.some(c => c === '*' || c === clusterName)
+  );
+}
+
+function resolveSchemaChild(schemaNode: unknown, key: string): unknown {
+  if (!isPlainObject(schemaNode)) {
+    return undefined;
+  }
+  if (isPlainObject(schemaNode.properties) && Object.hasOwn(schemaNode.properties, key)) {
+    return schemaNode.properties[key];
+  }
+  if (isPlainObject(schemaNode.additionalProperties)) {
+    return schemaNode.additionalProperties;
+  }
+  return undefined;
+}
+
+function resolveEffectiveObject(
+  state: PluginSettingsValidationState,
+  segments: string[],
+  userObj: unknown,
+  adminObj: unknown,
+  clusterObj: unknown,
+  schemaNode: unknown,
+  clusterName: string | undefined,
+  inheritedLock: 'hidden' | 'disabled' | undefined
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  const adminSettings = state.adminSettings;
+  const hasAdminDefaults = adminSettings.defaults !== null;
+  const currentPath = joinSettingsPath(...segments);
+  const currentDisplay = hasAdminDefaults ? getDisplayMode(adminSettings, currentPath) : undefined;
+  const activeLock =
+    inheritedLock ??
+    (currentDisplay === 'hidden' || currentDisplay === 'disabled' ? currentDisplay : undefined);
+
+  const keys = new Set<string>([
+    ...(!activeLock ? ownKeys(userObj) : []),
+    ...(hasAdminDefaults ? ownKeys(adminObj) : []),
+    ...(hasAdminDefaults && clusterName ? ownKeys(clusterObj) : []),
+    ...(isPlainObject(schemaNode) ? ownKeys(schemaNode.properties) : []),
+  ]);
+
+  for (const key of keys) {
+    const childSegments = [...segments, key];
+    const childPath = joinSettingsPath(...childSegments);
+    const childDisplay = hasAdminDefaults ? getDisplayMode(adminSettings, childPath) : undefined;
+    const childLock =
+      activeLock ??
+      (childDisplay === 'hidden' || childDisplay === 'disabled' ? childDisplay : undefined);
+
+    const rawUser =
+      isPlainObject(userObj) && Object.hasOwn(userObj, key) ? userObj[key] : undefined;
+    const rawAdmin =
+      hasAdminDefaults && isPlainObject(adminObj) && Object.hasOwn(adminObj, key)
+        ? adminObj[key]
+        : undefined;
+    const rawCluster =
+      hasAdminDefaults && clusterName && isPlainObject(clusterObj) && Object.hasOwn(clusterObj, key)
+        ? clusterObj[key]
+        : undefined;
+
+    const clusterAllowedHere = Boolean(
+      hasAdminDefaults &&
+        clusterName &&
+        isSettingClusterDefined(adminSettings, childPath, clusterName)
+    );
+    const effectiveUser = childLock ? undefined : rawUser;
+    const effectiveCluster = clusterAllowedHere ? rawCluster : undefined;
+
+    const hasNestedLock =
+      hasAdminDefaults && hasNestedDisplayLock(adminSettings.display, childPath);
+    const hasNestedClusterAllow = Boolean(
+      hasAdminDefaults &&
+        clusterName &&
+        hasNestedClusterAllowance(adminSettings.clusterDefined, childPath, clusterName)
+    );
+    const hasNestedClusterDeny = Boolean(
+      hasAdminDefaults &&
+        clusterName &&
+        hasNestedClusterRestriction(adminSettings.clusterDefined, childPath, clusterName)
+    );
+    const userBlockedByNestedLock =
+      effectiveUser !== undefined && !isPlainObject(effectiveUser) && hasNestedLock;
+    const effectiveUserOrBlocked = userBlockedByNestedLock ? undefined : effectiveUser;
+    const highestValue =
+      effectiveUserOrBlocked !== undefined
+        ? effectiveUserOrBlocked
+        : effectiveCluster !== undefined
+        ? effectiveCluster
+        : rawAdmin;
+
+    const clusterBlockedByNestedDeny =
+      effectiveUserOrBlocked === undefined &&
+      effectiveCluster !== undefined &&
+      !isPlainObject(effectiveCluster) &&
+      hasNestedClusterDeny &&
+      isPlainObject(rawAdmin);
+
+    const shouldRecurse =
+      isPlainObject(highestValue) ||
+      clusterBlockedByNestedDeny ||
+      (highestValue === undefined && hasNestedClusterAllow && isPlainObject(rawCluster));
+
+    let resolvedValue: unknown;
+    if (shouldRecurse) {
+      const childClusterObj =
+        (clusterAllowedHere || hasNestedClusterAllow) && isPlainObject(rawCluster)
+          ? rawCluster
+          : undefined;
+      const merged = resolveEffectiveObject(
+        state,
+        childSegments,
+        isPlainObject(effectiveUserOrBlocked) ? effectiveUserOrBlocked : undefined,
+        isPlainObject(rawAdmin) ? rawAdmin : undefined,
+        childClusterObj,
+        resolveSchemaChild(schemaNode, key),
+        clusterName,
+        childLock
+      );
+      const hasExplicitObject =
+        isPlainObject(effectiveUserOrBlocked) ||
+        isPlainObject(effectiveCluster) ||
+        isPlainObject(rawAdmin);
+      if (Object.keys(merged).length > 0 || hasExplicitObject) {
+        resolvedValue = merged;
+      }
+    } else {
+      resolvedValue = highestValue;
+    }
+
+    if (resolvedValue !== undefined) {
+      Object.defineProperty(result, key, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: resolvedValue,
+      });
+    }
+  }
+  return result;
 }
 
 function effectiveCandidate(
@@ -58,47 +241,27 @@ function effectiveCandidate(
   schema: PluginSettingsSchema,
   clusterName?: string
 ): Record<string, unknown> {
-  const result = Object.create(null) as Record<string, unknown>;
   const pluginPath = joinSettingsPath(pluginName);
   const adminPluginPath = joinSettingsPath('plugins', pluginName);
-  const keys = new Set([
-    ...ownKeys(getNestedValue(state.pluginConfigs, pluginPath)),
-    ...ownKeys(getNestedValue(state.adminSettings.defaults, adminPluginPath)),
-    ...ownKeys(
-      clusterName
-        ? getNestedValue(
-            getNestedValue(state.adminSettings.clusterSettings, joinSettingsPath(clusterName)),
-            adminPluginPath
-          )
-        : undefined
-    ),
-  ]);
-  if (typeof schema === 'object' && schema !== null) {
-    for (const key of ownKeys(schema.properties)) {
-      keys.add(key);
-    }
-  }
+  const userObj = getNestedValue(state.pluginConfigs, pluginPath);
+  const adminObj = getNestedValue(state.adminSettings.defaults, adminPluginPath);
+  const clusterObj = clusterName
+    ? getNestedValue(
+        getNestedValue(state.adminSettings.clusterSettings, joinSettingsPath(clusterName)),
+        adminPluginPath
+      )
+    : undefined;
 
-  for (const key of keys) {
-    const path = joinSettingsPath('plugins', pluginName, key);
-    const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
-    const { value } = resolveSettingValue(
-      path,
-      userValue,
-      undefined,
-      state.adminSettings,
-      clusterName
-    );
-    if (value !== undefined) {
-      Object.defineProperty(result, key, {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value,
-      });
-    }
-  }
-  return result;
+  return resolveEffectiveObject(
+    state,
+    ['plugins', pluginName],
+    userObj,
+    adminObj,
+    clusterObj,
+    schema,
+    clusterName,
+    undefined
+  );
 }
 
 function compactResult<T>(result: PluginSettingsValidationResult<T>): PluginSettingsValueResult<T> {
@@ -220,7 +383,11 @@ export const PluginSettingsAPI = {
       () => (schema === undefined ? undefined : createPluginSettingsValidator<T>(schema)),
       [schema]
     );
-    return validatedSettings<T>(state, pluginName, options, validator);
+    const { clusterName, candidate } = options;
+    return useMemo(
+      () => validatedSettings<T>(state, pluginName, { clusterName, candidate }, validator),
+      [state, pluginName, clusterName, candidate, validator]
+    );
   },
 
   /**
@@ -239,6 +406,28 @@ export const PluginSettingsAPI = {
     const userValue = getNestedValue(state.pluginConfigs, joinSettingsPath(pluginName, key));
 
     const { value } = resolveSettingValue(path, userValue, undefined, adminSettings, clusterName);
+    if (adminSettings.defaults !== null) {
+      const adminDefault = getNestedValue(adminSettings.defaults, path);
+      const clusterValue = clusterName
+        ? getNestedValue(
+            getNestedValue(adminSettings.clusterSettings, joinSettingsPath(clusterName)),
+            path
+          )
+        : undefined;
+      if (
+        isPlainObject(value) ||
+        (userValue !== undefined &&
+          !isPlainObject(userValue) &&
+          hasNestedDisplayLock(adminSettings.display, path) &&
+          (isPlainObject(adminDefault) || isPlainObject(clusterValue))) ||
+        (Boolean(clusterName) &&
+          hasNestedClusterRestriction(adminSettings.clusterDefined, path, clusterName!) &&
+          isPlainObject(adminDefault))
+      ) {
+        const resolved = effectiveCandidate(state, pluginName, true, clusterName);
+        return Object.hasOwn(resolved, key) ? resolved[key] : value;
+      }
+    }
     return value;
   },
 
@@ -248,10 +437,7 @@ export const PluginSettingsAPI = {
   isHidden(pluginName: string, key: string): boolean {
     const state = store.getState();
     const path = joinSettingsPath('plugins', pluginName, key);
-    return (
-      Object.hasOwn(state.adminSettings.display, path) &&
-      state.adminSettings.display[path] === 'hidden'
-    );
+    return getDisplayMode(state.adminSettings, path) === 'hidden';
   },
 
   /**
@@ -260,10 +446,7 @@ export const PluginSettingsAPI = {
   isDisabled(pluginName: string, key: string): boolean {
     const state = store.getState();
     const path = joinSettingsPath('plugins', pluginName, key);
-    return (
-      Object.hasOwn(state.adminSettings.display, path) &&
-      state.adminSettings.display[path] === 'disabled'
-    );
+    return getDisplayMode(state.adminSettings, path) === 'disabled';
   },
 
   /**

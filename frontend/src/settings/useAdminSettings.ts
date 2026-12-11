@@ -20,7 +20,7 @@ import type { ConfigState } from '../redux/configSlice';
 import { builtInSettings } from '../redux/configSlice';
 import { useTypedSelector } from '../redux/hooks';
 import type { RootState } from '../redux/stores/store';
-import { getNestedValue, resolveSettingValue } from './settingsResolution';
+import { getDisplayMode, getNestedValue, resolveSettingValue } from './settingsResolution';
 
 const noUserSettings: Partial<ConfigState['settings']> = {};
 
@@ -75,7 +75,7 @@ export function useSetting<T = any>(
       adminSettings,
       clusterName
     );
-    const mode = adminSettings?.display[path];
+    const mode = getDisplayMode(adminSettings, path);
     return {
       value: value as T | undefined,
       hidden: mode === 'hidden',
