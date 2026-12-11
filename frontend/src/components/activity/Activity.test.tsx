@@ -17,6 +17,7 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
+import { useHistory } from 'react-router-dom';
 import { createMuiTheme } from '../../lib/themes';
 import { setDetailDrawerEnabled, setSelectedResource } from '../../redux/drawerModeSlice';
 import store from '../../redux/stores/store';
@@ -1623,5 +1624,98 @@ describe('Activity theme', () => {
       view.unmount();
       Activity.reset();
     }
+  });
+});
+
+describe('Activity overview grid layout', () => {
+  beforeEach(() => {
+    Activity.reset();
+  });
+
+  it('applies overview grid dimensions and restores styles when exiting overview', () => {
+    Activity.launch({ id: 'ov-1', content: 'One', location: 'window', title: 'One' });
+    render(
+      <>
+        <div id="main" />
+        <TestContext>
+          <ActivitiesRenderer />
+        </TestContext>
+      </>
+    );
+    const mainEl = document.getElementById('main') as HTMLElement;
+    vi.spyOn(mainEl, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 980,
+      bottom: 800,
+      width: 980,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const activityEl = screen.getByRole('complementary').firstElementChild as HTMLElement;
+
+    fireEvent.click(screen.getByLabelText('Overview'));
+    expect(activityEl.style.width).toBe('300px');
+    expect(activityEl.style.height).toBe('136px');
+    expect(activityEl.style.transform).toBe('translate(20px, 20px)');
+
+    // Exiting overview restores the previous inline styles.
+    fireEvent.click(screen.getByLabelText('Overview'));
+    expect(activityEl.style.width).toBe('');
+    expect(activityEl.style.height).toBe('');
+  });
+});
+
+describe('Activity route-change minimize', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
+    Activity.reset();
+  });
+
+  function NavButton() {
+    const history = useHistory();
+    return (
+      <button type="button" onClick={() => history.push('/next')}>
+        Navigate
+      </button>
+    );
+  }
+
+  it('minimizes details and blocking activities on navigation while keeping right-split activities open', () => {
+    Activity.launch({
+      id: 'details-act',
+      content: 'Details',
+      location: 'split-right',
+      kind: 'details',
+      title: 'Details',
+    });
+    Activity.launch({
+      id: 'left-act',
+      content: 'Left',
+      location: 'split-left',
+      title: 'Left',
+    });
+    Activity.launch({
+      id: 'right-act',
+      content: 'Right',
+      location: 'split-right',
+      title: 'Right',
+    });
+
+    render(
+      <TestContext>
+        <NavButton />
+        <ActivitiesRenderer />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate' }));
+
+    const state = store.getState().activity.activities;
+    expect(state['details-act'].minimized).toBe(true);
+    expect(state['left-act'].minimized).toBe(true);
+    expect(state['right-act'].minimized).toBeFalsy();
   });
 });
