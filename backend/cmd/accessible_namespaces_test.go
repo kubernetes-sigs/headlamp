@@ -390,8 +390,9 @@ func TestAccessibleNamespacesTokenPrecedence(t *testing.T) {
 
 // TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget covers clusters
 // beyond the default budget: 300 namespaces without access need 1,500 reviews.
-// At the default 100 QPS that does not fit a 2s limit (504), while a raised
-// -namespace-discovery-qps does.
+// At the default 100 QPS and 100-request burst, this takes at least 14 seconds.
+// A 10-second limit leaves room for the raised-QPS case on emulated runners
+// while still requiring the default-QPS case to time out.
 func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 	names := make([]string, 0, 301)
 	names = append(names, "team-a")
@@ -417,7 +418,7 @@ func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 			router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, server.URL,
 				func(c *HeadlampConfig) {
 					c.NamespaceDiscoveryQPS = tt.qps
-					c.NamespaceDiscoveryTimeout = 2 * time.Second
+					c.NamespaceDiscoveryTimeout = 10 * time.Second
 				}, names...)
 
 			rr := getAccessibleNamespaces(router, accessibleNamespacesUserToken)
