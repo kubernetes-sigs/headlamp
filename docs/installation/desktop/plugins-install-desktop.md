@@ -56,6 +56,18 @@ CNCF plugins are plugins stewarded or endorsed by the Cloud Native Computing Fou
 
 Verified plugins are packages on Artifact Hub whose publisher identity has been validated. They show a "Verified" badge in the Plugin Catalog inside Headlamp, making it easier to confirm the plugin's source. Verification attests to publisher identity, not to a security audit. Always review a plugin's source, permissions, and maintainership before installing.
 
+## Plugin downloads behind a corporate proxy
+
+If your network requires a proxy for plugin downloads, launch Headlamp Desktop
+with `NODE_USE_ENV_PROXY=1` and the proxy settings supplied by your network
+administrator. Set `HTTPS_PROXY` for HTTPS downloads, `HTTP_PROXY` for HTTP
+requests, and `NO_PROXY` for hosts that should be reached directly. Include
+`localhost,127.0.0.1` in `NO_PROXY` so Headlamp can reach its local backend.
+Quit Headlamp completely before relaunching it with the new environment.
+
+See the [Node.js proxy environment variable reference](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+for how the download client handles these variables.
+
 ## Headlamp developers, Manual Plugin Catalog Installation
 
 This is a note for those developing Headlamp, not people using the Headlamp Desktop app.
