@@ -1079,4 +1079,52 @@ describe('Service port names', () => {
     );
     expect(screen.queryByText('Port names must be unique')).toBeNull();
   });
+
+  it.each([
+    ['omitted nodePort', undefined, true],
+    ['minimum nodePort 30000', 30000, true],
+    ['maximum nodePort 32767', 32767, true],
+    ['below range (80)', 80, false],
+    ['below range (29999)', 29999, false],
+    ['above range (32768)', 32768, false],
+  ])('validates %s for form submission', (_label, nodePort, expected) => {
+    const onValidChange = vi.fn();
+    const port =
+      nodePort === undefined ? servicePort('http', 80) : { ...servicePort('http', 80), nodePort };
+    render(
+      <CreateResourceForm
+        sections={portsSections}
+        resource={{ metadata: { name: 'x' }, spec: { ports: [port] } }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+    expect(onValidChange).toHaveBeenLastCalledWith(expected);
+  });
+
+  it('marks Node Port invalid when outside 30000-32767 and clears when valid', () => {
+    const { rerender } = render(
+      <ServicePortsTextField
+        value={[{ ...servicePort('http', 80), nodePort: 80 }]}
+        onChange={() => {}}
+      />
+    );
+    const nodePortInput = screen.getByRole('spinbutton', { name: 'Node Port' });
+    expect(nodePortInput).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      screen.getByText('Please enter a valid node port number (30000-32767).')
+    ).toBeInTheDocument();
+
+    rerender(
+      <ServicePortsTextField
+        value={[{ ...servicePort('http', 80), nodePort: 30080 }]}
+        onChange={() => {}}
+      />
+    );
+    expect(screen.getByRole('spinbutton', { name: 'Node Port' })).not.toHaveAttribute(
+      'aria-invalid',
+      'true'
+    );
+    expect(screen.queryByText('Please enter a valid node port number (30000-32767).')).toBeNull();
+  });
 });
