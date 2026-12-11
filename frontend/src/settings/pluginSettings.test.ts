@@ -822,5 +822,78 @@ describe('PluginSettingsAPI', () => {
         value: { endpoint: null },
       });
     });
+
+    it('rejects malformed non-object persisted plugin roots instead of merging as empty, while ignoring corrupted user storage when root is admin-locked', () => {
+      store.dispatch(
+        setPluginSettings([
+          {
+            name: PLUGIN,
+            isLoaded: true,
+            description: '',
+            homepage: '',
+            headlamp: {
+              settingsSchema: {
+                type: 'object',
+                properties: {
+                  enabled: { type: 'boolean', default: true },
+                },
+              },
+            },
+          },
+        ])
+      );
+
+      // Absent config merges as empty and receives schema defaults.
+      expect(PluginSettingsAPI.getValidated<{ enabled: boolean }>(PLUGIN)).toMatchObject({
+        valid: true,
+        value: { enabled: true },
+      });
+
+      // Malformed present roots (null, array, primitive) return a validation diagnostic.
+      for (const malformed of [null, [], 'invalid', 42, false]) {
+        store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: malformed as any }));
+        expect(PluginSettingsAPI.getValidated<{ enabled: boolean }>(PLUGIN)).toMatchObject({
+          valid: false,
+          errors: [
+            {
+              keyword: 'type',
+              instancePath: '',
+              params: { type: 'object' },
+            },
+          ],
+        });
+      }
+
+      // Admin-locked plugin root ignores corrupted user storage.
+      setAdmin({
+        defaults: { plugins: { [PLUGIN]: { enabled: false } } },
+        display: { [`plugins.${PLUGIN}`]: 'disabled' },
+      });
+      store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: null as any }));
+      expect(PluginSettingsAPI.getValidated<{ enabled: boolean }>(PLUGIN)).toMatchObject({
+        valid: true,
+        value: { enabled: false },
+      });
+
+      // Malformed cluster root for an allowed cluster is rejected.
+      setAdmin({
+        defaults: { plugins: { [PLUGIN]: { enabled: true } } },
+        clusterDefinedSettings: ['prod'],
+      });
+      store.dispatch(setPluginConfig({ configKey: PLUGIN, payload: undefined as any }));
+      store.dispatch(setClusterSettings({ prod: { plugins: { [PLUGIN]: null } } }));
+      expect(
+        PluginSettingsAPI.getValidated<{ enabled: boolean }>(PLUGIN, { clusterName: 'prod' })
+      ).toMatchObject({
+        valid: false,
+        errors: [
+          {
+            keyword: 'type',
+            instancePath: '',
+            params: { type: 'object' },
+          },
+        ],
+      });
+    });
   });
 });

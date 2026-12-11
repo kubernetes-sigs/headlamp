@@ -275,6 +275,68 @@ function compactResult<T>(result: PluginSettingsValidationResult<T>): PluginSett
   };
 }
 
+function malformedRootError<T>(message: string): PluginSettingsValueResult<T> {
+  return {
+    valid: false,
+    error: message,
+    errors: [
+      {
+        keyword: 'type',
+        instancePath: '',
+        schemaPath: '',
+        params: { type: 'object' },
+        message,
+      },
+    ],
+  };
+}
+
+function findMalformedRoot<T>(
+  state: PluginSettingsValidationState,
+  pluginName: string,
+  clusterName?: string
+): PluginSettingsValueResult<T> | undefined {
+  const pluginPath = joinSettingsPath(pluginName);
+  const adminPluginPath = joinSettingsPath('plugins', pluginName);
+  const adminSettings = state.adminSettings;
+  const hasAdminDefaults = adminSettings.defaults !== null;
+  const rootDisplay = hasAdminDefaults ? getDisplayMode(adminSettings, adminPluginPath) : undefined;
+  const rootLocked = rootDisplay === 'hidden' || rootDisplay === 'disabled';
+
+  const userObj = getNestedValue(state.pluginConfigs, pluginPath);
+  if (!rootLocked && userObj !== undefined && !isPlainObject(userObj)) {
+    return malformedRootError<T>(`Persisted settings for plugin "${pluginName}" must be an object`);
+  }
+
+  if (hasAdminDefaults && clusterName) {
+    const clusterAllowedAtRoot = isSettingClusterDefined(
+      adminSettings,
+      adminPluginPath,
+      clusterName
+    );
+    if (clusterAllowedAtRoot) {
+      const clusterObj = getNestedValue(
+        getNestedValue(adminSettings.clusterSettings, joinSettingsPath(clusterName)),
+        adminPluginPath
+      );
+      if (clusterObj !== undefined && !isPlainObject(clusterObj)) {
+        return malformedRootError<T>(
+          `Cluster settings for plugin "${pluginName}" must be an object`
+        );
+      }
+    }
+  }
+
+  if (hasAdminDefaults) {
+    const adminObj = getNestedValue(adminSettings.defaults, adminPluginPath);
+    if (adminObj !== undefined && !isPlainObject(adminObj)) {
+      return malformedRootError<T>(`Admin settings for plugin "${pluginName}" must be an object`);
+    }
+  }
+
+  return undefined;
+}
+
 function validatedSettings<T>(
   state: PluginSettingsValidationState,
   pluginName: string,
@@ -297,6 +359,12 @@ function validatedSettings<T>(
         },
       ],
     };
+  }
+  if (options.candidate === undefined) {
+    const malformedRoot = findMalformedRoot<T>(state, pluginName, options.clusterName);
+    if (malformedRoot) {
+      return malformedRoot;
+    }
   }
   const candidate =
     options.candidate === undefined
