@@ -77,6 +77,7 @@
   "Drivers": "드라이버",
   "Pool Availability": "",
   "Resource Claims": "리소스 클레임",
+  "Pod": "",
   "Resource Claim Templates": "리소스 클레임 템플릿",
   "Capacity": "용량",
   "Resource Slices": "리소스 슬라이스",
