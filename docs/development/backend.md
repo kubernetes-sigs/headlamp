@@ -312,8 +312,14 @@ the frontend. Ordinary logs/terminal streams use their direct cluster endpoints.
 
 Service proxy responses set `Content-Security-Policy: sandbox` and
 `X-Content-Type-Options: nosniff` to isolate service content from Headlamp's
-origin. JSON and streaming are unchanged; interactive applications need a
-separate origin.
+origin. The cluster proxy (`/clusters/<cluster>/...`) applies the same
+`Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`
+headers to every response it forwards, replaces any upstream
+`Content-Security-Policy` (and removes `Content-Security-Policy-Report-Only`),
+and drops upstream `Set-Cookie` and `Clear-Site-Data` headers. This isolates
+pages returned by service, pod, and node proxy subresources across all cluster
+contexts. JSON, streaming, and WebSocket responses are unchanged; interactive
+applications need a separate origin, such as a port-forward or an Ingress.
 
 ## Persistent cluster deletion
 

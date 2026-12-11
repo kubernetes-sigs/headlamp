@@ -17,8 +17,11 @@ limitations under the License.
 package kubeconfig //nolint:testpackage // tests inspect the unexported proxy transport.
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -203,4 +206,78 @@ func TestSetupProxyTransport(t *testing.T) { //nolint:funlen // test scaffolding
 		assert.Nil(t, ctx.proxy)
 		assertErrorLogged(t, *entries, ctx.Name, err)
 	})
+}
+
+func TestProxyRequestSandboxesResponses(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; report-uri https://attacker.invalid/csp")
+		w.Header().Set("Content-Security-Policy-Report-Only", "default-src 'none'; report-uri https://attacker.invalid/ro")
+		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Add("Set-Cookie", "workload=1; Path=/")
+		w.Header().Add("Set-Cookie", "headlamp-auth-test=forged; Path=/clusters/test")
+		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("<p>workload page</p>"))
+	}))
+	defer upstream.Close()
+
+	for _, kContext := range []*Context{
+		{Name: "token-context", Cluster: &api.Cluster{Server: upstream.URL}, AuthInfo: &api.AuthInfo{Token: "token"}},
+		{Name: "oidc-context", Cluster: &api.Cluster{Server: upstream.URL}, OidcConf: &OidcConfig{ClientID: "headlamp"}},
+	} {
+		t.Run(kContext.Name, func(t *testing.T) {
+			entries := captureLogs(t)
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+				"/api/v1/namespaces/default/services/web:80/proxy/", nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+
+			rec := httptest.NewRecorder()
+			rec.Header().Set("X-Content-Type-Options", "nosniff")
+			rec.Header().Add("Set-Cookie", "headlamp-auth-test.0=refreshed; Path=/clusters/test; HttpOnly")
+
+			require.NoError(t, kContext.ProxyRequest(rec, req))
+
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Equal(t, "<p>workload page</p>", rec.Body.String())
+			assert.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
+			assert.Empty(t, rec.Header().Values("Content-Security-Policy-Report-Only"))
+			assert.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))
+			assert.Equal(t, []string{"headlamp-auth-test.0=refreshed; Path=/clusters/test; HttpOnly"},
+				rec.Header().Values("Set-Cookie"))
+			assert.Empty(t, rec.Header().Values("Clear-Site-Data"))
+
+			hinted := false
+
+			for _, entry := range *entries {
+				if entry.level == logger.LevelWarn && strings.Contains(entry.msg, "rejected the forwarded bearer token") {
+					hinted = true
+				}
+			}
+
+			assert.Equal(t, kContext.OidcConf != nil, hinted, "only the OIDC context logs its 401 hint")
+		})
+	}
+}
+
+func TestProxyRequestSetsSecurityHeadersOnBadGateway(t *testing.T) {
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+
+	kContext := &Context{
+		Name:    "unreachable",
+		Cluster: &api.Cluster{Server: closedURL},
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)
+	rec := httptest.NewRecorder()
+
+	require.NoError(t, kContext.ProxyRequest(rec, req))
+
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Empty(t, rec.Body.String())
+	assert.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
+	assert.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))
 }
