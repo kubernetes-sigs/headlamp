@@ -872,7 +872,8 @@ Ensure your replicaCount and maintenance procedures respect the configured PDB t
 | --------------- | ------- | ----------------- | ----------------------------------------------------------------------------------------- |
 | enabled         | boolean | `false`           | Enable plugin manager                                                                     |
 | configFile      | string  | `plugin.yml`      | Plugin configuration file name                                                            |
-| configContent   | string  | `""`              | Plugin configuration content in YAML format. This is required if plugins.enabled is true. |
+| config          | object  | `null`            | Structured plugin manager configuration (takes precedence over `configContent`). |
+| configContent   | string  | `""`              | Legacy YAML string plugin configuration when `pluginsManager.config` is not set. |
 | baseImage       | string  | `node:lts-alpine` | Base node image to use                                                                    |
 | version         | string  | `latest`          | Headlamp plugin package version to install                                                |
 | env             | list    | `[]`              | Plugin manager env variable configuration                                                 |
