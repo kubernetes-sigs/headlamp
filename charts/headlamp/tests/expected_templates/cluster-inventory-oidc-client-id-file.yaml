@@ -119,5 +119,3 @@ spec:
             failureThreshold: 3
           resources:
             {}
-          volumeMounts:
-      volumes:

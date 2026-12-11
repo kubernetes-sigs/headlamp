@@ -24,11 +24,23 @@ act as defaults; explicit config.settings values take precedence.
   {{- $managerConfig := .Values.pluginsManager.config | default (fromYaml (.Values.pluginsManager.configContent | default "{}")) -}}
   {{- range ($managerConfig.plugins | default list) -}}
     {{- if .settings -}}
+      {{- if not (kindIs "map" .settings) -}}
+        {{- fail (printf "pluginsManager plugin %q settings must be a mapping" (.name | default "")) -}}
+      {{- end -}}
       {{- $settingsName := .settingsName | default .name -}}
-      {{- $explicit := deepCopy (get $pluginDefaults $settingsName | default dict) -}}
+      {{- $explicit := dict -}}
+      {{- if hasKey $pluginDefaults $settingsName -}}
+        {{- $rawExplicit := index $pluginDefaults $settingsName -}}
+        {{- if and (not (kindIs "invalid" $rawExplicit)) (not (kindIs "map" $rawExplicit)) -}}
+          {{- fail (printf "config.settings.defaults.plugins.%s must be a mapping" $settingsName) -}}
+        {{- end -}}
+        {{- if kindIs "map" $rawExplicit -}}
+          {{- $explicit = deepCopy $rawExplicit -}}
+        {{- end -}}
+      {{- end -}}
       {{- $merged := deepCopy .settings -}}
       {{- range $key, $value := $explicit -}}
-        {{- $_ := set $merged $key (deepCopy $value) -}}
+        {{- $_ := set $merged $key $value -}}
       {{- end -}}
       {{- $_ := set $pluginDefaults $settingsName $merged -}}
     {{- end -}}
