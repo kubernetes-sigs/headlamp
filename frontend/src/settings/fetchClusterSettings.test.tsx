@@ -288,6 +288,31 @@ describe('cluster settings sources', () => {
     expect(clusterFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('clears stale cluster settings when a cluster source changes and the new source fails', async () => {
+    vi.mocked(clusterFetch)
+      .mockResolvedValueOnce(response({ timezone: 'UTC' }))
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+    const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
+
+    await waitFor(() =>
+      expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } })
+    );
+
+    act(() =>
+      store.dispatch(
+        setAdminSettings(
+          parseAdminSettings({
+            clusterDefinedSettings: { prod: [{ name: 'source-b' }] },
+          })
+        )
+      )
+    );
+
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+    await waitFor(() => expect(clusterFetch).toHaveBeenCalledTimes(2));
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+  });
+
   it('does not fetch clusters without configured sources', () => {
     renderSettings([]);
     expect(clusterFetch).not.toHaveBeenCalled();
