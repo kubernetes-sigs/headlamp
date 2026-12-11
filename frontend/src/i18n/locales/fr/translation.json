@@ -727,6 +727,7 @@
   "No data in this config map": "Aucune donnée pour cette configuration",
   "Binary Data": "Données binaires",
   "No binary data in this config map": "Aucune donnée binaire dans ce Config Map",
+  "Immutable": "",
   "Error getting custom resource definition {{ crdName }}: {{ errorMessage }}": "Erreur lors de l'obtention de la définition de la ressource personnalisée {{ crdName }} : {{ errorMessage }}",
   "Loading custom resource details": "Chargement des détails des ressources personnalisées",
   "This CustomResourceDefinition has an incomplete spec.": "Cette CustomResourceDefinition a une spécification incomplète.",

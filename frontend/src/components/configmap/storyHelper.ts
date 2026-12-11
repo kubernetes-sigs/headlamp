@@ -55,6 +55,15 @@ export const BASE_BINARY_DATA_CONFIG_MAP: KubeConfigMap = {
   binaryData,
 };
 
+export const IMMUTABLE_CONFIG_MAP: KubeConfigMap = {
+  apiVersion: 'v1',
+  kind: 'ConfigMap',
+  metadata,
+  data,
+  binaryData,
+  immutable: true,
+};
+
 export const BASE_BINARY_DATA_AND_DATA_CONFIG_MAP: KubeConfigMap = {
   apiVersion: 'v1',
   kind: 'ConfigMap',
