@@ -63,6 +63,14 @@ export default function IconPicker({ open, currentIcon, onClose, onSelectIcon }:
   const [customIconInput, setCustomIconInput] = React.useState('');
   const [useCustomIcon, setUseCustomIcon] = React.useState(false);
 
+  // The dialog stays mounted while closed, so reset unsaved custom input each time it opens.
+  React.useEffect(() => {
+    if (open) {
+      setCustomIconInput('');
+      setUseCustomIcon(false);
+    }
+  }, [open]);
+
   const handlePresetIconClick = (icon: string) => {
     setUseCustomIcon(false);
     onSelectIcon(icon);

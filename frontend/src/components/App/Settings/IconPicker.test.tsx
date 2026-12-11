@@ -160,4 +160,24 @@ describe('IconPicker Component', () => {
 
     expect(screen.queryByText('Choose Cluster Icon')).not.toBeInTheDocument();
   });
+
+  it('resets custom icon state when reopened after cancel', () => {
+    const { rerender } = render(
+      <IconPicker open currentIcon="" onClose={onClose} onSelectIcon={onSelectIcon} />
+    );
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use custom icon' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Custom icon (Iconify)' }), {
+      target: { value: 'mdi:cloud-outline' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    rerender(
+      <IconPicker open={false} currentIcon="" onClose={onClose} onSelectIcon={onSelectIcon} />
+    );
+    rerender(<IconPicker open currentIcon="" onClose={onClose} onSelectIcon={onSelectIcon} />);
+
+    expect(screen.getByRole('checkbox', { name: 'Use custom icon' })).not.toBeChecked();
+    expect(screen.queryByRole('textbox', { name: 'Custom icon (Iconify)' })).toBeNull();
+  });
 });
