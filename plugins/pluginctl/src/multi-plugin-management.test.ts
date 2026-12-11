@@ -14,16 +14,29 @@
  * limitations under the License.
  */
 
+export {};
+
+import type MultiPluginManagerType from './multi-plugin-management';
+import type { BulkProgressCallback } from './multi-plugin-management';
+import type { PluginManager as PluginManagerType } from './plugin-management';
+
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs').promises;
 const os = require('os');
-const MultiPluginManager = require('./multi-plugin-management');
+const tar = require('tar');
+const crypto = require('crypto');
+const MultiPluginManager: typeof MultiPluginManagerType =
+  require('../dist/src/multi-plugin-management').default;
+const PluginManager: typeof PluginManagerType =
+  require('../dist/src/plugin-management').PluginManager;
+const originalFetch = global.fetch;
 
 describe('MultiPluginManagement', () => {
   let tempDir;
   let configPath;
   let installer;
+  let installMock;
   const PLUGIN_DATA = [
     {
       name: 'headlamp_minikube',
@@ -31,7 +44,8 @@ describe('MultiPluginManagement', () => {
     },
     {
       name: 'headlamp-kubescape',
-      source: 'https://artifacthub.io/packages/headlamp/headlamp-kubescape-plugin/headlamp-kubescape',
+      source:
+        'https://artifacthub.io/packages/headlamp/headlamp-kubescape-plugin/headlamp-kubescape',
     },
   ];
   beforeEach(async () => {
@@ -39,16 +53,28 @@ describe('MultiPluginManagement', () => {
     tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'headlamp-test-'));
     configPath = path.join(tempDir, 'plugins.yaml');
 
-    const mockProgressCallback = data => {
+    const mockProgressCallback: BulkProgressCallback = data => {
       const { type = 'info', message, raise = true } = data;
       if (type === 'error' && raise) {
-        throw new Error(message);
+        throw new Error(String(message));
       }
     };
     installer = new MultiPluginManager(tempDir, '', mockProgressCallback);
+    installMock = jest
+      .spyOn(PluginManager, 'install')
+      .mockImplementation(async (source, folder, version, progress) => {
+        if (source.endsWith('/invalid-plugin') || !source.startsWith('https://artifacthub.io/')) {
+          progress?.({ type: 'error', message: 'Install failed' });
+          return;
+        }
+        await fsp.mkdir(path.join(folder, source.split('/').pop()!), { recursive: true });
+        progress?.({ type: 'success', message: 'Plugin Installed' });
+      });
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
     // Clean up temporary directory
     await fsp.rm(tempDir, { recursive: true, force: true });
   });
@@ -258,13 +284,78 @@ plugins:
       await fsp.writeFile(configPath, config);
 
       const result = await installer.installFromConfig(configPath);
-      await new Promise(resolve => setTimeout(resolve, 1000)); // Add delay to ensure all logs are processed
-
       expect(result.successful).toEqual(1);
       expect(result.failed).toEqual(0);
       const expectedFolderName = PLUGIN_DATA[0].name;
       expect(fs.existsSync(path.join(tempDir, expectedFolderName))).toBe(true);
     }, 10000);
+
+    it('installs and extracts a requested version with the real installer', async () => {
+      installMock.mockRestore();
+      const sourceFolder = path.join(tempDir, 'package-bulk');
+      await fsp.mkdir(sourceFolder);
+      await fsp.writeFile(path.join(sourceFolder, 'main.js'), '// real plugin');
+      await fsp.writeFile(
+        path.join(sourceFolder, 'package.json'),
+        JSON.stringify({ name: 'bulk-plugin', version: '1.0.0' })
+      );
+      const archivePath = path.join(tempDir, 'plugin.tar.gz');
+      await tar.c({ gzip: true, cwd: tempDir, file: archivePath }, ['package-bulk']);
+      const archive = await fsp.readFile(archivePath);
+      const archiveURL = 'https://github.com/example/plugin/releases/download/v1/plugin.tar.gz';
+      const apiURL = 'https://artifacthub.io/api/v1/packages/headlamp/example/bulk-plugin';
+      const checksum = crypto.createHash('sha256').update(archive).digest('hex');
+      global.fetch = jest.fn(async url => {
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'bulk-plugin',
+              version: '2.0.0',
+              available_versions: [{ version: '1.0.0' }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === `${apiURL}/1.0.0`) {
+          return new Response(
+            JSON.stringify({
+              name: 'bulk-plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === archiveURL) return new Response(archive, { status: 200 });
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      await fsp.writeFile(
+        configPath,
+        `
+plugins:
+  - name: bulk-plugin
+    source: https://artifacthub.io/packages/headlamp/example/bulk-plugin
+    version: 1.0.0
+`
+      );
+
+      const result = await installer.installFromConfig(configPath);
+
+      expect(result.successful).toBe(1);
+      expect(result.failed).toBe(0);
+      expect(await fsp.readFile(path.join(tempDir, 'bulk-plugin/main.js'), 'utf8')).toBe(
+        '// real plugin'
+      );
+      expect(global.fetch).toHaveBeenCalledWith(
+        `${apiURL}/1.0.0`,
+        expect.objectContaining({ redirect: 'follow' })
+      );
+    });
 
     it('should handle missing configuration file', async () => {
       await expect(installer.installFromConfig('/nonexistent/config.yaml')).rejects.toThrow(

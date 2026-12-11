@@ -189,11 +189,13 @@ jobs:
         working-directory: plugins/pluginctl
         run: |
           npm ci
-          cd src && node ./plugin-management.e2e.js
-          cd ..
+          npm run build:tests
+          node ./dist/src/plugin-management.e2e.js
           npm run test:unit -- --runInBand
+          npm run test:desktop-characterization
           npm run test:cli
           npm run test
+          npm run test:coverage
 
   builddocs:
     name: build docs
