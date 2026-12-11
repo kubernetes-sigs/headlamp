@@ -228,6 +228,7 @@
   "Request": "請求",
   "Limit": "限制",
   "Readiness Gates": "就緒閘道",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Pod 中斷預算",
   "Port Forwarding": "Port 轉發",
   "PriorityClass": "優先順序",

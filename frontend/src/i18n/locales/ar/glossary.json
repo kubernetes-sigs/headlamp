@@ -228,6 +228,7 @@
   "Request": "طلب",
   "Limit": "حد",
   "Readiness Gates": "بوابات الجاهزية",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "ميزانية تعطّل الـ Pod",
   "Port Forwarding": "تمرير المنافذ",
   "PriorityClass": "فئة الأولوية",

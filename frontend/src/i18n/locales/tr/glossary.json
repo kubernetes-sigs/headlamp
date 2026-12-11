@@ -228,6 +228,7 @@
   "Request": "İstek",
   "Limit": "Sınır",
   "Readiness Gates": "Hazırlık Geçitleri",
+  "Topology Spread Constraints": "",
   "Pod Disruption Budget": "Pod Kesinti Bütçesi",
   "Port Forwarding": "Bağlantı Noktası İletme",
   "PriorityClass": "PriorityClass",
