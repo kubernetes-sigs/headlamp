@@ -81,9 +81,11 @@ describe('StorageClassDetails', () => {
     expect(byName['Allow Volume Expansion'].value).toContain('Yes');
   });
 
-  it('hides Parameters and Mount Options when empty', () => {
+  it('hides Reclaim Policy, Binding Mode, Parameters, and Mount Options when empty', () => {
     const bare = {
       ...storageClass,
+      reclaimPolicy: undefined,
+      volumeBindingMode: undefined,
       allowVolumeExpansion: undefined,
       parameters: {},
       mountOptions: [],
@@ -98,6 +100,8 @@ describe('StorageClassDetails', () => {
     const props = mockDetailsGrid.mock.calls[0][0];
     const byName = Object.fromEntries(props.extraInfo(bare).map((f: any) => [f.name, f]));
 
+    expect(byName['Reclaim Policy'].hide).toBe(true);
+    expect(byName['Binding Mode'].hide).toBe(true);
     expect(byName['Allow Volume Expansion'].hide).toBe(true);
     expect(byName['Parameters'].hide).toBe(true);
     expect(byName['Mount Options'].hide).toBeTruthy();
