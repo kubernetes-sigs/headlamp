@@ -151,6 +151,37 @@ describe('Container port validation feedback', () => {
     expect(screen.queryByText('Please enter a valid port number (1-65535).')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('preserves 0 in Container port so the invalid port error is shown', () => {
+    let resource: Record<string, any> = {
+      metadata: { name: 'port-zero', namespace: 'default' },
+      spec: { containers: [{ name: 'app', image: 'nginx' }] },
+    };
+    const onChange = vi.fn(next => {
+      resource = next;
+    });
+    const onValidChange = vi.fn();
+    const form = () => (
+      <CreatePodForm resource={resource} onChange={onChange} onValidChange={onValidChange} />
+    );
+    const { rerender } = render(form());
+
+    fireEvent.change(screen.getByLabelText('Container port'), { target: { value: '0' } });
+    rerender(form());
+
+    const portInput = screen.getByLabelText('Container port') as HTMLInputElement;
+    expect(portInput.value).toBe('0');
+    expect(portInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Please enter a valid port number (1-65535).')).toBeInTheDocument();
+    expect(onValidChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.change(portInput, { target: { value: '' } });
+    rerender(form());
+
+    expect((screen.getByLabelText('Container port') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('Please enter a valid port number (1-65535).')).toBeNull();
+    expect(onValidChange).toHaveBeenLastCalledWith(true);
+  });
 });
 
 function renderContainers(value: unknown) {
