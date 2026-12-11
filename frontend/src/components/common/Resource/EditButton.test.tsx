@@ -487,6 +487,37 @@ describe('EditButton', () => {
     });
   });
 
+  it('shows the conflict message when the patch no longer applies to the resource', async () => {
+    const item = makeItem('10');
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+
+    // This is how a failed JSON Patch `test` op comes back from the API server.
+    item.patchUpdate.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'Unprocessable Entity - the server rejected our request due to an error in our request'
+        ),
+        { status: 422 }
+      )
+    );
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await expect(mockDispatch.mock.calls[0][0].fn()).rejects.toThrow();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('editor-error')).toHaveTextContent('modified by another process');
+    });
+  });
+
   it('prefers fresher watchedItem and ignores stale numeric watchedItem', async () => {
     const item = makeItem('10');
     mockWatchedItem = makeItem('5'); // stale
