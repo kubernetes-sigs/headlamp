@@ -356,6 +356,14 @@ config:
       name: your-oidc-secret
 ```
 
+Set `config.oidc.externalSecret.useNativeEnv: true` when your Secret uses
+Headlamp's native environment variable names. Use
+`HEADLAMP_CONFIG_OIDC_CLIENT_ID`, `HEADLAMP_CONFIG_OIDC_CLIENT_SECRET`,
+`HEADLAMP_CONFIG_OIDC_IDP_ISSUER_URL`, and optionally
+`HEADLAMP_CONFIG_OIDC_SCOPES`. In this mode, supply other OIDC settings
+through their native environment variables as well. The default mode
+continues to accept the legacy `OIDC_*` keys.
+
 ### Cluster Inventory Configuration
 
 > **Warning**
