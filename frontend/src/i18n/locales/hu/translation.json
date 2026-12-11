@@ -1019,6 +1019,7 @@
   "Preferred Holder": "",
   "Holder": "Tároló",
   "Container Limits": "Tárolókorlátok",
+  "{{ type }} Limits": "",
   "Default Request": "Alapértelmezett kérelem",
   "Max": "Maximum",
   "Min": "Min.",

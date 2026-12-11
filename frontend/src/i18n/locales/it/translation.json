@@ -1026,6 +1026,7 @@
   "Preferred Holder": "",
   "Holder": "Detentore",
   "Container Limits": "Limiti del Container",
+  "{{ type }} Limits": "",
   "Default Request": "Richiesta Predefinita",
   "Max": "Massimo",
   "Min": "Minimo",

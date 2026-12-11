@@ -1019,6 +1019,7 @@
   "Preferred Holder": "",
   "Holder": "Houder",
   "Container Limits": "Containerlimieten",
+  "{{ type }} Limits": "",
   "Default Request": "Standaardaanvraag",
   "Max": "Max",
   "Min": "Min",
