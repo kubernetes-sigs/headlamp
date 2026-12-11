@@ -91,7 +91,7 @@ export default function VolumeList() {
           id: 'claim',
           label: t('Claim'),
           getValue: volume => volume.spec?.claimRef?.name ?? '',
-          render: volume => <VolumeClaimReference volume={volume} />,
+          render: volume => <VolumeClaimReference volume={volume} view="list" />,
         },
         {
           id: 'status',

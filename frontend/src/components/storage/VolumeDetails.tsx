@@ -29,20 +29,20 @@ export function makePVStatusLabel(item: PersistentVolume) {
   return StatusLabelByPhase(status);
 }
 
-export function VolumeClaimReference(props: { volume: PersistentVolume; showNamespace?: boolean }) {
-  const { volume, showNamespace } = props;
+export function VolumeClaimReference(props: {
+  volume: PersistentVolume;
+  view: 'list' | 'details';
+}) {
+  const { volume, view } = props;
   const { name, namespace, kind } = volume.spec?.claimRef ?? {};
   if (!name) {
     return null;
   }
 
-  const label = showNamespace && namespace ? `${namespace}/${name}` : name;
+  const label = view === 'details' && namespace ? `${namespace}/${name}` : name;
+  const isClaim = kind === 'PersistentVolumeClaim' || (view === 'list' && !kind);
   // A released volume retains the reference to the deleted claim. A new claim can reuse its name.
-  if (
-    volume.status?.phase === 'Released' ||
-    !namespace ||
-    (kind && kind !== 'PersistentVolumeClaim')
-  ) {
+  if (volume.status?.phase === 'Released' || !namespace || !isClaim) {
     return <>{label}</>;
   }
 
@@ -181,7 +181,7 @@ export default function VolumeDetails(props: { name?: string; cluster?: string }
           },
           {
             name: t('Claim'),
-            value: <VolumeClaimReference volume={item} showNamespace />,
+            value: <VolumeClaimReference volume={item} view="details" />,
             hide: !claimRef,
           },
           {

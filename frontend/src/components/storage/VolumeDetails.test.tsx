@@ -77,10 +77,10 @@ describe('VolumeClaimReference', () => {
     render(
       <TestContext>
         <div>
-          <VolumeClaimReference volume={volume} showNamespace />
+          <VolumeClaimReference volume={volume} view="details" />
         </div>
         <div>
-          <VolumeClaimReference volume={volume} />
+          <VolumeClaimReference volume={volume} view="list" />
         </div>
       </TestContext>
     );
@@ -88,6 +88,25 @@ describe('VolumeClaimReference', () => {
     expect(screen.getByText('apps/data')).toBeInTheDocument();
     expect(screen.getByText('data')).toBeInTheDocument();
     expect(screen.queryAllByRole('link')).toHaveLength(phase === 'Released' ? 0 : 2);
+  });
+
+  it('shows a claim reservation without a kind as text in volume details', () => {
+    const volume = new PersistentVolume({
+      ...BASE_PV,
+      spec: { ...BASE_PV.spec, claimRef: { namespace: 'apps', name: 'data' } },
+      status: { phase: 'Available' },
+    });
+
+    render(
+      <TestContext>
+        <VolumeClaimReference volume={volume} view="details" />
+        <VolumeClaimReference volume={volume} view="list" />
+      </TestContext>
+    );
+
+    expect(screen.getByText('apps/data')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'apps/data' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'data' })).toBeInTheDocument();
   });
 });
 
