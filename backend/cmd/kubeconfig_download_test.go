@@ -395,3 +395,16 @@ func TestKubeconfigDownloadProxyForwardsCLIClientTokens(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, "Bearer "+cliToken, received)
 }
+
+func TestGetClustersReportsKubeconfigDownload(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			cfg := newDrainAuthConfig(t, oidcDownloadContext("https://kubernetes.default.svc"))
+			cfg.EnableKubeconfigDownload = enabled
+
+			clusters := cfg.getClusters()
+			require.Len(t, clusters, 1)
+			assert.Equal(t, enabled, clusters[0].KubeconfigDownload)
+		})
+	}
+}
