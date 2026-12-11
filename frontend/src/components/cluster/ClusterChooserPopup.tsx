@@ -170,8 +170,7 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
     });
 
     return [recentClusters, clustersToShow];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clusters, selectedClusters.join(','), filter, sources, getLabel]);
+  }, [clusters, selectedClusters, filter, sources, getLabel]);
 
   React.useEffect(() => {
     setActiveDescendantIndex(-1);
@@ -190,27 +189,27 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
     }
   }
 
-  const activeDescendantProp = React.useMemo(() => {
-    const cluster = getActiveDescendantCluster();
+  const activeDescendantCluster = React.useMemo(() => {
+    if (activeDescendantIndex < 0) {
+      return null;
+    }
 
-    if (!cluster) {
+    if (activeDescendantIndex < recentClusters.length) {
+      return recentClusters[activeDescendantIndex];
+    }
+
+    return clustersToShow[activeDescendantIndex - recentClusters.length] ?? null;
+  }, [recentClusters, clustersToShow, activeDescendantIndex]);
+
+  const activeDescendantProp = React.useMemo(() => {
+    if (!activeDescendantCluster) {
       return {};
     }
 
     return {
-      'aria-activedescendant': cluster.name,
+      'aria-activedescendant': activeDescendantCluster.name,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDescendantIndex]);
-
-  function getActiveDescendantCluster() {
-    const allClusters = [...recentClusters, ...clustersToShow];
-    if (activeDescendantIndex === -1 || activeDescendantIndex >= allClusters.length) {
-      return null;
-    }
-
-    return allClusters[activeDescendantIndex];
-  }
+  }, [activeDescendantCluster]);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     switch (e.key) {
@@ -241,9 +240,8 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
         break;
       }
       case 'Enter': {
-        const cluster = getActiveDescendantCluster();
-        if (!!cluster) {
-          selectCluster(cluster);
+        if (!!activeDescendantCluster) {
+          selectCluster(activeDescendantCluster);
         }
         break;
       }
@@ -286,11 +284,14 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
           onChange={e => setFilter(e.target.value)}
           inputRef={focusedRef}
           onKeyDown={onKeyDown}
-          InputProps={{
-            'aria-owns': 'cluster-chooser-list',
+          inputProps={{
+            role: 'combobox',
+            'aria-autocomplete': 'list',
+            'aria-controls': 'cluster-chooser-list',
+            'aria-expanded': true,
             'aria-haspopup': 'listbox',
+            ...activeDescendantProp,
           }}
-          {...activeDescendantProp}
         />
         <MenuList
           id="cluster-chooser-list"
@@ -339,7 +340,7 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
                   cluster={cluster}
                   label={getLabel(cluster)}
                   onClick={() => selectCluster(cluster)}
-                  selected={cluster.name === getActiveDescendantCluster()?.name}
+                  selected={cluster.name === activeDescendantCluster?.name}
                 />
               ))}
             </>
@@ -353,7 +354,7 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
               cluster={cluster}
               label={getLabel(cluster)}
               onClick={() => selectCluster(cluster)}
-              selected={cluster.name === getActiveDescendantCluster()?.name}
+              selected={cluster.name === activeDescendantCluster?.name}
             />
           ))}
         </MenuList>

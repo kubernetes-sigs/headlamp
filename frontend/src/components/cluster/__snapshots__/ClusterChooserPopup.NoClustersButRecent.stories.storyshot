@@ -39,15 +39,18 @@
             Choose cluster
           </label>
           <div
-            aria-haspopup="listbox"
-            aria-owns="cluster-chooser-list"
             class="MuiInputBase-root MuiOutlinedInput-root MuiInputBase-colorPrimary MuiInputBase-fullWidth Mui-focused MuiInputBase-formControl MuiInputBase-sizeSmall css-u775sc-MuiInputBase-root-MuiOutlinedInput-root"
           >
             <input
+              aria-autocomplete="list"
+              aria-controls="cluster-chooser-list"
+              aria-expanded="true"
+              aria-haspopup="listbox"
               aria-invalid="false"
               class="MuiInputBase-input MuiOutlinedInput-input MuiInputBase-inputSizeSmall css-1n4twyu-MuiInputBase-input-MuiOutlinedInput-input"
               id="cluster-chooser-filter"
               placeholder="Name"
+              role="combobox"
               type="text"
               value=""
             />
