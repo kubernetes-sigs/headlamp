@@ -1091,9 +1091,276 @@ describe('PluginSettingsDetails metadata', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ enabled: true, retries: 7 });
   });
+
+  it('uses prop-supplied adminSettings without reading the global store and resolves ref field metadata', async () => {
+    const onSave = vi.fn();
+    const propAdminSettings = {
+      defaults: {
+        plugins: {
+          'my-plugin': {
+            secret: 'locked-admin',
+            mode: 'auto',
+          },
+        },
+      },
+      display: {
+        'plugins.my-plugin.secret': 'hidden' as const,
+        'plugins.my-plugin.mode': 'disabled' as const,
+        'plugins.my-plugin.header_x': 'disabled' as const,
+      },
+      clusterDefinedSettings: {},
+      clusterDefined: {},
+      sources: {},
+      clusterSettings: {},
+      clusterSettingsReady: {},
+      clusterSettingsRevision: 0,
+    };
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{ secret: 'user-secret', mode: 'manual', header_x: 'user-locked' }}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  definitions: {
+                    modeDef: {
+                      type: 'string',
+                      title: 'Operation Mode',
+                      enum: ['auto', 'manual'],
+                      enumNames: ['Automatic', 'Manual'],
+                    },
+                  },
+                  properties: {
+                    secret: { type: 'string', title: 'Hidden Secret' },
+                    mode: { $ref: '#/definitions/modeDef' },
+                    endpoint: { type: 'string', title: 'Endpoint' },
+                  },
+                  patternProperties: {
+                    '^header_': { type: 'string' },
+                  },
+                },
+              },
+            }}
+            adminSettings={propAdminSettings}
+            onSave={onSave}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.queryByLabelText('Hidden Secret')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Operation Mode' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    expect(screen.getByRole('combobox', { name: 'Operation Mode' })).toHaveTextContent('Automatic');
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Endpoint' }), 'https://ok.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledWith({ endpoint: 'https://ok.test' });
+  });
+
+  it('surfaces errors for undeclared Object.prototype keys in the alert list', () => {
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={JSON.parse('{"constructor":"not-a-number"}')}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  properties: {},
+                  additionalProperties: { type: 'number' },
+                },
+              },
+            }}
+            onSave={vi.fn()}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/must be number/i);
+  });
+
+  it('renders the schema form with validation errors for boolean false schemas', () => {
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{}}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: false,
+              },
+            }}
+            onSave={vi.fn()}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('supports setting required nullable integer and boolean fields to null', async () => {
+    const onSave = vi.fn();
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{ timeout: 5, flag: true }}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  required: ['timeout', 'flag'],
+                  properties: {
+                    timeout: { type: ['integer', 'null'], title: 'Timeout' },
+                    flag: { type: ['boolean', 'null'], title: 'Flag' },
+                  },
+                },
+              },
+            }}
+            onSave={onSave}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const timeout = screen.getByRole('spinbutton', { name: /Timeout/ });
+    await userEvent.clear(timeout);
+    await userEvent.click(screen.getByRole('combobox', { name: /Flag/ }));
+    await userEvent.click(screen.getByRole('option', { name: 'null' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledWith({ timeout: null, flag: null });
+  });
+
+  it('enforces plugin-root $display locks in the schema form and does not read inherited Object.prototype values', () => {
+    const lockedAdmin = {
+      defaults: {
+        plugins: {
+          'my-plugin': {
+            endpoint: 'https://locked.example.com',
+          },
+        },
+      },
+      display: {
+        'plugins.my-plugin': 'disabled' as const,
+      },
+      clusterDefinedSettings: {},
+      clusterDefined: {},
+      sources: {},
+      clusterSettings: {},
+      clusterSettingsReady: {},
+      clusterSettingsRevision: 0,
+    };
+
+    const { unmount } = render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{ endpoint: 'https://user.example.com' }}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  properties: {
+                    endpoint: { type: 'string', title: 'Endpoint' },
+                  },
+                },
+              },
+            }}
+            adminSettings={lockedAdmin}
+            onSave={vi.fn()}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const endpoint = screen.getByRole('textbox', { name: 'Endpoint' });
+    expect(endpoint).toBeDisabled();
+    expect(endpoint).toHaveValue('https://locked.example.com');
+    unmount();
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{}}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  properties: {
+                    constructor: { type: 'string', title: 'Constructor Field' },
+                    toString: { type: 'boolean', title: 'ToString Flag' },
+                  },
+                },
+              },
+            }}
+            onSave={vi.fn()}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Constructor Field' })).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: 'ToString Flag' })).not.toBeChecked();
+  });
 });
 
 describe('PluginSettingsDetails events', () => {
+  it('prefers the loaded plugin copy when the route omits :type', async () => {
+    const disabledDev = {
+      ...plugin,
+      type: 'development' as const,
+      isLoaded: false,
+      description: 'disabled dev copy',
+    };
+    const loadedShipped = {
+      ...plugin,
+      type: 'shipped' as const,
+      isLoaded: true,
+      description: 'loaded shipped copy',
+    };
+    store.dispatch(setPluginSettings([disabledDev, loadedShipped]));
+    const events = recordHeadlampEvents();
+
+    render(
+      <TestContext routerMap={{ name: plugin.name }}>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetails />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    await waitFor(() => {
+      expect(events.filter(e => e.type === HeadlampEventType.PLUGIN_DETAILS_VIEW)).toEqual([
+        { type: HeadlampEventType.PLUGIN_DETAILS_VIEW, data: { plugin: loadedShipped } },
+      ]);
+    });
+  });
+
   it('dispatches PLUGIN_DETAILS_VIEW with the displayed plugin', async () => {
     store.dispatch(setPluginSettings([plugin]));
     const events = recordHeadlampEvents();

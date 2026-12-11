@@ -96,6 +96,57 @@ describe('registerPluginSettings', () => {
 
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  it('checks the loaded plugin copy rather than a disabled higher-priority copy', () => {
+    activeStore.dispatch(
+      setPluginSettings([
+        {
+          name: 'dual-plugin',
+          type: 'development',
+          isLoaded: false,
+          description: '',
+          homepage: '',
+        },
+        {
+          name: 'dual-plugin',
+          type: 'shipped',
+          isLoaded: true,
+          description: '',
+          homepage: '',
+          headlamp: {
+            settingsSchema: {
+              type: 'object',
+              properties: { endpoint: { type: 'string' } },
+            },
+          },
+        },
+      ])
+    );
+
+    registerPluginSettings('dual-plugin', null);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not warn when a plugin declares a boolean false settingsSchema', () => {
+    activeStore.dispatch(
+      setPluginSettings([
+        {
+          name: 'closed-schema-plugin',
+          isLoaded: true,
+          description: '',
+          homepage: '',
+          headlamp: {
+            settingsSchema: false,
+          },
+        },
+      ])
+    );
+
+    registerPluginSettings('closed-schema-plugin', null);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('registerResourceRelationProvider', () => {

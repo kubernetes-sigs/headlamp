@@ -835,8 +835,10 @@ export function registerPluginSettings(
   component: PluginSettingsComponentType,
   displaySaveButton: boolean = false
 ) {
-  const plugin = store.getState().plugins.pluginSettings.find(plugin => plugin.name === name);
-  if (plugin && !plugin.headlamp?.settingsSchema) {
+  const matches = store.getState().plugins.pluginSettings.filter(plugin => plugin.name === name);
+  const plugin =
+    matches.find(item => item.isLoaded === true) ?? (matches.length === 1 ? matches[0] : undefined);
+  if (plugin && plugin.headlamp?.settingsSchema === undefined) {
     console.warn(
       `Plugin "${name}" registers settings without headlamp.settingsSchema in package.json. ` +
         'The custom settings UI remains supported, but Headlamp cannot automatically validate or document these settings.'

@@ -49,7 +49,7 @@ export interface PluginPackageHeadlampConfig {
   /** Array of supported locales for i18n. */
   i18n?: string[];
   /** Experimental / Preview: JSON Schema used to generate and validate the plugin settings form. */
-  settingsSchema?: Record<string, any>;
+  settingsSchema?: boolean | Record<string, any>;
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   initialAdminSettingsState,
 } from '../../../settings/adminSettingsSlice';
 import { joinSettingsPath } from '../../../settings/settingsPath';
+import { getDisplayMode } from '../../../settings/settingsResolution';
 import NotFoundComponent from '../../404';
 import { SectionHeader } from '../../common';
 import ActionButton from '../../common/ActionButton';
@@ -122,8 +123,9 @@ export default function PluginSettingsDetails() {
       );
     }
 
-    // Otherwise, find by name only (backwards compatibility)
-    return pluginSettings.find(plugin => plugin.name === decodedName);
+    // Otherwise, prefer the loaded copy before falling back for backwards compatibility
+    const matches = pluginSettings.filter(plugin => plugin.name === decodedName);
+    return matches.find(plugin => plugin.isLoaded === true) ?? matches[0];
   }, [pluginSettings, name, type]);
 
   if (!plugin) {
@@ -171,41 +173,35 @@ export function PluginSettingsDetailsPure(props: PluginSettingsDetailsPureProps)
   const settingsSchema = plugin.headlamp?.settingsSchema;
   const hasCustomSettings =
     isValidElement(plugin.settingsComponent) || typeof plugin.settingsComponent === 'function';
-  const usesSchemaForm = Boolean(settingsSchema && !hasCustomSettings);
+  const usesSchemaForm = settingsSchema !== undefined && !hasCustomSettings;
   const [data, setData] = useState<{ [key: string]: any } | undefined>(config);
   const [isValid, setIsValid] = useState(!usesSchemaForm);
   const dataToSave = useMemo(() => {
     if (!usesSchemaForm) {
       return data;
     }
-    const result = Object.create(null);
+    const schemaObject =
+      typeof settingsSchema === 'object' && settingsSchema !== null ? settingsSchema : {};
+    const result: Record<string, any> = {};
     for (const [key, value] of Object.entries(data ?? {})) {
-      const path = joinSettingsPath('plugins', plugin.name, key);
-      const display = adminSettings.display[path];
-      if (display === 'hidden' || display === 'disabled') {
+      if (value === undefined) {
         continue;
       }
       if (
-        settingsSchema?.additionalProperties !== false ||
-        (settingsSchema && schemaAllowsKey(settingsSchema, key))
+        schemaObject.additionalProperties !== false ||
+        (settingsSchema !== undefined && schemaAllowsKey(settingsSchema, key))
       ) {
+        const path = joinSettingsPath('plugins', plugin.name, key);
+        const display = getDisplayMode(adminSettings, path);
+        if (display === 'hidden' || display === 'disabled') {
+          continue;
+        }
         Object.defineProperty(result, key, {
           configurable: true,
           enumerable: true,
           writable: true,
           value,
         });
-      }
-    }
-    for (const key of Object.keys(settingsSchema?.properties ?? {})) {
-      const path = joinSettingsPath('plugins', plugin.name, key);
-      const display = adminSettings.display[path];
-      if (display === 'hidden' || display === 'disabled') {
-        delete result[key];
-        continue;
-      }
-      if (data && Object.hasOwn(data, key) && data[key] !== undefined) {
-        result[key] = data[key];
       }
     }
     return data === undefined && Object.keys(result).length === 0 ? undefined : result;
