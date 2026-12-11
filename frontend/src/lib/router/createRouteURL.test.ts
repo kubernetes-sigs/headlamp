@@ -25,6 +25,9 @@ vi.mock('./getRoute', () => ({
     if (name === 'pluginSimpleRoute') {
       return { path: '/plugin', useClusterURL: false };
     }
+    if (name === 'settingsCluster') {
+      return { path: '/settings/cluster', useClusterURL: false };
+    }
     return undefined;
   }),
 }));
@@ -70,5 +73,11 @@ describe('createRouteURL', () => {
     const message = warnSpy.mock.calls[0][0] as string;
     expect(message).toContain('pluginParameterizedRoute');
     expect(message).toContain('/plugin/:namespace/:name');
+  });
+
+  it('URL-encodes cluster names in settingsCluster URLs', () => {
+    expect(createRouteURL('settingsCluster', { cluster: 'test+cluster&1' })).toBe(
+      '/settings/cluster?c=test%2Bcluster%261'
+    );
   });
 });

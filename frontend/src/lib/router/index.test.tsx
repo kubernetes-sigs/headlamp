@@ -108,5 +108,19 @@ describe('lib/router/index', () => {
       expect(mockHistoryReplace).toHaveBeenCalledWith('/settings/cluster?c=');
       expect(mockHistoryReplace).toHaveBeenCalledTimes(1);
     });
+
+    it('URL-encodes cluster names with special characters such as + and &', () => {
+      mockUseCluster.mockReturnValue('test+cluster&1');
+      const SettingsClusterRedirect = getDefaultRoutes().settingsCluster.component;
+
+      render(
+        <TestContext>
+          <SettingsClusterRedirect />
+        </TestContext>
+      );
+
+      expect(mockHistoryReplace).toHaveBeenCalledWith('/settings/cluster?c=test%2Bcluster%261');
+      expect(mockHistoryReplace).toHaveBeenCalledTimes(1);
+    });
   });
 });

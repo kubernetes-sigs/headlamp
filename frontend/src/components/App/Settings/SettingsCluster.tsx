@@ -141,7 +141,7 @@ export default function SettingsCluster() {
     if (clusterFromUrl && clusters.includes(clusterFromUrl)) {
       setCluster(clusterFromUrl);
     } else if (clusters.length > 0 && !clusterFromUrl) {
-      history.replace(`/settings/cluster?c=${clusters[0]}`);
+      history.replace(`/settings/cluster?c=${encodeURIComponent(clusters[0])}`);
     } else {
       setCluster('');
     }
