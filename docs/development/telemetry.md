@@ -15,7 +15,7 @@ When metrics are enabled, Headlamp exposes a Prometheus scrape endpoint at `/met
 
 | Metric | Description |
 |--------|-------------|
-| `http.server.request_count` | Total HTTP requests (by method, path, status code) |
+| `http.server.request_count` | Total HTTP requests (by method, route template, status code) |
 | `http.server.duration` | HTTP request duration histogram (milliseconds) |
 | `http.server.active_requests` | Currently active HTTP requests |
 | `headlamp.cluster_proxy.requests` | Requests through the cluster proxy |
