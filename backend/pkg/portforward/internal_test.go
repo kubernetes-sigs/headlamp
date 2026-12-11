@@ -1596,3 +1596,46 @@ func TestStartPortForward_OpenChunkedBodyTimeout(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
+
+func TestStartPortForwardForOwner_ZeroFreePortNilError(t *testing.T) {
+	origGetFreePort := getFreePort
+	getFreePort = func() (int, error) {
+		return 0, nil
+	}
+
+	t.Cleanup(func() {
+		getFreePort = origGetFreePort
+	})
+
+	c := cache.New[interface{}]()
+
+	t.Cleanup(func() { assert.NoError(t, c.Close()) })
+
+	kContext := &kubeconfig.Context{Name: "test-cluster"}
+
+	reqPayload := map[string]interface{}{
+		"id":         "zero-port-id",
+		"pod":        "some-pod",
+		"namespace":  "default",
+		"targetPort": "8080",
+	}
+	jsonReq, err := json.Marshal(reqPayload)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/portforward", bytes.NewReader(jsonReq))
+	r = mux.SetURLVars(r, map[string]string{"clusterName": "test-cluster"})
+
+	require.NotPanics(t, func() {
+		startPortForwardForOwner(kContext, c, false, "test-cluster", "test-cluster", w, r)
+	})
+
+	res := w.Result()
+	defer func() { _ = res.Body.Close() }()
+
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusInternalServerError, res.StatusCode)
+	assert.Contains(t, string(body), "can't find any available port no available port")
+}
