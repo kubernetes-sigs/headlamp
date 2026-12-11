@@ -259,4 +259,47 @@ describe('WorkloadDetails Deployment replicas', () => {
       Total: 0,
     });
   });
+
+  it('shows replicas when spec.replicas is omitted or status is undefined', () => {
+    expect(replicasDict({}, { replicas: 2, readyReplicas: 2 })).toEqual({
+      Ready: 2,
+      'Up to date': 0,
+      Available: 0,
+      Total: 2,
+    });
+    expect(replicasDict({ replicas: 3 }, undefined)).toEqual({
+      Desired: 3,
+      Ready: 0,
+      'Up to date': 0,
+      Available: 0,
+      Total: 0,
+    });
+  });
+
+  it('handles omitted rollingUpdate, partial rollingUpdate, and undefined spec safely', () => {
+    render(
+      <TestContext>
+        <WorkloadDetails workloadKind={fakeWorkloadKind} name="web" namespace="default" />
+      </TestContext>
+    );
+    const getExtraInfo = (spec: any) =>
+      mockDetailsGrid.mock.calls[0][0].extraInfo({
+        kind: 'Deployment',
+        metadata: { name: 'web', namespace: 'default' },
+        spec,
+        status: {},
+      });
+
+    expect(
+      getExtraInfo({ strategy: { type: 'RollingUpdate' } }).find(
+        (r: any) => r?.name === 'Strategy Type'
+      ).value
+    ).toBe('RollingUpdate');
+    expect(
+      getExtraInfo({ strategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1 } } }).find(
+        (r: any) => r?.name === 'Strategy Type'
+      ).value
+    ).toBe('RollingUpdate. Max unavailable: -, max surge: 1');
+    expect(() => getExtraInfo(undefined)).not.toThrow();
+  });
 });
