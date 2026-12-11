@@ -2033,24 +2033,33 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
-			portforward.RequestHandlerWithContext(kContext, c.Cache,
-				c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, key, w, authenticated)
+			selectedKey, selectedContext := key, kContext
+			if current, ok := authenticated.Context().Value(
+				resolvedClusterContextKey{},
+			).(resolvedClusterContext); ok && current.context != nil {
+				selectedKey, selectedContext = current.key, current.context
+			}
+
+			portforward.RequestHandlerWithContext(selectedContext, c.Cache,
+				c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, selectedKey, w, authenticated)
 		}))
 
 		return
 	}
 
-	contextKey, err := c.getContextKeyForRequest(r)
-	if err != nil {
-		logger.Log(logger.LevelWarn, nil, err, "resolving portforward context")
-		http.Error(w, "invalid request context", http.StatusBadRequest)
-
-		return
-	}
-
 	c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
-		portforward.RequestHandler(c.KubeConfigStore, c.Cache,
-			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, contextKey, w, authenticated)
+		resolved, ok := authenticated.Context().Value(
+			resolvedClusterContextKey{},
+		).(resolvedClusterContext)
+		if !ok || resolved.context == nil {
+			logger.Log(logger.LevelError, nil, cache.ErrNotFound, "getting portforward context")
+			http.Error(w, "cluster not found", http.StatusNotFound)
+
+			return
+		}
+
+		portforward.RequestHandlerForStoredContext(resolved.context, c.Cache,
+			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, resolved.key, w, authenticated)
 	}))
 }
 
@@ -3832,6 +3841,30 @@ func (c *HeadlampConfig) drainContextKey(r *http.Request, cluster string) (strin
 	return c.getContextKeyForRequest(r)
 }
 
+// resolveDrainContext returns the revalidated cluster context already attached
+// by authentication middleware when available, and otherwise fetches and
+// revalidates it from KubeConfigStore.
+func (c *HeadlampConfig) resolveDrainContext(
+	r *http.Request, contextKey, clusterName string,
+) (*kubeconfig.Context, error) {
+	if resolved, ok := r.Context().Value(
+		resolvedClusterContextKey{},
+	).(resolvedClusterContext); ok && resolved.key == contextKey && resolved.context != nil {
+		return resolved.context, nil
+	}
+
+	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	if err != nil {
+		return nil, err
+	}
+
+	if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+		return nil, cache.ErrNotFound
+	}
+
+	return c.revalidateDynamicCredentialBinding(kContext, clusterName), nil
+}
+
 // handleNodeDrain submits a drain using the caller's cluster credentials.
 //
 //nolint:funlen // Handler validates request, resolves client config, and initiates node drain
@@ -3879,7 +3912,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctxtProxy, err := c.KubeConfigStore.GetContext(contextKey)
+	ctxtProxy, err := c.resolveDrainContext(r, contextKey, drainPayload.Cluster)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "Cluster not found", http.StatusNotFound)
 
@@ -4561,8 +4594,8 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 			return
 		}
 
-		kContext, err := c.KubeConfigStore.GetContext(contextKey)
-		if err != nil || kContext.RequiresUserAuthentication() {
+		_, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
+		if err != nil || kContext == nil || kContext.RequiresUserAuthentication() {
 			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
 			return
 		}

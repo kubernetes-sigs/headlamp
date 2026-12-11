@@ -611,7 +611,7 @@ func (c *HeadlampConfig) getContextKeyForRequest(r *http.Request) (string, error
 	// This means the connection is from websocket so there won't be kubeconfig header.
 	// Local desktop mode preserves the client-provided routing hint. Shared mode
 	// derives the key from a server-validated trusted-cluster identity instead.
-	if r.Header.Get("Upgrade") == "websocket" {
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		if kubeConfig != "" {
 			consumeWebSocketOwnerCapability(r)
 		} else {
