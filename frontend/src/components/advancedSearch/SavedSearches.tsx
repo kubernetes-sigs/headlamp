@@ -79,7 +79,7 @@ export function SavedSearches({
     const current = searchesRef.current;
     const next = updater(current);
     if (next === current) {
-      return;
+      return false;
     }
 
     try {
@@ -87,8 +87,30 @@ export function SavedSearches({
       searchesRef.current = next;
       setSearches(next);
       setError('');
+      return true;
     } catch {
       setError(t('Could not save searches in local storage.'));
+      return false;
+    }
+  };
+
+  const saveCurrentSearch = () => {
+    const saved = updateSearches(current =>
+      addSavedAdvancedSearch(current, {
+        name: saveName,
+        query: rawQuery,
+        resources: resourcesValue,
+        namespaces: [...selectedNamespaces],
+      })
+    );
+    if (saved) {
+      setSaveName('');
+    }
+  };
+
+  const saveRename = (id: string) => {
+    if (updateSearches(current => renameSavedAdvancedSearch(current, id, editName))) {
+      setEditId(null);
     }
   };
 
@@ -166,15 +188,7 @@ export function SavedSearches({
                 onChange={e => setSaveName(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && saveName.trim() && queryCanBeSaved) {
-                    updateSearches(current =>
-                      addSavedAdvancedSearch(current, {
-                        name: saveName,
-                        query: rawQuery,
-                        resources: resourcesValue,
-                        namespaces: [...selectedNamespaces],
-                      })
-                    );
-                    setSaveName('');
+                    saveCurrentSearch();
                   }
                 }}
                 fullWidth
@@ -182,17 +196,7 @@ export function SavedSearches({
               <Button
                 variant="contained"
                 disabled={!saveName.trim() || !queryCanBeSaved}
-                onClick={() => {
-                  updateSearches(current =>
-                    addSavedAdvancedSearch(current, {
-                      name: saveName,
-                      query: rawQuery,
-                      resources: resourcesValue,
-                      namespaces: [...selectedNamespaces],
-                    })
-                  );
-                  setSaveName('');
-                }}
+                onClick={saveCurrentSearch}
               >
                 <Trans>Save</Trans>
               </Button>
@@ -238,10 +242,7 @@ export function SavedSearches({
                       onChange={e => setEditName(e.target.value)}
                       onKeyDown={e => {
                         if (e.key === 'Enter' && editName.trim()) {
-                          updateSearches(current =>
-                            renameSavedAdvancedSearch(current, search.id, editName)
-                          );
-                          setEditId(null);
+                          saveRename(search.id);
                         }
                       }}
                       fullWidth
@@ -281,12 +282,7 @@ export function SavedSearches({
                           aria-label={t('Save')}
                           size="small"
                           disabled={!editName.trim()}
-                          onClick={() => {
-                            updateSearches(current =>
-                              renameSavedAdvancedSearch(current, search.id, editName)
-                            );
-                            setEditId(null);
-                          }}
+                          onClick={() => saveRename(search.id)}
                         >
                           <Icon icon="mdi:check" />
                         </IconButton>
