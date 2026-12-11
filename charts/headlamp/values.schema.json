@@ -281,6 +281,9 @@
                     "change-logo": {
                       "$ref": "#/definitions/knownPluginSettings/plugin_577421e1c66f"
                     }
+                  },
+                  "additionalProperties": {
+                    "type": "object"
                   }
                 }
               }
@@ -1259,7 +1262,6 @@
   "definitions": {
     "knownPluginSettings": {
       "plugin_b1e9b087f366": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -1304,7 +1306,6 @@
         }
       },
       "plugin_577421e1c66f": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "additionalProperties": false,
         "properties": {

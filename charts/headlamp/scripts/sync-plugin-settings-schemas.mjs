@@ -39,106 +39,529 @@ async function refreshPackageMetadata(source) {
   await writeFile(filename, `${JSON.stringify(metadata, null, 2)}\n`);
 }
 
-export function assertSettingsSchema(schema, source) {
-  if (
-    typeof schema !== 'boolean' &&
-    (!schema || typeof schema !== 'object' || Array.isArray(schema))
-  ) {
-    throw new Error(`${source}: headlamp.settingsSchema must be a JSON Schema`);
+const SCHEMA_MAP_KEYWORDS = new Set([
+  'properties',
+  'patternProperties',
+  'definitions',
+  '$defs',
+  'dependentSchemas',
+]);
+const DEPENDENCIES_KEYWORD = 'dependencies';
+const SCHEMA_CHILD_KEYWORDS = new Set([
+  'additionalProperties',
+  'additionalItems',
+  'contains',
+  'propertyNames',
+  'not',
+  'if',
+  'then',
+  'else',
+]);
+const SCHEMA_ARRAY_KEYWORDS = new Set(['allOf', 'anyOf', 'oneOf']);
+const EMBEDDED_SCHEMA_METADATA_KEYWORDS = new Set(['$id', 'id', '$schema']);
+const DATA_LITERAL_KEYWORDS = new Set(['const', 'default', 'enum', 'examples']);
+const ROOT_VALIDATION_KEYWORDS = new Set([
+  ...SCHEMA_CHILD_KEYWORDS,
+  ...SCHEMA_ARRAY_KEYWORDS,
+  ...DATA_LITERAL_KEYWORDS,
+  'properties',
+  'patternProperties',
+  'dependencies',
+  'dependentSchemas',
+  'dependentRequired',
+  'items',
+  'required',
+  'type',
+  'format',
+  'pattern',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'minProperties',
+  'maxProperties',
+]);
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isJsonSchema(value) {
+  return typeof value === 'boolean' || isPlainObject(value);
+}
+
+function encodePointerTokens(tokens) {
+  if (tokens.length === 0) {
+    return '#';
+  }
+  return `#/${tokens
+    .map(token => token.replaceAll('~', '~0').replaceAll('/', '~1'))
+    .join('/')}`;
+}
+
+function parseLocalPointer(reference) {
+  if (reference === '#') {
+    return [];
+  }
+  if (typeof reference !== 'string' || !reference.startsWith('#/')) {
+    return undefined;
+  }
+  let decodedFragment;
+  try {
+    decodedFragment = decodeURIComponent(reference.slice(1));
+  } catch {
+    return undefined;
+  }
+  if (!decodedFragment.startsWith('/')) {
+    return undefined;
+  }
+  return decodedFragment
+    .slice(1)
+    .split('/')
+    .map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+}
+
+function lookupPointerTokens(tokens, rootSchema) {
+  let target = rootSchema;
+  for (const part of tokens) {
+    if (!target || typeof target !== 'object' || !Object.hasOwn(target, part)) {
+      return undefined;
+    }
+    target = target[part];
+  }
+  return target;
+}
+
+function classifyPointerTarget(tokens, rootSchema) {
+  let current = rootSchema;
+  let kind = 'schema';
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const part = tokens[index];
+    if (!current || typeof current !== 'object' || !Object.hasOwn(current, part)) {
+      return { exists: false };
+    }
+    if (kind === 'schema' && index > 0 && isPlainObject(current) && typeof current.$ref === 'string') {
+      return { exists: true, entersRefSibling: true, keyword: part };
+    }
+    const next = current[part];
+
+    if (kind === 'schema') {
+      if (DATA_LITERAL_KEYWORDS.has(part)) {
+        return { exists: true, entersDataLiteral: true, keyword: part };
+      }
+      if (SCHEMA_MAP_KEYWORDS.has(part)) {
+        kind = 'schemaMap';
+      } else if (part === DEPENDENCIES_KEYWORD) {
+        kind = 'dependenciesMap';
+      } else if (SCHEMA_ARRAY_KEYWORDS.has(part)) {
+        kind = 'schemaArray';
+      } else if (SCHEMA_CHILD_KEYWORDS.has(part)) {
+        kind = 'schema';
+      } else if (part === 'items') {
+        kind = Array.isArray(next) ? 'schemaArray' : 'schema';
+      } else if (part === 'dependentRequired' || part === 'required') {
+        return { exists: true, entersDataLiteral: true, keyword: part };
+      } else {
+        kind = 'custom';
+      }
+    } else if (kind === 'schemaMap') {
+      kind = 'schema';
+    } else if (kind === 'dependenciesMap') {
+      if (Array.isArray(next)) {
+        return { exists: true, entersDataLiteral: true, keyword: DEPENDENCIES_KEYWORD };
+      }
+      kind = 'schema';
+    } else if (kind === 'schemaArray') {
+      kind = 'schema';
+    } else {
+      kind = 'custom';
+    }
+    current = next;
   }
 
-  const visit = value => {
+  return {
+    exists: true,
+    entersDataLiteral: false,
+    entersRefSibling: false,
+    targetsContainerMap:
+      kind === 'schemaMap' || kind === 'dependenciesMap' || kind === 'schemaArray',
+    target: current,
+  };
+}
+
+function collectReachableSchemaGraph(rootSchema, source, allowedRootReference) {
+  const schemaPaths = new Set();
+  const dataLiteralPaths = new Set();
+  const referencedRootContainers = new Set();
+  const queue = [];
+
+  const enqueueSchema = (node, tokens) => {
+    const pointer = encodePointerTokens(tokens);
+    if (schemaPaths.has(pointer)) {
+      return;
+    }
+    if (!isJsonSchema(node)) {
+      if (source) {
+        throw new Error(`${source}: JSON Schema at ${pointer} must be an object or boolean`);
+      }
+      return;
+    }
+    schemaPaths.add(pointer);
+    queue.push({ node, tokens });
+  };
+
+  enqueueSchema(rootSchema, []);
+
+  while (queue.length > 0) {
+    const { node, tokens } = queue.shift();
+    if (!isPlainObject(node)) {
+      continue;
+    }
+
+    if (typeof node.$ref === 'string') {
+      const reference = node.$ref;
+      let localReference = reference;
+      if (allowedRootReference) {
+        if (reference === allowedRootReference) {
+          localReference = '#';
+        } else if (reference.startsWith(`${allowedRootReference}/`)) {
+          localReference = `#${reference.slice(allowedRootReference.length)}`;
+        } else {
+          throw new Error(
+            `${source}: generated JSON Schema reference ${reference} escapes ${allowedRootReference}`
+          );
+        }
+      }
+
+      if (localReference !== '#' && !localReference.startsWith('#/')) {
+        if (source) {
+          throw new Error(`${source}: external JSON Schema references are not supported`);
+        }
+      } else {
+        const refTokens = parseLocalPointer(localReference);
+        if (!refTokens) {
+          if (source) {
+            throw new Error(`${source}: JSON Schema reference ${reference} is not local`);
+          }
+        } else {
+          const classified = classifyPointerTarget(refTokens, rootSchema);
+          if (!classified.exists) {
+            if (source) {
+              throw new Error(`${source}: JSON Schema reference ${reference} is not local`);
+            }
+          } else if (classified.entersDataLiteral) {
+            if (source) {
+              throw new Error(
+                `${source}: JSON Schema reference ${reference} cannot target data keyword "${classified.keyword}"`
+              );
+            }
+          } else if (classified.entersRefSibling) {
+            if (source) {
+              throw new Error(
+                `${source}: JSON Schema reference ${reference} cannot target ignored sibling "${classified.keyword}" of a $ref schema`
+              );
+            }
+          } else if (classified.targetsContainerMap || !isJsonSchema(classified.target)) {
+            if (source) {
+              throw new Error(
+                `${source}: JSON Schema reference ${reference} must target a JSON Schema`
+              );
+            }
+          } else {
+            if (refTokens.length > 0) {
+              referencedRootContainers.add(refTokens[0]);
+              if (
+                !allowedRootReference &&
+                typeof rootSchema.$ref === 'string' &&
+                ROOT_VALIDATION_KEYWORDS.has(refTokens[0]) &&
+                source
+              ) {
+                throw new Error(
+                  `${source}: root $ref schema cannot reference ignored sibling keyword "${refTokens[0]}"`
+                );
+              }
+            }
+            enqueueSchema(classified.target, refTokens);
+          }
+        }
+      }
+    }
+
+    for (const [key, item] of Object.entries(node)) {
+      if (DATA_LITERAL_KEYWORDS.has(key)) {
+        dataLiteralPaths.add(encodePointerTokens([...tokens, key]));
+        continue;
+      }
+      if (SCHEMA_CHILD_KEYWORDS.has(key)) {
+        enqueueSchema(item, [...tokens, key]);
+      } else if (key === 'items') {
+        if (Array.isArray(item)) {
+          item.forEach((child, index) => enqueueSchema(child, [...tokens, key, String(index)]));
+        } else {
+          enqueueSchema(item, [...tokens, key]);
+        }
+      } else if (SCHEMA_ARRAY_KEYWORDS.has(key)) {
+        if (!Array.isArray(item)) {
+          if (source) {
+            throw new Error(`${source}: JSON Schema keyword "${key}" must be an array`);
+          }
+          continue;
+        }
+        item.forEach((child, index) => enqueueSchema(child, [...tokens, key, String(index)]));
+      } else if (SCHEMA_MAP_KEYWORDS.has(key)) {
+        if (!isPlainObject(item)) {
+          if (source) {
+            throw new Error(`${source}: JSON Schema keyword "${key}" must be an object`);
+          }
+          continue;
+        }
+        for (const [childKey, childSchema] of Object.entries(item)) {
+          enqueueSchema(childSchema, [...tokens, key, childKey]);
+        }
+      } else if (key === DEPENDENCIES_KEYWORD) {
+        if (!isPlainObject(item)) {
+          if (source) {
+            throw new Error(`${source}: JSON Schema keyword "${key}" must be an object`);
+          }
+          continue;
+        }
+        for (const [childKey, dep] of Object.entries(item)) {
+          if (!Array.isArray(dep)) {
+            enqueueSchema(dep, [...tokens, key, childKey]);
+          }
+        }
+      }
+    }
+  }
+
+  if (source) {
+    for (const schemaPath of schemaPaths) {
+      for (const dataPath of dataLiteralPaths) {
+        if (schemaPath === dataPath || schemaPath.startsWith(`${dataPath}/`)) {
+          throw new Error(
+            `${source}: JSON Schema reference ${schemaPath} cannot target data literal at ${dataPath}`
+          );
+        }
+      }
+    }
+  }
+
+  return { schemaPaths, dataLiteralPaths, referencedRootContainers };
+}
+
+function assertGeneratedAdminSchema(generatedSchema, rootReference, source) {
+  if (!isJsonSchema(generatedSchema)) {
+    throw new Error(`${source}: generated settings schema must be a JSON Schema`);
+  }
+  const { dataLiteralPaths } = collectReachableSchemaGraph(generatedSchema, source, rootReference);
+  const checkNoMetadata = (value, tokens = []) => {
     if (!value || typeof value !== 'object') {
       return;
     }
-    if (typeof value.$ref === 'string') {
-      const reference = value.$ref;
-      if (reference !== '#' && !reference.startsWith('#/')) {
-        throw new Error(`${source}: external JSON Schema references are not supported`);
-      }
-      let target = schema;
-      for (const encodedPart of reference.slice(2).split('/')) {
-        if (reference === '#') {
-          break;
-        }
-        if (!encodedPart) {
-          continue;
-        }
-        const part = encodedPart.replaceAll('~1', '/').replaceAll('~0', '~');
-        if (!target || typeof target !== 'object' || !Object.hasOwn(target, part)) {
-          throw new Error(`${source}: JSON Schema reference ${reference} is not local`);
-        }
-        target = target[part];
-      }
+    const pointer = encodePointerTokens(tokens);
+    if (dataLiteralPaths.has(pointer)) {
+      return;
     }
-    Object.values(value).forEach(visit);
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => checkNoMetadata(item, [...tokens, String(index)]));
+      return;
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (EMBEDDED_SCHEMA_METADATA_KEYWORDS.has(key) && typeof item === 'string') {
+        throw new Error(
+          `${source}: generated schema at ${pointer} must not contain embedded "${key}"`
+        );
+      }
+      checkNoMetadata(item, [...tokens, key]);
+    }
   };
-  visit(schema);
+  checkNoMetadata(generatedSchema);
 }
 
-function rebaseLocalReference(reference, rootReference) {
+export function assertSettingsSchema(schema, source) {
+  if (!isJsonSchema(schema)) {
+    throw new Error(`${source}: headlamp.settingsSchema must be a JSON Schema`);
+  }
+  collectReachableSchemaGraph(schema, source);
+}
+
+function remapWrappedPointerTokens(tokens, wrappedPaths) {
+  if (!wrappedPaths || wrappedPaths.size === 0 || tokens.length === 0) {
+    return tokens;
+  }
+  const remapped = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    remapped.push(tokens[index]);
+    const prefix = encodePointerTokens(tokens.slice(0, index + 1));
+    if (wrappedPaths.has(prefix)) {
+      remapped.push('anyOf', '0');
+    }
+  }
+  return remapped;
+}
+
+function rebaseLocalReference(reference, rootReference, wrappedPaths) {
   if (reference === '#') {
     return rootReference;
   }
-  return reference.startsWith('#/') ? `${rootReference}${reference.slice(1)}` : reference;
+  const tokens = parseLocalPointer(reference);
+  if (!tokens) {
+    return reference;
+  }
+  const targetTokens = remapWrappedPointerTokens(tokens, wrappedPaths);
+  const canonicalSuffix = targetTokens
+    .map(token =>
+      encodeURIComponent(token.replaceAll('~', '~0').replaceAll('/', '~1')).replaceAll('%7E', '~')
+    )
+    .join('/');
+  return `${rootReference}/${canonicalSuffix}`;
 }
 
-function rebaseLocalReferences(value, rootReference) {
+function rebaseLocalReferences(
+  value,
+  rootReference,
+  schemaPaths,
+  dataLiteralPaths,
+  wrappedPaths,
+  tokens = []
+) {
   if (!value || typeof value !== 'object') {
     return value;
   }
-  if (Array.isArray(value)) {
-    return value.map(item => rebaseLocalReferences(item, rootReference));
+  const pointer = encodePointerTokens(tokens);
+  if (dataLiteralPaths.has(pointer)) {
+    return value;
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      rebaseLocalReferences(item, rootReference, schemaPaths, dataLiteralPaths, wrappedPaths, [
+        ...tokens,
+        String(index),
+      ])
+    );
+  }
+  const isSchemaNode = schemaPaths.has(pointer);
+  const entries = [];
+  for (const [key, item] of Object.entries(value)) {
+    if (EMBEDDED_SCHEMA_METADATA_KEYWORDS.has(key) && typeof item === 'string') {
+      continue;
+    }
+    if (isSchemaNode && key === '$ref' && typeof item === 'string') {
+      entries.push([key, rebaseLocalReference(item, rootReference, wrappedPaths)]);
+      continue;
+    }
+    entries.push([
       key,
-      key === '$ref' && typeof item === 'string'
-        ? rebaseLocalReference(item, rootReference)
-        : rebaseLocalReferences(item, rootReference),
-    ])
-  );
+      rebaseLocalReferences(item, rootReference, schemaPaths, dataLiteralPaths, wrappedPaths, [
+        ...tokens,
+        key,
+      ]),
+    ]);
+  }
+  return Object.fromEntries(entries);
 }
 
-function resolveRootReference(schema, document = schema) {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
-    return schema;
+function resolveRootReference(node, rootSchema, originTokens = [], seen = new Set()) {
+  if (!isPlainObject(node)) {
+    return { resolved: node, resolvedTokens: originTokens, seen };
   }
-  const seen = new Set();
-  let resolved = schema;
+  const visited = new Set(seen);
+  let resolved = node;
+  let resolvedTokens = originTokens;
   while (
-    resolved &&
-    typeof resolved === 'object' &&
-    !Array.isArray(resolved) &&
+    isPlainObject(resolved) &&
     typeof resolved.$ref === 'string' &&
     resolved.$ref !== '#' &&
-    !seen.has(resolved.$ref)
+    !visited.has(resolved.$ref)
   ) {
     const reference = resolved.$ref;
-    seen.add(reference);
-    let target = document;
-    for (const encodedPart of reference.slice(2).split('/')) {
-      const part = encodedPart.replaceAll('~1', '/').replaceAll('~0', '~');
-      target = target[part];
+    visited.add(reference);
+    const tokens = parseLocalPointer(reference);
+    if (!tokens) {
+      return { resolved, resolvedTokens, seen: visited };
     }
+    const target = lookupPointerTokens(tokens, rootSchema);
     if (target === undefined) {
-      return resolved;
+      return { resolved, resolvedTokens, seen: visited };
     }
     resolved = target;
+    resolvedTokens = tokens;
   }
-  if (resolved === schema) {
-    return schema;
+  if (resolved === node) {
+    return { resolved: node, resolvedTokens, seen: visited };
   }
   const result = structuredClone(resolved);
-  if (result && typeof result === 'object' && !Array.isArray(result)) {
-    if (document.definitions && !result.definitions) {
-      result.definitions = structuredClone(document.definitions);
-    }
-    if (document.$defs && !result.$defs) {
-      result.$defs = structuredClone(document.$defs);
+  if (node === rootSchema && isPlainObject(result)) {
+    const { referencedRootContainers } = collectReachableSchemaGraph(rootSchema);
+    referencedRootContainers.add('definitions');
+    referencedRootContainers.add('$defs');
+    for (const container of referencedRootContainers) {
+      if (ROOT_VALIDATION_KEYWORDS.has(container)) {
+        continue;
+      }
+      if (Object.hasOwn(rootSchema, container)) {
+        result[container] = structuredClone(rootSchema[container]);
+      }
     }
   }
-  return result;
+  return { resolved: result, resolvedTokens, seen: visited };
+}
+
+function collectWrappedPaths(node, rootSchema, currentTokens = [], wrappedPaths = new Set(), seen = new Set()) {
+  if (!isPlainObject(node)) {
+    return wrappedPaths;
+  }
+  const { resolved, seen: nextSeen } = resolveRootReference(node, rootSchema, currentTokens, seen);
+  if (!isPlainObject(resolved)) {
+    return wrappedPaths;
+  }
+  if (isPlainObject(resolved.properties)) {
+    for (const name of Object.keys(resolved.properties)) {
+      wrappedPaths.add(encodePointerTokens([...currentTokens, 'properties', name]));
+    }
+  }
+  if (isPlainObject(resolved.additionalProperties)) {
+    wrappedPaths.add(encodePointerTokens([...currentTokens, 'additionalProperties']));
+  }
+  if (isPlainObject(resolved.patternProperties)) {
+    for (const pattern of Object.keys(resolved.patternProperties)) {
+      wrappedPaths.add(encodePointerTokens([...currentTokens, 'patternProperties', pattern]));
+    }
+  }
+  for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
+    if (Array.isArray(resolved[keyword])) {
+      resolved[keyword].forEach((child, index) =>
+        collectWrappedPaths(child, rootSchema, [...currentTokens, keyword, String(index)], wrappedPaths, nextSeen)
+      );
+    }
+  }
+  for (const keyword of ['not', 'if', 'then', 'else']) {
+    if (isPlainObject(resolved[keyword])) {
+      collectWrappedPaths(resolved[keyword], rootSchema, [...currentTokens, keyword], wrappedPaths, nextSeen);
+    }
+  }
+  if (isPlainObject(resolved.dependencies)) {
+    for (const [name, dep] of Object.entries(resolved.dependencies)) {
+      if (isPlainObject(dep)) {
+        collectWrappedPaths(dep, rootSchema, [...currentTokens, 'dependencies', name], wrappedPaths, nextSeen);
+      }
+    }
+  }
+  if (isPlainObject(resolved.dependentSchemas)) {
+    for (const [name, dep] of Object.entries(resolved.dependentSchemas)) {
+      if (isPlainObject(dep)) {
+        collectWrappedPaths(dep, rootSchema, [...currentTokens, 'dependentSchemas', name], wrappedPaths, nextSeen);
+      }
+    }
+  }
+  return wrappedPaths;
 }
 
 function administrativeValue(schema) {
@@ -162,19 +585,89 @@ function administrativeValue(schema) {
   };
 }
 
-function adminSettingsSchema(schema, stripRequired = true, rootReference, document = schema) {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+function stripEmbeddedMetadata(value, dataLiteralPaths, tokens = []) {
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const pointer = encodePointerTokens(tokens);
+  if (dataLiteralPaths.has(pointer)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      stripEmbeddedMetadata(item, dataLiteralPaths, [...tokens, String(index)])
+    );
+  }
+  const entries = [];
+  for (const [key, item] of Object.entries(value)) {
+    if (EMBEDDED_SCHEMA_METADATA_KEYWORDS.has(key) && typeof item === 'string') {
+      continue;
+    }
+    entries.push([key, stripEmbeddedMetadata(item, dataLiteralPaths, [...tokens, key])]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function adminSettingsSchema(
+  schema,
+  stripRequired = true,
+  rootReference,
+  context,
+  originTokens = [],
+  seen = new Set()
+) {
+  if (!isPlainObject(schema)) {
     return schema;
   }
 
-  const resolved = resolveRootReference(schema, document);
-  const result = rootReference
-    ? rebaseLocalReferences(structuredClone(resolved), rootReference)
-    : structuredClone(resolved);
+  let effectiveContext = context;
+  let effectiveOrigin = originTokens;
+  let resolved;
+  let nextSeen;
+
+  if (!effectiveContext) {
+    const resolvedRoot = resolveRootReference(schema, schema, [], seen);
+    resolved = resolvedRoot.resolved;
+    nextSeen = resolvedRoot.seen;
+    if (!isPlainObject(resolved)) {
+      return resolved;
+    }
+    const graph = collectReachableSchemaGraph(resolved);
+    const wrappedPaths = collectWrappedPaths(resolved, resolved);
+    effectiveContext = {
+      rootSchema: resolved,
+      schemaPaths: graph.schemaPaths,
+      dataLiteralPaths: graph.dataLiteralPaths,
+      wrappedPaths,
+    };
+    effectiveOrigin = [];
+  } else {
+    const resolvedNode = resolveRootReference(
+      schema,
+      effectiveContext.rootSchema,
+      originTokens,
+      seen
+    );
+    resolved = resolvedNode.resolved;
+    effectiveOrigin = resolvedNode.resolvedTokens;
+    nextSeen = resolvedNode.seen;
+    if (!isPlainObject(resolved)) {
+      return resolved;
+    }
+  }
+
+  const result = rebaseLocalReferences(
+    structuredClone(resolved),
+    rootReference ?? '#',
+    effectiveContext.schemaPaths,
+    effectiveContext.dataLiteralPaths,
+    effectiveContext.wrappedPaths,
+    effectiveOrigin
+  );
   if (stripRequired) {
     delete result.required;
   }
-  if (resolved.properties) {
+  if (isPlainObject(resolved.properties)) {
     result.properties = Object.fromEntries(
       Object.entries(resolved.properties).map(([name, property]) => [
         name,
@@ -182,10 +675,10 @@ function adminSettingsSchema(schema, stripRequired = true, rootReference, docume
       ])
     );
   }
-  if (resolved.additionalProperties && typeof resolved.additionalProperties === 'object') {
+  if (isPlainObject(resolved.additionalProperties)) {
     result.additionalProperties = administrativeValue(result.additionalProperties);
   }
-  if (resolved.patternProperties) {
+  if (isPlainObject(resolved.patternProperties)) {
     result.patternProperties = Object.fromEntries(
       Object.entries(resolved.patternProperties).map(([pattern, property]) => [
         pattern,
@@ -195,27 +688,91 @@ function adminSettingsSchema(schema, stripRequired = true, rootReference, docume
   }
   for (const keyword of ['allOf']) {
     if (Array.isArray(resolved[keyword])) {
-      result[keyword] = resolved[keyword].map(value =>
-        adminSettingsSchema(value, true, rootReference, document)
+      result[keyword] = resolved[keyword].map((value, index) =>
+        adminSettingsSchema(
+          value,
+          stripRequired,
+          rootReference,
+          effectiveContext,
+          [...effectiveOrigin, keyword, String(index)],
+          nextSeen
+        )
       );
     }
   }
   for (const keyword of ['anyOf', 'oneOf']) {
     if (Array.isArray(resolved[keyword])) {
-      result[keyword] = resolved[keyword].map(value =>
-        adminSettingsSchema(value, false, rootReference, document)
+      result[keyword] = resolved[keyword].map((value, index) =>
+        adminSettingsSchema(
+          value,
+          false,
+          rootReference,
+          effectiveContext,
+          [...effectiveOrigin, keyword, String(index)],
+          nextSeen
+        )
       );
     }
   }
   for (const keyword of ['not', 'if']) {
-    if (resolved[keyword] && typeof resolved[keyword] === 'object') {
-      result[keyword] = adminSettingsSchema(resolved[keyword], false, rootReference, document);
+    if (isPlainObject(resolved[keyword])) {
+      result[keyword] = adminSettingsSchema(
+        resolved[keyword],
+        false,
+        rootReference,
+        effectiveContext,
+        [...effectiveOrigin, keyword],
+        nextSeen
+      );
     }
   }
   for (const keyword of ['then', 'else']) {
-    if (resolved[keyword] && typeof resolved[keyword] === 'object') {
-      result[keyword] = adminSettingsSchema(resolved[keyword], true, rootReference, document);
+    if (isPlainObject(resolved[keyword])) {
+      result[keyword] = adminSettingsSchema(
+        resolved[keyword],
+        stripRequired,
+        rootReference,
+        effectiveContext,
+        [...effectiveOrigin, keyword],
+        nextSeen
+      );
     }
+  }
+  if (isPlainObject(resolved.dependencies)) {
+    result.dependencies = Object.fromEntries(
+      Object.entries(resolved.dependencies).map(([name, dep]) => [
+        name,
+        Array.isArray(dep)
+          ? dep
+          : adminSettingsSchema(
+              dep,
+              stripRequired,
+              rootReference,
+              effectiveContext,
+              [...effectiveOrigin, 'dependencies', name],
+              nextSeen
+            ),
+      ])
+    );
+  }
+  if (isPlainObject(resolved.dependentSchemas)) {
+    result.dependentSchemas = Object.fromEntries(
+      Object.entries(resolved.dependentSchemas).map(([name, dep]) => [
+        name,
+        adminSettingsSchema(
+          dep,
+          stripRequired,
+          rootReference,
+          effectiveContext,
+          [...effectiveOrigin, 'dependentSchemas', name],
+          nextSeen
+        ),
+      ])
+    );
+  }
+  if (!context) {
+    const { dataLiteralPaths } = collectReachableSchemaGraph(result, undefined, rootReference);
+    return stripEmbeddedMetadata(result, dataLiteralPaths);
   }
   return result;
 }
@@ -230,6 +787,7 @@ export function updateValuesSchema(valuesSchema, packages) {
   explicitSettings.properties.defaults ??= { type: 'object' };
   explicitSettings.properties.defaults.properties ??= {};
   explicitSettings.properties.defaults.properties.plugins ??= { type: 'object' };
+  explicitSettings.properties.defaults.properties.plugins.additionalProperties = { type: 'object' };
   explicitSettings.properties.defaults.properties.plugins.properties ??= {};
 
   const explicitPluginSettings = explicitSettings.properties.defaults.properties.plugins.properties;
@@ -249,11 +807,15 @@ export function updateValuesSchema(valuesSchema, packages) {
       .update(pluginName)
       .digest('hex')
       .slice(0, 12)}`;
-    schemas[schemaName] = adminSettingsSchema(
+    const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+    assertSettingsSchema(packageJson.headlamp.settingsSchema, packageJson.name);
+    const generated = adminSettingsSchema(
       packageJson.headlamp.settingsSchema,
       true,
-      `#/definitions/knownPluginSettings/${schemaName}`
+      rootReference
     );
+    assertGeneratedAdminSchema(generated, rootReference, packageJson.name);
+    schemas[schemaName] = generated;
     conditions.push({
       if: {
         anyOf: [
@@ -352,7 +914,7 @@ export async function sync({
       await refreshPackageMetadata(source);
     }
     const packageJson = await readJson(source.packageJson);
-    if (!packageJson.headlamp?.settingsSchema) {
+    if (packageJson.headlamp?.settingsSchema === undefined) {
       console.warn(
         `${source.packageJson}: ${packageJson.name} does not provide headlamp.settingsSchema`
       );
@@ -398,7 +960,7 @@ export async function sync({
   console.log(`Synced settings schemas for ${packages.length} plugins`);
 }
 
-if (import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const sourcesIndex = process.argv.indexOf('--sources');
   const schemaIndex = process.argv.indexOf('--schema');
   sync({

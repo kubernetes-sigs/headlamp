@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { assertSettingsSchema, sync, updateValuesSchema } from './sync-plugin-settings-schemas.mjs';
 
@@ -369,6 +371,488 @@ test('bundles local references in public-API-compatible schemas', () => {
   });
 });
 
+test('resolves combinator $ref against root schema, strips embedded $id/$schema, and preserves custom root containers', () => {
+  const chartSchema = {
+    properties: {
+      pluginsManager: {
+        properties: {
+          config: {
+            properties: {
+              plugins: { items: { allOf: [] } },
+            },
+          },
+        },
+      },
+      config: { properties: { settings: {} } },
+    },
+  };
+  const settingsSchema = {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    $id: 'https://example.test/plugin-settings.json',
+    $ref: '#/customDefs/root',
+    customDefs: {
+      root: {
+        type: 'object',
+        allOf: [{ $ref: '#/customDefs/base' }],
+        properties: {
+          id: {
+            type: 'string',
+            default: { $id: 'keep-literal', $ref: 'keep-literal' },
+          },
+        },
+      },
+      base: {
+        type: 'object',
+        required: ['endpoint'],
+        properties: {
+          endpoint: { $ref: '#/customDefs/url' },
+        },
+      },
+      url: {
+        $id: 'https://example.test/url.json',
+        type: 'string',
+      },
+    },
+  };
+
+  assert.doesNotThrow(() => assertSettingsSchema(settingsSchema, 'custom/package.json'));
+  const result = updateValuesSchema(chartSchema, [
+    {
+      name: 'custom-plugin',
+      headlamp: { settingsSchema },
+    },
+  ]);
+
+  const [schemaName, schema] = Object.entries(result.definitions.knownPluginSettings)[0];
+  const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+
+  assert.equal(schema.$id, undefined);
+  assert.equal(schema.$schema, undefined);
+  assert.equal(schema.customDefs.url.$id, undefined);
+  assert.equal(schema.allOf[0].required, undefined);
+  assert.equal(schema.allOf[0].properties.endpoint.anyOf[0].$ref, `${rootReference}/customDefs/url`);
+  assert.deepEqual(schema.properties.id.anyOf[0].default, {
+    $id: 'keep-literal',
+    $ref: 'keep-literal',
+  });
+  assert.deepEqual(
+    result.properties.config.properties.settings.properties.defaults.properties.plugins
+      .additionalProperties,
+    { type: 'object' }
+  );
+});
+
+test('treats dependencies and custom root $ref containers as schema maps', () => {
+  const chartSchema = {
+    properties: {
+      pluginsManager: {
+        properties: {
+          config: {
+            properties: {
+              plugins: { items: { allOf: [] } },
+            },
+          },
+        },
+      },
+      config: { properties: { settings: {} } },
+    },
+  };
+
+  assert.throws(
+    () =>
+      assertSettingsSchema(
+        {
+          type: 'object',
+          properties: { default: { type: 'string' }, other: { type: 'string' } },
+          dependencies: {
+            default: {
+              properties: { other: { $ref: 'https://evil.example/schema.json' } },
+            },
+          },
+        },
+        'deps/package.json'
+      ),
+    /external JSON Schema references/
+  );
+
+  const settingsSchema = {
+    type: 'object',
+    definitions: {
+      url: { type: 'string' },
+    },
+    customDefs: {
+      id: { type: 'string' },
+      default: { $ref: '#/definitions/url' },
+    },
+    properties: {
+      id: { $ref: '#/customDefs/id' },
+      name: { type: 'string' },
+      default: { $ref: '#/customDefs/default' },
+      other: { type: 'string' },
+    },
+    dependencies: {
+      id: ['name'],
+      default: {
+        properties: {
+          other: { $ref: '#/definitions/url' },
+        },
+      },
+    },
+  };
+
+  assert.doesNotThrow(() => assertSettingsSchema(settingsSchema, 'maps/package.json'));
+  const result = updateValuesSchema(chartSchema, [
+    { name: 'maps-plugin', headlamp: { settingsSchema } },
+  ]);
+  const [schemaName, schema] = Object.entries(result.definitions.knownPluginSettings)[0];
+  const rootReference = `#/definitions/knownPluginSettings/${schemaName}`;
+
+  assert.deepEqual(schema.dependencies.id, ['name']);
+  assert.equal(
+    schema.dependencies.default.properties.other.anyOf[0].$ref,
+    `${rootReference}/definitions/url`
+  );
+  assert.equal(
+    schema.dependencies.default.properties.other.anyOf[1].properties.$value.$ref,
+    `${rootReference}/definitions/url`
+  );
+  assert.deepEqual(schema.customDefs.id, { type: 'string' });
+  assert.equal(schema.customDefs.default.$ref, `${rootReference}/definitions/url`);
+});
+
+test('rejects local $ref targeting data literals, map containers, malformed/empty segments, or external custom refs', () => {
+  const invalidSchemas = [
+    // Data literal smuggling
+    {
+      type: 'object',
+      examples: [{ $ref: 'https://attacker.example/evil.json' }],
+      properties: { a: { $ref: '#/examples/0' } },
+    },
+    {
+      $ref: '#/examples/0',
+      examples: [{ $ref: 'https://attacker.example/evil.json' }],
+    },
+    {
+      type: 'object',
+      definitions: {
+        holder: {
+          type: 'object',
+          default: { $ref: 'https://attacker.example/evil.json' },
+        },
+      },
+      properties: { a: { $ref: '#/definitions/holder/default' } },
+    },
+    // Indirect data literal inside custom container
+    {
+      type: 'object',
+      custom: {
+        sub: {
+          type: 'object',
+          default: { type: 'string' },
+        },
+      },
+      properties: {
+        a: { $ref: '#/custom/sub' },
+        b: { $ref: '#/custom/sub/default' },
+      },
+    },
+    // RFC 6901 %2F decoded before split into data literal
+    {
+      type: 'object',
+      default: { sub: { $ref: 'https://attacker.example/evil.json' } },
+      properties: { a: { $ref: '#/default%2Fsub' } },
+    },
+    // Empty/trailing pointer segments when no "" key exists
+    {
+      type: 'object',
+      definitions: { url: { type: 'string' } },
+      properties: { a: { $ref: '#/definitions/url/' } },
+    },
+    {
+      type: 'object',
+      properties: { a: { $ref: '#/' } },
+    },
+    // Direct $ref to schema-map container
+    {
+      type: 'object',
+      definitions: { url: { type: 'string' } },
+      properties: { a: { $ref: '#/definitions' } },
+    },
+    // External $ref inside 1-segment custom root target or multi-level custom container
+    {
+      type: 'object',
+      properties: { a: { $ref: '#/alias' } },
+      alias: { $ref: 'https://attacker.example/evil.json' },
+    },
+    {
+      type: 'object',
+      properties: { a: { $ref: '#/components/schemas/default' } },
+      components: {
+        schemas: {
+          default: { $ref: 'https://attacker.example/evil.json' },
+        },
+      },
+    },
+    // Root $ref referencing ignored sibling validation keyword
+    {
+      $ref: '#/definitions/root',
+      properties: { shared: { type: 'string' } },
+      definitions: {
+        root: {
+          type: 'object',
+          properties: { a: { $ref: '#/properties/shared' } },
+        },
+      },
+    },
+    // Array-typed properties / patternProperties attempting external $ref smuggling
+    {
+      type: 'object',
+      properties: [{ $ref: 'https://attacker.example/ssrf.json' }],
+    },
+    {
+      type: 'object',
+      patternProperties: [{ $ref: 'https://attacker.example/ssrf.json' }],
+    },
+    // Non-root $ref sibling smuggling under combinator branch
+    {
+      type: 'object',
+      definitions: {
+        branch: {
+          type: 'object',
+          secret: { $ref: 'https://attacker.example/ssrf.json' },
+        },
+      },
+      allOf: [{ $ref: '#/definitions/branch', secret: { type: 'string' } }],
+      properties: { pwn: { $ref: '#/allOf/0/secret' } },
+    },
+  ];
+
+  for (const invalid of invalidSchemas) {
+    assert.throws(() => assertSettingsSchema(invalid, 'invalid/package.json'));
+  }
+});
+
+test('remaps wrapped property pointers, preserves nested required semantics, and rebases combinator custom containers', () => {
+  const chartSchema = {
+    properties: {
+      pluginsManager: {
+        properties: {
+          config: {
+            properties: {
+              plugins: { items: { allOf: [] } },
+            },
+          },
+        },
+      },
+      config: { properties: { settings: {} } },
+    },
+  };
+
+  // Remaps $ref targeting wrapped property schemas and rejects external $ref shift under anyOf/0.
+  const wrappedRefSchema = {
+    type: 'object',
+    properties: {
+      arr: { type: 'array', items: { type: 'string' } },
+      single: { $ref: '#/properties/arr/items' },
+      url: { type: 'string' },
+      urls: { type: 'array', items: { $ref: '#/properties/url' } },
+      a: {
+        type: 'object',
+        secret: { $ref: 'https://attacker.example/ssrf.json' },
+        anyOf: [{ type: 'object', secret: { type: 'string' } }],
+      },
+      safeFromShift: { $ref: '#/properties/a/anyOf/0/secret' },
+    },
+  };
+  const wrappedResult = updateValuesSchema(chartSchema, [
+    { name: 'wrapped-ref', headlamp: { settingsSchema: wrappedRefSchema } },
+  ]);
+  const [wrappedName, wrappedOut] = Object.entries(wrappedResult.definitions.knownPluginSettings)[0];
+  const wrappedRoot = `#/definitions/knownPluginSettings/${wrappedName}`;
+  assert.equal(
+    wrappedOut.properties.single.anyOf[0].$ref,
+    `${wrappedRoot}/properties/arr/anyOf/0/items`
+  );
+  assert.equal(
+    wrappedOut.properties.urls.anyOf[0].items.$ref,
+    `${wrappedRoot}/properties/url/anyOf/0`
+  );
+  assert.equal(
+    wrappedOut.properties.safeFromShift.anyOf[0].$ref,
+    `${wrappedRoot}/properties/a/anyOf/0/anyOf/0/secret`
+  );
+
+  // Preserves required inside not/if/oneOf nested allOf, and rebases combinator custom containers.
+  const combinatorSchema = {
+    type: 'object',
+    definitions: { url: { type: 'string' } },
+    allOf: [
+      {
+        customDefs: {
+          endpoint: {
+            $ref: '#/definitions/url',
+            default: { $id: 'keep-me', $ref: 'keep-me' },
+          },
+        },
+        properties: {
+          endpoint: { $ref: '#/allOf/0/customDefs/endpoint' },
+        },
+      },
+    ],
+    not: { allOf: [{ required: ['a'] }, { required: ['b'] }] },
+    if: { allOf: [{ required: ['mode'] }, { properties: { mode: { const: 'tls' } } }] },
+    then: { required: ['cert'], properties: { cert: { type: 'string' } } },
+    dependencies: {
+      tls: {
+        required: ['cert'],
+        properties: { cert: { $ref: '#/definitions/url' } },
+      },
+    },
+  };
+  const combinatorResult = updateValuesSchema(chartSchema, [
+    { name: 'combinator-plugin', headlamp: { settingsSchema: combinatorSchema } },
+  ]);
+  const [combName, combOut] = Object.entries(combinatorResult.definitions.knownPluginSettings)[0];
+  const combRoot = `#/definitions/knownPluginSettings/${combName}`;
+
+  assert.equal(combOut.allOf[0].customDefs.endpoint.$ref, `${combRoot}/definitions/url`);
+  assert.deepEqual(combOut.allOf[0].customDefs.endpoint.default, {
+    $id: 'keep-me',
+    $ref: 'keep-me',
+  });
+  assert.deepEqual(combOut.not.allOf[0].required, ['a']);
+  assert.deepEqual(combOut.not.allOf[1].required, ['b']);
+  assert.deepEqual(combOut.if.allOf[0].required, ['mode']);
+  assert.equal(combOut.then.required, undefined);
+  assert.equal(combOut.dependencies.tls.required, undefined);
+  assert.equal(
+    combOut.dependencies.tls.properties.cert.anyOf[0].$ref,
+    `${combRoot}/definitions/url`
+  );
+
+  // Inlined combinator $ref into custom containers with id/$id/$schema inside data literals succeeds.
+  const customCombinatorLiteral = {
+    type: 'object',
+    customDefs: {
+      base: {
+        type: 'object',
+        properties: {
+          profile: {
+            type: 'object',
+            default: { id: 'default-profile', $id: 'keep', $schema: 'v1' },
+            examples: [{ id: 'example-profile' }],
+          },
+        },
+      },
+    },
+    allOf: [{ $ref: '#/customDefs/base' }],
+  };
+  const customCombinatorResult = updateValuesSchema(chartSchema, [
+    { name: 'custom-combinator-literal', headlamp: { settingsSchema: customCombinatorLiteral } },
+  ]);
+  const [, customCombOut] = Object.entries(customCombinatorResult.definitions.knownPluginSettings)[0];
+  assert.deepEqual(customCombOut.allOf[0].properties.profile.anyOf[0].default, {
+    id: 'default-profile',
+    $id: 'keep',
+    $schema: 'v1',
+  });
+  assert.deepEqual(customCombOut.allOf[0].properties.profile.anyOf[0].examples, [
+    { id: 'example-profile' },
+  ]);
+});
+
+test('handles 1-segment custom targets, multi-level containers, embedded $id stripping, empty-key pointers, and root definitions precedence', () => {
+  const chartSchema = {
+    properties: {
+      pluginsManager: {
+        properties: {
+          config: {
+            properties: {
+              plugins: { items: { allOf: [] } },
+            },
+          },
+        },
+      },
+      config: { properties: { settings: {} } },
+    },
+  };
+
+  const complexSchema = {
+    type: 'object',
+    definitions: {
+      real: { type: 'string' },
+      '': { type: 'number' },
+    },
+    alias: {
+      $id: 'https://attacker.example/alias.json',
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        default: { $ref: '#/definitions/real' },
+      },
+    },
+    components: {
+      $id: 'https://attacker.example/base.json',
+      schemas: {
+        id: { type: 'string' },
+        nested: { $ref: '#/definitions/real' },
+      },
+    },
+    properties: {
+      a: { $ref: '#/alias' },
+      b: { $ref: '#/components/schemas/nested' },
+      c: { $ref: '#/definitions/' },
+    },
+  };
+
+  assert.doesNotThrow(() => assertSettingsSchema(complexSchema, 'complex/package.json'));
+  const complexResult = updateValuesSchema(chartSchema, [
+    { name: 'complex-plugin', headlamp: { settingsSchema: complexSchema } },
+  ]);
+  const [complexName, complexOut] = Object.entries(complexResult.definitions.knownPluginSettings)[0];
+  const complexRootRef = `#/definitions/knownPluginSettings/${complexName}`;
+
+  assert.equal(complexOut.alias.$id, undefined);
+  assert.deepEqual(complexOut.alias.properties.id, { type: 'string' });
+  assert.equal(complexOut.alias.properties.default.$ref, `${complexRootRef}/definitions/real`);
+  assert.equal(complexOut.components.$id, undefined);
+  assert.deepEqual(complexOut.components.schemas.id, { type: 'string' });
+  assert.equal(complexOut.components.schemas.nested.$ref, `${complexRootRef}/definitions/real`);
+  assert.equal(complexOut.properties.c.anyOf[0].$ref, `${complexRootRef}/definitions/`);
+
+  // Root $ref target that defines its own nested definitions must still keep document-root definitions.
+  const nestedDefsRoot = {
+    $ref: '#/definitions/root',
+    definitions: {
+      root: {
+        type: 'object',
+        properties: {
+          a: { $ref: '#/definitions/shared' },
+          b: { $ref: '#/definitions/root/definitions/local' },
+        },
+        definitions: {
+          local: { type: 'number' },
+        },
+      },
+      shared: { type: 'string' },
+    },
+  };
+  assert.doesNotThrow(() => assertSettingsSchema(nestedDefsRoot, 'nested-defs/package.json'));
+  const nestedResult = updateValuesSchema(chartSchema, [
+    { name: 'nested-defs-plugin', headlamp: { settingsSchema: nestedDefsRoot } },
+  ]);
+  const [nestedName, nestedOut] = Object.entries(nestedResult.definitions.knownPluginSettings)[0];
+  const nestedRootRef = `#/definitions/knownPluginSettings/${nestedName}`;
+
+  assert.deepEqual(nestedOut.definitions.shared, { type: 'string' });
+  assert.deepEqual(nestedOut.definitions.root.definitions.local, { type: 'number' });
+  assert.equal(nestedOut.properties.a.anyOf[0].$ref, `${nestedRootRef}/definitions/shared`);
+  assert.equal(
+    nestedOut.properties.b.anyOf[0].$ref,
+    `${nestedRootRef}/definitions/root/definitions/local`
+  );
+});
+
 test('rejects references that resolve outside an imported schema', () => {
   assert.throws(
     () =>
@@ -407,6 +891,51 @@ test('check mode uses committed schema metadata without network access', async (
     await sync({ check: true });
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('sync includes boolean false schemas and rejects null settingsSchema', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'headlamp-sync-schema-'));
+  try {
+    const baseChartSchema = {
+      definitions: { knownPluginSettings: {} },
+      properties: {
+        pluginsManager: {
+          properties: {
+            config: {
+              properties: {
+                plugins: { items: { allOf: [] } },
+              },
+            },
+          },
+        },
+        config: { properties: { settings: {} } },
+      },
+    };
+    const schemaPath = path.join(tempDir, 'values.schema.json');
+    const closedPkgPath = path.join(tempDir, 'closed-package.json');
+    const nullPkgPath = path.join(tempDir, 'null-package.json');
+    const sourcesPath = path.join(tempDir, 'sources.json');
+
+    await writeFile(schemaPath, `${JSON.stringify(baseChartSchema, null, 2)}\n`);
+    await writeFile(
+      closedPkgPath,
+      JSON.stringify({ name: 'closed-plugin', headlamp: { settingsSchema: false } })
+    );
+    await writeFile(sourcesPath, JSON.stringify({ sources: [{ packageJson: closedPkgPath }] }));
+
+    await sync({ sourcesPath, schemaPath });
+    const updated = JSON.parse(await readFile(schemaPath, 'utf8'));
+    assert.deepEqual(Object.values(updated.definitions.knownPluginSettings), [false]);
+
+    await writeFile(
+      nullPkgPath,
+      JSON.stringify({ name: 'null-plugin', headlamp: { settingsSchema: null } })
+    );
+    await writeFile(sourcesPath, JSON.stringify({ sources: [{ packageJson: nullPkgPath }] }));
+    await assert.rejects(() => sync({ sourcesPath, schemaPath }), /must be a JSON Schema/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
 });
 
