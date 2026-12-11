@@ -872,6 +872,7 @@ async function startServer(
   let serverArgs: string[] = [
     `--listen-addr=${INTERNAL_BACKEND_HOST}`,
     `--port=${actualPort}`,
+    '--shutdown-on-stdin-close',
     '--app-name',
     productMetadata?.backendAppName ?? app.getName(),
   ];
@@ -989,6 +990,14 @@ function quitServerProcess() {
   console.info('stopping server process...');
 
   if (!serverProcess) {
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    // Windows cannot deliver SIGTERM to a child process. Closing stdin lets the
+    // bundled backend shut down gracefully and remove its temporary static copy.
+    serverProcess.stdin.end();
+    serverProcess = null;
     return;
   }
 

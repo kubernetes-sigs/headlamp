@@ -86,6 +86,7 @@ type Config struct {
 	KubeConfigDir              string `koanf:"kubeconfig-dir"`
 	SkippedKubeContexts        string `koanf:"skipped-kube-contexts"`
 	StaticDir                  string `koanf:"html-static-dir"`
+	ShutdownOnStdinClose       bool   `koanf:"shutdown-on-stdin-close"`
 	PluginsDir                 string `koanf:"plugins-dir"`
 	UserPluginsDir             string `koanf:"user-plugins-dir"`
 	BaseURL                    string `koanf:"base-url"`
@@ -867,6 +868,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.String("kubeconfig-dir", "", "Directory for Headlamp-managed kubeconfig files")
 	f.String("skipped-kube-contexts", "", "Context name which should be ignored in kubeconfig file")
 	f.String("html-static-dir", "", "Static HTML directory to serve")
+	f.Bool("shutdown-on-stdin-close", false, "Gracefully stop the server when standard input closes")
 	f.String("plugins-dir", defaultPluginDir(), "Specify the plugins directory to build the backend with")
 	f.String("user-plugins-dir", defaultUserPluginDir(), "Specify the user-installed plugins directory")
 	f.String("base-url", "", "Base URL path. eg. /headlamp")
