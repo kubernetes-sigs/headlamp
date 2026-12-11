@@ -52,6 +52,7 @@ export default function CopyButton(props: CopyButtonProps) {
 
     try {
       await navigator.clipboard.writeText(copyText);
+      clearTimeout(resetTimeoutRef.current);
       setCopied(true);
       resetTimeoutRef.current = setTimeout(() => setCopied(false), 1500);
     } catch (err) {
