@@ -20,7 +20,10 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings, { AutoSaveInput } from './settings';
 
-const { setConfig } = vi.hoisted(() => ({ setConfig: vi.fn() }));
+const { setConfig, storedConfig } = vi.hoisted(() => ({
+  setConfig: vi.fn(),
+  storedConfig: { value: {} as Record<string, unknown> },
+}));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
   const actual = await importOriginal<typeof import('@kinvolk/headlamp-plugin/lib')>();
@@ -28,7 +31,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
     ...actual,
     ConfigStore: class {
       useConfig() {
-        return () => ({});
+        return () => storedConfig.value;
       }
       set = setConfig;
     },
@@ -37,14 +40,23 @@ vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
       isHidden: () => false,
       isDisabled: () => false,
       useValidated: () => ({ valid: true, value: {}, errors: [] }),
-      validateForPlugin: (_pluginName, candidate) =>
-        candidate.url === undefined || candidate.url === 'https://valid.example.test/logo.svg'
+      validateForPlugin: (_pluginName, candidate) => {
+        if (Object.keys(candidate).some(key => key !== 'url')) {
+          return {
+            valid: false,
+            settings: candidate,
+            errors: [{ message: 'must NOT have additional properties' }],
+          };
+        }
+        return candidate.url === undefined ||
+          candidate.url === 'https://valid.example.test/logo.svg'
           ? { valid: true, settings: candidate, errors: [] }
           : {
               valid: false,
               settings: candidate,
               errors: [{ message: 'must match format "uri"' }],
-            },
+            };
+      },
     },
   };
 });
@@ -55,6 +67,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 
 beforeEach(() => {
   setConfig.mockReset();
+  storedConfig.value = {};
 });
 
 describe('AutoSaveInput', () => {
@@ -135,6 +148,22 @@ describe('validated settings form', () => {
     act(() => vi.advanceTimersByTime(1000));
 
     expect(setConfig).toHaveBeenCalledWith({});
+    vi.useRealTimers();
+  });
+
+  it('ignores stale additional keys from stored config when saving', () => {
+    vi.useFakeTimers();
+    storedConfig.value = { staleExtraKey: true };
+    render(<Settings />);
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'https://valid.example.test/logo.svg' },
+    });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(setConfig).toHaveBeenCalledWith({
+      url: 'https://valid.example.test/logo.svg',
+    });
     vi.useRealTimers();
   });
 });

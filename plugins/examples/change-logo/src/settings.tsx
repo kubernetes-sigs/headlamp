@@ -136,12 +136,7 @@ export default function Settings() {
    * @param {string} value - The new value for the configuration property to be updated.
    */
   function handleSave(value) {
-    const candidate: ChangeLogoSettings = { ...currentConfig };
-    if (value === '') {
-      delete candidate.url;
-    } else {
-      candidate.url = value;
-    }
+    const candidate: ChangeLogoSettings = value === '' ? {} : { url: value };
     const result = PluginSettings.validateForPlugin<ChangeLogoSettings>('change-logo', candidate);
     if (!result.valid) {
       setValidationError(result.errors[0]?.message ?? 'Invalid logo URL');
