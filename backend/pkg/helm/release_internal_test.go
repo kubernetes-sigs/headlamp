@@ -1289,6 +1289,49 @@ func TestRollbackReleaseHandler(t *testing.T) {
 	assert.Equal(t, release.StatusDeployed, rolled.Info.Status)
 }
 
+func TestRollbackReleaseRejectsNonPositiveRevision(t *testing.T) {
+	rel := &release.Release{
+		Name:      "my-release",
+		Namespace: "default",
+		Version:   2,
+		Chart:     &chart.Chart{Metadata: &chart.Metadata{Name: "demo", Version: "1.0.0"}},
+		Info:      &release.Info{Status: release.StatusDeployed},
+	}
+
+	srv, _ := newFakeHelmSecretsServer(t, rel, "dev")
+	defer srv.Close()
+
+	tests := []struct {
+		name     string
+		revision int
+		want     int
+	}{
+		{name: "zero", revision: 0, want: http.StatusBadRequest},
+		{name: "negative one", revision: -1, want: http.StatusBadRequest},
+		{name: "large negative", revision: -100, want: http.StatusBadRequest},
+		{name: "positive", revision: 1, want: http.StatusAccepted},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &Handler{Cache: cache.New[interface{}]()}
+
+			body := fmt.Sprintf(`{"name":"my-release","namespace":"default","revision":%d}`, tt.revision)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPut,
+				"/helm/releases/rollback", strings.NewReader(body))
+			rr := httptest.NewRecorder()
+
+			h.RollbackRelease(clientConfigFor(srv.URL), rr, req)
+			assert.Equal(t, tt.want, rr.Code, rr.Body.String())
+
+			if tt.want == http.StatusBadRequest {
+				_, err := h.getReleaseStatusForNamespace("rollback", "default", "my-release")
+				assert.Error(t, err, "a rejected rollback must not publish an action status")
+			}
+		})
+	}
+}
+
 func TestReleaseWorkerFailures(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 	defer srv.Close()
