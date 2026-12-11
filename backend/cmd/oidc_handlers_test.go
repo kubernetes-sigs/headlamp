@@ -1169,7 +1169,8 @@ func TestOIDCCallback_TokenMissingFromResponse(t *testing.T) {
 // formed but signed by a key the provider does not advertise.
 func TestOIDCCallback_VerificationFailure(t *testing.T) {
 	srv := newOIDCTestServer(t, nil)
-	handler, cluster := newOIDCTestHandler(t, srv)
+	c := cache.New[interface{}]()
+	handler, cluster := newOIDCTestHandler(t, srv, withCache(c))
 
 	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -1194,6 +1195,12 @@ func TestOIDCCallback_VerificationFailure(t *testing.T) {
 
 	require.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Failed to verify ID Token")
+
+	_, err = c.Get(context.Background(), "oidc-token-"+badToken)
+	assert.ErrorIs(t, err, cache.ErrNotFound, "a rejected token must not cache its refresh token")
+
+	_, err = c.Get(context.Background(), "oidc-token-owner-"+badToken)
+	assert.ErrorIs(t, err, cache.ErrNotFound, "a rejected token must not cache refresh ownership")
 }
 
 // TestOIDCCallback_UsesAccessTokenWhenConfigured characterizes OidcUseAccessToken.
