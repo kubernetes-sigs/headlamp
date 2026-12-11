@@ -121,6 +121,7 @@ export default {
           http.get(`${API_BASE}/api/v1/namespaces/default/events`, () => {
             return HttpResponse.json({
               kind: 'EventList',
+              metadata: { resourceVersion: '1' },
               items: [],
             });
           }),
