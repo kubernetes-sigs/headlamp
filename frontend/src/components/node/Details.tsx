@@ -516,10 +516,10 @@ function AllocatedResourcesSection(props: { node: Node; pods: KubePod[] | null }
   const { t } = useTranslation('glossary');
 
   const cpuCapacity = units.parseCpu(
-    node?.status.allocatable?.cpu || node?.status.capacity?.cpu || '0'
+    node?.status?.allocatable?.cpu || node?.status?.capacity?.cpu || '0'
   );
   const memoryCapacity = units.parseRam(
-    node?.status.allocatable?.memory || node?.status.capacity?.memory || '0'
+    node?.status?.allocatable?.memory || node?.status?.capacity?.memory || '0'
   );
 
   const { cpuRequests, cpuLimits, memoryRequests, memoryLimits } = React.useMemo(() => {

@@ -108,3 +108,29 @@ NoMetrics.parameters = {
     },
   },
 };
+
+// Kubelet posts NodeStatus asynchronously, so a freshly-joined Node can be
+// returned with no status field. This story serves NODE_DETAILED_DATA with
+// status stripped off and exercises the optional-chain guard in the Allocated
+// Resources panel. Metrics are 404'd to match the "no signal yet" scenario.
+const nodeWithoutStatus = (() => {
+  const { status, ...rest } = NODE_DETAILED_DATA;
+  void status;
+  return rest;
+})();
+
+const noStatusHandlers = [
+  http.get(`${API_BASE}/api/v1/nodes/node`, () => HttpResponse.json(nodeWithoutStatus)),
+  http.get(`${API_BASE}/api/v1/pods`, () => HttpResponse.json(emptyList)),
+  http.get(`${API_BASE}/api/v1/events`, () => HttpResponse.json(emptyList)),
+  http.get(`${API_BASE}/api/v1/nodes/node/proxy/stats/summary`, notFound),
+];
+
+export const StatusUndefined = Template.bind({});
+StatusUndefined.parameters = {
+  msw: {
+    handlers: {
+      story: [...noStatusHandlers, ...noMetricsHandlers],
+    },
+  },
+};
