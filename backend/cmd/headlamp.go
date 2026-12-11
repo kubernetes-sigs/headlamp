@@ -236,6 +236,7 @@ type OauthConfig struct {
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
 	IssuerURL    string
+	Binding      auth.RefreshTokenBinding
 	// PreviousOwnerID is the signed stateless owner present when login began.
 	// The cross-site callback may omit its SameSite=Strict source cookie.
 	PreviousOwnerID string
@@ -1604,12 +1605,17 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		}
 
 		entry := &OauthConfig{
-			Config:             oauthConfig,
-			Verifier:           verifier,
-			Ctx:                ctx,
-			Cluster:            cluster,
-			Popup:              r.URL.Query().Get("popup") == "true",
-			IssuerURL:          oidcAuthConfig.IdpIssuerURL,
+			Config:    oauthConfig,
+			Verifier:  verifier,
+			Ctx:       ctx,
+			Cluster:   cluster,
+			Popup:     r.URL.Query().Get("popup") == "true",
+			IssuerURL: oidcAuthConfig.IdpIssuerURL,
+			Binding: auth.NewRefreshTokenBinding(
+				oidcAuthConfig.IdpIssuerURL,
+				config.OidcValidatorIdpIssuerURL,
+				oidcAuthConfig,
+			),
 			PreviousOwnerID:    dynamicOwnerSessionID(r),
 			PreviousGeneration: dynamicOwnerGeneration(r),
 			createdAt:          time.Now(),
@@ -1740,24 +1746,18 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
-		if err := config.Cache.Set(context.Background(),
-			fmt.Sprintf("oidc-token-%s", rawUserToken), oauth2Token.RefreshToken); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
-			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
-
-			return
-		}
-
-		if err := auth.CacheOIDCRefreshOwner(
+		if err := auth.CacheRefreshTokenWithBindingAndOwner(
 			context.Background(),
 			config.Cache,
 			rawUserToken,
+			oauth2Token.RefreshToken,
+			oauthConfig.Binding,
 			oauthConfig.Config.ClientID,
 			oauthConfig.IssuerURL,
 			time.Duration(config.SessionTTL)*time.Second,
 		); err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
-			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)
+			logger.Log(logger.LevelError, nil, err, "failed to cache refresh token")
+			http.Error(w, "Failed to cache refresh token: "+err.Error(), http.StatusInternalServerError)
 
 			return
 		}
@@ -1933,14 +1933,21 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	cookies := append([]string(nil), r.Header.Values("Cookie")...)
 	request := r.Clone(r.Context())
 
+	var initialToken string
+
 	if len(authorization) == 1 {
 		if token := auth.BearerTokenValue(authorization[0]); token != "" {
+			initialToken = token
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 	}
 
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
+		refreshedToken := requestBearerToken(authenticated)
+
+		refreshed := initialToken != "" && refreshedToken != "" &&
+			refreshedToken != initialToken && !strings.HasPrefix(refreshedToken, "Bearer ")
 
 		stripCredentials := false
 		if resolved, ok := authenticated.Context().Value(
@@ -1952,17 +1959,20 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 				!resolved.context.ForwardRequestCredentials
 		}
 
-		authenticated.Header.Del("Authorization")
-		authenticated.Header.Del("Cookie")
-
 		if stripCredentials {
+			authenticated.Header.Del("Authorization")
+			authenticated.Header.Del("Cookie")
 			next.ServeHTTP(w, authenticated)
+
 			return
 		}
 
-		if supplied {
+		if supplied && !refreshed {
+			authenticated.Header.Del("Authorization")
 			authenticated.Header["Authorization"] = authorization
 		}
+
+		authenticated.Header.Del("Cookie")
 
 		if len(cookies) != 0 {
 			authenticated.Header["Cookie"] = cookies
@@ -2162,6 +2172,11 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 		UseInCluster:                 c.UseInCluster,
 		UnsafeUseServiceAccountToken: c.UnsafeUseServiceAccountToken,
 		ResolveContext: func(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+			if resolved, ok := r.Context().Value(resolvedClusterContextKey{}).(resolvedClusterContext); ok &&
+				resolved.context != nil {
+				return resolved.context, nil
+			}
+
 			if err := auth.VerifyBackendToken(c.UseInCluster, r); err != nil {
 				return nil, err
 			}
