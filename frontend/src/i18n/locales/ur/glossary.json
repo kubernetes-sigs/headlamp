@@ -179,6 +179,7 @@
   "Node Pool": "",
   "Pod CIDR": "پوڈ CIDR",
   "Allocatable": "",
+  "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
   "Uptime": "اپ ٹائم",
   "Resource Allocation": "وسائل کی تقسیم",
   "Total limits may be over 100 percent, i.e., overcommitted.": "کل حدیں 100 فیصد سے زیادہ ہو سکتی ہیں، یعنی اوورکمٹڈ۔",

@@ -50,6 +50,7 @@ import { StatusLabelProps } from '../common/Label';
 import { HeaderLabel, StatusLabel, ValueLabel } from '../common/Label';
 import {
   ConditionsSection,
+  ConditionsTable,
   DetailsGrid,
   MetadataDictGrid,
   OwnedPodsSection,
@@ -412,7 +413,20 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
             },
             {
               id: 'headlamp.node-conditions',
-              section: <ConditionsSection resource={item} />,
+              section: item.status?.conditions?.some(condition =>
+                ['DrainInProgress', 'Drained'].includes(condition.type)
+              ) ? (
+                <SectionBox title={t('translation|Conditions')}>
+                  <Typography>
+                    {t(
+                      'Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.'
+                    )}
+                  </Typography>
+                  <ConditionsTable resource={item} />
+                </SectionBox>
+              ) : (
+                <ConditionsSection resource={item} />
+              ),
             },
             {
               id: 'headlamp.node-owned-pods',

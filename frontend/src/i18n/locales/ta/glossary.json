@@ -179,6 +179,7 @@
   "Node Pool": "",
   "Pod CIDR": "பாட் சிஐடிஆர்",
   "Allocatable": "",
+  "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
   "Uptime": "செயல்படும் நேரம்",
   "Resource Allocation": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",

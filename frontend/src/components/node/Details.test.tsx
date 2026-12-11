@@ -127,6 +127,7 @@ vi.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
 // actions do not participate in resource accounting.
 vi.mock('../common/Resource', () => ({
   ConditionsSection: () => <div data-testid="conditions-section" />,
+  ConditionsTable: () => <div data-testid="conditions-table" />,
   OwnedPodsSection: () => <div data-testid="owned-pods-section" />,
   MetadataDictGrid: ({ dict }: any) => (
     <div data-testid="metadata-dict">{JSON.stringify(dict)}</div>
@@ -418,6 +419,7 @@ describe('NodeDetails sections and actions', () => {
       items: [pod()],
       isSuccess: true,
     });
+
     rerender(
       <TestContext>
         <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
@@ -426,6 +428,34 @@ describe('NodeDetails sections and actions', () => {
       </TestContext>
     );
     expect(screen.getByText('Scheduling Disabled')).toBeInTheDocument();
+  });
+
+  it('explains reported drain conditions without interpreting them as current state', () => {
+    useGet.mockReturnValue([
+      {
+        ...node,
+        status: {
+          ...node.status,
+          conditions: [
+            { type: 'DrainInProgress', status: 'False' },
+            { type: 'Drained', status: 'True' },
+          ],
+        },
+      },
+      null,
+    ]);
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+          <NodeDetails name="worker" cluster="cluster-a" />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByTestId('conditions-table')).toBeInTheDocument();
+    expect(screen.getByText(/Drain conditions are best-effort observations/)).toBeInTheDocument();
+    expect(screen.getByText('Scheduling Enabled')).toBeInTheDocument();
   });
 
   it('handles cordon and drain actions with status polling', async () => {
