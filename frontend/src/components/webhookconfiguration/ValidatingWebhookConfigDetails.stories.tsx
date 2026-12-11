@@ -81,3 +81,39 @@ WithURL.parameters = {
     },
   },
 };
+
+const withExcludedVirtualResources = {
+  ...createVWC(true),
+  webhooks: [
+    {
+      ...createVWC(true).webhooks[0],
+      rules: [
+        {
+          apiGroups: ['authentication.k8s.io'],
+          apiVersions: ['v1', 'v1beta1'],
+          operations: ['CREATE'],
+          resources: ['tokenreviews', 'selfsubjectreviews'],
+          scope: 'Cluster',
+        },
+      ],
+    },
+  ],
+};
+
+export const WithExcludedVirtualResources = Template.bind({});
+WithExcludedVirtualResources.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/my-vwc`,
+          () => HttpResponse.json(withExcludedVirtualResources)
+        ),
+        http.get(
+          'http://apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/my-vwc',
+          () => HttpResponse.json(withExcludedVirtualResources)
+        ),
+      ],
+    },
+  },
+};
