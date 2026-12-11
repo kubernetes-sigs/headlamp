@@ -493,9 +493,9 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 	notify <-chan string, cache cache.Cache[interface{}],
 ) {
 	for event := range notify {
-		// Skip CHMOD events to avoid looping on electron when user-plugins folder is watched
+		// Skip pure CHMOD events to avoid looping on electron when user-plugins folder is watched
 		// these events are not relevant to see if plugins have changed.
-		if strings.HasSuffix(event, "CHMOD") {
+		if strings.HasSuffix(event, ":CHMOD") {
 			continue
 		}
 
@@ -511,6 +511,7 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 		pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
 		if err != nil && !os.IsNotExist(err) {
 			logger.Log(logger.LevelError, nil, err, "generating plugins path")
+			continue
 		}
 
 		err = cache.Set(context.Background(), PluginListKey, pluginList)

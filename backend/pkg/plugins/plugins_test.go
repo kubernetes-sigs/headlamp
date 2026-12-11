@@ -801,3 +801,68 @@ func TestDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestHandlePluginEventsProcessesCombinedChmodEvents(t *testing.T) {
+	pluginRoot := t.TempDir()
+	pluginPath := filepath.Join(pluginRoot, "my-plugin")
+	require.NoError(t, os.MkdirAll(pluginPath, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginPath, "main.js"), []byte("console.log(1)"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginPath, "package.json"), []byte(`{"name":"my-plugin"}`), 0o600))
+
+	for _, op := range []string{"WRITE|CHMOD", "CREATE|CHMOD"} {
+		t.Run(op, func(t *testing.T) {
+			ch := cache.New[interface{}]()
+
+			events := make(chan string, 1)
+			events <- filepath.Join(pluginPath, "main.js") + ":" + op
+
+			close(events)
+
+			plugins.HandlePluginEvents("", "", pluginRoot, events, ch)
+
+			got, err := ch.Get(context.Background(), plugins.PluginListKey)
+			require.NoError(t, err)
+
+			list, ok := got.([]plugins.PluginMetadata)
+			require.True(t, ok)
+			require.Len(t, list, 1)
+		})
+	}
+
+	t.Run("pure CHMOD is still skipped", func(t *testing.T) {
+		ch := cache.New[interface{}]()
+
+		events := make(chan string, 1)
+		events <- filepath.Join(pluginPath, "main.js") + ":CHMOD"
+
+		close(events)
+
+		plugins.HandlePluginEvents("", "", pluginRoot, events, ch)
+
+		_, err := ch.Get(context.Background(), plugins.PluginListKey)
+		require.Error(t, err)
+	})
+}
+
+func TestHandlePluginEventsPreservesCacheOnGenerateError(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(notADir, []byte("x"), 0o600))
+
+	ch := cache.New[interface{}]()
+	existing := []plugins.PluginMetadata{{Path: "plugins/existing", Type: "development"}}
+	require.NoError(t, ch.Set(context.Background(), plugins.PluginListKey, existing))
+
+	events := make(chan string, 1)
+	events <- filepath.Join(notADir, "main.js") + ":WRITE"
+
+	close(events)
+
+	plugins.HandlePluginEvents("", "", notADir, events, ch)
+
+	got, err := ch.Get(context.Background(), plugins.PluginListKey)
+	require.NoError(t, err)
+
+	list, ok := got.([]plugins.PluginMetadata)
+	require.True(t, ok)
+	require.Equal(t, existing, list)
+}
