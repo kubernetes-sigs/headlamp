@@ -169,7 +169,12 @@ func (c *HeadlampConfig) writeCachedClusterTags(
 
 	var contextName string
 
-	return kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+	policy, err := c.kubeConfigFilePolicy()
+	if err != nil {
+		return err
+	}
+
+	return policy.ModifyConfigFile(path, expected.Source, func(config *api.Config, _ int) error {
 		var err error
 
 		current, err = c.KubeConfigStore.GetContext(expected.Name)
@@ -189,7 +194,7 @@ func (c *HeadlampConfig) writeCachedClusterTags(
 		}
 
 		return updateHeadlampInfo(config.Contexts[contextName], map[string]interface{}{"tags": tags})
-	}, func(config *api.Config) error {
+	}, func(config *api.Config, _ int) error {
 		updated := current.Copy()
 
 		updated.KubeContext = config.Contexts[contextName].DeepCopy()

@@ -251,12 +251,12 @@ backend-embed-darwin:
 
 backend-embed-darwin-amd64:
 	@echo "Building for darwin/amd64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=amd64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=amd64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64"
 
 backend-embed-darwin-arm64:
 	@echo "Building for darwin/arm64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=arm64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=arm64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64"
 
 # Linux builds

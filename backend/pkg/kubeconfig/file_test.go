@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -30,6 +31,81 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestModifyConfigFileRejectsPathReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow renaming an open file")
+	}
+
+	dir := t.TempDir()
+	path, original := filepath.Join(dir, "config"), filepath.Join(dir, "original")
+	require.NoError(t, os.WriteFile(path, []byte(clusterConf), 0o600))
+
+	replacement := []byte("replacement must not be overwritten")
+	published := false
+	err := kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+		config.CurrentContext = "changed"
+
+		require.NoError(t, os.Rename(path, original))
+
+		return os.WriteFile(path, replacement, 0o600)
+	}, func(*api.Config) error {
+		published = true
+		return nil
+	})
+	require.ErrorContains(t, err, "changed during modification")
+	require.False(t, published)
+
+	data, err := os.ReadFile(path) //nolint:gosec // Test-owned kubeconfig path.
+	require.NoError(t, err)
+	require.Equal(t, replacement, data)
+	data, err = os.ReadFile(original) //nolint:gosec // Test-owned original kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
+
+func TestModifyConfigFileRejectsAdministratorAlias(t *testing.T) {
+	dir := t.TempDir()
+	shared, local := filepath.Join(dir, "shared"), filepath.Join(dir, "local")
+	require.NoError(t, os.WriteFile(shared, []byte(clusterConf), 0o600))
+	require.NoError(t, os.Link(shared, local))
+
+	policy := kubeconfig.NewFilePolicy(shared)
+
+	published := false
+	err := policy.ModifyConfigFile(local, kubeconfig.KubeConfig,
+		func(_ *api.Config, _ int) error {
+			t.Fatal("an overlapping file must not be modified")
+			return nil
+		}, func(*api.Config, int) error {
+			published = true
+			return nil
+		})
+	require.ErrorIs(t, err, kubeconfig.ErrPersistenceOverlap)
+	require.False(t, published)
+
+	data, err := os.ReadFile(shared) //nolint:gosec // Test-owned shared kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
+
+func TestModifyConfigFileRestoresOnPublishError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte(clusterConf), 0o600))
+
+	conflict := errors.New("publish conflict")
+	err := kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+		config.CurrentContext = "changed"
+		return nil
+	}, func(*api.Config) error {
+		return conflict
+	})
+	require.ErrorIs(t, err, conflict)
+
+	data, err := os.ReadFile(path) //nolint:gosec // Test-owned kubeconfig path.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
 
 const clusterConf = `apiVersion: v1
 clusters:
