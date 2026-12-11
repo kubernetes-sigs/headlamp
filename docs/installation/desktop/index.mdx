@@ -63,6 +63,27 @@ import TabItem from '@theme/TabItem';
 
 
 
+## Connect to Amazon EKS with AWS IAM Identity Center
+
+Install the AWS CLI and configure an IAM Identity Center profile. In a terminal,
+sign in and generate the kubeconfig entry for your cluster:
+
+```bash
+aws sso login --profile my-sso-profile
+aws eks update-kubeconfig --name my-cluster --region us-west-2 --profile my-sso-profile
+```
+
+Verify that `kubectl get namespaces` works with the generated context, then
+open the same kubeconfig in Headlamp Desktop. Headlamp uses the kubeconfig's
+`exec` entry to run `aws eks get-token`. If Headlamp asks for a token, verify
+that the selected context points to this entry and that the desktop app can
+find the `aws` executable on its PATH. If the session expired, run
+`aws sso login` again with the same profile and retry the connection. The
+cached AWS SSO token is for the AWS CLI and should not be pasted into Headlamp.
+
+See the [Amazon EKS kubeconfig guide](https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html)
+for cluster access requirements.
+
 ## Access using OIDC
 
 OIDC has a useful feature for
