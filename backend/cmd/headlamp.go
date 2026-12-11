@@ -3888,9 +3888,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 	token := c.requestTokenForContext(r, drainPayload.Cluster, ctxtProxy)
 
-	if token == "" && (ctxtProxy.RequiresUserAuthentication() ||
-		(c.UseInCluster && ctxtProxy.Source == kubeconfig.InCluster &&
-			!c.shouldUseUnsafeServiceAccountTokenForContext(ctxtProxy))) {
+	if c.drainCredentialsRequired(ctxtProxy, token) {
 		c.handleError(w, ctx, span, errors.New("user authentication is required"),
 			"missing drain credentials", http.StatusUnauthorized)
 
@@ -3927,6 +3925,12 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 
 		return
 	}
+}
+
+func (c *HeadlampConfig) drainCredentialsRequired(kContext *kubeconfig.Context, token string) bool {
+	return token == "" && (kContext.RequiresUserAuthentication() ||
+		(c.UseInCluster && kContext.Source == kubeconfig.InCluster &&
+			!c.shouldUseUnsafeServiceAccountTokenForContext(kContext)))
 }
 
 // drainCacheKey is the cache key under which the status of draining a node is kept.
@@ -4456,6 +4460,20 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 
 	if drainPayload.Cluster == "" {
 		c.handleError(w, ctx, span, errors.New("clusterName is required"), "clusterName is missing", http.StatusBadRequest)
+
+		return
+	}
+
+	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
+		return
+	}
+
+	token := c.requestTokenForContext(r, drainPayload.Cluster, kContext)
+	if c.drainCredentialsRequired(kContext, token) {
+		c.handleError(w, ctx, span, errors.New("user authentication is required"),
+			"missing drain credentials", http.StatusUnauthorized)
 
 		return
 	}

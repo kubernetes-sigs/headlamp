@@ -905,6 +905,12 @@ func TestHandleNodeDrainStatusValidation(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 	statusURL := "/drain-node-status?cluster=c1&nodeName=n1"
 
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        "c1",
+		Cluster:     &api.Cluster{Server: "https://example.com"},
+		KubeContext: &api.Context{Cluster: "c1"},
+	}))
+
 	// Missing nodeName.
 	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/drain-node-status?cluster=c1", nil)
 	rr1 := httptest.NewRecorder()
