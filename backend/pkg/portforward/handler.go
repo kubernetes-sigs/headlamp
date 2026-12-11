@@ -227,7 +227,7 @@ func (pf *portForward) setStatusAndSnapshot(status, errMsg string) portForward {
 	return *pf
 }
 
-func getFreePort() (int, error) {
+var getFreePort = func() (int, error) {
 	addr, err := net.ResolveTCPAddr("tcp", "localhost:0")
 	if err != nil {
 		return 0, err
@@ -309,6 +309,10 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 	if p.Port == "" {
 		freePort, err := getFreePort()
 		if err != nil || freePort == 0 {
+			if err == nil {
+				err = errors.New("no available port")
+			}
+
 			logger.Log(logger.LevelError, nil, err, "getting free port")
 			http.Error(w, "can't find any available port "+err.Error(), http.StatusInternalServerError)
 
