@@ -33,6 +33,9 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Internal helpers for `LastAppliedDiff` and `ResourceDiffView`.
+  'lastAppliedConfiguration',
+  'yamlDiff',
 ];
 
 const checkExports = [
@@ -40,6 +43,7 @@ const checkExports = [
   'CircularChart',
   'CreateButton',
   'CreateResourceForm',
+  'CompareMultipleButton',
   'CopyButton',
   'DeleteButton',
   'DeleteMultipleButton',
@@ -50,11 +54,14 @@ const checkExports = [
   'EditorDialog',
   'EmptyStateActions',
   'EnvVarGrid',
+  'LastAppliedDiff',
   'MainInfoSection',
   'MatchExpressions',
   'MetadataDisplay',
   'PortForward',
   'Resource',
+  'ResourceComparison',
+  'ResourceDiffView',
   'ResourceListView',
   'ResourceTable',
   'ResourceTableMultiActions',
