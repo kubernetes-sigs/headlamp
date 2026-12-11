@@ -856,6 +856,29 @@ describe('LogsButton', () => {
     });
   });
 
+  it('fetches the number of lines restored from local storage', async () => {
+    localStorage.setItem('headlamp.logs.lines', '2500');
+    mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
+    Pod.prototype.getLogs = vi.fn(() => () => {}) as any;
+
+    render(
+      <TestContext>
+        <LogsButton item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByLabelText('Show logs'));
+    const activityContent = mockActivityLaunch.mock.calls[0][0].content;
+    render(<TestContext>{activityContent}</TestContext>);
+
+    await waitFor(() => {
+      expect(Pod.prototype.getLogs).toHaveBeenLastCalledWith(
+        'nginx',
+        expect.any(Function),
+        expect.objectContaining({ tailLines: 2500 })
+      );
+    });
+  });
+
   it('refetches a selected pod with the selected Since window', async () => {
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
     Pod.prototype.getLogs = vi.fn(() => () => {}) as any;

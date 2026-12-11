@@ -53,6 +53,7 @@ import {
   filterLogsBySeverity,
   LogSeverity,
 } from '../common/Resource/logSeverityFilter';
+import { useLogLines } from '../common/Resource/useLogLines';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 import Terminal from '../common/Terminal';
@@ -92,7 +93,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
   );
   const [formatJsonValues, setFormatJsonValues] = React.useState<boolean>(false);
   const [hasJsonLogs, setHasJsonLogs] = React.useState<boolean>(false);
-  const [lines, setLines] = React.useState<number>(100);
+  const [lines, setLines] = useLogLines();
   // Time window in seconds. 0 means all time (no limit).
   const [sinceSeconds, setSinceSeconds] = React.useState<number>(0);
   const [logs, setLogs] = React.useState<{ logs: string[]; lastLineShown: number }>({

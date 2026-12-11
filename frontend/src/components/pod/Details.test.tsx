@@ -606,4 +606,44 @@ describe('PodLogViewer prettifyLogs persistence', () => {
     );
     expect(anyWithPrettify).toBe(false);
   });
+
+  it('passes the lines restored from localStorage to getLogs as tailLines', async () => {
+    localStorage.setItem('headlamp.logs.lines', JSON.stringify(1000));
+
+    vi.resetModules();
+    vi.doMock('../globalSearch/useLocalStorageState', () => ({
+      useLocalStorageState: (key: string, defaultValue: any) => {
+        const stored = localStorage.getItem(key);
+        const value = stored !== null ? JSON.parse(stored) : defaultValue;
+        return [value, vi.fn()];
+      },
+    }));
+
+    const { PodLogViewer } = await import('./Details');
+
+    const mockItem = {
+      getName: () => 'test-pod',
+      spec: {
+        containers: [{ name: 'nginx' }],
+        initContainers: [],
+        ephemeralContainers: [],
+      },
+      status: { containerStatuses: [] },
+      getLogs: vi.fn(() => () => {}),
+    };
+
+    await act(async () => {
+      render(
+        <TestContext routerMap={{}} urlPrefix="">
+          <PodLogViewer open item={mockItem as any} onClose={() => {}} />
+        </TestContext>
+      );
+    });
+
+    expect(mockItem.getLogs).toHaveBeenCalledWith(
+      'nginx',
+      expect.any(Function),
+      expect.objectContaining({ tailLines: 1000 })
+    );
+  });
 });
