@@ -33,6 +33,9 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Exported via CreateButton (and re-exported by Resource/index.tsx); excluded here to avoid
+  // requiring a redundant direct barrel entry for the extracted file.
+  'parseEditorObject',
 ];
 
 const checkExports = [
