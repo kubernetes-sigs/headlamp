@@ -14,88 +14,155 @@
  * limitations under the License.
  */
 
+import Box from '@mui/material/Box';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSelectedClusters } from '../../lib/k8s';
+import { useHistory, useLocation } from 'react-router-dom';
+import { getClusterPathParam } from '../../lib/cluster';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import Role from '../../lib/k8s/role';
-import { useNamespaces } from '../../redux/filterSlice';
-import Link from '../common/Link';
-import { EmptyStateActions } from '../common/Resource/EmptyStateActions';
+import { createRouteURL } from '../../lib/router/createRouteURL';
+import { CreateResourceButton } from '../common/CreateResourceButton';
 import ResourceListView from '../common/Resource/ResourceListView';
-import { ColumnType } from '../common/Resource/ResourceTable';
+import SectionFilterHeader from '../common/SectionFilterHeader';
+import { TabPanel } from '../common/Tabs';
 
-export default function RoleList({ namespaces }: { namespaces?: string[] }) {
-  const { t } = useTranslation('glossary');
-  const selectedNamespaces = useNamespaces();
-  const {
-    items: roles,
-    errors: rolesErrors,
-    watchErrors: roleWatchErrors,
-    hasCompleteSnapshot: rolesComplete,
-  } = Role.useList({
-    namespace: namespaces ?? selectedNamespaces,
-  });
-  const {
-    items: clusterRoles,
-    errors: clusterRolesErrors,
-    watchErrors: clusterRoleWatchErrors,
-    hasCompleteSnapshot: clusterRolesComplete,
-  } = ClusterRole.useList();
+export type RoleListTab = 'roles' | 'clusterroles';
 
-  const clusters = useSelectedClusters();
-  const isMultiCluster = clusters.length > 1;
+export interface RoleListProps {
+  namespaces?: string[];
+  defaultTab?: RoleListTab;
+}
 
-  const allRoles = React.useMemo(() => {
-    if (roles === null && clusterRoles === null) {
-      return null;
+interface RoleListLocationState {
+  focusTab?: RoleListTab;
+  [key: string]: unknown;
+}
+
+export default function RoleList({ namespaces, defaultTab = 'roles' }: RoleListProps) {
+  const { t } = useTranslation(['glossary']);
+  const tabIdPrefix = React.useId();
+  const [activeTab, setActiveTab] = React.useState<RoleListTab>(defaultTab);
+  const history = useHistory();
+  const location = useLocation<RoleListLocationState | undefined>();
+  const tabRefs = React.useRef<Partial<Record<RoleListTab, HTMLElement | null>>>({});
+
+  React.useEffect(() => {
+    setActiveTab(defaultTab);
+  }, [defaultTab]);
+
+  const focusTab =
+    typeof location.state === 'object' && location.state !== null
+      ? location.state.focusTab
+      : undefined;
+
+  React.useEffect(() => {
+    if (focusTab && focusTab === activeTab) {
+      tabRefs.current[activeTab]?.focus();
+      const restState = {
+        ...(typeof location.state === 'object' && location.state !== null ? location.state : {}),
+      };
+      delete restState.focusTab;
+      history.replace({
+        pathname: location.pathname,
+        search: location.search,
+        state: Object.keys(restState).length > 0 ? restState : undefined,
+      });
     }
+  }, [focusTab, activeTab, history, location.pathname, location.search, location.state]);
 
-    return roles ? roles.concat(clusterRoles || []) : clusterRoles;
-  }, [roles, clusterRoles]);
+  const isClusterRoles = activeTab === 'clusterroles';
 
-  const allErrors = React.useMemo(() => {
-    if (rolesErrors === null && clusterRolesErrors === null) {
-      return null;
+  const handleTabChange = (_event: React.SyntheticEvent, nextTab: RoleListTab) => {
+    setActiveTab(nextTab);
+    const cluster = getClusterPathParam(location.pathname);
+    const normalizedPath = location.pathname.replace(/\/+$/, '');
+    if (
+      cluster &&
+      (normalizedPath.endsWith('/roles') || normalizedPath.endsWith('/clusterroles'))
+    ) {
+      const targetRoute = nextTab === 'clusterroles' ? 'clusterRoles' : 'roles';
+      const targetUrl = createRouteURL(targetRoute, { cluster });
+      if (targetUrl && targetUrl !== normalizedPath) {
+        const existingState =
+          typeof location.state === 'object' && location.state !== null ? location.state : {};
+        history.push({
+          pathname: targetUrl,
+          search: location.search,
+          state: { ...existingState, focusTab: nextTab },
+        });
+      }
     }
-
-    return [...(rolesErrors ?? []), ...(clusterRolesErrors ?? [])];
-  }, [rolesErrors, clusterRolesErrors]);
+  };
 
   return (
-    <ResourceListView
-      title={t('Roles')}
-      headerProps={{ noNamespaceFilter: false }}
-      errors={allErrors}
-      watchErrors={[...(roleWatchErrors ?? []), ...(clusterRoleWatchErrors ?? [])]}
-      emptyActions={<EmptyStateActions />}
-      columns={[
-        'type',
-        {
-          label: t('translation|Name'),
-          getValue: item => item.metadata.name,
-          gridTemplate: 'auto',
-          render: item => (
-            <Link
-              routeName={item.metadata.namespace ? 'role' : 'clusterrole'}
-              params={{
-                namespace: item.metadata.namespace || '',
-                name: item.metadata.name,
-                cluster: item.cluster,
-              }}
-            >
-              {item.metadata.name}
-            </Link>
-          ),
-        },
-        'namespace',
-        ...(isMultiCluster ? (['cluster'] as ColumnType[]) : ([] as ColumnType[])),
-        'labels',
-        'age',
-      ]}
-      data={allRoles}
-      hasCompleteSnapshot={rolesComplete && clusterRolesComplete}
-      id="headlamp-roles"
-    />
+    <Box py={0}>
+      <SectionFilterHeader
+        title={isClusterRoles ? t('glossary|Cluster Roles') : t('glossary|Roles')}
+        titleSideActions={[
+          <CreateResourceButton key="create" resourceClass={isClusterRoles ? ClusterRole : Role} />,
+        ]}
+        noNamespaceFilter={isClusterRoles}
+      />
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mx: 2, mb: 2 }}>
+        <Tabs value={activeTab} onChange={handleTabChange} aria-label={t('glossary|Roles')}>
+          <Tab
+            ref={el => {
+              tabRefs.current.roles = el;
+            }}
+            id={`${tabIdPrefix}-tab-roles`}
+            aria-controls={`${tabIdPrefix}-tabpanel-roles`}
+            label={t('glossary|Roles')}
+            value="roles"
+          />
+          <Tab
+            ref={el => {
+              tabRefs.current.clusterroles = el;
+            }}
+            id={`${tabIdPrefix}-tab-clusterroles`}
+            aria-controls={`${tabIdPrefix}-tabpanel-clusterroles`}
+            label={t('glossary|Cluster Roles')}
+            value="clusterroles"
+          />
+        </Tabs>
+      </Box>
+      <TabPanel
+        activeValue={isClusterRoles ? 1 : 0}
+        index={0}
+        id={`${tabIdPrefix}-tabpanel-roles`}
+        labeledBy={`${tabIdPrefix}-tab-roles`}
+      >
+        {!isClusterRoles ? (
+          <ResourceListView
+            key="roles"
+            title={null}
+            headerProps={{ noNamespaceFilter: false }}
+            resourceClass={Role}
+            namespaces={namespaces}
+            columns={['name', 'namespace', 'cluster', 'labels', 'age']}
+            id="headlamp-roles"
+          />
+        ) : null}
+      </TabPanel>
+      <TabPanel
+        activeValue={isClusterRoles ? 1 : 0}
+        index={1}
+        id={`${tabIdPrefix}-tabpanel-clusterroles`}
+        labeledBy={`${tabIdPrefix}-tab-clusterroles`}
+      >
+        {isClusterRoles ? (
+          <ResourceListView
+            key="clusterroles"
+            title={null}
+            headerProps={{ noNamespaceFilter: true }}
+            resourceClass={ClusterRole}
+            columns={['name', 'cluster', 'labels', 'age']}
+            id="headlamp-clusterroles"
+          />
+        ) : null}
+      </TabPanel>
+    </Box>
   );
 }
