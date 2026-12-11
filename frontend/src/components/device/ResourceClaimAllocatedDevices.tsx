@@ -19,7 +19,10 @@ import { useTranslation } from 'react-i18next';
 import type { ResourceHealth } from '../../lib/k8s/cluster';
 import Pod from '../../lib/k8s/pod';
 import type ResourceClaim from '../../lib/k8s/resourceClaim';
-import type { DeviceRequestAllocationResult } from '../../lib/k8s/resourceClaim';
+import type {
+  DeviceRequestAllocationResult,
+  ResourceClaimConsumerReference,
+} from '../../lib/k8s/resourceClaim';
 import { StatusLabel } from '../common/Label';
 import SimpleTable from '../common/SimpleTable';
 import { splitAllocatedRequest } from './allocatedRequest';
@@ -52,20 +55,35 @@ function DeviceHealthLabel({ report }: { report?: ResourceHealth }) {
   );
 }
 
+function getClaimIdentityKey(claim: ResourceClaim): string {
+  return [
+    claim.cluster,
+    claim.getNamespace() ?? '',
+    claim.getName(),
+    claim.metadata.uid ?? '',
+  ].join('\0');
+}
+
+function getConsumerPodKey(consumer: ResourceClaimConsumerReference): string {
+  return `${consumer.name}\0${consumer.uid ?? ''}`;
+}
+
 function ConsumerPod(props: {
+  claimKey: string;
+  consumerKey: string;
   name: string;
   namespace?: string;
   cluster: string;
-  onLoad: (name: string, pod: Pod | null) => void;
+  onLoad: (claimKey: string, consumerKey: string, pod: Pod | null) => void;
 }) {
-  const { name, namespace, cluster, onLoad } = props;
+  const { claimKey, consumerKey, name, namespace, cluster, onLoad } = props;
   const [pod, error] = Pod.useGet(name, namespace, { cluster });
 
   useEffect(() => {
     if (pod || error) {
-      onLoad(name, pod);
+      onLoad(claimKey, consumerKey, pod);
     }
-  }, [name, pod, error, onLoad]);
+  }, [claimKey, consumerKey, pod, error, onLoad]);
 
   return null;
 }
@@ -75,29 +93,50 @@ export default function ResourceClaimAllocatedDevices({ claim }: { claim: Resour
   const results = claim.allocatedDevices;
   const hasAlternative = results.some(result => !!splitAllocatedRequest(result.request).subrequest);
   const podConsumers = results.length ? claim.consumers.filter(isPod) : [];
-  const [loadedPods, setLoadedPods] = useState<Record<string, Pod | null>>({});
+  const claimKey = getClaimIdentityKey(claim);
+  const [loadedState, setLoadedState] = useState<{
+    claimKey: string;
+    pods: Record<string, Pod | null>;
+  }>({ claimKey, pods: {} });
+  const loadedPods = loadedState.claimKey === claimKey ? loadedState.pods : {};
   const onLoad = useCallback(
-    (name: string, pod: Pod | null) =>
-      setLoadedPods(loaded => (loaded[name] === pod ? loaded : { ...loaded, [name]: pod })),
+    (targetClaimKey: string, consumerKey: string, pod: Pod | null) =>
+      setLoadedState(loaded => {
+        if (loaded.claimKey !== targetClaimKey) {
+          return { claimKey: targetClaimKey, pods: { [consumerKey]: pod } };
+        }
+        if (loaded.pods[consumerKey] === pod) {
+          return loaded;
+        }
+        return {
+          claimKey: targetClaimKey,
+          pods: { ...loaded.pods, [consumerKey]: pod },
+        };
+      }),
     []
   );
-  const podsLoaded = podConsumers.every(consumer => consumer.name in loadedPods);
+  const podsLoaded = podConsumers.every(consumer => getConsumerPodKey(consumer) in loadedPods);
   const consumerPods = podConsumers.flatMap(consumer => {
-    const pod = loadedPods[consumer.name];
+    const pod = loadedPods[getConsumerPodKey(consumer)];
     return pod?.metadata.uid === consumer.uid ? [pod] : [];
   });
 
   return (
     <>
-      {podConsumers.map(consumer => (
-        <ConsumerPod
-          key={consumer.name}
-          name={consumer.name}
-          namespace={claim.getNamespace()}
-          cluster={claim.cluster}
-          onLoad={onLoad}
-        />
-      ))}
+      {podConsumers.map(consumer => {
+        const consumerKey = getConsumerPodKey(consumer);
+        return (
+          <ConsumerPod
+            key={`${claimKey}\0${consumerKey}`}
+            claimKey={claimKey}
+            consumerKey={consumerKey}
+            name={consumer.name}
+            namespace={claim.getNamespace()}
+            cluster={claim.cluster}
+            onLoad={onLoad}
+          />
+        );
+      })}
       <SimpleTable
         columns={[
           {
