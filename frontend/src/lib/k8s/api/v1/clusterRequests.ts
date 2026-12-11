@@ -22,6 +22,10 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { isBackstage } from '../../../../helpers/isBackstage';
+import {
+  establishDynamicOwnerSession,
+  requiresDynamicOwnerSession,
+} from '../../../../stateless/dynamicOwnerSession';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
@@ -202,11 +206,13 @@ export async function clusterRequest(
   const cluster = paramsCluster || '';
 
   let fullPath = path;
+  let statelessRequest = false;
   if (cluster) {
     const kubeconfig = await findKubeconfigByClusterName(cluster);
     if (kubeconfig !== null) {
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;
+      statelessRequest = true;
     }
 
     fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
@@ -255,6 +261,16 @@ export async function clusterRequest(
 
   try {
     response = await fetch(url, requestData);
+
+    // Shared deployments reject a stateless request before contacting its
+    // destination when no owner session exists, so one retry is safe.
+    if (
+      statelessRequest &&
+      requiresDynamicOwnerSession(response) &&
+      (await establishDynamicOwnerSession())
+    ) {
+      response = await fetch(url, requestData);
+    }
   } catch (err) {
     caughtError = err;
     requestError = err instanceof Error ? err : new Error(String(err));

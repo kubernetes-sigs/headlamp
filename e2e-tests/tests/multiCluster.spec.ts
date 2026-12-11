@@ -45,7 +45,7 @@ test.describe('multi-cluster setup', () => {
 
       const clusterStatus = clusterRow.locator('td').nth(2).locator('p');
       await expect(clusterStatus).toBeVisible();
-      await expect(clusterStatus).toHaveText(/Active|Plugin/);
+      await expect(clusterStatus).toHaveText(/Active|Plugin|Kubeconfig/);
     }
   });
 

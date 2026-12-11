@@ -39,6 +39,15 @@ export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
   return pendingConfigFetch;
 }
 
+/**
+ * Fetches /config and stores the server clusters, keeping stateless clusters
+ * from local storage instead of any the server lists. Shared deployments list
+ * stateless clusters only for the owner session that created them.
+ *
+ * @param dispatch - Redux dispatch for the config updates.
+ * @returns The config that was stored.
+ * @throws If the cluster config changed while the request was in flight.
+ */
 async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const submittedIdentity = getClusterConfigIdentity(store.getState().config.clusters);
   const config = await request('/config', { timeout: 30 * 1000 }, false, false);
@@ -49,6 +58,13 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const clustersToConfig: NonNullable<ConfigState['clusters']> = {};
   config?.clusters.forEach((cluster: Cluster) => {
     const name = cluster.meta_data?.extensions?.headlamp_info?.customName || cluster.name;
+    if (
+      cluster.meta_data?.source === 'dynamic_cluster' &&
+      cluster.meta_data?.isStateless === true
+    ) {
+      return;
+    }
+
     clustersToConfig[name] = { ...cluster, name };
   });
 

@@ -80,6 +80,34 @@ describe('clusterRequest transports', () => {
     expect(headers.get('X-HEADLAMP-USER-ID')).toBe('desktop-user');
   });
 
+  it('retries a stateless request once after establishing a dynamic owner session', async () => {
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
+    (fetch as Mock)
+      .mockResolvedValueOnce(
+        new Response('authentication required', {
+          status: 401,
+          headers: { 'X-Headlamp-Dynamic-Owner': 'required' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ clusters: [{ name: 'main', meta_data: {} }] }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ kind: 'PodList' }), { status: 200 }));
+
+    await expect(clusterRequest('/api/v1/pods', { cluster: 'stateless-cluster' })).resolves.toEqual(
+      { kind: 'PodList' }
+    );
+
+    const urls = (fetch as Mock).mock.calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(4);
+    expect(urls[1]).toMatch(/\/config$/);
+    expect(urls[2]).toMatch(/\/clusters\/main\/dynamic-owner-session$/);
+    expect(urls[3]).toContain('/clusters/stateless-cluster/api/v1/pods');
+  });
+
   it('adds the backend token to requests without a cluster', async () => {
     (fetch as Mock).mockResolvedValue(
       new Response(JSON.stringify({ clusters: [] }), { status: 200 })

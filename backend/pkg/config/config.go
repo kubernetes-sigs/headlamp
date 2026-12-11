@@ -37,6 +37,7 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/labels"
@@ -61,6 +62,8 @@ const (
 	DefaultMeUserInfoURL  = ""
 )
 
+// Config holds the backend settings parsed from flags, environment variables
+// and configuration files.
 type Config struct {
 	Version              bool   `koanf:"version"`
 	AppName              string `koanf:"app-name"`
@@ -72,30 +75,32 @@ type Config struct {
 	// NoBrowser disables automatically opening the default browser when running
 	// a locally embedded Headlamp binary (non in-cluster with spa.UseEmbeddedFiles == true).
 	// It has no effect in in-cluster mode or when running without embedded frontend.
-	NoBrowser                  bool   `koanf:"no-browser"`
-	CacheEnabled               bool   `koanf:"cache-enabled"`
-	CacheMaxClientsets         int    `koanf:"cache-max-clientsets"`
-	CacheMaxClientsetsExplicit bool   `koanf:"-"`
-	EnableHelm                 bool   `koanf:"enable-helm"`
-	EnableDynamicClusters      bool   `koanf:"enable-dynamic-clusters"`
-	AllowKubeconfigChanges     bool   `koanf:"allow-kubeconfig-changes"`
-	ListenAddr                 string `koanf:"listen-addr"`
-	WatchPluginsChanges        bool   `koanf:"watch-plugins-changes"`
-	Port                       uint   `koanf:"port"`
-	KubeConfigPath             string `koanf:"kubeconfig"`
-	KubeConfigDir              string `koanf:"kubeconfig-dir"`
-	SkippedKubeContexts        string `koanf:"skipped-kube-contexts"`
-	StaticDir                  string `koanf:"html-static-dir"`
-	ShutdownOnStdinClose       bool   `koanf:"shutdown-on-stdin-close"`
-	PluginsDir                 string `koanf:"plugins-dir"`
-	UserPluginsDir             string `koanf:"user-plugins-dir"`
-	BaseURL                    string `koanf:"base-url"`
-	SessionTTL                 int    `koanf:"session-ttl"`
-	PodDebugImage              string `koanf:"pod-debug-image"`
-	NodeShellImage             string `koanf:"node-shell-image"`
-	NodeShellNamespace         string `koanf:"node-shell-namespace"`
-	ProxyURLs                  string `koanf:"proxy-urls"`
-	BackstageOrigin            string `koanf:"backstage-origin"`
+	NoBrowser                     bool   `koanf:"no-browser"`
+	CacheEnabled                  bool   `koanf:"cache-enabled"`
+	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
+	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
+	EnableHelm                    bool   `koanf:"enable-helm"`
+	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
+	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"` // Non-public CIDRs/IPs to allow.
+	DynamicClusterAllowedPorts    string `koanf:"dynamic-cluster-allowed-ports"`    // Ports allowed beyond 443/6443.
+	AllowKubeconfigChanges        bool   `koanf:"allow-kubeconfig-changes"`
+	ListenAddr                    string `koanf:"listen-addr"`
+	WatchPluginsChanges           bool   `koanf:"watch-plugins-changes"`
+	Port                          uint   `koanf:"port"`
+	KubeConfigPath                string `koanf:"kubeconfig"`
+	KubeConfigDir                 string `koanf:"kubeconfig-dir"`
+	SkippedKubeContexts           string `koanf:"skipped-kube-contexts"`
+	StaticDir                     string `koanf:"html-static-dir"`
+	ShutdownOnStdinClose          bool   `koanf:"shutdown-on-stdin-close"`
+	PluginsDir                    string `koanf:"plugins-dir"`
+	UserPluginsDir                string `koanf:"user-plugins-dir"`
+	BaseURL                       string `koanf:"base-url"`
+	SessionTTL                    int    `koanf:"session-ttl"`
+	PodDebugImage                 string `koanf:"pod-debug-image"`
+	NodeShellImage                string `koanf:"node-shell-image"`
+	NodeShellNamespace            string `koanf:"node-shell-namespace"`
+	ProxyURLs                     string `koanf:"proxy-urls"`
+	BackstageOrigin               string `koanf:"backstage-origin"`
 
 	ClusterInventoryProviderFile string `koanf:"cluster-inventory-provider-file"`
 
@@ -236,6 +241,10 @@ func (c *Config) validateAPIProxy() error {
 	return nil
 }
 
+// Validate checks option values and their combinations, including the dynamic
+// cluster network and port allowances, and returns the first problem found.
+//
+//nolint:funlen // Validation intentionally reports each incompatible option in declaration order.
 func (c *Config) Validate() error {
 	if err := c.validateOptionValues(); err != nil {
 		return err
@@ -293,6 +302,14 @@ func (c *Config) Validate() error {
 
 	if err := c.validateDiscoverySources(); err != nil {
 		return err
+	}
+
+	if _, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks); err != nil {
+		return fmt.Errorf("dynamic-cluster-allowed-networks: %w", err)
+	}
+
+	if _, err := networkpolicy.ParseAllowedPorts(c.DynamicClusterAllowedPorts); err != nil {
+		return fmt.Errorf("dynamic-cluster-allowed-ports: %w", err)
 	}
 
 	return nil
@@ -841,6 +858,8 @@ func addCacheFlags(f *flag.FlagSet) {
 		"Maximum number of Kubernetes clientsets to keep in the authorization cache")
 }
 
+// addGeneralFlags registers the general server flags on f, using appName as
+// the default application name.
 func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.Bool("version", false, "Print version information and exit")
 	f.String(
@@ -858,6 +877,11 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.Bool("insecure-ssl", false, "Accept/Ignore all server SSL certificates")
 	f.String("log-level", "info", "Set backend log verbosity. Options: debug, info (default), warn, error")
 	f.Bool("enable-dynamic-clusters", false, "Enable dynamic clusters, which stores stateless clusters in the frontend.")
+	f.String("dynamic-cluster-allowed-networks", "",
+		"Comma-separated CIDRs or IPs that dynamic cluster upstreams may resolve to in addition to public IPs")
+	f.String("dynamic-cluster-allowed-ports", "",
+		"Comma-separated ports or ranges (e.g. 8443,30000-32767) dynamic cluster upstreams may use "+
+			"in addition to 443 and 6443")
 	f.Bool("allow-kubeconfig-changes", false,
 		"Allow Headlamp to make changes to the known kubeconfigs when needed. "+
 			"E.g. to remove a cluster via the UI. May not be recommendable when Headlamp is deployed as a service.")

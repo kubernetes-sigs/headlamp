@@ -285,6 +285,8 @@ or an unrelated binding when cleaning up.
 | config.podDebugImage | string | `""`                | Default image to use when creating pod debug containers                    |
 | config.nodeShellImage | string | `""`               | Default image to use when creating node shell pods                         |
 | config.nodeShellNamespace | string | `""`            | Default namespace to use when creating node shell pods                      |
+| config.dynamicClusterAllowedNetworks | string | `""` | Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to public addresses. Requires `-enable-dynamic-clusters`; cloud metadata endpoints stay blocked |
+| config.dynamicClusterAllowedPorts | string | `""` | Comma-separated ports or ranges (e.g. `8443,30000-32767`) that shared dynamic cluster upstreams may use in addition to 443 and 6443 |
 | config.clusterInventory.enabled | bool | `false` | Enable experimental/alpha Cluster Inventory discovery |
 | config.clusterInventory.labelSelector | string | `"!headlamp.dev/ignore"` | Kubernetes label selector used to filter experimental/alpha ClusterProfile resources |
 | config.clusterInventory.namespaces | list | `[]` | Namespaces watched for experimental/alpha ClusterProfile resources. Empty uses the Headlamp pod namespace for in-cluster roots and the kubeconfig context namespace for kubeconfig roots; `["*"]` watches all and requires equivalent cluster-wide RBAC permissions |

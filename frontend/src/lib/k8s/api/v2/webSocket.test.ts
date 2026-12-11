@@ -99,6 +99,29 @@ describe('useWebSockets', () => {
       hook.unmount();
     });
 
+    it('does not reopen legacy watches for dynamic owner establishment', async () => {
+      const created = captureLegacySockets();
+      const hook = renderHook(() =>
+        useWebSockets({
+          connections: [
+            {
+              cluster: 'server-cluster',
+              url: 'api/v1/pods?watch=1',
+              onMessage: vi.fn(),
+            },
+          ],
+        })
+      );
+      await act(async () => {});
+      expect(created).toHaveLength(1);
+      created[0].open();
+
+      act(() => window.dispatchEvent(new Event('headlamp-dynamic-owner-changed')));
+      await act(async () => {});
+      expect(created).toHaveLength(1);
+      hook.unmount();
+    });
+
     it.each([
       {
         name: 'with a backend token',
