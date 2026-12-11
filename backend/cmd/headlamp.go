@@ -2399,6 +2399,10 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 	serverDone := make(chan struct{})
 	setupGracefulShutdown(server, cancel, serverDone)
 
+	if config.ShutdownOnStdinClose {
+		setupStdinShutdown(server, cancel, serverDone, os.Stdin)
+	}
+
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		close(serverDone)
@@ -2529,6 +2533,38 @@ func setupGracefulShutdown(server *http.Server, cancel context.CancelFunc, serve
 			// Server exited on its own, clean up watchers and stop the signal goroutine
 			cancel()
 			return
+		}
+	}()
+}
+
+// setupStdinShutdown gracefully stops the server when its parent closes stdin.
+// The desktop app enables this because Windows cannot deliver SIGTERM to child processes.
+func setupStdinShutdown(
+	server *http.Server,
+	cancel context.CancelFunc,
+	serverDone <-chan struct{},
+	stdin io.Reader,
+) {
+	go func() {
+		if _, err := io.Copy(io.Discard, stdin); err != nil {
+			logger.Log(logger.LevelWarn, nil, err, "Failed while waiting for stdin to close")
+			return
+		}
+
+		select {
+		case <-serverDone:
+			return
+		default:
+		}
+
+		logger.Log(logger.LevelInfo, nil, nil, "Stdin closed, stopping server...")
+		cancel()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+
+		if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Log(logger.LevelError, nil, err, "Failed to gracefully shutdown server")
 		}
 	}()
 }
