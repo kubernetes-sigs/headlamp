@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { request } from './api/v1/clusterRequests';
 import { isConditionTrue } from './conditions';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
@@ -50,6 +51,22 @@ class LeaderWorkerSet extends KubeObject<KubeLeaderWorkerSet> {
   static apiName = 'leaderworkersets';
   static apiVersion = 'leaderworkerset.x-k8s.io/v1';
   static isNamespaced = true;
+
+  /**
+   * Whether the LeaderWorkerSet API is available on a cluster.
+   * Probes the API group for the `leaderworkersets` resource; missing group or
+   * resource means LeaderWorkerSet is not installed.
+   * @param cluster - The cluster to check. Defaults to the current cluster.
+   */
+  static async isEnabled(cluster?: string): Promise<boolean> {
+    try {
+      const res = await request('/apis/leaderworkerset.x-k8s.io/v1', cluster ? { cluster } : {});
+      const resources = (res as { resources?: Array<{ name: string }> } | undefined)?.resources;
+      return !!resources?.some(r => r.name === 'leaderworkersets');
+    } catch (e) {
+      return false;
+    }
+  }
 
   get spec() {
     return this.jsonData.spec;

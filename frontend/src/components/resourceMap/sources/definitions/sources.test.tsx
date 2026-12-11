@@ -24,6 +24,8 @@ import CompositePodGroup from '../../../../lib/k8s/compositePodGroup';
 import ConfigMap from '../../../../lib/k8s/configMap';
 import CRD from '../../../../lib/k8s/crd';
 import { useGatewayL4RouteAvailability } from '../../../../lib/k8s/gatewayL4RouteAvailability';
+import JobSet from '../../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../../lib/k8s/pod';
 import PodGroup from '../../../../lib/k8s/podGroup';
 import ResourceClaim from '../../../../lib/k8s/resourceClaim';
@@ -131,6 +133,8 @@ describe('useGetAllSources', () => {
     vi.mocked(useSchedulingWorkloadClustersByVersion).mockReturnValue({});
     vi.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({});
     vi.spyOn(VPA, 'isEnabled').mockResolvedValue(false);
+    vi.spyOn(JobSet, 'isEnabled').mockResolvedValue(false);
+    vi.spyOn(LeaderWorkerSet, 'isEnabled').mockResolvedValue(false);
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -357,6 +361,34 @@ describe('useGetAllSources', () => {
     await waitFor(() =>
       expect(findLeaf(result.current, 'autoscaling.k8s.io/VerticalPodAutoscaler')).toBeDefined()
     );
+  });
+
+  it('leaves JobSet and LeaderWorkerSet out when the cluster does not serve them', async () => {
+    const { result } = renderHook(() => useGetAllSources());
+
+    await waitFor(() => expect(JobSet.isEnabled).toHaveBeenCalled());
+    expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeUndefined();
+    expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeUndefined();
+    expect(findLeaf(result.current, 'Pod')).toBeDefined();
+  });
+
+  it('adds JobSet and LeaderWorkerSet after their availability checks resolve', async () => {
+    vi.spyOn(JobSet, 'isEnabled').mockResolvedValue(true);
+    vi.spyOn(LeaderWorkerSet, 'isEnabled').mockResolvedValue(true);
+    const { result } = renderHook(() => useGetAllSources());
+
+    await waitFor(() => expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeDefined());
+    expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeDefined();
+  });
+
+  it('adds only the optional workload the cluster serves', async () => {
+    vi.spyOn(LeaderWorkerSet, 'isEnabled').mockResolvedValue(true);
+    const { result } = renderHook(() => useGetAllSources());
+
+    await waitFor(() =>
+      expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeDefined()
+    );
+    expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeUndefined();
   });
 
   it('ignores a stale VPA availability result after the cluster changes', async () => {
