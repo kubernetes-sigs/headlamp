@@ -254,14 +254,13 @@ spec:
       {{- include "headlamp.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if or .Values.podAnnotations $adminSettings }}
+      {{- $podAnnotations := deepCopy (default (dict) .Values.podAnnotations) }}
+      {{- with $adminSettings }}
+      {{- $_ := set $podAnnotations "checksum/settings" (toJson . | sha256sum) }}
+      {{- end }}
+      {{- with $podAnnotations }}
       annotations:
-        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
-        {{- with $adminSettings }}
-        checksum/settings: {{ toJson . | sha256sum }}
-        {{- end }}
       {{- end }}
       labels:
         {{- include "headlamp.selectorLabels" . | nindent 8 }}
@@ -640,7 +639,7 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.pluginsManager.enabled $clusterInventoryEnabled $adminSettings .Values.volumeMounts $tmpCtx.addMount }}
+          {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumeMounts $tmpCtx.addMount }}
           volumeMounts:
             {{- with $adminSettings }}
             - name: headlamp-admin-settings
@@ -737,7 +736,7 @@ spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
-      {{- if or .Values.pluginsManager.enabled $clusterInventoryEnabled $adminSettings .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
+      {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
       volumes:
         {{- with $adminSettings }}
         - name: headlamp-admin-settings
