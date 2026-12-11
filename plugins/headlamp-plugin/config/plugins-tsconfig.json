@@ -3,6 +3,7 @@
     "target": "es2017",
     "allowSyntheticDefaultImports": true,
     "jsx": "react-jsx",
+    "module": "esnext",
     "moduleResolution": "bundler",
     "esModuleInterop": true,
     "allowJs": true,
