@@ -85,4 +85,27 @@ describe('DaemonSetList', () => {
 
     expect(podsCol.getValue(bareDaemonSet)).toBe('0/0');
   });
+
+  it('sorts the Pods column by ready and desired counts, not as text', () => {
+    render(<DaemonSetList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const podsCol = props.columns.find((c: any) => c.id === 'pods');
+    const makeDaemonSet = (name: string, desired: number, ready?: number) =>
+      new DaemonSet({
+        apiVersion: 'apps/v1',
+        kind: 'DaemonSet',
+        metadata: { name, namespace: 'default' },
+        status: { desiredNumberScheduled: desired, numberReady: ready },
+      } as any);
+
+    const sorted = [
+      makeDaemonSet('ten', 10),
+      makeDaemonSet('two-ready', 2, 2),
+      makeDaemonSet('two', 2),
+      makeDaemonSet('nine', 9),
+    ].sort(podsCol.sort);
+
+    expect(sorted.map(d => podsCol.getValue(d))).toEqual(['0/2', '0/9', '0/10', '2/2']);
+  });
 });

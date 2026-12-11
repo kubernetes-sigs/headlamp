@@ -106,4 +106,28 @@ describe('StatefulSetList column definitions and renderers', () => {
     const imagesCol = props.columns.find((c: any) => c.id === 'images');
     expect(imagesCol.getValue(statefulSet)).toBe('nginx:1.23');
   });
+
+  it('sorts the Pods column by ready and desired counts, not as text', () => {
+    render(<StatefulSetList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const podsCol = props.columns.find((c: any) => c.id === 'pods');
+    const makeStatefulSet = (name: string, desired: number, ready?: number) =>
+      new StatefulSet({
+        apiVersion: 'apps/v1',
+        kind: 'StatefulSet',
+        metadata: { name, namespace: 'default' },
+        spec: { replicas: desired },
+        status: { replicas: desired, readyReplicas: ready },
+      } as any);
+
+    const sorted = [
+      makeStatefulSet('ten', 10),
+      makeStatefulSet('two-ready', 2, 2),
+      makeStatefulSet('two', 2),
+      makeStatefulSet('nine', 9),
+    ].sort(podsCol.sort);
+
+    expect(sorted.map(s => podsCol.getValue(s))).toEqual(['0/2', '0/9', '0/10', '2/2']);
+  });
 });
