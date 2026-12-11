@@ -27,12 +27,17 @@ function renderEndpoints(endpointSlice: EndpointSlice) {
     return null;
   }
 
-  return endpoints.map((endpoint: any) => {
+  return endpoints.map((endpoint: any, index: number) => {
     const { addresses, conditions } = endpoint;
+    const addressStr = addresses?.join(',');
+    if (!addressStr) {
+      return null;
+    }
+
     return (
-      <Box display="inline-block">
+      <Box key={index} display="inline-block">
         <StatusLabel status={conditions?.ready !== false ? 'success' : 'error'}>
-          {addresses.join(',')}
+          {addressStr}
         </StatusLabel>
       </Box>
     );
