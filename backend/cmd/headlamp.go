@@ -3111,6 +3111,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
 			UsesServiceAccountToken: c.shouldUseUnsafeServiceAccountTokenForContext(context),
+			KubeconfigDownload:      c.kubeconfigDownloadAvailable(context),
 		})
 	}
 
