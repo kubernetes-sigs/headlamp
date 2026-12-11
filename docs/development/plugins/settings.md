@@ -72,7 +72,7 @@ custom one, validate values, and document settings in deployment tooling.
 ```
 
 Headlamp's generated form supports string, number, integer, boolean, and
-string-enum properties. Use standard JSON Schema keywords such as `required`,
+string or number enum properties. Use standard JSON Schema keywords such as `required`,
 `default`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, and
 `format`. Keep `additionalProperties: false` unless the plugin intentionally
 accepts undeclared keys.
