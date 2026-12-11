@@ -51,8 +51,9 @@ export function resolveContainerName(item: Pod, preferredName: string | undefine
  *
  * It uses the container named by the `kubectl.kubernetes.io/default-container`
  * annotation when the pod has it, as kubectl does for logs and exec. Otherwise it
- * prioritizes running main containers, then running init containers, falling back
- * to the first container in the spec if none are running.
+ * prioritizes running main containers, then running init containers, then the init
+ * container the pod is stuck on (e.g. crash looping), falling back to the first
+ * container in the spec.
  *
  * @param item - The pod object to check.
  * @returns The name of the default container or an empty string if none exist.
@@ -77,6 +78,18 @@ export function getDefaultContainer(item: Pod): string {
   const runningInit = item.status?.initContainerStatuses?.find(s => s.state?.running);
   if (runningInit) {
     return runningInit.name;
+  }
+
+  // Otherwise use the init container the pod is stuck on, e.g. one in CrashLoopBackOff.
+  // Sidecars (restartPolicy: Always) run for the pod's whole life, so skip them.
+  const sidecars = new Set(
+    item.spec?.initContainers?.filter(c => c.restartPolicy === 'Always').map(c => c.name)
+  );
+  const pendingInit = item.status?.initContainerStatuses?.find(
+    s => !sidecars.has(s.name) && s.state?.terminated?.exitCode !== 0
+  );
+  if (pendingInit) {
+    return pendingInit.name;
   }
 
   // Fallback to first main container

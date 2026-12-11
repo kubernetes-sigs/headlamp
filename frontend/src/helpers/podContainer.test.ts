@@ -57,6 +57,65 @@ describe('getDefaultContainer', () => {
   });
 });
 
+describe('getDefaultContainer during pod initialization', () => {
+  const crashLooping = { waiting: { reason: 'CrashLoopBackOff' } };
+  const completed = { terminated: { exitCode: 0, reason: 'Completed' } };
+  const podInitializing = { waiting: { reason: 'PodInitializing' } };
+
+  function makeInitPod(
+    initContainers: { name: string; restartPolicy?: string }[],
+    initContainerStatuses: { name: string; state: object }[],
+    appState: object = podInitializing
+  ): Pod {
+    return {
+      metadata: { name: 'web', namespace: 'default' },
+      spec: { containers: [{ name: 'app', image: 'app' }], initContainers },
+      status: {
+        phase: 'Pending',
+        initContainerStatuses: initContainerStatuses.map(s => ({
+          ...s,
+          ready: false,
+          restartCount: 3,
+        })),
+        containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: appState }],
+      },
+    } as unknown as Pod;
+  }
+
+  it('uses the init container the pod is stuck on when it is crash looping', () => {
+    const pod = makeInitPod(
+      [{ name: 'migrate' }, { name: 'wait-db' }],
+      [
+        { name: 'migrate', state: completed },
+        { name: 'wait-db', state: crashLooping },
+      ]
+    );
+    expect(getDefaultContainer(pod)).toBe('wait-db');
+  });
+
+  it('uses an init container that failed when the pod does not restart', () => {
+    const pod = makeInitPod(
+      [{ name: 'wait-db' }],
+      [{ name: 'wait-db', state: { terminated: { exitCode: 1, reason: 'Error' } } }]
+    );
+    expect(getDefaultContainer(pod)).toBe('wait-db');
+  });
+
+  it('skips sidecar init containers, which stop with the pod', () => {
+    const pod = makeInitPod(
+      [{ name: 'proxy', restartPolicy: 'Always' }],
+      [{ name: 'proxy', state: { terminated: { exitCode: 143, reason: 'Error' } } }],
+      { terminated: { exitCode: 0, reason: 'Completed' } }
+    );
+    expect(getDefaultContainer(pod)).toBe('app');
+  });
+
+  it('uses the first main container once every init container has completed', () => {
+    const pod = makeInitPod([{ name: 'wait-db' }], [{ name: 'wait-db', state: completed }]);
+    expect(getDefaultContainer(pod)).toBe('app');
+  });
+});
+
 describe('resolveContainerName', () => {
   it('prefers an explicitly requested container over the annotation', () => {
     const pod = makePod({ 'kubectl.kubernetes.io/default-container': 'app' });
