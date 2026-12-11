@@ -1316,6 +1316,7 @@
   "Ready//context:replicas": "준비됨",
   "Up to date//context:replicas": "최신 상태",
   "Available//context:replicas": "사용 가능",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

@@ -1352,6 +1352,7 @@
   "Ready//context:replicas": "Gotowe",
   "Up to date//context:replicas": "Aktualny",
   "Available//context:replicas": "Dostępna",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

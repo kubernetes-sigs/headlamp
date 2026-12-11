@@ -1328,6 +1328,7 @@
   "Ready//context:replicas": "Hazır",
   "Up to date//context:replicas": "Güncel",
   "Available//context:replicas": "Kullanılabilir",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

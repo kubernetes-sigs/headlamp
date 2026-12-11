@@ -1328,6 +1328,7 @@
   "Ready//context:replicas": "Gereed",
   "Up to date//context:replicas": "Bijgewerkt",
   "Available//context:replicas": "Beschikbaar",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

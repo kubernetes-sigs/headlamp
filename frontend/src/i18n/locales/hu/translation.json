@@ -1328,6 +1328,7 @@
   "Ready//context:replicas": "Kész",
   "Up to date//context:replicas": "Naprakész",
   "Available//context:replicas": "Elérhető",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",

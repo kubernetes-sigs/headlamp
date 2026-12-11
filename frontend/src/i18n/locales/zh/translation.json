@@ -1316,6 +1316,7 @@
   "Ready//context:replicas": "准备好",
   "Up to date//context:replicas": "最新",
   "Available//context:replicas": "可用",
+  "Max Surge": "",
   "Active: {{ n }}": "",
   "Ready: {{ n }}": "",
   "Succeeded: {{ n }}": "",
