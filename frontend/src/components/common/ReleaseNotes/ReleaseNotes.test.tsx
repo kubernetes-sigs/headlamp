@@ -27,6 +27,7 @@ function mockDesktopApi(config: { appVersion: string; checkForUpdates: boolean }
 describe('ReleaseNotes', () => {
   afterEach(() => {
     delete (window as any).desktopApi;
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -302,5 +303,73 @@ describe('ReleaseNotes', () => {
     });
 
     expect(await screen.findByRole('status')).toBeInTheDocument();
+  }, 15_000);
+
+  it('falls back to checking for updates when disable_update_check has invalid JSON', async () => {
+    localStorage.setItem('disable_update_check', 'not-valid-json');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: 'notes' }],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('checks for updates when reading disable_update_check or app_version from localStorage throws', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: 'notes' }],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('still displays fetched release notes when localStorage.setItem throws', async () => {
+    localStorage.setItem('app_version', '1.0.0');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/releases')) {
+        return {
+          ok: true,
+          json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: '' }],
+        };
+      }
+      if (url.endsWith('/releases/tags/v1.9.9')) {
+        return {
+          ok: true,
+          json: async () => ({
+            body: '## Test release\n\nStill shows despite storage failure.',
+          }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 10_000 });
+    expect(within(dialog).getByText(/Still shows despite storage failure/)).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch release information/)).not.toBeInTheDocument();
+    expect(warnSpy).toHaveBeenCalled();
   }, 15_000);
 });

@@ -21,12 +21,34 @@ import UpdatePopup from './UpdatePopup';
 // Keep the markdown renderer and its dependency graph out of memory until the modal opens.
 const ReleaseNotesModal = React.lazy(() => import('./ReleaseNotesModal'));
 
-function getAppVersion() {
-  return localStorage.getItem('app_version');
+function getAppVersion(): string | null {
+  try {
+    return localStorage.getItem('app_version');
+  } catch (error) {
+    console.warn('Failed to read app_version from localStorage:', error);
+    return null;
+  }
 }
 
-function setAppVersion(value: string) {
-  localStorage.setItem('app_version', value);
+function setAppVersion(value: string): void {
+  try {
+    localStorage.setItem('app_version', value);
+  } catch (error) {
+    console.warn('Failed to store app_version in localStorage:', error);
+  }
+}
+
+function getIsUpdateCheckingDisabled(): boolean {
+  try {
+    const rawValue = localStorage.getItem('disable_update_check');
+    if (!rawValue) {
+      return false;
+    }
+    return Boolean(JSON.parse(rawValue));
+  } catch (error) {
+    console.warn('Failed to read disable_update_check from localStorage:', error);
+    return false;
+  }
 }
 
 export default function ReleaseNotes() {
@@ -176,9 +198,7 @@ export default function ReleaseNotes() {
             }
           }
 
-          const isUpdateCheckingDisabled = JSON.parse(
-            localStorage.getItem('disable_update_check') || 'false'
-          );
+          const isUpdateCheckingDisabled = getIsUpdateCheckingDisabled();
           if (!isUpdateCheckingDisabled && !fetchingRelease && !skipFetch) {
             fetchRelease();
           }
