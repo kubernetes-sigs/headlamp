@@ -538,7 +538,8 @@ func runListPlugins() {
 		os.Exit(1)
 	}
 
-	if err := plugins.ListPlugins(conf.StaticDir, conf.UserPluginsDir, conf.PluginsDir); err != nil {
+	staticPluginDir := os.Getenv("HEADLAMP_STATIC_PLUGINS_DIR")
+	if err := plugins.ListPlugins(staticPluginDir, conf.UserPluginsDir, conf.PluginsDir); err != nil {
 		logger.Log(logger.LevelError, nil, err, "listing plugins")
 	}
 }
