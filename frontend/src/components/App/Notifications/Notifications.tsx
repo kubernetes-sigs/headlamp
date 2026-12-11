@@ -221,11 +221,11 @@ export default function Notifications() {
 
   const [areAllNotificationsInDeleteState, areThereUnseenNotifications, filteredNotifications] =
     useMemo(() => {
-      const allindelete = notifications.filter(notification => !notification.deleted).length === 0;
+      const visibleNotifications = notifications.filter(notification => !notification.deleted);
       return [
-        allindelete,
-        notifications.filter(notification => notification.seen !== true).length > 0,
-        allindelete ? [] : notifications.slice(0, maxNotificationsInPopup),
+        visibleNotifications.length === 0,
+        visibleNotifications.some(notification => notification.seen !== true),
+        visibleNotifications.slice(0, maxNotificationsInPopup),
       ];
     }, [notifications]);
 

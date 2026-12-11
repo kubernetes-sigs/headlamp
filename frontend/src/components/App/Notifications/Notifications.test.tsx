@@ -211,4 +211,72 @@ describe('Notifications', () => {
       ).toBe(true);
     });
   });
+
+  it('ignores deleted unread notifications for badge and Mark all as read state', () => {
+    const readVisible = new Notification({
+      message: 'Already read',
+      date: Date.now(),
+      cluster: 'c1',
+    }).toJSON();
+    readVisible.id = 'read-1';
+    readVisible.seen = true;
+
+    const deletedUnread = new Notification({
+      message: 'Cleared while unread',
+      date: Date.now() - 1000,
+      cluster: 'c1',
+    }).toJSON();
+    deletedUnread.id = 'deleted-1';
+    deletedUnread.seen = false;
+    deletedUnread.deleted = true;
+
+    store.dispatch(setNotifications([readVisible, deletedUnread]));
+
+    render(
+      <TestContext>
+        <Notifications />
+      </TestContext>
+    );
+
+    expect(screen.queryByLabelText('You have unread notifications')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show notifications' }));
+    expect(screen.getByRole('button', { name: 'Mark all as read' })).toBeDisabled();
+  });
+
+  it('excludes deleted notifications before slicing the popup list', () => {
+    const deletedRecent = Array.from({ length: 50 }, (_, index) => {
+      const item = new Notification({
+        message: `Deleted ${index}`,
+        date: Date.now() - index,
+        cluster: 'c1',
+      }).toJSON();
+      item.id = `deleted-${index}`;
+      item.deleted = true;
+      item.seen = true;
+      return item;
+    });
+
+    const olderVisible = new Notification({
+      message: 'Visible older notification',
+      date: Date.now() - 10_000,
+      cluster: 'c1',
+    }).toJSON();
+    olderVisible.id = 'visible-older';
+    olderVisible.seen = false;
+
+    store.dispatch(setNotifications([...deletedRecent, olderVisible]));
+
+    render(
+      <TestContext>
+        <Notifications />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show notifications' }));
+
+    const list = screen.getByTestId('notifications-list');
+    expect(list.children).toHaveLength(1);
+    expect(screen.getByText('Visible older notification')).toBeInTheDocument();
+  });
 });
