@@ -464,7 +464,12 @@ const pvcToPods = makeRelation(
   PersistentVolumeClaim,
   Pod,
   (pvc, pod) =>
-    pod.spec.volumes?.find(volume => volume.persistentVolumeClaim?.claimName === pvc.metadata.name),
+    pod.spec.volumes?.find(
+      volume =>
+        volume.persistentVolumeClaim?.claimName === pvc.metadata.name ||
+        // A generic ephemeral volume's claim is named <pod name>-<volume name>.
+        (volume.ephemeral && `${pod.metadata.name}-${volume.name}` === pvc.metadata.name)
+    ),
   // A ReadWriteMany PVC can be mounted by many otherwise-unrelated Pods; don't let
   // it bridge their components into one giant group (see #4310). 'source' names the
   // PVC (this relation's `from`), not the Pod, as the one allowed to be shared/split.
