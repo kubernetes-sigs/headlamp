@@ -637,6 +637,41 @@ registerDetailsViewHeaderAction(IconAction);
 
 ___
 
+### registerDetailsViewHeaderActionButton
+
+▸ **registerDetailsViewHeaderActionButton**(`id`, `action`): `void`
+
+Add a button-based action into the details view header.
+
+**`example`**
+
+```tsx
+import { registerDetailsViewHeaderActionButton } from '@kinvolk/headlamp-plugin/lib';
+
+registerDetailsViewHeaderActionButton('my-plugin-action', ({ item }) => ({
+  description: "Launch",
+  icon: "mdi:comment-quote",
+  onClick: () => console.log('Hello from IconAction! ' + item.metadata.name)
+}));
+```
+
+#### Parameters
+
+| Name | Type | Description |
+| :------ | :------ | :------ |
+| `id` | `string` | A unique ID for this action. |
+| `action` | `NewHeaderActionType` | The action function returning ActionButtonProps. |
+
+#### Returns
+
+`void`
+
+#### Defined in
+
+[plugin/registry.tsx:529](https://github.com/kubernetes-sigs/headlamp/blob/main/frontend/src/plugin/registry.tsx#L529)
+
+___
+
 ### registerDetailsViewHeaderActionsProcessor
 
 ▸ **registerDetailsViewHeaderActionsProcessor**(`processor`): `void`
