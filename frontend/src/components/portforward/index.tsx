@@ -30,6 +30,7 @@ import {
   startPortForward,
   stopOrDeletePortForward,
 } from '../../lib/k8s/api/v1/portForward';
+import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { getCluster } from '../../lib/util';
 import { StatusLabel } from '../common/Label';
 import Link from '../common/Link';
@@ -179,11 +180,12 @@ export default function PortForwardingList() {
     fetchPortForwardList();
   }, [fetchPortForwardList]);
 
-  const handleAction = (option: string, portforward: any, closeMenu: () => void) => {
+  const handleAction = async (
+    option: PortForwardAction,
+    portforward: any,
+    closeMenu: () => void
+  ) => {
     closeMenu();
-    if (!option || typeof option !== 'string') {
-      return;
-    }
 
     const { id, namespace, cluster } = portforward;
 
@@ -196,42 +198,42 @@ export default function PortForwardingList() {
       setStartDialogOpen(true);
       return;
     }
-    if (option === PortForwardAction.Stop) {
-      setPortForwardInActionSafely({ ...portforward, loading: true });
-      // stop portforward
-      stopOrDeletePortForward(cluster, id, true).finally(() => {
-        setPortForwardInActionSafely(null);
-        // Always refresh the backend-backed port-forward list so localStorage
-        // stays in sync even if the component unmounts before the request settles.
-        fetchPortForwardList(true, id, cluster);
-      });
+    const stopOnly = option === PortForwardAction.Stop;
+    setPortForwardInActionSafely({ ...portforward, loading: true });
+    try {
+      await stopOrDeletePortForward(cluster, id, stopOnly);
+    } catch (error) {
+      // A saved forward can outlive its server session.
+      if (stopOnly || !(error instanceof ApiError && error.status === 404)) {
+        if (isMountedRef.current) {
+          enqueueSnackbar(error instanceof Error ? error.message : t('translation|Error'), {
+            variant: 'error',
+          });
+        }
+        return;
+      }
+    } finally {
+      setPortForwardInActionSafely(null);
     }
+
     if (option === PortForwardAction.Delete) {
-      setPortForwardInActionSafely({ ...portforward, loading: true });
-      // delete portforward
-      stopOrDeletePortForward(cluster, id, false).finally(() => {
-        setPortForwardInActionSafely(null);
-
-        // remove portforward from storage too
-        const portforwardInStorage = localStorage.getItem(PORT_FORWARDS_STORAGE_KEY);
-        let parsedPortForwards: any[] = [];
-        try {
-          const parsed = JSON.parse(portforwardInStorage || '[]');
-          parsedPortForwards = Array.isArray(parsed) ? parsed : [];
-        } catch {
-          parsedPortForwards = [];
-        }
-        const index = parsedPortForwards.findIndex((pf: any) => pf.id === id);
-        if (index !== -1) {
-          parsedPortForwards.splice(index, 1);
-        }
-        localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify(parsedPortForwards));
-
-        // Always refresh the backend-backed port-forward list so localStorage
-        // stays in sync even if the component unmounts before the request settles.
-        fetchPortForwardList(true, id, cluster);
-      });
+      const portforwardInStorage = localStorage.getItem(PORT_FORWARDS_STORAGE_KEY);
+      let parsedPortForwards: any[] = [];
+      try {
+        const parsed = JSON.parse(portforwardInStorage || '[]');
+        parsedPortForwards = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        parsedPortForwards = [];
+      }
+      const index = parsedPortForwards.findIndex(pf => pf.id === id);
+      if (index !== -1) {
+        parsedPortForwards.splice(index, 1);
+      }
+      localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify(parsedPortForwards));
     }
+
+    // Refresh storage even if the component unmounts before the request settles.
+    fetchPortForwardList(true, id, cluster);
   };
 
   const PortForwardContextMenu = ({ portforward }: { portforward: any }) => {
