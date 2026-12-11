@@ -108,6 +108,12 @@ export interface HPAScalingRules {
   stabilizationWindowSeconds?: number;
   selectPolicy?: 'Max' | 'Min' | 'Disabled' | string;
   policies?: HPAScalingPolicy[];
+  /**
+   * Fractional change a metric must exceed before scaling in this direction,
+   * as a Kubernetes quantity (e.g. `50m` for 5%). An explicit `0` disables
+   * the threshold; when omitted, the cluster-wide default applies.
+   */
+  tolerance?: string;
 }
 
 export interface HPABehavior {

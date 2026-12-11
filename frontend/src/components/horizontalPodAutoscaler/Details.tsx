@@ -124,6 +124,15 @@ export function scalingPolicyText(
 }
 
 /**
+ * Text for a scaling tolerance, e.g. "50m". The API quantity is shown as-is
+ * so an explicit "0" stays visible; an omitted tolerance shows "-" instead
+ * of implying the cluster-wide default is known.
+ */
+export function scalingToleranceText(tolerance: string | undefined): string {
+  return tolerance ?? '-';
+}
+
+/**
  * The scale up and scale down rules of `spec.behavior`, which limit how fast the
  * HPA changes the number of replicas.
  */
@@ -149,6 +158,10 @@ function ScalingBehavior({ hpa }: { hpa: HPA }) {
                 : '-',
           },
           { label: t('translation|Select Policy'), getter: row => row.rules.selectPolicy ?? '-' },
+          {
+            label: t('translation|Tolerance'),
+            getter: row => scalingToleranceText(row.rules.tolerance),
+          },
           {
             label: t('translation|Policies'),
             getter: row =>
