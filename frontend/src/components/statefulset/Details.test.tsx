@@ -31,6 +31,7 @@ vi.mock('../common/Resource', () => ({
   },
   ContainersSection: () => null,
   LogsButton: () => null,
+  MatchExpressions: () => null,
   MetadataDictGrid: () => null,
   OwnedPodsSection: () => null,
   RevisionHistorySection: () => null,
@@ -99,6 +100,28 @@ describe('StatefulSetDetails extraInfo and sections', () => {
 
     const selector = extraInfo.find((item: any) => item.name === 'Selector');
     expect(selector.value).toBeDefined();
+    expect(selector.hide).toBeFalsy();
+  });
+
+  it('shows the selector row when the selector has only matchExpressions', () => {
+    render(
+      <TestContext>
+        <StatefulSetDetails name="test-ss" namespace="default" />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const statefulSet = new StatefulSet({
+      apiVersion: 'apps/v1',
+      kind: 'StatefulSet',
+      metadata: { name: 'test-ss', namespace: 'default' },
+      spec: {
+        selector: { matchExpressions: [{ key: 'tier', operator: 'In', values: ['web'] }] },
+      },
+    } as any);
+
+    const selector = props.extraInfo(statefulSet).find((item: any) => item.name === 'Selector');
+    expect(selector.value).toBeTruthy();
     expect(selector.hide).toBeFalsy();
   });
 });

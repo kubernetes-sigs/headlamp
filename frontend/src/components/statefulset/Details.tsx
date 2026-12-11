@@ -22,6 +22,7 @@ import {
   ContainersSection,
   DetailsGrid,
   LogsButton,
+  MatchExpressions,
   MetadataDictGrid,
   OwnedPodsSection,
   RevisionHistorySection,
@@ -68,10 +69,14 @@ export default function StatefulSetDetails(props: {
           },
           {
             name: t('Selector'),
-            value: item.spec?.selector?.matchLabels ? (
-              <MetadataDictGrid dict={item.spec.selector.matchLabels as StringDict} />
-            ) : null,
-            hide: !item.spec?.selector?.matchLabels,
+            value:
+              item.spec?.selector?.matchLabels || item.spec?.selector?.matchExpressions ? (
+                <>
+                  <MetadataDictGrid dict={(item.spec.selector.matchLabels ?? {}) as StringDict} />
+                  <MatchExpressions matchExpressions={item.spec.selector.matchExpressions} />
+                </>
+              ) : null,
+            hide: !item.spec?.selector?.matchLabels && !item.spec?.selector?.matchExpressions,
           },
         ]
       }
