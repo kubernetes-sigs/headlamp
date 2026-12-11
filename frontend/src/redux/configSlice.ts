@@ -17,6 +17,7 @@
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
 import type { ClusterSourceView } from '../helpers/clusterPresentation';
+import { getClusterTagIdentity } from '../helpers/clusterTags';
 import type { Cluster } from '../lib/k8s/cluster';
 
 export interface ConfigState {
@@ -288,6 +289,9 @@ const configSlice = createSlice({
         state.backstageOrigin = action.payload.backstageOrigin;
       }
       if (action.payload.isDynamicClusterEnabled !== undefined) {
+        if (!action.payload.isDynamicClusterEnabled) {
+          state.statelessClusters = null;
+        }
         state.isDynamicClusterEnabled = action.payload.isDynamicClusterEnabled;
       }
       if (action.payload.namespaceDiscoveryEnabled !== undefined) {
@@ -320,6 +324,19 @@ const configSlice = createSlice({
     ) {
       state.statelessClusters = action.payload.statelessClusters;
     },
+    /** Cache the auth probe result on the connection that was tested. */
+    setClusterUseToken(state, action: PayloadAction<{ cluster: Cluster; useToken: boolean }>) {
+      const { cluster, useToken } = action.payload;
+      const name = cluster.name;
+      const current =
+        state.statelessClusters?.[name] ?? state.clusters?.[name] ?? state.allClusters?.[name];
+      if (
+        current &&
+        getClusterTagIdentity(name, current) === getClusterTagIdentity(name, cluster)
+      ) {
+        current.useToken = useToken;
+      }
+    },
     /**
      * Records whether the browser-stored clusters could not be loaded at all.
      * @param state - The current state.
@@ -343,7 +360,12 @@ const configSlice = createSlice({
   },
 });
 
-export const { setConfig, setAppSettings, setStatelessConfig, setStatelessClustersUnavailable } =
-  configSlice.actions;
+export const {
+  setConfig,
+  setAppSettings,
+  setStatelessConfig,
+  setStatelessClustersUnavailable,
+  setClusterUseToken,
+} = configSlice.actions;
 
 export default configSlice.reducer;

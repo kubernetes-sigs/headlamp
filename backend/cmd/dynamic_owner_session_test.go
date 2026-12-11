@@ -674,9 +674,14 @@ func TestWebSocketCapabilityRequiresMatchingOwner(t *testing.T) {
 	_, err = c.getContextKeyForRequest(webSocketRequest(nil, "/clusters/shared/logs"))
 	require.ErrorIs(t, err, errDynamicOwnerTokenRequired)
 
-	ownerID, err := c.multiplexerOwnerResolver(webSocketRequest(aliceSession, "/wsMultiplexer"))("shared", "forged")
+	resolve := c.multiplexerOwnerResolver(webSocketRequest(aliceSession, "/wsMultiplexer"))
+	ownerID, err := resolve("shared", "forged")
 	require.NoError(t, err)
 	assert.Equal(t, stored.ConnectionID, ownerID)
+
+	ownerID, err = resolve("shared", "")
+	require.NoError(t, err)
+	assert.Empty(t, ownerID, "a server-context frame selects the registered cluster on the same socket")
 
 	_, err = c.multiplexerOwnerResolver(webSocketRequest(bobSession, "/wsMultiplexer"))("shared", "forged")
 	require.ErrorIs(t, err, errDynamicOwnerAuthentication)

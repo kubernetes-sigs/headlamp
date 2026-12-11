@@ -18,7 +18,12 @@ import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cluster } from '../lib/k8s/cluster';
-import { setStatelessClustersUnavailable, setStatelessConfig } from '../redux/configSlice';
+import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
+import {
+  setConfig,
+  setStatelessClustersUnavailable,
+  setStatelessConfig,
+} from '../redux/configSlice';
 import store from '../redux/stores/store';
 import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
@@ -458,6 +463,196 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessClustersUnavailable(false));
   });
+
+  const hub: Cluster = { name: 'management', auth_type: '' };
+  const member: Cluster = {
+    name: 'member',
+    auth_type: '',
+    meta_data: {
+      discoveryOrigin: {
+        cluster: hub.name,
+        resource: {
+          apiVersion: 'test/v1',
+          plural: 'profiles',
+          namespace: 'test',
+          name: 'member',
+          uid: '123',
+        },
+        entryKey: 'access',
+      },
+    },
+  };
+
+  it.each([
+    { dynamicEnabled: true, hasBrowserMatch: false },
+    { dynamicEnabled: true, hasBrowserMatch: true },
+    { dynamicEnabled: false, hasBrowserMatch: false },
+    { dynamicEnabled: false, hasBrowserMatch: true },
+  ])(
+    'resets the management identity only for an active browser route (dynamic: $dynamicEnabled, match: $hasBrowserMatch)',
+    async ({ dynamicEnabled, hasBrowserMatch }) => {
+      const previous = store.getState().config;
+      const contexts = [
+        {
+          name: hasBrowserMatch ? hub.name : 'unrelated',
+          context: {
+            extensions: [{ name: 'headlamp_info', extension: { customName: 'browser-alias' } }],
+          },
+        },
+      ];
+      await storeStatelessClusterKubeconfig(btoa(JSON.stringify({ contexts })));
+      const shared = { name: 'shared', auth_type: '' };
+      const publish = (includeMember: boolean, isDynamicClusterEnabled: boolean) =>
+        store.dispatch(
+          setConfig({
+            clusters: includeMember
+              ? { management: hub, shared, member }
+              : { management: hub, shared },
+            isDynamicClusterEnabled,
+          })
+        );
+      publish(false, true);
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            shared,
+            'browser-alias': { name: 'browser-alias', auth_type: '' },
+          },
+        })
+      );
+      const reset = vi.fn();
+      const stop = observeDiscoveryRouteChanges(reset);
+      try {
+        // A backend restart can disable browser routes while leaving the kubeconfig in IndexedDB.
+        publish(false, dynamicEnabled);
+        if (!dynamicEnabled) {
+          await storeStatelessClusterKubeconfig(btoa(JSON.stringify({ contexts: [] })));
+          expect(reset.mock.calls.map(([name]) => name).sort()).toEqual(
+            ['browser-alias', 'shared', ...(hasBrowserMatch ? [hub.name] : [])].sort()
+          );
+          reset.mockClear();
+        }
+        for (const includeMember of [true, false]) {
+          publish(includeMember, dynamicEnabled);
+          // Wait for a later write transaction on the same store to drain the route lookups.
+          await storeStatelessClusterKubeconfig(btoa(JSON.stringify({ contexts: [] })));
+          expect(reset.mock.calls).toEqual(dynamicEnabled && hasBrowserMatch ? [[hub.name]] : []);
+          reset.mockClear();
+        }
+      } finally {
+        stop();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'resets after a failed browser lookup only while the management route is pinned (still pinned: %s)',
+    async stillPinned => {
+      const previous = store.getState().config;
+      const clusters = { management: hub };
+      store.dispatch(setConfig({ clusters, isDynamicClusterEnabled: true }));
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      const reset = vi.fn();
+      const stop = observeDiscoveryRouteChanges(reset);
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const open = await failNextDatabaseOpen();
+      try {
+        store.dispatch(setConfig({ clusters: { ...clusters, member } }));
+        if (!stillPinned) store.dispatch(setConfig({ clusters }));
+        // Wait for the failed open and any subsequent route lookups to finish.
+        await waitFor(() =>
+          expect(logged).toHaveBeenCalledWith(expect.objectContaining({ name: 'VersionError' }))
+        );
+        await storeStatelessClusterKubeconfig(btoa(JSON.stringify({ contexts: [] })));
+        expect(reset.mock.calls).toEqual(stillPinned ? [[hub.name]] : []);
+      } finally {
+        stop();
+        open.mockRestore();
+        logged.mockRestore();
+        indexedDB.deleteDatabase('tag-read-error');
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    }
+  );
+
+  it.each(['management', 'browser-alias'])(
+    'keeps a published origin on the server when IndexedDB contains a context displayed as %s',
+    async displayedName => {
+      const previous = store.getState().config;
+      const document = btoa(
+        JSON.stringify({
+          contexts: [
+            {
+              name: hub.name,
+              context: {
+                extensions: [{ name: 'headlamp_info', extension: { customName: displayedName } }],
+              },
+            },
+            {
+              name: member.name,
+              context: {
+                extensions: [{ name: 'headlamp_info', extension: { customName: 'local-member' } }],
+              },
+            },
+            { name: 'ordinary', context: {} },
+          ],
+        })
+      );
+      store.dispatch(
+        setConfig({ clusters: { management: hub, member }, isDynamicClusterEnabled: true })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      try {
+        // Another tab adds the document before this tab's next configuration poll.
+        await storeStatelessClusterKubeconfig(document);
+        await expect(findKubeconfigByClusterName('management')).resolves.toBe(document);
+        await expect(getRequestKubeconfig('management')).resolves.toBeNull();
+        await expect(getRequestKubeconfig('ordinary')).resolves.toBe(document);
+        await expect(findKubeconfigByClusterName(member.name)).resolves.toBe(document);
+        await expect(getRequestKubeconfig(member.name)).resolves.toBeNull();
+        await expect(getRequestKubeconfig('local-member')).resolves.toBe(document);
+
+        store.dispatch(
+          setStatelessConfig({
+            statelessClusters: {
+              [displayedName]: { ...hub, name: displayedName },
+              'local-member': { name: 'local-member', auth_type: '' },
+            },
+          })
+        );
+        await expect(getRequestKubeconfig(displayedName)).resolves.toBe(document);
+        await expect(getRequestKubeconfig(member.name)).resolves.toBeNull();
+        await expect(getRequestKubeconfig('local-member')).resolves.toBe(document);
+        if (displayedName !== 'management') {
+          await expect(getRequestKubeconfig('management')).resolves.toBeNull();
+        }
+
+        // Without a discovered member, even the management name follows the usual lookup.
+        store.dispatch(setConfig({ clusters: { management: hub }, isDynamicClusterEnabled: true }));
+        await expect(getRequestKubeconfig('management')).resolves.toBe(document);
+      } finally {
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+      }
+    }
+  );
 
   it('dispatches setStatelessConfig({}) when IndexedDB is empty and stale state exists', async () => {
     // Seed stale redux state (simulates a previous session leaving clusters behind)
