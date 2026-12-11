@@ -48,10 +48,9 @@ export default function CopyButton(props: CopyButtonProps) {
   async function onCopy(event: Parameters<MouseEventHandler<HTMLElement>>[0]) {
     onClick?.(event);
 
-    clearTimeout(resetTimeoutRef.current);
-
     try {
       await navigator.clipboard.writeText(copyText);
+      clearTimeout(resetTimeoutRef.current);
       setCopied(true);
       resetTimeoutRef.current = setTimeout(() => setCopied(false), 1500);
     } catch (err) {
