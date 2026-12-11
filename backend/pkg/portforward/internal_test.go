@@ -636,7 +636,7 @@ func TestHandlePortForwardSuccess(t *testing.T) {
 
 	logParams := map[string]string{"id": "success-test"}
 
-	handlePortForwardSuccess(c, pfDetails, logParams)
+	require.NoError(t, handlePortForwardSuccess(c, pfDetails, logParams))
 
 	assert.Equal(t, RUNNING, pfDetails.Status)
 	assert.Empty(t, pfDetails.Error)
