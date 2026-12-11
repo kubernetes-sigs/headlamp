@@ -16,10 +16,13 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryHistory } from 'history';
+import { StrictMode } from 'react';
 import { Provider } from 'react-redux';
-import { MemoryRouter, Route, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Router, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCluster } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';
 import { setConfig } from '../../redux/configSlice';
@@ -84,6 +87,7 @@ describe('AuthChooser component', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getCluster).mockReturnValue('test-cluster');
     vi.mocked(useClustersConf).mockImplementation(() => {
       const clusters = store.getState().config.clusters;
       if (!clusters) return clusters;
@@ -565,6 +569,131 @@ describe('AuthChooser component', () => {
     await waitFor(() => {
       expect(vi.mocked(testAuth)).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('does not let a pending OIDC failure restart sign-in after logout', async () => {
+    vi.mocked(testAuth).mockReset();
+    let rejectAuth!: (error: Error) => void;
+    vi.mocked(testAuth).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectAuth = reject;
+      })
+    );
+    const history = createMemoryHistory({
+      initialEntries: [{ pathname: '/auth', state: { from: { pathname: '/target' } } }],
+    });
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <Router history={history}>
+              <AuthChooser />
+            </Router>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+    await waitFor(() => expect(testAuth).toHaveBeenCalledTimes(1));
+    act(() => history.push('/auth?logout=true'));
+    await act(async () => rejectAuth(Object.assign(new Error('Unauthorized'), { status: 401 })));
+
+    expect(window.location.href).toBe('');
+    expect(sessionStorage.getItem('oidc_return_url')).toBeNull();
+    expect(history.location.search).toBe('?logout=true');
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+  });
+
+  it.each(['success', 'failure'] as const)(
+    'ignores an old cluster auth %s after switching clusters',
+    async outcome => {
+      vi.mocked(testAuth).mockReset();
+      let resolveOld!: (value: any) => void;
+      let rejectOld!: (error: Error) => void;
+      let resolveCurrent!: (value: any) => void;
+      vi.mocked(testAuth)
+        .mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            resolveOld = resolve;
+            rejectOld = reject;
+          })
+        )
+        .mockReturnValueOnce(
+          new Promise(resolve => {
+            resolveCurrent = resolve;
+          })
+        );
+      const clusters = {
+        'test-cluster': { name: 'test-cluster', auth_type: '' } as any,
+        'other-cluster': { name: 'other-cluster', auth_type: '' } as any,
+      };
+      store.dispatch(setConfig({ clusters, oidcAutoLogin: false }));
+      const history = createMemoryHistory({
+        initialEntries: [
+          { pathname: '/c/test-cluster/login', state: { from: { pathname: '/old-target' } } },
+        ],
+      });
+      vi.mocked(getCluster).mockImplementation(() => history.location.pathname.split('/')[2]);
+      render(
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <QueryClientProvider client={queryClient}>
+              <Router history={history}>
+                <Route path="/c/:cluster/login">
+                  <AuthChooser />
+                </Route>
+              </Router>
+            </QueryClientProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+      await waitFor(() => expect(testAuth).toHaveBeenCalledWith('test-cluster'));
+      act(() => {
+        store.dispatch(
+          setConfig({ clusters: { ...clusters, 'new-cluster': { name: 'new-cluster' } as any } })
+        );
+        history.push({
+          pathname: '/c/other-cluster/login',
+          state: { from: { pathname: '/current-target' } },
+        });
+      });
+      await act(async () => {
+        if (outcome === 'success') resolveOld(undefined);
+        else rejectOld(Object.assign(new Error('Old cluster offline'), { status: 500 }));
+      });
+
+      expect(history.location.pathname).toBe('/c/other-cluster/login');
+      expect(store.getState().config.clusters?.['test-cluster'].useToken).toBeUndefined();
+      expect(screen.queryByText(/Old cluster offline/)).not.toBeInTheDocument();
+      expect(store.getState().config.clusters?.['new-cluster']).toBeDefined();
+      expect(testAuth).toHaveBeenCalledWith('other-cluster');
+      await act(async () => resolveCurrent(undefined));
+      expect(history.location.pathname).toBe('/current-target');
+      expect(store.getState().config.clusters?.['other-cluster'].useToken).toBe(false);
+    }
+  );
+
+  it('finishes the current auth check after StrictMode replays effects', async () => {
+    vi.mocked(testAuth).mockReset();
+    vi.mocked(testAuth).mockResolvedValue(undefined as any);
+    const history = createMemoryHistory({
+      initialEntries: [{ pathname: '/auth', state: { from: { pathname: '/target' } } }],
+    });
+    render(
+      <StrictMode>
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <QueryClientProvider client={queryClient}>
+              <Router history={history}>
+                <Route path="/auth">
+                  <AuthChooser />
+                </Route>
+              </Router>
+            </QueryClientProvider>
+          </ThemeProvider>
+        </Provider>
+      </StrictMode>
+    );
+    await waitFor(() => expect(history.location.pathname).toBe('/target'));
   });
 
   it('handles PureAuthChooser token button and Back button click/keyboard events', () => {
