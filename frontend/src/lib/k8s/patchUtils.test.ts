@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { applyPatch, deepClone } from 'fast-json-patch';
 import { describe, expect, it } from 'vitest';
 import type { KubeObjectInterface } from './KubeObject';
 import {
@@ -350,5 +351,107 @@ describe('normalizeBaselineForPatch', () => {
   it('is a no-op when managedFields is already absent', () => {
     const normalized = normalizeBaselineForPatch(mockHPA);
     expect(normalized).toEqual(mockHPA);
+  });
+});
+
+describe('computePatchOperations with lists', () => {
+  const deployment = (containers: any[], extra: Record<string, any> = {}) =>
+    ({
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name: 'web', namespace: 'default', resourceVersion: '100' },
+      spec: { template: { spec: { containers } } },
+      ...extra,
+    } as KubeObjectInterface);
+
+  // Applies the patch the way the API server would, to the object it has now.
+  const applyOnServer = (serverObject: KubeObjectInterface, ops: any[]) =>
+    applyPatch(deepClone(serverObject), ops, true).newDocument;
+
+  it('checks a list before changing an item in it by index', () => {
+    const original = deployment([
+      { name: 'app', image: 'app:1' },
+      { name: 'proxy', image: 'proxy:1' },
+    ]);
+    const modified = deepClone(original);
+    modified.spec.template.spec.containers[1].image = 'proxy:2';
+
+    expect(computePatchOperations(original, modified)).toEqual([
+      {
+        op: 'test',
+        path: '/spec/template/spec/containers',
+        value: original.spec.template.spec.containers,
+      },
+      { op: 'replace', path: '/spec/template/spec/containers/1/image', value: 'proxy:2' },
+    ]);
+  });
+
+  it('does not change the wrong container when one was added on the server', () => {
+    const original = deployment([
+      { name: 'app', image: 'app:1' },
+      { name: 'proxy', image: 'proxy:1' },
+    ]);
+    const modified = deepClone(original);
+    modified.spec.template.spec.containers[1].image = 'proxy:2';
+    const ops = computePatchOperations(original, modified);
+
+    const onServer = deployment([
+      { name: 'debug', image: 'busybox' },
+      { name: 'app', image: 'app:1' },
+      { name: 'proxy', image: 'proxy:1' },
+    ]);
+
+    expect(() => applyOnServer(onServer, ops)).toThrow(/test operation failed/i);
+  });
+
+  it('does not delete the wrong env var when one was added on the server', () => {
+    const env = [
+      { name: 'X', value: '1' },
+      { name: 'DEBUG', value: 'true' },
+      { name: 'Y', value: '2' },
+    ];
+    const original = deployment([{ name: 'app', image: 'app:1', env }]);
+    const modified = deepClone(original);
+    modified.spec.template.spec.containers[0].env.splice(1, 1);
+    const ops = computePatchOperations(original, modified);
+
+    const onServer = deployment([
+      { name: 'app', image: 'app:1', env: [{ name: 'DB_PASSWORD', value: 's' }, ...env] },
+    ]);
+
+    expect(() => applyOnServer(onServer, ops)).toThrow(/test operation failed/i);
+  });
+
+  it('still applies when only the status changed on the server', () => {
+    const original = deployment(
+      [
+        { name: 'app', image: 'app:1' },
+        { name: 'proxy', image: 'proxy:1' },
+      ],
+      { status: { replicas: 1 } }
+    );
+    const modified = deepClone(original);
+    modified.spec.template.spec.containers[1].image = 'proxy:2';
+    const ops = computePatchOperations(original, modified);
+
+    const onServer = deepClone(original);
+    onServer.metadata.resourceVersion = '105';
+    onServer.status = { replicas: 3 };
+
+    const result = applyOnServer(onServer, ops);
+    expect(result.spec.template.spec.containers).toEqual([
+      { name: 'app', image: 'app:1' },
+      { name: 'proxy', image: 'proxy:2' },
+    ]);
+  });
+
+  it('does not add a check when a whole list is added', () => {
+    const original = deployment([{ name: 'app', image: 'app:1' }]);
+    const modified = deepClone(original);
+    modified.spec.tolerations = [{ key: 'gpu', operator: 'Exists' }];
+
+    expect(computePatchOperations(original, modified)).toEqual([
+      { op: 'add', path: '/spec/tolerations', value: [{ key: 'gpu', operator: 'Exists' }] },
+    ]);
   });
 });

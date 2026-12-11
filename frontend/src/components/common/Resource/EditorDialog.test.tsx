@@ -430,6 +430,49 @@ describe('EditorDialog', () => {
     expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
   });
 
+  it('calls onBaselineAccepted when the editor picks up a newer version before any edits', () => {
+    const onBaselineAccepted = vi.fn();
+    const props = {
+      open: true,
+      keepMounted: true,
+      noDialog: true,
+      onClose: vi.fn(),
+      onSave: vi.fn<(...args: any[]) => void>(),
+      onBaselineAccepted,
+    };
+    const initialItem = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'my-config', resourceVersion: '1' },
+      data: { key1: 'value1' },
+    };
+
+    const { rerender } = render(
+      <TestContext>
+        <EditorDialog {...props} item={initialItem} />
+      </TestContext>
+    );
+    expect(onBaselineAccepted).not.toHaveBeenCalled();
+
+    const newerItem = {
+      ...initialItem,
+      metadata: { name: 'my-config', resourceVersion: '2' },
+      data: { key0: 'added', key1: 'value1' },
+    };
+    act(() => {
+      rerender(
+        <TestContext>
+          <EditorDialog {...props} item={newerItem} />
+        </TestContext>
+      );
+    });
+
+    // The editor silently shows the newer version, so a later save has to be
+    // diffed against it rather than the version the editor was opened with.
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newerItem);
+  });
+
   it('does not call onBaselineAccepted when Undo discards a plain edit with no external conflict', () => {
     const onBaselineAccepted = vi.fn();
     renderEditorDialog({ onSave: vi.fn<(...args: any[]) => void>(), onBaselineAccepted });

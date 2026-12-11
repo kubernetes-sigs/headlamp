@@ -92,7 +92,8 @@ export interface EditorDialogProps extends DialogProps {
   /** When true, the Apply button is disabled due to form validation errors. */
   formInvalid?: boolean;
   /** Called when the user accepts/discards an external-modification conflict via
-   *  "Undo Changes", with the server object the editor is rebased onto. Callers that
+   *  "Undo Changes", or when the editor picks up a newer server version while it has
+   *  no user edits, with the server object the editor is rebased onto. Callers that
    *  compute their own save-time JSON Patch (rather than relying on `onSave`'s object
    *  wholesale) should use this to rebase their patch baseline in lockstep — otherwise
    *  a patch computed against the pre-conflict baseline can replay the external change. */
@@ -272,6 +273,15 @@ export default function EditorDialog(props: EditorDialogProps) {
     if (itemCode !== referenceCode) {
       if (!treatItemChangesAsEdits) {
         originalCodeRef.current = { code: itemCode, format };
+        // The editor now shows a newer version and the user hasn't changed anything,
+        // so a save should be diffed against it and not the version it opened with.
+        if (
+          isKubeObjectIsh(clonedItem) &&
+          (clonedItem.metadata?.resourceVersion || '') !== previousVersionRef.current
+        ) {
+          pendingBaselineItemRef.current = null;
+          onBaselineAccepted?.(clonedItem as KubeObjectInterface);
+        }
       }
       setCode({ code: itemCode, format });
       // Drop stale apply errors so a failed apply doesn't leave Apply disabled after the user edits.
