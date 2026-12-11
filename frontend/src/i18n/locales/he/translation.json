@@ -176,6 +176,7 @@
   "Tags for {{ cluster }}": "",
   "Choose Accent Color": "Choose Accent Color",
   "Use custom color": "Use custom color",
+  "Select custom color": "",
   "Custom color": "Custom color",
   "Hex, rgb(), or rgba()": "Hex, rgb(), or rgba()",
   "Right": "",
