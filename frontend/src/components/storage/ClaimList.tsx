@@ -36,11 +36,23 @@ export default function VolumeClaimList() {
           id: 'className',
           label: t('Class Name'),
           filterVariant: 'multi-select',
-          getValue: volumeClaim => volumeClaim.spec?.storageClassName,
+          getValue: volumeClaim => {
+            const name = volumeClaim.spec?.storageClassName;
+            if (name === '') {
+              return t('translation|No StorageClass');
+            }
+            if (name === undefined) {
+              return t('translation|Unassigned');
+            }
+            return name;
+          },
           render: volumeClaim => {
             const name = volumeClaim.spec?.storageClassName;
-            if (!name) {
-              return '';
+            if (name === '') {
+              return t('translation|No StorageClass');
+            }
+            if (name === undefined) {
+              return t('translation|Unassigned');
             }
             return (
               <Link

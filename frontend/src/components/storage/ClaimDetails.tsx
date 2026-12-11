@@ -95,10 +95,11 @@ export default function VolumeClaimDetails(props: {
               >
                 {item.spec.storageClassName}
               </Link>
+            ) : item.spec?.storageClassName === '' ? (
+              t('translation|No StorageClass')
             ) : (
-              ''
+              t('translation|Unassigned')
             ),
-            hide: !item.spec?.storageClassName,
           },
           {
             name: t('translation|Volume Attributes Class'),

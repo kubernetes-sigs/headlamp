@@ -94,4 +94,20 @@ describe('VolumeClaimDetails', () => {
     expect(r['Volume Attributes Class Change'].hide).toBe(false);
     expect(r['Volume Attributes Class Change'].value).toBe('gold (Infeasible)');
   });
+
+  it('distinguishes empty storageClassName from omitted storageClassName', () => {
+    const explicitEmpty = rows({
+      ...pvc,
+      spec: { volumeName: 'pv-1', storageClassName: '' },
+    });
+    expect(explicitEmpty['Storage Class'].hide).toBeUndefined();
+    expect(String(explicitEmpty['Storage Class'].value)).toContain('No StorageClass');
+
+    const omitted = rows({
+      ...pvc,
+      spec: { volumeName: 'pv-1' },
+    });
+    expect(omitted['Storage Class'].hide).toBeUndefined();
+    expect(String(omitted['Storage Class'].value)).toContain('Unassigned');
+  });
 });
