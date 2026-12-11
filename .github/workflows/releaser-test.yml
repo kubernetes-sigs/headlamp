@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
@@ -17,6 +18,7 @@ on:
       - main
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
