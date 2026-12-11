@@ -20,6 +20,7 @@ import { useParams } from 'react-router-dom';
 import PDB from '../../lib/k8s/podDisruptionBudget';
 import { StatusLabel } from '../common/Label';
 import { DetailsGrid } from '../common/Resource';
+import { isPDBStatusCurrent } from './status';
 
 export default function PDBDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
@@ -75,22 +76,26 @@ export default function PDBDetails(props: { name?: string; namespace?: string; c
           },
           {
             name: t('translation|Status'),
-            value: (
+            value: !item.status ? (
+              t('translation|N/A')
+            ) : !isPDBStatusCurrent(item) ? (
+              t('translation|Pending')
+            ) : (
               <>
                 <StatusLabel status="">
-                  {t('translation|Allowed disruptions')}:{item.status?.disruptionsAllowed}
+                  {t('translation|Allowed disruptions')}:{item.status.disruptionsAllowed}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Current', { context: 'pods' })}:{item.status?.currentHealthy}
+                  {t('translation|Current', { context: 'pods' })}:{item.status.currentHealthy}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Desired', { context: 'pods' })}:{item.status?.desiredHealthy}
+                  {t('translation|Desired', { context: 'pods' })}:{item.status.desiredHealthy}
                 </StatusLabel>
                 <br />
                 <StatusLabel status="">
-                  {t('translation|Total')}:{item.status?.expectedPods}
+                  {t('translation|Total')}:{item.status.expectedPods}
                 </StatusLabel>
                 <br />
               </>

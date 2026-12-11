@@ -75,7 +75,8 @@ describe('PDBList', () => {
 
     const pdb = {
       spec: { minAvailable: 2, maxUnavailable: 1 },
-      status: { disruptionsAllowed: 3 },
+      metadata: { generation: 1 },
+      status: { observedGeneration: 1, disruptionsAllowed: 3 },
     } as any;
 
     expect(getColumn('minAvailable').getValue(pdb)).toBe(2);
@@ -92,12 +93,37 @@ describe('PDBList', () => {
 
     const blocking = {
       spec: { minAvailable: 0, maxUnavailable: 0 },
-      status: { disruptionsAllowed: 0 },
+      metadata: { generation: 1 },
+      status: { observedGeneration: 1, disruptionsAllowed: 0 },
     } as any;
 
     expect(getColumn('minAvailable').getValue(blocking)).toBe(0);
     expect(getColumn('maxUnavailable').getValue(blocking)).toBe(0);
     expect(getColumn('allowedDisruptions').getValue(blocking)).toBe(0);
+  });
+
+  it('shows Pending until the controller observes the current generation', () => {
+    render(
+      <TestContext>
+        <PDBList />
+      </TestContext>
+    );
+
+    const allowedDisruptions = getColumn('allowedDisruptions').getValue;
+    const metadata = { generation: 2 };
+
+    expect(
+      allowedDisruptions({
+        metadata,
+        status: { observedGeneration: 1, disruptionsAllowed: 3 },
+      })
+    ).toContain('Pending');
+    expect(
+      allowedDisruptions({
+        metadata,
+        status: { observedGeneration: 2, disruptionsAllowed: 0 },
+      })
+    ).toBe(0);
   });
 
   it('falls back to N/A when fields are missing', () => {
@@ -126,7 +152,8 @@ describe('PDBList', () => {
 
     const zeroed = {
       spec: { minAvailable: 0, maxUnavailable: 0 },
-      status: { disruptionsAllowed: 0 },
+      metadata: { generation: 1 },
+      status: { observedGeneration: 1, disruptionsAllowed: 0 },
     } as any;
 
     expect(getColumn('minAvailable').getValue(zeroed)).toBe(0);

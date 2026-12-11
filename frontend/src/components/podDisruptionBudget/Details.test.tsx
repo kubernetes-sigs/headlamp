@@ -39,9 +39,11 @@ vi.mock('../common/Resource', () => ({
 }));
 
 const pdb = {
+  metadata: { generation: 1 },
   spec: { minAvailable: 2, maxUnavailable: 1 },
   selectors: ['app=nginx'],
   status: {
+    observedGeneration: 1,
     disruptionsAllowed: 3,
     currentHealthy: 4,
     desiredHealthy: 4,
@@ -104,7 +106,29 @@ describe('PDBDetails', () => {
     expect(noSelectorContainer.textContent).toBe('');
   });
 
-  it('handles undefined spec and status without throwing', () => {
+  it('displays fresh status after the controller catches up', () => {
+    render(
+      <TestContext>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const { extraInfo } = mockDetailsGrid.mock.calls[0][0];
+    const metadata = { generation: 2 };
+    const statusRow = (status: typeof pdb.status) =>
+      extraInfo({ ...pdb, metadata, status }).find((row: { name: string }) =>
+        row.name.endsWith('Status')
+      ).value;
+    const { container, rerender } = render(<>{statusRow(pdb.status)}</>);
+    expect(container).toHaveTextContent('Pending');
+    expect(container).not.toHaveTextContent('Allowed disruptions');
+
+    rerender(<>{statusRow({ ...pdb.status, observedGeneration: 2, disruptionsAllowed: 0 })}</>);
+    expect(container).toHaveTextContent('Allowed disruptions:0');
+    expect(container).not.toHaveTextContent('Pending');
+  });
+
+  it('shows N/A when no status has been reported', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
         <PDBDetails />
@@ -113,7 +137,10 @@ describe('PDBDetails', () => {
 
     const props = mockDetailsGrid.mock.calls[0][0];
     const unpopulated = { selectors: [] } as any;
-    expect(() => props.extraInfo(unpopulated)).not.toThrow();
+    const status = props
+      .extraInfo(unpopulated)
+      .find((row: { name: string }) => row.name.endsWith('Status'));
+    expect(status.value).toBe('N/A');
   });
 
   it('returns nothing from extraInfo when there is no item', () => {
