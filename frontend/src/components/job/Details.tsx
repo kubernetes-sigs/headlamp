@@ -158,12 +158,18 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
           },
           {
             name: t('translation|Active Deadline'),
-            value: `${item.spec.activeDeadlineSeconds}s`,
+            value:
+              item.spec?.activeDeadlineSeconds !== undefined
+                ? `${item.spec.activeDeadlineSeconds}s`
+                : '',
             hide: item.spec?.activeDeadlineSeconds === undefined,
           },
           {
             name: t('translation|TTL After Finished'),
-            value: `${item.spec.ttlSecondsAfterFinished}s`,
+            value:
+              item.spec?.ttlSecondsAfterFinished !== undefined
+                ? `${item.spec.ttlSecondsAfterFinished}s`
+                : '',
             hide: item.spec?.ttlSecondsAfterFinished === undefined,
           },
           {
