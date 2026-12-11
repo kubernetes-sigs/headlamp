@@ -52,6 +52,8 @@ export interface KubeNode extends KubeObjectInterface {
   };
   spec: {
     podCIDR: string;
+    /** One range per IP family on dual-stack nodes; podCIDR is the first of them. */
+    podCIDRs?: string[];
     taints: {
       key: string;
       value?: string;
