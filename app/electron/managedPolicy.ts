@@ -22,12 +22,10 @@ import { promisify } from 'node:util';
 import { withBackendMemoryDefaults } from './backendMemory';
 import { getAdminSettingsName, getAdminSettingsPath } from './settings';
 
-const WINDOWS_POLICY_KEY = String.raw`Software\Policies`;
 const MACOS_POLICY_DOMAIN = 'com.microsoft.Headlamp';
 const POLICY_VALUE = 'PolicyJSON';
 const POLICY_COMMAND_TIMEOUT_MS = 5000;
-const DEFAULT_WINDOWS_SYSTEM_ROOT = 'C:\\Windows';
-const WINDOWS_POWERSHELL = 'powershell.exe';
+const DEFAULT_WINDOWS_PROGRAM_DATA = 'C:\\ProgramData';
 
 type PolicyCommandResult = { stdout: Buffer | string; stderr: Buffer | string };
 type PolicyCommandRunner = (
@@ -39,8 +37,6 @@ type PolicyCommandRunner = (
     stdio: ['ignore', 'pipe', 'pipe'];
     timeout: number;
     windowsHide?: boolean;
-    env?: NodeJS.ProcessEnv;
-    cwd?: string;
   }
 ) => Promise<PolicyCommandResult>;
 
@@ -71,13 +67,18 @@ type BackendSpawner = (
 ) => ChildProcessWithoutNullStreams;
 
 export interface ManagedPolicy {
+  /** Source selected by managed-policy discovery. */
   source?: PolicySource;
+  /** Browser settings file to pass to the backend, when one is materialized. */
   adminSettingsPath?: string;
+  /** Allowlisted backend values read from the selected policy. */
   backend: Record<string, unknown>;
 }
 
 export interface PolicyDiagnostic {
+  /** Canonical setting key reported to the caller. */
   key: string;
+  /** Highest-precedence source selected for the key. */
   source: PolicyValueSource;
 }
 
@@ -107,39 +108,14 @@ function parsePolicy(raw: string, decodeManagedString = false): Record<string, a
 
 const execFileAsync = promisify(execFile) as PolicyCommandRunner;
 
-async function windowsSystemRoot(run: PolicyCommandRunner): Promise<string> {
-  try {
-    // With PATH empty, Windows resolves this basename through its OS search
-    // directories before user-controlled paths, independent of the drive.
-    const result = await run(
-      WINDOWS_POWERSHELL,
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '[Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)',
-      ],
-      {
-        encoding: 'buffer',
-        maxBuffer: 4096,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: POLICY_COMMAND_TIMEOUT_MS,
-        windowsHide: true,
-        env: {
-          PATH: '',
-        },
-        cwd: path.win32.dirname(process.execPath),
-      }
-    );
-    const candidate = path.win32.normalize(decodeCommandOutput(result.stdout).trim());
-    if (/^[a-z]:\\windows$/i.test(candidate)) {
-      return candidate;
-    }
-  } catch {
-    // The fixed canonical root remains trusted when the OS API lookup is unavailable.
-  }
-  return DEFAULT_WINDOWS_SYSTEM_ROOT;
+/**
+ * Returns the packaged or PATH-resolved headlamp-server executable.
+ * @returns The executable path passed to the policy subprocess.
+ */
+function defaultBackendExecutable(): string {
+  return process.resourcesPath
+    ? path.join(process.resourcesPath, 'headlamp-server')
+    : 'headlamp-server';
 }
 
 function decodeCommandOutput(output: Buffer | string): string {
@@ -169,87 +145,19 @@ function decodeCommandOutput(output: Buffer | string): string {
   return output.toString('utf8').replace(/^\uFEFF/, '');
 }
 
-function registryPathForOutput(registryPath: string): string {
-  return registryPath.toLowerCase().replace(/^hklm\\/, 'hkey_local_machine\\');
-}
-
-function hasRegistryPath(output: string, registryPath: string): boolean {
-  const expected = registryPathForOutput(registryPath);
-  return output.split(/\r?\n/).some(line => line.trim().toLowerCase() === expected);
-}
-
-function hasRegistryValue(output: string, valueName: string): boolean {
-  return output.split(/\r?\n/).some(line => {
-    const value = line.trimStart();
-    return (
-      value.toLowerCase() === valueName.toLowerCase() ||
-      value.toLowerCase().startsWith(`${valueName.toLowerCase()} `) ||
-      value.toLowerCase().startsWith(`${valueName.toLowerCase()}\t`)
-    );
-  });
-}
-
-function parseRegistryStringValue(output: string, valueName = POLICY_VALUE): string {
-  const lines = output.split(/\r?\n/);
-  const marker = new RegExp(`^\\s*${valueName}\\s+(REG_[A-Z_]+)\\s*(.*)$`, 'i');
-  const lineIndex = lines.findIndex(line => marker.test(line));
-  if (lineIndex === -1) {
-    throw new Error(`Windows managed ${valueName} could not be read`);
-  }
-
-  const match = lines[lineIndex].match(marker)!;
-  if (match[1].toUpperCase() !== 'REG_SZ' && match[1].toUpperCase() !== 'REG_EXPAND_SZ') {
-    throw new Error(`Windows managed ${valueName} must be a string registry value`);
-  }
-  return [match[2], ...lines.slice(lineIndex + 1)].join('\n').trim();
-}
-
-async function readWindowsPolicy(
+/**
+ * Reads the branded Windows machine policy through the native helper.
+ * @param run - Process runner used for the helper invocation.
+ * @param backendExecutable - Path to headlamp-server.
+ * @param productName - Product name from application metadata.
+ * @returns Parsed policy and the helper-selected ProgramData path.
+ * @throws When the helper fails or returns malformed policy data.
+ */
+async function readWindowsMachinePolicy(
   run: PolicyCommandRunner,
-  systemRoot: string,
+  backendExecutable: string,
   productName: string
-): Promise<Record<string, any> | undefined> {
-  const regPath = path.win32.join(systemRoot, 'System32', 'reg.exe');
-  const parentPath = `HKLM\\${WINDOWS_POLICY_KEY}`;
-  const registryPath = `${parentPath}\\${getAdminSettingsName(productName)}`;
-  const options = {
-    encoding: 'buffer' as const,
-    maxBuffer: 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
-    timeout: POLICY_COMMAND_TIMEOUT_MS,
-    windowsHide: true,
-  };
-
-  const parentResult = await run(regPath, ['query', parentPath, '/reg:64'], options);
-  const parentOutput = decodeCommandOutput(parentResult.stdout);
-  if (!hasRegistryPath(parentOutput, registryPath)) {
-    return undefined;
-  }
-
-  const keyResult = await run(regPath, ['query', registryPath, '/reg:64'], options);
-  const keyOutput = decodeCommandOutput(keyResult.stdout);
-  if (!hasRegistryValue(keyOutput, POLICY_VALUE)) {
-    return undefined;
-  }
-
-  const valueResult = await run(
-    regPath,
-    ['query', registryPath, '/v', POLICY_VALUE, '/reg:64'],
-    options
-  );
-  const rawPolicy = parseRegistryStringValue(decodeCommandOutput(valueResult.stdout));
-  const policy = parsePolicy(rawPolicy, true);
-  if (!policy) {
-    throw new Error('Windows managed PolicyJSON must contain a JSON object');
-  }
-  return policy;
-}
-
-async function readWindowsProgramData(
-  run: PolicyCommandRunner,
-  systemRoot: string
-): Promise<string> {
-  const regPath = path.win32.join(systemRoot, 'System32', 'reg.exe');
+): Promise<{ policy?: Record<string, any>; programData: string }> {
   const options = {
     encoding: 'buffer' as const,
     maxBuffer: 1024 * 1024,
@@ -258,34 +166,45 @@ async function readWindowsProgramData(
     windowsHide: true,
   };
   const result = await run(
-    regPath,
-    [
-      'query',
-      String.raw`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`,
-      '/v',
-      'ProgramData',
-      '/reg:64',
-    ],
+    backendExecutable,
+    ['read-windows-policy', getAdminSettingsName(productName)],
     options
   );
-  try {
-    const rawPath = parseRegistryStringValue(decodeCommandOutput(result.stdout), 'ProgramData');
-    const systemDrive = systemRoot.slice(0, 2);
-    const expanded = rawPath
-      .replace(/%SystemRoot%/gi, systemRoot)
-      .replace(/%SystemDrive%/gi, systemDrive);
-    if (/^[a-z]:\\/i.test(expanded) && !/%[^%]+%/.test(expanded)) {
-      return path.win32.normalize(expanded);
-    }
-  } catch {
-    // Fall through to the trusted canonical location for the resolved system drive.
+  const parsed = parsePolicy(decodeCommandOutput(result.stdout));
+  if (!parsed) {
+    throw new Error('Windows managed policy helper returned invalid output');
   }
-  return path.win32.join(systemRoot.slice(0, 2) + '\\', 'ProgramData');
+
+  const programData =
+    typeof parsed.programData === 'string' &&
+    /^[a-z]:\\/i.test(parsed.programData) &&
+    !/%[^%]+%/.test(parsed.programData)
+      ? path.win32.normalize(parsed.programData)
+      : DEFAULT_WINDOWS_PROGRAM_DATA;
+
+  if (parsed.invalidType === true) {
+    throw new Error(`Windows managed ${POLICY_VALUE} must be a string registry value`);
+  }
+
+  if (parsed.found !== true) {
+    return { programData };
+  }
+
+  if (typeof parsed.rawPolicy !== 'string') {
+    throw new Error(`Windows managed ${POLICY_VALUE} must be a string registry value`);
+  }
+
+  const policy = parsePolicy(parsed.rawPolicy, true);
+  if (!policy) {
+    throw new Error('Windows managed PolicyJSON must contain a JSON object');
+  }
+  return { policy, programData };
 }
 
 function decodeXMLText(value: string): string {
   return value.replace(/&(?:#x[0-9a-f]+|#\d+|amp|apos|gt|lt|quot);/gi, entity => {
-    if (entity.startsWith('&#x')) {
+    const lower = entity.toLowerCase();
+    if (lower.startsWith('&#x')) {
       return String.fromCodePoint(Number.parseInt(entity.slice(3, -1), 16));
     }
     if (entity.startsWith('&#')) {
@@ -298,22 +217,47 @@ function decodeXMLText(value: string): string {
         '&gt;': '>',
         '&lt;': '<',
         '&quot;': '"',
-      }[entity.toLowerCase()] ?? entity
+      }[lower] ?? entity
     );
   });
 }
 
+/**
+ * Reads a top-level PolicyJSON string from a plist document.
+ * @param plist - XML plist returned by plutil.
+ * @param key - Top-level string preference to locate.
+ * @returns The decoded value, or undefined when the key is absent.
+ * @throws When the plist is malformed or PolicyJSON is not a string.
+ */
 function readPlistString(plist: string, key: string): string | undefined {
   if (!/<plist(?:\s|>)[\s\S]*<\/plist\s*>/i.test(plist)) {
     throw new Error('macOS managed preferences could not be parsed');
   }
-  const keyPattern = /<key>([\s\S]*?)<\/key\s*>/gi;
+  const sanitized = plist.replace(/<!--[\s\S]*?-->/g, '');
+  const tokenPattern =
+    /<dict(?:\s[^>]*)?\/>|<dict(?:\s[^>]*)?>|<\/dict\s*>|<key>([\s\S]*?)<\/key\s*>/gi;
+  let dictDepth = 0;
   let match: RegExpExecArray | null;
-  while ((match = keyPattern.exec(plist))) {
+  while ((match = tokenPattern.exec(sanitized))) {
+    const token = match[0].toLowerCase();
+    if (token.startsWith('<dict') && token.endsWith('/>')) {
+      continue;
+    }
+    if (token.startsWith('<dict')) {
+      dictDepth += 1;
+      continue;
+    }
+    if (token.startsWith('</dict')) {
+      dictDepth = Math.max(0, dictDepth - 1);
+      continue;
+    }
+    if (dictDepth !== 1) {
+      continue;
+    }
     if (decodeXMLText(match[1]).trim() !== key) {
       continue;
     }
-    const remainder = plist.slice(keyPattern.lastIndex);
+    const remainder = sanitized.slice(tokenPattern.lastIndex);
     const emptyString = remainder.match(/^\s*<string\s*\/>/i);
     if (emptyString) {
       return '';
@@ -327,6 +271,14 @@ function readPlistString(plist: string, key: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Reads the first valid macOS managed PolicyJSON preference.
+ * @param run - Process runner used to invoke plutil.
+ * @param appId - Managed-preference application identifier.
+ * @param managedPaths - Optional explicit plist paths for deterministic tests.
+ * @returns A parsed policy object, or undefined when no policy is present.
+ * @throws On inaccessible files, command failures, or malformed policies.
+ */
 async function readMacOSPolicy(
   run: PolicyCommandRunner,
   appId: string,
@@ -340,12 +292,18 @@ async function readMacOSPolicy(
     timeout: POLICY_COMMAND_TIMEOUT_MS,
   };
   const paths = managedPaths ?? [
-    `/Library/Managed Preferences/${domain}.plist`,
     `/Library/Managed Preferences/${os.userInfo().username}/${domain}.plist`,
+    `/Library/Managed Preferences/${domain}.plist`,
   ];
   for (const filename of paths) {
-    if (!fs.existsSync(filename)) {
-      continue;
+    try {
+      fs.statSync(filename);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        continue;
+      }
+      throw error;
     }
     const result = await run('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', filename], options);
     const rawPolicy = readPlistString(decodeCommandOutput(result.stdout), POLICY_VALUE);
@@ -361,6 +319,12 @@ async function readMacOSPolicy(
   return undefined;
 }
 
+/**
+ * Reads an explicit policy file with fail-closed semantics.
+ * @param filename - Managed policy JSON file path.
+ * @returns Existence plus a parsed object, or undefined for invalid content.
+ * @throws On filesystem errors other than a missing file.
+ */
 function readPolicyFile(filename: string): {
   exists: boolean;
   policy?: Record<string, any>;
@@ -375,6 +339,13 @@ function readPolicyFile(filename: string): {
   }
 }
 
+/**
+ * Materializes browser-visible administrator settings outside the secret-capable path.
+ * @param policy - Parsed managed policy containing backend and browser settings.
+ * @param sourcePath - Original path to preserve when validation must fail in the backend.
+ * @param userDataPath - Product user-data directory for materialized settings.
+ * @returns The backend settings argument, or undefined when no browser settings exist.
+ */
 function writeAdminSettings(
   policy: Record<string, any>,
   sourcePath: string | undefined,
@@ -394,6 +365,12 @@ function writeAdminSettings(
   return filename;
 }
 
+/**
+ * Loads machine policy and file fallbacks in platform-specific precedence order.
+ * @param options - Platform, paths, command runner, and product metadata.
+ * @returns The selected managed policy and backend-only values.
+ * @throws On access errors or malformed configured policy values.
+ */
 export async function loadManagedPolicy(options: {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
@@ -401,20 +378,23 @@ export async function loadManagedPolicy(options: {
   run?: PolicyCommandRunner;
   productName?: string;
   appId?: string;
+  backendExecutable?: string;
   macosManagedPreferencePaths?: string[];
 }): Promise<ManagedPolicy> {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const run = options.run ?? execFileAsync;
   const productName = options.productName ?? 'Headlamp';
+  const backendExecutable = options.backendExecutable ?? defaultBackendExecutable();
   let policy: Record<string, any> | undefined;
   let source: PolicySource | undefined;
   let invalidSourcePath: string | undefined;
-  const systemRoot =
-    platform === 'win32' ? await windowsSystemRoot(run) : DEFAULT_WINDOWS_SYSTEM_ROOT;
+  let windowsProgramData: string | undefined;
 
   if (platform === 'win32') {
-    policy = await readWindowsPolicy(run, systemRoot, productName);
+    const windowsResult = await readWindowsMachinePolicy(run, backendExecutable, productName);
+    policy = windowsResult.policy;
+    windowsProgramData = windowsResult.programData;
     source = policy ? 'windows-registry' : undefined;
   } else if (platform === 'darwin') {
     policy = await readMacOSPolicy(
@@ -430,8 +410,7 @@ export async function loadManagedPolicy(options: {
       platform,
       {
         HEADLAMP_ADMIN_SETTINGS: undefined,
-        ProgramData:
-          platform === 'win32' ? await readWindowsProgramData(run, systemRoot) : undefined,
+        ProgramData: platform === 'win32' ? windowsProgramData : undefined,
       },
       productName
     );
@@ -472,8 +451,33 @@ export async function loadManagedPolicy(options: {
   };
 }
 
+const HEADLAMP_CONFIG_ENV_PREFIX = 'HEADLAMP_CONFIG_';
+
 function environmentName(key: string): string {
-  return `HEADLAMP_CONFIG_${key.replaceAll('-', '_').toUpperCase()}`;
+  return `${HEADLAMP_CONFIG_ENV_PREFIX}${key.replaceAll('-', '_').toUpperCase()}`;
+}
+
+/**
+ * Normalizes a koanf-style HEADLAMP_CONFIG environment key.
+ * @param envKey - Environment variable name to inspect.
+ * @returns A hyphenated lowercase suffix, or undefined without the prefix.
+ */
+function normalizedHeadlampConfigEnvKey(envKey: string): string | undefined {
+  // Match backend/pkg/config/config.go (koanf env.Provider("HEADLAMP_CONFIG_", ...)):
+  // prefix match is case-sensitive uppercase, and only the suffix is lowercased and hyphenated.
+  if (!envKey.startsWith(HEADLAMP_CONFIG_ENV_PREFIX)) {
+    return undefined;
+  }
+  return envKey.slice(HEADLAMP_CONFIG_ENV_PREFIX.length).toLowerCase().replaceAll('_', '-');
+}
+
+/**
+ * Reports whether envKey is a case variant of HEADLAMP_CONFIG_SETTINGS.
+ * @param envKey - Environment variable name to inspect.
+ * @returns True when the key must not reach the backend environment.
+ */
+function isHeadlampConfigSettingsEnvKey(envKey: string): boolean {
+  return envKey.toUpperCase() === `${HEADLAMP_CONFIG_ENV_PREFIX}SETTINGS`;
 }
 
 function hasCommandLineValue(
@@ -497,6 +501,10 @@ function hasCommandLineValue(
  * Applies allowlisted backend defaults. Explicit command-line and environment
  * values are intentional user overrides, so managed policy is not an
  * enforcement boundary for settings in the backend allowlist.
+ * @param policy - Selected managed policy.
+ * @param environment - Base backend environment.
+ * @param commandLine - Backend command-line arguments already selected by the app.
+ * @returns Sanitized environment and source diagnostics for every allowlisted key.
  */
 export function applyManagedBackendPolicy(
   policy: ManagedPolicy,
@@ -504,6 +512,21 @@ export function applyManagedBackendPolicy(
   commandLine: string[]
 ): { environment: NodeJS.ProcessEnv; diagnostics: PolicyDiagnostic[] } {
   const result = { ...environment };
+  // Desktop admin settings discovery is owned by loadManagedPolicy and passed via --settings.
+  // Clear any user-set HEADLAMP_CONFIG_SETTINGS (including case variants normalized by koanf's
+  // loadConfigFromEnv or Windows case-insensitive environments) so it cannot inject browser
+  // settings when a managed policy has only backend options or no browser settings.
+  const existingEnvKeys = new Set<string>();
+  for (const envKey of Object.keys(result)) {
+    if (isHeadlampConfigSettingsEnvKey(envKey)) {
+      delete result[envKey];
+      continue;
+    }
+    const normalized = normalizedHeadlampConfigEnvKey(envKey);
+    if (normalized !== undefined && result[envKey] !== undefined) {
+      existingEnvKeys.add(normalized);
+    }
+  }
   const diagnostics: PolicyDiagnostic[] = [];
 
   for (const [key, expectedType] of Object.entries(BACKEND_POLICY_TYPES)) {
@@ -511,9 +534,14 @@ export function applyManagedBackendPolicy(
     let source: PolicyValueSource = 'default';
     if (hasCommandLineValue(commandLine, key, expectedType)) {
       source = 'command-line';
-    } else if (environment[envName] !== undefined) {
+    } else if (existingEnvKeys.has(key)) {
       source = 'environment';
     } else if (typeof policy.backend[key] === expectedType) {
+      for (const existingKey of Object.keys(result)) {
+        if (existingKey !== envName && existingKey.toUpperCase() === envName) {
+          delete result[existingKey];
+        }
+      }
       result[envName] = String(policy.backend[key]);
       source = policy.source ?? 'managed-file';
     }
@@ -526,6 +554,12 @@ export function applyManagedBackendPolicy(
   return { environment: result, diagnostics };
 }
 
+/**
+ * Converts parsed Electron command-line values to backend flag syntax.
+ * @param commandLine - Existing backend arguments.
+ * @param values - Parsed Electron values, which may contain repeated CLI arrays.
+ * @returns A copied argument list with the final value for each supported flag.
+ */
 export function backendPolicyCommandLine(
   commandLine: string[],
   values: BackendPolicyCommandLine
@@ -533,9 +567,10 @@ export function backendPolicyCommandLine(
   const result = [...commandLine];
   for (const key of Object.keys(BACKEND_POLICY_TYPES)) {
     const camelCaseKey = key.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-    const value =
+    const rawValue =
       values[key as keyof BackendPolicyCommandLine] ??
       (values as Record<string, unknown>)[camelCaseKey];
+    const value = Array.isArray(rawValue) ? rawValue[rawValue.length - 1] : rawValue;
     if (value !== undefined) {
       result.push(`--${key}=${String(value)}`);
     }
@@ -543,6 +578,16 @@ export function backendPolicyCommandLine(
   return result;
 }
 
+/**
+ * Starts the backend with command-line, environment, and policy precedence applied.
+ * @param spawn - Process factory to invoke.
+ * @param executable - Backend executable path.
+ * @param commandLine - Base backend arguments.
+ * @param commandLineValues - Parsed values to append as backend flags.
+ * @param policy - Managed policy loaded by the desktop app.
+ * @param environment - Base environment inherited by the backend.
+ * @returns The spawned process, final arguments, and source diagnostics.
+ */
 export function spawnBackendWithManagedPolicy(
   spawn: BackendSpawner,
   executable: string,
