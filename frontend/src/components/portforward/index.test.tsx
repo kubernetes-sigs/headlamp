@@ -16,6 +16,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
 vi.mock('react-i18next', async importOriginal => {
@@ -436,6 +437,41 @@ describe('PortForwardingList', () => {
       expect(localStorage.getItem(PORT_FORWARDS_STORAGE_KEY)).toBe('[]');
     });
     expect(screen.queryByText('my-pod')).not.toBeInTheDocument();
+  });
+
+  it.each(['Stop', 'Delete'])('reports a failed %s and keeps the saved forward', async action => {
+    const saved = makePortForward({ status: PORT_FORWARD_STOP_STATUS });
+    mockListPortForward.mockResolvedValueOnce([makePortForward()]).mockResolvedValue([]);
+    mockStopOrDeletePortForward.mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+    localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify([saved]));
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: `translation|${action}` }));
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+        'Forbidden',
+        expect.objectContaining({ variant: 'error' })
+      )
+    );
+    expect(localStorage.getItem(PORT_FORWARDS_STORAGE_KEY)).toBe(JSON.stringify([saved]));
+    expect(screen.getByText('my-pod')).toBeInTheDocument();
+  });
+
+  it('can delete a saved forward after its server session is gone', async () => {
+    const pf = makePortForward({ status: PORT_FORWARD_STOP_STATUS });
+    mockListPortForward.mockResolvedValue([]);
+    mockStopOrDeletePortForward.mockRejectedValueOnce(new ApiError('Not found', { status: 404 }));
+    localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify([pf]));
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'translation|Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('my-pod')).not.toBeInTheDocument());
+    expect(localStorage.getItem(PORT_FORWARDS_STORAGE_KEY)).toBe('[]');
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it('starts a stopped forward using the edited port and existing session ID', async () => {
