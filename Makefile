@@ -303,7 +303,7 @@ backend-coverage-html:
 
 .PHONY: backend-format
 backend-format:
-	cd backend && go fmt ./cmd/ ./pkg/**
+	cd backend && go fmt ./...
 
 frontend-install:
 	cd frontend && npm install
