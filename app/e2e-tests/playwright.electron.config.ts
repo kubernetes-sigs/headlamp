@@ -16,8 +16,6 @@
 
 import { defineConfig, devices } from '@playwright/test';
 
-process.env.PLAYWRIGHT_TEST_MODE = 'app';
-
 /**
  * Config for the desktop (Electron) app's e2e specs: this suite launches a
  * real Electron binary against a real minikube cluster via

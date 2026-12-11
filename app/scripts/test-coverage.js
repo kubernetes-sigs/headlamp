@@ -84,7 +84,6 @@ async function main() {
   const env = {
     ...process.env,
     HEADLAMP_E2E_COVERAGE_DIR: rawDirectory,
-    PLAYWRIGHT_TEST_MODE: 'app',
   };
   let summary;
   try {

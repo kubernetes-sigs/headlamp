@@ -290,3 +290,55 @@ it.each([0, 1])(
     expect(processEvents.listenerCount('SIGTERM')).toBe(0);
   }
 );
+
+it('runs the Electron E2E suite with playwright.electron.config.ts and without PLAYWRIGHT_TEST_MODE', async () => {
+  const processEvents = Object.assign(new EventEmitter(), {
+    platform: 'linux',
+    execPath: process.execPath,
+    env: { npm_execpath: 'npm-cli.js' },
+    argv: ['node', 'test-coverage.js', 'tests/listenerCleanup.spec.ts'],
+    exitCode: undefined,
+  });
+  const spawn = vi.fn(() => {
+    const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  const fakeRequire = Object.assign(
+    (id: string) => {
+      if (id === 'node:child_process') return { spawn };
+      if (id === 'node:fs') return { rmSync: vi.fn(), mkdirSync: vi.fn() };
+      if (id === './coverage')
+        return {
+          mergeCoverage: vi.fn().mockResolvedValue({
+            statements: { covered: 1, total: 1, pct: 100 },
+          }),
+        };
+      return nodeRequire(id);
+    },
+    { resolve: () => 'playwright-cli.js' }
+  );
+
+  vm.runInNewContext(fs.readFileSync(path.join(scripts, 'test-coverage.js'), 'utf8'), {
+    require: fakeRequire,
+    process: processEvents,
+    __dirname: scripts,
+    console: { log: vi.fn(), error: vi.fn() },
+    Promise,
+  });
+  await vi.waitFor(() => expect(processEvents.exitCode).toBe(0));
+
+  expect(spawn).toHaveBeenCalledTimes(4);
+  const e2eCall = spawn.mock.calls[2] as unknown as [
+    string,
+    string[],
+    { cwd: string; env: Record<string, string | undefined> }
+  ];
+  expect(e2eCall[1]).toEqual([
+    'playwright-cli.js',
+    'test',
+    '--config=playwright.electron.config.ts',
+    'tests/listenerCleanup.spec.ts',
+  ]);
+  expect(e2eCall[2].env).not.toHaveProperty('PLAYWRIGHT_TEST_MODE');
+});

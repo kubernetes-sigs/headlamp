@@ -38,16 +38,8 @@ let userDataPath: string;
 test.describe('plugin default enablement', () => {
   test.setTimeout(2 * 60 * 1000);
 
-  test.beforeEach(() => {
-    test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'This test only runs in app mode');
-  });
-
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(2 * 60 * 1000);
-
-    if (process.env.PLAYWRIGHT_TEST_MODE !== 'app') {
-      return;
-    }
 
     pluginPath = path.join(electronResourcesPath, '.plugins', pluginName);
     fs.mkdirSync(pluginPath, { recursive: true });
