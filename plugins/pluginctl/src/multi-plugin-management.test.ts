@@ -449,4 +449,38 @@ plugins:
       await expect(installer.installPlugin(plugin)).rejects.toThrow();
     });
   });
+
+  it('rejects non-string settingsName aliases', async () => {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        plugins: [
+          {
+            name: PLUGIN_DATA[1].name,
+            source: PLUGIN_DATA[1].source,
+            settingsName: 42,
+          },
+        ],
+      })
+    );
+
+    await expect(installer.validateConfig(configPath)).rejects.toThrow(
+      'Configuration validation failed'
+    );
+  });
+
+  it('accepts object settings with package-name aliases at the type boundary', async () => {
+    const value = {
+      plugins: [
+        {
+          name: PLUGIN_DATA[1].name,
+          source: PLUGIN_DATA[1].source,
+          settingsName: '@example/plugin',
+          settings: { endpoint: 'https://example.com' },
+        },
+      ],
+    };
+    fs.writeFileSync(configPath, JSON.stringify(value));
+    await expect(installer.validateConfig(configPath)).resolves.toEqual(value);
+  });
 });
