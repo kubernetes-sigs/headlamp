@@ -215,7 +215,7 @@ export async function clusterRequest(
       statelessRequest = true;
     }
 
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeURIComponent(cluster)}`, path);
   }
 
   const controller = new AbortController();
