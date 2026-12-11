@@ -112,7 +112,8 @@ func TestGetContextKeyAndKContextErrorsAndStartError(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rr2.Code)
 
 	nonFatal := errors.New("non-fatal startup error")
-	HandleServerStartError(&nonFatal)
+	code := serverStartExitCode(nonFatal)
+	assert.Equal(t, 1, code)
 }
 
 func TestAddPluginListRoute(t *testing.T) {
