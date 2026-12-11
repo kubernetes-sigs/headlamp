@@ -864,4 +864,58 @@ describe('ClusterContextMenu', () => {
     expect(screen.getByText('View')).toBeInTheDocument();
     expect(screen.queryByText('Delete')).not.toBeInTheDocument();
   });
+
+  it.each([
+    { kubeconfigDownload: true, shown: true },
+    { kubeconfigDownload: undefined, shown: false },
+  ])(
+    'shows Download kubeconfig only when the backend offers it ($kubeconfigDownload)',
+    ({ kubeconfigDownload, shown }) => {
+      render(
+        <SnackbarProvider>
+          <MemoryRouter>
+            <ClusterContextMenu
+              cluster={
+                {
+                  name: 'prod',
+                  auth_type: 'oidc',
+                  kubeconfig_download: kubeconfigDownload,
+                  meta_data: { source: 'in_cluster' },
+                } as Cluster
+              }
+            />
+          </MemoryRouter>
+        </SnackbarProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+
+      expect(Boolean(screen.queryByText('Download kubeconfig'))).toBe(shown);
+    }
+  );
+
+  it('opens the kubeconfig download dialog from the menu', () => {
+    render(
+      <SnackbarProvider>
+        <MemoryRouter>
+          <ClusterContextMenu
+            cluster={
+              {
+                name: 'prod',
+                auth_type: 'oidc',
+                kubeconfig_download: true,
+                meta_data: { source: 'in_cluster' },
+              } as Cluster
+            }
+          />
+        </MemoryRouter>
+      </SnackbarProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByText('Download kubeconfig'));
+
+    expect(screen.getByText('Download kubeconfig for {{ cluster }}')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Install kubelogin' })).toBeInTheDocument();
+  });
 });
