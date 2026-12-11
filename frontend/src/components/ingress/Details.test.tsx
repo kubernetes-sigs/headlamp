@@ -250,4 +250,44 @@ describe('IngressDetails', () => {
     expect(screen.getByText('(Prefix)')).toBeInTheDocument();
     expect(screen.getByText('(Exact)')).toBeInTheDocument();
   });
+
+  it('handles service backends with omitted port in defaultBackend and rules', () => {
+    const missingPortIngress: any = {
+      cluster: 'cluster-1',
+      jsonData: { spec: {} },
+      spec: {
+        defaultBackend: { service: { name: 'default-svc' } },
+      },
+      getAddresses: () => '',
+      getRules: () => [
+        {
+          host: 'example.com',
+          http: { paths: [{ path: '/', backend: { service: { name: 'svc-no-port' } } }] },
+        },
+      ],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-ingress' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraInfo = props.extraInfo(missingPortIngress);
+    const defaultBackendField = extraInfo.find((f: any) =>
+      String(f.name).includes('Default Backend')
+    );
+    expect(defaultBackendField?.value).toBe('default-svc:-');
+
+    const [rules] = props.extraSections(missingPortIngress);
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+          {rules.section}
+        </ThemeProvider>
+      </TestContext>
+    );
+    expect(screen.getByText('svc-no-port:')).toBeInTheDocument();
+  });
 });

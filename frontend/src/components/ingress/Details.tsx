@@ -31,10 +31,8 @@ import SimpleTable from '../common/SimpleTable';
  * Is https used in the ingress item
  */
 function isHttpsUsed(item: Ingress, url: String) {
-  const hostList = item.jsonData.spec?.tls?.map(({ ...hosts }) => `${hosts.hosts}`) ?? [];
-  const isHttps = hostList.includes(`${url}`);
-
-  return isHttps;
+  const hostList = item.jsonData.spec?.tls?.flatMap(tls => tls.hosts ?? []) ?? [];
+  return hostList.includes(`${url}`);
 }
 
 export interface LinkStringFormatProps {
@@ -156,7 +154,7 @@ export function BackendFormat({ backend }: BackendFormatProps) {
       currentBackend =
         backendItem.service.name +
         ':' +
-        (backendItem.service.port.number ?? backendItem.service.port.name ?? '').toString();
+        (backendItem.service.port?.number ?? backendItem.service.port?.name ?? '').toString();
     }
 
     backendList.push(currentBackend);
@@ -194,7 +192,7 @@ export default function IngressDetails(props: {
       rule.http?.paths.forEach(path => {
         if (!!path.backend.service) {
           const portNumber =
-            path.backend.service.port.number ?? path.backend.service.port.name ?? '';
+            path.backend.service.port?.number ?? path.backend.service.port?.name ?? '';
           ports.push(portNumber.toString());
         } else if (!!path.backend.resource) {
           ports.push(path.backend.resource.kind + ':' + path.backend.resource.name);
@@ -212,7 +210,7 @@ export default function IngressDetails(props: {
   function getDefaultBackend(item: Ingress) {
     const { service, resource } = item.spec?.defaultBackend || {};
     return (
-      (service && service.name + ':' + (service.port.number ?? service.port.name ?? '-')) ||
+      (service && service.name + ':' + (service.port?.number ?? service.port?.name ?? '-')) ||
       (resource && resource.kind + '/' + resource.name) ||
       '-'
     );
