@@ -337,6 +337,7 @@
   "Finish": "Terminer",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "Cluster dupliqué : {{ clusterNames }} dans la liste. Veuillez modifier le nom du contexte.",
   "Error setting up clusters, please load a valid kubeconfig file": "Erreur lors de la configuration des clusters, veuillez charger un fichier kubeconfig valide",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

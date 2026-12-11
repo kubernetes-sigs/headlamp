@@ -336,6 +336,7 @@
   "Finish": "Befejezés",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "Duplikált fürt: {{ clusterNames }} a listában. Szerkessze a környezet nevét.",
   "Error setting up clusters, please load a valid kubeconfig file": "Hiba történt a fürtök beállítása során. Töltsön be egy érvényes kubeconfig fájlt",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

@@ -335,6 +335,7 @@
   "Finish": "完成",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "列表中有重複的叢集：{{ clusterNames }}。請編輯上下文名稱。",
   "Error setting up clusters, please load a valid kubeconfig file": "設定叢集時出錯，請讀取有效的 kubeconfig 檔案",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",

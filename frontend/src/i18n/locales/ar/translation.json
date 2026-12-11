@@ -340,6 +340,7 @@
   "Finish": "إنهاء",
   "Duplicate cluster: {{ clusterNames }} in the list. Please edit the context name.": "كتلة مكررة: {{ clusterNames }} في القائمة. يرجى تعديل اسم السياق.",
   "Error setting up clusters, please load a valid kubeconfig file": "حدث خطأ أثناء إعداد الكتل، يرجى تحميل ملف kubeconfig صالح",
+  "Error setting up clusters": "",
   "No kubeconfig files selected": "",
   "Invalid kubeconfig structure": "",
   "Kubeconfig contexts reference missing clusters": "",
