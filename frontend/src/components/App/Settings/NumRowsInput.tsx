@@ -156,6 +156,8 @@ export default function NumRowsInput(props: {
             onClick={() => {
               updateOptions(defaultTableRowsPerPageOptions);
               setSelectedValue(defaultTableRowsPerPageOptions[0]);
+              setCustomValue(defaultTableRowsPerPageOptions[0].toString());
+              setErrorMessage('');
             }}
             size="medium"
           >
