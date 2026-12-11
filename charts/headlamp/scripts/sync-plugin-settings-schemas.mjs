@@ -112,6 +112,11 @@ function parseLocalPointer(reference) {
   if (typeof reference !== 'string' || !reference.startsWith('#/')) {
     return undefined;
   }
+  // Reject percent-encoded slashes because RFC 6901 Section 6 (Helm) decodes
+  // fragments before splitting while AJV decodes per segment; require ~1.
+  if (/%2f/i.test(reference)) {
+    return undefined;
+  }
   let decodedFragment;
   try {
     decodedFragment = decodeURIComponent(reference.slice(1));

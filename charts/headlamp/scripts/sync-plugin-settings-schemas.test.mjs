@@ -572,11 +572,16 @@ test('rejects local $ref targeting data literals, map containers, malformed/empt
         b: { $ref: '#/custom/sub/default' },
       },
     },
-    // RFC 6901 %2F decoded before split into data literal
+    // Percent-encoded slashes (%2F) are rejected because Helm and AJV decode them differently; use ~1.
     {
       type: 'object',
       default: { sub: { $ref: 'https://attacker.example/evil.json' } },
       properties: { a: { $ref: '#/default%2Fsub' } },
+    },
+    {
+      type: 'object',
+      definitions: { 'a/b': { type: 'string' }, a: { b: { type: 'string' } } },
+      properties: { a: { $ref: '#/definitions/a%2Fb' } },
     },
     // Empty/trailing pointer segments when no "" key exists
     {
