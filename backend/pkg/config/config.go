@@ -969,7 +969,9 @@ func addProxyAuthFlags(f *flag.FlagSet) {
 func addTelemetryFlags(f *flag.FlagSet) {
 	// Telemetry flags.
 	f.String("service-name", "headlamp", "Service name for telemetry")
-	f.String("service-version", "0.30.0", "Service version for telemetry")
+	// An empty default lets the caller fall back to the version the build stamped in,
+	// instead of advertising a literal that stopped being true many releases ago.
+	f.String("service-version", "", "Service version for telemetry. Defaults to the Headlamp version")
 	f.Bool("tracing-enabled", false, "Enable distributed tracing")
 	f.Bool("metrics-enabled", false, "Enable metrics collection")
 	f.String("otlp-endpoint", "localhost:4317", "OTLP collector endpoint")
