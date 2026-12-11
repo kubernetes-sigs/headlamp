@@ -846,6 +846,106 @@ describe('EditorDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('applies each item of a kind: List document, like kubectl apply', async () => {
+    const actualYaml = await vi.importActual<typeof import('js-yaml')>('js-yaml');
+    mockLoadAll.mockImplementation((value: string) => actualYaml.loadAll(value));
+    renderEditorDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: {
+        value: [
+          'apiVersion: v1',
+          'kind: List',
+          'items:',
+          '- apiVersion: v1',
+          '  kind: ConfigMap',
+          '  metadata:',
+          '    name: app-config',
+          '    namespace: default',
+          '- apiVersion: v1',
+          '  kind: ConfigMap',
+          '  metadata:',
+          '    name: ui-config',
+          '    namespace: default',
+          'metadata:',
+          '  resourceVersion: ""',
+        ].join('\n'),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    expect(mockClusterAction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ startMessage: 'Applying app-config,ui-config…' })
+    );
+    await act(async () => capturedAction.current?.());
+    expect(mockApply).toHaveBeenCalledTimes(2);
+    expect(mockApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'ConfigMap',
+        metadata: expect.objectContaining({ name: 'app-config' }),
+      }),
+      'url-cluster',
+      undefined
+    );
+    expect(mockApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'ConfigMap',
+        metadata: expect.objectContaining({ name: 'ui-config' }),
+      }),
+      'url-cluster',
+      undefined
+    );
+  });
+
+  it('dry runs each item of a JSON List document', async () => {
+    renderEditorDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: {
+        value: JSON.stringify({
+          apiVersion: 'v1',
+          kind: 'List',
+          items: [
+            { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'app-config' } },
+            { apiVersion: 'v1', kind: 'Secret', metadata: { name: 'app-secret' } },
+          ],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /dry run/i }));
+
+    await act(async () => capturedAction.current?.());
+    expect(
+      mockApply.mock.calls.map(([obj, , options]) => [obj.kind, obj.metadata.name, options])
+    ).toEqual([
+      ['ConfigMap', 'app-config', { dryRun: true }],
+      ['Secret', 'app-secret', { dryRun: true }],
+    ]);
+  });
+
+  it('skips empty items of a List document', async () => {
+    const actualYaml = await vi.importActual<typeof import('js-yaml')>('js-yaml');
+    mockLoadAll.mockImplementation((value: string) => actualYaml.loadAll(value));
+    renderEditorDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: {
+        value: [
+          'apiVersion: v1',
+          'kind: List',
+          'items:',
+          '-',
+          '- apiVersion: v1',
+          '  kind: ConfigMap',
+          '  metadata:',
+          '    name: app-config',
+        ].join('\n'),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /dry run/i }));
+
+    await act(async () => capturedAction.current?.());
+    expect(mockApply.mock.calls.map(([obj]) => obj.metadata.name)).toEqual(['app-config']);
+  });
+
   it('uses fallback resource labels and an empty cluster for dry runs', async () => {
     mockLoadAll.mockReturnValueOnce([
       { apiVersion: 'v1', kind: 'Node', metadata: {} },
