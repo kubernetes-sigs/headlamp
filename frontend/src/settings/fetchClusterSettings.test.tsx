@@ -22,7 +22,12 @@ import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
-import adminSettingsReducer, { setAdminSettings } from './adminSettingsSlice';
+import adminSettingsReducer, {
+  clearClusterSettings,
+  markClusterSettingsReady,
+  setAdminSettings,
+  setClusterSettings,
+} from './adminSettingsSlice';
 import { useClusterDefinedSettings } from './fetchClusterSettings';
 import { applyAdminSettings, parseAdminSettings } from './parseAdminSettings';
 
@@ -73,12 +78,31 @@ afterEach(async () => {
 });
 
 describe('cluster settings sources', () => {
+  it('clears one or all cluster settings and updates readiness explicitly', () => {
+    const initial = adminSettingsReducer(
+      undefined,
+      setClusterSettings({ prod: { timezone: 'UTC' }, dev: { timezone: 'Asia/Tokyo' } })
+    );
+    const ready = adminSettingsReducer(initial, markClusterSettingsReady(['prod', 'dev']));
+    expect(ready.clusterSettingsReady).toEqual({ prod: true, dev: true });
+
+    const oneCleared = adminSettingsReducer(ready, clearClusterSettings('prod'));
+    expect(oneCleared.clusterSettings).toEqual({ dev: { timezone: 'Asia/Tokyo' } });
+    expect(oneCleared.clusterSettingsReady).toEqual({ dev: true });
+
+    const allCleared = adminSettingsReducer(oneCleared, clearClusterSettings());
+    expect(allCleared.clusterSettings).toEqual({});
+    expect(allCleared.clusterSettingsReady).toEqual({});
+  });
+
   it('fetches declared ConfigMaps with cluster credentials and the conventional namespace', async () => {
     vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
     const { store } = renderSettings();
 
     await waitFor(() =>
-      expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } })
+      expect(store.getState().adminSettings.clusterSettings).toEqual({
+        prod: { timezone: 'UTC' },
+      })
     );
     expect(store.getState().adminSettings.clusterSettingsReady).toEqual({ prod: true });
     expect(clusterFetch).toHaveBeenCalledExactlyOnceWith(
@@ -281,15 +305,102 @@ describe('cluster settings sources', () => {
     const { store } = renderSettings();
 
     await waitFor(() =>
-      expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } })
+      expect(store.getState().adminSettings.clusterSettings).toEqual({
+        prod: { timezone: 'UTC' },
+      })
     );
     act(() => store.dispatch(setAdminSettings(parseAdminSettings({}))));
     await waitFor(() => expect(store.getState().adminSettings.clusterSettings).toEqual({}));
     expect(clusterFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('clears stale cluster settings when a cluster source changes and the new source fails', async () => {
+    vi.mocked(clusterFetch)
+      .mockResolvedValueOnce(response({ timezone: 'UTC' }))
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+    const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
+
+    await waitFor(() =>
+      expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } })
+    );
+
+    act(() =>
+      store.dispatch(
+        setAdminSettings(
+          parseAdminSettings({
+            clusterDefinedSettings: { prod: [{ name: 'source-b' }] },
+          })
+        )
+      )
+    );
+
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+    await waitFor(() => expect(clusterFetch).toHaveBeenCalledTimes(2));
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+  });
+
   it('does not fetch clusters without configured sources', () => {
     renderSettings([]);
     expect(clusterFetch).not.toHaveBeenCalled();
+  });
+
+  it('retains cached values when an equivalent effective source list is re-applied', async () => {
+    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
+
+    await waitFor(() =>
+      expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } })
+    );
+
+    act(() =>
+      store.dispatch(
+        setAdminSettings(
+          parseAdminSettings({
+            clusterDefinedSettings: { prod: [{ name: 'source-a' }] },
+          })
+        )
+      )
+    );
+
+    expect(store.getState().adminSettings.clusterSettings).toEqual({
+      prod: { timezone: 'UTC' },
+    });
+    await waitFor(() => expect(clusterFetch).toHaveBeenCalledTimes(2));
+  });
+
+  it('clears cached values when a wildcard source changes', async () => {
+    vi.mocked(clusterFetch)
+      .mockResolvedValueOnce(response({ timezone: 'UTC' }))
+      .mockResolvedValueOnce(response({ locale: 'en-US' }))
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+    const { store } = renderSettings(
+      {
+        '*': [{ name: 'global-a' }],
+        prod: [{ name: 'source-a' }],
+      },
+      ['prod']
+    );
+
+    await waitFor(() =>
+      expect(store.getState().adminSettings.clusterSettings).toEqual({
+        prod: { timezone: 'UTC', locale: 'en-US' },
+      })
+    );
+
+    act(() =>
+      store.dispatch(
+        setAdminSettings(
+          parseAdminSettings({
+            clusterDefinedSettings: {
+              '*': [{ name: 'global-b' }],
+              prod: [{ name: 'source-a' }],
+            },
+          })
+        )
+      )
+    );
+
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+    await waitFor(() => expect(clusterFetch).toHaveBeenCalledTimes(3));
   });
 });

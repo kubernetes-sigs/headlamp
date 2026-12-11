@@ -105,11 +105,26 @@ const adminSettingsSlice = createSlice({
         sources?: Record<string, SettingsSource[]>;
       }>
     ) {
+      const previousSources = state.sources;
+      const nextSources = action.payload.sources ?? {};
+      for (const cluster of Object.keys(state.clusterSettings)) {
+        const previousForCluster = [
+          ...(Object.hasOwn(previousSources, '*') ? previousSources['*'] : []),
+          ...(Object.hasOwn(previousSources, cluster) ? previousSources[cluster] : []),
+        ];
+        const nextForCluster = [
+          ...(Object.hasOwn(nextSources, '*') ? nextSources['*'] : []),
+          ...(Object.hasOwn(nextSources, cluster) ? nextSources[cluster] : []),
+        ];
+        if (JSON.stringify(previousForCluster) !== JSON.stringify(nextForCluster)) {
+          delete state.clusterSettings[cluster];
+        }
+      }
       state.defaults = action.payload.defaults;
       state.display = action.payload.display;
       state.clusterDefinedSettings = action.payload.clusterDefinedSettings;
       state.clusterDefined = action.payload.clusterDefined;
-      state.sources = action.payload.sources ?? {};
+      state.sources = nextSources;
       state.clusterSettingsReady = {};
       state.clusterSettingsRevision++;
     },
