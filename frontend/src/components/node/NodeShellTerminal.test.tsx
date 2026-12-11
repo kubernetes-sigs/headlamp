@@ -295,4 +295,37 @@ describe('NodeShellTerminal', () => {
     expect(mockClear).toHaveBeenCalled();
     expect(mockWrite).toHaveBeenCalledWith('Failed to connect…\r\n');
   });
+
+  it('does not stream or notify errors if closed while pod apply is in flight, and allows reconnect after cleanup', async () => {
+    let resolveApply: () => void = () => {};
+    mockApply.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApply = resolve;
+        })
+    );
+
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const pendingLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    terminalHookArgsRef.current.onClose();
+    resolveApply();
+    const abortedResult = await pendingLaunch;
+
+    expect(abortedResult).toEqual({ stream: undefined });
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+
+    // A subsequent connectStream gets a fresh AbortController instead of staying aborted.
+    mockApply.mockResolvedValueOnce({});
+    const nextResult = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    expect(mockApply).toHaveBeenCalledTimes(2);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(nextResult.stream).toBeDefined();
+  });
 });

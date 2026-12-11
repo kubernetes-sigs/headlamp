@@ -192,8 +192,14 @@ async function shell(
   try {
     await apply(kubePod, cluster);
   } catch (e) {
+    if (signal.aborted) {
+      return {};
+    }
     console.error('Error:DebugNode: creating pod', e);
     onError(e instanceof Error ? e.message : undefined);
+    return {};
+  }
+  if (signal.aborted) {
     return {};
   }
   const tty = true;
@@ -224,7 +230,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   const [terminalContainerRef, setTerminalContainerRef] = useState<HTMLElement | null>(null);
   const exitSentRef = useRef(false);
   const pendingExitRef = useRef(false);
-  const abortControllerRef = useRef(new AbortController());
+  const abortControllerRef = useRef<AbortController | null>(null);
   const { t } = useTranslation(['translation']);
   const { enqueueSnackbar } = useSnackbar();
 
@@ -241,6 +247,10 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
         };
       }
 
+      abortControllerRef.current?.abort();
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+
       xtermRef.current?.xterm.writeln('Trying to open a shell');
       const { stream } = await shell(
         item,
@@ -255,7 +265,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
           xtermRef.current?.xterm.writeln(`\r\n${t('translation|Error')}: ${message}\r\n`);
         },
         t('translation|Node shells are disabled in settings'),
-        abortControllerRef.current.signal
+        abortController.signal
       );
       return {
         stream,
@@ -301,7 +311,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   };
 
   function wrappedOnClose() {
-    abortControllerRef.current.abort();
+    abortControllerRef.current?.abort();
     requestShellExit('dialog-close');
     if (onClose) {
       onClose();
@@ -362,7 +372,6 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
   }
 
   useEffect(() => {
-    const abortController = abortControllerRef.current;
     const handleBeforeUnload = () => {
       requestShellExit('window-beforeunload');
     };
@@ -371,7 +380,7 @@ export function NodeShellTerminal(props: NodeShellTerminalProps) {
 
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      abortController.abort();
+      abortControllerRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
