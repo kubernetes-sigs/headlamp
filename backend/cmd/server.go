@@ -53,6 +53,11 @@ func main() {
 		return
 	}
 
+	if len(os.Args) == 3 && os.Args[1] == "read-windows-policy" {
+		runReadWindowsPolicy(os.Args[2])
+		return
+	}
+
 	conf, err := config.ParseWithAppNameDefault(os.Args, kubeconfig.AppName)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "fetching config")
