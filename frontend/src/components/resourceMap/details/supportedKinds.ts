@@ -37,6 +37,7 @@ export const supportedKinds = [
   'PodDisruptionBudget',
   'PriorityClass',
   'DeviceClass',
+  'DeviceTaintRule',
   'ResourceClaim',
   'ResourceClaimTemplate',
   'ResourceSlice',
