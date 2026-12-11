@@ -129,7 +129,13 @@ describe('validatePluginSettings', () => {
 
     expect(missing).toMatchObject({
       valid: false,
-      errors: [{ keyword: 'required', params: { missingProperty: '__proto__' } }],
+      errors: [
+        {
+          keyword: 'required',
+          params: { missingProperty: '__proto__' },
+          message: "must have required property '__proto__'",
+        },
+      ],
     });
     expect(valid.valid).toBe(true);
     if (valid.valid) {
@@ -137,6 +143,63 @@ describe('validatePluginSettings', () => {
       expect(valid.settings.__proto__).toBe('safe');
       expect(valid.settings.__headlamp_json_key__proto).toBe(2);
     }
+  });
+
+  it('validates object const, object enum, uniqueItems, and nested Object.prototype defaults without crashing', () => {
+    expect(
+      validatePluginSettings(
+        {
+          type: 'object',
+          properties: {
+            fixed: { const: { x: 1, valueOf: 'ok' } },
+            choice: { enum: [{ x: 1 }, { x: 2 }] },
+            items: { type: 'array', uniqueItems: true },
+            outer: {
+              type: 'object',
+              default: {},
+              properties: {
+                constructor: { type: 'string', default: 'safe' },
+                toString: { type: 'string', default: 'text' },
+              },
+            },
+          },
+        },
+        {
+          fixed: { x: 1, valueOf: 'ok' },
+          choice: { x: 2 },
+          items: [{ a: 1 }, { a: 2 }],
+        }
+      )
+    ).toMatchObject({
+      valid: true,
+      settings: {
+        fixed: { x: 1, valueOf: 'ok' },
+        choice: { x: 2 },
+        items: [{ a: 1 }, { a: 2 }],
+        outer: { constructor: 'safe', toString: 'text' },
+      },
+    });
+  });
+
+  it('preserves literal data inside default/const/enum and resolves percent-encoded refs', () => {
+    const schema = JSON.parse(
+      '{"type":"object","definitions":{"__proto__":{"type":"string"}},"properties":{"cfg":{"type":"object","default":{"required":["__proto__"],"$ref":"#/defs/__proto__"}},"refField":{"$ref":"#/definitions/%5F%5Fproto%5F%5F"},"default":{"type":"string","default":"literal-prop"}}}'
+    );
+    const result = validatePluginSettings<{
+      cfg: { required: string[]; $ref: string };
+      refField: string;
+      default: string;
+    }>(schema, { refField: 'ok' });
+
+    expect(result).toEqual({
+      valid: true,
+      settings: {
+        cfg: { required: ['__proto__'], $ref: '#/defs/__proto__' },
+        refField: 'ok',
+        default: 'literal-prop',
+      },
+      errors: [],
+    });
   });
 
   it('reports malformed schemas and non-JSON candidates clearly', () => {
@@ -209,5 +272,166 @@ describe('validatePluginSettings', () => {
       valid: true,
       settings: { payload: literal },
     });
+  });
+
+  it('evaluates propertyNames and patternProperties against decoded Object.prototype keys', () => {
+    const denyProto = validatePluginSettings(
+      {
+        type: 'object',
+        propertyNames: { not: { enum: ['__proto__', 'constructor'] } },
+      },
+      JSON.parse('{"__proto__":"evil","constructor":"evil"}')
+    );
+    expect(denyProto.valid).toBe(false);
+
+    expect(
+      validatePluginSettings(
+        { type: 'object', propertyNames: { enum: ['toString', 'ok'] } },
+        { toString: 1 }
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validatePluginSettings({ type: 'object', propertyNames: { minLength: 20 } }, { toString: 1 })
+        .valid
+    ).toBe(false);
+
+    const patternTypeCheck = validatePluginSettings(
+      {
+        type: 'object',
+        patternProperties: { '^[a-zA-Z]+$': { type: 'number' } },
+      },
+      { constructor: 'not-a-number', toString: 'not-a-number' }
+    );
+    expect(patternTypeCheck.valid).toBe(false);
+    expect(patternTypeCheck.errors.map(error => error.instancePath)).toEqual([
+      '/constructor',
+      '/toString',
+    ]);
+
+    expect(
+      validatePluginSettings(
+        { type: 'object', patternProperties: { '^__proto__$': false } },
+        JSON.parse('{"__proto__":{"admin":true}}')
+      ).valid
+    ).toBe(false);
+
+    expect(
+      validatePluginSettings(
+        {
+          type: 'object',
+          patternProperties: { '^[a-z]+$': { type: 'string' } },
+          additionalProperties: false,
+        },
+        { constructor: 'ok' }
+      ).valid
+    ).toBe(true);
+
+    const refIntoPattern = validatePluginSettings(
+      {
+        type: 'object',
+        patternProperties: { constructor: { type: 'string' } },
+        properties: { a: { $ref: '#/patternProperties/constructor' } },
+      },
+      { a: 'hi' }
+    );
+    expect(refIntoPattern).toMatchObject({ valid: true, settings: { a: 'hi' } });
+  });
+
+  it('preserves percent-encoded keys in instancePath and decodes error params and literal sentinel messages', () => {
+    const percentResult = validatePluginSettings(
+      {
+        type: 'object',
+        properties: {
+          '100%20ok': { type: 'number' },
+          'foo%2Fbar': { type: 'number' },
+        },
+      },
+      { '100%20ok': 'bad', 'foo%2Fbar': 'bad' }
+    );
+    expect(percentResult.valid).toBe(false);
+    expect(percentResult.errors.map(error => error.instancePath)).toEqual([
+      '/100%20ok',
+      '/foo%2Fbar',
+    ]);
+
+    const depsResult = validatePluginSettings(
+      {
+        type: 'object',
+        dependencies: { a: ['normal', 'toString', 'valueOf'] },
+      },
+      { a: 1 }
+    );
+    expect(depsResult.valid).toBe(false);
+    expect(depsResult.errors[0].params.deps).toBe('normal, toString, valueOf');
+
+    const constResult = validatePluginSettings(
+      { type: 'object', const: { toString: 'a' } },
+      { toString: 'b' }
+    );
+    expect(constResult.valid).toBe(false);
+    expect(constResult.errors[0].params.allowedValue).toEqual({ toString: 'a' });
+
+    const literalSentinelResult = validatePluginSettings(
+      {
+        type: 'object',
+        required: ['__headlamp_json_key__prop___proto__', '__headlamp_json_key__escaped_foo'],
+      },
+      {}
+    );
+    expect(literalSentinelResult.valid).toBe(false);
+    expect(literalSentinelResult.errors.map(error => error.message)).toEqual([
+      "must have required property '__headlamp_json_key__prop___proto__'",
+      "must have required property '__headlamp_json_key__escaped_foo'",
+    ]);
+
+    const additionalSentinel = validatePluginSettings(
+      { type: 'object', additionalProperties: false },
+      { __headlamp_json_key__prop_toString: 1 }
+    );
+    expect(additionalSentinel.valid).toBe(false);
+    expect(additionalSentinel.errors[0].params.additionalProperty).toBe(
+      '__headlamp_json_key__prop_toString'
+    );
+
+    const propNameSentinel = validatePluginSettings(
+      { type: 'object', propertyNames: { maxLength: 5 } },
+      { __headlamp_json_key__prop_toString: 1 }
+    );
+    expect(propNameSentinel.valid).toBe(false);
+    expect(
+      propNameSentinel.errors.find(error => error.keyword === 'propertyNames')?.params.propertyName
+    ).toBe('__headlamp_json_key__prop_toString');
+
+    const stringConstSentinel = validatePluginSettings(
+      { type: 'string', const: '__headlamp_json_key__prop_toString' },
+      'other'
+    );
+    expect(stringConstSentinel.valid).toBe(false);
+    expect(stringConstSentinel.errors[0].params.allowedValue).toBe(
+      '__headlamp_json_key__prop_toString'
+    );
+
+    const patternSentinel = validatePluginSettings(
+      { type: 'string', pattern: '__headlamp_json_key__prop_toString' },
+      'other'
+    );
+    expect(patternSentinel.valid).toBe(false);
+    expect(patternSentinel.errors[0].params.pattern).toBe('__headlamp_json_key__prop_toString');
+    expect(patternSentinel.errors[0].message).toBe(
+      'must match pattern "__headlamp_json_key__prop_toString"'
+    );
+
+    const patternPropSchemaPath = validatePluginSettings(
+      {
+        type: 'object',
+        patternProperties: { __headlamp_json_key__prop_toString: { type: 'number' } },
+      },
+      { __headlamp_json_key__prop_toString: 'bad' }
+    );
+    expect(patternPropSchemaPath.valid).toBe(false);
+    expect(patternPropSchemaPath.errors[0].schemaPath).toBe(
+      '#/patternProperties/__headlamp_json_key__prop_toString/type'
+    );
   });
 });
