@@ -434,7 +434,8 @@ export default function EditorDialog(props: EditorDialogProps) {
         } else {
           helperArr = parsedCode;
         }
-        res.obj = helperArr;
+        // Drop null entries, as the YAML path does for empty documents.
+        res.obj = helperArr.filter(obj => !!obj);
         return res;
       } catch (e) {
         res.error = new Error((e as Error).message || t('Invalid JSON'));
@@ -550,7 +551,8 @@ export default function EditorDialog(props: EditorDialogProps) {
       setCode(currentCode => ({ code: currentCode.code, format }));
     }
 
-    if (!getObjectsFromCode(code)) {
+    // Nothing to apply, e.g. the editor is empty or holds only comments or "---".
+    if (!obj || obj.length === 0) {
       setError(t("Error parsing the code. Please verify it's valid YAML or JSON!"));
       return;
     }
