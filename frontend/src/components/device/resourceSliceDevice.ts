@@ -35,6 +35,11 @@ export function getDeviceNodeAccess(device: ResourceSliceDevice): DeviceNodeAcce
   return undefined;
 }
 
+/**
+ * Formats a scalar or list-valued device attribute for display.
+ * @param attribute - The attribute published by a ResourceSlice device.
+ * @returns The formatted value, with list strings quoted, or undefined if no value is set.
+ */
 export function formatDeviceAttribute(attribute: DeviceAttribute): string | undefined {
   if (attribute.int !== undefined) {
     return String(attribute.int);
@@ -42,5 +47,13 @@ export function formatDeviceAttribute(attribute: DeviceAttribute): string | unde
   if (attribute.bool !== undefined) {
     return String(attribute.bool);
   }
-  return attribute.string ?? attribute.version;
+  if (attribute.string !== undefined) {
+    return attribute.string;
+  }
+  if (attribute.version !== undefined) {
+    return attribute.version;
+  }
+
+  const values = attribute.ints ?? attribute.bools ?? attribute.strings ?? attribute.versions;
+  return values && `[${values.map(value => JSON.stringify(value)).join(', ')}]`;
 }

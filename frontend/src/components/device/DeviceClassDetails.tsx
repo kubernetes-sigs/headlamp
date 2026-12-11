@@ -21,6 +21,7 @@ import DeviceClass from '../../lib/k8s/deviceClass';
 import { DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
+import { NameValueLines } from './ResourceSliceDevices';
 
 /** Text shown as code, because selectors are CEL and parameters are driver JSON. */
 function CodeText(props: { children: string }) {
@@ -52,6 +53,18 @@ export default function DeviceClassDetails(props: { name?: string; cluster?: str
             name: t('translation|Extended Resource'),
             value: item.extendedResourceName,
             hide: !item.extendedResourceName,
+          },
+          {
+            name: t('translation|Extended Resource Capacity'),
+            value: (
+              <NameValueLines
+                values={Object.entries(item.extendedResourceCapacity).map(([name, value]) => [
+                  name,
+                  value,
+                ])}
+              />
+            ),
+            hide: Object.keys(item.extendedResourceCapacity).length === 0,
           },
         ]
       }
