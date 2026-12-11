@@ -17,15 +17,18 @@
 import { Icon } from '@iconify/react';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
+import Divider from '@mui/material/Divider';
 import Popover from '@mui/material/Popover';
 import Stack from '@mui/material/Stack';
 import { styled } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
 import { alpha } from '@mui/system/colorManipulator';
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GraphSource } from '../graph/graphModel';
 import { getFlatSources, SourceData } from './GraphSources';
 
@@ -172,11 +175,24 @@ export interface GraphSourcesViewProps {
   selectedSources: Set<string>;
   /** Callback when a source is toggled */
   toggleSource: (source: GraphSource) => void;
+  /** Callback to replace the selected sources */
+  setSelectedSources?: (sources: Set<string>) => void;
 }
 
 export const GraphSourcesView = memo(
-  ({ sources, sourceData, selectedSources, toggleSource }: GraphSourcesViewProps) => {
+  ({
+    sources,
+    sourceData,
+    selectedSources,
+    toggleSource,
+    setSelectedSources,
+  }: GraphSourcesViewProps) => {
+    const { t } = useTranslation();
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+
+    const allLeafIds = useMemo(() => getFlatSources(sources).map(source => source.id), [sources]);
+    const allSelected = allLeafIds.length > 0 && allLeafIds.every(id => selectedSources.has(id));
+    const noneSelected = allLeafIds.every(id => !selectedSources.has(id));
 
     const selected = sources.filter(source => {
       const isSelected = selectedSources.has(source.id);
@@ -223,6 +239,27 @@ export const GraphSourcesView = memo(
               padding: 1.5,
             }}
           >
+            {setSelectedSources && (
+              <>
+                <Stack direction="row" justifyContent="space-between" gap={1} mb={0.5}>
+                  <Button
+                    size="small"
+                    disabled={allSelected}
+                    onClick={() => setSelectedSources(new Set(allLeafIds))}
+                  >
+                    {t('Select All')}
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={noneSelected}
+                    onClick={() => setSelectedSources(new Set())}
+                  >
+                    {t('Deselect All')}
+                  </Button>
+                </Stack>
+                <Divider sx={{ mb: 0.5 }} />
+              </>
+            )}
             {sources.map((source, index) => (
               <GraphSourceView
                 source={source}
