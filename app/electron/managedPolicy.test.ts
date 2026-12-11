@@ -36,27 +36,32 @@ function commandResult(stdout: string | Buffer) {
   return Promise.resolve({ stdout, stderr: Buffer.alloc(0) });
 }
 
-function registryRun(value: string, kind = 'REG_SZ'): any {
-  return vi.fn(async (file: string, args: string[]) => {
-    if (file === 'powershell.exe') {
-      return commandResult(String.raw`C:\Windows`);
-    }
-    if (args[1] === String.raw`HKLM\Software\Policies`) {
-      return {
-        stdout: Buffer.from(String.raw`HKEY_LOCAL_MACHINE\Software\Policies\headlamp`),
-        stderr: Buffer.alloc(0),
-      };
-    }
-    if (args.includes('/v')) {
-      return {
-        stdout: Buffer.from(`\r\n    PolicyJSON    ${kind}    ${value}\r\n`),
-        stderr: Buffer.alloc(0),
-      };
-    }
-    return {
-      stdout: Buffer.from(`    PolicyJSON    ${kind}    ${value}`),
-      stderr: Buffer.alloc(0),
-    };
+function windowsHelperRun(
+  options: {
+    found?: boolean;
+    rawPolicy?: string;
+    invalidType?: boolean;
+    programData?: string;
+  } = {}
+): any {
+  const payload = {
+    programData: options.programData ?? String.raw`C:\ProgramData`,
+    found: options.found ?? false,
+    ...(options.rawPolicy !== undefined ? { rawPolicy: options.rawPolicy } : {}),
+    ...(options.invalidType ? { invalidType: true } : {}),
+  };
+  return vi.fn(async () => commandResult(Buffer.from(JSON.stringify(payload), 'utf8')));
+}
+
+function registryRun(
+  value: string,
+  options: { invalidType?: boolean; programData?: string } = {}
+): any {
+  return windowsHelperRun({
+    found: true,
+    rawPolicy: value,
+    invalidType: options.invalidType,
+    programData: options.programData,
   });
 }
 
@@ -94,30 +99,17 @@ describe('managed desktop policy', () => {
       platform: 'win32',
       env: {},
       userDataPath: directory,
+      backendExecutable: String.raw`D:\Headlamp\headlamp-server.exe`,
       run,
     });
 
     expect(policy.source).toBe('windows-registry');
     expect(policy.backend).toEqual({ 'log-level': 'warn' });
-    expect(
-      run.mock.calls.every(([file]: [string]) =>
-        ['powershell.exe', String.raw`C:\Windows\System32\reg.exe`].some(
-          expected => file.toLowerCase() === expected.toLowerCase()
-        )
-      )
-    ).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith(
-      'powershell.exe',
-      expect.any(Array),
-      expect.objectContaining({
-        cwd: path.win32.dirname(process.execPath),
-        env: { PATH: '' },
-      })
-    );
-    expect(run).toHaveBeenLastCalledWith(
-      String.raw`C:\Windows\System32\reg.exe`,
-      ['query', String.raw`HKLM\Software\Policies\headlamp`, '/v', 'PolicyJSON', '/reg:64'],
-      expect.objectContaining({ encoding: 'buffer', timeout: 5000 })
+      String.raw`D:\Headlamp\headlamp-server.exe`,
+      ['read-windows-policy', 'headlamp'],
+      expect.objectContaining({ encoding: 'buffer', timeout: 5000, windowsHide: true })
     );
     expect(JSON.parse(fs.readFileSync(policy.adminSettingsPath!, 'utf8'))).toEqual({
       defaults: { theme: 'dark' },
@@ -125,33 +117,24 @@ describe('managed desktop policy', () => {
   });
 
   it('uses the product name for the Windows policy location', async () => {
-    const run = vi.fn(async (_file: string, args: string[]) => {
-      const policyPath = String.raw`HKEY_LOCAL_MACHINE\Software\Policies\example-desktop`;
-      if (args[1] === String.raw`HKLM\Software\Policies`) {
-        return commandResult(policyPath);
-      }
-      if (args.includes('/v')) {
-        return commandResult('    PolicyJSON    REG_SZ    {"defaults":{"theme":"dark"}}');
-      }
-      return commandResult('    PolicyJSON    REG_SZ    {}');
-    });
+    const run = registryRun('{"defaults":{"theme":"dark"}}');
     const directory = temporaryDirectory();
 
     const policy = await loadManagedPolicy({
       platform: 'win32',
       env: {},
       userDataPath: directory,
+      backendExecutable: String.raw`C:\Program Files\Example\headlamp-server.exe`,
       run,
       productName: 'Example Desktop',
     });
 
     expect(policy.source).toBe('windows-registry');
     expect(run).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.any(Array),
+      String.raw`C:\Program Files\Example\headlamp-server.exe`,
+      ['read-windows-policy', 'example-desktop'],
       expect.objectContaining({ timeout: 5000, encoding: 'buffer' })
     );
-    expect(run.mock.calls[3][1]).toContain(String.raw`HKLM\Software\Policies\example-desktop`);
     expect(policy.adminSettingsPath).toBe(path.join(directory, 'managed-policy-settings.json'));
   });
 
@@ -167,14 +150,7 @@ describe('managed desktop policy', () => {
       platform: 'win32',
       env: { ProgramData: 'C:\\Users\\user\\Policy' },
       userDataPath: temporaryDirectory(),
-      run: vi.fn(async (file: string, args: string[]) => {
-        expect(file).toContain(String.raw`\Windows\System32\reg.exe`);
-        return commandResult(
-          args.includes('ProgramData')
-            ? String.raw`ProgramData    REG_EXPAND_SZ    %SystemDrive%\ProgramData`
-            : String.raw`HKEY_LOCAL_MACHINE\Software\Policies`
-        );
-      }) as any,
+      run: windowsHelperRun({ found: false, programData: String.raw`C:\ProgramData` }),
     });
 
     expect(policy).toEqual({ backend: {} });
@@ -182,35 +158,34 @@ describe('managed desktop policy', () => {
     expect(readPaths).not.toContain('C:\\Users\\user\\Policy\\Headlamp\\settings.json');
   });
 
-  it('resolves machine settings from a non-C Windows system drive', async () => {
+  it('resolves machine settings from a non-C Windows system drive without using PowerShell or env vars', async () => {
     const readPaths: string[] = [];
     vi.spyOn(fs, 'readFileSync').mockImplementation(filename => {
       readPaths.push(String(filename));
       throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     });
 
+    const run = windowsHelperRun({ found: false, programData: String.raw`D:\ProgramData` });
     await loadManagedPolicy({
       platform: 'win32',
       env: {
-        SystemRoot: 'D:\\Windows',
+        SystemRoot: 'E:\\Windows',
+        windir: 'E:\\Windows',
         ProgramData: 'C:\\Users\\user\\Policy',
       },
       userDataPath: temporaryDirectory(),
-      run: vi.fn(async (file: string, args: string[]) => {
-        if (file === 'powershell.exe') {
-          return commandResult(String.raw`D:\Windows`);
-        }
-        expect(file).toBe(String.raw`D:\Windows\System32\reg.exe`);
-        return commandResult(
-          args.includes('ProgramData')
-            ? String.raw`ProgramData    REG_EXPAND_SZ    %SystemDrive%\ProgramData`
-            : String.raw`HKEY_LOCAL_MACHINE\Software\Policies`
-        );
-      }) as any,
+      backendExecutable: String.raw`D:\App\headlamp-server.exe`,
+      run,
     });
 
+    expect(run).toHaveBeenCalledWith(
+      String.raw`D:\App\headlamp-server.exe`,
+      ['read-windows-policy', 'headlamp'],
+      expect.any(Object)
+    );
     expect(readPaths).toContain(String.raw`D:\ProgramData\Headlamp\settings.json`);
     expect(readPaths).not.toContain('C:\\Users\\user\\Policy\\Headlamp\\settings.json');
+    expect(readPaths).not.toContain(String.raw`E:\ProgramData\Headlamp\settings.json`);
   });
 
   it('prefers Windows registry policy over an environment-selected file', async () => {
@@ -244,21 +219,8 @@ describe('managed desktop policy', () => {
     expect(policy.backend).toEqual({ 'log-level': 'warn' });
   });
 
-  it('reads non-ASCII Windows policy values from Unicode output', async () => {
+  it('reads non-ASCII Windows policy values from UTF-8 helper output', async () => {
     const run = registryRun('{"defaults":{"plugins":{"example":{"label":"こんにちは 🌐"}}}}');
-    run.mockImplementation(async (_file: string, args: string[]) => {
-      const text = Buffer.from(
-        args[1] === String.raw`HKLM\Software\Policies`
-          ? String.raw`HKEY_LOCAL_MACHINE\Software\Policies\headlamp`
-          : args.includes('/v')
-          ? 'PolicyJSON    REG_SZ    {"defaults":{"plugins":{"example":{"label":"こんにちは 🌐"}}}}'
-          : 'PolicyJSON    REG_SZ    {}'
-      );
-      return {
-        stdout: Buffer.from('\ufeff' + text.toString(), 'utf16le'),
-        stderr: Buffer.alloc(0),
-      };
-    });
     const policy = await loadManagedPolicy({
       platform: 'win32',
       env: {},
@@ -271,7 +233,7 @@ describe('managed desktop policy', () => {
     });
   });
 
-  it('propagates Windows registry access failures and falls back only when the value is absent', async () => {
+  it('propagates Windows registry access and type failures and falls back only when absent', async () => {
     const accessError = Object.assign(new Error('registry access denied'), {
       status: 1,
       stderr: Buffer.from('Access is denied'),
@@ -287,33 +249,24 @@ describe('managed desktop policy', () => {
       })
     ).rejects.toThrow(accessError);
 
-    const policy = await loadManagedPolicy({
-      platform: 'win32',
-      env: {},
-      userDataPath: temporaryDirectory(),
-      run: vi.fn(async () =>
-        commandResult(String.raw`HKEY_LOCAL_MACHINE\Software\Policies`)
-      ) as any,
-    });
-    expect(policy).toEqual({ backend: {} });
-
-    const missingValueRun = vi.fn(async (_file: string, args: string[]) =>
-      commandResult(
-        args[1] === String.raw`HKLM\Software\Policies`
-          ? String.raw`HKEY_LOCAL_MACHINE\Software\Policies\headlamp`
-          : '    OtherValue    REG_SZ    example'
-      )
-    );
     await expect(
       loadManagedPolicy({
         platform: 'win32',
         env: {},
         userDataPath: temporaryDirectory(),
-        run: missingValueRun,
+        run: windowsHelperRun({ found: true, invalidType: true }),
       })
-    ).resolves.toEqual({ backend: {} });
-    expect(missingValueRun).toHaveBeenCalledTimes(4);
-    expect(missingValueRun.mock.calls[3][1]).toContain('ProgramData');
+    ).rejects.toThrow(/must be a string registry value/);
+
+    const missingRun = windowsHelperRun({ found: false });
+    const policy = await loadManagedPolicy({
+      platform: 'win32',
+      env: {},
+      userDataPath: temporaryDirectory(),
+      run: missingRun,
+    });
+    expect(policy).toEqual({ backend: {} });
+    expect(missingRun).toHaveBeenCalledTimes(1);
   });
 
   it('rejects malformed enterprise policy instead of falling back', async () => {
@@ -361,38 +314,6 @@ describe('managed desktop policy', () => {
     );
   });
 
-  it('uses a Windows installation drive without accepting an arbitrary system path', async () => {
-    let executable = '';
-    const run = vi.fn(async (file: string) => {
-      if (file === 'powershell.exe') {
-        return commandResult(String.raw`D:\Windows`);
-      }
-      executable = file;
-      return commandResult(String.raw`HKEY_LOCAL_MACHINE\Software\Policies`);
-    });
-
-    await loadManagedPolicy({
-      platform: 'win32',
-      env: { SystemRoot: 'D:\\Windows', windir: 'D:\\Windows' },
-      userDataPath: temporaryDirectory(),
-      run: run as any,
-    });
-    expect(executable).toBe(String.raw`D:\Windows\System32\reg.exe`);
-
-    run.mockClear();
-    run.mockImplementation(async (file: string) => {
-      executable = file;
-      return commandResult(String.raw`C:\Windows`);
-    });
-    await loadManagedPolicy({
-      platform: 'win32',
-      env: { SystemRoot: 'C:\\Users\\user\\fake-windows' },
-      userDataPath: temporaryDirectory(),
-      run: run as any,
-    });
-    expect(executable).toBe(String.raw`C:\Windows\System32\reg.exe`);
-  });
-
   it('does not trust an alternate Windows root supplied through the environment', async () => {
     const executables: string[] = [];
     const readPaths: string[] = [];
@@ -403,24 +324,81 @@ describe('managed desktop policy', () => {
 
     await loadManagedPolicy({
       platform: 'win32',
-      env: { SystemRoot: 'D:\\Windows', windir: 'D:\\Windows' },
+      env: { SystemRoot: 'D:\\Windows', windir: 'D:\\Windows', ProgramData: 'D:\\FakeData' },
       userDataPath: temporaryDirectory(),
-      run: vi.fn(async (file: string, args: string[]) => {
+      backendExecutable: String.raw`C:\Program Files\Headlamp\headlamp-server.exe`,
+      run: vi.fn(async (file: string) => {
         executables.push(file);
-        return file === 'powershell.exe'
-          ? commandResult(String.raw`C:\Windows`)
-          : commandResult(
-              args.includes('ProgramData')
-                ? String.raw`ProgramData    REG_EXPAND_SZ    %SystemDrive%\ProgramData`
-                : String.raw`HKEY_LOCAL_MACHINE\Software\Policies`
-            );
+        return commandResult(
+          JSON.stringify({ programData: String.raw`C:\ProgramData`, found: false })
+        );
       }) as any,
     });
 
-    expect(executables).toContain(String.raw`C:\Windows\System32\reg.exe`);
-    expect(executables).not.toContain(String.raw`D:\Windows\System32\reg.exe`);
+    expect(executables).toEqual([String.raw`C:\Program Files\Headlamp\headlamp-server.exe`]);
     expect(readPaths).toContain(String.raw`C:\ProgramData\Headlamp\settings.json`);
     expect(readPaths).not.toContain(String.raw`D:\ProgramData\Headlamp\settings.json`);
+    expect(readPaths).not.toContain(String.raw`D:\FakeData\Headlamp\settings.json`);
+  });
+
+  it('ignores nested PolicyJSON keys and decodes uppercase hex XML entities in macOS plists', async () => {
+    const filename = path.join(temporaryDirectory(), 'nested.plist');
+    fs.writeFileSync(filename, 'placeholder');
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>OtherSettings</key>
+  <dict>
+    <key>PolicyJSON</key>
+    <string>{"backend":{"log-level":"error"}}</string>
+  </dict>
+  <key>PolicyJSON</key>
+  <string>{"backend":{"log-level":"&#X64;ebug"}}</string>
+</dict></plist>`;
+
+    const policy = await loadManagedPolicy({
+      platform: 'darwin',
+      env: {},
+      userDataPath: temporaryDirectory(),
+      run: vi.fn(async () => commandResult(plist)) as any,
+      macosManagedPreferencePaths: [filename],
+    });
+
+    expect(policy.source).toBe('macos-managed-preferences');
+    expect(policy.backend).toEqual({ 'log-level': 'debug' });
+  });
+
+  it('checks user-scoped macOS managed preferences before device-wide preferences and fails closed on EACCES', async () => {
+    const statPaths: string[] = [];
+    vi.spyOn(fs, 'statSync').mockImplementation(filename => {
+      statPaths.push(String(filename));
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    });
+
+    await loadManagedPolicy({
+      platform: 'darwin',
+      env: {},
+      userDataPath: temporaryDirectory(),
+      run: vi.fn() as any,
+      appId: 'io.example.desktop',
+    });
+
+    expect(statPaths).toEqual([
+      `/Library/Managed Preferences/${os.userInfo().username}/io.example.desktop.plist`,
+      '/Library/Managed Preferences/io.example.desktop.plist',
+    ]);
+
+    vi.spyOn(fs, 'statSync').mockImplementation(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+    await expect(
+      loadManagedPolicy({
+        platform: 'darwin',
+        env: {},
+        userDataPath: temporaryDirectory(),
+        run: vi.fn() as any,
+        appId: 'io.example.desktop',
+      })
+    ).rejects.toThrow('permission denied');
   });
 
   it('prefers a macOS managed preference over an environment-selected file', async () => {
@@ -483,9 +461,7 @@ describe('managed desktop policy', () => {
       platform: 'win32',
       env: { HEADLAMP_ADMIN_SETTINGS: filename },
       userDataPath: directory,
-      run: vi.fn(async () =>
-        commandResult(String.raw`HKEY_LOCAL_MACHINE\Software\Policies`)
-      ) as any,
+      run: windowsHelperRun({ found: false }),
     });
 
     expect(policy.source).toBe('managed-file');
@@ -701,13 +677,53 @@ describe('managed desktop policy', () => {
     const result = applyManagedBackendPolicy(
       {
         source: 'managed-file',
-        backend: { 'listen-addr': '0.0.0.0', 'cache-enabled': 'yes' },
+        backend: {
+          'listen-addr': '0.0.0.0',
+          'cache-enabled': 'yes',
+          'log-level': 'info',
+          'node-shell-image': 'corp/shell:1',
+        },
       },
-      {},
+      {
+        HEADLAMP_CONFIG_SETTINGS: '/tmp/user-injected-settings.json',
+        HEADLAMP_CONFIG_settings: '/tmp/lower-injected-settings.json',
+        HEADLAMP_CONFIG_Settings: '/tmp/mixed-injected-settings.json',
+        HEADLAMP_CONFIG_log_level: 'debug',
+        headlamp_config_node_shell_image: 'ignored-lowercase-prefix',
+      },
       []
     );
 
-    expect(result.environment).toEqual({});
+    expect(result.environment).toEqual({
+      HEADLAMP_CONFIG_log_level: 'debug',
+      HEADLAMP_CONFIG_NODE_SHELL_IMAGE: 'corp/shell:1',
+    });
+    expect(result.diagnostics).toContainEqual({
+      key: 'backend.log-level',
+      source: 'environment',
+    });
+    expect(result.diagnostics).toContainEqual({
+      key: 'backend.node-shell-image',
+      source: 'managed-file',
+    });
+  });
+
+  it('uses the last value when a string backend option is repeated on the command line', () => {
+    const spawn = vi.fn(() => ({ pid: 7 } as any));
+    const launch = spawnBackendWithManagedPolicy(
+      spawn,
+      '/bundle/headlamp-server',
+      [],
+      { 'log-level': ['warn', 'debug'] as any },
+      { source: 'managed-file', backend: { 'log-level': 'info' } },
+      { HEADLAMP_CONFIG_SETTINGS: '/tmp/user-injected.json' }
+    );
+
+    expect(launch.commandLine).toEqual(['--log-level=debug']);
+    const spawnCalls = spawn.mock.calls as unknown as Array<
+      [string, string[], { env: NodeJS.ProcessEnv }]
+    >;
+    expect(spawnCalls[0]?.[2].env.HEADLAMP_CONFIG_SETTINGS).toBeUndefined();
   });
 
   it('treats a null backend policy as empty', async () => {

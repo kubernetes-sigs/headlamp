@@ -180,6 +180,7 @@ const startUrl = (
   .replace(/\\/g, '/');
 
 const args = yargs(hideBin(process.argv))
+  .parserConfiguration({ 'duplicate-arguments-array': false })
   .command(
     'list-plugins',
     'List all static and user-added plugins.',
@@ -979,6 +980,7 @@ async function startServer(
     env: extendedEnv,
     productName: productMetadata?.productName ?? app.getName(),
     appId: readMacOSAppId(appBuildManifest),
+    backendExecutable: defaultServerFilePath,
   });
   if (managedPolicy.adminSettingsPath) {
     serverArgs.push('--settings', managedPolicy.adminSettingsPath);
