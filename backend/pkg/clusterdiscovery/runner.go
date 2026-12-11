@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -882,10 +883,7 @@ func rootFingerprint(root rootConfig) string {
 	writeTLSConfigFingerprint(fingerprintHash, root.restConfig)
 	writeImpersonateFingerprint(fingerprintHash, root.restConfig)
 	writeExecFingerprint(fingerprintHash, root.restConfig.ExecProvider)
-
-	for _, namespace := range root.namespaces {
-		writeHashString(fingerprintHash, namespace)
-	}
+	writeHashStrings(fingerprintHash, root.namespaces)
 
 	return hex.EncodeToString(fingerprintHash.Sum(nil))
 }
@@ -915,10 +913,7 @@ func writeTLSConfigFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 // writeImpersonateFingerprint writes impersonation settings into the fingerprint hash.
 func writeImpersonateFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 	writeHashString(fingerprintHash, config.Impersonate.UserName)
-
-	for _, group := range config.Impersonate.Groups {
-		writeHashString(fingerprintHash, group)
-	}
+	writeHashStrings(fingerprintHash, config.Impersonate.Groups)
 
 	extraKeys := make([]string, 0, len(config.Impersonate.Extra))
 	for key := range config.Impersonate.Extra {
@@ -927,12 +922,11 @@ func writeImpersonateFingerprint(fingerprintHash hash.Hash, config *rest.Config)
 
 	sort.Strings(extraKeys)
 
+	writeHashLength(fingerprintHash, len(extraKeys))
+
 	for _, key := range extraKeys {
 		writeHashString(fingerprintHash, key)
-
-		for _, value := range config.Impersonate.Extra[key] {
-			writeHashString(fingerprintHash, value)
-		}
+		writeHashStrings(fingerprintHash, config.Impersonate.Extra[key])
 	}
 }
 
@@ -946,10 +940,9 @@ func writeExecFingerprint(fingerprintHash hash.Hash, execProvider *api.ExecConfi
 	writeHashString(fingerprintHash, execProvider.Command)
 	writeHashString(fingerprintHash, execProvider.InstallHint)
 	writeHashString(fingerprintHash, fmt.Sprintf("%t", execProvider.ProvideClusterInfo))
-
-	for _, arg := range execProvider.Args {
-		writeHashString(fingerprintHash, arg)
-	}
+	writeHashString(fingerprintHash, string(execProvider.InteractiveMode))
+	writeHashStrings(fingerprintHash, execProvider.Args)
+	writeHashLength(fingerprintHash, len(execProvider.Env))
 
 	for _, env := range execProvider.Env {
 		writeHashString(fingerprintHash, env.Name)
@@ -981,6 +974,22 @@ func writeExecConfigFingerprint(fingerprintHash hash.Hash, config k8sruntime.Obj
 func writeHashString(fingerprintHash hash.Hash, value string) {
 	_, _ = fingerprintHash.Write([]byte(value))
 	_, _ = fingerprintHash.Write([]byte{0})
+}
+
+// writeHashStrings writes a list of strings, prefixed by its length, into a
+// fingerprint hash. The length keeps consecutive lists from running into each
+// other, so moving a value from one list to the next changes the fingerprint.
+func writeHashStrings(fingerprintHash hash.Hash, values []string) {
+	writeHashLength(fingerprintHash, len(values))
+
+	for _, value := range values {
+		writeHashString(fingerprintHash, value)
+	}
+}
+
+// writeHashLength writes a collection length into a fingerprint hash.
+func writeHashLength(fingerprintHash hash.Hash, length int) {
+	writeHashString(fingerprintHash, strconv.Itoa(length))
 }
 
 // writeHashBytes writes bytes with a separator into a fingerprint hash.

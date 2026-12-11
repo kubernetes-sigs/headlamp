@@ -76,6 +76,51 @@ func TestRunnerValidationAndFingerprints(t *testing.T) {
 	})
 }
 
+// fingerprintOf returns the root fingerprint of a REST config for one namespace.
+func fingerprintOf(config *rest.Config) string {
+	config.Host = "https://cluster.example.com"
+
+	return rootFingerprint(rootConfig{namespaces: []string{"default"}, restConfig: config})
+}
+
+func TestRootFingerprintSeparatesFields(t *testing.T) {
+	t.Run("exec args and env", func(t *testing.T) {
+		asArgs := fingerprintOf(&rest.Config{
+			ExecProvider: &api.ExecConfig{Command: "aws", Args: []string{"AWS_PROFILE", "prod"}},
+		})
+		asEnv := fingerprintOf(&rest.Config{
+			ExecProvider: &api.ExecConfig{
+				Command: "aws",
+				Env:     []api.ExecEnvVar{{Name: "AWS_PROFILE", Value: "prod"}},
+			},
+		})
+
+		assert.NotEqual(t, asArgs, asEnv)
+	})
+
+	t.Run("exec interactive mode", func(t *testing.T) {
+		never := fingerprintOf(&rest.Config{
+			ExecProvider: &api.ExecConfig{Command: "aws", InteractiveMode: api.NeverExecInteractiveMode},
+		})
+		always := fingerprintOf(&rest.Config{
+			ExecProvider: &api.ExecConfig{Command: "aws", InteractiveMode: api.AlwaysExecInteractiveMode},
+		})
+
+		assert.NotEqual(t, never, always)
+	})
+
+	t.Run("impersonation groups and extra", func(t *testing.T) {
+		asGroup := fingerprintOf(&rest.Config{
+			Impersonate: rest.ImpersonationConfig{UserName: "alice", Groups: []string{"devs"}},
+		})
+		asExtra := fingerprintOf(&rest.Config{
+			Impersonate: rest.ImpersonationConfig{UserName: "alice", Extra: map[string][]string{"devs": {}}},
+		})
+
+		assert.NotEqual(t, asGroup, asExtra)
+	})
+}
+
 func TestClusterAPISourceHelpers(t *testing.T) {
 	t.Run("NewClusterAPISource and NewClusterProfileSource", func(t *testing.T) {
 		capi := NewClusterAPISource()
