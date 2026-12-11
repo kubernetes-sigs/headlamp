@@ -119,6 +119,17 @@ func TestRootFingerprintSeparatesFields(t *testing.T) {
 
 		assert.NotEqual(t, asGroup, asExtra)
 	})
+
+	t.Run("impersonation uid", func(t *testing.T) {
+		uid1 := fingerprintOf(&rest.Config{
+			Impersonate: rest.ImpersonationConfig{UserName: "alice", UID: "uid-1"},
+		})
+		uid2 := fingerprintOf(&rest.Config{
+			Impersonate: rest.ImpersonationConfig{UserName: "alice", UID: "uid-2"},
+		})
+
+		assert.NotEqual(t, uid1, uid2)
+	})
 }
 
 func TestClusterAPISourceHelpers(t *testing.T) {

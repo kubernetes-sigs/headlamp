@@ -913,6 +913,7 @@ func writeTLSConfigFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 // writeImpersonateFingerprint writes impersonation settings into the fingerprint hash.
 func writeImpersonateFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 	writeHashString(fingerprintHash, config.Impersonate.UserName)
+	writeHashString(fingerprintHash, config.Impersonate.UID)
 	writeHashStrings(fingerprintHash, config.Impersonate.Groups)
 
 	extraKeys := make([]string, 0, len(config.Impersonate.Extra))
