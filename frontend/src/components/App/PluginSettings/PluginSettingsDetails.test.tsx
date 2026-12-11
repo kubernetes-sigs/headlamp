@@ -1327,6 +1327,57 @@ describe('PluginSettingsDetails metadata', () => {
     expect(screen.getByRole('textbox', { name: 'Constructor Field' })).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'ToString Flag' })).not.toBeChecked();
   });
+
+  it('resolves root $ref chains before rendering controls, required fields, descriptions, and saving', async () => {
+    const onSave = vi.fn();
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{ staleExtra: 'remove-me' }}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  $ref: '#/definitions/settingsAlias',
+                  definitions: {
+                    settingsAlias: { $ref: '#/definitions/settings' },
+                    settings: {
+                      type: 'object',
+                      description: 'Configure referenced plugin settings',
+                      additionalProperties: false,
+                      required: ['endpoint'],
+                      properties: {
+                        endpoint: { $ref: '#/definitions/endpointDef' },
+                      },
+                    },
+                    endpointDef: {
+                      type: 'string',
+                      format: 'uri',
+                      title: 'Service Endpoint',
+                    },
+                  },
+                },
+              },
+            }}
+            onSave={onSave}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByText('Configure referenced plugin settings')).toBeVisible();
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).toBeDisabled();
+
+    const endpoint = screen.getByRole('textbox', { name: /Service Endpoint/ });
+    await userEvent.type(endpoint, 'https://api.example.com');
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    await userEvent.click(saveButton);
+
+    expect(onSave).toHaveBeenCalledWith({ endpoint: 'https://api.example.com' });
+  });
 });
 
 describe('PluginSettingsDetails events', () => {

@@ -16,7 +16,13 @@
 
 import { describe, expect, it } from 'vitest';
 import type { PluginSettingsValidationError } from '../../../settings/pluginSettingsValidation';
-import { createErrorsByField, createValidator, getFieldType } from './PluginSettingsSchemaForm';
+import {
+  createErrorsByField,
+  createValidator,
+  getFieldType,
+  resolveRootSchema,
+  schemaAllowsKey,
+} from './PluginSettingsSchemaForm';
 
 describe('createValidator', () => {
   it.each(['constructor', 'toString'])(
@@ -123,5 +129,46 @@ describe('getFieldType', () => {
     { type: ['integer', 'null', 'string'] },
   ])('leaves ambiguous primitive type arrays unresolved (%j)', field => {
     expect(getFieldType({}, field)).toBeUndefined();
+  });
+});
+
+describe('resolveRootSchema and schemaAllowsKey', () => {
+  it('follows chained root $ref pointers and evaluates allowed keys and custom error messages', () => {
+    const schema = {
+      $ref: '#/definitions/rootAlias',
+      definitions: {
+        rootAlias: { $ref: '#/definitions/settings' },
+        settings: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            endpoint: { $ref: '#/definitions/endpoint' },
+          },
+        },
+        endpoint: {
+          type: 'string',
+          errorMessage: { type: 'Endpoint must be text' },
+        },
+      },
+    };
+
+    expect(resolveRootSchema(schema)).toEqual(schema.definitions.settings);
+    expect(schemaAllowsKey(schema, 'endpoint')).toBe(true);
+    expect(schemaAllowsKey(schema, 'unknown')).toBe(false);
+    expect(
+      createErrorsByField(
+        [
+          {
+            keyword: 'type',
+            instancePath: '/endpoint',
+            schemaPath: '#/definitions/endpoint/type',
+            params: { type: 'string' },
+            message: 'must be string',
+          } as PluginSettingsValidationError,
+        ],
+        schema,
+        message => message
+      ).endpoint
+    ).toBe('Endpoint must be text');
   });
 });

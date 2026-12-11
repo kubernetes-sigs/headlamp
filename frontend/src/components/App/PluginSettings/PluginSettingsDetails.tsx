@@ -40,7 +40,10 @@ import ActionButton from '../../common/ActionButton';
 import { ConfirmDialog } from '../../common/Dialog';
 import ErrorBoundary from '../../common/ErrorBoundary';
 import { SectionBox } from '../../common/SectionBox';
-import PluginSettingsSchemaForm, { schemaAllowsKey } from './PluginSettingsSchemaForm';
+import PluginSettingsSchemaForm, {
+  resolveRootSchema,
+  schemaAllowsKey,
+} from './PluginSettingsSchemaForm';
 import { usePluginDelete } from './usePluginDelete';
 
 // Helper function to open plugin folder in file explorer (Electron only)
@@ -180,10 +183,14 @@ export function PluginSettingsDetailsPure(props: PluginSettingsDetailsPureProps)
     if (!usesSchemaForm) {
       return data;
     }
+    const resolvedRoot =
+      settingsSchema !== undefined ? resolveRootSchema(settingsSchema) : undefined;
     const schemaObject =
-      typeof settingsSchema === 'object' && settingsSchema !== null ? settingsSchema : {};
+      typeof resolvedRoot === 'object' && resolvedRoot !== null ? resolvedRoot : {};
+    const safeEntries =
+      data && typeof data === 'object' && !Array.isArray(data) ? Object.entries(data) : [];
     const result: Record<string, any> = {};
-    for (const [key, value] of Object.entries(data ?? {})) {
+    for (const [key, value] of safeEntries) {
       if (value === undefined) {
         continue;
       }

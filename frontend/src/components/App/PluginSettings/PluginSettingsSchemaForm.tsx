@@ -47,18 +47,29 @@ interface PluginSettingsSchemaFormProps {
   onValidityChange: (valid: boolean) => void;
 }
 
+export function resolveRootSchema(schema: PluginSettingsSchema): PluginSettingsSchema {
+  if (typeof schema === 'boolean') {
+    return schema;
+  }
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    return {};
+  }
+  return resolveSchemaReference(schema, schema);
+}
+
 export function schemaAllowsKey(schema: PluginSettingsSchema, key: string): boolean {
-  if (typeof schema !== 'object' || schema === null) {
-    return schema === true;
+  const resolved = resolveRootSchema(schema);
+  if (typeof resolved !== 'object' || resolved === null) {
+    return resolved === true;
   }
   if (
-    schema.properties &&
-    typeof schema.properties === 'object' &&
-    Object.hasOwn(schema.properties, key)
+    resolved.properties &&
+    typeof resolved.properties === 'object' &&
+    Object.hasOwn(resolved.properties, key)
   ) {
     return true;
   }
-  for (const pattern of Object.keys(schema.patternProperties ?? {})) {
+  for (const pattern of Object.keys(resolved.patternProperties ?? {})) {
     try {
       if (new RegExp(pattern).test(key)) {
         return true;
@@ -81,42 +92,64 @@ function errorField(error: PluginSettingsValidationError): string {
     .replace(/~0/g, '~');
 }
 
-function resolveFieldSchema(
-  schema: Record<string, any>,
-  field: Record<string, any>
-): Record<string, any> {
-  if (!field || typeof field !== 'object') {
+function resolveSchemaReference(
+  document: Record<string, any>,
+  node: unknown
+): PluginSettingsSchema {
+  if (typeof node === 'boolean') {
+    return node;
+  }
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
     return {};
   }
   const references = new Set<string>();
-  let current: any = field;
+  let current: any = node;
 
-  while (current && typeof current === 'object' && typeof current.$ref === 'string') {
+  while (
+    current &&
+    typeof current === 'object' &&
+    !Array.isArray(current) &&
+    typeof current.$ref === 'string'
+  ) {
     if (!current.$ref.startsWith('#/') || references.has(current.$ref)) {
       return {};
     }
     references.add(current.$ref);
-    let target: any = schema;
-    for (const part of current.$ref.slice(2).split('/')) {
-      let decoded: string;
-      try {
-        decoded = decodeURIComponent(part);
-      } catch {
-        decoded = part;
-      }
-      const key = decoded.replace(/~1/g, '/').replace(/~0/g, '~');
+    let decodedFragment: string;
+    try {
+      decodedFragment = decodeURIComponent(current.$ref.slice(1));
+    } catch {
+      return {};
+    }
+    if (!decodedFragment.startsWith('/')) {
+      return {};
+    }
+    let target: any = document;
+    for (const part of decodedFragment.slice(1).split('/')) {
+      const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
       if (!target || typeof target !== 'object' || !Object.hasOwn(target, key)) {
         return {};
       }
       target = target[key];
     }
-    if (!target || typeof target !== 'object') {
+    if (typeof target === 'boolean') {
+      return target;
+    }
+    if (!target || typeof target !== 'object' || Array.isArray(target)) {
       return {};
     }
     current = target;
   }
 
   return current;
+}
+
+function resolveFieldSchema(
+  schema: Record<string, any>,
+  field: Record<string, any>
+): Record<string, any> {
+  const resolved = resolveSchemaReference(schema, field);
+  return typeof resolved === 'object' && resolved !== null ? resolved : {};
 }
 
 function isNullableType(field: Record<string, any>): boolean {
@@ -158,16 +191,17 @@ function acceptsFieldValue(
 }
 
 function schemaErrorMessage(
-  schema: Record<string, any>,
+  document: Record<string, any>,
+  rootSchema: Record<string, any>,
   error: PluginSettingsValidationError
 ): string | undefined {
   const field = errorField(error);
   const rawProperty =
-    field && schema.properties && Object.hasOwn(schema.properties, field)
-      ? schema.properties[field]
+    field && rootSchema.properties && Object.hasOwn(rootSchema.properties, field)
+      ? rootSchema.properties[field]
       : undefined;
-  const target = rawProperty ? resolveFieldSchema(schema, rawProperty) : schema;
-  const message = target?.errorMessage ?? schema.errorMessage;
+  const target = rawProperty ? resolveFieldSchema(document, rawProperty) : rootSchema;
+  const message = target?.errorMessage ?? rootSchema.errorMessage;
   if (typeof message === 'string') {
     return message;
   }
@@ -179,11 +213,17 @@ export function createErrorsByField(
   schema: PluginSettingsSchema,
   translate: (message: string) => string
 ): Record<string, string> {
-  const schemaObject = typeof schema === 'object' && schema !== null ? schema : {};
+  const schemaDocument = typeof schema === 'object' && schema !== null ? schema : {};
+  const resolvedRoot = resolveRootSchema(schema);
+  const rootSchemaObject =
+    typeof resolvedRoot === 'object' && resolvedRoot !== null ? resolvedRoot : {};
   const result: Record<string, string> = Object.create(null);
   for (const error of errors) {
     const field = errorField(error);
-    const message = schemaErrorMessage(schemaObject, error) ?? error.message ?? 'Invalid value';
+    const message =
+      schemaErrorMessage(schemaDocument, rootSchemaObject, error) ??
+      error.message ??
+      'Invalid value';
     result[field] = translate(message);
   }
   return result;
@@ -227,23 +267,31 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
   const { t } = useTranslation(pluginName);
   const { t: tApp } = useAppTranslation();
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
-  const schemaObject = useMemo<Record<string, any>>(
+  const safeData = useMemo<Record<string, any>>(
+    () => (data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
+    [data]
+  );
+  const schemaDocument = useMemo<Record<string, any>>(
     () => (typeof schema === 'object' && schema !== null ? schema : {}),
     [schema]
   );
+  const rootSchema = useMemo<Record<string, any>>(() => {
+    const resolved = resolveRootSchema(schema);
+    return typeof resolved === 'object' && resolved !== null ? resolved : {};
+  }, [schema]);
   const schemaProperties = useMemo<Record<string, any>>(
     () =>
-      schemaObject.properties && typeof schemaObject.properties === 'object'
-        ? schemaObject.properties
+      rootSchema.properties && typeof rootSchema.properties === 'object'
+        ? rootSchema.properties
         : {},
-    [schemaObject]
+    [rootSchema]
   );
   const validator = useMemo(() => createValidator(schema), [schema]);
   const candidateData = useMemo(() => {
     const result: Record<string, any> = {};
-    const allKeys = new Set([...Object.keys(data), ...Object.keys(schemaProperties)]);
+    const allKeys = new Set([...Object.keys(safeData), ...Object.keys(schemaProperties)]);
     for (const name of allKeys) {
-      if (schemaObject.additionalProperties === false && !schemaAllowsKey(schema, name)) {
+      if (rootSchema.additionalProperties === false && !schemaAllowsKey(schema, name)) {
         continue;
       }
       const path = joinSettingsPath('plugins', pluginName, name);
@@ -252,8 +300,8 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
       const adminDefault = getNestedValue(adminSettings.defaults, path);
       const value = adminControlled
         ? resolveSettingValue(path, undefined, undefined, adminSettings).value
-        : Object.hasOwn(data, name) && !clearedFields.has(name)
-        ? data[name]
+        : Object.hasOwn(safeData, name) && !clearedFields.has(name)
+        ? safeData[name]
         : adminDefault !== undefined
         ? adminDefault
         : undefined;
@@ -267,7 +315,7 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
       }
     }
     return result;
-  }, [adminSettings, clearedFields, data, pluginName, schema, schemaObject, schemaProperties]);
+  }, [adminSettings, clearedFields, pluginName, rootSchema, safeData, schema, schemaProperties]);
   const validation = useMemo(() => {
     return validator(candidateData);
   }, [candidateData, validator]);
@@ -299,7 +347,7 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
 
   function update(name: string, value: any) {
     const next: Record<string, any> = {};
-    for (const [key, existing] of Object.entries(data)) {
+    for (const [key, existing] of Object.entries(safeData)) {
       if (key === name && value === undefined) {
         continue;
       }
@@ -342,18 +390,18 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
 
   return (
     <Stack spacing={2} sx={{ p: 1 }}>
-      {schemaObject.description && <Alert severity="info">{t(schemaObject.description)}</Alert>}
+      {rootSchema.description && <Alert severity="info">{t(rootSchema.description)}</Alert>}
       {Object.entries<Record<string, any>>(schemaProperties).map(([name, rawField]) => {
         if (isFieldHidden(name)) {
           return null;
         }
-        const field = resolveFieldSchema(schemaObject, rawField);
+        const field = resolveFieldSchema(schemaDocument, rawField);
         const label = t(field.title ?? name);
         const error = errorsByField[name];
         const disabled = isFieldDisabled(name);
-        const fieldType = getFieldType(schemaObject, rawField);
+        const fieldType = getFieldType(schemaDocument, rawField);
         const isNullable = isNullableType(field);
-        const isRequired = Boolean(schemaObject.required?.includes(name));
+        const isRequired = Boolean(rootSchema.required?.includes(name));
         const fieldValue = Object.hasOwn(effectiveData, name) ? effectiveData[name] : undefined;
         const helperId = `${pluginName}-${name}-helper`;
         if (fieldType === 'boolean' && !isNullable) {
