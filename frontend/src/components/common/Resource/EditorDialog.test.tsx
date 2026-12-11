@@ -15,7 +15,7 @@
  */
 
 import Button from '@mui/material/Button';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
@@ -1252,5 +1252,125 @@ describe('EditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /upload file\/url/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  describe('UploadDialog integration', () => {
+    const uploadYamlFile = async (content: string, name = 'resource.yaml') => {
+      fireEvent.click(screen.getByRole('button', { name: /upload file\/url/i }));
+      const uploadDialog = screen.getByRole('dialog', { name: /upload file\/url/i });
+      const fileInput = uploadDialog.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, { target: { files: [new File([content], name)] } });
+      fireEvent.click(within(uploadDialog).getByRole('button', { name: /^load$/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /upload file\/url/i })).not.toBeInTheDocument();
+      });
+    };
+
+    it('clears a stale parse error, clears markers, and re-enables actions after uploading valid YAML', async () => {
+      vi.useFakeTimers();
+      try {
+        const onEditorChanged = vi.fn();
+        mockLoadAll.mockImplementation((input: string) => {
+          if (input.includes('invalid')) {
+            throw new MockYAMLException('duplicated mapping key', { line: 0, column: 0 });
+          }
+          return [{ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'valid-cm' } }];
+        });
+
+        localStorage.setItem('useSimpleEditor', 'false');
+        renderEditorDialog({ onEditorChanged });
+
+        fireEvent.change(screen.getByRole('textbox', { name: /monaco-code/i }), {
+          target: { value: 'invalid: [' },
+        });
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+
+        expect(screen.getByText(/duplicated mapping key/i)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /dry run/i })).toBeDisabled();
+        expect(screen.getByRole('button', { name: /save & apply/i })).toBeDisabled();
+
+        mockSetModelMarkers.mockClear();
+        const validYaml = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: valid-cm';
+
+        vi.useRealTimers();
+        await uploadYamlFile(validYaml, 'valid-cm.yaml');
+
+        expect(screen.queryByText(/duplicated mapping key/i)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /dry run/i })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /save & apply/i })).toBeEnabled();
+        expect(mockSetModelMarkers).toHaveBeenCalledWith(
+          expect.anything(),
+          'headlamp-yaml-parse',
+          []
+        );
+        expect(onEditorChanged).toHaveBeenLastCalledWith(validYaml);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('validates uploaded YAML and disables actions when the uploaded file is invalid', async () => {
+      mockLoadAll.mockImplementation((input: string) => {
+        if (input.includes('broken')) {
+          throw new MockYAMLException('unexpected end of stream', { line: 0, column: 0 });
+        }
+        return [{ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'ok' } }];
+      });
+
+      renderEditorDialog();
+
+      await uploadYamlFile('broken: [', 'broken.yaml');
+
+      expect(screen.getByText(/unexpected end of stream/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /dry run/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /save & apply/i })).toBeDisabled();
+    });
+
+    it('cancels a pending invalid-code check timer when valid YAML is uploaded', async () => {
+      vi.useFakeTimers();
+      try {
+        mockLoadAll.mockImplementation((input: string) => {
+          if (input.includes('invalid')) {
+            throw new MockYAMLException('bad indentation', { line: 0, column: 0 });
+          }
+          return [{ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'valid-cm' } }];
+        });
+
+        renderEditorDialog();
+
+        // Schedule the 500ms debounced validation for invalid input without letting it fire yet.
+        fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+          target: { value: 'invalid: [' },
+        });
+
+        const validYaml = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: valid-cm';
+        // Read file synchronously via mocked FileReader so fake timers stay active.
+        const readAsTextSpy = vi
+          .spyOn(FileReader.prototype, 'readAsText')
+          .mockImplementation(function (this: FileReader) {
+            Object.defineProperty(this, 'result', { value: validYaml });
+            this.onload?.({ target: this } as ProgressEvent<FileReader>);
+          });
+
+        try {
+          await uploadYamlFile(validYaml, 'valid-cm.yaml');
+        } finally {
+          readAsTextSpy.mockRestore();
+        }
+
+        // Advance past the 500ms debounce window; the cancelled timer must not set an error.
+        act(() => {
+          vi.advanceTimersByTime(600);
+        });
+
+        expect(screen.queryByText(/bad indentation/i)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /dry run/i })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /save & apply/i })).toBeEnabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
