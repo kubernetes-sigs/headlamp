@@ -44,6 +44,7 @@ import type {
   RecursivePartial,
 } from './api/v1/factories';
 import { apiFactory, apiFactoryWithNamespace } from './api/v1/factories';
+import { asQuery } from './api/v1/formatUrl';
 import { useConnectApi, useSelectedClusters } from './api/v1/hooks';
 import type { QueryParameters } from './api/v1/queryParameters';
 import type { ApiError } from './api/v2/ApiError';
@@ -873,7 +874,10 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     // the exact signature as get callbacks.
     const getCallback = onGet as (item: K) => void;
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useConnectApi([this.apiGet(getCallback, name, namespace, onError, opts)]);
+    useConnectApi(
+      [this.apiGet(getCallback, name, namespace, onError, opts)],
+      [name, namespace, opts?.cluster, asQuery(opts?.queryParams)]
+    );
   }
 
   _class() {
