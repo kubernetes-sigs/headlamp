@@ -135,6 +135,8 @@ type Config struct {
 	ServiceAccountTokenPath      string `koanf:"service-account-token-path"`
 	EnableNamespaceDiscovery     bool   `koanf:"enable-namespace-discovery"`
 	OidcAutoLogin                bool   `koanf:"oidc-auto-login"`
+	EnableKubeconfigDownload     bool   `koanf:"enable-kubeconfig-download"`
+	OidcCLIClientID              string `koanf:"oidc-cli-client-id"`
 
 	// Limits of one namespace discovery run (see addNamespaceDiscoveryFlags).
 	NamespaceDiscoveryQPS     float64       `koanf:"namespace-discovery-qps"`
@@ -203,11 +205,31 @@ func (c *Config) validateOIDC() error {
 		logger.Log(logger.LevelWarn, nil, nil, "oidc-skip-tls-verify is set, this is not safe for production")
 	}
 
+	if err := c.validateKubeconfigDownload(); err != nil {
+		return err
+	}
+
 	if err := c.validateOIDCCAFile(); err != nil {
 		return err
 	}
 
 	return c.validateAPIProxy()
+}
+
+// validateKubeconfigDownload limits the kubeconfig download to the modes that
+// use per-user OIDC tokens, because the downloaded kubeconfig authenticates
+// with the user's own token.
+func (c *Config) validateKubeconfigDownload() error {
+	if c.OidcCLIClientID != "" && !c.EnableKubeconfigDownload {
+		return errors.New("--oidc-cli-client-id requires --enable-kubeconfig-download")
+	}
+
+	if c.EnableKubeconfigDownload && !c.InCluster && !c.OidcUseCookie && !c.discoveryEnabled() {
+		return errors.New("--enable-kubeconfig-download is only meant to be used in inCluster mode, " +
+			"with --oidc-use-cookie, or with enabled cluster discovery")
+	}
+
+	return nil
 }
 
 // validateAPIProxy validates the oidc-api-proxy-* configuration options.
@@ -971,6 +993,12 @@ func addOIDCFlags(f *flag.FlagSet) {
 			"default. Preconditions and caveats: "+
 			"https://headlamp.dev/docs/latest/installation/in-cluster/oidc/")
 	f.Bool("oidc-use-pkce", false, "Use PKCE (Proof Key for Code Exchange) for enhanced security in OIDC flow")
+	f.Bool("enable-kubeconfig-download", false,
+		"Let users download a kubeconfig for OIDC clusters that sends kubectl requests through Headlamp "+
+			"with their own OIDC token. Requires the kubelogin kubectl plugin")
+	f.String("oidc-cli-client-id", "",
+		"Public OIDC client ID that kubelogin uses in downloaded kubeconfigs. "+
+			"Defaults to the cluster's OIDC client ID. Requires --enable-kubeconfig-download")
 	f.String("me-username-path", DefaultMeUsernamePath,
 		"Comma separated JMESPath expressions used to read username from the JWT payload")
 	f.String("me-email-path", DefaultMeEmailPath,
