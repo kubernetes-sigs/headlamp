@@ -451,6 +451,92 @@ describe('useKubeObject watch wiring', () => {
     vi.unstubAllGlobals();
   });
 
+  it('resumes a hidden object watch with a name-filtered LIST that can detect deletion', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    mockClusterFetch.mockResolvedValueOnce(mockJsonResponse(watchPod('1')));
+    const hook = renderWatchedPod();
+    onTestFinished(() => {
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      visibility.mockRestore();
+      vi.useRealTimers();
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(hook.result.current.data?.jsonData.metadata.resourceVersion).toBe('1');
+    expect(hook.watch().enabled).toBe(false);
+
+    mockClusterFetch.mockResolvedValueOnce(
+      mockJsonResponse({ items: [], metadata: { resourceVersion: '20' } })
+    );
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+    expect(mockClusterFetch.mock.calls[1][0]).toContain('fieldSelector=metadata.name%3Dmy-pod');
+    expect(hook.result.current.error?.status).toBe(404);
+    expect(hook.watch().enabled).toBe(true);
+    expect(hook.watch().url()).toContain('resourceVersion=20');
+  });
+
+  it.each([true, false])(
+    'resumes without LIST permission and reconciles deletion after connecting (multiplexer=%s)',
+    async multiplexer => {
+      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      vi.useFakeTimers();
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const setVisibility = (state: DocumentVisibilityState) => {
+        visibility.mockReturnValue(state);
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+      };
+      mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
+      const hook = renderWatchedPod();
+      const watch = () => {
+        if (multiplexer) return hook.watch();
+        const request = mockUseWebSockets.mock.calls.at(-1)![0];
+        return { ...request.connections[0], enabled: request.enabled };
+      };
+      onTestFinished(() => {
+        setVisibility('visible');
+        visibility.mockRestore();
+        vi.useRealTimers();
+      });
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(watch().enabled).toBe(true);
+      setVisibility('hidden');
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(watch().enabled).toBe(false);
+
+      mockClusterFetch.mockImplementation(url =>
+        String(url).includes('fieldSelector=')
+          ? Promise.reject(new ApiError('LIST is forbidden', { status: 403 }))
+          : Promise.resolve(mockJsonResponse(watchPod('2')))
+      );
+      setVisibility('visible');
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(hook.result.current.data?.jsonData.metadata.resourceVersion).toBe('2');
+      expect(hook.result.current.error).toBeNull();
+      expect(watch().enabled).toBe(true);
+      expect(multiplexer ? watch().url() : watch().url).toMatch(/resourceVersion=(?:&|$)/);
+
+      // Deletion between the GET and handshake must be caught by reconciliation.
+      mockClusterFetch.mockRejectedValue(new ApiError('Object is missing', { status: 404 }));
+      act(() => watch().onReady());
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(hook.result.current.data).toBeNull();
+      expect(hook.result.current.error?.status).toBe(404);
+      expect(watch().enabled).toBe(true);
+      act(() => watch().onMessage({ type: 'ADDED', object: watchPod('21') }));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(hook.result.current.data?.jsonData.metadata.resourceVersion).toBe('21');
+      expect(hook.result.current.error).toBeNull();
+    }
+  );
+
   describe.each([true, false])('ordered watch reconciliation (multiplexer=%s)', multiplexer => {
     const watchFor = (hook: ReturnType<typeof renderWatchedPod>) => {
       if (multiplexer) return hook.watch();
