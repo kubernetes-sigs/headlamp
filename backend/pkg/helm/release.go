@@ -267,8 +267,11 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 		return
 	}
 
+	// Helm's list only reads the namespace its storage is set up with, and
+	// AllNamespaces doesn't change that. Like `helm list -A`, set the storage up
+	// without a namespace when all namespaces are asked for.
 	namespace := ""
-	if req.Namespace != nil && *req.Namespace != "" {
+	if req.Namespace != nil && *req.Namespace != "" && (req.AllNamespaces == nil || !*req.AllNamespaces) {
 		namespace = *req.Namespace
 	}
 

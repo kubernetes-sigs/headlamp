@@ -1183,6 +1183,93 @@ func TestListRelease(t *testing.T) {
 	})
 }
 
+// newNamespacedSecretsServer serves Helm release secrets from several namespaces,
+// both for one namespace and for all of them.
+func newNamespacedSecretsServer(t *testing.T, rels ...*release.Release) *httptest.Server {
+	t.Helper()
+
+	client := k8sfake.NewClientset()
+
+	for _, rel := range rels {
+		releases := storage.Init(driver.NewSecrets(client.CoreV1().Secrets(rel.Namespace)))
+		require.NoError(t, releases.Create(rel))
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		namespace := ""
+
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = w.Write([]byte(`{"gitVersion":"v1.34.0"}`))
+			return
+		case r.URL.Path == "/api/v1/secrets":
+		case strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/") && strings.HasSuffix(r.URL.Path, "/secrets"):
+			namespace = strings.Split(r.URL.Path, "/")[4]
+		default:
+			http.NotFound(w, r)
+			return
+		}
+
+		list, err := client.CoreV1().Secrets(namespace).List(r.Context(),
+			metav1.ListOptions{LabelSelector: r.URL.Query().Get("labelSelector")})
+		writeJSONOrK8sError(w, http.StatusOK, list, err)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+func TestListReleaseAllNamespaces(t *testing.T) {
+	srv := newNamespacedSecretsServer(t,
+		&release.Release{Name: "web", Namespace: "default", Version: 1, Info: &release.Info{Status: release.StatusDeployed}},
+		&release.Release{
+			Name: "prometheus", Namespace: "monitoring", Version: 1,
+			Info: &release.Info{Status: release.StatusDeployed},
+		},
+	)
+
+	tests := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{name: "one namespace", query: "namespace=default", want: []string{"web"}},
+		{name: "all namespaces", query: "allNamespaces=true", want: []string{"prometheus", "web"}},
+		{
+			name:  "all namespaces with a namespace given",
+			query: "namespace=default&allNamespaces=true",
+			want:  []string{"prometheus", "web"},
+		},
+		{
+			name:  "allNamespaces=false keeps the namespace",
+			query: "namespace=default&allNamespaces=false",
+			want:  []string{"web"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+				"/helm/releases/list?"+tt.query, nil)
+			rr := httptest.NewRecorder()
+			(&Handler{}).ListRelease(clientConfigFor(srv.URL), rr, req)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+			var resp ListReleaseResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+
+			names := make([]string, 0, len(resp.Releases))
+			for _, rel := range resp.Releases {
+				names = append(names, rel.Name)
+			}
+
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
 func TestGetReleaseHandler(t *testing.T) {
 	rel := &release.Release{
 		Name:      "my-release",
