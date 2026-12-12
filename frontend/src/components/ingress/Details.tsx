@@ -64,11 +64,35 @@ export function LinkStringFormat({ url, item, urlPath, pathType }: LinkStringFor
     return <Typography>{url || ''}</Typography>;
   }
 
+  /*
+   * The pathType is not part of the rendered path, so when the caller did not pass
+   * it, look it up from the rules. Scope the lookup to the rules for this row's
+   * host: different hosts may expose the same path with different path types, and
+   * a host-agnostic search would report whichever rule happened to come last.
+   *
+   * getRules() is used rather than spec.rules because it normalizes rules that
+   * carry no http block (which is valid for a networking.k8s.io/v1 Ingress).
+   */
+  const currentPathType =
+    pathType ??
+    item
+      .getRules()
+      .filter(rule => (rule.host || '*') === (url || '*'))
+      .flatMap(rule => rule.http?.paths ?? [])
+      .find(path => path.path === urlPath)?.pathType;
+
   /**
-   * Renders the "path" field as we intentionally supply both a path and url.
+   * Renders the "path" field of a rule without a host. There is nothing to link
+   * to, but the pathType still decides how the path is matched, so show it like
+   * for the other rules.
    */
   if ((url === '*' || !url) && urlPath) {
-    return <Typography>{urlPath}</Typography>;
+    return (
+      <Box style={{ display: 'flex', marginBottom: '5px' }}>
+        <Typography style={{ marginRight: '5px' }}>{urlPath}</Typography>
+        {currentPathType && <Typography>({currentPathType})</Typography>}
+      </Box>
+    );
   } else {
     /*
      * If the ingress does not use tls, then the url should be http
@@ -81,23 +105,6 @@ export function LinkStringFormat({ url, item, urlPath, pathType }: LinkStringFor
        */
       isHttpsUsed(item, url) ? (urlProtocol = 'https://') : (urlProtocol = 'http://');
     }
-
-    /*
-     * The pathType is not part of the rendered path, so when the caller did not pass
-     * it, look it up from the rules. Scope the lookup to the rules for this row's
-     * host: different hosts may expose the same path with different path types, and
-     * a host-agnostic search would report whichever rule happened to come last.
-     *
-     * getRules() is used rather than spec.rules because it normalizes rules that
-     * carry no http block (which is valid for a networking.k8s.io/v1 Ingress).
-     */
-    const currentPathType =
-      pathType ??
-      item
-        .getRules()
-        .filter(rule => (rule.host || '*') === url)
-        .flatMap(rule => rule.http?.paths ?? [])
-        .find(path => path.path === urlPath)?.pathType;
 
     function isValidURL(url: string): boolean {
       try {
