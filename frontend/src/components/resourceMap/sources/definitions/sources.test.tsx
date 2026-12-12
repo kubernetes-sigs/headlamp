@@ -426,6 +426,31 @@ describe('useGetAllSources', () => {
     expect(findGroup(result.current, 'customresource').isEnabledByDefault).toBe(false);
   });
 
+  it('keeps custom resources that share a built-in kind but come from another API group', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({
+      items: [
+        crd('Gateway', 'networking.istio.io', 'gateways'),
+        crd('Gateway', 'gateway.networking.k8s.io', 'gateways'),
+        crd('BackendTrafficPolicy', 'gateway.envoyproxy.io', 'backendtrafficpolicies'),
+        crd('XBackendTrafficPolicy', 'gateway.networking.x-k8s.io', 'xbackendtrafficpolicies'),
+      ],
+    } as unknown as ReturnType<typeof CRD.useList>);
+
+    const { result } = renderHook(() => useGetAllSources());
+    const customResources = findGroup(result.current, 'customresource');
+
+    expect(findLeaf(customResources.sources, 'crd-networking.istio.io/Gateway')).toBeDefined();
+    expect(
+      findLeaf(customResources.sources, 'crd-gateway.envoyproxy.io/BackendTrafficPolicy')
+    ).toBeDefined();
+    expect(
+      findLeaf(customResources.sources, 'crd-gateway.networking.k8s.io/Gateway')
+    ).toBeUndefined();
+    expect(
+      findLeaf(customResources.sources, 'crd-gateway.networking.x-k8s.io/XBackendTrafficPolicy')
+    ).toBeUndefined();
+  });
+
   it('uses stable source identities for representative built-ins', () => {
     const { result } = renderHook(() => useGetAllSources());
 
