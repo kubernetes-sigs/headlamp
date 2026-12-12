@@ -27,7 +27,11 @@ import {
   ResourceTableColumn,
   ResourceTableProps,
 } from '../common/Resource/ResourceTable';
-import { getPrinterColumnTime, getPrinterColumnValue } from './printerColumnValue';
+import {
+  getPrinterColumnNumber,
+  getPrinterColumnTime,
+  getPrinterColumnValue,
+} from './printerColumnValue';
 
 export default function CustomResourceList() {
   const { t } = useTranslation(['glossary', 'translation']);
@@ -167,6 +171,10 @@ function CustomResourceTableInner(
         ...(colSpec.type === 'date' && {
           sort: (a: KubeObject<KubeCRD>, b: KubeObject<KubeCRD>) =>
             getPrinterColumnTime(a, colSpec) - getPrinterColumnTime(b, colSpec),
+        }),
+        ...((colSpec.type === 'integer' || colSpec.type === 'number') && {
+          sort: (a: KubeObject<KubeCRD>, b: KubeObject<KubeCRD>) =>
+            getPrinterColumnNumber(a, colSpec) - getPrinterColumnNumber(b, colSpec),
         }),
       });
     }
