@@ -23,6 +23,7 @@ import { useTheme } from '@mui/material/styles';
 import { TableCellProps } from '@mui/material/TableCell';
 import {
   MRT_Cell,
+  MRT_ColumnFiltersState,
   MRT_FilterFns,
   MRT_Row,
   MRT_SortingFn,
@@ -186,6 +187,11 @@ export interface ResourceTableProps<RowItem> {
    * or undefined to fall back to the default search.
    */
   searchFilter?: (item: RowItem, search: string) => boolean | undefined;
+  /**
+   * When true, the table's column filters are saved to localStorage under
+   * `table_filters.<id>` and restored on the next visit. Requires an id.
+   */
+  persistColumnFilters?: boolean;
   /**
    * When true, the table's default row filtering ignores the global namespace
    * filter, so a stale/unrelated namespace selection elsewhere in the app can't
@@ -396,6 +402,7 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
     errors,
     watchErrors,
     emptyActions,
+    persistColumnFilters,
   } = props;
   const { t } = useTranslation(['glossary', 'translation']);
   const theme = useTheme();
@@ -433,6 +440,10 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
       columns.find(it => typeof it === 'string' && it === DEFAULT_SORT_COLUMN_ID)
       ? [{ id: DEFAULT_SORT_COLUMN_ID, desc: false }]
       : []
+  );
+  const [columnFilters, setColumnFilters] = useLocalStorageState<MRT_ColumnFiltersState>(
+    `table_filters.${id ?? tableId}`,
+    []
   );
 
   // Determine if any item in the current dataset carries a8r.io/owner
@@ -787,6 +798,22 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
     [setSorting]
   );
 
+  const handleColumnFiltersChange = useCallback(
+    (
+      updaterOrValue:
+        | MRT_ColumnFiltersState
+        | ((old: MRT_ColumnFiltersState) => MRT_ColumnFiltersState)
+    ) => {
+      setColumnFilters(old => {
+        if (typeof updaterOrValue === 'function') {
+          return updaterOrValue(old);
+        }
+        return updaterOrValue;
+      });
+    },
+    [setColumnFilters]
+  );
+
   const filterFunc = filterFunction ?? defaultFilterFunc;
 
   // Faceted values build a unique-value map per column across the full dataset.
@@ -812,10 +839,12 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
         state={{
           columnVisibility,
           sorting,
+          ...(persistColumnFilters ? { columnFilters } : {}),
         }}
         reflectInURL={reflectInURL}
         onColumnVisibilityChange={onColumnsVisibilityChange}
         onSortingChange={handleSortingChange}
+        {...(persistColumnFilters ? { onColumnFiltersChange: handleColumnFiltersChange } : {})}
         enableRowActions={enableRowActions}
         renderRowActionMenuItems={renderRowActionMenuItems}
         filterFns={{

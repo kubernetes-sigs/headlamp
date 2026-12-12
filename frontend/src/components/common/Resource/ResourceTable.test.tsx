@@ -273,6 +273,80 @@ describe('ResourceTable Column Visibility', () => {
     });
   });
 
+  it('restores column filters from localStorage when persistColumnFilters is set', () => {
+    localStorage.setItem(
+      'table_filters.test-filter-id',
+      JSON.stringify([{ id: 'name', value: 'nginx' }])
+    );
+
+    const columns = [
+      {
+        id: 'name',
+        label: 'Name',
+        getValue: (item: any) => item.metadata.name,
+      },
+    ];
+
+    renderTable({
+      id: 'test-filter-id',
+      columns,
+      data: mockData,
+      persistColumnFilters: true,
+    });
+
+    expect(lastTablePropsHolder.current.state.columnFilters).toEqual([
+      { id: 'name', value: 'nginx' },
+    ]);
+  });
+
+  it('saves column filter changes to localStorage when persistColumnFilters is set', () => {
+    const columns = [
+      {
+        id: 'name',
+        label: 'Name',
+        getValue: (item: any) => item.metadata.name,
+      },
+    ];
+
+    renderTable({
+      id: 'test-filter-save-id',
+      columns,
+      data: mockData,
+      persistColumnFilters: true,
+    });
+
+    act(() => {
+      lastTablePropsHolder.current.onColumnFiltersChange([{ id: 'name', value: 'bad' }]);
+    });
+
+    expect(JSON.parse(localStorage.getItem('table_filters.test-filter-save-id') ?? '[]')).toEqual([
+      { id: 'name', value: 'bad' },
+    ]);
+  });
+
+  it('does not save or restore column filters when persistColumnFilters is not set', () => {
+    localStorage.setItem(
+      'table_filters.test-filter-off-id',
+      JSON.stringify([{ id: 'name', value: 'nginx' }])
+    );
+
+    const columns = [
+      {
+        id: 'name',
+        label: 'Name',
+        getValue: (item: any) => item.metadata.name,
+      },
+    ];
+
+    renderTable({
+      id: 'test-filter-off-id',
+      columns,
+      data: mockData,
+    });
+
+    expect(lastTablePropsHolder.current.state.columnFilters).toBeUndefined();
+  });
+
   it('disables faceted values when more than 500 rows are loaded', () => {
     const columns = [
       {
