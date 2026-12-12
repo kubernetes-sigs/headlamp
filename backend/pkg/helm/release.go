@@ -285,7 +285,13 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "list_releases"},
 			err, "fetching releases")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+
+		status := http.StatusInternalServerError
+		if apierrors.IsForbidden(err) {
+			status = http.StatusForbidden
+		}
+
+		http.Error(w, err.Error(), status)
 
 		return
 	}
