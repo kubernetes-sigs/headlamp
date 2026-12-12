@@ -159,7 +159,7 @@
   "Pod Selector": "Val av podd",
   "Policy Types": "",
   "Network Policies": "Nätverksprinciper",
-  "Uncordoning node {{name}}…": "Blockerar noden {{name}}...",
+  "Uncordoning node {{name}}…": "Avblockerar noden {{name}}...",
   "Cordoning node {{name}}…": "Blockerar noden {{name}}...",
   "Uncordoned node {{name}}.": "Avblockerad nod {{name}}.",
   "Cordoned node {{name}}.": "Blockerad nod {{name}}.",
