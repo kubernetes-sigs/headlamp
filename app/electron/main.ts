@@ -563,6 +563,10 @@ export class PluginManagerEventListeners {
       const answer = await dialog.showMessageBox(this.window, dialogOptions);
       userChoice = answer.response;
     } catch (error) {
+      if (controller.signal.aborted) {
+        this.setCacheError(identifier, 'INSTALL', 'installation cancelled');
+        return { type: 'error', message: 'Installation cancelled' };
+      }
       console.error('Error during installation process:', error);
       this.setCacheError(
         identifier,
@@ -570,6 +574,11 @@ export class PluginManagerEventListeners {
         'An error occurred during the installation process'
       );
       return { type: 'error', message: 'An error occurred during the installation process' };
+    }
+
+    if (controller.signal.aborted) {
+      this.setCacheError(identifier, 'INSTALL', 'installation cancelled');
+      return { type: 'error', message: 'Installation cancelled' };
     }
 
     console.log('User response:', userChoice);

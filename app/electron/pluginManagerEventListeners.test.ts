@@ -368,4 +368,56 @@ describe('PluginManagerEventListeners', () => {
     });
     expect(lastSentPayload(send).message).not.toBe('waiting for user consent');
   });
+
+  it('keeps install cancelled when CANCEL arrives while consent dialog is open', async () => {
+    const { event, send, window } = createTrustedEvent();
+    new PluginManagerEventListeners(window).setupEventHandlers();
+    const handler = ipcHandlers.get('plugin-manager')!;
+
+    fetchPluginInfo.mockResolvedValueOnce({
+      name: 'pkg',
+      archiveURL: 'https://github.com/example/pkg/releases/download/v1.0.0/pkg.tar.gz',
+    });
+
+    let resolveDialog!: (value: { response: number }) => void;
+    showMessageBox.mockImplementationOnce(
+      () =>
+        new Promise<{ response: number }>(resolve => {
+          resolveDialog = resolve;
+        })
+    );
+
+    handler(
+      event,
+      JSON.stringify({
+        action: 'INSTALL',
+        identifier: 'op-cancel-dialog',
+        URL: 'https://artifacthub.io/api/v1/packages/headlamp/repo/pkg',
+        pluginName: 'pkg',
+      })
+    );
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    handler(event, JSON.stringify({ action: 'CANCEL', identifier: 'op-cancel-dialog' }));
+    expect(lastSentPayload(send)).toMatchObject({
+      identifier: 'op-cancel-dialog',
+      type: 'success',
+      message: 'cancelled',
+    });
+
+    // User clicks "Yes" after CANCEL already arrived.
+    resolveDialog({ response: 0 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(installFromPluginPkg).not.toHaveBeenCalled();
+
+    handler(event, JSON.stringify({ action: 'GET', identifier: 'op-cancel-dialog' }));
+    expect(lastSentPayload(send)).toMatchObject({
+      identifier: 'op-cancel-dialog',
+      type: 'error',
+      message: 'installation cancelled',
+      percentage: 0,
+    });
+  });
 });
