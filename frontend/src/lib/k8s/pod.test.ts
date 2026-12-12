@@ -676,6 +676,17 @@ describe('Pod.getLogs streaming and formatting', () => {
     });
   });
 
+  it('keeps the text before the JSON when prettifying without timestamps', () => {
+    const onLogs = vi.fn();
+    makePod().getLogs('app', onLogs, { prettifyLogs: true, showTimestamps: false });
+    const [, onResults] = vi.mocked(stream).mock.calls[0];
+    onResults(btoa('2025/01/01 12:00:00 order failed {"orderId":42}\n'));
+    expect(onLogs).toHaveBeenLastCalledWith({
+      logs: ['2025/01/01 12:00:00 order failed\n{\n  "orderId": 42\n}\n'],
+      hasJsonLogs: true,
+    });
+  });
+
   it('calls onReconnectStop once on failCb when follow is true', () => {
     const onReconnectStop = vi.fn();
     makePod().getLogs('app', () => {}, { follow: true, onReconnectStop });
