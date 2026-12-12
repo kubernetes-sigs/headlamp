@@ -80,6 +80,27 @@ describe('VolumeSource', () => {
     expect(screen.getByText('fsType: ext4')).toBeInTheDocument();
   });
 
+  // The in-tree Cinder and Quobyte plugins were removed, but the fields are still in the
+  // PersistentVolume API, so volumes created with them can still exist.
+  it.each([
+    ['cinder', { volumeID: 'b1c2d3e4', fsType: 'ext4' }, 'volumeID: b1c2d3e4'],
+    ['quobyte', { registry: 'quobyte.example:7861', volume: 'data' }, 'volume: data'],
+  ])('shows a %s source', (sourceType, source, field) => {
+    const pv = new PersistentVolume({
+      ...BASE_PV,
+      spec: { ...BASE_PV.spec, [sourceType]: source },
+    });
+
+    render(
+      <TestContext>
+        <VolumeSource volume={pv} />
+      </TestContext>
+    );
+
+    expect(screen.getByText(sourceType)).toBeInTheDocument();
+    expect(screen.getByText(field)).toBeInTheDocument();
+  });
+
   it('renders nothing when the volume has no known source', () => {
     const { container } = render(
       <TestContext>
