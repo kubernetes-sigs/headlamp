@@ -16,6 +16,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { onTestFinished, vi } from 'vitest';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
@@ -255,6 +256,62 @@ it('loads nonempty YAML documents from a URL and can clear them', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Clear All' }));
   expect(screen.queryByText('settings')).not.toBeInTheDocument();
   expect(screen.queryByText('credentials')).not.toBeInTheDocument();
+});
+
+it('loads the YAML URL when Enter is pressed instead of submitting the form', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(yaml));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  renderForm();
+  fillProject();
+  await user.click(screen.getByRole('tab', { name: 'Load from URL' }));
+  const urlField = screen.getByLabelText('YAML URL');
+  await user.type(urlField, 'https://example.test/project.yaml');
+
+  // fireEvent returns false when the default action, submitting the form, was prevented.
+  expect(fireEvent.keyDown(urlField, { key: 'Enter' })).toBe(false);
+  // Read-only and not disabled while loading, so the field keeps keyboard focus.
+  expect(urlField).toHaveAttribute('readonly');
+  expect(urlField).toBeEnabled();
+  expect(urlField).toHaveFocus();
+  expect(await screen.findByText('settings')).toBeInTheDocument();
+  expect(screen.getByText('credentials')).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith('https://example.test/project.yaml');
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('does not create the project when Enter is pressed in an empty YAML URL', async () => {
+  const user = userEvent.setup();
+  renderForm();
+  fillProject();
+  const fetch = await loadUrl();
+  const urlField = screen.getByLabelText('YAML URL');
+  await user.clear(urlField);
+  expect(urlField).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+
+  // The loaded resources make the form valid, so submitting it would create the project.
+  expect(fireEvent.keyDown(urlField, { key: 'Enter' })).toBe(false);
+  await user.type(urlField, '{Enter}');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['isComposing', { isComposing: true }],
+  ['keyCode 229', { keyCode: 229 }],
+])('ignores the Enter that confirms IME text in the YAML URL (%s)', async (_, composing) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(yaml));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  renderForm();
+  await user.click(screen.getByRole('tab', { name: 'Load from URL' }));
+  const urlField = screen.getByLabelText('YAML URL');
+  await user.type(urlField, 'https://example.test/pro');
+
+  expect(fireEvent.keyDown(urlField, { key: 'Enter', ...composing })).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(urlField).toBeEnabled();
 });
 
 it.each([
