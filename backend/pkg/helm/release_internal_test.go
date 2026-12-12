@@ -54,11 +54,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/discovery"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -1140,6 +1142,21 @@ func newTestChartRepoHandler(t *testing.T) *Handler {
 		EnvSettings: settings,
 		Cache:       cache.New[interface{}](),
 	}
+}
+
+func TestListReleaseForbidden(t *testing.T) {
+	srv, client := newFakeHelmSecretsServer(t, nil, "dev")
+	defer srv.Close()
+
+	client.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), "", errors.New("cannot list secrets"))
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/helm/releases/list?namespace=default", nil)
+	rr := httptest.NewRecorder()
+	(&Handler{}).ListRelease(clientConfigFor(srv.URL), rr, req)
+	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 }
 
 func TestListRelease(t *testing.T) {
