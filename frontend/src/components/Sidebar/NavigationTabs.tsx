@@ -21,7 +21,12 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router';
-import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
+import {
+  formatClusterPathParam,
+  getCluster,
+  getClusterPrefixedPath,
+  getSelectedClusters,
+} from '../../lib/cluster';
 import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { useTypedSelector } from '../../redux/hooks';
@@ -83,7 +88,7 @@ export default function NavigationTabs() {
         history.push({
           pathname: generateClusterPath(
             getClusterPrefixedPath(item.url),
-            formatClusterPathParam([getCluster()!])
+            formatClusterPathParam(getSelectedClusters())
           ),
         });
       } else if (item.url) {
@@ -108,7 +113,7 @@ export default function NavigationTabs() {
         history.push({
           pathname: generateClusterPath(
             getClusterPrefixedPath(url),
-            formatClusterPathParam([getCluster()!])
+            formatClusterPathParam(getSelectedClusters())
           ),
         });
       } else if (url) {
