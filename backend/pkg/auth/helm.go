@@ -397,5 +397,10 @@ func NewHelmVerificationClient(restConfig *rest.Config) (*kubernetes.Clientset, 
 		return boundedHelmIdentityTransport{base: base}
 	})
 
-	return kubernetes.NewForConfig(config)
+	httpClient, err := kubeconfig.HTTPClientFor(config)
+	if err != nil {
+		return nil, err
+	}
+
+	return kubernetes.NewForConfigAndClient(config, httpClient)
 }

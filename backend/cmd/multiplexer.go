@@ -657,7 +657,7 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 
 	wsURL := createWebSocketURL(config.Host, path, dialQuery)
 
-	tlsConfig, err := rest.TLSConfigFor(config)
+	tlsConfig, err := kubeconfig.TLSConfigFor(config)
 	if err != nil {
 		connection.updateStatusContext(ctx, StateError, err)
 
@@ -727,7 +727,7 @@ func (transport *credentialCaptureTransport) RoundTrip(request *http.Request) (*
 }
 
 func restConfigBearerToken(ctx context.Context, config *rest.Config) (*string, error) {
-	transportConfig, err := config.TransportConfig()
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
 	if err != nil {
 		return nil, fmt.Errorf("building credential transport: %w", err)
 	}

@@ -1863,6 +1863,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			"X-HEADLAMP_BACKEND-TOKEN", "X-Requested-With", "Content-Type",
 			"Authorization", "Forward-To",
 			"KUBECONFIG", "X-HEADLAMP-USER-ID",
+			kubeconfig.RetryExecHeader,
 		})
 		methods := handlers.AllowedMethods([]string{"GET", "POST", "PUT", "HEAD", "DELETE", "PATCH", "OPTIONS"})
 
@@ -1874,6 +1875,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 				"X-Headlamp-Multiplexer-Reconnect",
 				"X-Headlamp-Dynamic-Owner-Retry",
 				"X-Headlamp-Auth-Changed",
+				kubeconfig.ExecAuthErrorHeader,
 				dynamicOwnerSessionHeader,
 				dynamicOwnerSessionExpiresHeader,
 			}),
@@ -4699,6 +4701,10 @@ func clusterMetadata(context *kubeconfig.Context) map[string]interface{} {
 	}
 
 	metadata["presentation"] = context.PublicPresentation()
+
+	if context.HasExecAuth() {
+		metadata["hasExecAuth"] = true
+	}
 
 	return metadata
 }

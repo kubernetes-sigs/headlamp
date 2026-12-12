@@ -17,11 +17,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-//nolint:funlen,gochecknoinits,gocritic,gosec,govet,lll,noctx,staticcheck,wsl_v5 // Preserve the adapted client-go implementation to ease upstream comparison.
+//nolint:funlen,gochecknoinits,gocritic,gosec,govet,lll,staticcheck,wsl_v5 // Preserve the adapted client-go implementation to ease upstream comparison.
 package exec
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -31,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	goruntime "runtime"
 	"strings"
@@ -44,6 +46,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apimachinery/pkg/util/dump"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/pkg/apis/clientauthentication"
 	"k8s.io/client-go/pkg/apis/clientauthentication/install"
 	clientauthenticationv1 "k8s.io/client-go/pkg/apis/clientauthentication/v1"
@@ -186,12 +189,26 @@ func newAuthenticator(c *cache, isTerminalFunc func(int) bool, config *api.ExecC
 		connTracker,
 	)
 
+	if err := ValidatePluginPolicy(config.PluginPolicy); err != nil {
+		return nil, fmt.Errorf("invalid plugin policy: %w", err)
+	}
+
+	allowlistLookup := sets.New[string]()
+	for _, entry := range config.PluginPolicy.Allowlist {
+		if entry.Command != "" {
+			allowlistLookup.Insert(entry.Command)
+		}
+	}
+
 	a := &Authenticator{
-		cmd:                config.Command,
+		cmd:                filepath.Clean(config.Command),
 		args:               config.Args,
 		group:              gv,
 		cluster:            cluster,
 		provideClusterInfo: config.ProvideClusterInfo,
+
+		allowlistLookup:  allowlistLookup,
+		execPluginPolicy: config.PluginPolicy,
 
 		installHint: config.InstallHint,
 		sometimes: &sometimes{
@@ -259,6 +276,9 @@ type Authenticator struct {
 	cluster            *clientauthentication.Cluster
 	provideClusterInfo bool
 
+	allowlistLookup  sets.Set[string]
+	execPluginPolicy api.PluginPolicy
+
 	// Used to avoid log spew by rate limiting install hint printing. We didn't do
 	// this by interval based rate limiting alone since that way may have prevented
 	// the install hint from showing up for kubectl users.
@@ -282,6 +302,8 @@ type Authenticator struct {
 	mu          sync.Mutex
 	cachedCreds *credentials
 	exp         time.Time
+	pausedErr   error
+	inFlight    *authFlight
 
 	// getCert makes Authenticator.cert comparable to support TLS config caching
 	getCert *transport.GetCertHolder
@@ -348,7 +370,7 @@ func (r *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get("Authorization") != "" {
 		return r.base.RoundTrip(req)
 	}
-	creds, err := r.a.getCreds()
+	creds, err := r.a.getCredsContext(req.Context())
 	if err != nil {
 		return nil, fmt.Errorf("getting credentials: %w", err)
 	}
@@ -361,7 +383,8 @@ func (r *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if res.StatusCode == http.StatusUnauthorized {
-		if err := r.a.maybeRefreshCreds(creds); err != nil {
+		if err := r.a.maybeRefreshCredsContext(req.Context(), creds); err != nil {
+			refreshTrackerFromContext(req.Context()).MarkFailed()
 			klog.Errorf("refreshing credentials: %v", err)
 		}
 	}
@@ -384,42 +407,13 @@ func (a *Authenticator) cert() (*tls.Certificate, error) {
 }
 
 func (a *Authenticator) getCreds() (*credentials, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if a.cachedCreds != nil && !a.credsExpired() {
-		return a.cachedCreds, nil
-	}
-
-	if err := a.refreshCredsLocked(); err != nil {
-		return nil, err
-	}
-
-	return a.cachedCreds, nil
+	return a.getCredsContext(context.Background())
 }
 
-// maybeRefreshCreds executes the plugin to force a rotation of the
-// credentials, unless they were rotated already.
-func (a *Authenticator) maybeRefreshCreds(creds *credentials) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	// Since we're not making a new pointer to a.cachedCreds in getCreds, no
-	// need to do deep comparison.
-	if creds != a.cachedCreds {
-		// Credentials already rotated.
-		return nil
-	}
-
-	return a.refreshCredsLocked()
-}
-
-// refreshCredsLocked executes the plugin and reads the credentials from
-// stdout. It must be called while holding the Authenticator's mutex.
-func (a *Authenticator) refreshCredsLocked() error {
+func (a *Authenticator) prepareCommandLocked(cmdCtx context.Context) (*exec.Cmd, *bytes.Buffer, error) {
 	interactive, err := a.interactiveFunc()
 	if err != nil {
-		return fmt.Errorf("exec plugin cannot support interactive mode: %w", err)
+		return nil, nil, fmt.Errorf("exec plugin cannot support interactive mode: %w", err)
 	}
 
 	cred := &clientauthentication.ExecCredential{
@@ -434,12 +428,15 @@ func (a *Authenticator) refreshCredsLocked() error {
 	env := append(a.environ(), a.env...)
 	data, err := runtime.Encode(codecs.LegacyCodec(a.group), cred)
 	if err != nil {
-		return fmt.Errorf("encode ExecCredentials: %w", err)
+		return nil, nil, fmt.Errorf("encode ExecCredentials: %w", err)
 	}
 	env = append(env, fmt.Sprintf("%s=%s", execInfoEnv, data))
 
 	stdout := &bytes.Buffer{}
-	cmd := exec.Command(a.cmd, a.args...)
+	cmd := exec.CommandContext(cmdCtx, a.cmd, a.args...)
+	if err := a.updateCommandAndCheckAllowlistLocked(cmd); err != nil {
+		return nil, nil, err
+	}
 	cmd.Env = env
 	cmd.Stderr = a.stderr
 	cmd.Stdout = stdout
@@ -452,13 +449,12 @@ func (a *Authenticator) refreshCredsLocked() error {
 		cmd.SysProcAttr = GetSysProcAttr()
 	}
 
-	err = cmd.Run()
-	// incrementCallsMetric(err)
-	if err != nil {
-		return a.wrapCmdRunErrorLocked(err)
-	}
+	return cmd, stdout, nil
+}
 
-	_, gvk, err := codecs.UniversalDecoder(a.group).Decode(stdout.Bytes(), nil, cred)
+func (a *Authenticator) commitExecOutputLocked(rawStdout []byte) error {
+	cred := &clientauthentication.ExecCredential{}
+	_, gvk, err := codecs.UniversalDecoder(a.group).Decode(rawStdout, nil, cred)
 	if err != nil {
 		return fmt.Errorf("decoding stdout: %w", err)
 	}
@@ -522,6 +518,21 @@ func (a *Authenticator) refreshCredsLocked() error {
 	// }
 	// expirationMetrics.set(a, expiry)
 	return nil
+}
+
+// refreshCredsLocked executes the plugin and reads the credentials from
+// stdout. It must be called while holding the Authenticator's mutex.
+func (a *Authenticator) refreshCredsLocked() error {
+	cmd, stdout, err := a.prepareCommandLocked(context.Background())
+	if err != nil {
+		return err
+	}
+
+	if err := cmd.Run(); err != nil {
+		return a.wrapCmdRunErrorLocked(err)
+	}
+
+	return a.commitExecOutputLocked(stdout.Bytes())
 }
 
 // wrapCmdRunErrorLocked pulls out the code to construct a helpful error message
