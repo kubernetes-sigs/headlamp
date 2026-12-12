@@ -164,7 +164,7 @@
   "Uncordoned node {{name}}.": "Przywrócono węzeł {{name}} do planowania.",
   "Cordoned node {{name}}.": "Węzeł {{name}} wyłączony z planowania.",
   "Failed to uncordon node {{name}}.": "Nie można przywrócić węzła {{name}} do planowania.",
-  "Failed to cordon node {{name}}.": "Nie można przywrócić węzła {{name}} do planowania.",
+  "Failed to cordon node {{name}}.": "Nie można wyłączyć węzła {{name}} z planowania.",
   "Uncordon node {{name}} cancelled.": "Anulowano przywracanie węzła {{name}} do planowania.",
   "Cordon node {{name}} cancelled.": "Anulowano wyłączenie węzła {{name}} z planowania.",
   "Draining node {{name}}…": "Trwa opróżnianie węzła {{name}}...",
