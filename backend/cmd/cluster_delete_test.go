@@ -499,7 +499,7 @@ func TestDeleteClusterSerializesWithImportThroughSymlink(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
 
-	lock := flock.New(configPath + ".lock")
+	lock := flock.New(configPath + ".headlamp.lock")
 	require.NoError(t, lock.Lock())
 
 	var wg sync.WaitGroup

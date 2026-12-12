@@ -73,7 +73,7 @@ func TestWriteToFile(t *testing.T) {
 	err = os.Remove("./test_data/config")
 	require.NoError(t, err)
 
-	err = os.Remove("./test_data/config.lock")
+	err = os.Remove("./test_data/config.headlamp.lock")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		require.NoError(t, err)
 	}
@@ -361,7 +361,7 @@ func TestRemoveContextFromFile(t *testing.T) {
 	err = os.Remove("./test_data/config_copy")
 	require.NoError(t, err)
 
-	err = os.Remove("./test_data/config_copy.lock")
+	err = os.Remove("./test_data/config_copy.headlamp.lock")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		require.NoError(t, err)
 	}
@@ -379,7 +379,8 @@ func TestRemoveContextFromFile_NonExistentContext(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, os.Remove("./test_data/config_copy_nonexistent"))
 
-		if err := os.Remove("./test_data/config_copy_nonexistent.lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove("./test_data/config_copy_nonexistent.headlamp.lock")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			require.NoError(t, err)
 		}
 	})
@@ -391,4 +392,72 @@ func TestRemoveContextFromFile_NonExistentContext(t *testing.T) {
 func TestRemoveContextFromFile_EmptyPath(t *testing.T) {
 	err := kubeconfig.RemoveContextFromFile("some-context", "")
 	require.ErrorContains(t, err, "kubeconfig path is empty")
+}
+
+const twoContextsConf = `apiVersion: v1
+kind: Config
+clusters:
+- name: c1
+  cluster:
+    server: https://127.0.0.1:6443
+- name: c2
+  cluster:
+    server: https://127.0.0.1:6444
+users:
+- name: u1
+  user:
+    token: test
+contexts:
+- name: ctx1
+  context:
+    cluster: c1
+    user: u1
+- name: ctx2
+  context:
+    cluster: c2
+    user: u1
+current-context: ctx1
+`
+
+// kubectl saves the kubeconfig through clientcmd.ModifyConfig, which refuses
+// to write while "<kubeconfig>.lock" exists. Headlamp's writes must not leave
+// that file behind, or commands like "kubectl config use-context" fail with
+// "file exists" until the user deletes it.
+func TestKubeconfigWritesDoNotBlockKubectl(t *testing.T) {
+	edits := map[string]func(t *testing.T, path string){
+		"ModifyConfigFile": func(t *testing.T, path string) {
+			require.NoError(t, kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+				config.Contexts["ctx1"].Namespace = "dev"
+				return nil
+			}))
+		},
+		"RemoveContextFromFile": func(t *testing.T, path string) {
+			require.NoError(t, kubeconfig.RemoveContextFromFile("ctx1", path))
+		},
+		"WriteToFile": func(t *testing.T, path string) {
+			conf, err := clientcmd.Load([]byte(clusterConf))
+			require.NoError(t, err)
+			require.NoError(t, kubeconfig.WriteToFile(*conf, filepath.Dir(path)))
+		},
+	}
+
+	for name, edit := range edits {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			require.NoError(t, os.WriteFile(path, []byte(twoContextsConf), 0o600))
+
+			edit(t, path)
+
+			_, err := os.Stat(path + ".lock")
+			assert.ErrorIs(t, err, os.ErrNotExist, "client-go's lock file was left behind")
+
+			// The same write "kubectl config use-context ctx2" does.
+			config, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+
+			config.CurrentContext = "ctx2"
+			require.NoError(t, clientcmd.ModifyConfig(
+				&clientcmd.ClientConfigLoadingRules{ExplicitPath: path}, *config, true))
+		})
+	}
 }

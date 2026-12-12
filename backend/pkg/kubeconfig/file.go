@@ -62,15 +62,21 @@ func withKubeConfigLocks(paths string, action func() error) error {
 	return action()
 }
 
-// lockKubeConfigFile acquires an exclusive file lock on configPath + ".lock",
-// blocking up to the deadline in ctx. It returns whether the lock was acquired,
-// the flock handle (so the caller can unlock), and any error.
+// kubeConfigLockSuffix is added to a kubeconfig path to get the file Headlamp
+// takes its flock on. It can't be ".lock": client-go (so kubectl too) treats an
+// existing "<kubeconfig>.lock" as a lock someone else holds, and a flock file
+// stays on disk after Unlock, so kubectl couldn't write the kubeconfig anymore.
+const kubeConfigLockSuffix = ".headlamp.lock"
+
+// lockKubeConfigFile acquires an exclusive file lock on configPath +
+// kubeConfigLockSuffix, blocking up to the deadline in ctx. It returns whether
+// the lock was acquired, the flock handle (so the caller can unlock), and any error.
 func lockKubeConfigFile(ctx context.Context, configPath string) (bool, *flock.Flock, error) {
 	if configPath == "" {
 		return false, nil, fmt.Errorf("kubeconfig path is empty")
 	}
 
-	lockPath := configPath + ".lock"
+	lockPath := configPath + kubeConfigLockSuffix
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLockContext(ctx, time.Second)
 
