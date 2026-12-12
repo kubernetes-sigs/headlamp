@@ -53,7 +53,7 @@ class ValidatingWebhookConfiguration extends KubeObject<KubeValidatingWebhookCon
     const baseObject = super.getBaseObject() as KubeValidatingWebhookConfiguration;
     baseObject.webhooks = [
       {
-        admissionReviewVersions: [],
+        admissionReviewVersions: ['v1'],
         clientConfig: {
           caBundle: '',
           service: {
