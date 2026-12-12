@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp/syntax"
 	"strings"
 	"sync"
 	"time"
@@ -252,13 +253,28 @@ func getReleases(req ListReleaseRequest, config *action.Configuration) ([]*relea
 	return listClient.Run()
 }
 
-func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
-	// Parse request
+// decodeListReleaseRequest also checks the filter, because Helm only compiles it
+// after it has reached the cluster.
+func decodeListReleaseRequest(r *http.Request) (ListReleaseRequest, error) {
 	var req ListReleaseRequest
 
 	decoder := schema.NewDecoder()
+	if err := decoder.Decode(&req, r.URL.Query()); err != nil {
+		return req, err
+	}
 
-	err := decoder.Decode(&req, r.URL.Query())
+	if req.Filter != nil {
+		if _, err := syntax.Parse(*req.Filter, syntax.Perl); err != nil {
+			return req, err
+		}
+	}
+
+	return req, nil
+}
+
+func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
+	// Parse request
+	req, err := decodeListReleaseRequest(r)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "list_releases"},
 			err, "parsing request")
