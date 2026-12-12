@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
@@ -66,5 +66,60 @@ describe('PureAlertNotification', () => {
     // interval would still be 10s and this advance would see no new call.
     await act(async () => await vi.advanceTimersByTimeAsync(5000));
     expect(checkerFunction).toHaveBeenCalledTimes(3);
+  });
+
+  it('calls onRetry when the user clicks Try Again instead of falling back to background checker', async () => {
+    const checkerFunction = vi.fn().mockRejectedValue(new Error('exec paused'));
+    const onRetry = vi.fn().mockResolvedValue({});
+
+    await act(async () => {
+      render(
+        <TestContext>
+          <PureAlertNotification checkerFunction={checkerFunction} onRetry={onRetry} />
+        </TestContext>
+      );
+    });
+
+    await act(async () => await vi.advanceTimersByTimeAsync(5000));
+    expect(checkerFunction).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+
+    const tryAgainButton = screen.getByRole('button', { name: 'Try Again' });
+    await act(async () => {
+      fireEvent.click(tryAgainButton);
+      await Promise.resolve();
+    });
+
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(checkerFunction).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the error banner immediately when headlamp-credentials-changed fires for the active cluster', async () => {
+    const checkerFunction = vi.fn().mockRejectedValue(new Error('exec paused'));
+
+    await act(async () => {
+      render(
+        <TestContext>
+          <PureAlertNotification checkerFunction={checkerFunction} />
+        </TestContext>
+      );
+    });
+
+    await act(async () => await vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', { detail: { cluster: 'other-cluster' } })
+      );
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', { detail: { cluster: 'test-cluster' } })
+      );
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

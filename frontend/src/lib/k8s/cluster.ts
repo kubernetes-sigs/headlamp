@@ -63,6 +63,8 @@ export interface Cluster {
   meta_data?: {
     /** Human-readable name and fields to show for the connection. */
     presentation?: ConnectionPresentation;
+    /** Whether authentication is backed by a kubeconfig exec credential plugin. */
+    hasExecAuth?: boolean;
     [key: string]: any;
   };
   useToken?: boolean;

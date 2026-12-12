@@ -1144,6 +1144,19 @@ describe('apiProxy', () => {
         );
       }
     );
+
+    it('sends X-Headlamp-Retry-Exec header only when retryExec is enabled', async () => {
+      nock.cleanAll();
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}${apiPath}`, { spec: specDefault })
+        .matchHeader('X-Headlamp-Retry-Exec', 'true')
+        .reply(200, mockResponse);
+
+      const response = await apiProxy.testAuth(clusterName, undefined, undefined, {
+        retryExec: true,
+      });
+      expect(response).toEqual(mockResponse);
+    });
   });
 
   describe('getClusterUserInfo', () => {
@@ -1236,6 +1249,16 @@ describe('apiProxy', () => {
         await expect(apiProxy.testClusterHealth(clusterName)).rejects.toThrow(errorResponse.error);
       }
     );
+
+    it('sends X-Headlamp-Retry-Exec header on manual health retry when retryExec is true', async () => {
+      nock.cleanAll();
+      nock(baseApiUrl)
+        .get(`/clusters/${clusterName}${apiPath}`)
+        .matchHeader('X-Headlamp-Retry-Exec', 'true')
+        .reply(200, 'ok', { 'content-type': 'text/plain' });
+
+      await apiProxy.testClusterHealth(clusterName, { retryExec: true });
+    });
   });
 
   describe('setCluster, deleteCluster', () => {

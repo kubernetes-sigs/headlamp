@@ -150,14 +150,19 @@ interface AuthRouteProps {
 
 export function getAuthRedirectRoute(
   currentCluster: string | null,
-  clusterConf: { auth_type?: string; uses_service_account_token?: boolean } | null,
+  clusterConf: {
+    auth_type?: string;
+    uses_service_account_token?: boolean;
+    meta_data?: { hasExecAuth?: boolean };
+  } | null,
   isError: boolean,
-  isExplicitAuthError: boolean
+  isExplicitAuthError: boolean,
+  isExecAuthError = false
 ) {
   if (!currentCluster) {
     return 'chooser';
   }
-  if (clusterConf?.auth_type === 'oidc') {
+  if (clusterConf?.auth_type === 'oidc' || clusterConf?.meta_data?.hasExecAuth || isExecAuthError) {
     return 'login';
   }
   if (isError && isExplicitAuthError && !clusterConf?.uses_service_account_token) {
@@ -207,7 +212,8 @@ export function AuthRoute(props: AuthRouteProps) {
     currentCluster,
     clusterConf,
     query.isError,
-    isExplicitAuthError
+    isExplicitAuthError,
+    Boolean(authError?.isExecAuthError)
   );
 
   function getRenderer({ location }: RouteProps) {

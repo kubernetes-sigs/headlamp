@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearExecAuthNotification, registerIdentityQueryClient } from '../../../queryClient';
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
 
@@ -336,5 +338,44 @@ describe('clusterRequest failure handling', () => {
     );
 
     await expect(clusterRequest('/version')).resolves.toEqual({ gitVersion: 'v1.31.0' });
+  });
+
+  it('marks isExecAuthError and notifies auth query unless skipExecAuthInvalidation is set', async () => {
+    const client = new QueryClient();
+    registerIdentityQueryClient(client);
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    window.history.pushState({}, '', '/c/exec-cluster/pods');
+    clearExecAuthNotification();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message: 'exec plugin failed' }), {
+            status: 401,
+            headers: { 'X-Headlamp-Exec-Auth-Error': 'true' },
+          })
+        )
+      )
+    );
+
+    const skippedErr: ApiError = await clusterRequest('/healthz', {
+      cluster: 'exec-cluster',
+      skipExecAuthInvalidation: true,
+    }).catch(e => e);
+    expect(skippedErr.isExecAuthError).toBe(true);
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    const err: ApiError = await clusterRequest('/healthz', {
+      cluster: 'exec-cluster',
+    }).catch(e => e);
+    expect(err.isExecAuthError).toBe(true);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['auth', 'exec-cluster'],
+      exact: true,
+    });
+
+    clearExecAuthNotification();
+    window.history.pushState({}, '', '/');
   });
 });

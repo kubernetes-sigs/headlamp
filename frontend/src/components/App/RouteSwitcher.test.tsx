@@ -208,4 +208,73 @@ describe('RouteSwitcher', () => {
       });
     }
   );
+
+  it('routes exec auth failures to login instead of token even when auth_type is empty', async () => {
+    expect(getAuthRedirectRoute('cluster-a', { auth_type: '' }, true, true, false)).toBe('token');
+    expect(
+      getAuthRedirectRoute(
+        'cluster-a',
+        { auth_type: '', meta_data: { hasExecAuth: true } },
+        true,
+        true,
+        false
+      )
+    ).toBe('login');
+    expect(getAuthRedirectRoute('cluster-a', { auth_type: '' }, true, true, true)).toBe('login');
+
+    const error = Object.assign(new Error('exec plugin failed'), {
+      status: 401,
+      isExecAuthError: true,
+    });
+    store.dispatch({
+      type: 'config/setConfig',
+      payload: {
+        clusters: {
+          'cluster-a': {
+            name: 'cluster-a',
+            auth_type: '',
+            meta_data: { hasExecAuth: true },
+          } as any,
+        },
+      },
+    });
+    vi.mocked(getCluster).mockReturnValue('cluster-a');
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({
+      'cluster-a': {
+        name: 'cluster-a',
+        auth_type: '',
+        meta_data: { hasExecAuth: true },
+      } as any,
+    });
+    vi.mocked(testAuthWithRetry).mockRejectedValue(error);
+    window.history.pushState({}, '', '/c/cluster-a/workloads');
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/c/cluster-a/workloads']}>
+            <CurrentPath />
+            <AuthRoute
+              path="/c/:cluster/workloads"
+              sidebar={null}
+              requiresAuth
+              requiresCluster={false}
+              requiresToken={() => true}
+            >
+              <div>Protected content</div>
+            </AuthRoute>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('current-route')).toHaveTextContent(/\/login$/);
+    });
+  });
 });

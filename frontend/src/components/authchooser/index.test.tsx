@@ -607,4 +607,101 @@ describe('AuthChooser component', () => {
     fireEvent.keyDown(backBtn, { key: 'Enter', repeat: true });
     expect(handleBackButtonPress).toHaveBeenCalledTimes(3);
   });
+
+  it('keeps hasExecAuth clusters on AuthChooser and sends retryExec on Try Again', async () => {
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'test-cluster': {
+            name: 'test-cluster',
+            auth_type: '',
+            meta_data: { hasExecAuth: true },
+          } as any,
+        },
+        oidcAutoLogin: false,
+      })
+    );
+
+    const execErr: any = new Error('exec credential authentication failed');
+    execErr.status = 401;
+    execErr.isExecAuthError = true;
+    vi.mocked(testAuth).mockRejectedValueOnce(execErr);
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <Route path="/auth">
+                <AuthChooser />
+              </Route>
+              <Route path="/token">
+                <div>Token Page</div>
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'translation|Try Again' })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Token Page')).not.toBeInTheDocument();
+
+    vi.mocked(testAuth).mockClear();
+    vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
+
+    await waitFor(() => {
+      expect(vi.mocked(testAuth)).toHaveBeenCalledWith('test-cluster', undefined, undefined, {
+        retryExec: true,
+      });
+    });
+  });
+
+  it('sets oidc-login-attempted before setting window.location.href on oidcAutoLogin', async () => {
+    let attemptedWhenNavigated: string | null = null;
+    let hrefValue = '';
+    Object.defineProperty(window, 'location', {
+      value: {
+        ...originalLocation,
+        get href() {
+          return hrefValue;
+        },
+        set href(nextHref: string) {
+          attemptedWhenNavigated = sessionStorage.getItem('oidc-login-attempted.test-cluster');
+          hrefValue = nextHref;
+        },
+        search: '',
+        pathname: '',
+        origin: 'http://localhost:3000',
+      },
+      writable: true,
+      configurable: true,
+    });
+
+    const err401: any = new Error('Unauthorized');
+    err401.status = 401;
+    vi.mocked(testAuth).mockRejectedValueOnce(err401);
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <Route path="/auth">
+                <AuthChooser />
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(hrefValue).toContain('oidc?dt=');
+    });
+    expect(attemptedWhenNavigated).toBe('true');
+  });
 });
