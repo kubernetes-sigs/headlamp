@@ -30,9 +30,31 @@ import {
 import { getPrinterColumnTime, getPrinterColumnValue } from './printerColumnValue';
 
 export default function CustomResourceList() {
-  const { t } = useTranslation(['glossary', 'translation']);
   const { crd: crdName } = useParams<{ crd: string }>();
-  const [crd, error] = CRD.useGet(crdName);
+  const clusters = useSelectedClusters();
+  return <CustomResourceListFromClusters crdName={crdName} clusters={clusters} />;
+}
+
+function CustomResourceListFromClusters({
+  crdName,
+  clusters,
+}: {
+  crdName: string;
+  clusters: string[];
+}) {
+  const { t } = useTranslation(['glossary', 'translation']);
+  const [crd, error] = CRD.useGet(crdName, undefined, { cluster: clusters[0] });
+
+  // The sidebar lists CRDs from every selected cluster, so this one may be on a later cluster only.
+  if (!crd && error?.status === 404 && clusters.length > 1) {
+    return (
+      <CustomResourceListFromClusters
+        key={clusters[1]}
+        crdName={crdName}
+        clusters={clusters.slice(1)}
+      />
+    );
+  }
 
   if (!crd && !error) {
     return <Loader title={t('translation|Loading custom resource definition')} />;
