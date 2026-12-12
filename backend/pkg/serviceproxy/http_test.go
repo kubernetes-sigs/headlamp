@@ -20,6 +20,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,6 +152,111 @@ func TestHTTPGetStream(t *testing.T) {
 				t.Errorf("HTTPGetStream() X-Content-Type-Options = %q, want nosniff", got)
 			}
 		})
+	}
+}
+
+func TestHTTPGetStreamRejectsCrossOriginRedirects(t *testing.T) {
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		for _, target := range []string{"host", "port", "scheme", "scheme-relative", "after same-origin redirect"} {
+			t.Run(http.StatusText(status)+"/"+target, func(t *testing.T) {
+				testHTTPGetStreamCrossOriginRedirect(t, status, target)
+			})
+		}
+	}
+}
+
+func testHTTPGetStreamCrossOriginRedirect(t *testing.T, status int, target string) {
+	t.Helper()
+
+	var targetRequests atomic.Int32
+
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetRequests.Add(1)
+
+		_, _ = w.Write([]byte("metadata-secret"))
+	}))
+	t.Cleanup(other.Close)
+
+	service := httptest.NewUnstartedServer(nil)
+
+	service.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/secret" {
+			targetRequests.Add(1)
+
+			_, _ = w.Write([]byte("metadata-secret"))
+
+			return
+		}
+
+		location := other.URL + "/latest/meta-data"
+
+		switch target {
+		case "host":
+			location = strings.Replace(service.URL, "127.0.0.1", "localhost", 1) + "/secret"
+		case "scheme":
+			location = strings.Replace(service.URL, "http:", "https:", 1) + "/secret"
+		case "scheme-relative":
+			location = strings.TrimPrefix(location, "http:")
+		case "after same-origin redirect":
+			if r.URL.Path == "/health" {
+				location = "/next"
+			}
+		}
+
+		http.Redirect(w, r, location, status)
+	})
+	service.Start()
+	t.Cleanup(service.Close)
+
+	w := httptest.NewRecorder()
+
+	err := serviceproxy.HTTPGetStream(context.Background(), service.URL+"/health", w)
+	if err == nil || !strings.Contains(err.Error(), "redirect target must use the service origin") {
+		t.Errorf("HTTPGetStream() error = %v, want cross-origin redirect error", err)
+	}
+
+	if got := targetRequests.Load(); got != 0 {
+		t.Errorf("redirect target received %d requests, want 0", got)
+	}
+
+	if w.Body.Len() != 0 {
+		t.Errorf("HTTPGetStream() forwarded a blocked response: %q", w.Body.String())
+	}
+}
+
+func TestHTTPGetStreamSameOriginRedirects(t *testing.T) {
+	service := httptest.NewUnstartedServer(nil)
+
+	service.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			http.Redirect(w, r, "next", http.StatusFound)
+		case "/next":
+			http.Redirect(w, r, service.URL+"/result", http.StatusTemporaryRedirect)
+		case "/result":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		}
+	})
+	service.Start()
+	t.Cleanup(service.Close)
+
+	w := httptest.NewRecorder()
+	if err := serviceproxy.HTTPGetStream(context.Background(), service.URL+"/health", w); err != nil {
+		t.Fatalf("HTTPGetStream() error = %v", err)
+	}
+
+	if w.Code != http.StatusAccepted || w.Body.String() != `{"status":"ok"}` ||
+		w.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("unexpected redirected response: status %d, headers %v, body %q", w.Code, w.Header(), w.Body.String())
+	}
+
+	err := serviceproxy.HTTPGetStream(context.Background(), service.URL+"/loop", httptest.NewRecorder())
+	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+		t.Fatalf("HTTPGetStream() error = %v, want redirect limit error", err)
 	}
 }
 
