@@ -18,6 +18,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { resetDiscoveredNamespaces } from '../helpers/clusterSettings';
 import store from '../redux/stores/store';
 import { setClusterSettings } from '../settings/adminSettingsSlice';
+import type { ApiError } from './k8s/api/v2/ApiError';
 
 /**
  * Determines whether React Query should retry a failed query.
@@ -28,6 +29,10 @@ import { setClusterSettings } from '../settings/adminSettingsSlice';
  * permanent HTTP 4xx errors other than 408 and 429, or after three failures.
  */
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if ((error as ApiError | null | undefined)?.isExecAuthError) {
+    return false;
+  }
+
   const status =
     error !== null &&
     typeof error === 'object' &&
@@ -270,11 +275,65 @@ if (identityResetChannel) {
   };
 }
 
+const lastExecAuthNotificationAt = new Map<string, number>();
+const EXEC_AUTH_NOTIFY_COOLDOWN_MS = 3000;
+
+/**
+ * Clears any pending exec-auth error deduplication state for a cluster after recovery.
+ */
+export function clearExecAuthNotification(cluster?: string) {
+  if (cluster) {
+    lastExecAuthNotificationAt.delete(cluster);
+  } else {
+    lastExecAuthNotificationAt.clear();
+  }
+}
+
+/**
+ * Notifies active cluster routes when an exec credential plugin authentication failure
+ * pauses automatic refreshes, so mounted views transition cleanly to the auth chooser.
+ */
+export function notifyExecAuthError(cluster?: string) {
+  if (!cluster) {
+    return;
+  }
+
+  if (typeof window !== 'undefined') {
+    const pathname = window.location?.pathname ?? '';
+    if (
+      pathname === '/' ||
+      pathname.endsWith('/login') ||
+      pathname.endsWith('/token') ||
+      pathname.endsWith('/auth')
+    ) {
+      return;
+    }
+  }
+
+  const now = Date.now();
+  const last = lastExecAuthNotificationAt.get(cluster) ?? 0;
+  if (now - last < EXEC_AUTH_NOTIFY_COOLDOWN_MS) {
+    return;
+  }
+  lastExecAuthNotificationAt.set(cluster, now);
+
+  for (const clientRef of identityQueryClientRefs) {
+    const client = clientRef.deref();
+    if (!client) {
+      identityQueryClientRefs.delete(clientRef);
+      continue;
+    }
+
+    void client.invalidateQueries({ queryKey: ['auth', cluster], exact: true });
+  }
+}
+
 /**
  * Reconnects cookie-authenticated transports after the backend refreshes an
  * OIDC token without clearing cached data for the same identity.
  */
 export function notifyTokenRefreshed(cluster?: string) {
+  clearExecAuthNotification(cluster);
   dispatchCredentialsChanged(cluster);
   identityResetChannel?.postMessage({ type: 'token-refreshed', cluster });
 }

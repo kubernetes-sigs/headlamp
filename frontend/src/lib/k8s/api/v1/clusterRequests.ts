@@ -30,7 +30,7 @@ import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfi
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
-import { notifyTokenRefreshed } from '../../../queryClient';
+import { notifyExecAuthError, notifyTokenRefreshed } from '../../../queryClient';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
@@ -51,6 +51,8 @@ export interface RequestParams extends RequestInit {
   cluster?: string | null;
   /** Whether to automatically log out the user if there is an authentication error. */
   autoLogoutOnAuthError?: boolean;
+  /** Skip triggering an auth-route re-evaluation on X-Headlamp-Exec-Auth-Error responses. */
+  skipExecAuthInvalidation?: boolean;
 }
 
 export interface ClusterRequest {
@@ -190,6 +192,7 @@ export async function clusterRequest(
     timeout = DEFAULT_TIMEOUT,
     cluster: paramsCluster,
     autoLogoutOnAuthError = true,
+    skipExecAuthInvalidation = false,
     isJSON = true,
     ...otherParams
   } = params;
@@ -355,6 +358,13 @@ export async function clusterRequest(
 
     const error = new Error(message) as ApiError;
     error.status = status;
+    const isExecAuthError = response.headers?.get?.('X-Headlamp-Exec-Auth-Error') === 'true';
+    if (isExecAuthError) {
+      error.isExecAuthError = true;
+      if (cluster && !skipExecAuthInvalidation) {
+        notifyExecAuthError(cluster);
+      }
+    }
     return Promise.reject(error);
   }
 

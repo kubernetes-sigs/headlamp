@@ -23,7 +23,7 @@ import {
 } from '../../../../stateless/dynamicOwnerSession';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
-import { notifyTokenRefreshed } from '../../../queryClient';
+import { notifyExecAuthError, notifyTokenRefreshed } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
 
@@ -116,7 +116,12 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
       );
     }
 
-    throw new ApiError(maybeErrorMessage ?? 'Unreachable', { status: response.status });
+    const isExecAuthError = response.headers?.get?.('X-Headlamp-Exec-Auth-Error') === 'true';
+
+    throw new ApiError(maybeErrorMessage ?? 'Unreachable', {
+      status: response.status,
+      isExecAuthError,
+    });
   }
 
   return response;
@@ -157,6 +162,9 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
   } catch (e) {
     if (e instanceof ApiError) {
       e.cluster = init.cluster;
+      if (e.isExecAuthError && init.cluster) {
+        notifyExecAuthError(init.cluster);
+      }
     }
     throw e;
   }

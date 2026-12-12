@@ -25,14 +25,17 @@ export class ApiError extends Error {
   public namespace?: string;
   /** Cluster name */
   public cluster?: string;
+  /** Whether the backend reported an exec credential plugin authentication failure */
+  public isExecAuthError?: boolean;
 
   constructor(
     public message: string,
-    props?: { status?: number; namespace?: string; cluster?: string }
+    props?: { status?: number; namespace?: string; cluster?: string; isExecAuthError?: boolean }
   ) {
     super(message);
     this.status = props?.status;
     this.namespace = props?.namespace;
     this.cluster = props?.cluster;
+    this.isExecAuthError = props?.isExecAuthError;
   }
 }

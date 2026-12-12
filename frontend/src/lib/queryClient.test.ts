@@ -14,8 +14,16 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
-import { invalidateClusterUserInfo, queryClient, shouldRetryQuery } from './queryClient';
+import { QueryClient } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearExecAuthNotification,
+  invalidateClusterUserInfo,
+  notifyExecAuthError,
+  queryClient,
+  registerIdentityQueryClient,
+  shouldRetryQuery,
+} from './queryClient';
 
 describe('queryClient', () => {
   it('keeps the existing query defaults', () => {
@@ -75,4 +83,64 @@ describe('invalidateClusterUserInfo', () => {
     expect(queryClient.getQueryState(['clusterMe', 'cluster-b'])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['auth', 'cluster-b'])?.isInvalidated).toBe(false);
   });
+});
+
+describe('exec auth error gating', () => {
+  afterEach(() => {
+    clearExecAuthNotification();
+    window.history.pushState({}, '', '/');
+    vi.useRealTimers();
+    queryClient.clear();
+  });
+
+  it('stops shouldRetryQuery immediately when isExecAuthError is set', () => {
+    expect(shouldRetryQuery(0, { status: 500, isExecAuthError: true })).toBe(false);
+    expect(shouldRetryQuery(0, { status: 401, isExecAuthError: true })).toBe(false);
+  });
+
+  it('invalidates only the affected cluster auth query with cooldown on non-auth routes', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'));
+
+    const client = new QueryClient();
+    registerIdentityQueryClient(client);
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    window.history.pushState({}, '', '/c/exec-cluster/pods');
+    notifyExecAuthError('exec-cluster');
+    notifyExecAuthError('exec-cluster');
+    notifyExecAuthError('other-cluster');
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
+    expect(invalidateSpy).toHaveBeenNthCalledWith(1, {
+      queryKey: ['auth', 'exec-cluster'],
+      exact: true,
+    });
+    expect(invalidateSpy).toHaveBeenNthCalledWith(2, {
+      queryKey: ['auth', 'other-cluster'],
+      exact: true,
+    });
+
+    vi.advanceTimersByTime(3500);
+    notifyExecAuthError('exec-cluster');
+    expect(invalidateSpy).toHaveBeenCalledTimes(3);
+
+    clearExecAuthNotification('exec-cluster');
+    notifyExecAuthError('exec-cluster');
+    expect(invalidateSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['/', '/c/exec-cluster/login', '/c/exec-cluster/token', '/c/exec-cluster/auth'])(
+    'skips invalidating auth query on %s',
+    path => {
+      const client = new QueryClient();
+      registerIdentityQueryClient(client);
+      const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+      window.history.pushState({}, '', path);
+      notifyExecAuthError('exec-cluster');
+
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    }
+  );
 });
