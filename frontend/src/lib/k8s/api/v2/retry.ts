@@ -19,7 +19,10 @@ import { ApiError } from './ApiError';
 const MAX_RETRIES = 3;
 
 export function shouldRetryKubeRequest(failureCount: number, error: unknown) {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+  if (
+    error instanceof ApiError &&
+    (error.status === 401 || error.status === 403 || error.isExecAuthError)
+  ) {
     return false;
   }
 

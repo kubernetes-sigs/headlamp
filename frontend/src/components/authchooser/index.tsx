@@ -25,7 +25,12 @@ import { generatePath, useHistory, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
-import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/queryClient';
+import {
+  clearExecAuthNotification,
+  invalidateClusterUserInfo,
+  notifyTokenRefreshed,
+  resetAccessibleNamespaces,
+} from '../../lib/queryClient';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
@@ -72,6 +77,7 @@ function AuthChooser({ children }: AuthChooserProps) {
   const oidcAutoLogin = useTypedSelector(state => state.config.oidcAutoLogin);
   const { t } = useTranslation();
   const clustersRef = React.useRef<typeof clusters>(null);
+  const retryExecRef = React.useRef(false);
   const cancelledRef = React.useRef(false);
 
   let clusterAuthType = '';
@@ -93,6 +99,7 @@ function AuthChooser({ children }: AuthChooserProps) {
   const numClusters = Object.keys(clusters || {}).length;
 
   function runTestAuthAgain() {
+    retryExecRef.current = true;
     setError(null);
     clustersRef.current = null;
   }
@@ -118,6 +125,9 @@ function AuthChooser({ children }: AuthChooserProps) {
         return;
       }
 
+      const retryExec = retryExecRef.current;
+      retryExecRef.current = false;
+
       if (clusterAuthType === 'oidc' && oidcAutoLogin && !cluster.uses_service_account_token) {
         const urlParams = new URLSearchParams(location.search);
         const isLoggingOut = urlParams.get('logout') === 'true';
@@ -125,8 +135,16 @@ function AuthChooser({ children }: AuthChooserProps) {
         if (!isLoggingOut && !oidcTokenRejected) {
           setTestingAuth(true);
 
-          testAuthWithRetry(clusterName)
+          (retryExec
+            ? testAuthWithRetry(clusterName, { retryExec: true })
+            : testAuthWithRetry(clusterName)
+          )
             .then(() => {
+              if (retryExec) {
+                notifyTokenRefreshed(clusterName);
+              } else {
+                clearExecAuthNotification(clusterName);
+              }
               if (!cancelledRef.current) {
                 history.replace(from);
               }
@@ -155,6 +173,11 @@ function AuthChooser({ children }: AuthChooserProps) {
                     console.error('Failed to save OIDC return URL', e);
                   }
                 }
+                try {
+                  sessionStorage.setItem(`oidc-login-attempted.${clusterName}`, 'true');
+                } catch {
+                  // sessionStorage unavailable (e.g. private browsing with strict settings).
+                }
                 const oauthUrl = `${getAppUrl()}oidc?dt=${Date.now()}&cluster=${encodeURIComponent(
                   clusterName
                 )}`;
@@ -175,9 +198,10 @@ function AuthChooser({ children }: AuthChooserProps) {
       //   cluster, then we check here.
       // With clusterAuthType == oidc,
       //   they are presented with a choice of login or enter token.
+      const hasExecAuth = Boolean(cluster.meta_data?.hasExecAuth);
       if (
         (clusterAuthType !== 'oidc' || cluster.uses_service_account_token) &&
-        (cluster.useToken === undefined || cluster.uses_service_account_token)
+        (cluster.useToken === undefined || hasExecAuth || cluster.uses_service_account_token)
       ) {
         // Running in-cluster with --unsafe-use-service-account-token, the backend
         // authenticates every request with the pod's own service account and discards
@@ -190,9 +214,17 @@ function AuthChooser({ children }: AuthChooserProps) {
 
         console.debug('Testing auth at authchooser');
 
-        testAuthWithRetry(clusterName)
+        (retryExec
+          ? testAuthWithRetry(clusterName, { retryExec: true })
+          : testAuthWithRetry(clusterName)
+        )
           .then(() => {
             console.debug('Not requiring token as testing auth succeeded');
+            if (retryExec) {
+              notifyTokenRefreshed(clusterName);
+            } else {
+              clearExecAuthNotification(clusterName);
+            }
             useToken = false;
           })
           .catch(err => {
@@ -212,6 +244,11 @@ function AuthChooser({ children }: AuthChooserProps) {
                 // into a cluster they cannot read.
                 console.debug(`Auth failed for ${clusterName} and no token can be applied:`, err);
                 errorObj = err;
+              } else if (hasExecAuth || err?.isExecAuthError) {
+                // Exec-backed clusters authenticate through a credential plugin (such as OIDC
+                // exec) rather than a user-pasted token. Surface the error here with Try Again.
+                console.debug(`Exec credential auth failed for ${clusterName}:`, err);
+                errorObj = err instanceof Error ? err : new Error(err?.message || String(err));
               } else {
                 console.debug(`Requiring token for ${clusterName} as testing auth failed:`, err);
               }

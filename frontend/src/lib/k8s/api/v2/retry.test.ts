@@ -30,4 +30,14 @@ describe('shouldRetryKubeRequest', () => {
     expect(shouldRetryKubeRequest(2, new Error('Network error'))).toBe(true);
     expect(shouldRetryKubeRequest(3, new ApiError('Unavailable', { status: 503 }))).toBe(false);
   });
+
+  it('does not retry exec auth errors even with transient status codes', () => {
+    const exec502 = new ApiError('Exec auth failed', { status: 502 });
+    exec502.isExecAuthError = true;
+    const exec401 = new ApiError('Unauthorized', { status: 401 });
+    exec401.isExecAuthError = true;
+
+    expect(shouldRetryKubeRequest(0, exec502)).toBe(false);
+    expect(shouldRetryKubeRequest(0, exec401)).toBe(false);
+  });
 });

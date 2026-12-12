@@ -54,11 +54,12 @@ function formatErrorDetail(error: null | string | boolean): string {
 
 export interface PureAlertNotificationProps {
   checkerFunction(): Promise<any>;
+  onRetry?(): Promise<any>;
 }
 
 const ROUTES_WITHOUT_ALERT = ['login', 'token', 'settingsCluster'];
 
-export function PureAlertNotification({ checkerFunction }: PureAlertNotificationProps) {
+export function PureAlertNotification({ checkerFunction, onRetry }: PureAlertNotificationProps) {
   const [networkStatusCheckTimeFactor, setNetworkStatusCheckTimeFactor] = React.useState(0);
   const [error, setError] = React.useState<null | string | boolean>(null);
   const [dismissed, setDismissed] = React.useState(false);
@@ -96,11 +97,48 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
     }, (networkStatusCheckTimeFactor + 1) * NETWORK_STATUS_CHECK_TIME);
   }
 
+  const retryRef = React.useRef(false);
+
+  const handleTryAgain = React.useCallback(() => {
+    if (retryRef.current || !getCluster()) {
+      setNetworkStatusCheckTimeFactor(0);
+      return;
+    }
+
+    retryRef.current = true;
+    const retryCheck = onRetry ?? checkerFunction;
+    Promise.resolve(retryCheck())
+      .then(() => {
+        setError(false);
+        setNetworkStatusCheckTimeFactor(0);
+      })
+      .catch(err => {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        setNetworkStatusCheckTimeFactor(0);
+      })
+      .finally(() => {
+        retryRef.current = false;
+      });
+  }, [checkerFunction, onRetry]);
   React.useEffect(() => {
     if (!getCluster()) {
       setError(null);
     }
   }, [pathname]);
+
+  React.useEffect(() => {
+    const onCredentialsChanged = (event: Event) => {
+      const cluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
+      if (!cluster || cluster === getCluster()) {
+        setError(false);
+        setNetworkStatusCheckTimeFactor(0);
+      }
+    };
+
+    window.addEventListener('headlamp-credentials-changed', onCredentialsChanged);
+    return () => window.removeEventListener('headlamp-credentials-changed', onCredentialsChanged);
+  }, []);
 
   // Show the bar again whenever the error changes, even if it was dismissed before.
   React.useEffect(() => {
@@ -174,7 +212,7 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
                 background: theme.palette.error.dark,
               },
             })}
-            onClick={() => setNetworkStatusCheckTimeFactor(0)}
+            onClick={handleTryAgain}
             size="small"
           >
             {t('translation|Try Again')}
@@ -227,5 +265,10 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
 }
 
 export default function AlertNotification() {
-  return <PureAlertNotification checkerFunction={testClusterHealth} />;
+  return (
+    <PureAlertNotification
+      checkerFunction={testClusterHealth}
+      onRetry={() => testClusterHealth(undefined, { retryExec: true })}
+    />
+  );
 }
