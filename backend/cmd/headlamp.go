@@ -704,7 +704,9 @@ func addPluginDeleteRoute(config *HeadlampConfig, r *mux.Router) {
 			return
 		}
 
-		err := plugins.Delete(config.UserPluginDir, config.PluginDir, pluginName, pluginType)
+		err := plugins.DeleteAndRefresh(
+			config.StaticPluginDir, config.UserPluginDir, config.PluginDir, pluginName, pluginType, config.Cache,
+		)
 		if err != nil {
 			if config.TelemetryHandler != nil {
 				config.TelemetryHandler.RecordError(span, err, "Failed to delete plugin")
@@ -718,14 +720,6 @@ func addPluginDeleteRoute(config *HeadlampConfig, r *mux.Router) {
 		}
 
 		logger.Log(logger.LevelInfo, nil, nil, "Plugin deleted successfully: "+pluginName)
-
-		if config.Cache != nil {
-			if _, refreshErr := plugins.RefreshPluginsCache(
-				config.StaticPluginDir, config.UserPluginDir, config.PluginDir, config.Cache,
-			); refreshErr != nil {
-				logger.Log(logger.LevelWarn, nil, refreshErr, "Failed to refresh plugins cache after delete")
-			}
-		}
 
 		writePluginJSON(w, http.StatusOK, true, nil, "Error writing delete response")
 	}).Methods("DELETE")

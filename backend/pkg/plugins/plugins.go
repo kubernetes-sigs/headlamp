@@ -29,6 +29,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -48,6 +49,10 @@ const (
 	logFieldPath = "path"
 	logFieldKey  = "key"
 )
+
+// pluginCacheMu serializes plugin directory scans, deletions, and cache updates
+// across the watcher, POST /plugins/refresh, and DELETE /plugins/{name}.
+var pluginCacheMu sync.Mutex
 
 // PluginMetadata represents metadata about a plugin including its source type.
 type PluginMetadata struct {
@@ -499,29 +504,37 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 			continue
 		}
 
-		// Set the refresh signal only if we cannot send it. We prevent it here
-		// because we only want to send refresh signals that *happen after* we are
-		// allowed to send them.
-		err := cache.Set(context.Background(), PluginRefreshKey, canSendRefresh(cache))
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
-		}
+		handlePluginEvent(staticPluginDir, userPluginDir, pluginDir, cache)
+	}
+}
 
-		// generate the plugin list
-		pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
-		if err != nil && !os.IsNotExist(err) {
-			logger.Log(logger.LevelError, nil, err, "generating plugins path")
-		}
+func handlePluginEvent(staticPluginDir, userPluginDir, pluginDir string, c cache.Cache[interface{}]) {
+	pluginCacheMu.Lock()
+	defer pluginCacheMu.Unlock()
 
-		err = cache.Set(context.Background(), PluginListKey, pluginList)
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "setting plugin list key")
-		}
+	// Set the refresh signal only if we cannot send it. We prevent it here
+	// because we only want to send refresh signals that *happen after* we are
+	// allowed to send them.
+	if err := c.Set(context.Background(), PluginRefreshKey, canSendRefresh(c)); err != nil {
+		logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
+	}
+
+	// generate the plugin list
+	pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
+	if err != nil && !os.IsNotExist(err) {
+		logger.Log(logger.LevelError, nil, err, "generating plugins path")
+	}
+
+	if err := c.Set(context.Background(), PluginListKey, pluginList); err != nil {
+		logger.Log(logger.LevelError, nil, err, "setting plugin list key")
 	}
 }
 
 // PopulatePluginsCache populates the plugin list and plugin refresh key in the cache.
 func PopulatePluginsCache(staticPluginDir, userPluginDir, pluginDir string, cache cache.Cache[interface{}]) {
+	pluginCacheMu.Lock()
+	defer pluginCacheMu.Unlock()
+
 	// set the plugin refresh key to false
 	err := cache.Set(context.Background(), PluginRefreshKey, false)
 	if err != nil {
@@ -548,6 +561,16 @@ func PopulatePluginsCache(staticPluginDir, userPluginDir, pluginDir string, cach
 // and sets the plugin refresh flag based on whether refresh signals can be sent.
 // If rescanning fails, the existing cached plugin list is left untouched.
 func RefreshPluginsCache(
+	staticPluginDir, userPluginDir, pluginDir string,
+	c cache.Cache[interface{}],
+) ([]PluginMetadata, error) {
+	pluginCacheMu.Lock()
+	defer pluginCacheMu.Unlock()
+
+	return refreshPluginsCacheLocked(staticPluginDir, userPluginDir, pluginDir, c)
+}
+
+func refreshPluginsCacheLocked(
 	staticPluginDir, userPluginDir, pluginDir string,
 	c cache.Cache[interface{}],
 ) ([]PluginMetadata, error) {
@@ -579,6 +602,28 @@ func RefreshPluginsCache(
 	}
 
 	return pluginList, nil
+}
+
+// DeleteAndRefresh deletes the plugin and refreshes the plugin list cache under the shared lock
+// so concurrent scans cannot re-populate the deleted plugin.
+func DeleteAndRefresh(
+	staticPluginDir, userPluginDir, pluginDir, filename, pluginType string,
+	c cache.Cache[interface{}],
+) error {
+	pluginCacheMu.Lock()
+	defer pluginCacheMu.Unlock()
+
+	if err := Delete(userPluginDir, pluginDir, filename, pluginType); err != nil {
+		return err
+	}
+
+	if c != nil {
+		if _, err := refreshPluginsCacheLocked(staticPluginDir, userPluginDir, pluginDir, c); err != nil {
+			logger.Log(logger.LevelWarn, nil, err, "Failed to refresh plugins cache after delete")
+		}
+	}
+
+	return nil
 }
 
 // HandlePluginReload checks if the plugin refresh key is set to true
