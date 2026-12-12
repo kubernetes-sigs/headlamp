@@ -796,7 +796,7 @@
   "Optional: schedule the pod on a specific node.": "Facultatif : planifier le Pod sur un nœud précis.",
   "Operator": "Opérateur",
   "Effect": "Effet",
-  "Desired//context:pods": "Actuels",
+  "Desired//context:pods": "Souhaités",
   "Replicas": "Répliques",
   "Desired number of pod replicas": "Nombre souhaité de répliques de Pod",
   "Selects which pods belong to this Deployment. Entries are mirrored read-only into the pod template labels below; extra pod-template-only labels can be added there.": "Sélectionne les Pods qui appartiennent à ce Deployment. Les entrées sont reprises en lecture seule dans les étiquettes du modèle de Pod ci-dessous, où vous pouvez ajouter des étiquettes propres au modèle de Pod.",
