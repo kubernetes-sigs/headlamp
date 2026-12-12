@@ -21,7 +21,12 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { generatePath, useHistory } from 'react-router';
-import { getCluster, getClusterPrefixedPath } from '../../lib/cluster';
+import {
+  formatClusterPathParam,
+  getCluster,
+  getClusterPrefixedPath,
+  getSelectedClusters,
+} from '../../lib/cluster';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import { useTypedSelector } from '../../redux/hooks';
@@ -81,7 +86,9 @@ export default function NavigationTabs() {
       const item = level1Tabs.filter(it => !it.hide)[index];
       if (item.url && item.useClusterURL && getCluster()) {
         history.push({
-          pathname: generatePath(getClusterPrefixedPath(item.url), { cluster: getCluster()! }),
+          pathname: generatePath(getClusterPrefixedPath(item.url), {
+            cluster: formatClusterPathParam(getSelectedClusters()),
+          }),
         });
       } else if (item.url) {
         history.push(item.url);
@@ -103,7 +110,9 @@ export default function NavigationTabs() {
       const useClusterURL = !!tab.useClusterURL;
       if (url && useClusterURL && getCluster()) {
         history.push({
-          pathname: generatePath(getClusterPrefixedPath(url), { cluster: getCluster()! }),
+          pathname: generatePath(getClusterPrefixedPath(url), {
+            cluster: formatClusterPathParam(getSelectedClusters()),
+          }),
         });
       } else if (url) {
         history.push(url);

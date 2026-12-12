@@ -15,7 +15,8 @@
  */
 
 import { configureStore } from '@reduxjs/toolkit';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import { vi } from 'vitest';
 import reducers from '../../redux/reducers/reducers';
 import { TestContext } from '../../test';
@@ -31,6 +32,10 @@ vi.mock('../../lib/router', () => ({
   getRoute: vi.fn().mockReturnValue(undefined),
   createRouteURL: vi.fn().mockReturnValue('/mock-path'),
 }));
+
+function LocationProbe() {
+  return <span data-testid="loc-pathname">{useLocation().pathname}</span>;
+}
 
 describe('NavigationTabs', () => {
   const mockStore = (selectedItem: string | null) => {
@@ -96,5 +101,45 @@ describe('NavigationTabs', () => {
     const netPoliciesTab = screen.getByRole('tab', { name: 'Network Policies' });
     expect(netPoliciesTab).toBeInTheDocument();
     expect(netPoliciesTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps every selected cluster when navigating to a cluster URL tab', () => {
+    vi.mocked(useSidebarItems).mockReturnValue([
+      {
+        name: 'plugin-root',
+        label: 'Plugin Root',
+        subList: [
+          { name: 'plugin-a', label: 'Plugin A', url: '/plugin-a', useClusterURL: true },
+          {
+            name: 'plugin-b',
+            label: 'Plugin B',
+            url: '/plugin-b',
+            useClusterURL: true,
+            subList: [
+              { name: 'plugin-b-one', label: 'Plugin B One', url: '/b-one', useClusterURL: true },
+              { name: 'plugin-b-two', label: 'Plugin B Two', url: '/b-two', useClusterURL: true },
+            ],
+          },
+        ],
+      },
+    ]);
+    window.history.pushState({}, '', '/c/a+b/b-one');
+
+    try {
+      render(
+        <TestContext store={mockStore('plugin-b-one')}>
+          <NavigationTabs />
+          <LocationProbe />
+        </TestContext>
+      );
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Plugin A' }));
+      expect(screen.getByTestId('loc-pathname').textContent).toBe('/c/a+b/plugin-a');
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Plugin B Two' }));
+      expect(screen.getByTestId('loc-pathname').textContent).toBe('/c/a+b/b-two');
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 });
