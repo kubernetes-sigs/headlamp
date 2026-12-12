@@ -394,7 +394,7 @@ interface ProgressResp {
  *
  * @class
  */
-class PluginManagerEventListeners {
+export class PluginManagerEventListeners {
   private cache: {
     [key: string]: {
       action: 'INSTALL' | 'UNINSTALL' | 'UPDATE' | 'LIST' | 'CANCEL';
@@ -481,6 +481,19 @@ class PluginManagerEventListeners {
     });
   }
 
+  private setCacheError(
+    identifier: string,
+    action: 'INSTALL' | 'UNINSTALL' | 'UPDATE' | 'LIST' | 'CANCEL',
+    message: string
+  ) {
+    this.cache[identifier] = {
+      ...this.cache[identifier],
+      action,
+      progress: { type: 'error', message },
+      percentage: 0,
+    };
+  }
+
   /**
    * Handles the installation process.
    *
@@ -491,11 +504,13 @@ class PluginManagerEventListeners {
   private async handleInstall(eventData: Action, updateCache: (progress: ProgressResp) => void) {
     const { identifier, URL, destinationFolder, headlampVersion, pluginName } = eventData;
 
-    if (!mainWindow) {
+    if (!this.window) {
+      this.setCacheError(identifier, 'INSTALL', 'Main window is not available');
       return { type: 'error', message: 'Main window is not available' };
     }
 
     if (!URL) {
+      this.setCacheError(identifier, 'INSTALL', 'URL is required');
       return { type: 'error', message: 'URL is required' };
     }
 
@@ -513,11 +528,16 @@ class PluginManagerEventListeners {
       ensureCertificates();
       pluginInfo = await PluginManager.fetchPluginInfo(URL, { signal: controller.signal });
     } catch (error) {
+      if (controller.signal.aborted) {
+        this.setCacheError(identifier, 'INSTALL', 'installation cancelled');
+        return { type: 'error', message: 'Installation cancelled' };
+      }
       console.error('Error fetching plugin info:', error);
       dialog.showErrorBox(
         i18n.t('Failed to fetch plugin info'),
         i18n.t('An error occurred while fetching plugin info from {{  URL }}.', { URL })
       );
+      this.setCacheError(identifier, 'INSTALL', 'Failed to fetch plugin info');
       return { type: 'error', message: 'Failed to fetch plugin info' };
     }
 
@@ -540,11 +560,25 @@ class PluginManagerEventListeners {
 
     let userChoice: number;
     try {
-      const answer = await dialog.showMessageBox(mainWindow, dialogOptions);
+      const answer = await dialog.showMessageBox(this.window, dialogOptions);
       userChoice = answer.response;
     } catch (error) {
+      if (controller.signal.aborted) {
+        this.setCacheError(identifier, 'INSTALL', 'installation cancelled');
+        return { type: 'error', message: 'Installation cancelled' };
+      }
       console.error('Error during installation process:', error);
+      this.setCacheError(
+        identifier,
+        'INSTALL',
+        'An error occurred during the installation process'
+      );
       return { type: 'error', message: 'An error occurred during the installation process' };
+    }
+
+    if (controller.signal.aborted) {
+      this.setCacheError(identifier, 'INSTALL', 'installation cancelled');
+      return { type: 'error', message: 'Installation cancelled' };
     }
 
     console.log('User response:', userChoice);
@@ -759,9 +793,11 @@ class PluginManagerEventListeners {
     const cacheEntry = this.cache[identifier];
     if (cacheEntry?.controller) {
       cacheEntry.controller.abort();
+      cacheEntry.progress = { type: 'error', message: 'installation cancelled' };
+      cacheEntry.percentage = 0;
       event.sender.send(
         'plugin-manager',
-        JSON.stringify({ type: 'success', message: 'cancelled' })
+        JSON.stringify({ identifier, type: 'success', message: 'cancelled' })
       );
     }
   }
