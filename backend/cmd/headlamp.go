@@ -2840,16 +2840,18 @@ func processTokenProtocol(r *http.Request, protocol, tokenPrefix string) {
 		return
 	}
 
-	// Try to decode token from base64
+	// Decode padded or unpadded base64url tokens.
 	decodedBytes, err := base64.URLEncoding.DecodeString(token)
 	if err == nil {
 		token = string(decodedBytes)
 	} else {
 		// Account for the possibility of tokens without base64 padding
-		decodedBytes, err := base64.RawStdEncoding.DecodeString(token)
-		if err == nil {
-			token = string(decodedBytes)
+		decodedBytes, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil {
+			return
 		}
+
+		token = string(decodedBytes)
 	}
 
 	r.Header.Set("Authorization", "Bearer "+token)
