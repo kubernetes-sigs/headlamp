@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -800,4 +801,101 @@ func TestDelete(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRefreshPluginsCache(t *testing.T) {
+	ctx := context.Background()
+	pluginDir := t.TempDir()
+	ch := cache.New[interface{}]()
+
+	plugins.PopulatePluginsCache("", "", pluginDir, ch)
+
+	// Add a plugin on disk without running Watch.
+	pluginA := filepath.Join(pluginDir, "plugin-a")
+	require.NoError(t, os.MkdirAll(pluginA, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginA, "main.js"), []byte("console.log('a')"), 0o600))
+
+	list, err := plugins.RefreshPluginsCache("", "", pluginDir, ch)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, "plugin-a", list[0].Name)
+
+	cachedList, err := ch.Get(ctx, plugins.PluginListKey)
+	require.NoError(t, err)
+	require.Equal(t, list, cachedList)
+
+	// PluginCanSendRefreshKey is not set yet, so PluginRefreshKey must remain false.
+	refreshVal, err := ch.Get(ctx, plugins.PluginRefreshKey)
+	require.NoError(t, err)
+	require.Equal(t, false, refreshVal)
+
+	// Enable refresh signaling, remove the plugin, and refresh again.
+	require.NoError(t, ch.Set(ctx, plugins.PluginCanSendRefreshKey, true))
+	require.NoError(t, os.RemoveAll(pluginA))
+
+	list, err = plugins.RefreshPluginsCache("", "", pluginDir, ch)
+	require.NoError(t, err)
+	require.Empty(t, list)
+
+	refreshVal, err = ch.Get(ctx, plugins.PluginRefreshKey)
+	require.NoError(t, err)
+	require.Equal(t, true, refreshVal)
+
+	// Error guard: an invalid pluginDir must return an error without overwriting PluginListKey.
+	sentinel := []plugins.PluginMetadata{{Name: "sentinel", Path: "plugins/sentinel"}}
+	require.NoError(t, ch.Set(ctx, plugins.PluginListKey, sentinel))
+
+	notADir := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(notADir, []byte("file"), 0o600))
+
+	_, err = plugins.RefreshPluginsCache("", "", notADir, ch)
+	require.Error(t, err)
+
+	preserved, err := ch.Get(ctx, plugins.PluginListKey)
+	require.NoError(t, err)
+	require.Equal(t, sentinel, preserved)
+}
+
+func TestPluginCacheConcurrency(t *testing.T) {
+	ctx := context.Background()
+	pluginDir := t.TempDir()
+	pluginA := filepath.Join(pluginDir, "plugin-a")
+	require.NoError(t, os.MkdirAll(pluginA, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginA, "main.js"), []byte("console.log('a')"), 0o600))
+
+	ch := cache.New[interface{}]()
+	plugins.PopulatePluginsCache("", "", pluginDir, ch)
+
+	notify := make(chan string, 16)
+
+	var watcherWG sync.WaitGroup
+
+	watcherWG.Add(1)
+	go func() {
+		defer watcherWG.Done()
+
+		plugins.HandlePluginEvents("", "", pluginDir, notify, ch)
+	}()
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			_, _ = plugins.RefreshPluginsCache("", "", pluginDir, ch)
+
+			notify <- "plugin-a:WRITE"
+		}()
+	}
+
+	require.NoError(t, plugins.DeleteAndRefresh("", "", pluginDir, "plugin-a", plugins.PluginTypeDevelopment, ch))
+
+	wg.Wait()
+	close(notify)
+	watcherWG.Wait()
+
+	cached, err := ch.Get(ctx, plugins.PluginListKey)
+	require.NoError(t, err)
+	require.Empty(t, cached)
 }
