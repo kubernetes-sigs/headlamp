@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -30,10 +31,26 @@ import (
 // upstream status code, Content-Type, and response body into w. The body is
 // never fully buffered, so an upstream that returns an arbitrarily large
 // response cannot exhaust server memory.
+// Redirects must retain the service's scheme, host, and port.
 func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error {
 	setResponseSecurityHeaders(w)
 
-	cli := &http.Client{Timeout: 10 * time.Second}
+	cli := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+
+			// Check every hop against the original service, not the previous redirect.
+			origin := via[0].URL
+			if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+				return fmt.Errorf("redirect target must use the service origin")
+			}
+
+			return nil
+		},
+	}
 
 	logger.Log(logger.LevelInfo, nil, nil, fmt.Sprintf("make request to %s", uri))
 
