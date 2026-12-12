@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -269,6 +270,15 @@ func (r *CacheRead) Store(response *ResponseCapture) error {
 	return r.watcher.cache.SetWithTTL(context.Background(), r.key, encoded, responseTTL)
 }
 
+func newMetadataClient(config *rest.Config) (metadata.Interface, error) {
+	httpClient, err := kubeconfig.HTTPClientFor(config)
+	if err != nil {
+		return nil, err
+	}
+
+	return metadata.NewForConfigAndClient(config, httpClient)
+}
+
 // run keeps the watch going until ctx is cancelled or the watcher is replaced, retrying
 // with a backoff of up to thirty seconds. Each interruption invalidates the cached
 // responses of the scope.
@@ -285,7 +295,7 @@ func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 		}
 	}()
 
-	client, err := metadata.NewForConfig(config)
+	client, err := newMetadataClient(config)
 	if err != nil {
 		return
 	}
@@ -310,6 +320,10 @@ func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 		watcherMu.Unlock()
 
 		if ctx.Err() != nil {
+			return
+		}
+
+		if exec.IsAuthError(err) {
 			return
 		}
 
