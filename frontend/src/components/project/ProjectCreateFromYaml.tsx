@@ -555,6 +555,15 @@ function CreateNewForm() {
                             size="small"
                             value={yamlUrl}
                             onChange={e => setYamlUrl(e.target.value)}
+                            onKeyDown={e => {
+                              // Enter would otherwise submit the whole form instead of loading.
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (!isLoadingFromUrl && yamlUrl.trim()) {
+                                  loadFromUrl();
+                                }
+                              }
+                            }}
                             error={!!errors.url}
                             helperText={errors.url}
                             disabled={isLoadingFromUrl}
