@@ -212,6 +212,23 @@ function ShortcutEditor({
   );
 }
 
+/**
+ * Normalises a shortcut so that combinations which only differ in modifier order or
+ * letter case compare equal (e.g. 'alt+shift+p' and 'shift+alt+p'), as they do when
+ * matched by react-hotkeys-hook.
+ */
+function normalizeShortcut(key: string): string {
+  const lowerKey = key.toLowerCase();
+  // A trailing '+' is the '+' key itself (e.g. 'ctrl++'), not a separator.
+  const mainKey = lowerKey.endsWith('+') ? '+' : lowerKey.slice(lowerKey.lastIndexOf('+') + 1);
+  const modifiers = lowerKey
+    .slice(0, lowerKey.length - mainKey.length)
+    .split('+')
+    .filter(Boolean)
+    .sort();
+  return [...modifiers, mainKey].join('+');
+}
+
 export function ShortcutsList() {
   const { t } = useTranslation();
   const dispatch = useDispatch();
@@ -229,9 +246,9 @@ export function ShortcutsList() {
 
   const getConflict = useCallback(
     (currentId: string, newKey: string): string | undefined => {
-      const lowerNewKey = newKey.toLowerCase();
+      const normalizedNewKey = normalizeShortcut(newKey);
       for (const id in shortcuts) {
-        if (id !== currentId && shortcuts[id].key.toLowerCase() === lowerNewKey) {
+        if (id !== currentId && normalizeShortcut(shortcuts[id].key) === normalizedNewKey) {
           return shortcuts[id].labelKey;
         }
       }

@@ -37,7 +37,10 @@ vi.mock('react-i18next', async () => {
       }, []);
 
       return {
-        t: (key: string) => (mockLang === 'en' ? key : `[${mockLang}] ${key}`),
+        t: (key: string, options?: Record<string, string>) => {
+          const text = key.replace(/{{(\w+)}}/g, (match, name) => options?.[name] ?? match);
+          return mockLang === 'en' ? text : `[${mockLang}] ${text}`;
+        },
         i18n: {
           changeLanguage: (lang: string) => {
             if (changeLanguageMock) {
@@ -212,5 +215,23 @@ describe('ShortcutsSettings Editing and Controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByPlaceholderText('Press keys...')).not.toBeInTheDocument();
+  });
+
+  it('detects conflicts regardless of modifier order', () => {
+    render(
+      <TestContext store={defaultStore}>
+        <ShortcutsSettings />
+      </TestContext>
+    );
+
+    // Edit "Toggle Table Filters" (default alt+shift+t)
+    fireEvent.click(screen.getByRole('button', { name: 'Alt + Shift + T' }));
+    const input = screen.getByPlaceholderText('Press keys...');
+
+    // The recorder writes 'shift+alt+p', while "Go to Pods" is stored as 'alt+shift+p'
+    fireEvent.keyDown(input, { key: 'P', altKey: true, shiftKey: true });
+    expect(input).toHaveValue('Shift + Alt + P');
+    expect(screen.getByText('Conflicts with: Go to Pods')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });
