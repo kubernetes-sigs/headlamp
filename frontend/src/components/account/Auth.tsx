@@ -123,6 +123,7 @@ export function PureAuthToken({
       node.focus();
     }
   }, []);
+  const authButtonRef = React.useRef<HTMLButtonElement>(null);
 
   function onClose() {
     // Do nothing because we're not supposed to close on backdrop click
@@ -136,7 +137,8 @@ export function PureAuthToken({
           <DialogContentText>
             <Trans t={t}>Please paste your authentication token.</Trans>
           </DialogContentText>
-          <PasswordForm>
+          {/* Pressing Enter in the token field authenticates, like clicking the button. */}
+          <PasswordForm onSubmit={() => authButtonRef.current?.click()}>
             <TextField
               margin="dense"
               id="token"
@@ -187,7 +189,7 @@ export function PureAuthToken({
               <div style={{ flex: '1 0 0' }} />
             </>
           )}
-          <Button onClick={onAuthClicked} color="primary" variant="contained">
+          <Button ref={authButtonRef} onClick={onAuthClicked} color="primary" variant="contained">
             {t('translation|Authenticate')}
           </Button>
         </DialogActions>
