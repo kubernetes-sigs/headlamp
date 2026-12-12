@@ -42,7 +42,9 @@ import Job from '../../../../lib/k8s/job';
 import JobSet from '../../../../lib/k8s/jobSet';
 import { KubeObject, KubeObjectClass } from '../../../../lib/k8s/KubeObject';
 import LeaderWorkerSet, { LEADER_WORKER_SET_NAME_LABEL } from '../../../../lib/k8s/leaderWorkerSet';
-import MutatingWebhookConfiguration from '../../../../lib/k8s/mutatingWebhookConfiguration';
+import MutatingWebhookConfiguration, {
+  KubeWebhookClientConfig,
+} from '../../../../lib/k8s/mutatingWebhookConfiguration';
 import NetworkPolicy from '../../../../lib/k8s/networkpolicy';
 import PersistentVolumeClaim from '../../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../../lib/k8s/pod';
@@ -332,20 +334,30 @@ const hpaToStatefulSet = makeRelation(
     hpa.spec.scaleTargetRef?.name === statefulSet.metadata.name
 );
 
+// Webhook configurations are cluster scoped, so the shared namespace check in makeRelation
+// doesn't apply. Each webhook names the namespace of its Service itself.
+const callsService = (
+  webhooks: { clientConfig: KubeWebhookClientConfig }[] | undefined,
+  service: Service
+) =>
+  webhooks?.some(
+    webhook =>
+      webhook.clientConfig.service?.name === service.metadata.name &&
+      webhook.clientConfig.service?.namespace === service.metadata.namespace
+  );
+
 const vwcToService = makeRelation(
   'vwc-service',
   ValidatingWebhookConfiguration,
   Service,
-  (vwc, service) =>
-    vwc.webhooks.find(webhook => service.metadata.name === webhook.clientConfig.service?.name)
+  (vwc, service) => callsService(vwc.webhooks, service)
 );
 
 const mwcToService = makeRelation(
   'mwc-service',
   MutatingWebhookConfiguration,
   Service,
-  (mwc, service) =>
-    mwc.webhooks.find(webhook => service.metadata.name === webhook.clientConfig.service?.name)
+  (mwc, service) => callsService(mwc.webhooks, service)
 );
 
 const serviceToPods = makeRelation('service-pod', Service, Pod, (service, pod) =>
