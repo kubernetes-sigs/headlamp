@@ -498,6 +498,7 @@
   "Failed to create {{ kind }} {{ name }}.": "Impossibile creare {{ kind }} {{ name }}.",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Impossibile creare {{ kind }} {{ name }} in {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Errore durante l'analisi del codice: {{error}}",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Errore durante l'analisi del codice. Verifica che sia YAML o JSON valido!",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",

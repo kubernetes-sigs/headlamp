@@ -495,6 +495,7 @@
   "Failed to create {{ kind }} {{ name }}.": "{{ kind }} {{ name }} بنانے میں ناکامی",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "{{ apiVersion }} میں {{ kind }} {{ name }} بنانے میں ناکامی",
   "Error parsing the code: {{error}}": "کوڈ پارس کرنے میں خرابی: {{error}}",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "کوڈ پارس کرنے میں خرابی، براہ کرم تصدیق کریں کہ یہ درست YAML یا JSON ہے",
   "resource": "ریسورس",
   "Running dry run for {{ newItemName }}…": "{{ newItemName }} کے لیے ڈرائی رن چلائی جا رہی ہے…",

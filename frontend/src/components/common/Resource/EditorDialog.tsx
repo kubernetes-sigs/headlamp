@@ -63,6 +63,8 @@ export interface EditorDialogProps extends DialogProps {
   onClose: () => void;
   /** Called by a component for when the user clicks the save button. When set to "default", internal save logic is applied. */
   onSave?: ((...args: any[]) => void) | 'default' | null;
+  /** Require exactly one resource for both Dry Run and Save & Apply. */
+  singleResource?: boolean;
   /** Called when the editor's contents change. */
   onEditorChanged?: ((newValue: string) => void) | null;
   /** The function to open the dialog. */
@@ -104,6 +106,7 @@ export default function EditorDialog(props: EditorDialogProps) {
     item,
     onClose,
     onSave = 'default',
+    singleResource,
     onEditorChanged,
     setOpen,
     saveLabel,
@@ -543,6 +546,11 @@ export default function EditorDialog(props: EditorDialogProps) {
     const { obj, format, error } = getObjectsFromCode(code);
     if (!!error) {
       setError(t('Error parsing the code: {{error}}', { error: error.message }));
+      return;
+    }
+
+    if (singleResource && (obj?.length !== 1 || !obj[0])) {
+      setError(t('Edit one resource at a time. To apply multiple resources, use Create / Apply.'));
       return;
     }
 

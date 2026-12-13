@@ -495,6 +495,7 @@
   "Failed to create {{ kind }} {{ name }}.": "Nem sikerült a(z) {{ kind }} {{ name }} létrehozása.",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Nem sikerült a(z) {{ kind }} {{ name }} létrehozása itt: {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Hiba történt a kód elemzése során: {{error}}",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Hiba történt a kód elemzése során. Ellenőrizze, hogy érvényes YAML vagy JSON-e!",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",

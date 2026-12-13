@@ -501,6 +501,7 @@
   "Failed to create {{ kind }} {{ name }}.": "Не удалось создать {{ kind }} {{ name }}.",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Не удалось создать {{ kind }} {{ name }} в {{ apiVersion }}.",
   "Error parsing the code: {{error}}": "Ошибка анализа кода: {{error}}.",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Ошибка анализа кода. Убедитесь, что это действительный формат YAML или JSON!",
   "resource": "ресурс",
   "Running dry run for {{ newItemName }}…": "Выполнение пробного запуска для {{ newItemName }}…",

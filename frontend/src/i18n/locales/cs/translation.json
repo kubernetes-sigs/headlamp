@@ -501,6 +501,7 @@
   "Failed to create {{ kind }} {{ name }}.": "Vytvoření {{ kind }} {{ name }} se nezdařilo.",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "Vytvoření {{ kind }} {{ name }} v {{ apiVersion }} se nezdařilo.",
   "Error parsing the code: {{error}}": "Chyba při parsování kódu: {{error}}",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Při parsování kódu došlo k chybě. Ověřte prosím, že se jedná o platný kód YAML nebo JSON!",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",

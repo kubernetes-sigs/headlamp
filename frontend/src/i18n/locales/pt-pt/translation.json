@@ -498,6 +498,7 @@
   "Failed to create {{ kind }} {{ name }}.": "",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "",
   "Error parsing the code: {{error}}": "",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "",
   "resource": "",
   "Running dry run for {{ newItemName }}…": "",

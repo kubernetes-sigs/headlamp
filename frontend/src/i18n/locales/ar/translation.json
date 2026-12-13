@@ -507,6 +507,7 @@
   "Failed to create {{ kind }} {{ name }}.": "فشل إنشاء {{ kind }} {{ name }}",
   "Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.": "فشل إنشاء {{ kind }} {{ name }} في {{ apiVersion }}",
   "Error parsing the code: {{error}}": "خطأ أثناء تحليل الكود: {{error}}",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Error parsing the code. Please verify it's valid YAML or JSON!": "خطأ أثناء تحليل الكود. يرجى التأكد من أن YAML أو JSON صالح!",
   "resource": "مورد",
   "Running dry run for {{ newItemName }}…": "جارٍ تنفيذ تجربة جافة لـ {{ newItemName }}…",
