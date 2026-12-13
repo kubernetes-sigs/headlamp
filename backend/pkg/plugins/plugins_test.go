@@ -22,6 +22,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -646,6 +648,8 @@ func TestDelete(t *testing.T) {
 		pluginType    string
 		expectErr     bool
 		errContains   string
+		// errIs is a sentinel error the returned error must wrap.
+		errIs error
 		// deletedFrom is "user" or "development" when expectErr is false.
 		deletedFrom string
 		// mustExist is a path that has to survive a failed delete.
@@ -706,6 +710,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "user",
 			expectErr:     true,
 			errContains:   "not found in user-plugins or development directory",
+			errIs:         plugins.ErrPluginNotFound,
 			mustExist:     plainDevPlugin,
 		},
 		{
@@ -718,6 +723,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "user",
 			expectErr:     true,
 			errContains:   "not found in user-plugins or development directory",
+			errIs:         plugins.ErrPluginNotFound,
 			mustExist:     outsidePlugin,
 		},
 		{
@@ -728,6 +734,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "invalid",
 			expectErr:     true,
 			errContains:   "invalid plugin type",
+			errIs:         plugins.ErrInvalidPluginType,
 		},
 		{
 			name:          "Non-existent plugin with type=user",
@@ -737,6 +744,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "user",
 			expectErr:     true,
 			errContains:   "not found in user-plugins or development directory",
+			errIs:         plugins.ErrPluginNotFound,
 		},
 		{
 			name:          "Non-existent plugin with type=development",
@@ -746,6 +754,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "development",
 			expectErr:     true,
 			errContains:   "not found in development directory",
+			errIs:         plugins.ErrPluginNotFound,
 		},
 		{
 			name:          "Non-existent plugin (no type specified)",
@@ -755,6 +764,7 @@ func TestDelete(t *testing.T) {
 			pluginType:    "",
 			expectErr:     true,
 			errContains:   "not found or cannot be deleted",
+			errIs:         plugins.ErrPluginNotFound,
 		},
 		{
 			name:          "Directory traversal attempt",
@@ -774,6 +784,10 @@ func TestDelete(t *testing.T) {
 
 				if tt.errContains != "" {
 					assert.Contains(t, err.Error(), tt.errContains)
+				}
+
+				if tt.errIs != nil {
+					assert.ErrorIs(t, err, tt.errIs)
 				}
 
 				if tt.mustExist != "" {
@@ -800,4 +814,47 @@ func TestDelete(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDeleteErrorKinds checks that Delete reports bad input and unexpected failures
+// with errors that callers can tell apart, and that the messages for client errors
+// do not contain server filesystem paths.
+func TestDeleteErrorKinds(t *testing.T) {
+	root := t.TempDir()
+	userPluginDir := filepath.Join(root, "user-plugins")
+	devPluginDir := filepath.Join(root, "plugins")
+
+	require.NoError(t, os.Mkdir(userPluginDir, 0o750))
+	require.NoError(t, os.Mkdir(devPluginDir, 0o750))
+	// The escape target must exist so the path check, not os.Stat, rejects it.
+	require.NoError(t, os.Mkdir(filepath.Join(root, "outside-plugin"), 0o750))
+
+	t.Run("name escaping the plugin directory is an invalid name", func(t *testing.T) {
+		err := plugins.Delete(userPluginDir, devPluginDir, "../outside-plugin", "")
+		require.ErrorIs(t, err, plugins.ErrInvalidPluginName)
+		assert.NotContains(t, err.Error(), root)
+
+		_, statErr := os.Stat(filepath.Join(root, "outside-plugin"))
+		assert.NoError(t, statErr, "plugin outside the plugin directory must not be deleted")
+	})
+
+	t.Run("unknown plugin wraps ErrPluginNotFound without paths", func(t *testing.T) {
+		err := plugins.Delete(userPluginDir, devPluginDir, "doesnotexist", "")
+		require.ErrorIs(t, err, plugins.ErrPluginNotFound)
+		assert.NotContains(t, err.Error(), root)
+	})
+
+	t.Run("filesystem failure is not a client error", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("over-long names do not fail os.Stat the same way on Windows")
+		}
+
+		longName := strings.Repeat("a", 300)
+
+		err := plugins.Delete(userPluginDir, devPluginDir, longName, "")
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, plugins.ErrPluginNotFound)
+		assert.NotErrorIs(t, err, plugins.ErrInvalidPluginType)
+		assert.NotErrorIs(t, err, plugins.ErrInvalidPluginName)
+	})
 }

@@ -734,7 +734,7 @@ func TestPluginRoutesAndCheckUniqueName(t *testing.T) {
 		reqDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/plugins/missing", nil)
 		recDel := httptest.NewRecorder()
 		h.ServeHTTP(recDel, reqDel)
-		assert.Equal(t, http.StatusInternalServerError, recDel.Code)
+		assert.Equal(t, http.StatusNotFound, recDel.Code)
 	})
 
 	t.Run("CheckUniqueName returns true when unique", func(t *testing.T) {

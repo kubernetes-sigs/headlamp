@@ -671,6 +671,34 @@ func addPluginRoutes(config *HeadlampConfig, r *mux.Router) {
 	}
 }
 
+// pluginDeleteErrorResponse maps an error from plugins.Delete to an HTTP status code and a
+// message that is safe to send to the client. Unknown plugins give 404 and bad input gives
+// 400; their messages only contain values supplied by the client. Any other error gives 500
+// with a generic message, because it may contain server filesystem paths.
+func pluginDeleteErrorResponse(err error) (int, string) {
+	switch {
+	case errors.Is(err, plugins.ErrPluginNotFound):
+		return http.StatusNotFound, err.Error()
+	case errors.Is(err, plugins.ErrInvalidPluginType), errors.Is(err, plugins.ErrInvalidPluginName):
+		return http.StatusBadRequest, err.Error()
+	default:
+		return http.StatusInternalServerError, "internal server error"
+	}
+}
+
+// writePluginDeleteError writes the JSON error response for a failed plugin deletion.
+// The full error is only logged by the caller; it may contain server filesystem paths.
+func writePluginDeleteError(w http.ResponseWriter, err error) {
+	status, message := pluginDeleteErrorResponse(err)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(map[string]any{"success": false, "message": message}); err != nil {
+		logger.Log(logger.LevelError, nil, err, "Error writing delete error response")
+	}
+}
+
 // addPluginDeleteRoute registers a DELETE endpoint handler at "/plugins/{name}" for plugin deletion.
 // This endpoint is only available when running in local (non-cluster) mode.
 func addPluginDeleteRoute(config *HeadlampConfig, r *mux.Router) {
@@ -718,12 +746,7 @@ func addPluginDeleteRoute(config *HeadlampConfig, r *mux.Router) {
 
 			logger.Log(logger.LevelError, nil, err, "Error deleting plugin: "+pluginName)
 
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-
-			if err := json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()}); err != nil {
-				logger.Log(logger.LevelError, nil, err, "Error writing delete error response")
-			}
+			writePluginDeleteError(w, err)
 
 			return
 		}
