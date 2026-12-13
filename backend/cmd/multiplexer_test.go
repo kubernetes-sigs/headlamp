@@ -4041,7 +4041,7 @@ func TestGetOrCreateConnection_InFlightIsPerClient(t *testing.T) {
 		t.Cleanup(clientServer.Close)
 
 		go func() {
-			conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token, nil)
+			conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
 			results <- getOrCreateResult{conn, err}
 		}()
 	}
@@ -4068,14 +4068,14 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	owner := make(chan getOrCreateResult, 1)
 
 	go func() {
-		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token, nil)
+		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
 		owner <- getOrCreateResult{conn, err}
 	}()
 
 	require.Eventually(t, func() bool { return g.arrived.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
 
 	changedToken := "different-token"
-	_, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &changedToken, nil)
+	_, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &changedToken)
 	require.ErrorContains(t, err, "credentials changed")
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -4084,7 +4084,7 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	waiter := make(chan error, 1)
 
 	go func() {
-		_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &token, nil)
+		_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &token)
 		waiter <- err
 	}()
 

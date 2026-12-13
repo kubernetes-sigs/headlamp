@@ -289,12 +289,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 
 	cfg.AdminSettings = loadAdminSettingsOrExit(conf.SettingsPath)
 
-	if conf.EnableHelm {
-		if err := configureHelmRepositoryFailureLimits(conf); err != nil {
-			logger.Log(logger.LevelError, nil, err, "configuring Helm repository failure limits")
-			os.Exit(1)
-		}
-	}
+	configureHelmRepositoryFailureLimitsOrExit(conf)
 
 	headlampConfig := &HeadlampConfig{
 		HeadlampConfig:    cfg,
@@ -333,6 +328,21 @@ func configureHelmRepositoryFailureLimits(conf *config.Config) error {
 	applyHelmRepositoryFailureLimits(limit, conf.HelmRepositoryFailureBurst, conf.HelmRepositoryFailureDelay)
 
 	return nil
+}
+
+// configureHelmRepositoryFailureLimitsOrExit applies the configured Helm repository failure
+// limits when Helm is enabled, exiting the process on an invalid rate: a malformed
+// -helm-repository-failure-rate is a configuration error the operator must fix before the
+// server can safely know how to bound failed repository index fetches.
+func configureHelmRepositoryFailureLimitsOrExit(conf *config.Config) {
+	if !conf.EnableHelm {
+		return
+	}
+
+	if err := configureHelmRepositoryFailureLimits(conf); err != nil {
+		logger.Log(logger.LevelError, nil, err, "configuring Helm repository failure limits")
+		os.Exit(1)
+	}
 }
 
 // applyProxyAuthSettings copies the trusted-header proxy-auth configuration onto cfg.

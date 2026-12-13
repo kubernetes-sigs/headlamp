@@ -434,6 +434,7 @@ func TestPortForwardSharedDynamicClusterNeverForwardsRequestCredential(t *testin
 	}
 
 	sessions := cache.New[interface{}]()
+
 	t.Cleanup(func() { _ = sessions.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portforward/list", nil)

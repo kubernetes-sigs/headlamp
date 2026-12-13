@@ -257,46 +257,10 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 		// SelfSubjectReview below reports the impersonated identity for cache-key isolation.
 		kContext = kContext.WithImpersonation(*impersonation)
 	} else {
-		var err error
+		var ok bool
 
-		token, err = requestToken(r)
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
-
-			status := http.StatusUnauthorized
-			if errors.Is(err, errMultiplePortForwardCredentials) {
-				status = http.StatusBadRequest
-			}
-
-			http.Error(w, "invalid credentials", status)
-
-			return
-		}
-
-		// Dynamic destinations are selected by the caller (and, in shared mode, scoped by an
-		// independently authenticated owner). Never attach the trusted Headlamp login
-		// credential requestToken just read -- from this request's own Authorization header or
-		// its browser-wide cluster cookie -- to that untrusted authority: matching
-		// normalizeClusterCredentials' first case for the cluster API proxy, which this
-		// package's own credential resolution does not otherwise share. Treating it the same as
-		// no token presented lets the checks below apply their usual requirements.
-		if kContext.Source == kubeconfig.DynamicCluster && kContext.SharedDynamicCluster &&
-			!kContext.ForwardRequestCredentials {
-			token = ""
-		}
-
-		if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
-			logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
-			http.Error(w, "authentication required", http.StatusUnauthorized)
-
-			return
-		}
-
-		if !allowLocalCredentials && token == "" && requestContextUsesLocalCredentials(kContext.AuthInfo) {
-			logger.Log(logger.LevelWarn, nil, nil, "stateless portforward requires embedded or independent credentials")
-			http.Error(w, "request kubeconfig credential files and providers require an independent request token",
-				http.StatusBadRequest)
-
+		token, ok = resolvePortForwardRequestToken(w, r, kContext, allowContextCredentials, allowLocalCredentials)
+		if !ok {
 			return
 		}
 	}
@@ -373,4 +337,55 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// resolvePortForwardRequestToken resolves the caller's own bearer/cookie token for a
+// port-forward request that is not impersonating (handleRequestContext skips this entirely when
+// it is). It writes the response and returns ok=false on any rejection.
+func resolvePortForwardRequestToken(
+	w http.ResponseWriter, r *http.Request, kContext *kubeconfig.Context,
+	allowContextCredentials, allowLocalCredentials bool,
+) (string, bool) {
+	token, err := requestToken(r)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
+
+		status := http.StatusUnauthorized
+		if errors.Is(err, errMultiplePortForwardCredentials) {
+			status = http.StatusBadRequest
+		}
+
+		http.Error(w, "invalid credentials", status)
+
+		return "", false
+	}
+
+	// Dynamic destinations are selected by the caller (and, in shared mode, scoped by an
+	// independently authenticated owner). Never attach the trusted Headlamp login credential
+	// requestToken just read -- from this request's own Authorization header or its
+	// browser-wide cluster cookie -- to that untrusted authority: matching
+	// normalizeClusterCredentials' first case for the cluster API proxy, which this package's
+	// own credential resolution does not otherwise share. Treating it the same as no token
+	// presented lets the checks below apply their usual requirements.
+	if kContext.Source == kubeconfig.DynamicCluster && kContext.SharedDynamicCluster &&
+		!kContext.ForwardRequestCredentials {
+		token = ""
+	}
+
+	if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
+		logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+
+		return "", false
+	}
+
+	if !allowLocalCredentials && token == "" && requestContextUsesLocalCredentials(kContext.AuthInfo) {
+		logger.Log(logger.LevelWarn, nil, nil, "stateless portforward requires embedded or independent credentials")
+		http.Error(w, "request kubeconfig credential files and providers require an independent request token",
+			http.StatusBadRequest)
+
+		return "", false
+	}
+
+	return token, true
 }

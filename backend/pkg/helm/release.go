@@ -1039,7 +1039,9 @@ func (h *Handler) updateChartDependencies(
 		return nil
 	}
 
-	if info, err := os.Stat(chartPath); err == nil && !info.IsDir() {
+	// chartPath is locateChartWithTimeout's own resolved result, already validated against the
+	// configured repository, not a raw caller-supplied path.
+	if info, err := os.Stat(chartPath); err == nil && !info.IsDir() { //nolint:gosec // see above
 		packagedErr := fmt.Errorf("packaged charts must include their dependencies: %w", missingErr)
 		h.logActionState(zlog.Error(), packagedErr, actionName, namespace, reqChart, reqName,
 			failed, "checking packaged chart dependencies")

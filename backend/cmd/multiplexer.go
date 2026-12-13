@@ -2179,14 +2179,14 @@ func (m *Multiplexer) validateConnectionRequest(
 	return nil
 }
 
-// getOrCreateConnectionContext is getOrCreateConnectionContextWithOwner with
-// the client-supplied user ID as the owner. Only desktop paths and tests may
-// use it.
+// getOrCreateConnectionContext is getOrCreateConnectionContextWithOwner with the
+// client-supplied user ID as the owner and no impersonation: only tests exercising the
+// non-impersonating, non-owner-resolved path use it, since every production caller goes
+// through connectionForClientRequest/getOrCreateConnectionContextWithOwner instead.
 func (m *Multiplexer) getOrCreateConnectionContext(
-	ctx context.Context, msg Message, clientConn *WSConnLock, token *string, impersonation *kubeconfig.Impersonation,
+	ctx context.Context, msg Message, clientConn *WSConnLock, token *string,
 ) (*Connection, error) {
-	return m.getOrCreateConnectionContextWithOwner(
-		ctx, msg, msg.UserID, clientConn, token, impersonation)
+	return m.getOrCreateConnectionContextWithOwner(ctx, msg, msg.UserID, clientConn, token, nil)
 }
 
 // getOrCreateConnectionContextWithOwner returns the connection for msg on

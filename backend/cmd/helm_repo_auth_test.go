@@ -503,6 +503,7 @@ func TestHelmTokenFileVerificationErrorDoesNotLeakCredential(t *testing.T) {
 
 	defer span.End()
 
+	//nolint:dogsled // only ok matters here
 	_, _, _, ok := hc.resolveHelmContextAndUser(req.Context(), span, rec, req, "dynamic", true)
 	assert.False(t, ok)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
@@ -1015,6 +1016,7 @@ func TestResolveHelmContextRejectsRequestKubeconfigInCluster(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "resolve-in-cluster-kubeconfig")
+	//nolint:dogsled // only ok matters here
 	_, _, _, ok := hc.resolveHelmContextAndUser(req.Context(), span, rec, req, "main", true)
 	span.End()
 
@@ -1049,7 +1051,7 @@ func TestResolveHelmContextRejectsRequestOIDCCAFile(t *testing.T) {
 	hc.UseInCluster = false
 
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "resolve-oidc-ca")
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "dynamic-oidc", true,
 	)
 	span.End()
@@ -1082,7 +1084,7 @@ func TestResolveHelmContextSanitizesOIDCSetupError(t *testing.T) {
 	hc.UseInCluster = false
 
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "resolve-oidc-error")
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "dynamic-oidc", true,
 	)
 	span.End()
@@ -1117,7 +1119,7 @@ func TestResolveHelmContextRejectsRequestSuppliedCAFile(t *testing.T) {
 	hc := newResolvedHelmTestConfig(store)
 	hc.UseInCluster = false
 
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "dynamic", true,
 	)
 	assert.False(t, ok)
@@ -1195,7 +1197,7 @@ func assertHelmResolutionUnauthorized(t *testing.T, hc *HeadlampConfig, req *htt
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "resolve")
 	defer span.End()
 
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "dynamic", true,
 	)
 	assert.False(t, ok)
@@ -1299,7 +1301,7 @@ func TestResolveHelmContextRejectsRequestSuppliedTokenFile(t *testing.T) {
 	hc := newResolvedHelmTestConfig(store)
 	hc.UseInCluster = false
 
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "dynamic", true,
 	)
 	assert.False(t, ok)
@@ -1367,7 +1369,7 @@ func TestResolveManualDynamicHelmContextRequiresCallerVerification(t *testing.T)
 	rec := httptest.NewRecorder()
 
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "manual-dynamic")
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "manual", true,
 	)
 	span.End()
@@ -1545,7 +1547,7 @@ func TestResolveStoredOIDCContextKeepsDesktopCredentials(t *testing.T) {
 	_, span := otel.Tracer("helm-test").Start(req.Context(), "resolve")
 	defer span.End()
 
-	_, _, _, ok := hc.resolveHelmContextAndUser(
+	_, _, _, ok := hc.resolveHelmContextAndUser( //nolint:dogsled // only ok matters here
 		req.Context(), span, rec, req, "stored-oidc", true,
 	)
 	assert.True(t, ok)

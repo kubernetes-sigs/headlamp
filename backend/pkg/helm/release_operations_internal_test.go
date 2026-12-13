@@ -167,7 +167,9 @@ func TestReleaseOperationsDontStartAfterShutdown(t *testing.T) {
 	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 	requireActionStatus(t, h, "upgrade", "rel", failed, errReleaseOperationCanceled.Error())
 
-	h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "rel", Namespace: "default", Revision: 1}, cfg, time.Time{})
+	h.rollbackRelease(
+		opContext(t), RollbackReleaseRequest{Name: "rel", Namespace: "default", Revision: 1}, cfg, time.Time{},
+	)
 	requireActionStatus(t, h, "rollback", "rel", failed, errReleaseOperationCanceled.Error())
 
 	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "rel", Namespace: "default"}, cfg, time.Time{})
@@ -274,7 +276,9 @@ func TestReleaseOperationsBoundHookWaits(t *testing.T) {
 		require.NoError(t, releases.Create(newHookRelease(2, release.StatusDeployed, release.HookPreRollback)))
 
 		cfg := &action.Configuration{Releases: releases, KubeClient: recorder, Log: quietLog}
-		h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "hooked-rel", Namespace: "default", Revision: 1}, cfg, time.Time{})
+		h.rollbackRelease(
+			opContext(t), RollbackReleaseRequest{Name: "hooked-rel", Namespace: "default", Revision: 1}, cfg, time.Time{},
+		)
 		requireActionStatus(t, h, "rollback", "hooked-rel", success, "")
 
 		recorder.requireBoundedHookWaits(t)
