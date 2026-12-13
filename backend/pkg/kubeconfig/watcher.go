@@ -287,7 +287,7 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
 // longer defined, or whose definition no longer loads, unless that is only
-// because a credential file it needs can't be used yet; see keepStoredContext.
+// because a file it references can't be used yet; see keepUnloadedContext.
 func removeUnloadedContexts(
 	kubeConfigStore ContextStore,
 	stored []*Context,
@@ -301,7 +301,7 @@ func removeUnloadedContexts(
 			continue
 		}
 
-		if d, ok := defined[s.Name]; ok && keepStoredContext(s, d) {
+		if d, ok := defined[s.Name]; ok && keepUnloadedContext(s, d) {
 			continue
 		}
 
@@ -309,6 +309,19 @@ func removeUnloadedContexts(
 			logger.Log(logger.LevelError, nil, err, "error removing context")
 		}
 	}
+}
+
+// keepUnloadedContext reports whether the stored kubeconfig context should be
+// kept although its definition failed to load. A definition configured the
+// same, in the same kubeconfig, as the stored context that loaded can only
+// fail on the files it references, such as a credential file that is missing
+// or empty while it is rotated or rewritten. The stored context then keeps its
+// working proxy until a reload loads the definition, such as the one when the
+// file changes again. This decides from the failed load, not by reading the
+// files again, as a file rewritten in place is empty while the load reads it,
+// but may hold its new contents by the time it would be read a second time.
+func keepUnloadedContext(stored, definition *Context) bool {
+	return stored.usesPersistedFileTransport() && sameConfig(stored, definition)
 }
 
 // loadKubeConfigs loads the contexts of the kubeconfig files, and returns them
@@ -438,15 +451,16 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 }
 
 // keepStoredContext reports whether the stored kubeconfig context should be
-// kept rather than replaced by, or removed for, its definition, while a
-// credential file it needs can't be used yet, as in a remove-and-recreate
-// rotation or while the file is rewritten. Its proxy could not set up a
-// transport, so this keeps the stored context with its working proxy, and the
-// reload when the file changes again replaces it. Only the stored context's
-// files are watched, so this needs the definition to be configured the same,
-// in the same kubeconfig: then only the files' contents differ. A context with
-// any other change, such as a new server or credential file, is replaced, or
-// removed if it can't load, so the change applies and its files get watched.
+// kept rather than replaced by its reloaded definition, when the definition
+// loaded although a credential file it needs can't be used yet, as between
+// writing a client certificate and its key. This keeps the stored context
+// with its working proxy, and the reload when the file changes again
+// replaces it. Only the stored context's files are watched, so this needs
+// the definition to be configured the same, in the same kubeconfig: then
+// only the files' contents differ. A context with any other change, such as
+// a new server or credential file, is replaced, so the change applies and
+// its files get watched. A definition that fails to load is handled by
+// keepUnloadedContext.
 func keepStoredContext(stored, definition *Context) bool {
 	return stored.usesPersistedFileTransport() && definition != nil &&
 		sameConfig(stored, definition) && credentialFileUnavailable(definition)

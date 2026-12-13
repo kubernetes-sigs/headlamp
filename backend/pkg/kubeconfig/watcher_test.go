@@ -1896,6 +1896,106 @@ func TestSyncContextsKeepsProxyWhileCredentialFileIsEmpty(t *testing.T) {
 	require.NotSame(t, stored, reloaded, "the context should be reloaded once the token file is written")
 }
 
+// TestSyncContextsKeepsContextWhileTokenFileIsRewrittenInPlace checks that
+// reloads during in-place rewrites of a token file never remove its context.
+// Such a write truncates the file first, so a reload can fail on the empty
+// file and then find it written again.
+func TestSyncContextsKeepsContextWhileTokenFileIsRewrittenInPlace(t *testing.T) {
+	tempDir := t.TempDir()
+	tokenPath := filepath.Join(tempDir, "token")
+	require.NoError(t, os.WriteFile(tokenPath, []byte("token-1"), 0o600))
+
+	kubeConfigPath := filepath.Join(tempDir, "kubeconfig")
+	writeTokenFileKubeConfig(t, kubeConfigPath, tokenPath, "")
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.WriteFile(tokenPath, []byte("token-2"), 0o600)
+			}
+		}
+	}()
+
+	missing := 0
+
+	for range 2000 {
+		// Reloads that read the empty file fail, which SyncContexts reports.
+		_ = kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil)
+
+		if _, err := store.GetContext("test-context"); err != nil {
+			missing++
+		}
+	}
+
+	close(stop)
+	<-done
+
+	require.Zero(t, missing, "the context should be kept while its token file is rewritten")
+
+	before, err := store.GetContext("test-context")
+	require.NoError(t, err)
+
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	reloaded, err := store.GetContext("test-context")
+	require.NoError(t, err)
+	require.NotSame(t, before, reloaded, "the context should be reloaded once the token file is written")
+}
+
+// TestSyncContextsKeepsContextWhileCertificateAuthorityFileIsMissing checks
+// that a context whose certificate authority file is removed is kept, as its
+// definition then fails to load only because of that file, and that a reload
+// replaces it once the file is back.
+func TestSyncContextsKeepsContextWhileCertificateAuthorityFileIsMissing(t *testing.T) {
+	tempDir := t.TempDir()
+	caPath := filepath.Join(tempDir, "ca.crt")
+	writeClientCertificate(t, caPath, filepath.Join(tempDir, "ca.key"), "test-ca")
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["test-cluster"] = &clientcmdapi.Cluster{
+		Server:               "https://127.0.0.1:6443",
+		CertificateAuthority: caPath,
+	}
+	config.AuthInfos["test-user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["test-context"] = &clientcmdapi.Context{Cluster: "test-cluster", AuthInfo: "test-user"}
+
+	kubeConfigPath := filepath.Join(tempDir, "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*config, kubeConfigPath))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	stored, err := store.GetContext("test-context")
+	require.NoError(t, err)
+
+	movedPath := filepath.Join(tempDir, "ca.crt.moved")
+	require.NoError(t, os.Rename(caPath, movedPath))
+	// The context fails to load, which SyncContexts reports.
+	require.Error(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	kept, err := store.GetContext("test-context")
+	require.NoError(t, err)
+	require.Same(t, stored, kept, "the context should be kept while its certificate authority file is missing")
+
+	require.NoError(t, os.Rename(movedPath, caPath))
+	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
+
+	reloaded, err := store.GetContext("test-context")
+	require.NoError(t, err)
+	require.NotSame(t, stored, reloaded, "the context should be reloaded once the file is back")
+}
+
 // TestSyncContextsRemovesContextChangedWhileCredentialFileIsMissing checks
 // that a context whose kubeconfig changed something other than the contents
 // of its files is not kept while its token file is missing, and loads with
