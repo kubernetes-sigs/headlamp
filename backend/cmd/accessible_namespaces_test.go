@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -396,6 +397,133 @@ func TestAccessibleNamespaces_ImpersonationVerificationFailureIsUnauthorized(t *
 	assert.Equal(t, http.StatusUnauthorized, rr.Code)
 }
 
+// fakeOpsGroupSSARServer is fakeImpersonatedSSARServer, but access additionally requires the
+// caller to impersonate a real, distinct "ops" group -- not merely a single group whose name
+// contains the substring "ops," or ",ops" -- so a cache key that collapses the two can be told
+// apart from one that does not.
+func fakeOpsGroupSSARServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testServiceAccountToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		if r.Method != http.MethodPost || r.URL.Path != "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		obj, _, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		review, ok := obj.(*authorizationv1.SelfSubjectAccessReview)
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		hasOpsGroup := slices.Contains(r.Header.Values("Impersonate-Group"), "ops")
+
+		attrs := review.Spec.ResourceAttributes
+		review.Status.Allowed = attrs != nil && attrs.Namespace == "team-a" && attrs.Resource == "pods" &&
+			r.Header.Get("Impersonate-User") == "alice@example.com" && hasOpsGroup
+
+		review.APIVersion = "authorization.k8s.io/v1"
+		review.Kind = "SelfSubjectAccessReview"
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(review)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// impersonatedAccessibleNamespacesRequest builds an accessible-namespaces request carrying a
+// signed OIDC auth cookie for the given impersonated identity.
+func impersonatedAccessibleNamespacesRequest(
+	t *testing.T, issuer *testutil.FakeOIDCIssuer, username string, groups ...string,
+) *http.Request {
+	t.Helper()
+
+	groupClaims := make([]interface{}, len(groups))
+	for i, group := range groups {
+		groupClaims[i] = group
+	}
+
+	token := issuer.Sign(t, impersonationTestClaims(issuer.URL, map[string]interface{}{
+		"email":  username,
+		"groups": groupClaims,
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/main/accessible-namespaces", nil)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName("main") + ".0",
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	return req
+}
+
+// TestAccessibleNamespaces_CacheKeyDistinguishesGroupSerialization locks in a fix for a
+// discovery cache-key collision: joining an impersonated identity's groups with "," made
+// {username: "alice", groups: ["dev", "ops"]} and {username: "alice", groups: ["dev,ops"]} --
+// a single, differently-membered group whose name happens to contain a comma -- produce the
+// same cache key. Discoverer trusts a cache hit without another access review, so the second,
+// unrelated identity would have received the first's cached, more permissive result.
+func TestAccessibleNamespaces_CacheKeyDistinguishesGroupSerialization(t *testing.T) {
+	issuer := testutil.NewFakeOIDCIssuer(t)
+	server := fakeOpsGroupSSARServer(t)
+
+	router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, server.URL,
+		func(cfg *HeadlampConfig) {
+			cfg.OidcUseImpersonation = true
+			cfg.OidcClientID = testOidcClientID
+			cfg.OidcIdpIssuerURL = issuer.URL
+			cfg.MeUsernamePaths = "email"
+			cfg.MeGroupsPaths = "groups"
+			cfg.Cache = cache.New[interface{}]()
+		},
+		"team-a", "team-b")
+
+	request := func(groups ...string) nsdiscovery.Result {
+		t.Helper()
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, impersonatedAccessibleNamespacesRequest(t, issuer, "alice@example.com", groups...))
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+		var result nsdiscovery.Result
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+
+		return result
+	}
+
+	withRealOpsGroup := request("dev", "ops")
+	assert.Equal(t, []string{"team-a"}, withRealOpsGroup.Namespaces,
+		"the real, distinct \"ops\" group must be allowed")
+
+	withCommaInGroupName := request("dev,ops")
+	assert.Empty(t, withCommaInGroupName.Namespaces,
+		"a single group whose name merely contains \"ops\" must not reuse the real "+
+			"\"ops\" group's cached, more permissive result")
+}
+
 func TestAccessibleNamespacesErrorStatus(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError,
 		accessibleNamespacesErrorStatus(&nsdiscovery.ListError{Err: errors.New("forbidden")}))
@@ -589,6 +717,64 @@ func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 			rr := getAccessibleNamespaces(router, accessibleNamespacesUserToken)
 
 			require.Equal(t, tt.want, rr.Code, rr.Body.String())
+
+			if tt.want == http.StatusOK {
+				var result nsdiscovery.Result
+				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+				assert.Equal(t, []string{"team-a"}, result.Namespaces)
+			}
+		})
+	}
+}
+
+// TestAccessibleNamespaces_ImpersonationRespectsConfiguredQPS locks in a fix for the
+// impersonation path specifically: it built its client via ClientSetWithToken, which leaves
+// QPS/Burst at client-go's defaults (5/10) rather than applying -namespace-discovery-qps the
+// way the non-impersonating path's userClientForContext already did. 300 namespaces without
+// access need 1,500 reviews, which does not fit a 2s limit at the unconfigured default (504),
+// while a raised qps does -- exactly mirroring TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget
+// for the impersonating path.
+func TestAccessibleNamespaces_ImpersonationRespectsConfiguredQPS(t *testing.T) {
+	names := make([]string, 0, 301)
+	names = append(names, "team-a")
+
+	for i := range 300 {
+		names = append(names, fmt.Sprintf("other-%03d", i))
+	}
+
+	tests := []struct {
+		name string
+		qps  float64
+		want int
+	}{
+		{name: "default qps exceeds the time limit", qps: 0, want: http.StatusGatewayTimeout},
+		{name: "raised qps fits the time limit", qps: 5000, want: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sawWrongCredential atomic.Bool
+
+			issuer := testutil.NewFakeOIDCIssuer(t)
+			server := fakeImpersonatedSSARServer(t, &sawWrongCredential)
+			router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, server.URL,
+				func(c *HeadlampConfig) {
+					c.OidcUseImpersonation = true
+					c.OidcClientID = testOidcClientID
+					c.OidcIdpIssuerURL = issuer.URL
+					c.MeUsernamePaths = "email"
+					c.MeGroupsPaths = "groups"
+					c.Cache = cache.New[interface{}]()
+					c.NamespaceDiscoveryQPS = tt.qps
+					c.NamespaceDiscoveryTimeout = 2 * time.Second
+				}, names...)
+
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, impersonatedAccessibleNamespacesRequest(t, issuer, "alice@example.com", "dev"))
+
+			require.Equal(t, tt.want, rr.Code, rr.Body.String())
+			assert.False(t, sawWrongCredential.Load(),
+				"discovery must use Headlamp's own service account, never the caller's raw token")
 
 			if tt.want == http.StatusOK {
 				var result nsdiscovery.Result

@@ -202,14 +202,33 @@ func (c *HeadlampConfig) accessibleNamespacesUserClient(
 	}
 
 	if impersonation != nil {
-		userClient, err := kContext.WithImpersonation(*impersonation).ClientSetWithToken("")
+		restConf, err := kContext.WithImpersonation(*impersonation).RESTConfig()
 		if err != nil {
 			http.Error(w, "namespace discovery is not available", http.StatusInternalServerError)
 
 			return nil, "", err
 		}
 
-		return userClient, impersonation.Username + "\x00" + strings.Join(impersonation.Groups, ","), nil
+		// ClientSetWithToken leaves QPS/Burst at client-go's defaults (5/10). Applying the
+		// same configured rate limit userClientForContext uses below is what lets discovery
+		// finish within namespaceDiscoveryTimeout for a cluster with many inaccessible
+		// namespaces -- each one costs its own SelfSubjectAccessReview.
+		qps := c.namespaceDiscoveryQPS()
+		restConf.QPS = float32(qps)
+		restConf.Burst = max(1, int(qps))
+
+		userClient, err := kubernetes.NewForConfig(restConf)
+		if err != nil {
+			http.Error(w, "namespace discovery is not available", http.StatusInternalServerError)
+
+			return nil, "", err
+		}
+
+		// "\x00" cannot appear in a Kubernetes username or group name, so joining every field
+		// with it -- not just between username and the group list, but between each group too
+		// -- gives an unambiguous key: unlike a "," join, ["dev", "ops"] and ["dev,ops"] can
+		// never produce the same string here for different group memberships of the same user.
+		return userClient, impersonation.Username + "\x00" + strings.Join(impersonation.Groups, "\x00"), nil
 	}
 
 	// authenticatedHandler already put the token the cluster API proxy would
