@@ -15,7 +15,7 @@
  */
 
 import Button from '@mui/material/Button';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
@@ -795,6 +795,74 @@ describe('EditorDialog', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Hide Managed Fields' }));
     expect((editor as HTMLTextAreaElement).value).toContain('managedFields');
+  });
+
+  const managedFieldsProps = {
+    allowToHideManagedFields: true,
+    item: {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'site', managedFields: [{ manager: 'test' }] },
+      data: { color: 'blue' },
+    },
+  };
+
+  it.each([true, false])(
+    'locks Hide Managed Fields while editing with hideManagedFields=%s',
+    hidden => {
+      localStorage.setItem('hideManagedFields', String(hidden));
+      renderEditorDialog(managedFieldsProps);
+
+      const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /code/i });
+      const toggle = screen.getByRole('checkbox', { name: 'Hide Managed Fields' });
+      const original = editor.value;
+      fireEvent.change(editor, { target: { value: original.replace('blue', 'green') } });
+      expect(toggle).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+      expect(editor).toHaveValue(original);
+      expect(toggle).toBeEnabled();
+      fireEvent.click(toggle);
+      expect(editor.value.includes('managedFields')).toBe(hidden);
+    }
+  );
+
+  it('keeps an uploaded draft after toggling managed fields', async () => {
+    vi.useRealTimers();
+    localStorage.setItem('hideManagedFields', 'true');
+    renderEditorDialog(managedFieldsProps);
+
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    const toggle = screen.getByRole('checkbox', { name: 'Hide Managed Fields' });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: /upload file\/url/i }));
+
+    const draft = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: site\ndata:\n  color: green';
+    const input = screen
+      .getByRole('dialog')
+      .querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([draft], 'site.yaml')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    expect(editor).toHaveValue(draft);
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeDisabled();
+  });
+
+  it('keeps an unfinished edit when another window toggles managed fields', () => {
+    localStorage.setItem('hideManagedFields', 'true');
+    const draft = within(renderEditorDialog(managedFieldsProps).container);
+    const viewer = within(renderEditorDialog({ ...managedFieldsProps, onSave: null }).container);
+    const editor = draft.getByRole<HTMLTextAreaElement>('textbox', { name: /code/i });
+    fireEvent.change(editor, { target: { value: 'data: [' } });
+    fireEvent.click(viewer.getByRole('checkbox', { name: 'Hide Managed Fields' }));
+
+    expect(editor).toHaveValue('data: [');
+    expect(draft.getByRole('checkbox', { name: 'Hide Managed Fields' })).toBeChecked();
+    fireEvent.click(draft.getByRole('button', { name: /undo/i }));
+    expect(editor.value).toContain('managedFields');
+    expect(draft.getByRole('checkbox', { name: 'Hide Managed Fields' })).not.toBeChecked();
   });
 
   it.each([
