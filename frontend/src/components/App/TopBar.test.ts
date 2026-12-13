@@ -87,4 +87,15 @@ describe('handleLogoutPathUpdate', () => {
     );
     expect(historyPush).toHaveBeenCalledWith('/c/cluster1/namespaces/default/pods/my-pod');
   });
+
+  it('decodes and re-encodes cluster names containing #, ?, +, or % on logout', () => {
+    handleLogoutPathUpdate('dev#1', '/c/dev%231+prod%3Fv1/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/prod%3Fv1/pods');
+
+    handleLogoutPathUpdate('dev+1', '/c/dev%2B1+100%/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/100%25/pods');
+
+    handleLogoutPathUpdate('dev#1', '/c/dev%231/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/?logout=true');
+  });
 });

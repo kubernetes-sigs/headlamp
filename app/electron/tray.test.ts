@@ -41,7 +41,7 @@ const electronMocks = vi.hoisted(() => {
     setToolTip: vi.fn(),
   };
   return {
-    buildFromTemplate: vi.fn(() => ({})),
+    buildFromTemplate: vi.fn<(template: unknown[]) => Record<string, never>>(() => ({})),
     createFromPath: vi.fn(() => image),
     image,
     tray,
@@ -316,5 +316,94 @@ describe('tray cluster status requests', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(statuses).toEqual([{ name: 'test-cluster', status: 'unknown' }]);
+  });
+
+  it('percent-encodes # and ? in cluster names for tray health requests', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ clusters: [{ name: 'dev#1' }, { name: 'prod?v1' }] }),
+      })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const statuses = await getClusterStatuses({
+      backendToken: 'desktop-token',
+      createWindow: vi.fn(),
+      getBackendPort: () => 4466,
+      getMainWindow: () => null,
+      isBackendAvailable: () => true,
+      isDev: true,
+      quit: vi.fn(),
+    });
+
+    const expectedHeaders = { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' };
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:4466/clusters/dev%231/healthz', {
+      headers: expectedHeaders,
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      'http://127.0.0.1:4466/clusters/prod%3Fv1/healthz',
+      { headers: expectedHeaders }
+    );
+    expect(statuses).toEqual([
+      { name: 'dev#1', status: 'ok' },
+      { name: 'prod?v1', status: 'error', error: 'Unreachable' },
+    ]);
+  });
+
+  it('safely quotes tray navigation scripts when cluster names contain quotes or special characters', async () => {
+    vi.useFakeTimers();
+    const executeJavaScript = vi.fn().mockResolvedValue(undefined);
+    const mainWindow = {
+      focus: vi.fn(),
+      show: vi.fn(),
+      webContents: {
+        executeJavaScript,
+        isLoading: vi.fn(() => false),
+        once: vi.fn(),
+      },
+    } as any;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ clusters: [{ name: "dev'1#a" }] }),
+      })
+      .mockResolvedValueOnce({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      expect(
+        createHeadlampTray({
+          backendToken: 'desktop-token',
+          createWindow: vi.fn(),
+          getBackendPort: () => 4466,
+          getMainWindow: () => mainWindow,
+          isBackendAvailable: () => true,
+          isDev: true,
+          quit: vi.fn(),
+        })
+      ).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const template = electronMocks.buildFromTemplate.mock.lastCall?.[0] as unknown as Array<{
+        label?: string;
+        submenu?: Array<{ label?: string; click?: () => void }>;
+      }>;
+      const clusterSubmenu = template.find(item => item.label === 'Cluster Status')?.submenu;
+      expect(clusterSubmenu).toHaveLength(1);
+      clusterSubmenu?.[0].click?.();
+      await Promise.resolve();
+
+      expect(executeJavaScript).toHaveBeenCalledWith('window.location.hash = "#/c/dev\'1%23a";');
+    } finally {
+      cleanupHeadlampTray();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -30,6 +30,7 @@ import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfi
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
+import { encodeClusterPathSegment } from '../../../clusterPath';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
@@ -215,7 +216,7 @@ export async function clusterRequest(
       statelessRequest = true;
     }
 
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeClusterPathSegment(cluster)}`, path);
   }
 
   const controller = new AbortController();

@@ -367,6 +367,9 @@ func TestGetCookiePathPercentEncodesCluster(t *testing.T) {
 		{"", "my cluster", "/clusters/my%20cluster"},
 		{"/headlamp", "café", "/headlamp/clusters/caf%C3%A9"},
 		{"", "prod:eu(1)!", "/clusters/prod:eu(1)!"},
+		{"", "dev#1", "/clusters/dev%231"},
+		{"", "prod?v1", "/clusters/prod%3Fv1"},
+		{"", "100%", "/clusters/100%25"},
 	} {
 		if got := auth.GetCookiePath(tt.baseURL, tt.cluster); got != tt.wantPath {
 			t.Errorf("GetCookiePath(%q, %q) = %q, want %q", tt.baseURL, tt.cluster, got, tt.wantPath)

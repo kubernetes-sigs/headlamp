@@ -23,7 +23,7 @@ import { storeStatelessClusterKubeconfig } from '../../../../stateless';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
-import { renameCluster, setCluster, updateClusterTags } from './clusterApi';
+import { deleteCluster, renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
 vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
@@ -260,4 +260,22 @@ describe('renameCluster', () => {
     expect(JSON.parse(options!.body as string)).toMatchObject({ stateless: false });
     expect(getUserIdFromLocalStorage).not.toHaveBeenCalled();
   });
+
+  it.each(['dev#1', 'prod?v1'])(
+    'percent-encodes cluster name %s in renameCluster and deleteCluster URLs',
+    async specialCluster => {
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+
+      await renameCluster(specialCluster, 'new-name', 'kubeconfig');
+      expect(vi.mocked(request).mock.calls[0][0]).toBe(
+        `/cluster/${encodeURIComponent(specialCluster)}`
+      );
+
+      await deleteCluster(specialCluster, true, `id:${specialCluster}`, '/tmp/k#1', specialCluster);
+      const deleteUrl = vi.mocked(request).mock.calls[1][0];
+      expect(deleteUrl).toContain(`/cluster/${encodeURIComponent(specialCluster)}?`);
+      expect(deleteUrl).toContain(`originalName=${encodeURIComponent(specialCluster)}`);
+      expect(deleteUrl).toContain('configPath=%2Ftmp%2Fk%231');
+    }
+  );
 });

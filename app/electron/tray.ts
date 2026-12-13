@@ -233,7 +233,9 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
           return { name: cluster.name, status: 'unknown' as const };
         }
         const healthResponse = await fetch(
-          `http://127.0.0.1:${options.getBackendPort()}/clusters/${cluster.name}/healthz`,
+          `http://127.0.0.1:${options.getBackendPort()}/clusters/${encodeURIComponent(
+            cluster.name
+          )}/healthz`,
           {
             headers: { 'X-HEADLAMP_BACKEND-TOKEN': options.backendToken },
           }
@@ -335,7 +337,8 @@ async function navigateToCluster(options: HeadlampTrayOptions, clusterName: stri
     return;
   }
 
-  executeWhenReady(mainWindow, `window.location.hash = '#/c/${encodeURIComponent(clusterName)}';`);
+  const hash = `#/c/${encodeURIComponent(clusterName)}`;
+  executeWhenReady(mainWindow, `window.location.hash = ${JSON.stringify(hash)};`);
 }
 
 async function navigateToSettings(options: HeadlampTrayOptions): Promise<void> {

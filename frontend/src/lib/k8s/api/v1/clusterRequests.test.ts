@@ -234,4 +234,23 @@ describe('clusterRequest transports', () => {
 
     await expect(clusterRequest('/config', { signal: caller.signal })).rejects.toBe(abortError);
   });
+
+  it.each([
+    ['dev#1', 'dev%231'],
+    ['prod?v1', 'prod%3Fv1'],
+    ['100%', '100%25'],
+    ['prod:eu(1)!', 'prod:eu(1)!'],
+  ])(
+    'encodes cluster name %s as %s in clusterRequest URLs',
+    async (specialCluster, encodedSegment) => {
+      (fetch as Mock).mockResolvedValue(
+        new Response(JSON.stringify({ kind: 'PodList' }), { status: 200 })
+      );
+
+      await clusterRequest('/api/v1/pods', { cluster: specialCluster });
+
+      const [url] = (fetch as Mock).mock.lastCall!;
+      expect(String(url)).toContain(`/clusters/${encodedSegment}/api/v1/pods`);
+    }
+  );
 });

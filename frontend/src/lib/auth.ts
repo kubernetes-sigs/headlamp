@@ -21,6 +21,7 @@
 import { Base64 } from 'js-base64';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import store from '../redux/stores/store';
+import { encodeClusterPathSegment } from './clusterPath';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { canLogoutFromProvider } from './k8s/clusterAuthType';
 import { encodeClusterPath, redirectToOIDCLogout } from './oidcLogout';
@@ -90,7 +91,7 @@ export function hasToken(cluster: string) {
 async function setCookieToken(cluster: string, token: string | null) {
   try {
     const endpoint = token
-      ? `/clusters/${encodeURIComponent(cluster)}/set-token`
+      ? `/clusters/${encodeClusterPathSegment(cluster)}/set-token`
       : `/encoded-clusters/${encodeClusterPath(cluster)}/clear-token`;
     const response = await backendFetch(endpoint, {
       method: 'POST',

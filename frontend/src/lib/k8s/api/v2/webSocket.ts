@@ -20,6 +20,7 @@ import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPI
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import { encodeClusterPathSegment } from '../../../clusterPath';
 import { makeUrl } from './makeUrl';
 
 /**
@@ -156,7 +157,7 @@ export async function openWebSocket<T>(
   }
 
   if (cluster) {
-    path.unshift('clusters', cluster);
+    path.unshift('clusters', encodeClusterPathSegment(cluster));
 
     try {
       const kubeconfig = await findKubeconfigByClusterName(cluster);

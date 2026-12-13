@@ -241,6 +241,7 @@ export async function deleteCluster(
   originalName?: string
 ): Promise<{ clusters: ConfigState['clusters'] }> {
   let deleteURL;
+  const encodedCluster = encodeURIComponent(cluster);
   const removeFromKubeConfig = `${!!removeKubeConfig}`; // Convert boolean to string for URL parameter
 
   // If the clusterID exists and the originalName is provided, and removeKubeConfig is true,
@@ -248,10 +249,16 @@ export async function deleteCluster(
   if (clusterID && originalName && removeKubeConfig) {
     // for non dynamic clusters, we need to use the original name as a query parameter to find the actual context in the kubeconfig
     // and remove it from the kubeconfig file.
-    deleteURL = `/cluster/${cluster}?removeKubeConfig=${removeFromKubeConfig}&clusterID=${clusterID}&configPath=${kubeconfigOrigin}&originalName=${originalName}`;
+    const params = new URLSearchParams({
+      removeKubeConfig: removeFromKubeConfig,
+      clusterID,
+      configPath: kubeconfigOrigin ?? '',
+      originalName,
+    });
+    deleteURL = `/cluster/${encodedCluster}?${params.toString()}`;
   } else {
     // for other clusters we can use the standard delete URL.
-    deleteURL = `/cluster/${cluster}`;
+    deleteURL = `/cluster/${encodedCluster}`;
   }
 
   if (cluster) {
@@ -329,12 +336,10 @@ export async function renameCluster(
   clusterID?: string
 ) {
   let kubeconfig;
-  let renameURL = `/cluster/${cluster}`;
+  const renameURL = `/cluster/${encodeURIComponent(cluster)}`;
 
   if (cluster) {
     kubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
-
-    renameURL = `/cluster/${cluster}`;
 
     if (kubeconfig !== null) {
       await updateStatelessClusterKubeconfig(kubeconfig, newClusterName, cluster);

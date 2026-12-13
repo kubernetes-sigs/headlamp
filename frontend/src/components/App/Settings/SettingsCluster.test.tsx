@@ -20,6 +20,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
@@ -709,5 +710,29 @@ describe('SettingsCluster states and namespaces', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Cluster' }));
     await waitFor(() => expect(mockDeleteCluster).toHaveBeenCalledWith(clusterName));
+  });
+
+  it('percent-encodes the first cluster name when redirecting without a ?c= query param', async () => {
+    mockState.clustersConf = {
+      'dev#1': {
+        name: 'dev#1',
+        meta_data: { namespace: 'default', source: 'kubeconfig', canRename: false },
+      },
+    };
+    function SearchProbe() {
+      const { search } = useLocation();
+      return <div data-testid="search-probe">{search}</div>;
+    }
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SettingsCluster />
+          <SearchProbe />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('search-probe')).toHaveTextContent('?c=dev%231'));
   });
 });

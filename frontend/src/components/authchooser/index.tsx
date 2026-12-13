@@ -290,7 +290,9 @@ function AuthChooser({ children }: AuthChooserProps) {
           : t('Authentication')
       }
       error={error}
-      oauthUrl={`${getAppUrl()}oidc?dt=${Date()}&cluster=${getCluster()}&popup=true`}
+      oauthUrl={`${getAppUrl()}oidc?dt=${Date()}&cluster=${encodeURIComponent(
+        clusterName || ''
+      )}&popup=true`}
       clusterAuthType={clusterAuthType}
       oidcTokenRejected={oidcTokenRejected}
       handleTryAgain={runTestAuthAgain}

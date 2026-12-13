@@ -101,4 +101,25 @@ describe('dynamicOwnerSession', () => {
 
     await expect(stale).resolves.toBe(false);
   });
+
+  it('encodes # and ? while keeping cookie-path-safe characters in owner session requests', async () => {
+    const scope = nock(baseURL)
+      .get('/config')
+      .reply(200, {
+        clusters: [
+          { name: 'dev#1', meta_data: {} },
+          { name: 'prod:eu(1)!', meta_data: {} },
+          { name: 'prod?v1', meta_data: {} },
+        ],
+      })
+      .post('/clusters/dev%231/dynamic-owner-session')
+      .reply(401)
+      .post('/clusters/prod:eu(1)!/dynamic-owner-session')
+      .reply(401)
+      .post('/clusters/prod%3Fv1/dynamic-owner-session')
+      .reply(204);
+
+    await expect(establishDynamicOwnerSession()).resolves.toBe(true);
+    expect(scope.isDone()).toBe(true);
+  });
 });

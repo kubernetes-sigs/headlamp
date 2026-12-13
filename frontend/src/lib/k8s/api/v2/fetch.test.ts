@@ -252,4 +252,19 @@ describe('clusterFetch', () => {
       'Code parameter is missing'
     );
   });
+
+  it.each([
+    ['dev#1', 'dev%231'],
+    ['prod?v1', 'prod%3Fv1'],
+    ['100%', '100%25'],
+    ['prod:eu(1)!', 'prod:eu(1)!'],
+  ])(
+    'encodes cluster name %s as %s in clusterFetch URLs',
+    async (specialCluster, encodedSegment) => {
+      nock(BASE_HTTP_URL).get(`/clusters/${encodedSegment}${testUrl}`).reply(200, mockResponse);
+
+      const res = await clusterFetch(testUrl, { cluster: specialCluster });
+      expect(await res.json()).toEqual(mockResponse);
+    }
+  );
 });

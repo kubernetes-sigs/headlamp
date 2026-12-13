@@ -23,6 +23,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAppUrl } from '../../helpers/getAppUrl';
+import { getCluster } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
@@ -89,6 +90,7 @@ describe('AuthChooser component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.mocked(getCluster).mockReturnValue('test-cluster');
     vi.mocked(useClustersConf).mockImplementation(() => {
       const clusters = store.getState().config.clusters;
       if (!clusters) return clusters;
@@ -614,6 +616,45 @@ describe('AuthChooser component', () => {
     fireEvent.keyDown(backBtn, { key: ' ' });
     fireEvent.keyDown(backBtn, { key: 'Enter', repeat: true });
     expect(handleBackButtonPress).toHaveBeenCalledTimes(3);
+  });
+
+  it('percent-encodes cluster name in the Sign In OIDC popup URL', () => {
+    vi.mocked(getCluster).mockReturnValue('dev#1');
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'dev#1': {
+            name: 'dev#1',
+            auth_type: 'oidc',
+            meta_data: { auth_type: 'oidc' },
+          } as any,
+        },
+        oidcAutoLogin: false,
+      })
+    );
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <Route path="/auth">
+                <AuthChooser />
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining('cluster=dev%231&popup=true'),
+      expect.any(String),
+      expect.any(String)
+    );
+    openSpy.mockRestore();
   });
 
   describe('restricted OIDC compatibility journey', () => {

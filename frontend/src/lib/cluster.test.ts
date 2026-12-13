@@ -16,7 +16,12 @@
 
 import * as getBaseUrl from '../helpers/getBaseUrl';
 import * as isElectron from '../helpers/isElectron';
-import { getCluster, getClusterGroup, getClusterPrefixedPath } from './cluster';
+import {
+  encodeClusterPathSegment,
+  getCluster,
+  getClusterGroup,
+  getClusterPrefixedPath,
+} from './cluster';
 
 vi.mock('../helpers/getBaseUrl', () => ({
   getBaseUrl: vi.fn(),
@@ -151,6 +156,67 @@ describe('getCluster', () => {
       window.location.hash = '#/encoded-clusters/dGVhbS9jbHVzdGVy/login';
 
       expect(getCluster()).toBe('team/cluster');
+    });
+
+    it('should decode percent-encoded cluster names containing # or ? from hash', () => {
+      window.location.hash = '#/c/dev%231/workloads';
+      expect(getCluster()).toBe('dev#1');
+
+      window.location.hash = '#/c/prod%3Fv1/';
+      expect(getCluster()).toBe('prod?v1');
+    });
+  });
+
+  describe('Percent-encoded cluster paths', () => {
+    beforeEach(() => {
+      vi.mocked(isElectron.isElectron).mockReturnValue(false);
+      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+    });
+
+    it('should decode percent-encoded single cluster names containing # or ?', () => {
+      window.location.pathname = '/c/dev%231/';
+      expect(getCluster()).toBe('dev#1');
+      expect(getClusterGroup()).toEqual(['dev#1']);
+
+      window.location.pathname = '/c/prod%3Fv1/pods';
+      expect(getCluster()).toBe('prod?v1');
+      expect(getClusterGroup()).toEqual(['prod?v1']);
+    });
+
+    it('should split on + before decoding so literal + cluster names are preserved', () => {
+      window.location.pathname = '/c/dev%231+prod%3Fv1/pods';
+      expect(getClusterGroup()).toEqual(['dev#1', 'prod?v1']);
+      expect(getCluster()).toBe('dev#1');
+
+      window.location.pathname = '/c/dev%2B1/pods';
+      expect(getClusterGroup()).toEqual(['dev+1']);
+      expect(getCluster()).toBe('dev+1');
+
+      window.location.pathname = '/c/dev%2B1+prod%3Fv1/pods';
+      expect(getClusterGroup()).toEqual(['dev+1', 'prod?v1']);
+
+      window.location.pathname = '/c/dev%231%2Bprod%3Fv1/pods';
+      expect(getClusterGroup()).toEqual(['dev#1+prod?v1']);
+    });
+
+    it('should return raw cluster param without throwing on malformed percent-encoding', () => {
+      window.location.pathname = '/c/bad%E0%A4%A/pods';
+      expect(getCluster()).toBe('bad%E0%A4%A');
+
+      window.location.pathname = '/c/100%/pods';
+      expect(getCluster()).toBe('100%');
+    });
+  });
+
+  describe('encodeClusterPathSegment', () => {
+    it('matches backend cookie path encoding rules', () => {
+      expect(encodeClusterPathSegment('my cluster')).toBe('my%20cluster');
+      expect(encodeClusterPathSegment('café')).toBe('caf%C3%A9');
+      expect(encodeClusterPathSegment('prod:eu(1)!')).toBe('prod:eu(1)!');
+      expect(encodeClusterPathSegment('dev#1')).toBe('dev%231');
+      expect(encodeClusterPathSegment('prod?v1')).toBe('prod%3Fv1');
+      expect(encodeClusterPathSegment('100%')).toBe('100%25');
+      expect(encodeClusterPathSegment('dev+1@a=b')).toBe('dev+1@a=b');
     });
   });
 });

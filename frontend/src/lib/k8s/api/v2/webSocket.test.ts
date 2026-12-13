@@ -185,6 +185,33 @@ describe('useWebSockets', () => {
       ]);
       expect(onMessage).toHaveBeenCalledWith('binary-data');
     });
+
+    it.each([
+      ['dev#1', 'dev%231'],
+      ['prod?v1', 'prod%3Fv1'],
+      ['100%', '100%25'],
+      ['prod:eu(1)!', 'prod:eu(1)!'],
+    ])(
+      'encodes cluster name %s as %s in WebSocket URLs',
+      async (specialCluster, encodedSegment) => {
+        const socket = { addEventListener: vi.fn(), binaryType: '' };
+        const WebSocketMock = vi.fn(function () {
+          return socket;
+        });
+        vi.stubGlobal('WebSocket', WebSocketMock);
+
+        await openWebSocket('/api/v1/pods', {
+          cluster: specialCluster,
+          type: 'binary',
+          onMessage: vi.fn(),
+        });
+
+        expect(WebSocketMock).toHaveBeenCalledWith(
+          expect.stringContaining(`/clusters/${encodedSegment}/api/v1/pods`),
+          expect.any(Array)
+        );
+      }
+    );
   });
 
   afterEach(() => {

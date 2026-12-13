@@ -17,6 +17,7 @@
 import { addBackstageAuthHeaders } from '../helpers/addBackstageAuthHeaders';
 import { getAppUrl } from '../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
+import { encodeClusterPathSegment } from '../lib/clusterPath';
 
 /** Response header a shared deployment sets when a stateless request needs an owner session. */
 export const DYNAMIC_OWNER_SESSION_HEADER = 'X-Headlamp-Dynamic-Owner';
@@ -89,7 +90,9 @@ async function serverClusterNames(): Promise<string[]> {
 async function tryEstablishDynamicOwnerSession(generation: number): Promise<boolean> {
   for (const cluster of await serverClusterNames()) {
     try {
-      const endpoint = appUrl(`clusters/${cluster}/dynamic-owner-session`);
+      const endpoint = appUrl(
+        `clusters/${encodeClusterPathSegment(cluster)}/dynamic-owner-session`
+      );
       let response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'include',

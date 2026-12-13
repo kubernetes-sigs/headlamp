@@ -23,6 +23,7 @@ import {
 } from '../../../../stateless/dynamicOwnerSession';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { encodeClusterPathSegment } from '../../../clusterPath';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
@@ -148,7 +149,7 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
     init.headers.set('X-HEADLAMP-USER-ID', userID);
   }
 
-  const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
+  const urlParts = init.cluster ? ['clusters', encodeClusterPathSegment(init.cluster), url] : [url];
 
   try {
     const response = await backendFetch(makeUrl(urlParts), init);

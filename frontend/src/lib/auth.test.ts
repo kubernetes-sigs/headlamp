@@ -85,6 +85,26 @@ describe('auth', () => {
       expect(resetAccessibleNamespaces).toHaveBeenCalledWith(cluster);
     });
 
+    it('uses cookie-path-aligned encoding for /clusters/<cluster>/set-token', async () => {
+      mockBackendFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue({}),
+      } as unknown as Response);
+
+      await setToken('dev#1', 'tok-1');
+      expect(mockBackendFetch).toHaveBeenLastCalledWith(
+        '/clusters/dev%231/set-token',
+        expect.any(Object)
+      );
+
+      await setToken('prod:eu(1)!', 'tok-2');
+      expect(mockBackendFetch).toHaveBeenLastCalledWith(
+        '/clusters/prod:eu(1)!/set-token',
+        expect.any(Object)
+      );
+    });
+
     it('should successfully clear a token when token is null', async () => {
       const cluster = 'test-cluster';
       const token = null;

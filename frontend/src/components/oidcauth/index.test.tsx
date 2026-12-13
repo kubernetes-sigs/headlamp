@@ -17,6 +17,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from './index';
@@ -42,6 +43,10 @@ describe('OIDCAuth component', () => {
         },
       })
     );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('renders redirecting message correctly', () => {
@@ -208,5 +213,35 @@ describe('OIDCAuth component', () => {
     });
 
     expect(currentPath).toBe('/auth');
+  });
+
+  it('percent-encodes # and ? in cluster names when redirecting without a return URL', async () => {
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'dev#1': { name: 'dev#1', auth_type: 'oidc' } as any,
+        },
+      })
+    );
+    let currentPath = '';
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/auth?cluster=dev%231']}>
+          <OIDCAuth />
+          <Route
+            path="*"
+            render={({ location }) => {
+              currentPath = location.pathname;
+              return null;
+            }}
+          />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(currentPath).toBe('/c/dev%231/');
+    });
   });
 });

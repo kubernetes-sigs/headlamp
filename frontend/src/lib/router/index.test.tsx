@@ -108,5 +108,22 @@ describe('lib/router/index', () => {
       expect(mockHistoryReplace).toHaveBeenCalledWith('/settings/cluster?c=');
       expect(mockHistoryReplace).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      ['dev#1', 'dev%231'],
+      ['prod?v1', 'prod%3Fv1'],
+    ])('percent-encodes %s in the cluster settings redirect', (clusterName, encoded) => {
+      mockUseCluster.mockReturnValue(clusterName);
+      const SettingsClusterRedirect = getDefaultRoutes().settingsCluster.component;
+
+      render(
+        <TestContext>
+          <SettingsClusterRedirect />
+        </TestContext>
+      );
+
+      expect(mockHistoryReplace).toHaveBeenCalledWith(`/settings/cluster?c=${encoded}`);
+      expect(mockHistoryReplace).toHaveBeenCalledTimes(1);
+    });
   });
 });

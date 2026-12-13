@@ -15,6 +15,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as cluster from '../cluster';
 import { createRouteURL } from './createRouteURL';
 
 vi.mock('./getRoute', () => ({
@@ -24,6 +25,15 @@ vi.mock('./getRoute', () => ({
     }
     if (name === 'pluginSimpleRoute') {
       return { path: '/plugin', useClusterURL: false };
+    }
+    if (name === 'cluster') {
+      return { path: '/c/:cluster', useClusterURL: true };
+    }
+    if (name === 'pods') {
+      return { path: '/c/:cluster/pods', useClusterURL: true };
+    }
+    if (name === 'settingsCluster') {
+      return { path: '/settings/cluster', useClusterURL: true };
     }
     return undefined;
   }),
@@ -70,5 +80,15 @@ describe('createRouteURL', () => {
     const message = warnSpy.mock.calls[0][0] as string;
     expect(message).toContain('pluginParameterizedRoute');
     expect(message).toContain('/plugin/:namespace/:name');
+  });
+
+  it('encodes cluster names containing # or ? once when deriving from the current URL', () => {
+    vi.spyOn(cluster, 'getClusterPathParam').mockReturnValue('dev#1');
+
+    expect(createRouteURL('pods')).toBe('/c/dev%231/pods');
+    expect(createRouteURL('settingsCluster')).toBe('/settings/cluster?c=dev%231');
+    expect(createRouteURL('settingsCluster', { cluster: 'prod?v1' })).toBe(
+      '/settings/cluster?c=prod%3Fv1'
+    );
   });
 });

@@ -19,6 +19,9 @@ import { without } from 'lodash';
 import { matchPath } from 'react-router';
 import { getBaseUrl } from '../helpers/getBaseUrl';
 import { isElectron } from '../helpers/isElectron';
+import { decodeClusterPathParam, encodeClusterPathSegment } from './clusterPath';
+
+export { decodeClusterPathParam, encodeClusterPathSegment };
 
 /**
  * @returns A path prefixed with cluster path, and the given path.
@@ -43,29 +46,10 @@ function decodeClusterPath(encodedCluster: string): string | undefined {
   return cluster && Base64.encodeURI(cluster) === encodedCluster ? cluster : undefined;
 }
 
-/**
- * Get the currently selected cluster name.
- *
- * If more than one cluster is selected it will return:
- *  - On details pages: the cluster of the currently viewed resource
- *  - On any other page: one of the selected clusters
- *
- * To get all currently selected clusters please use {@link getSelectedClusters}
- *
- * @returns The current cluster name, or null if not in a cluster context.
- */
-export function getCluster(urlPath?: string): string | null {
-  const clusterString = getClusterPathParam(urlPath);
-  if (!clusterString) return null;
-
-  if (clusterString.includes('+')) {
-    return clusterString.split('+')[0];
-  }
-  return clusterString;
-}
-
-/** Returns cluster URL parameter from the current path or the given path */
-export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
+function getRawClusterPathParam(maybeUrlPath?: string): {
+  raw?: string;
+  isEncodedPath: boolean;
+} {
   const prefix = getBaseUrl();
   const urlPath =
     maybeUrlPath ??
@@ -78,7 +62,7 @@ export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
   });
 
   if (clusterURLMatch?.params?.cluster) {
-    return clusterURLMatch.params.cluster;
+    return { raw: clusterURLMatch.params.cluster, isEncodedPath: false };
   }
 
   const encodedClusterURLMatch = matchPath<{ encodedCluster?: string }>(urlPath, {
@@ -86,9 +70,35 @@ export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
     exact: true,
   });
 
-  return encodedClusterURLMatch?.params?.encodedCluster
-    ? decodeClusterPath(encodedClusterURLMatch.params.encodedCluster)
-    : undefined;
+  return {
+    raw: encodedClusterURLMatch?.params?.encodedCluster
+      ? decodeClusterPath(encodedClusterURLMatch.params.encodedCluster)
+      : undefined,
+    isEncodedPath: true,
+  };
+}
+
+/**
+ * Get the currently selected cluster name.
+ *
+ * If more than one cluster is selected it will return:
+ *  - On details pages: the cluster of the currently viewed resource
+ *  - On any other page: one of the selected clusters
+ *
+ * To get all currently selected clusters please use {@link getSelectedClusters}
+ *
+ * @returns The current cluster name, or null if not in a cluster context.
+ */
+export function getCluster(urlPath?: string): string | null {
+  return getSelectedClusters([], urlPath)[0] ?? null;
+}
+
+/** Returns cluster URL parameter from the current path or the given path */
+export function getClusterPathParam(maybeUrlPath?: string): string | undefined {
+  const { raw, isEncodedPath } = getRawClusterPathParam(maybeUrlPath);
+  if (!raw) return undefined;
+  if (isEncodedPath) return raw;
+  return raw.split('+').map(decodeClusterPathParam).join('+');
 }
 
 /**
@@ -129,6 +139,8 @@ export function getSelectedClusters(
   returnWhenNoClusters: string[] = [],
   urlPath?: string
 ): string[] {
-  const clusterFromURL = getClusterPathParam(urlPath);
-  return clusterFromURL?.split('+') || returnWhenNoClusters;
+  const { raw, isEncodedPath } = getRawClusterPathParam(urlPath);
+  if (!raw) return returnWhenNoClusters;
+  if (isEncodedPath) return [raw];
+  return raw.split('+').map(decodeClusterPathParam);
 }

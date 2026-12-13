@@ -91,7 +91,7 @@ function OIDCAuth() {
       }
 
       if (!returnUrl && cluster) {
-        returnUrl = createRouteURL('cluster', { cluster }) || `/c/${cluster}/`;
+        returnUrl = createRouteURL('cluster', { cluster }) || `/c/${encodeURIComponent(cluster)}/`;
       }
 
       if (!returnUrl) {

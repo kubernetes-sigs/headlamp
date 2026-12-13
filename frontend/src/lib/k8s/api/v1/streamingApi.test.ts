@@ -458,4 +458,30 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     expect(replacementSocket.close).toHaveBeenCalled();
     expect(initialSocket.close).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['dev#1', 'dev%231'],
+    ['prod?v1', 'prod%3Fv1'],
+    ['100%', '100%25'],
+    ['prod:eu(1)!', 'prod:eu(1)!'],
+  ])(
+    'encodes cluster name %s as %s in WebSocket stream URLs',
+    async (specialCluster, encodedSegment) => {
+      const socket = { addEventListener: vi.fn(), binaryType: '', close: vi.fn() };
+      const WebSocketMock = vi.fn(function () {
+        return socket;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: specialCluster,
+      });
+
+      expect(WebSocketMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/clusters/${encodedSegment}/api/v1/pods`),
+        expect.any(Array)
+      );
+    }
+  );
 });
