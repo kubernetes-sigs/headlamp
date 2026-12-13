@@ -1095,7 +1095,7 @@ func TestCheckPortForwardPermission(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			})
 
-			if err := checkPortForwardPermission(cs, "default", "web-0"); tc.wantErr == "" {
+			if err := checkPortForwardPermission(t.Context(), cs, "default", "web-0"); tc.wantErr == "" {
 				assert.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, tc.wantErr)

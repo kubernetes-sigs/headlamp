@@ -378,7 +378,7 @@ func TestStartPortForwardAndRequestHandlerErrors(t *testing.T) {
 			KubeContext: &api.Context{Cluster: "c1", AuthInfo: "u1"},
 			Cluster:     &api.Cluster{Server: ""},
 		}
-		err := startPortForward(kCtx, cache.New[interface{}](), portForwardRequest{
+		err := startPortForward(t.Context(), kCtx, cache.New[interface{}](), portForwardRequest{
 			ID:         "pf1",
 			Namespace:  "default",
 			Pod:        "pod1",
@@ -447,4 +447,55 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recUnauth, reqUnauth)
 		assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 	})
+}
+
+func TestPortForwardCancelsStalledPermissionCheck(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	kCtx := &kubeconfig.Context{
+		Name:        "c1",
+		KubeContext: &api.Context{Cluster: "c1", AuthInfo: "u1"},
+		Cluster:     &api.Cluster{Server: srv.URL},
+		AuthInfo:    &api.AuthInfo{Token: "tok"},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	body := `{"id":"cancel-check","namespace":"default","pod":"pod1","targetPort":"80"}`
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/portforward", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", rec, req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("permission check did not start")
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+		assert.Contains(t, rec.Body.String(), context.Canceled.Error())
+
+		_, pending := inFlightPortForwards.Load("c1\x00cancel-check")
+		assert.False(t, pending)
+	case <-time.After(3 * time.Second):
+		t.Fatal("permission check outlived the cancelled request")
+	}
 }
