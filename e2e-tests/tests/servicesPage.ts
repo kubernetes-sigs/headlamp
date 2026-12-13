@@ -42,9 +42,18 @@ export class ServicesPage {
     await this.page.waitForLoadState('load');
   }
 
+  /**
+   * Opens a service's details page from the services table.
+   *
+   * @param serviceName - The exact name of the service to open.
+   */
   async goToParticularService(serviceName: string) {
-    // Click on the particular service
-    await this.page.click(`a:has-text("${serviceName}")`);
+    // Scope the match to the resource table; the Headlamp sidebar also
+    // contains a link with the app name.
+    await this.page
+      .getByRole('table')
+      .getByRole('link', { name: serviceName, exact: true })
+      .click();
     // Wait for the page to load
     await this.page.waitForLoadState('load');
     // Wait for section to load

@@ -111,6 +111,8 @@ func TestNewMetrics(t *testing.T) {
 	assert.NotNil(t, metrics.ClusterProxyRequests)
 	assert.NotNil(t, metrics.PluginLoadCount)
 	assert.NotNil(t, metrics.ErrorCounter)
+	assert.NotNil(t, metrics.DynamicDestinationDenials)
+	assert.NotNil(t, metrics.DynamicOwnerAuthFailures)
 
 	ctx := context.Background()
 	metrics.RequestCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("test", "value")))

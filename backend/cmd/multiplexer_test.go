@@ -26,6 +26,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +38,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -974,6 +977,175 @@ func TestEstablishClusterConnection(t *testing.T) {
 		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
+}
+
+func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+	marker := filepath.Join(t.TempDir(), "exec-ran")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	dynamic := &kubeconfig.Context{
+		Name:        "dynamic",
+		Source:      kubeconfig.DynamicCluster,
+		KubeContext: &api.Context{Cluster: "dynamic", AuthInfo: "user"},
+		Cluster:     &api.Cluster{Server: "https://public.example.com"},
+		AuthInfo: &api.AuthInfo{
+			Exec: &api.ExecConfig{
+				APIVersion:      "client.authentication.k8s.io/v1",
+				Command:         executable,
+				Args:            []string{"-test.run=TestMultiplexerDynamicExecHelper"},
+				InteractiveMode: api.NeverExecInteractiveMode,
+				Env: []api.ExecEnvVar{
+					{Name: "HEADLAMP_DYNAMIC_EXEC_MARKER", Value: marker},
+				},
+			},
+		},
+	}
+	dynamic.SharedDynamicCluster = true
+	err = store.AddContext(dynamic)
+	require.NoError(t, err)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	connection, err := m.establishClusterConnectionContext(
+		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", clientConn, nil)
+	require.ErrorContains(t, err, "exec authentication")
+	assert.Nil(t, connection)
+
+	_, err = os.Stat(marker)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestMultiplexerUsesOnlyConnectionBoundDynamicCredential(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	context := &kubeconfig.Context{
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+	}
+	requestToken := "trusted-login-token"
+
+	token, err := m.clusterConnectionToken(context, &requestToken)
+	require.NoError(t, err)
+	assert.Nil(t, token, "the shared login token must not cross into an untrusted dynamic destination")
+
+	connectionToken := "embedded-token"
+	connection := &Connection{
+		Token:        &connectionToken,
+		RequestToken: &requestToken,
+	}
+	require.NoError(t, m.refreshConnectionToken(connection, &requestToken))
+}
+
+func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(upstream.Close)
+
+	context := &kubeconfig.Context{
+		Name:                 "dynamic",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Internal:             true,
+		KubeContext:          &api.Context{Cluster: "dynamic", AuthInfo: "user"},
+		Cluster: &api.Cluster{
+			Server:                upstream.URL,
+			InsecureSkipTLSVerify: true,
+		},
+		AuthInfo: &api.AuthInfo{Token: "connection-token"},
+	}
+	// Allow the test server's port so the address rule is what rejects it.
+	require.NoError(t, context.ConfigureSharedDynamic(networkpolicy.Allowances{
+		Ports: []networkpolicy.PortRange{{First: 1, Last: 65535}},
+	}))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(context))
+	m := NewMultiplexer(store, false)
+	client, server := createTestWebSocketConnection()
+	t.Cleanup(server.Close)
+
+	connection, err := m.establishClusterConnectionContext(
+		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", client, nil)
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+	assert.Nil(t, connection)
+}
+
+func TestMultiplexerExpiredScopedConnectionDoesNotFallbackToGlobal(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://global.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}))
+	m := NewMultiplexer(store, false)
+
+	_, err := m.getClusterContextWithFallback(
+		"shared", "connection-"+strings.Repeat("a", 64))
+	require.ErrorContains(t, err, "getting scoped cluster context")
+}
+
+func TestMultiplexerRevalidatesTrustedCredentialBinding(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{Cluster: "shared"},
+	}
+	dynamic := &kubeconfig.Context{
+		Name:                      "shared\x00connection-owner",
+		OwnerID:                   "auth-owner",
+		Source:                    kubeconfig.DynamicCluster,
+		SharedDynamicCluster:      true,
+		ForwardRequestCredentials: true,
+		Cluster:                   trusted.Cluster.DeepCopy(),
+		KubeContext:               &api.Context{Cluster: "shared"},
+		AuthInfo:                  &api.AuthInfo{Token: "connection-token"},
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	resolved := revalidateMultiplexerDynamicBinding(store, dynamic, "shared")
+	require.True(t, resolved.ForwardRequestCredentials)
+	require.Same(t, dynamic, resolved)
+
+	replacement := trusted.Copy()
+	replacement.Cluster.Server = "https://replacement.example"
+	replaced, err := store.ReplaceContext("shared", trusted, replacement)
+	require.NoError(t, err)
+	require.True(t, replaced)
+
+	resolved = revalidateMultiplexerDynamicBinding(store, dynamic, "shared")
+	require.False(t, resolved.ForwardRequestCredentials)
+	require.NotSame(t, dynamic, resolved)
+
+	token := "login-token"
+	requestToken, err := NewMultiplexer(store, false).clusterConnectionToken(resolved, &token)
+	require.NoError(t, err)
+	assert.Nil(t, requestToken)
+
+	denied := dynamic.Copy()
+	denied.ForwardRequestCredentials = false
+	restored := trusted.Copy()
+	restoredDone, err := store.ReplaceContext("shared", replacement, restored)
+	require.NoError(t, err)
+	require.True(t, restoredDone)
+
+	allowed := revalidateMultiplexerDynamicBinding(store, denied, "shared")
+	require.True(t, allowed.ForwardRequestCredentials)
+	require.NotSame(t, denied, allowed)
+	assert.Equal(t, restored.Cluster, allowed.Cluster)
+}
+
+func TestMultiplexerDynamicExecHelper(t *testing.T) {
+	marker := os.Getenv("HEADLAMP_DYNAMIC_EXEC_MARKER")
+	if marker == "" {
+		return
+	}
+
+	require.NoError(t, os.WriteFile(marker, []byte("executed"), 0o600)) //nolint:gosec // Test subprocess marker.
 }
 
 func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {

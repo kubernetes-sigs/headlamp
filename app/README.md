@@ -7,6 +7,15 @@ Electron's binary is installed automatically before desktop builds, development
 launches, packaging, and tests. Run `npm run electron:install` to install it
 explicitly after installing dependencies.
 
+Plugin management is provided by the local `@headlamp-k8s/pluginctl` dependency.
+The app's postinstall installs that package's development dependencies and builds
+its shared TypeScript implementation. If installing with scripts disabled, run
+`npm --prefix ../plugins/pluginctl ci --include=dev --ignore-scripts` from `app/`
+before compiling and then `npm --prefix ../plugins/pluginctl run build`.
+`compile-electron` rebuilds pluginctl before every desktop bundle. `electron/main.ts`
+configures desktop user-data paths and enables installation integrity and
+platform-extra downloads; lifecycle changes belong in pluginctl.
+
 For proxied downloads, set `ELECTRON_GET_USE_PROXY=1` and configure `HTTP_PROXY`,
 `HTTPS_PROXY`, and `NO_PROXY` (or their lowercase equivalents). The installer also
 accepts legacy `GLOBAL_AGENT_HTTP_PROXY`, `GLOBAL_AGENT_HTTPS_PROXY`, and

@@ -14,18 +14,20 @@
  * limitations under the License.
  */
 
+export {};
+
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '../..');
 const output = path.join(root, 'coverage');
 const raw = path.join(output, 'raw');
 const nyc = require.resolve('nyc/bin/nyc.js');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-coverage-'));
 
-function run(args) {
+function run(args: string[]): void {
   const result = spawnSync(process.execPath, args, {
     cwd: root,
     stdio: 'inherit',
@@ -44,19 +46,11 @@ try {
     require.resolve('jest/bin/jest'),
     '--runInBand',
     '--coverage',
-    '--collectCoverageFrom={index.js,bin/**/*.js,src/**/*.js}',
-    '--collectCoverageFrom=!src/**/*.test.js',
-    '--collectCoverageFrom=!src/**/*.e2e.js',
+    '--collectCoverageFrom={dist/index.js,dist/bin/**/*.js,dist/src/**/*.js}',
+    '--collectCoverageFrom=!dist/src/**/*.test.js',
+    '--collectCoverageFrom=!dist/src/**/*.e2e.js',
     '--coverageReporters=json',
     `--coverageDirectory=${path.join(output, 'unit')}`,
-  ]);
-  run([
-    nyc,
-    '--silent',
-    `--temp-dir=${raw}`,
-    process.execPath,
-    '--test',
-    'test/cli.integration.js',
   ]);
   // Keep the existing live Artifact Hub integration in the combined report.
   run([
@@ -65,17 +59,25 @@ try {
     '--clean=false',
     `--temp-dir=${raw}`,
     process.execPath,
-    'src/plugin-management.e2e.js',
+    'dist/src/plugin-management.e2e.js',
   ]);
-  fs.copyFileSync(
-    path.join(output, 'unit/coverage-final.json'),
-    path.join(raw, 'unit.json')
-  );
+  run([
+    nyc,
+    '--silent',
+    '--clean=false',
+    `--temp-dir=${raw}`,
+    process.execPath,
+    '--test',
+    'dist/test/cli.integration.js',
+  ]);
+  fs.copyFileSync(path.join(output, 'unit/coverage-final.json'), path.join(raw, 'unit.json'));
   run([
     nyc,
     'report',
     `--temp-dir=${raw}`,
     `--report-dir=${output}`,
+    '--check-coverage',
+    '--branches=90',
     '--reporter=json',
     '--reporter=json-summary',
     '--reporter=html',

@@ -229,9 +229,11 @@ func TestClusterTagsRenamePreservesContextIdentity(t *testing.T) {
 	}))
 
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, UseInCluster: true},
 	}}
-	require.Empty(t, cfg.updateCustomContextToCache(config, "before", "original", "kubeconfig"))
+	original, err := store.GetContext("before")
+	require.NoError(t, err)
+	require.Empty(t, cfg.updateCustomContextToCache(config, "before", "original", original))
 
 	renamed, err := store.GetContext("after")
 	require.NoError(t, err)
@@ -261,7 +263,10 @@ func TestUpdateClusterTagsCacheRejectsStaleContext(t *testing.T) {
 	require.NoError(t, store.AddContext(original))
 
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigStore: store,
+			UseInCluster:    true,
+		},
 	}}
 	replacement := &kubeconfig.Context{Name: "test", ClusterID: "replacement+test"}
 	require.NoError(t, store.AddContext(replacement))
@@ -419,19 +424,20 @@ func TestUpdateClusterTagsStableTargetAfterReloadAndRename(t *testing.T) {
 
 func TestUpdateClusterTagsRejectsUnsupportedTargets(t *testing.T) {
 	tests := []struct {
-		name     string
-		source   int
-		internal bool
-		body     string
-		status   int
+		name      string
+		source    int
+		internal  bool
+		inCluster bool
+		body      string
+		status    int
 	}{
-		{"read-only kubeconfig", kubeconfig.KubeConfig, false, `{"tags":{"env":"prod"}}`, http.StatusForbidden},
-		{"in-cluster", kubeconfig.InCluster, false, `{"tags":{}}`, http.StatusForbidden},
-		{"inventory", kubeconfig.ClusterInventory, false, `{"tags":{}}`, http.StatusForbidden},
-		{"private stateless context", kubeconfig.DynamicCluster, true, `{"tags":{}}`, http.StatusNotFound},
-		{"mismatched identity", kubeconfig.KubeConfig, false, `{"tags":{},"clusterID":"other"}`, http.StatusNotFound},
-		{"invalid tag", kubeconfig.DynamicCluster, false, `{"tags":{"bad key":"prod"}}`, http.StatusBadRequest},
-		{"missing tags", kubeconfig.DynamicCluster, false, `{}`, http.StatusBadRequest},
+		{"shared mutation", kubeconfig.KubeConfig, false, true, `{"tags":{"env":"prod"}}`, http.StatusForbidden},
+		{"in-cluster", kubeconfig.InCluster, false, false, `{"tags":{}}`, http.StatusForbidden},
+		{"inventory", kubeconfig.ClusterInventory, false, false, `{"tags":{}}`, http.StatusForbidden},
+		{"private stateless context", kubeconfig.DynamicCluster, true, false, `{"tags":{}}`, http.StatusNotFound},
+		{"mismatched identity", kubeconfig.KubeConfig, false, false, `{"tags":{},"clusterID":"other"}`, http.StatusNotFound},
+		{"invalid tag", kubeconfig.DynamicCluster, false, false, `{"tags":{"bad key":"prod"}}`, http.StatusBadRequest},
+		{"missing tags", kubeconfig.DynamicCluster, false, false, `{}`, http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {
@@ -442,7 +448,10 @@ func TestUpdateClusterTagsRejectsUnsupportedTargets(t *testing.T) {
 			}))
 
 			cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
-				HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, UseInCluster: true},
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					KubeConfigStore: store,
+					UseInCluster:    tt.inCluster,
+				},
 			}}
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
 				"/cluster/test/tags", strings.NewReader(tt.body))

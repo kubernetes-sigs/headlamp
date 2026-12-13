@@ -76,6 +76,9 @@ var (
 	errWatchExpired = errors.New("watch resource version expired")
 	// errConnectionSuperseded reports that a reconnect took over the connection's stream.
 	errConnectionSuperseded = errors.New("connection superseded by a reconnect")
+	// errMultiplexerIdentityChanged rejects work submitted on a socket whose
+	// stateless owner was invalidated by an account change.
+	errMultiplexerIdentityChanged = errors.New("multiplexer identity changed; reconnect required")
 )
 
 // watchExpiredEvent is the watch event the cluster sends when a resource version expires.
@@ -101,6 +104,8 @@ type Connection struct {
 	ClusterID string
 	// UserID is the ID of the user.
 	UserID string
+	// OwnerID is the server-authorized owner key, if the connection is scoped.
+	OwnerID string
 	// Path is the path of the connection.
 	Path string
 	// Query is the query of the connection.
@@ -137,6 +142,9 @@ type Connection struct {
 	usesServiceAccountToken bool
 	// Authentication token.
 	Token *string
+	// RequestToken is the caller credential selected before connection-bound
+	// kubeconfig credentials replace it for an untrusted dynamic upstream.
+	RequestToken *string
 	// closeOnce is used to ensure the connection is closed only once.
 	closeOnce sync.Once
 	// reconnecting and dialCancel are guarded by mu.
@@ -175,6 +183,59 @@ type connectionKey struct {
 	query     string
 }
 
+// multiplexerOwnerResolverKey stores the request's multiplexerOwnerResolver in
+// its context.
+type multiplexerOwnerResolverKey struct{}
+
+// multiplexerOwnerSessionKey carries the owner-session decision made while
+// the WebSocket resolver is created so registration can fence a race with
+// logout or expiry.
+type multiplexerOwnerSessionKey struct{}
+
+// multiplexerOwnerSession is the validated identity captured before the
+// WebSocket upgrade and checked again before any subscription can register.
+type multiplexerOwnerSession struct {
+	ownerID    string
+	generation string
+	expires    time.Time
+	valid      bool
+}
+
+// multiplexerOwnerSessionAt captures the owner identity and generation that a
+// request may use, including an invalid snapshot for trusted-only recovery.
+func multiplexerOwnerSessionAt(r *http.Request, now time.Time) multiplexerOwnerSession {
+	ownerID, expires, valid := dynamicOwnerSessionAt(r, now)
+
+	return multiplexerOwnerSession{
+		ownerID:    ownerID,
+		generation: dynamicOwnerGeneration(r),
+		expires:    expires,
+		valid:      valid,
+	}
+}
+
+// multiplexerOwnerResolver maps a subscription's cluster ID and
+// client-supplied user ID to the owner key of the stateless connection it may
+// use, or "" for the cluster's global context. It returns an error when the
+// caller may not use the requested connection.
+type multiplexerOwnerResolver func(string, string) (string, error)
+
+// webSocketOwnerID returns the owner key for a subscription to clusterID using
+// the resolver installed on r. Without a resolver, as in desktop mode and
+// package tests, it returns clientUserID.
+func (m *Multiplexer) webSocketOwnerID(
+	r *http.Request, clusterID, clientUserID string,
+) (string, error) {
+	if resolve, ok := r.Context().Value(
+		multiplexerOwnerResolverKey{},
+	).(multiplexerOwnerResolver); ok {
+		return resolve(clusterID, clientUserID)
+	}
+
+	// Direct package tests and desktop mode retain the legacy caller routing ID.
+	return clientUserID, nil
+}
+
 type completedSubscription struct {
 	conn     *Connection
 	closedAt time.Time
@@ -186,6 +247,15 @@ type Multiplexer struct {
 	connections map[connectionKey]*Connection
 	// completed indexes only unreserved completed subscriptions, bounded per client.
 	completed map[*WSConnLock]map[connectionKey]completedSubscription
+	// invalidatedClients fences stale WebSockets after their stateless owner is
+	// invalidated, including a dial that was still in progress.
+	invalidatedClients map[*WSConnLock]struct{}
+	// handshakeOwners binds each authenticated client WebSocket to the owner
+	// session presented at upgrade, even while it has no subscriptions.
+	handshakeOwners map[*WSConnLock]string
+	// handshakeExpiryTimers closes each authenticated socket when the owner
+	// session that authorized its handshake expires.
+	handshakeExpiryTimers map[*WSConnLock]*time.Timer
 	// mutex is a mutex to synchronize access to the connections.
 	mutex sync.RWMutex
 	// inFlight tracks the upstream dials in progress, indexed like connections, so concurrent
@@ -296,6 +366,9 @@ func NewMultiplexer(kubeConfigStore kubeconfig.ContextStore, unsafeUseServiceAcc
 	return &Multiplexer{
 		connections:                  make(map[connectionKey]*Connection),
 		completed:                    make(map[*WSConnLock]map[connectionKey]completedSubscription),
+		invalidatedClients:           make(map[*WSConnLock]struct{}),
+		handshakeOwners:              make(map[*WSConnLock]string),
+		handshakeExpiryTimers:        make(map[*WSConnLock]*time.Timer),
 		inFlight:                     make(map[connectionKey]*inFlightDial),
 		kubeConfigStore:              kubeConfigStore,
 		unsafeUseServiceAccountToken: unsafeUseServiceAccountToken,
@@ -521,17 +594,40 @@ func (c *Connection) closeTransport() bool {
 }
 
 // establishClusterConnectionContext creates and dials a connection without registering it.
+//
+//nolint:unparam // The legacy test helper keeps every routing field explicit.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, path, query, dialQuery string,
 	clientConn *WSConnLock,
 	token *string,
 ) (*Connection, error) {
-	clusterContext, err := m.getClusterContextWithFallback(clusterID, userID)
+	return m.establishOwnedClusterConnectionContext(
+		ctx, clusterID, userID, userID, path, query, dialQuery, clientConn, token)
+}
+
+// establishOwnedClusterConnectionContext dials the subscription for path and
+// dialQuery on clusterID using the context selected by ownerID, revalidating a
+// shared dynamic context's trusted binding first. userID is the client's
+// routing ID kept on the connection, query the subscription query it is
+// registered under, and token the caller's credential, used only when the
+// context may receive it.
+//
+//nolint:funlen // Context revalidation and transport setup share one dial boundary.
+func (m *Multiplexer) establishOwnedClusterConnectionContext(
+	ctx context.Context,
+	clusterID, userID, ownerID, path, query, dialQuery string,
+	clientConn *WSConnLock,
+	token *string,
+) (*Connection, error) {
+	clusterContext, err := m.getClusterContextWithFallback(clusterID, ownerID)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: clusterID}, err, "getting cluster config")
 		return nil, err
 	}
+
+	clusterContext = revalidateMultiplexerDynamicBinding(
+		m.kubeConfigStore, clusterContext, clusterID)
 
 	config, err := clusterContext.RESTConfig()
 	if err != nil {
@@ -551,6 +647,10 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	}
 
 	connection := m.createConnection(clusterID, userID, path, query, clientConn, authToken)
+
+	connection.OwnerID = ownerID
+	connection.RequestToken = token
+
 	if m.unsafeUseServiceAccountToken && clusterContext.UsesInClusterServiceAccountToken() {
 		connection.usesServiceAccountToken = true
 	}
@@ -564,7 +664,8 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		return nil, fmt.Errorf("failed to get TLS config: %w", err)
 	}
 
-	conn, err := m.dialWebSocketContext(ctx, wsURL, tlsConfig, config.Host, authToken)
+	conn, err := m.dialWebSocketContextWithDial(
+		ctx, wsURL, tlsConfig, config.Host, authToken, config.Dial)
 	if err != nil {
 		if ctx.Err() == nil {
 			connection.updateStatusContext(ctx, StateError, err)
@@ -577,6 +678,37 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	connection.Status.State = StateConnected
 
 	return connection, nil
+}
+
+// revalidateMultiplexerDynamicBinding re-checks a shared dynamic context in
+// store before a multiplexer dial, like
+// HeadlampConfig.revalidateDynamicCredentialBinding. It returns context
+// unchanged when its credential forwarding and trusted TLS binding still hold,
+// or an updated copy otherwise.
+func revalidateMultiplexerDynamicBinding(
+	store kubeconfig.ContextStore,
+	context *kubeconfig.Context,
+	clusterID string,
+) *kubeconfig.Context {
+	if context == nil || !context.SharedDynamicCluster {
+		return context
+	}
+
+	binding, forwardRequestCredentials := currentDynamicCredentialBinding(
+		store, context.OwnerID, context, clusterID)
+	if (forwardRequestCredentials == context.ForwardRequestCredentials) &&
+		(binding == nil || sameTrustedBinding(context, binding)) {
+		return context
+	}
+
+	resolved := binding
+	if resolved == nil {
+		resolved = context.Copy()
+	}
+
+	resolved.ForwardRequestCredentials = forwardRequestCredentials
+
+	return resolved
 }
 
 type credentialCaptureTransport struct {
@@ -676,11 +808,21 @@ func (m *Multiplexer) getClusterConfigWithFallback(clusterID, userID string) (*r
 	return config, nil
 }
 
+// getClusterContextWithFallback returns the context stored for clusterID and
+// userID, falling back to the cluster's global context. A userID that is a
+// stateless connection capability never falls back, so an expired capability
+// cannot reach another context.
 func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*kubeconfig.Context, error) {
 	if userID != "" {
-		clusterContext, err := m.getClusterContext(statelessContextKey(clusterID, userID))
+		key := statelessContextKey(clusterID, userID)
+
+		clusterContext, err := m.getClusterContext(key)
 		if err == nil {
 			return clusterContext, nil
+		}
+
+		if isStatelessConnectionCapability(userID) {
+			return nil, fmt.Errorf("getting scoped cluster context: %w", err)
 		}
 	}
 
@@ -692,10 +834,19 @@ func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*
 	return clusterContext, nil
 }
 
+// clusterConnectionToken returns the token to dial clusterContext with. A
+// shared dynamic context not bound to the trusted cluster never receives
+// requestToken. It returns errUserAuthRequired when the context needs a user
+// token and none is available, and the service account token when unsafe
+// service account use applies.
 func (m *Multiplexer) clusterConnectionToken(
 	clusterContext *kubeconfig.Context,
 	requestToken *string,
 ) (*string, error) {
+	if clusterContext.SharedDynamicCluster && !clusterContext.ForwardRequestCredentials {
+		requestToken = nil
+	}
+
 	if clusterContext.RequiresUserAuthentication() &&
 		(requestToken == nil || strings.TrimSpace(*requestToken) == "") {
 		return nil, errUserAuthRequired
@@ -725,6 +876,7 @@ func (m *Multiplexer) createConnection(
 	return &Connection{
 		ClusterID: clusterID,
 		UserID:    userID,
+		OwnerID:   userID,
 		Path:      path,
 		Query:     query,
 		Client:    clientConn,
@@ -733,7 +885,8 @@ func (m *Multiplexer) createConnection(
 			State:   StateConnecting,
 			LastMsg: time.Now(),
 		},
-		Token: token,
+		Token:        token,
+		RequestToken: token,
 	}
 }
 
@@ -747,7 +900,15 @@ func (m *Multiplexer) dialWebSocket(
 	return m.dialWebSocketContext(context.Background(), wsURL, tlsConfig, host, token)
 }
 
-func cancellableWebSocketDialer(ctx context.Context, tlsConfig *tls.Config) (websocket.Dialer, func()) {
+// cancellableWebSocketDialerWithDial returns a WebSocket dialer whose
+// connections are closed when ctx is cancelled during the handshake, and a
+// function that stops watching ctx. dial opens the underlying connection; nil
+// uses a plain net.Dialer.
+func cancellableWebSocketDialerWithDial(
+	ctx context.Context,
+	tlsConfig *tls.Config,
+	dial func(context.Context, string, string) (net.Conn, error),
+) (websocket.Dialer, func()) {
 	dialer := websocket.Dialer{
 		TLSClientConfig:  tlsConfig,
 		HandshakeTimeout: HandshakeTimeout,
@@ -755,10 +916,17 @@ func cancellableWebSocketDialer(ctx context.Context, tlsConfig *tls.Config) (web
 
 	var stopCancel func() bool
 
-	dialer.NetDialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
-		var netDialer net.Dialer
+	dialTarget := dial
 
-		conn, err := netDialer.DialContext(dialCtx, network, address)
+	dialer.NetDialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
+		target := dialTarget
+		if target == nil {
+			var netDialer net.Dialer
+
+			target = netDialer.DialContext
+		}
+
+		conn, err := target(dialCtx, network, address)
 		if err == nil {
 			// DialContext alone does not interrupt a pending HTTP upgrade read.
 			stopCancel = context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -774,10 +942,28 @@ func cancellableWebSocketDialer(ctx context.Context, tlsConfig *tls.Config) (web
 	}
 }
 
+// dialWebSocketContext dials wsURL with the default network dialer. See
+// dialWebSocketContextWithDial.
 func (m *Multiplexer) dialWebSocketContext(
 	ctx context.Context, wsURL string, tlsConfig *tls.Config, host string, token *string,
 ) (*websocket.Conn, error) {
-	dialer, stopCancel := cancellableWebSocketDialer(ctx, tlsConfig)
+	return m.dialWebSocketContextWithDial(ctx, wsURL, tlsConfig, host, token, nil)
+}
+
+// dialWebSocketContextWithDial opens a WebSocket to wsURL with tlsConfig,
+// sending host as the Origin and token, when non-nil, as a bearer credential.
+// dial opens the underlying connection, for example through the destination
+// policy; nil uses a plain net.Dialer. The handshake is abandoned when ctx is
+// cancelled.
+func (m *Multiplexer) dialWebSocketContextWithDial(
+	ctx context.Context,
+	wsURL string,
+	tlsConfig *tls.Config,
+	host string,
+	token *string,
+	dial func(context.Context, string, string) (net.Conn, error),
+) (*websocket.Conn, error) {
+	dialer, stopCancel := cancellableWebSocketDialerWithDial(ctx, tlsConfig, dial)
 	defer stopCancel()
 
 	headers := http.Header{
@@ -987,6 +1173,11 @@ func (m *Multiplexer) reconnect(conn *Connection, query string, heartbeatErr err
 	return m.reconnectContext(context.Background(), conn, query, heartbeatErr)
 }
 
+// reconnectContext replaces conn's upstream connection, resuming a watch from
+// its last resource version with the same owner and token. query must equal
+// conn's query for a watch reopen. heartbeatErr, when non-nil, is the failure
+// that triggered the reconnect and is reported as the old connection's status.
+// It returns the new connection.
 func (m *Multiplexer) reconnectContext(
 	ctx context.Context, conn *Connection, query string, heartbeatErr error,
 ) (*Connection, error) {
@@ -1019,11 +1210,11 @@ func (m *Multiplexer) reconnectContext(
 	}
 
 	conn.mu.RLock()
-	token := conn.Token
+	token := conn.RequestToken
 	conn.mu.RUnlock()
 
-	newConn, err := m.establishClusterConnectionContext(
-		ctx, conn.ClusterID, conn.UserID, conn.Path, query, dialQuery, key.client, token,
+	newConn, err := m.establishOwnedClusterConnectionContext(
+		ctx, conn.ClusterID, conn.UserID, conn.OwnerID, conn.Path, query, dialQuery, key.client, token,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -1115,6 +1306,7 @@ func (m *Multiplexer) HandleClientWebSocket(w http.ResponseWriter, r *http.Reque
 	}
 
 	lockClientConn := NewWSConnLock(clientConn)
+	m.registerHandshakeOwnerFromRequest(lockClientConn, r)
 	work := m.newClientWork(r, lockClientConn)
 
 	defer func() {
@@ -1167,6 +1359,76 @@ func (m *Multiplexer) HandleClientWebSocket(w http.ResponseWriter, r *http.Reque
 
 			return
 		}
+	}
+}
+
+// registerHandshakeOwnerFromRequest records a valid owner session before the
+// WebSocket receives its first subscription.
+func (m *Multiplexer) registerHandshakeOwnerFromRequest(client *WSConnLock, r *http.Request) {
+	if session, ok := r.Context().Value(
+		multiplexerOwnerSessionKey{},
+	).(multiplexerOwnerSession); ok && session.valid {
+		ownerID, expires, valid := dynamicOwnerSessionAt(r, time.Now())
+		if !valid || ownerID != session.ownerID ||
+			dynamicOwnerGeneration(r) != session.generation ||
+			!expires.Equal(session.expires) {
+			m.fenceClientHandshake(client)
+
+			return
+		}
+	}
+
+	ownerID, expires, ok := dynamicOwnerSessionAt(r, time.Now())
+	if ok {
+		m.registerHandshakeOwnerForGeneration(
+			client, ownerID, dynamicOwnerGeneration(r), expires)
+
+		return
+	}
+
+	// An absent or process-stale session at resolver creation still permits
+	// trusted server subscriptions. Stateless capabilities remain unusable
+	// because the resolver captured no validated owner.
+}
+
+// registerHandshakeOwnerForGeneration atomically coordinates the active
+// generation check with login invalidation. Once m.mutex is held, a transition
+// either revoked the generation before this check or waits to invalidate the
+// newly registered socket.
+func (m *Multiplexer) registerHandshakeOwnerForGeneration(
+	client *WSConnLock, ownerID, generation string, expires time.Time,
+) bool {
+	m.mutex.Lock()
+	if !expires.After(time.Now()) || !dynamicOwnerGenerationActive(generation) {
+		m.invalidatedClients[client] = struct{}{}
+		delete(m.handshakeOwners, client)
+		delete(m.handshakeExpiryTimers, client)
+		m.mutex.Unlock()
+
+		if client != nil && client.conn != nil {
+			_ = client.Close()
+		}
+
+		return false
+	}
+
+	m.registerHandshakeOwnerLocked(client, ownerID, expires)
+	m.mutex.Unlock()
+
+	return true
+}
+
+// fenceClientHandshake prevents a socket whose captured identity became stale
+// during upgrade from registering any subscription.
+func (m *Multiplexer) fenceClientHandshake(client *WSConnLock) {
+	m.mutex.Lock()
+	m.invalidatedClients[client] = struct{}{}
+	delete(m.handshakeOwners, client)
+	delete(m.handshakeExpiryTimers, client)
+	m.mutex.Unlock()
+
+	if client != nil && client.conn != nil {
+		_ = client.Close()
 	}
 }
 
@@ -1396,7 +1658,7 @@ func (m *Multiplexer) processClientMessage(
 		tokenPtr = &token
 	}
 
-	conn, err := m.getOrCreateConnectionContext(r.Context(), msg, lockClientConn, tokenPtr)
+	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr)
 	if err != nil {
 		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
 			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
@@ -1410,6 +1672,21 @@ func (m *Multiplexer) processClientMessage(
 			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
 		}
 	}
+}
+
+// connectionForClientRequest returns the subscription connection for msg on
+// clientConn after resolving which stateless connection the caller on r may
+// use. token is the caller's credential, if any.
+func (m *Multiplexer) connectionForClientRequest(
+	r *http.Request, msg Message, clientConn *WSConnLock, token *string,
+) (*Connection, error) {
+	ownerID, err := m.webSocketOwnerID(r, msg.ClusterID, msg.UserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return m.getOrCreateConnectionContextWithOwner(
+		r.Context(), msg, ownerID, clientConn, token)
 }
 
 // closeClientConnections closes all connections associated with a specific client.
@@ -1426,6 +1703,13 @@ func (m *Multiplexer) closeClientConnections(clientConn *WSConnLock) {
 	}
 
 	delete(m.completed, clientConn)
+	delete(m.invalidatedClients, clientConn)
+	delete(m.handshakeOwners, clientConn)
+
+	if timer := m.handshakeExpiryTimers[clientConn]; timer != nil {
+		timer.Stop()
+		delete(m.handshakeExpiryTimers, clientConn)
+	}
 	m.mutex.Unlock()
 
 	for _, conn := range connsToClose {
@@ -1444,6 +1728,176 @@ func (m *Multiplexer) closeClientConnections(clientConn *WSConnLock) {
 
 		conn.safeClose()
 	}
+}
+
+// registerHandshakeOwner associates client with one server-validated owner and
+// closes the client when that session expires.
+func (m *Multiplexer) registerHandshakeOwner(
+	client *WSConnLock, ownerID string, expires time.Time,
+) {
+	m.mutex.Lock()
+	m.registerHandshakeOwnerLocked(client, ownerID, expires)
+	m.mutex.Unlock()
+}
+
+func (m *Multiplexer) registerHandshakeOwnerLocked(
+	client *WSConnLock, ownerID string, expires time.Time,
+) {
+	if timer := m.handshakeExpiryTimers[client]; timer != nil {
+		timer.Stop()
+	}
+
+	m.handshakeOwners[client] = ownerID
+	m.handshakeExpiryTimers[client] = time.AfterFunc(time.Until(expires), func() {
+		m.invalidateExpiredHandshake(client, ownerID)
+	})
+}
+
+// invalidateExpiredHandshake closes only the one socket authorized by an
+// expired session. A newer session for the same owner cannot be swept by an
+// older socket's timer.
+func (m *Multiplexer) invalidateExpiredHandshake(client *WSConnLock, ownerID string) {
+	var connections []*Connection
+
+	m.mutex.Lock()
+	if m.handshakeOwners[client] != ownerID {
+		m.mutex.Unlock()
+
+		return
+	}
+
+	delete(m.handshakeOwners, client)
+	delete(m.handshakeExpiryTimers, client)
+	m.invalidatedClients[client] = struct{}{}
+
+	for key, conn := range m.connections {
+		if key.client == client {
+			delete(m.connections, key)
+			m.forgetCompletedConnectionLocked(key)
+
+			connections = append(connections, conn)
+		}
+	}
+
+	delete(m.completed, client)
+	m.mutex.Unlock()
+
+	for _, conn := range connections {
+		conn.detachAndClose()
+	}
+
+	if client != nil && client.conn != nil {
+		_ = client.Close()
+	}
+}
+
+// InvalidateStatelessConnections closes and fences only client WebSockets
+// authenticated for ownerID. A new owner session must perform a fresh
+// handshake; cached handshake authorization cannot survive an account change.
+func (m *Multiplexer) InvalidateStatelessConnections(ownerID string) {
+	if ownerID == "" {
+		return
+	}
+
+	var (
+		connections []*Connection
+		clients     = map[*WSConnLock]struct{}{}
+	)
+
+	m.mutex.Lock()
+	m.invalidateHandshakeOwnersLocked(ownerID, clients)
+	m.invalidateActiveConnectionsLocked(ownerID, clients, &connections)
+	m.invalidateCompletedConnectionsLocked(ownerID, clients)
+	m.mutex.Unlock()
+
+	for _, conn := range connections {
+		conn.safeClose()
+	}
+
+	for client := range clients {
+		if client != nil && client.conn != nil {
+			_ = client.Close()
+		}
+	}
+}
+
+// invalidateHandshakeOwnersLocked fences all sockets opened by ownerID.
+func (m *Multiplexer) invalidateHandshakeOwnersLocked(
+	ownerID string, clients map[*WSConnLock]struct{},
+) {
+	for client, handshakeOwner := range m.handshakeOwners {
+		if handshakeOwner == ownerID {
+			m.invalidatedClients[client] = struct{}{}
+			clients[client] = struct{}{}
+		}
+	}
+}
+
+// invalidateActiveConnectionsLocked removes ownerID's active and in-flight state.
+func (m *Multiplexer) invalidateActiveConnectionsLocked(
+	ownerID string, clients map[*WSConnLock]struct{}, connections *[]*Connection,
+) {
+	for key, conn := range m.connections {
+		_, ownerClient := m.invalidatedClients[key.client]
+
+		connectionOwner := m.connectionOwnerID(conn)
+		if !ownerClient && connectionOwner != ownerID {
+			continue
+		}
+
+		delete(m.connections, key)
+		m.forgetCompletedConnectionLocked(key)
+
+		if key.client != nil {
+			m.invalidatedClients[key.client] = struct{}{}
+			clients[key.client] = struct{}{}
+		}
+
+		*connections = append(*connections, conn)
+
+		conn.mu.Lock()
+
+		conn.Client = nil
+		if conn.dialCancel != nil {
+			conn.dialCancel()
+		}
+		conn.mu.Unlock()
+	}
+}
+
+// invalidateCompletedConnectionsLocked removes ownerID's completed subscriptions.
+func (m *Multiplexer) invalidateCompletedConnectionsLocked(
+	ownerID string, clients map[*WSConnLock]struct{},
+) {
+	for client, completed := range m.completed {
+		for key, entry := range completed {
+			_, ownerClient := m.invalidatedClients[client]
+			if entry.conn != nil && (ownerClient || m.connectionOwnerID(entry.conn) == ownerID) {
+				delete(completed, key)
+
+				if client != nil {
+					m.invalidatedClients[client] = struct{}{}
+					clients[client] = struct{}{}
+				}
+			}
+		}
+	}
+}
+
+// connectionOwnerID resolves the validated account that owns a stateless
+// connection capability. It returns "" for trusted or expired contexts.
+func (m *Multiplexer) connectionOwnerID(conn *Connection) string {
+	if conn == nil || !isStatelessConnectionCapability(conn.OwnerID) {
+		return ""
+	}
+
+	stored, err := m.kubeConfigStore.GetContext(
+		statelessContextKey(conn.ClusterID, conn.OwnerID))
+	if err != nil || !stored.SharedDynamicCluster {
+		return ""
+	}
+
+	return stored.OwnerID
 }
 
 func logUnexpectedClientReadClose(err error) {
@@ -1473,12 +1927,16 @@ func (m *Multiplexer) readClientMessage(clientConn *websocket.Conn) (Message, bo
 // getOrCreateConnection gets an existing connection or creates a new one if it doesn't exist.
 // Reusing a socket requires the same credentials as its upstream handshake.
 func (m *Multiplexer) getOrCreateConnection(msg Message, clientConn *WSConnLock, token *string) (*Connection, error) {
-	return m.getOrCreateConnectionContext(context.Background(), msg, clientConn, token)
+	return m.getOrCreateConnectionContextWithOwner(
+		context.Background(), msg, msg.UserID, clientConn, token)
 }
 
-func (m *Multiplexer) validateConnectionRequest(msg Message, token *string) error {
+// validateConnectionRequest rejects a subscription that needs a user
+// credential when token is empty, and a reopen request for anything other than
+// a watch.
+func (m *Multiplexer) validateConnectionRequest(msg Message, ownerID string, token *string) error {
 	if token == nil || strings.TrimSpace(*token) == "" {
-		clusterContext, err := m.kubeConfigStore.GetContext(msg.ClusterID)
+		clusterContext, err := m.getClusterContextWithFallback(msg.ClusterID, ownerID)
 		if err == nil && clusterContext.RequiresUserAuthentication() {
 			return errUserAuthRequired
 		}
@@ -1491,20 +1949,35 @@ func (m *Multiplexer) validateConnectionRequest(msg Message, token *string) erro
 	return nil
 }
 
+// getOrCreateConnectionContext is getOrCreateConnectionContextWithOwner with
+// the client-supplied user ID as the owner. Only desktop paths and tests may
+// use it.
 func (m *Multiplexer) getOrCreateConnectionContext(
 	ctx context.Context, msg Message, clientConn *WSConnLock, token *string,
 ) (*Connection, error) {
-	if err := m.validateConnectionRequest(msg, token); err != nil {
+	return m.getOrCreateConnectionContextWithOwner(
+		ctx, msg, msg.UserID, clientConn, token)
+}
+
+// getOrCreateConnectionContextWithOwner returns the connection for msg on
+// clientConn, reusing an existing or in-flight dial for the same key. ownerID
+// selects the stateless context to dial and token is the caller's credential.
+// It returns errSubscriptionInactive when ctx ends before the connection is
+// registered.
+func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
+	ctx context.Context, msg Message, ownerID string, clientConn *WSConnLock, token *string,
+) (*Connection, error) {
+	if err := m.validateConnectionRequest(msg, ownerID, token); err != nil {
 		return nil, err
 	}
 
 	connKey := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
 
 	m.mutex.Lock()
-	if ctx.Err() != nil {
+	if err := m.connectionReservationErrorLocked(ctx, clientConn); err != nil {
 		m.mutex.Unlock()
 
-		return nil, errSubscriptionInactive
+		return nil, err
 	}
 
 	conn := m.connections[connKey]
@@ -1540,7 +2013,9 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 	}
 
 	// Reserve initial dials so CLOSE can invalidate a subscription before its handshake finishes.
-	previous := m.createConnection(msg.ClusterID, msg.UserID, msg.Path, msg.Query, clientConn, token)
+	previous := m.createConnection(
+		msg.ClusterID, msg.UserID, msg.Path, msg.Query, clientConn, token)
+	previous.OwnerID = ownerID
 	ctx, previous.dialCancel = context.WithCancel(ctx)
 	previous.reconnecting = true
 	m.connections[connKey] = previous
@@ -1551,6 +2026,25 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 	return m.dialInitialConnection(ctx, connKey, previous, call)
 }
 
+// connectionReservationErrorLocked rejects reservation work whose caller
+// stopped or whose WebSocket identity changed while m.mutex is held.
+func (m *Multiplexer) connectionReservationErrorLocked(
+	ctx context.Context, clientConn *WSConnLock,
+) error {
+	if ctx.Err() != nil {
+		return errSubscriptionInactive
+	}
+
+	if _, invalidated := m.invalidatedClients[clientConn]; invalidated {
+		return errMultiplexerIdentityChanged
+	}
+
+	return nil
+}
+
+// dialInitialConnection performs the in-flight dial call for connKey,
+// replacing previous when it is non-nil, and publishes the result to waiting
+// callers. It removes connKey from the in-flight set on return.
 func (m *Multiplexer) dialInitialConnection(
 	ctx context.Context, connKey connectionKey, previous *Connection, call *inFlightDial,
 ) (*Connection, error) {
@@ -1564,8 +2058,8 @@ func (m *Multiplexer) dialInitialConnection(
 		close(call.done)
 	}()
 
-	conn, err := m.establishClusterConnectionContext(
-		ctx, previous.ClusterID, previous.UserID, previous.Path,
+	conn, err := m.establishOwnedClusterConnectionContext(
+		ctx, previous.ClusterID, previous.UserID, previous.OwnerID, previous.Path,
 		previous.Query, previous.Query, connKey.client, previous.Token)
 	if err != nil {
 		call.err = err
@@ -1590,6 +2084,10 @@ func (m *Multiplexer) dialInitialConnection(
 	return conn, nil
 }
 
+// refreshConnectionToken checks that requestToken matches the credential conn
+// was opened with. Connections using the service account token are always
+// accepted. A token that differs from the original returns an error, so a
+// subscription cannot be reused by another credential.
 func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken *string) error {
 	conn.mu.RLock()
 	defer conn.mu.RUnlock()
@@ -1599,8 +2097,8 @@ func (m *Multiplexer) refreshConnectionToken(conn *Connection, requestToken *str
 	}
 
 	var current, requested string
-	if conn.Token != nil {
-		current = *conn.Token
+	if conn.RequestToken != nil {
+		current = *conn.RequestToken
 	}
 
 	if requestToken != nil {

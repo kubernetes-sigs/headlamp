@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -26,11 +26,11 @@ import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
 import {
   DEFAULT_LIST_LIMIT,
+  isUnverifiedNamespace,
   isWatchedListStillRequested,
   kubeObjectListQuery,
   ListResponse,
   makeListRequests,
-  matchesLabelSelectorString,
   useKubeObjectList,
   useWatchKubeObjectLists,
 } from './useKubeObjectList';
@@ -861,6 +861,8 @@ describe('useKubeObjectList', () => {
       expect(items.map(item => item.jsonData.metadata.name)).toEqual(['team-a']);
       expect(items[0].jsonData.metadata.uid).toBe('a');
       expect(items[0].cluster).toBe('restricted');
+      // The forbidden namespace may still matter to callers acting on the whole set.
+      expect(response.incomplete).toBe(true);
     });
 
     it('refreshes discovered namespace metadata and preserves an explicit interval', () => {
@@ -916,6 +918,31 @@ describe('useKubeObjectList', () => {
       expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
         'team-a',
       ]);
+    });
+
+    it('evaluates discovered namespaces with the same selector grammar as manual ones', async () => {
+      setDiscoveredNamespaces('restricted', ['team-a', 'team-b']);
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'team-a', labels: { tier: '2' } } }),
+        } as Response)
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'team-b', labels: { tier: '0' } } }),
+        } as Response);
+
+      const query = kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        { labelSelector: 'tier>1' }
+      );
+      const response = await (query.queryFn as any)();
+
+      expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
+        'team-a',
+      ]);
+      expect(response.incomplete).toBeUndefined();
     });
 
     it('ignores discovered namespaces when namespaces are configured', async () => {
@@ -985,7 +1012,7 @@ describe('useKubeObjectList', () => {
     expect(response.skipWatch).toBe(true);
   });
 
-  it('adds cluster and namespace context to allowed namespace errors', async () => {
+  it('adds cluster and namespace context to denied allowed namespace requests', async () => {
     localStorage.setItem(
       'cluster_settings.restricted',
       JSON.stringify({ allowedNamespaces: ['team-a'] })
@@ -998,14 +1025,17 @@ describe('useKubeObjectList', () => {
         static apiVersion = 'v1';
         static apiName = 'namespaces';
         static kind = 'Namespace';
+
+        constructor(public jsonData: any) {}
       } as any,
       { version: 'v1', resource: 'namespaces' },
       undefined,
       'restricted',
       {}
     );
+    const response = await (query.queryFn as any)();
 
-    await expect((query.queryFn as any)()).rejects.toBe(error);
+    expect(response.list.items[0].jsonData.metadata.name).toBe('team-a');
     expect(error).toMatchObject({ cluster: 'restricted', namespace: 'team-a', status: 403 });
   });
 
@@ -1272,6 +1302,459 @@ describe('useKubeObjectList', () => {
       'manual',
       'selected',
     ]);
+  });
+
+  it('excludes manually configured namespaces whose labels do not match the caller selector', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    mockClusterFetch
+      .mockResolvedValueOnce({
+        json: () => Promise.resolve({ metadata: { name: 'team-a', labels: { project: 'apple' } } }),
+      } as Response)
+      .mockResolvedValueOnce({
+        json: () =>
+          Promise.resolve({ metadata: { name: 'team-b', labels: { project: 'banana' } } }),
+      } as Response);
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      { labelSelector: 'project=apple' }
+    );
+    const response = await (query.queryFn as any)();
+
+    expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual(['team-a']);
+  });
+
+  it('does not serve a cached unfiltered manual namespace list to a caller selector', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    mockClusterFetch.mockImplementation((url: string | URL) => {
+      const body =
+        String(url) === 'api/v1/namespaces/team-a'
+          ? { metadata: { name: 'team-a', labels: { 'headlamp.dev/project-id': 'apple' } } }
+          : String(url) === 'api/v1/namespaces/team-b'
+          ? { metadata: { name: 'team-b' } }
+          : { kind: 'NamespaceList', apiVersion: 'v1', items: [], metadata: {} };
+      return Promise.resolve({ json: () => Promise.resolve(body) } as Response);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 180_000 } } });
+    const names = (response: any) =>
+      response.list.items.map((item: any) => item.jsonData.metadata.name);
+
+    // The configured selector restricts the cluster; no caller selector is set,
+    // so manual namespaces are returned unfiltered.
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({
+        allowedNamespaces: ['team-a', 'team-b'],
+        allowedNamespacesSelector: 'headlamp.dev/project-id',
+      })
+    );
+    const unfiltered = await client.fetchQuery(
+      kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        {}
+      ) as any
+    );
+    expect(names(unfiltered)).toEqual(['team-a', 'team-b']);
+
+    // The same selector string now comes from the caller (as on the Projects
+    // page), so manual namespaces must be filtered rather than read from cache.
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    const projects = await client.fetchQuery(
+      kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        { labelSelector: 'headlamp.dev/project-id' }
+      ) as any
+    );
+    expect(names(projects)).toEqual(['team-a']);
+  });
+
+  it('replaces a failed manually configured namespace GET with a placeholder when no caller selector is active', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    mockClusterFetch
+      .mockResolvedValueOnce({
+        json: () => Promise.resolve({ metadata: { name: 'team-a' } }),
+      } as Response)
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      {}
+    );
+    const response = await (query.queryFn as any)();
+
+    expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
+      'team-a',
+      'team-b',
+    ]);
+    // The placeholder must have a status object (so consumers can safely read
+    // `.status.phase` without crashing). It deliberately has no
+    // creationTimestamp -- the real value is unknown since the GET failed,
+    // and fabricating one (e.g. "now") would misrepresent the namespace's
+    // actual age. The Namespaces list renders a missing timestamp as
+    // "Unknown" instead of relying on the shared 'age' column.
+    expect(response.list.items[1].jsonData).toEqual({
+      kind: 'Namespace',
+      apiVersion: 'v1',
+      metadata: { name: 'team-b' },
+      status: {},
+    });
+    expect(isUnverifiedNamespace(response.list.items[0])).toBe(false);
+    expect(isUnverifiedNamespace(response.list.items[1])).toBe(true);
+    expect(response.incomplete).toBe(true);
+  });
+
+  it('polls a partial manually configured namespace list until it is complete', () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    const query = (refetchInterval?: number) =>
+      kubeObjectListQuery(
+        namespaceClass,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        {},
+        refetchInterval
+      );
+    const intervalFor = (data: any) =>
+      (query().refetchInterval as (query: any) => number | false)({ state: { data } });
+
+    // The list is not watched, so access granted later only shows up when it is fetched again.
+    expect(intervalFor({ incomplete: true })).toBe(60 * 1000);
+    expect(intervalFor({})).toBe(false);
+    expect(intervalFor(undefined)).toBe(false);
+    expect(query(5000).refetchInterval).toBe(5000);
+
+    const intervalForError = (error: unknown) =>
+      (query().refetchInterval as (query: any) => number | false)({ state: { error } });
+    expect(intervalForError(new ApiError('Forbidden', { status: 403 }))).toBe(60 * 1000);
+    expect(intervalForError(new ApiError('Not Found', { status: 404 }))).toBe(false);
+  });
+
+  it('recovers a mounted lookup after every forbidden namespace becomes readable', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    onTestFinished(() => {
+      setIntervalSpy.mockRestore();
+      mockClusterFetch.mockReset();
+    });
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    let readable = false;
+    mockClusterFetch.mockImplementation(async (url: any) => {
+      if (!readable) {
+        throw new ApiError('Forbidden', { status: 403 });
+      }
+      const name = String(url).split('/').pop();
+      return {
+        json: () =>
+          Promise.resolve({ metadata: { name, labels: { 'headlamp.dev/project-id': 'p' } } }),
+      } as Response;
+    });
+    const { result } = renderHook(
+      () =>
+        useQuery(
+          kubeObjectListQuery(
+            class {
+              static apiVersion = 'v1';
+              static apiName = 'namespaces';
+              static kind = 'Namespace';
+
+              constructor(public jsonData: any) {}
+            } as any,
+            { version: 'v1', resource: 'namespaces' },
+            undefined,
+            'restricted',
+            { labelSelector: 'headlamp.dev/project-id' }
+          ) as any
+        ),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+
+    await waitFor(() => expect((result.current.error as ApiError | null)?.status).toBe(403));
+
+    // kubeRequestRetry does not retry a 403, so only the poll picks up access granted later.
+    const poll = setIntervalSpy.mock.calls.find(([, delay]) => delay === 60 * 1000)?.[0] as
+      | (() => void)
+      | undefined;
+    expect(poll).toBeDefined();
+
+    readable = true;
+    act(() => poll!());
+
+    await waitFor(() =>
+      expect(
+        (result.current.data as any)?.list.items.map((item: any) => item.jsonData.metadata.name)
+      ).toEqual(['team-a', 'team-b'])
+    );
+    expect(result.current.error).toBeNull();
+  });
+
+  it.each([
+    ['a missing namespace', new ApiError('Not Found', { status: 404 })],
+    ['a server error', new ApiError('Internal Server Error', { status: 500 })],
+    ['a network error', new TypeError('Failed to fetch')],
+  ])(
+    'fails the query on %s even when another manually configured namespace loads',
+    async (_, error) => {
+      localStorage.setItem(
+        'cluster_settings.restricted',
+        JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+      );
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          json: () => Promise.resolve({ metadata: { name: 'team-a' } }),
+        } as Response)
+        .mockRejectedValueOnce(error);
+
+      const query = kubeObjectListQuery(
+        class {
+          static apiVersion = 'v1';
+          static apiName = 'namespaces';
+          static kind = 'Namespace';
+
+          constructor(public jsonData: any) {}
+        } as any,
+        { version: 'v1', resource: 'namespaces' },
+        undefined,
+        'restricted',
+        {}
+      );
+
+      await expect((query.queryFn as any)()).rejects.toBe(error);
+    }
+  );
+
+  it('does not let a placeholder shadow a real object also returned by the selector list', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({
+        allowedNamespaces: ['team-a'],
+        allowedNamespacesSelector: 'team=frontend',
+      })
+    );
+    mockClusterFetch.mockImplementation(async url => {
+      if (url === 'api/v1/namespaces/team-a') {
+        // The per-name GET for the manually configured namespace fails (e.g.
+        // missing RBAC on that specific name)...
+        throw new ApiError('Forbidden', { status: 403 });
+      }
+      // ...but the configured-selector LIST can still see it, with real
+      // status/labels attached.
+      return {
+        json: () =>
+          Promise.resolve(
+            makeListResponse({
+              kind: 'NamespaceList',
+              items: [
+                {
+                  metadata: { name: 'team-a', labels: { team: 'frontend' } },
+                  status: { phase: 'Active' },
+                },
+              ],
+            })
+          ),
+      } as Response;
+    });
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      {}
+    );
+    const response = await (query.queryFn as any)();
+
+    // Exactly one entry for 'team-a' -- the real object from the selector
+    // list, not a name-only placeholder shadowing it.
+    expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual(['team-a']);
+    expect(response.list.items[0].jsonData.status).toEqual({ phase: 'Active' });
+    expect(response.list.items[0].jsonData.metadata.labels).toEqual({ team: 'frontend' });
+    expect(response.incomplete).toBeUndefined();
+  });
+
+  it('omits a failed manually configured namespace GET when a caller selector is active', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    mockClusterFetch
+      .mockResolvedValueOnce({
+        json: () => Promise.resolve({ metadata: { name: 'team-a', labels: { project: 'apple' } } }),
+      } as Response)
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      { labelSelector: 'project=apple' }
+    );
+    const response = await (query.queryFn as any)();
+
+    expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual(['team-a']);
+    // team-b may also match the selector, so the result must not be treated as complete.
+    expect(response.incomplete).toBe(true);
+  });
+
+  it.each([
+    ['a trailing vertical tab', 'env!=prod\v'],
+    ['only a non-breaking space', '\u00a0'],
+  ])('fails closed for a caller selector with %s', async (_, labelSelector) => {
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    mockClusterFetch
+      .mockResolvedValueOnce({
+        json: () => Promise.resolve({ metadata: { name: 'team-a' } }),
+      } as Response)
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+
+    const query = kubeObjectListQuery(
+      class {
+        static apiVersion = 'v1';
+        static apiName = 'namespaces';
+        static kind = 'Namespace';
+
+        constructor(public jsonData: any) {}
+      } as any,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      { labelSelector }
+    );
+    const response = await (query.queryFn as any)();
+
+    // The apiserver rejects this whitespace, so neither the unlabelled namespace nor a
+    // placeholder for the forbidden one may be returned.
+    expect(response.list.items).toEqual([]);
+    expect(query.queryKey).toContainEqual(
+      expect.objectContaining({ requestedSelector: labelSelector })
+    );
+  });
+
+  it('returns placeholders when every manually configured namespace GET fails', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    mockClusterFetch
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }))
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      {}
+    );
+    const response = await (query.queryFn as any)();
+
+    expect(response.list.items.map((item: any) => item.jsonData.metadata.name)).toEqual([
+      'team-a',
+      'team-b',
+    ]);
+  });
+
+  it('errors when failed manual GETs cannot satisfy a caller selector', async () => {
+    const namespaceClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'namespaces';
+      static kind = 'Namespace';
+
+      constructor(public jsonData: any) {}
+    } as any;
+    localStorage.setItem(
+      'cluster_settings.restricted',
+      JSON.stringify({ allowedNamespaces: ['team-a', 'team-b'] })
+    );
+    const firstError = new ApiError('Forbidden', { status: 403 });
+    mockClusterFetch
+      .mockRejectedValueOnce(firstError)
+      .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
+
+    const query = kubeObjectListQuery(
+      namespaceClass,
+      { version: 'v1', resource: 'namespaces' },
+      undefined,
+      'restricted',
+      { labelSelector: 'project=apple' }
+    );
+
+    await expect((query.queryFn as any)()).rejects.toBe(firstError);
   });
 
   it('does not watch the synthesized allowed namespace list', async () => {
@@ -2838,36 +3321,5 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         )
       ).toBe(true)
     );
-  });
-});
-
-describe('matchesLabelSelectorString', () => {
-  const labels = { team: 'frontend', env: 'dev' };
-
-  it.each([
-    ['team=frontend', true],
-    ['team==frontend', true],
-    ['team=backend', false],
-    ['team!=backend', true],
-    ['team!=frontend', false],
-    ['missing!=x', true],
-    ['env in (dev,test)', true],
-    ['env in (prod)', false],
-    ['env notin (prod)', true],
-    ['missing notin (prod)', true],
-    ['team', true],
-    ['missing', false],
-    ['!missing', true],
-    ['!team', false],
-    ['team=frontend,env in (dev, test)', true],
-    ['team=frontend,env=prod', false],
-    ['', true],
-  ])('%s matches: %s', (selector, expected) => {
-    expect(matchesLabelSelectorString(selector, labels)).toBe(expected);
-  });
-
-  it('treats missing labels as no labels', () => {
-    expect(matchesLabelSelectorString('team=frontend', undefined)).toBe(false);
-    expect(matchesLabelSelectorString('!team', undefined)).toBe(true);
   });
 });

@@ -660,7 +660,7 @@ func TestEvictPodAndDrainNodePodsEdgeCases(t *testing.T) {
 	})
 }
 
-func TestUpdateCustomContextAndLoadKubeconfig(t *testing.T) {
+func TestUpdateCustomContext(t *testing.T) {
 	t.Run("updateCustomContextToCache errors on empty config and updates valid context", func(t *testing.T) {
 		store := kubeconfig.NewContextStore()
 		hc := &HeadlampConfig{
@@ -671,7 +671,9 @@ func TestUpdateCustomContextAndLoadKubeconfig(t *testing.T) {
 			},
 		}
 
-		errs := hc.updateCustomContextToCache(&api.Config{}, "old-ctx", "old-ctx", kubeConfigSource)
+		errs := hc.updateCustomContextToCache(
+			&api.Config{}, "old-ctx", "old-ctx", nil,
+		)
 		require.NotEmpty(t, errs)
 
 		cfg := &api.Config{
@@ -679,23 +681,16 @@ func TestUpdateCustomContextAndLoadKubeconfig(t *testing.T) {
 			AuthInfos: map[string]*api.AuthInfo{"u1": {Token: "tok"}},
 			Contexts:  map[string]*api.Context{"new-ctx": {Cluster: "c1", AuthInfo: "u1"}},
 		}
-		assert.Empty(t, hc.updateCustomContextToCache(cfg, "new-ctx", "new-ctx", kubeConfigSource))
+		original := &kubeconfig.Context{
+			Name: "new-ctx", Source: kubeconfig.KubeConfig, KubeContext: cfg.Contexts["new-ctx"],
+		}
+		require.NoError(t, store.AddContext(original))
+		assert.Empty(t, hc.updateCustomContextToCache(
+			cfg, "new-ctx", "new-ctx", original,
+		))
 
 		_, err := store.GetContext("new-ctx")
 		assert.NoError(t, err)
-	})
-
-	t.Run("getPathAndLoadKubeconfig errors on missing file", func(t *testing.T) {
-		hc := &HeadlampConfig{
-			HeadlampConfig: &headlampconfig.HeadlampConfig{
-				HeadlampCFG: &headlampconfig.HeadlampCFG{
-					KubeConfigDir:   t.TempDir(),
-					KubeConfigStore: kubeconfig.NewContextStore(),
-				},
-			},
-		}
-		_, _, err := hc.getPathAndLoadKubeconfig("dynamic_cluster", "c1")
-		require.Error(t, err)
 	})
 
 	t.Run("readServiceAccountToken caches and errors on missing", func(t *testing.T) {
@@ -1371,11 +1366,12 @@ users:
 
 		store := kubeconfig.NewContextStore()
 		require.NoError(t, store.AddContext(&kubeconfig.Context{
-			Name:           "ctx1",
-			Source:         kubeconfig.DynamicCluster,
-			KubeConfigPath: kcPath,
-			KubeContext:    &api.Context{Cluster: "c1", AuthInfo: "u1"},
-			Cluster:        &api.Cluster{Server: "https://example.com"},
+			Name:                  "ctx1",
+			Source:                kubeconfig.DynamicCluster,
+			KubeConfigPath:        kcPath,
+			KubeConfigContextName: "ctx1",
+			KubeContext:           &api.Context{Cluster: "c1", AuthInfo: "u1"},
+			Cluster:               &api.Cluster{Server: "https://example.com"},
 		}))
 
 		hc2 := &HeadlampConfig{

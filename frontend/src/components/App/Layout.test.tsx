@@ -31,6 +31,8 @@ import { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
 
+const { mockRouteMount } = vi.hoisted(() => ({ mockRouteMount: vi.fn() }));
+
 vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
   request: vi.fn(),
 }));
@@ -88,11 +90,15 @@ vi.mock('../Sidebar', () => ({
 }));
 
 vi.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
-vi.mock('./RouteSwitcher', () => ({
-  default: ({ requiresToken }: { requiresToken: () => boolean }) => (
-    <div data-testid="route-switcher" data-requires-token={String(requiresToken())} />
-  ),
-}));
+vi.mock('./RouteSwitcher', async () => {
+  const ReactModule = await vi.importActual<typeof import('react')>('react');
+  return {
+    default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
+      ReactModule.useEffect(() => mockRouteMount(), []);
+      return <div data-testid="route-switcher" data-requires-token={String(requiresToken())} />;
+    },
+  };
+});
 vi.mock('./VersionDialog', () => ({ default: () => null }));
 vi.mock('./AllowedNamespacesSelectorGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => (
@@ -431,6 +437,93 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(store.getState().theme.name).toBe('light');
   });
 
+  it('keeps the routed subtree mounted while cluster configuration becomes available', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failed initial configuration request without mounting routes', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    expect(await view.findByTestId('error-page')).toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(view.queryByTestId('error-page')).not.toBeInTheDocument();
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts routes only once browser-stored clusters have loaded', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    const view = renderLayout('/project/create-yaml');
+
+    expect(view.getByTestId('loader')).toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    await act(async () => {
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    });
+
+    expect(view.getByTestId('route-switcher')).toBeInTheDocument();
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not remount a project route when more cluster configuration arrives', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext urlPrefix="/project/my-proj">
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+
+    vi.mocked(useClustersConf).mockReturnValue({
+      'cluster-a': { name: 'cluster-a' },
+      'cluster-b': { name: 'cluster-b' },
+    } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
   it('loads saved namespaces when cluster is active and renders AllowedNamespacesSelectorGate for selected clusters', async () => {
     vi.mocked(request).mockRejectedValue(new Error('skip config fetch'));
     vi.mocked(useCluster).mockReturnValue('my-cluster');
@@ -457,8 +550,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     expect(vi.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
     const provider = result.getByTestId('allowed-namespaces-provider');
-    expect(provider.getAttribute('data-clusters')).toContain('my-cluster');
-    expect(provider.getAttribute('data-clusters')).toContain('other-cluster');
+    // Project views resolve every configured cluster themselves, so Layout only
+    // resolves URL-derived clusters and cluster config can't change the route gate.
+    expect(provider.getAttribute('data-clusters')).toBe('my-cluster');
     expect(result.getByTestId('route-switcher').getAttribute('data-requires-token')).toBe('false');
   });
 

@@ -21,13 +21,13 @@
  * including testing platform-specific annotations that allow additional binaries to be included.
  */
 import crypto from 'crypto';
+import envPaths from 'env-paths';
 import fs from 'fs';
 import nock from 'nock';
 import os from 'os';
 import path from 'path';
 import * as tar from 'tar';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import envPaths from './env-paths';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   defaultKubeConfigsDir,
   defaultPluginsDir,
@@ -45,6 +45,8 @@ import {
   removePreparedPluginScript,
   resolveExtraFilePath,
   setAppConfigDirName,
+  setExtraFileDownloadsEnabled,
+  setLocalhostDownloadsEnabledForTesting,
   verifyPluginExecutableIntegrity,
   verifyPluginInstallationIntegrity,
 } from './plugin-management';
@@ -53,6 +55,16 @@ const TEST_DATA_BASE_DIR = path.join(os.tmpdir(), 'headlamp-test-data');
 const PLUGIN_DEST_BASE_DIR = path.join(os.tmpdir(), 'headlamp-test-plugins');
 const HEADLAMP_VERSION = '0.30.0';
 const ORIGINAL_PLATFORM = process.platform;
+
+beforeAll(() => {
+  setExtraFileDownloadsEnabled(true);
+  setLocalhostDownloadsEnabledForTesting(true);
+});
+
+afterAll(() => {
+  setExtraFileDownloadsEnabled(false);
+  setLocalhostDownloadsEnabledForTesting(false);
+});
 
 describe('plugin installation integrity', () => {
   const temporaryDirectories: string[] = [];

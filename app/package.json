@@ -10,9 +10,11 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "postinstall": "npm --prefix ../plugins/pluginctl ci --include=dev --ignore-scripts && npm --prefix ../plugins/pluginctl run build",
     "prebuild": "npm run electron:install",
     "build": "npm run copy-icons && npm run copy-plugins && npm run compile-electron && electron-builder --config electron-builder.config.ts --dir --publish never",
     "compile-electron": "node scripts/build-electron.js",
+    "precompile-electron": "npm --prefix ../plugins/pluginctl run build",
     "copy-icons": "mkdirp build/icons && copyfiles -f ../frontend/build/*.png ../frontend/build/*.ico ../frontend/build/*.icns ../frontend/build/*.svg build/icons",
     "copy-plugins": "npx --no-install shx rm -rf build/.plugins && mkdirp build/.plugins && copyfiles ../.plugins build/.plugins",
     "predev": "npm run electron:install",
@@ -38,6 +40,7 @@
     "star": "node scripts/start.js --star",
     "pretest": "npm run electron:install",
     "test": "vitest run",
+    "test:plugin-management-coverage": "vitest run electron/runCmd.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/runCmd.ts --coverage.thresholds.branches=90",
     "test:backend-token-coverage": "vitest run electron/backendToken.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/backendToken.ts --coverage.thresholds.branches=80",
     "pretest:oauth-coverage": "npm run electron:install",
     "test:oauth-coverage": "vitest run electron/oauthProvider.test.ts electron/protocolHandler.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/oauthProvider.ts --coverage.include=electron/protocolHandler.ts --coverage.thresholds.branches=80",
@@ -201,6 +204,7 @@
   "prettier": "@headlamp-k8s/eslint-config/prettier-config",
   "devDependencies": {
     "@headlamp-k8s/eslint-config": "^0.6.0",
+    "@headlamp-k8s/pluginctl": "file:../plugins/pluginctl",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.14.0",
     "@types/semver": "^7.7.0",

@@ -103,6 +103,34 @@ test('stateless cluster loads without errors after storing kubeconfig', async ({
   );
 });
 
+test('stateless cluster requests establish a browser owner session', async ({ page }) => {
+  const base64EncodedKubeconfig = await getBase64EncodedKubeconfig();
+  const ownerSession = page.waitForResponse(
+    response =>
+      response.url().includes('/clusters/test/dynamic-owner-session') && response.status() === 204
+  );
+  // The kubeconfig's own credentials may be rejected upstream; what matters is
+  // that the retried request passes the owner check.
+  const ownedRequest = page.waitForResponse(
+    response =>
+      response.url().includes('/clusters/dummy/') &&
+      response.headers()['x-headlamp-dynamic-owner'] !== 'required'
+  );
+
+  await saveKubeconfigToIndexDB(page, base64EncodedKubeconfig);
+  await page.reload({ waitUntil: 'load' });
+  await headlampPage.navigateTopage('/c/dummy');
+
+  // A shared deployment rejects the first stateless request; the frontend
+  // then exchanges the trusted-cluster login for an owner session and retries.
+  expect((await ownerSession).status()).toBe(204);
+  await ownedRequest;
+
+  const cookies = await page.context().cookies();
+  const session = cookies.find(cookie => cookie.name === 'headlamp-dynamic-owner');
+  expect(session?.httpOnly).toBe(true);
+});
+
 test('stateless cluster can start a port forward', async ({ page }) => {
   const clusterName = 'dummy';
   const userID = 'port-forward-e2e-user';
@@ -115,6 +143,20 @@ test('stateless cluster can start a port forward', async ({ page }) => {
 
   const result = await page.evaluate(
     async ({ cluster, kubeconfig, id, user }) => {
+      // Shared deployments scope stateless clusters to an owner session
+      // derived from the login of a server-configured cluster.
+      const ownerEndpoint = '/clusters/test/dynamic-owner-session';
+      let ownerResponse = await fetch(ownerEndpoint, { method: 'POST' });
+      if (
+        ownerResponse.status === 409 &&
+        ownerResponse.headers.get('X-Headlamp-Dynamic-Owner-Retry') === 'required'
+      ) {
+        ownerResponse = await fetch(ownerEndpoint, { method: 'POST' });
+      }
+      if (!ownerResponse.ok) {
+        return { status: ownerResponse.status, body: await ownerResponse.text() };
+      }
+
       const headers = {
         'Content-Type': 'application/json',
         KUBECONFIG: kubeconfig,

@@ -17,9 +17,11 @@ limitations under the License.
 package kubeconfig
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +30,58 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestContextStoreReadersWaitForAtomicMove(t *testing.T) {
+	store := NewContextStore().(*contextStore)
+	original := &Context{Name: "source"}
+	require.NoError(t, store.AddContext(original))
+
+	moved := original.Copy()
+	moved.Name = "destination"
+
+	store.writeMu.Lock()
+	locked := true
+
+	t.Cleanup(func() {
+		if locked {
+			store.writeMu.Unlock()
+		}
+	})
+
+	require.NoError(t, store.cache.Set(context.Background(), moved.Name, moved))
+
+	started := make(chan struct{})
+	result := make(chan []*Context, 1)
+	readErr := make(chan error, 1)
+
+	go func() {
+		close(started)
+
+		contexts, err := store.GetContexts()
+		result <- contexts
+
+		readErr <- err
+	}()
+
+	<-started
+
+	select {
+	case <-result:
+		t.Fatal("context reader observed an in-progress two-key move")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	require.NoError(t, store.cache.Delete(context.Background(), original.Name))
+	store.writeMu.Unlock()
+
+	locked = false
+
+	require.NoError(t, <-readErr)
+
+	contexts := <-result
+	require.Len(t, contexts, 1)
+	require.Equal(t, moved.Name, contexts[0].Name)
+}
 
 func TestMakeTransportForAndSourceStr(t *testing.T) {
 	t.Run("makeTransportFor nil returns error", func(t *testing.T) {

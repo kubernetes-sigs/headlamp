@@ -22,6 +22,10 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { isBackstage } from '../../../../helpers/isBackstage';
+import {
+  establishDynamicOwnerSession,
+  requiresDynamicOwnerSession,
+} from '../../../../stateless/dynamicOwnerSession';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
@@ -202,11 +206,13 @@ export async function clusterRequest(
   const cluster = paramsCluster || '';
 
   let fullPath = path;
+  let statelessRequest = false;
   if (cluster) {
     const kubeconfig = await findKubeconfigByClusterName(cluster);
     if (kubeconfig !== null) {
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;
+      statelessRequest = true;
     }
 
     fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
@@ -255,6 +261,16 @@ export async function clusterRequest(
 
   try {
     response = await fetch(url, requestData);
+
+    // Shared deployments reject a stateless request before contacting its
+    // destination when no owner session exists, so one retry is safe.
+    if (
+      statelessRequest &&
+      requiresDynamicOwnerSession(response) &&
+      (await establishDynamicOwnerSession())
+    ) {
+      response = await fetch(url, requestData);
+    }
   } catch (err) {
     caughtError = err;
     requestError = err instanceof Error ? err : new Error(String(err));
@@ -447,12 +463,51 @@ export function jsonPatch(
   return clusterRequest(url, opts);
 }
 
-export function put(
+type KnownProperties<T> = {
+  [P in keyof T as string extends P
+    ? never
+    : number extends P
+    ? never
+    : symbol extends P
+    ? never
+    : P]: T[P];
+};
+
+export type PutPayload<T extends KubeObjectInterface = KubeObjectInterface> = Omit<
+  KnownProperties<T>,
+  'kind' | 'metadata' | 'status'
+> & {
+  // Keep arbitrary Kubernetes fields compatible with interface-typed payloads.
+  [key: string]: any;
+  kind?: T['kind'];
+  metadata?: Partial<T['metadata']>;
+  status?: T['status'];
+};
+
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
   url: string,
-  json: Partial<KubeObjectInterface>,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError?: boolean,
+  requestOptions?: ClusterRequestParams & { isJSON?: true }
+): Promise<T>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError: boolean | undefined,
+  requestOptions: ClusterRequestParams & { isJSON: false }
+): Promise<Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
+  autoLogoutOnAuthError?: boolean,
+  requestOptions?: ClusterRequestParams
+): Promise<T | Response>;
+export function put<T extends KubeObjectInterface = KubeObjectInterface>(
+  url: string,
+  json: PutPayload<NoInfer<T>>,
   autoLogoutOnAuthError = true,
   requestOptions: ClusterRequestParams = {}
-) {
+): Promise<T | Response> {
   const body = JSON.stringify(json);
   const { cluster: clusterName, ...restOptions } = requestOptions;
   const opts = {
@@ -472,5 +527,3 @@ export function remove(url: string, requestOptions: ClusterRequestParams = {}) {
   const opts = { method: 'DELETE', headers: JSON_HEADERS, cluster, ...restOptions };
   return clusterRequest(url, opts);
 }
-
-// @todo: apiEndpoint.put has a type of any, which needs improving.

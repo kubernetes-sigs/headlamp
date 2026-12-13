@@ -27,6 +27,19 @@ export type GroupBy = 'node' | 'namespace' | 'instance';
 /** Label used for pods that have not been assigned to a Kubernetes Node. */
 export const UNSCHEDULED_GROUP = 'Unscheduled';
 
+const NAMESPACE_GROUP_LABEL = 'Namespace';
+
+const getGroupId = (label: string, property: string) => label + '-' + property;
+
+/**
+ * Returns the id of the group created for a namespace when grouping by namespace. The group
+ * keeps this id when the namespace has no uid, e.g. a namespace the user cannot get.
+ *
+ * @param name - The namespace name.
+ * @returns The namespace group id.
+ */
+export const getNamespaceGroupId = (name: string) => getGroupId(NAMESPACE_GROUP_LABEL, name);
+
 /**
  * Returns the amount of nodes in the graph
  */
@@ -548,7 +561,7 @@ const groupByProperty = (
     })
   ).map(
     ([property, components]): GraphNode => ({
-      id: label + '-' + property,
+      id: getGroupId(label, property),
       nodes: components,
       edges: [],
       subtitle: label,
@@ -609,7 +622,7 @@ export function groupGraph(
         }
         return component.kubeObject?.metadata?.namespace;
       },
-      { label: 'Namespace', allowSingleMemberGroup: true }
+      { label: NAMESPACE_GROUP_LABEL, allowSingleMemberGroup: true }
     );
 
     components.forEach(component => {
@@ -617,7 +630,9 @@ export function groupGraph(
         component.kubeObject = namespaces.find(
           namespace => namespace.metadata.name === component.label
         );
-        if (component.kubeObject) {
+        // A namespace the user cannot get is a name-only placeholder without a uid,
+        // so it keeps the synthetic group id.
+        if (component.kubeObject?.metadata.uid) {
           component.id = component.kubeObject.metadata.uid;
         }
       }

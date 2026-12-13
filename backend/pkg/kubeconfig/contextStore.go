@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -34,7 +35,15 @@ type ContextChangeListener func()
 // ContextStore is an interface for storing and retrieving contexts.
 type ContextStore interface {
 	AddContext(headlampContext *Context) error
+	// AddContextsIfAbsent atomically adds all headlampContexts under their
+	// store names, or none of them. It returns ErrContextExists when a name is
+	// already stored or repeated in the batch.
+	AddContextsIfAbsent(headlampContexts []*Context) error
 	UpdateContextIfCurrent(expected, updated *Context) error
+	// MoveContextIfCurrent atomically moves the context stored under oldName
+	// to updated's store name, storing updated, only if oldName still holds
+	// expected. It returns ErrContextExists when the new name is taken.
+	MoveContextIfCurrent(oldName string, expected, updated *Context) error
 	GetContexts() ([]*Context, error)
 	GetContext(name string) (*Context, error)
 	RemoveContext(name string) error
@@ -48,13 +57,18 @@ type ContextStore interface {
 	ReplaceContext(name string, old, newContext *Context) (bool, error)
 }
 
+// ErrContextExists reports that an atomic context insertion found an existing
+// context with the requested public name.
+var ErrContextExists = errors.New("context already exists")
+
+// contextStore is the cache-backed ContextStore used by Headlamp.
 type contextStore struct {
 	cache     cache.Cache[*Context]
 	listeners []ContextChangeListener
 	mu        sync.RWMutex
 	// writeMu serializes changes to the stored contexts, so that ReplaceContext
-	// checks and changes them atomically.
-	writeMu sync.Mutex
+	// checks and multi-key changes remain atomic to readers.
+	writeMu sync.RWMutex
 }
 
 // NewContextStore creates a new ContextStore.
@@ -123,6 +137,59 @@ func (c *contextStore) AddContext(headlampContext *Context) error {
 	return err
 }
 
+// AddContextsIfAbsent atomically adds a batch without replacing any existing
+// context. It is used at trust boundaries where a Get-then-Set sequence could
+// let a later caller replace a protected or differently owned connection.
+func (c *contextStore) AddContextsIfAbsent(headlampContexts []*Context) error {
+	names := make([]string, len(headlampContexts))
+	seen := make(map[string]struct{}, len(headlampContexts))
+
+	for i, headlampContext := range headlampContexts {
+		name, err := storeName(headlampContext)
+		if err != nil {
+			return err
+		}
+
+		if _, exists := seen[name]; exists {
+			return fmt.Errorf("%w: %s", ErrContextExists, name)
+		}
+
+		seen[name] = struct{}{}
+		names[i] = name
+	}
+
+	err := func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+
+		for _, name := range names {
+			_, err := c.cache.Get(context.Background(), name)
+			switch {
+			case err == nil:
+				return fmt.Errorf("%w: %s", ErrContextExists, name)
+			case !errors.Is(err, cache.ErrNotFound):
+				return err
+			}
+		}
+
+		for i, headlampContext := range headlampContexts {
+			headlampContext.Name = names[i]
+			if err := c.cache.Set(context.Background(), names[i], headlampContext); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+
+	c.notifyListeners()
+
+	return nil
+}
+
 // storeName returns the name AddContext stores the context under: the custom
 // name set in its headlamp_info extension, if any, or else its name.
 func storeName(headlampContext *Context) (string, error) {
@@ -155,9 +222,14 @@ func storeName(headlampContext *Context) (string, error) {
 
 // UpdateContextIfCurrent cannot recreate an entry removed or replaced during a save.
 func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error {
+	c.writeMu.Lock()
+
 	err := c.cache.UpdateIf(context.Background(), expected.Name, updated, func(current *Context) bool {
 		return current == expected
 	})
+
+	c.writeMu.Unlock()
+
 	if err == nil {
 		c.notifyListeners()
 	}
@@ -165,8 +237,69 @@ func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error 
 	return err
 }
 
+// MoveContextIfCurrent atomically moves a context only if its old value is
+// current and the destination name is absent.
+func (c *contextStore) MoveContextIfCurrent(
+	oldName string, expected, updated *Context,
+) error {
+	newName, err := storeName(updated)
+	if err != nil {
+		return err
+	}
+
+	if oldName == newName {
+		updated.Name = newName
+
+		return c.UpdateContextIfCurrent(expected, updated)
+	}
+
+	err = func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+
+		current, err := c.cache.Get(context.Background(), oldName)
+		if err != nil {
+			return err
+		}
+
+		if current != expected {
+			return fmt.Errorf("context %q changed during move", oldName)
+		}
+
+		_, err = c.cache.Get(context.Background(), newName)
+		switch {
+		case err == nil:
+			return fmt.Errorf("%w: %s", ErrContextExists, newName)
+		case !errors.Is(err, cache.ErrNotFound):
+			return err
+		}
+
+		updated.Name = newName
+		if err := c.cache.Set(context.Background(), newName, updated); err != nil {
+			return err
+		}
+
+		if err := c.cache.Delete(context.Background(), oldName); err != nil {
+			_ = c.cache.Delete(context.Background(), newName)
+			return err
+		}
+
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+
+	c.notifyListeners()
+
+	return nil
+}
+
 // GetContexts returns all contexts in the store.
 func (c *contextStore) GetContexts() ([]*Context, error) {
+	c.writeMu.RLock()
+	defer c.writeMu.RUnlock()
+
 	contexts := []*Context{}
 
 	contextMap, err := c.cache.GetAll(context.Background(), nil)
@@ -190,6 +323,9 @@ func (c *contextStore) GetContexts() ([]*Context, error) {
 
 // GetContextKeys returns all context keys in the store.
 func (c *contextStore) GetContextKeys() ([]string, error) {
+	c.writeMu.RLock()
+	defer c.writeMu.RUnlock()
+
 	var keys []string
 
 	contextMap, err := c.cache.GetAll(context.Background(), nil)
@@ -208,6 +344,9 @@ func (c *contextStore) GetContextKeys() ([]string, error) {
 
 // GetContext returns a context from the store.
 func (c *contextStore) GetContext(name string) (*Context, error) {
+	c.writeMu.RLock()
+	defer c.writeMu.RUnlock()
+
 	context, err := c.cache.Get(context.Background(), name)
 	if err != nil {
 		return nil, err
@@ -285,5 +424,8 @@ func (c *contextStore) ReplaceContext(name string, old, newContext *Context) (bo
 
 // UpdateTTL updates the ttl of a context.
 func (c *contextStore) UpdateTTL(key string, ttl time.Duration) error {
+	c.writeMu.RLock()
+	defer c.writeMu.RUnlock()
+
 	return c.cache.UpdateTTL(context.Background(), key, ttl)
 }

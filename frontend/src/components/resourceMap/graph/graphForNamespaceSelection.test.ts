@@ -56,4 +56,48 @@ describe('getGraphForNamespaceSelection', () => {
       undefined
     );
   });
+
+  it('does not scope to a namespace placeholder without a uid when nothing is selected', () => {
+    const placeholder = { metadata: { name: 'forbidden' } } as Namespace;
+
+    getGraphForNamespaceSelection(filteredGraph, simplifiedGraph, [placeholder], undefined);
+
+    expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
+      filteredGraph,
+      simplifiedGraph,
+      undefined
+    );
+  });
+
+  it('drills into a selected namespace placeholder by its group id', () => {
+    const placeholder = { metadata: { name: 'forbidden' } } as Namespace;
+
+    getGraphForNamespaceSelection(
+      filteredGraph,
+      simplifiedGraph,
+      [namespace, placeholder],
+      'Namespace-forbidden'
+    );
+
+    expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
+      filteredGraph,
+      simplifiedGraph,
+      'forbidden'
+    );
+  });
+
+  it('matches a namespace with a uid only by that uid', () => {
+    getGraphForNamespaceSelection(
+      filteredGraph,
+      simplifiedGraph,
+      [namespace],
+      'Namespace-selected'
+    );
+
+    expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
+      filteredGraph,
+      simplifiedGraph,
+      undefined
+    );
+  });
 });

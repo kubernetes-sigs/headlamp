@@ -14,13 +14,90 @@
  * limitations under the License.
  */
 
-const fs = require('fs');
-const PluginManagement = require('./plugin-management');
-const PluginManager = PluginManagement.PluginManager;
-const Ajv = require('ajv');
-const yaml = require('js-yaml');
-const path = require('path');
-const semver = require('semver');
+import Ajv from 'ajv';
+import fs from 'fs';
+import yaml from 'js-yaml';
+import path from 'path';
+import semver from 'semver';
+import {
+  defaultUserPluginsDir,
+  listStagedPluginBundleNames,
+  PluginManager,
+  removePluginBundle,
+} from './plugin-management';
+
+const configurationLocks = new Map<string, Promise<void>>();
+
+function configurationLifecycleKey(pluginsDir: string): string {
+  let current = path.resolve(pluginsDir);
+  const missing: string[] = [];
+  while (true) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...missing);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        return path.resolve(pluginsDir);
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(pluginsDir);
+      }
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function acquireConfigurationLock(
+  pluginsDir: string,
+  signal: AbortSignal | null
+): Promise<() => void> {
+  const key = configurationLifecycleKey(pluginsDir);
+  const previous = configurationLocks.get(key) ?? Promise.resolve();
+  let releaseCurrent = () => {};
+  const current = new Promise<void>(resolve => {
+    releaseCurrent = resolve;
+  });
+  const tail = previous.catch(() => {}).then(() => current);
+  configurationLocks.set(key, tail);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => {
+        signal?.removeEventListener('abort', abort);
+        const error = new Error('Installation cancelled');
+        error.name = 'AbortError';
+        reject(error);
+      };
+      if (signal?.aborted) {
+        abort();
+        return;
+      }
+      signal?.addEventListener('abort', abort, { once: true });
+      previous
+        .catch(() => {})
+        .then(() => {
+          signal?.removeEventListener('abort', abort);
+          resolve();
+        });
+    });
+  } catch (error) {
+    releaseCurrent();
+    tail.then(() => {
+      if (configurationLocks.get(key) === tail) {
+        configurationLocks.delete(key);
+      }
+    });
+    throw error;
+  }
+  return () => {
+    releaseCurrent();
+    if (configurationLocks.get(key) === tail) {
+      configurationLocks.delete(key);
+    }
+  };
+}
 
 // Names share one grammar for plugin entries and dependency references.
 // The final assertion requires the actual end of input: JavaScript's $ also
@@ -30,7 +107,6 @@ const pluginNameSchema = {
   pattern: '^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?(?![\\s\\S])',
   minLength: 1,
 };
-
 // Plugin configuration schema
 const pluginConfigSchema = {
   type: 'object',
@@ -72,22 +148,77 @@ const pluginConfigSchema = {
 const ajv = new Ajv({ allErrors: true });
 // node-semver accepts a leading "v" and surrounding whitespace; configuration
 // versions must instead be complete, unprefixed SemVer identifiers.
-ajv.addFormat('semver', version =>
-  /^\d/.test(version) && version === version.trim() && semver.valid(version) !== null
+ajv.addFormat(
+  'semver',
+  version => /^\d/.test(version) && version === version.trim() && semver.valid(version) !== null
 );
 const validate = ajv.compile(pluginConfigSchema);
+
+/** One plugin and its optional version and dependency constraints. */
+export interface PluginConfig {
+  /** Name used to identify this plugin within the configuration. */
+  name: string;
+  /** Artifact Hub package URL. */
+  source: string;
+  /** Optional Artifact Hub package version. */
+  version?: string;
+  /** Plugin configuration names that must install first. */
+  dependencies?: string[];
+}
+
+/** Complete bulk plugin installation configuration. */
+export interface BulkConfig {
+  /** Plugins to install. */
+  plugins: PluginConfig[];
+  /** Optional installation concurrency settings. */
+  installOptions?: {
+    /** Whether dependency-ready plugins may install concurrently. */
+    parallel?: boolean;
+    /** Maximum dependency-ready installations processed at once. */
+    maxConcurrent?: number;
+  };
+}
+
+/** Receives contextual progress updates from bulk operations. */
+export type BulkProgressCallback = (progress: Record<string, unknown>) => void;
+
+/** Aggregate result from a bulk installation. */
+export interface BulkInstallationResult {
+  /** Number of configured plugins. */
+  total: number;
+  /** Number of plugins that installed successfully. */
+  successful: number;
+  /** Number of plugins whose installation failed. */
+  failed: number;
+  /** Number of plugins skipped because a dependency failed or was skipped. */
+  skipped: number;
+}
 
 /**
  * Manages multiple plugins from a configuration file.
  */
-class MultiPluginManager {
+export class MultiPluginManager {
+  /** Destination directory passed to single-plugin installs. */
+  pluginsDir: string;
+  /** Headlamp version used for compatibility checks. */
+  headlampVersion: string;
+  /** Optional sink for aggregate and per-plugin progress. */
+  progressCallback: BulkProgressCallback | null;
+  /** Optional signal that cancels installation. */
+  signal: AbortSignal | null;
+
   /**
    * @param {string} [pluginsDir=''] - The directory to install plugins to.
    * @param {string} [headlampVersion=''] - The version of Headlamp for compatibility checking.
    * @param {function} [progressCallback=null] - Optional callback for progress updates.
    * @param {AbortSignal} [signal=null] - Optional signal for cancellation.
    */
-  constructor(pluginsDir = '', headlampVersion = '', progressCallback = null, signal = null) {
+  constructor(
+    pluginsDir = '',
+    headlampVersion = '',
+    progressCallback: BulkProgressCallback | null = null,
+    signal: AbortSignal | null = null
+  ) {
     this.pluginsDir = pluginsDir;
     this.headlampVersion = headlampVersion;
     this.progressCallback = progressCallback;
@@ -96,10 +227,19 @@ class MultiPluginManager {
 
   /**
    * Wraps the progress callback to add context about the current plugin installation
+   *
+   * @param pluginName - Plugin receiving progress events.
+   * @param index - Zero-based position in the installation order.
+   * @param total - Number of configured plugins.
+   * @returns Callback that enriches each progress event.
    * @private
    */
-  _wrapProgressCallback(pluginName, index, total) {
-    return progress => {
+  private _wrapProgressCallback(
+    pluginName: string,
+    index: number,
+    total: number
+  ): BulkProgressCallback {
+    return (progress: Record<string, unknown>) => {
       if (this.progressCallback) {
         this.progressCallback({
           ...progress,
@@ -117,16 +257,27 @@ class MultiPluginManager {
    * @private
    * @param {Set<string>} configuredPlugins - Set of plugin names that should be kept
    */
-  _cleanupUnusedPlugins(configuredPlugins) {
+  private _cleanupUnusedPlugins(configuredPlugins: Set<string>): void {
     if (!this.pluginsDir || !fs.existsSync(this.pluginsDir)) {
       return;
     }
 
     try {
-      const existingPlugins = fs
-        .readdirSync(this.pluginsDir, { withFileTypes: true })
-        .filter(dirent => dirent.isDirectory())
-        .map(dirent => dirent.name);
+      const existingPlugins = new Set(
+        fs
+          .readdirSync(this.pluginsDir, { withFileTypes: true })
+          .filter(
+            dirent =>
+              dirent.isDirectory() &&
+              dirent.name !== '.headlamp-plugin-installs' &&
+              dirent.name !== '.headlamp-plugin-updates' &&
+              dirent.name !== '.headlamp-plugin-locks'
+          )
+          .map(dirent => dirent.name)
+      );
+      for (const stagedPlugin of listStagedPluginBundleNames(this.pluginsDir)) {
+        existingPlugins.add(stagedPlugin);
+      }
 
       for (const pluginDir of existingPlugins) {
         if (!configuredPlugins.has(pluginDir)) {
@@ -137,7 +288,7 @@ class MultiPluginManager {
               message: `Removing plugin not in config: ${pluginDir}`,
             });
           }
-          fs.rmSync(pluginPath, { recursive: true, force: true });
+          removePluginBundle(pluginPath);
         }
       }
     } catch (error) {
@@ -154,9 +305,21 @@ class MultiPluginManager {
   /**
    * Installs plugins from a configuration file.
    * @param {string} configPath - Path to yaml configuration file.
-   * @returns {Promise<{ failed: number, successful: number, total: number }>}
+   * @returns Aggregate installed, failed, and skipped counts.
    */
-  async installFromConfig(configPath) {
+  async installFromConfig(configPath: string): Promise<BulkInstallationResult> {
+    const release = await acquireConfigurationLock(
+      this.pluginsDir || defaultUserPluginsDir(),
+      this.signal
+    );
+    try {
+      return await this.installFromConfigUnlocked(configPath);
+    } finally {
+      release();
+    }
+  }
+
+  private async installFromConfigUnlocked(configPath: string): Promise<BulkInstallationResult> {
     if (!fs.existsSync(configPath)) {
       throw new Error('Configuration file not found');
     }
@@ -186,7 +349,7 @@ class MultiPluginManager {
         }
 
         const chunkPromises = chunk.map(pluginName => {
-          const plugin = config.plugins.find(p => p.name === pluginName);
+          const plugin = config.plugins.find(p => p.name === pluginName)!;
           const deps = graph.get(pluginName) || [];
           const index = pluginsNames.indexOf(pluginName);
           const progressCallback = this._wrapProgressCallback(
@@ -243,7 +406,7 @@ class MultiPluginManager {
           throw new Error('Installation cancelled');
         }
 
-        const plugin = config.plugins.find(p => p.name === pluginName);
+        const plugin = config.plugins.find(p => p.name === pluginName)!;
         const deps = graph.get(pluginName) || [];
         const hasFailedDeps = deps.some(dep => failedPlugins.has(dep));
         const hasSkippedDeps = deps.some(dep => skippedPlugins.has(dep));
@@ -285,12 +448,13 @@ class MultiPluginManager {
     }
 
     // after installation, clean up plugins that are not in the config
-    const configuredPlugins = new Set(
-      config.plugins.map(p =>
-        p.source
-          ?.replace(/^\/+|\/+$/g, '') // remove leading and trailing slashes
-          .split('/')
-          ?.pop()
+    const configuredPlugins = new Set<string>(
+      config.plugins.map(
+        p =>
+          p.source
+            .replace(/^\/+|\/+$/g, '') // remove leading and trailing slashes
+            .split('/')
+            .pop()!
       )
     );
     this._cleanupUnusedPlugins(configuredPlugins);
@@ -312,10 +476,13 @@ class MultiPluginManager {
 
   /**
    * Creates a dependency graph from plugin configurations
+   *
    * @private
+   * @param plugins - Validated plugin configurations.
+   * @returns Plugin names mapped to their direct dependencies.
    */
-  _createDependencyGraph(plugins) {
-    const graph = new Map();
+  private _createDependencyGraph(plugins: PluginConfig[]): Map<string, string[]> {
+    const graph = new Map<string, string[]>();
 
     for (const plugin of plugins) {
       graph.set(plugin.name, plugin.dependencies || []);
@@ -332,16 +499,23 @@ class MultiPluginManager {
     return graph;
   }
 
-  async validateConfig(configPath) {
+  /**
+   * Reads and validates a bulk plugin configuration.
+   *
+   * @param configPath - Path to a YAML configuration.
+   * @returns Parsed configuration with validated dependencies.
+   * @throws When the file is missing, malformed, duplicated, or cyclic.
+   */
+  async validateConfig(configPath: string): Promise<BulkConfig> {
     try {
       if (!fs.statSync(configPath).isFile()) {
         throw new Error(`Configuration file not found: ${configPath}`);
       }
       const configContent = fs.readFileSync(configPath, 'utf8');
-      const config = yaml.load(configContent);
+      const config = yaml.load(configContent) as BulkConfig;
       const valid = validate(config);
       if (!valid) {
-        const errors = validate.errors.map(err => `${err.instancePath} ${err.message}`).join('\n');
+        const errors = validate.errors!.map(err => `${err.instancePath} ${err.message}`).join('\n');
         throw new Error(`Configuration validation failed:\n${errors}`);
       }
       // Check for duplicate plugin names
@@ -368,11 +542,12 @@ class MultiPluginManager {
     }
   }
 
-  _checkCircularDependencies(plugins) {
-    const visited = new Set();
-    const recStack = new Set(); // Keeps track of nodes in the recursion stack
+  /** Validates that a plugin dependency graph has no cycles. */
+  private _checkCircularDependencies(plugins: PluginConfig[]): void {
+    const visited = new Set<string>();
+    const recStack = new Set<string>(); // Keeps track of nodes in the recursion stack
     const graph = this._createDependencyGraph(plugins);
-    function dfs(node) {
+    function dfs(node: string) {
       if (recStack.has(node)) {
         throw new Error(`Circular dependencies found for plugin ${node}`);
       }
@@ -389,9 +564,7 @@ class MultiPluginManager {
     }
 
     for (const plugin of plugins) {
-      if (!visited.has(plugin.name) && dfs(plugin.name)) {
-        throw new Error(`Circular dependencies found for plugin ${plugin.name}`);
-      }
+      if (!visited.has(plugin.name)) dfs(plugin.name);
     }
   }
 
@@ -401,32 +574,32 @@ class MultiPluginManager {
    * @param {function} [progressCallback] - Progress callback for this specific plugin
    * @returns {Promise<void>}
    */
-  async installPlugin(plugin, progressCallback = () => {}) {
+  async installPlugin(
+    plugin: PluginConfig,
+    progressCallback: BulkProgressCallback = () => {}
+  ): Promise<void> {
     progressCallback({ message: `Installing plugin ${plugin.name}` });
 
     // The single-plugin installer reports errors through its callback instead
     // of rejecting. Preserve those errors so bulk totals do not count failures
     // as successes, even when the caller ignores progress events.
     let installationError;
-    const installationProgress = progress => {
+    const installationProgress = (progress: Record<string, any>) => {
       if (progress.type === 'error') {
         installationError ||= new Error(progress.message);
-        progressCallback({ ...progress, raise: false });
       } else {
         progressCallback(progress);
       }
     };
 
-    const params = [
+    await PluginManager.install(
       plugin.source,
       this.pluginsDir || undefined,
       this.headlampVersion || undefined,
       installationProgress,
       this.signal,
-      plugin.version || undefined,
-    ];
-
-    await PluginManager.install(...params);
+      plugin.version || undefined
+    );
     if (installationError) throw installationError;
   }
 
@@ -435,12 +608,12 @@ class MultiPluginManager {
    * Plugins in the same chunk must not depend on each other
    * @private
    */
-  _createOptimalChunks(graph, maxConcurrent) {
-    const chunks = [];
+  private _createOptimalChunks(graph: Map<string, string[]>, maxConcurrent: number): string[][] {
+    const chunks: string[][] = [];
     const remaining = new Set(graph.keys());
 
     while (remaining.size > 0) {
-      const chunk = [];
+      const chunk: string[] = [];
       // Only dependencies in earlier chunks have finished. Keep current-chunk
       // plugins in remaining until the whole chunk is selected.
       for (const plugin of remaining) {
@@ -463,4 +636,4 @@ class MultiPluginManager {
   }
 }
 
-module.exports = MultiPluginManager;
+export default MultiPluginManager;

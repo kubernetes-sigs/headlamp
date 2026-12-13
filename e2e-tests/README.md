@@ -33,6 +33,26 @@ npx playwright test tests/authorizationCache.spec.ts --project=chromium
 It requires Go and Node.js but not Kind, kubectl, Chromium navigation, or a
 pre-running Headlamp instance.
 
+## Desktop dynamic cluster process E2E
+
+`tests/desktopDynamicClusters.spec.ts` is also cluster-independent. It builds
+the production Headlamp backend and runs it in desktop mode with a backend
+token against a TLS fake Kubernetes API from
+`fixtures/desktop-dynamic-clusters`.
+
+It checks that cluster mutations require the backend token, that an uploaded
+cluster can be used, renamed, and deleted, that a file-backed cluster can be
+tagged, and that stateless kubeconfigs keep working with inline tokens, token
+files, and exec credential plugins.
+
+Run it from `e2e-tests/` with:
+
+```bash
+npx playwright test tests/desktopDynamicClusters.spec.ts --project=chromium
+```
+
+It requires Go and Node.js but not Kind, kubectl, or a running Headlamp.
+
 ## Setup
 
 Run these commands from the repository root on Linux with Docker running and
@@ -163,6 +183,16 @@ From `e2e-tests/`, with `HEADLAMP_TEST_URL` pointing at that instance, run:
 
 ```bash
 npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "legacy namespace API"
+```
+
+The `manually configured namespaces` tests in the same file restrict cluster `test` to
+`allowedNamespaces` and answer each per-name namespace GET with a readable
+namespace, a 403 or a 404. They cover the Namespaces page, editing a namespace,
+the Projects view, project deletion, the new-project dialog and the Resource Map
+when some configured namespaces cannot be read. They use the same interception and run the same way:
+
+```bash
+npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "manually configured namespaces"
 ```
 
 ### Multiplexer protocol against a real backend and cluster

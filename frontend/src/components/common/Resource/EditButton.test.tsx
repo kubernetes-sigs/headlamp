@@ -123,6 +123,15 @@ vi.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: any[]) => mockFetchLatestKubeObject(...args),
 }));
 
+const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+  mockUnverifiedNamespaces: new WeakSet<object>(),
+}));
+
+vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', async importOriginal => ({
+  ...((await importOriginal()) as Record<string, any>),
+  isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
+}));
+
 const compactSecretItem = {
   kind: 'Secret',
   cluster: 'test-cluster',
@@ -178,6 +187,70 @@ describe('EditButton compact Secrets', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalled());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.any(String), { variant: 'warning' });
+  });
+});
+
+describe('EditButton unverified namespaces', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([401, 403])(
+    'does not edit a namespace placeholder when fetching fails with %i',
+    async status => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      // Name-only: its real labels are unknown, so an editor based on it would drop them.
+      const placeholder = {
+        kind: 'Namespace',
+        cluster: 'test-cluster',
+        metadata: { name: 'forbidden' },
+        jsonData: { kind: 'Namespace', apiVersion: 'v1', metadata: { name: 'forbidden' } },
+      } as unknown as KubeObject;
+      mockUnverifiedNamespaces.add(placeholder);
+      mockFetchLatestKubeObject.mockRejectedValue({ status });
+      render(
+        <TestContext>
+          <EditButton item={placeholder} />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.any(String), { variant: 'error' })
+      );
+      expect(mockActivityLaunch).not.toHaveBeenCalled();
+      expect(mockDispatchEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it('edits namespace placeholders without a uid under separate activities', async () => {
+    const placeholders = ['first', 'second'].map(name => {
+      const placeholder = {
+        kind: 'Namespace',
+        cluster: 'test-cluster',
+        metadata: { name },
+        jsonData: { kind: 'Namespace', apiVersion: 'v1', metadata: { name } },
+      } as unknown as KubeObject;
+      mockUnverifiedNamespaces.add(placeholder);
+      return placeholder;
+    });
+    // Both became readable: the fetches succeed.
+    mockFetchLatestKubeObject.mockImplementation(async (placeholder: KubeObject) => placeholder);
+
+    for (const placeholder of placeholders) {
+      const view = render(
+        <TestContext>
+          <EditButton item={placeholder} />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await waitFor(() =>
+        expect(mockActivityLaunch).toHaveBeenCalledTimes(placeholders.indexOf(placeholder) + 1)
+      );
+      view.unmount();
+    }
+
+    const ids = mockActivityLaunch.mock.calls.map(([activity]) => activity.id);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids).not.toContain('edit-undefined');
   });
 });
 

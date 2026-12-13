@@ -102,6 +102,31 @@ it('preserves latest useToken, custom names and stateless entries at publication
   expect(original.name).toBe('raw');
 });
 
+it('does not republish stale backend stateless entries after local deletion', async () => {
+  const trusted: Cluster = {
+    name: 'trusted',
+    auth_type: '',
+    meta_data: { source: 'kubeconfig' },
+  };
+  const stale: Cluster = {
+    name: 'deleted',
+    auth_type: '',
+    meta_data: { source: 'dynamic_cluster', isStateless: true },
+  };
+  const desktop: Cluster = {
+    name: 'desktop',
+    auth_type: '',
+    meta_data: { source: 'dynamic_cluster' },
+  };
+  store.dispatch(setConfig({ clusters: {} }));
+  store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [trusted, stale, desktop] });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config.clusters).toEqual({ trusted, desktop });
+});
+
 it('releases the queue and coalesced promise after a server request fails', async () => {
   vi.mocked(request).mockRejectedValueOnce(new Error('network unavailable'));
   await expect(fetchClusterConfig(store.dispatch)).rejects.toThrow('network unavailable');

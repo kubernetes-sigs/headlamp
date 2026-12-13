@@ -24,6 +24,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -38,12 +39,26 @@ import { useSetting } from '../../../settings/useAdminSettings';
 import { Dialog } from '../Dialog';
 
 export const WELCOME_DISMISSED_STORAGE_KEY = 'headlamp.welcome.dismissed';
+/**
+ * Set once the user has signed in to a configured cluster, including through the single-cluster
+ * redirect or a bookmark, which don't record recent clusters. Kept apart from the dismissed
+ * flag, which means the user chose to dismiss the welcome.
+ */
+export const WELCOME_CLUSTER_VISITED_STORAGE_KEY = 'headlamp.welcome.clusterVisited';
 
 function persistWelcomeDismissed() {
   try {
     localStorage.setItem(WELCOME_DISMISSED_STORAGE_KEY, 'true');
   } catch (error) {
     console.warn('Failed to persist welcome dismissal:', error);
+  }
+}
+
+function persistClusterVisited() {
+  try {
+    localStorage.setItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY, 'true');
+  } catch (error) {
+    console.warn('Failed to persist welcome cluster visit:', error);
   }
 }
 
@@ -60,6 +75,13 @@ function shouldShowWelcome(): boolean {
   if (getRecentClusters().length > 0) {
     persistWelcomeDismissed();
     return false;
+  }
+  try {
+    if (localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY) === 'true') {
+      return false;
+    }
+  } catch (error) {
+    console.warn('Failed to read welcome cluster visit:', error);
   }
   return true;
 }
@@ -114,9 +136,26 @@ export default function Welcome() {
   const dispatch = useDispatch();
   const tutorialTooltips = useSetting<boolean>('tutorialTooltips');
   const clusters = useClustersConf();
-  const [open, setOpen] = React.useState(shouldShowWelcome);
+  // Observes the auth check that AuthRoute in RouteSwitcher runs under the same key, without
+  // running it here. It succeeds once the user is signed in, and is cleared on logout.
+  const { isSuccess: isSignedIn } = useQuery({
+    queryKey: ['auth', cluster],
+    queryFn: skipToken,
+  });
+  const [shownOnLoad] = React.useState(shouldShowWelcome);
+  const [open, setOpen] = React.useState(shownOnLoad);
   const [dontShowAgain, setDontShowAgain] = React.useState(false);
   const tooltipsDescriptionId = React.useId();
+  const isConfiguredCluster =
+    !!cluster && !!clusters && Object.prototype.hasOwnProperty.call(clusters, cluster);
+
+  React.useEffect(() => {
+    // Only needed when the welcome was shown. Wait until it's closed, so a remount can't
+    // hide it mid-read.
+    if (shownOnLoad && !open && isConfiguredCluster && isSignedIn) {
+      persistClusterVisited();
+    }
+  }, [shownOnLoad, open, isConfiguredCluster, isSignedIn]);
 
   const handleClose = () => {
     if (dontShowAgain) {

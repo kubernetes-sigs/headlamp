@@ -15,7 +15,8 @@
  */
 
 import { configureStore } from '@reduxjs/toolkit';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { BrowserRouter } from 'react-router-dom';
 import App from '../../../App';
@@ -26,7 +27,10 @@ import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
 import type { DisplayMode } from '../../../settings/adminSettingsSlice';
 import { setAdminSettings } from '../../../settings/adminSettingsSlice';
-import Welcome, { WELCOME_DISMISSED_STORAGE_KEY } from './Welcome';
+import Welcome, {
+  WELCOME_CLUSTER_VISITED_STORAGE_KEY,
+  WELCOME_DISMISSED_STORAGE_KEY,
+} from './Welcome';
 
 vi.mock('../../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
 
@@ -34,20 +38,30 @@ vi.mock('../../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
+let queryClient: QueryClient;
+
 function renderWelcome(welcomeStore: typeof store = store) {
   return render(
-    <Provider store={welcomeStore}>
-      <BrowserRouter>
-        <Welcome />
-      </BrowserRouter>
-    </Provider>
+    <QueryClientProvider client={queryClient}>
+      <Provider store={welcomeStore}>
+        <BrowserRouter>
+          <Welcome />
+        </BrowserRouter>
+      </Provider>
+    </QueryClientProvider>
   );
+}
+
+/** Marks the cluster as signed in, like a successful auth check in RouteSwitcher's AuthRoute. */
+function signIn(cluster: string) {
+  queryClient.setQueryData(['auth', cluster], {});
 }
 
 describe('Welcome', () => {
   beforeEach(() => {
     vi.mocked(isElectron).mockReturnValue(false);
     localStorage.clear();
+    queryClient = new QueryClient();
     store.dispatch(setAppSettings({ tutorialTooltips: true }));
     store.dispatch(setConfig({ clusters: null }));
     window.history.pushState({}, '', '/c/my-cluster/cluster');
@@ -212,6 +226,116 @@ describe('Welcome', () => {
     expect(screen.queryByText('Welcome to Headlamp')).not.toBeInTheDocument();
     // The flag is backfilled so we skip the usage scan on later renders.
     expect(localStorage.getItem(WELCOME_DISMISSED_STORAGE_KEY)).toBe('true');
+  });
+
+  describe('after reaching a cluster without the cluster choosers', () => {
+    beforeEach(() => {
+      store.dispatch(setConfig({ clusters: { 'my-cluster': { name: 'my-cluster' } as Cluster } }));
+    });
+
+    it('is not shown again once closed on a signed-in cluster', () => {
+      // The single-cluster redirect and bookmarks land here without recording a recent cluster.
+      signIn('my-cluster');
+      const { unmount } = renderWelcome();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+      expect(localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY)).toBe('true');
+      expect(localStorage.getItem(WELCOME_DISMISSED_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem('recent_clusters')).toBeNull();
+
+      unmount();
+      renderWelcome();
+
+      expect(screen.queryByText('Welcome to Headlamp')).not.toBeInTheDocument();
+    });
+
+    it('stays open across a remount until it is closed', () => {
+      signIn('my-cluster');
+      const { unmount } = renderWelcome();
+
+      expect(localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY)).toBeNull();
+
+      unmount();
+      renderWelcome();
+
+      expect(screen.getByText('Welcome to Headlamp')).toBeVisible();
+    });
+
+    it('records the visit once sign-in succeeds after the dialog was closed', async () => {
+      renderWelcome();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY)).toBeNull();
+
+      act(() => signIn('my-cluster'));
+
+      await waitFor(() =>
+        expect(localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY)).toBe('true')
+      );
+    });
+
+    it.each([
+      ['a page outside any cluster', '/advanced-search', null],
+      ['an unknown cluster', '/c/other-cluster/', 'other-cluster'],
+      ['a cluster that has not been signed in to', '/c/my-cluster/login', null],
+    ])('is shown again when closed on %s', (_label, path, signedInCluster) => {
+      window.history.pushState({}, '', path);
+      if (signedInCluster) {
+        signIn(signedInCluster);
+      }
+      const { unmount } = renderWelcome();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY)).toBeNull();
+
+      unmount();
+      renderWelcome();
+
+      expect(screen.getByText('Welcome to Headlamp')).toBeVisible();
+    });
+
+    it('reports a failure to record the visit', () => {
+      const error = new DOMException('Storage is full', 'QuotaExceededError');
+      const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw error;
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        signIn('my-cluster');
+        renderWelcome();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+        expect(warn).toHaveBeenCalledWith('Failed to persist welcome cluster visit:', error);
+      } finally {
+        setItem.mockRestore();
+        warn.mockRestore();
+      }
+    });
+
+    it('still opens and reports the error when reading the visit fails', () => {
+      const error = new DOMException('Storage is unavailable', 'SecurityError');
+      const originalGetItem = localStorage.getItem;
+      const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+        if (key === WELCOME_CLUSTER_VISITED_STORAGE_KEY) {
+          throw error;
+        }
+        return originalGetItem(key);
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        renderWelcome();
+
+        expect(screen.getByRole('dialog', { name: 'Welcome to Headlamp' })).toBeVisible();
+        expect(warn).toHaveBeenCalledWith('Failed to read welcome cluster visit:', error);
+      } finally {
+        getItem.mockRestore();
+        warn.mockRestore();
+      }
+    });
   });
 
   it('routes to the Add Cluster page from the quick-start action in the desktop app', async () => {

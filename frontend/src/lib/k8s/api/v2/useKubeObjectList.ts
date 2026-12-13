@@ -30,6 +30,7 @@ import {
   rememberListSnapshotCompleteness,
 } from '../../../queryClient';
 import type { KubeObject, KubeObjectClass } from '../../KubeObject';
+import { matchesLabelSelector, trimSelectorWhitespace } from '../../labelSelectorMatch';
 import type { QueryParameters } from '../v1/queryParameters';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
@@ -54,6 +55,8 @@ export function getWebsocketMultiplexerEnabled(): boolean {
 /** Default page size for list consumers that opt in to pagination. */
 export const DEFAULT_LIST_LIMIT = 1000;
 const DISCOVERED_NAMESPACE_REFRESH_MS = 60 * 1000;
+/** How often a namespace list with unreadable namespaces is fetched again. */
+const PARTIAL_NAMESPACE_LIST_REFRESH_MS = 60 * 1000;
 
 function toPaginationApiError(error: unknown, cluster: string, namespace?: string): ApiError {
   const apiError =
@@ -80,73 +83,26 @@ export interface ListResponse<K extends KubeObject> {
   skipWatch?: boolean;
   /** Opening cursor from the last list response, unchanged by watch updates. */
   watchResourceVersion?: string;
+  /**
+   * Some objects in scope could not be read, so `list.items` may omit them or hold
+   * unverified placeholders (see {@link isUnverifiedNamespace}).
+   */
+  incomplete?: boolean;
 }
 
-/**
- * Builds a restricted Namespace query without broadening RBAC requirements.
- * Manually configured namespaces use per-name GET requests, while selector-based
- * restrictions retain LIST requests and intersect any selector from the caller.
- *
- * @param kubeObjectClass - Class used to instantiate Namespace objects.
- * @param cluster - Cluster to query.
- * @param queryParams - Additional Namespace list filters.
- * @param refetchInterval - Optional query refetch interval.
- * @returns Query options for the synthesized restricted Namespace list.
- */
-/**
- * Checks labels against a Kubernetes label selector string, supporting
- * equality-based (`k=v`, `k==v`, `k!=v`) and set-based (`k in (a,b)`,
- * `k notin (a,b)`, `k`, `!k`) requirements separated by commas.
- *
- * @param selector - The label selector, e.g. "team=frontend,env in (dev,test)".
- * @param labels - The labels of the object.
- * @returns Whether every requirement matches.
- */
-export function matchesLabelSelectorString(
-  selector: string,
-  labels: Record<string, string> = {}
-): boolean {
-  const requirements: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const char of selector) {
-    if (char === '(') depth++;
-    if (char === ')') depth--;
-    if (char === ',' && depth === 0) {
-      requirements.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  requirements.push(current);
+/** Name-only Namespace placeholders standing in for namespaces the user could not get. */
+const unverifiedNamespaces = new WeakSet<object>();
 
-  const has = (key: string) => Object.prototype.hasOwnProperty.call(labels, key);
-
-  return requirements
-    .map(requirement => requirement.trim())
-    .filter(Boolean)
-    .every(requirement => {
-      let match = requirement.match(/^([^\s!=]+)\s+(in|notin)\s*\((.*)\)$/);
-      if (match) {
-        const values = match[3].split(',').map(value => value.trim());
-        const inSet = has(match[1]) && values.includes(labels[match[1]]);
-        return match[2] === 'in' ? inSet : !inSet;
-      }
-      match = requirement.match(/^([^\s!=]+)\s*!=\s*(.*)$/);
-      if (match) {
-        return labels[match[1]] !== match[2].trim();
-      }
-      match = requirement.match(/^([^\s!=]+)\s*==?\s*(.*)$/);
-      if (match) {
-        return has(match[1]) && labels[match[1]] === match[2].trim();
-      }
-      match = requirement.match(/^!\s*(\S+)$/);
-      if (match) {
-        return !has(match[1]);
-      }
-      return has(requirement);
-    });
+/**
+ * Whether a Namespace is a name-only placeholder for a configured namespace the
+ * user could not get. Its labels, status and creation time are unknown, so it
+ * must not be used to decide on writes such as project assignment.
+ *
+ * @param namespace - A Namespace returned by a list.
+ * @returns True if the namespace's actual state is unknown.
+ */
+export function isUnverifiedNamespace(namespace: object): boolean {
+  return unverifiedNamespaces.has(namespace);
 }
 
 /**
@@ -159,15 +115,15 @@ export function matchesLabelSelectorString(
  * @param cluster - The cluster name.
  * @param name - The namespace name.
  * @param requestedSelector - The label selector of the request, if any.
- * @returns The namespace object, or null when it is not readable or does not
- *          match the selector.
+ * @returns The namespace object; null when it is gone or does not match the
+ *          selector; or 'forbidden' when it could not be read.
  */
 async function discoveredNamespaceObject<K extends KubeObject>(
   kubeObjectClass: KubeObjectClass,
   cluster: string,
   name: string,
   requestedSelector?: string
-): Promise<K | null> {
+): Promise<K | null | 'forbidden'> {
   let item: any;
   try {
     item = await clusterFetch(makeUrl(['api', 'v1', 'namespaces', name]), { cluster }).then(
@@ -184,9 +140,9 @@ async function discoveredNamespaceObject<K extends KubeObject>(
       }
       throw error;
     }
-    return null;
+    return error.status === 403 ? 'forbidden' : null;
   }
-  if (requestedSelector && !matchesLabelSelectorString(requestedSelector, item.metadata?.labels)) {
+  if (!matchesLabelSelector(item.metadata?.labels, requestedSelector)) {
     return null;
   }
   const kubeObject = new kubeObjectClass(item) as K;
@@ -194,6 +150,40 @@ async function discoveredNamespaceObject<K extends KubeObject>(
   return kubeObject;
 }
 
+/**
+ * Builds a restricted Namespace query without broadening RBAC requirements.
+ * Manually configured namespaces use per-name GET requests, while selector-based
+ * restrictions retain LIST requests and intersect any selector from the caller.
+ *
+ * The result is the intersection `(manual ∪ configured ∪ discovered) ∩ requested`:
+ * manually configured and discovered namespaces are only included if their labels
+ * match the caller's `queryParams.labelSelector` (the selector-based LIST branch
+ * already intersects server-side, since its query joins the configured and
+ * requested selectors).
+ *
+ * Per-name GETs may be forbidden individually (e.g. a manually-restricted user
+ * commonly lacks cluster-scoped `list namespaces` RBAC but may also lack `get` on
+ * some names). A 403 does not fail the whole query:
+ * - If no caller selector is active, a forbidden GET is replaced by a name-only
+ *   placeholder object so the namespace still appears (matching prior
+ *   behavior of callers that rendered these rows unconditionally). Placeholders
+ *   are reported by {@link isUnverifiedNamespace}.
+ * - If a caller selector is active, a forbidden GET is omitted instead, since we
+ *   cannot evaluate the selector without knowing the namespace's labels and
+ *   would rather fail closed than show a possibly non-matching row.
+ * Either way the response is marked `incomplete`, so callers that act on the
+ * whole set (e.g. deleting a project) can tell it apart from a verified one.
+ * Any other failure (e.g. 404, 5xx or a network error) fails the query so it is
+ * retried and surfaced. If every manually configured namespace is forbidden, a
+ * caller selector is active and the selector LIST yields no items, the first
+ * rejection is rethrown since nothing can be shown.
+ *
+ * @param kubeObjectClass - Class used to instantiate Namespace objects.
+ * @param cluster - Cluster to query.
+ * @param queryParams - Additional Namespace list filters.
+ * @param refetchInterval - Optional query refetch interval.
+ * @returns Query options for the synthesized restricted Namespace list.
+ */
 function allowedNamespaceListQuery<K extends KubeObject>(
   kubeObjectClass: KubeObjectClass,
   cluster: string,
@@ -203,7 +193,9 @@ function allowedNamespaceListQuery<K extends KubeObject>(
   const settings = loadClusterSettings(cluster);
   const allowedNamespaces = settings.allowedNamespaces ?? [];
   const configuredSelector = settings.allowedNamespacesSelector?.trim();
-  const requestedSelector = queryParams.labelSelector?.trim();
+  // JavaScript's trim() also strips whitespace the apiserver rejects, which would turn an
+  // invalid caller selector into a valid (or empty) one before it is evaluated here.
+  const requestedSelector = trimSelectorWhitespace(queryParams.labelSelector ?? '') || undefined;
   const selector = [configuredSelector, requestedSelector].filter(Boolean).join(',');
   // Discovered namespaces only apply when nothing is configured (settings win).
   const discoveredNamespaces =
@@ -217,8 +209,19 @@ function allowedNamespaceListQuery<K extends KubeObject>(
 
   return {
     placeholderData: null,
+    // A result with unreadable namespaces is not watched, so poll it: access may be granted
+    // later, and placeholders and incomplete-list guards should not outlive that. A lookup
+    // that failed because every namespace was forbidden is polled for the same reason, since
+    // kubeRequestRetry does not retry a 403.
     refetchInterval:
-      refetchInterval ?? (discoveryRestricted ? DISCOVERED_NAMESPACE_REFRESH_MS : undefined),
+      refetchInterval ??
+      (discoveryRestricted
+        ? DISCOVERED_NAMESPACE_REFRESH_MS
+        : query =>
+            query.state.data?.incomplete ||
+            (query.state.error instanceof ApiError && query.state.error.status === 403)
+              ? PARTIAL_NAMESPACE_LIST_REFRESH_MS
+              : false),
     retry: kubeRequestRetry,
     queryKey: [
       'kubeObject',
@@ -227,11 +230,18 @@ function allowedNamespaceListQuery<K extends KubeObject>(
       kubeObjectClass.apiName,
       cluster,
       '',
-      { allowedNamespaces, selector, discoveredNamespaces },
+      // `selector` alone is ambiguous: manual namespaces are filtered and
+      // placeholders chosen by the caller's selector only, so key it separately.
+      {
+        allowedNamespaces,
+        selector,
+        requestedSelector: requestedSelector ?? '',
+        discoveredNamespaces,
+      },
     ],
     queryFn: async () => {
-      const [manualItems, selectorList, discoveredItems] = await Promise.all([
-        Promise.all(
+      const [manualResults, selectorList, discoveredResults] = await Promise.all([
+        Promise.allSettled(
           allowedNamespaces.map(async name => {
             try {
               const item = await clusterFetch(makeUrl(['api', 'v1', 'namespaces', name]), {
@@ -240,9 +250,7 @@ function allowedNamespaceListQuery<K extends KubeObject>(
               if (item.metadata?.managedFields) {
                 delete item.metadata.managedFields;
               }
-              const kubeObject = new kubeObjectClass(item) as K;
-              kubeObject.cluster = cluster;
-              return kubeObject;
+              return item;
             } catch (error) {
               if (error instanceof ApiError) {
                 error.cluster = cluster;
@@ -268,8 +276,24 @@ function allowedNamespaceListQuery<K extends KubeObject>(
           discoveredNamespaces.map(name =>
             discoveredNamespaceObject<K>(kubeObjectClass, cluster, name, requestedSelector)
           )
-        ).then(items => items.filter((item): item is Awaited<K> => item !== null)),
+        ),
       ]);
+
+      // Only a forbidden GET can be represented safely; anything else (a missing
+      // namespace, a server or network error) fails the query so it is retried.
+      const unexpectedRejection = manualResults.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected' &&
+          !(result.reason instanceof ApiError && result.reason.status === 403)
+      );
+      if (unexpectedRejection) {
+        throw unexpectedRejection.reason;
+      }
+
+      const discoveredItems = discoveredResults.filter(
+        (item): item is Awaited<K> => item !== null && item !== 'forbidden'
+      );
+      let incomplete = discoveredResults.includes('forbidden');
 
       const selectorItems = (selectorList?.items ?? []).map((item: any) => {
         if (item.metadata?.managedFields) {
@@ -281,6 +305,72 @@ function allowedNamespaceListQuery<K extends KubeObject>(
         kubeObject.cluster = cluster;
         return kubeObject;
       });
+
+      const manualItems: K[] = [];
+      const selectorItemNames = new Set(
+        selectorItems.map((item: K) => item.jsonData.metadata.name)
+      );
+      manualResults.forEach((result, index) => {
+        if (result.status === 'fulfilled') {
+          const item = result.value;
+          // Intersect with the caller's selector: manual namespaces don't go
+          // through the server-side LIST filter, so we must check labels ourselves.
+          if (!matchesLabelSelector(item.metadata?.labels, requestedSelector)) {
+            return;
+          }
+          const kubeObject = new kubeObjectClass(item) as K;
+          kubeObject.cluster = cluster;
+          manualItems.push(kubeObject);
+          return;
+        }
+
+        // A forbidden per-name GET shouldn't fail the whole query. When no
+        // caller selector is active we can still show a name-only placeholder
+        // row, matching prior behavior. When a selector is active we can't
+        // evaluate it without labels, so we fail closed and omit the namespace
+        // rather than risk showing a non-matching row. Either way its actual
+        // state is unknown, so the result is incomplete.
+        const name = allowedNamespaces[index];
+        // Don't shadow a real object: if the configured-selector LIST already
+        // returned this namespace (with real status/labels), prefer that over
+        // a placeholder.
+        if (selectorItemNames.has(name)) {
+          return;
+        }
+        incomplete = true;
+        if (!requestedSelector) {
+          const placeholder = new kubeObjectClass({
+            kind: 'Namespace',
+            apiVersion: 'v1',
+            // The creation timestamp is genuinely unknown since the GET
+            // failed, so it is left unset rather than invented -- a fabricated
+            // date would render as a real age and misrepresent the namespace.
+            // Views that surface these rows render the age as unknown.
+            metadata: { name },
+            // Likewise, Namespace list views read status.phase directly;
+            // an empty status resolves to a defined-but-empty phase so
+            // consumers can fall back to an "Unknown" label instead of
+            // throwing on `undefined.phase`.
+            status: {},
+          }) as K;
+          placeholder.cluster = cluster;
+          unverifiedNamespaces.add(placeholder);
+          manualItems.push(placeholder);
+        }
+      });
+
+      // Every remaining rejection is a 403. Without a caller selector those
+      // still yield known-name placeholders; with one, nothing can be shown, so
+      // surface the original error.
+      if (
+        requestedSelector &&
+        allowedNamespaces.length > 0 &&
+        selectorItems.length === 0 &&
+        manualResults.every(result => result.status === 'rejected')
+      ) {
+        throw (manualResults[0] as PromiseRejectedResult).reason;
+      }
+
       const items = [...manualItems, ...selectorItems, ...discoveredItems].filter(
         (item, index, allItems) =>
           allItems.findIndex(
@@ -297,6 +387,7 @@ function allowedNamespaceListQuery<K extends KubeObject>(
         } as KubeList<K>,
         cluster,
         skipWatch: true,
+        ...(incomplete ? { incomplete } : {}),
       };
     },
   };
@@ -1395,6 +1486,7 @@ export function useKubeObjectList<K extends KubeObject>({
           hasCompleteSnapshot: clusterQueryResults.every(
             result => result.data !== null && result.data !== undefined
           ),
+          isPartial: withData.some(result => result.data?.incomplete === true),
         };
       });
 
@@ -1418,6 +1510,7 @@ export function useKubeObjectList<K extends KubeObject>({
         isLoading: results.some(result => result.isLoading),
         isFetching: results.some(result => result.isFetching),
         isSuccess: results.every(result => result.isSuccess),
+        isPartial: results.some(result => result.data?.incomplete === true),
         // Whether any result set has more items available via pagination.
         hasMore,
         remainingItemCount:
@@ -1742,6 +1835,7 @@ export function useKubeObjectList<K extends KubeObject>({
     isLoading: query.isLoading || isResolvingEndpoints,
     isFetching: query.isFetching,
     isSuccess: query.isSuccess && !error && !isResolvingEndpoints,
+    isPartial: query.isPartial,
     status: error ? 'error' : query.isSuccess ? 'success' : 'pending',
     hasMore: query.hasMore,
     remainingItemCount: query.remainingItemCount,

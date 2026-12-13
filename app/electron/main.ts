@@ -14,6 +14,23 @@
  * limitations under the License.
  */
 
+import {
+  addToPath,
+  ArtifactHubHeadlampPkg,
+  defaultKubeConfigsDir,
+  defaultPluginsDir,
+  defaultUserPluginsDir,
+  getMatchingExtraFiles,
+  getPluginBinDirectories,
+  isExistingDirectory,
+  isPathWithinDirectory,
+  PluginManager,
+  setAppConfigDirName,
+  setExtraFileDownloadsEnabled,
+  setInstallationIntegrityEnabled,
+  setLocalhostDownloadsEnabledForTesting,
+  setPluginDataPath,
+} from '@headlamp-k8s/pluginctl/plugin-management';
 import { ChildProcessWithoutNullStreams, execFileSync, spawn } from 'child_process';
 import dotenv from 'dotenv';
 import {
@@ -61,19 +78,6 @@ import { runListPluginsCommand } from './list-plugins';
 import MCPClient from './mcp/MCPClient';
 import { AppMenu, menusToTemplate } from './menu';
 import { filterUserOwnedPids } from './ownedProcesses';
-import {
-  addToPath,
-  ArtifactHubHeadlampPkg,
-  defaultKubeConfigsDir,
-  defaultPluginsDir,
-  defaultUserPluginsDir,
-  getMatchingExtraFiles,
-  getPluginBinDirectories,
-  isExistingDirectory,
-  isPathWithinDirectory,
-  PluginManager,
-  setAppConfigDirName,
-} from './plugin-management';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
 import {
@@ -112,6 +116,12 @@ if (process.env.APPIMAGE) {
 }
 
 setAppConfigDirName(pluginConfigDirName(app.getName(), isDev));
+setPluginDataPath(app.getPath('userData'));
+setExtraFileDownloadsEnabled(true);
+if (process.env.NODE_ENV === 'test') {
+  setLocalhostDownloadsEnabledForTesting(true);
+}
+setInstallationIntegrityEnabled(true);
 
 // On Linux, force the GTK 3 backend. Electron 36+ defaults to GTK 4, which
 // conflicts with GTK 2/3 symbols pulled into the process by IM modules and

@@ -593,7 +593,7 @@ export default function ClusterTable({
           icon="mdi:hexagon-multiple-outline"
           style={{ fontSize: 64, color: '#ccc', marginBottom: 16 }}
         />
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           {source
             ? t('No clusters found in {{source}}', {
                 source: translateClusterLabel(source.label, t),

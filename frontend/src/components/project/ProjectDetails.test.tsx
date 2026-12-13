@@ -38,6 +38,13 @@ const { MockKubeObject } = vi.hoisted(() => {
 });
 
 vi.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+vi.mock('../../lib/k8s/allowedNamespaces', () => ({
+  useAllowedNamespacesFromSelector: () => ({
+    error: null,
+    isSuccess: false,
+    namespaces: [],
+  }),
+}));
 vi.mock('./ProjectDeleteButton', () => ({ ProjectDeleteButton: () => null }));
 
 const { lastResourceTablePropsListHolder } = vi.hoisted(() => ({
@@ -107,6 +114,7 @@ vi.mock('../resourceMap/nodes/KubeObjectStatus', async () => {
 
 import App from '../../App';
 import ResourceQuota from '../../lib/k8s/resourceQuota';
+import { setConfig } from '../../redux/configSlice';
 import { HeadlampEventType } from '../../redux/headlampEventSlice';
 import {
   addDetailsTab,
@@ -116,6 +124,7 @@ import {
   setProjectDeleteButton,
 } from '../../redux/projectsSlice';
 import reducers from '../../redux/reducers/reducers';
+import defaultStore from '../../redux/stores/store';
 import { recordHeadlampEvents, TestContext } from '../../test';
 import { Activity } from '../activity/Activity';
 import { namespaceClusterKey } from '../resourceMap/graph/graphFiltering';
@@ -156,6 +165,43 @@ function renderProjectOverview(
   );
 }
 
+describe('ProjectDetails selector readiness', () => {
+  it('does not mount project details before cluster configuration loads', () => {
+    const store = configureStore({
+      reducer: reducers,
+      middleware: getDefaultMiddleware => getDefaultMiddleware({ serializableCheck: false }),
+    });
+    store.dispatch(setConfig({ clusters: null }));
+    localStorage.setItem(
+      'cluster_settings.cluster-1',
+      JSON.stringify({ allowedNamespacesSelector: 'team=frontend' })
+    );
+    useProjectMock.mockClear();
+    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <TestContext store={store} routerMap={{ name: eventProject.id }}>
+        <QueryClientProvider client={queryClient}>
+          <ProjectDetails />
+        </QueryClientProvider>
+      </TestContext>
+    );
+
+    expect(useProjectMock).not.toHaveBeenCalled();
+
+    act(() => {
+      store.dispatch(
+        setConfig({
+          clusters: { 'cluster-1': { name: 'cluster-1', auth_type: '' } },
+        })
+      );
+    });
+
+    expect(useProjectMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectDetails events', () => {
   beforeEach(() => {
     vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
@@ -165,6 +211,9 @@ describe('ProjectDetails events', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    defaultStore.dispatch(
+      setConfig({ clusters: { 'cluster-1': { name: 'cluster-1', auth_type: '' } } })
+    );
     return render(
       <TestContext routerMap={{ name: eventProject.id }}>
         <QueryClientProvider client={queryClient}>
@@ -708,7 +757,9 @@ describe('ProjectDetails loading', () => {
 
     render(
       <TestContext routerMap={{ name: eventProject.id }}>
-        <ProjectDetails />
+        <QueryClientProvider client={new QueryClient()}>
+          <ProjectDetails />
+        </QueryClientProvider>
       </TestContext>
     );
 
@@ -722,7 +773,9 @@ describe('ProjectDetails loading', () => {
 
     render(
       <TestContext routerMap={{ name: 'missing' }}>
-        <ProjectDetails />
+        <QueryClientProvider client={new QueryClient()}>
+          <ProjectDetails />
+        </QueryClientProvider>
       </TestContext>
     );
 

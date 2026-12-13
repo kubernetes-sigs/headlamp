@@ -26,7 +26,6 @@ import * as MuiMaterial from '@mui/material';
 import * as MuiMaterialStyles from '@mui/material/styles';
 import { styled } from '@mui/system';
 import * as Lodash from 'lodash';
-import * as MonacoEditor from 'monaco-editor';
 import * as Notistack from 'notistack';
 import * as React from 'react';
 import * as ReactJSX from 'react/jsx-runtime';
@@ -81,7 +80,6 @@ window.pluginLib = {
     // required for compatibility with plugins built with webpack
     __esModule: true,
   },
-  MonacoEditor,
   K8s,
   Crd: {
     ...Crd,
@@ -152,6 +150,42 @@ export async function beforePluginStartupDeadline<T>(
   });
 
   return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
+}
+
+// Plugins built with headlamp-plugin get `monaco-editor` from `pluginLib.MonacoEditor`.
+// Match the property being read, on pluginLib or an alias of it, rather than the name
+// alone: unminified plugins can have local variables named MonacoEditor.
+const MONACO_EDITOR_PROPERTY = /\.\s*MonacoEditor\b|\[\s*(['"`])MonacoEditor\1\s*\]/;
+
+/**
+ * Loads monaco-editor into `pluginLib.MonacoEditor` when a plugin about to run reads it.
+ *
+ * Headlamp's own editors load Monaco separately, so this keeps the large module
+ * out of startup unless a plugin needs it.
+ *
+ * @param sources Source code of the plugins about to run.
+ * @param deadline Time by which plugin startup must finish.
+ */
+export async function loadMonacoEditorForPlugins(sources: string[], deadline: number) {
+  if (
+    window.pluginLib.MonacoEditor ||
+    !sources.some(source => MONACO_EDITOR_PROPERTY.test(source))
+  ) {
+    return;
+  }
+
+  // Give up after half the remaining startup time, so other plugins can still
+  // finish loading if Monaco stalls.
+  const monacoDeadline = Date.now() + remainingStartupTime(deadline) / 2;
+
+  try {
+    window.pluginLib.MonacoEditor = await beforePluginStartupDeadline(
+      import('monaco-editor'),
+      monacoDeadline
+    );
+  } catch (error) {
+    console.error('Failed to load monaco-editor for plugins:', error);
+  }
 }
 
 /**
@@ -774,6 +808,7 @@ export async function fetchAndExecutePlugins(
     return 0;
   });
 
+  await loadMonacoEditorForPlugins(sourcesToExecute, deadline);
   infoForRunningPlugins.forEach(runPluginInner);
 
   // Initialize plugin i18n after plugins are loaded

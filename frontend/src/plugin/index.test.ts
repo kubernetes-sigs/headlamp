@@ -19,6 +19,7 @@ import {
   beforePluginStartupDeadline,
   fetchAndExecutePlugins,
   initializePlugins,
+  loadMonacoEditorForPlugins,
   permissionSecretsFromApp,
 } from './index';
 import { PluginInfo } from './pluginsSlice';
@@ -209,6 +210,107 @@ describe('plugin initialization', () => {
     expect(broken).toHaveBeenCalledWith(expect.any(Registry));
     expect(healthy).toHaveBeenCalledWith(expect.any(Registry));
     expect(logError).toHaveBeenCalledWith('Plugin initialize() error in broken:', error);
+  });
+});
+
+describe('monaco-editor for plugins', () => {
+  const originalPlugins = window.plugins;
+  const originalMonacoEditor = window.pluginLib.MonacoEditor;
+  const monacoEditor = { editor: { create: () => {} } };
+
+  beforeEach(() => {
+    // Importing the real module can take longer than the test timeout in CI.
+    vi.doMock('monaco-editor', () => monacoEditor);
+  });
+
+  afterEach(() => {
+    window.pluginLib.MonacoEditor = originalMonacoEditor;
+    window.plugins = originalPlugins;
+    vi.doUnmock('monaco-editor');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function stubPlugins(...sources: string[]) {
+    const report = vi.fn();
+    vi.stubGlobal('report', report);
+    vi.stubGlobal('desktopApi', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+        const url = String(input);
+        if (url.endsWith('/plugins')) {
+          return Response.json(
+            sources.map((_, index) => ({
+              path: `plugins/example-${index}`,
+              name: `example-${index}`,
+              source: 'user',
+              type: 'user',
+            }))
+          );
+        }
+        const index = Number(url.match(/\/example-(\d+)\//)?.[1]);
+        if (url.endsWith('/main.js')) return new Response(sources[index]);
+        if (url.endsWith('/package.json')) {
+          return Response.json({
+            name: `example-${index}`,
+            version: '1.0.0',
+            devDependencies: { '@kinvolk/headlamp-plugin': '0.30.0' },
+          });
+        }
+        throw new Error(`Unexpected plugin request: ${url}`);
+      })
+    );
+    window.plugins = {};
+
+    return report;
+  }
+
+  it('loads it before running a plugin that uses it', async () => {
+    const report = stubPlugins('report(typeof pluginLib.MonacoEditor.editor.create);');
+
+    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+
+    expect(report).toHaveBeenCalledWith('function');
+  });
+
+  it.each([
+    { access: 'optional chaining', source: 'pluginLib?.MonacoEditor' },
+    { access: 'bracket notation', source: "pluginLib['MonacoEditor']" },
+    { access: 'an alias of pluginLib', source: 'const lib = window.pluginLib; lib.MonacoEditor' },
+  ])('loads it for a plugin that reads it with $access', async ({ source }) => {
+    await loadMonacoEditorForPlugins([source], Date.now() + 30000);
+
+    expect(window.pluginLib.MonacoEditor?.editor).toBe(monacoEditor.editor);
+  });
+
+  it.each([
+    { use: 'the React wrapper', source: 'pluginLib.ReactMonacoEditor' },
+    {
+      use: 'a variable named MonacoEditor',
+      source: 'const MonacoEditor = pluginLib.ReactMonacoEditor.default',
+    },
+  ])('does not load it for a plugin that only uses $use', async ({ source }) => {
+    await loadMonacoEditorForPlugins([source], Date.now() + 30000);
+
+    expect(window.pluginLib.MonacoEditor).toBeUndefined();
+  });
+
+  it('leaves time to initialize other plugins when it stalls', async () => {
+    vi.useFakeTimers();
+    vi.doMock('monaco-editor', () => new Promise(() => {}));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = stubPlugins(
+      'report(typeof pluginLib.MonacoEditor);',
+      "pluginLib.Headlamp.registerPlugin('healthy', { initialize: () => report('initialized') });"
+    );
+
+    const loading = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(30000);
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(report).toHaveBeenCalledWith('initialized');
   });
 });
 

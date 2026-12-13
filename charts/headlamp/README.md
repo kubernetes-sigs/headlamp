@@ -113,6 +113,151 @@ $ helm upgrade my-headlamp headlamp/headlamp \
   --set image.tag=v<appVersion>
 ```
 
+### ServiceAccount permissions and migration
+
+New installations do not create a `ClusterRoleBinding` by default. Normal
+Headlamp requests use each user's Kubernetes credentials, so the pod's
+ServiceAccount should be granted only permissions required by server-side
+features:
+
+- Namespace discovery (`-enable-namespace-discovery`) needs `list` on
+  cluster-scoped `namespaces`.
+- Cluster Inventory discovery needs `get`, `list`, and `watch` on
+  `clusterprofiles` in `multicluster.x-k8s.io` in each configured namespace.
+- Cluster API discovery needs `get`, `list`, and `watch` on `clusters` in
+  `cluster.x-k8s.io` and on core `secrets` in each configured namespace.
+
+These resources are read by the server. Requests for Kubernetes objects in the
+UI continue to use each user's token and are authorized with that user's RBAC.
+Choose namespaced permissions where possible, including `RoleBinding`s managed
+outside this chart.
+
+To bind an existing reviewed `ClusterRole` cluster-wide, explicitly opt in:
+
+```yaml
+clusterRoleBinding:
+  create: true
+  clusterRoleName: headlamp-server
+```
+
+This chart creates the binding, not the referenced role. Operators intentionally
+using the pod's ServiceAccount for broader access can set `clusterRoleName:
+cluster-admin`, but this makes every user who can use the ServiceAccount-backed
+mode share that permission. In particular, `config.unsafeUseServiceAccountToken`
+is not a substitute for per-user authentication in multi-user deployments.
+
+> **Compatibility and release note:** `clusterRoleBinding.create` is `null` by
+> default. A fresh install creates no binding. During a Helm upgrade, Helm's live
+> cluster lookup preserves an existing chart binding and its role reference.
+> This prevents ordinary upgrades from removing or changing existing
+> permissions. The `true` and `false` values always opt in or out explicitly.
+> A legacy release whose generated name now belongs to another Helm release
+> fails closed because Helm's previous manifest may still contain that name.
+
+Automatic preservation is safe only while the live binding still grants the
+chart's current ServiceAccount. If its name or namespace changes, the upgrade
+fails rather than leaving `cluster-admin` attached to an old ServiceAccount.
+Changing `fullnameOverride` or the release namespace similarly requires an
+explicit decision because the previous live Deployment and binding cannot be
+correlated safely. Set `create=true` to bind the new identity explicitly, or
+`create=false` when removing chart-managed permissions.
+
+When a legacy release stores an explicit boolean, `--reuse-values` retains
+that value and discards a null override during coalescing. Use
+`--reset-then-reuse-values` to retain other release settings while adopting
+the new chart's automatic preservation default:
+
+```console
+$ helm upgrade my-headlamp headlamp/headlamp \
+  --namespace kube-system \
+  --reset-then-reuse-values \
+  --set-json clusterRoleBinding.create=null
+```
+
+Kubernetes treats a binding's `roleRef` as immutable. Migrating an existing
+binding to a different role therefore requires two upgrades: first explicitly
+remove the old binding, then create a binding to the reviewed role.
+
+1. Inspect the existing binding, its Helm ownership, subject, and role reference:
+
+```console
+$ helm get manifest my-headlamp --namespace kube-system |
+  grep -A20 'kind: ClusterRoleBinding'
+$ kubectl get clusterrolebinding <binding-name> -o yaml
+```
+
+2. Determine which workflows need the binding and create the scoped role or
+   namespaced bindings they require. The role should not already be broader than
+   the documented feature permissions.
+
+3. Remove the old binding explicitly:
+
+```console
+$ helm upgrade my-headlamp headlamp/headlamp \
+  --namespace kube-system \
+  --reuse-values \
+  --set clusterRoleBinding.create=false
+```
+
+Verify that the chart-generated binding is absent:
+
+```console
+$ kubectl get clusterrolebinding <binding-name>
+```
+
+This command must return `NotFound`; the ServiceAccount and the shared
+`cluster-admin` ClusterRole remain.
+
+4. Create the scoped binding in a separate upgrade:
+
+```console
+$ helm upgrade my-headlamp headlamp/headlamp \
+  --namespace kube-system \
+  --reuse-values \
+  --set clusterRoleBinding.create=true \
+  --set clusterRoleBinding.clusterRoleName=headlamp-server
+```
+
+5. Keep `create=false` in release values when no binding is wanted. A later
+   explicit `true` is the only way to recreate it.
+
+A binding annotated with `helm.sh/resource-policy: keep` is intentionally
+retained by Helm. Orphaned resources can also remain after interrupted or
+unmanaged changes.
+
+GitOps controllers that run Helm upgrades can use the same live lookup. Before
+upgrading with a controller that renders manifests without cluster lookup, pin
+`clusterRoleBinding.create: true`. Then perform the two-step migration above and
+persist the final explicit `true` with a scoped role, or `false`, in desired
+state. Do not rely on the chart's automatic `null` value in render-only GitOps
+workflows.
+
+Previews that render an upgrade without reading the cluster also cannot use
+the automatic value. With `clusterRoleBinding.create` unset, a client-side
+`helm upgrade --dry-run` (the default dry-run mode), `helm diff upgrade`, or
+`helmfile diff` fails with `Cannot resolve the previous Deployment for Helm
+release`. Preview with server-side lookups instead, or pin
+`clusterRoleBinding.create` explicitly:
+
+```console
+$ helm upgrade my-headlamp headlamp/headlamp --namespace kube-system --dry-run=server
+$ helm diff upgrade my-headlamp headlamp/headlamp --namespace kube-system --dry-run=server
+```
+
+`helm diff` supports `--dry-run=server` from helm-diff 3.9.0.
+
+Use `<fullname>-admin` as the generated binding name, and prefer the exact name
+from the rendered manifest or `kubectl get clusterrolebinding -l
+app.kubernetes.io/instance=<release>` over guessing it from the release name.
+
+Before manually deleting a retained or orphaned binding, verify all of the
+following match the release: the Helm ownership annotations
+`meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`, the
+`app.kubernetes.io/instance` label, the ServiceAccount name and namespace, and
+the intended role reference. Delete only that exact `ClusterRoleBinding`. Never
+delete the shared `cluster-admin` `ClusterRole`, the Headlamp `ServiceAccount`,
+or an unrelated binding when cleaning up.
+
 ## Configuration
 
 ### Core Parameters
@@ -140,6 +285,8 @@ $ helm upgrade my-headlamp headlamp/headlamp \
 | config.podDebugImage | string | `""`                | Default image to use when creating pod debug containers                    |
 | config.nodeShellImage | string | `""`               | Default image to use when creating node shell pods                         |
 | config.nodeShellNamespace | string | `""`            | Default namespace to use when creating node shell pods                      |
+| config.dynamicClusterAllowedNetworks | string | `""` | Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to public addresses. Requires `-enable-dynamic-clusters`; cloud metadata endpoints stay blocked |
+| config.dynamicClusterAllowedPorts | string | `""` | Comma-separated ports or ranges (e.g. `8443,30000-32767`) that shared dynamic cluster upstreams may use in addition to 443 and 6443 |
 | config.clusterInventory.enabled | bool | `false` | Enable experimental/alpha Cluster Inventory discovery |
 | config.clusterInventory.labelSelector | string | `"!headlamp.dev/ignore"` | Kubernetes label selector used to filter experimental/alpha ClusterProfile resources |
 | config.clusterInventory.namespaces | list | `[]` | Namespaces watched for experimental/alpha ClusterProfile resources. Empty uses the Headlamp pod namespace for in-cluster roots and the kubeconfig context namespace for kubeconfig roots; `["*"]` watches all and requires equivalent cluster-wide RBAC permissions |
@@ -295,8 +442,8 @@ Use `["*"]` only when discovery has equivalent cluster-wide permissions.
 | serviceAccount.create | bool | `true` | Create service account |
 | serviceAccount.name | string | `""` | Service account name |
 | serviceAccount.annotations | object | `{}` | Service account annotations |
-| clusterRoleBinding.create | bool | `true` | Create cluster role binding |
-| clusterRoleBinding.clusterRoleName | string | `"cluster-admin"` | Kubernetes ClusterRole name |
+| clusterRoleBinding.create | bool or null | `null` | `null` creates no binding on install and preserves an existing binding on Helm upgrade; set explicitly to `true` or `false` |
+| clusterRoleBinding.clusterRoleName | string | `"cluster-admin"` | Existing ClusterRole to bind when `create` is `true` |
 | clusterRoleBinding.annotations | object | `{}` | Cluster role binding annotations |
 | hostUsers | bool | `true` | Run in host uid namespace |
 | podSecurityContext | object | `{}` | Pod security context (e.g., fsGroup: 2000) |

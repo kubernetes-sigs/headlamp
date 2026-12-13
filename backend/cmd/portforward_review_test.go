@@ -98,7 +98,9 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster: test.inCluster, KubeConfigStore: kubeconfig.NewContextStore(),
 						EnableDynamicClusters: true, KubeConfigPath: filepath.Join(t.TempDir(), "missing"),
-						KubeConfigDir: t.TempDir(),
+						KubeConfigDir:                 t.TempDir(),
+						DynamicClusterAllowedNetworks: "127.0.0.0/8",
+						DynamicClusterAllowedPorts:    "1-65535",
 					},
 					Cache: sessions,
 				},
@@ -120,7 +122,14 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, upload)
+
+			if test.inCluster {
+				require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				return
+			}
+
 			require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+			require.Empty(t, seen, "upload must not contact the destination before use")
 
 			for _, reload := range []bool{false, true} {
 				if reload {
@@ -146,7 +155,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 				require.Equal(t, test.wantStatus, response.Code, response.Body.String())
 
 				if test.wantStatus != http.StatusOK {
-					require.Empty(t, seen, "a restricted stored upload must not contact the upstream API")
+					require.Empty(t, seen, "a rejected stored upload must not contact the upstream API")
 				} else {
 					require.Len(t, seen, 1)
 					require.Equal(t, want, <-seen)
@@ -168,6 +177,78 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPortForwardDesktopEmbeddedUploadReloadsAndReplacesToken(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+	upstream, seen := portForwardReviewIdentityAPI(t)
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			EnableDynamicClusters: true,
+			KubeConfigStore:       kubeconfig.NewContextStore(),
+			KubeConfigPath:        filepath.Join(t.TempDir(), "missing"),
+			KubeConfigDir:         t.TempDir(),
+		},
+		Cache: cache.New[interface{}](),
+	}}
+	handler := createHeadlampHandler(t.Context(), config)
+	data, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"api": {Server: upstream.URL, InsecureSkipTLSVerify: true},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			"user": {Token: "alice"},
+		},
+		Contexts: map[string]*api.Context{
+			"shared": {Cluster: "api", AuthInfo: "user"},
+		},
+		CurrentContext: "shared",
+	})
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	upload, err := makeJSONReq(
+		http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+	upload.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+	uploadResponse := httptest.NewRecorder()
+	handler.ServeHTTP(uploadResponse, upload)
+	require.Equal(t, http.StatusCreated, uploadResponse.Code, uploadResponse.Body.String())
+
+	for _, reload := range []bool{false, true} {
+		if reload {
+			config.KubeConfigStore = kubeconfig.NewContextStore()
+			loadDynamicClusters(
+				config, filepath.Join(config.KubeConfigDir, "config"), nil)
+		}
+
+		request := httptest.NewRequestWithContext(
+			t.Context(), http.MethodGet, "/clusters/shared/portforward/list", nil)
+		request.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+		request.Header.Set("Authorization", "Bearer bob")
+
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "Bearer bob", <-seen)
+		require.Equal(t, "alice",
+			ownerTokenAfterReload(t, config.KubeConfigStore, "shared"))
+	}
+}
+
+// ownerTokenAfterReload returns the token stored for context name in store.
+func ownerTokenAfterReload(
+	t *testing.T,
+	store kubeconfig.ContextStore,
+	name string,
+) string {
+	t.Helper()
+
+	context, err := store.GetContext(name)
+	require.NoError(t, err)
+
+	return context.AuthInfo.Token
 }
 
 //nolint:funlen // Verifies local credential methods and backend-token rejection through the desktop routes.
@@ -233,9 +314,10 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 
 	marker := filepath.Join(t.TempDir(), "exec-called")
 	for _, test := range []struct {
-		name   string
-		info   *api.AuthInfo
-		header string
+		name      string
+		info      *api.AuthInfo
+		header    string
+		clusterCA bool
 	}{
 		{name: "token-file", info: &api.AuthInfo{TokenFile: tokenFile}},
 		{name: "client-files", info: &api.AuthInfo{ClientCertificate: caFile, ClientKey: keyFile}},
@@ -252,7 +334,10 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 				{Name: "HEADLAMP_TEST_PORTFORWARD_MARKER", Value: marker},
 			},
 		}}},
-		{name: "ca-file-with-request-token", info: &api.AuthInfo{}, header: "Bearer alice"},
+		{
+			name: "ca-file-with-request-token", info: &api.AuthInfo{},
+			header: "Bearer alice", clusterCA: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sessions := cache.New[interface{}]()
@@ -263,12 +348,25 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						KubeConfigStore: kubeconfig.NewContextStore(), EnableDynamicClusters: true,
 						KubeConfigPath: filepath.Join(t.TempDir(), "missing"), KubeConfigDir: t.TempDir(),
+						DynamicClusterAllowedNetworks: "127.0.0.0/8",
+						DynamicClusterAllowedPorts:    "1-65535",
 					},
 					Cache: sessions,
 				},
 			})
+
+			cluster := &api.Cluster{
+				Server: upstream.URL,
+				CertificateAuthorityData: pem.EncodeToMemory(
+					&pem.Block{Type: "CERTIFICATE", Bytes: clientCertificate}),
+			}
+			if test.clusterCA {
+				cluster.CertificateAuthority = caFile
+				cluster.CertificateAuthorityData = nil
+			}
+
 			data, err := clientcmd.Write(api.Config{
-				Clusters:       map[string]*api.Cluster{"api": {Server: upstream.URL, CertificateAuthority: caFile}},
+				Clusters:       map[string]*api.Cluster{"api": cluster},
 				AuthInfos:      map[string]*api.AuthInfo{"user": test.info},
 				Contexts:       map[string]*api.Context{"shared": {Cluster: "api", AuthInfo: "user"}},
 				CurrentContext: "shared",
@@ -350,8 +448,9 @@ func TestPortForwardUploadedOIDCWithoutCredentialsIsUnauthorized(t *testing.T) {
 
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
+
 		require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
-		require.Contains(t, response.Body.String(), "user authentication is required for this OIDC connection")
+		require.Contains(t, response.Body.String(), "authentication")
 	}
 }
 
@@ -376,7 +475,7 @@ func TestPortForwardOIDCProxyAuthorizationHeader(t *testing.T) {
 
 				_ = response.Body.Close()
 				if len(values) != 1 {
-					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+					require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 					select {
 					case got := <-seen:
@@ -440,6 +539,25 @@ func portForwardReviewIdentityAPI(t *testing.T) (*httptest.Server, chan string) 
 	return server, seen
 }
 
+// addTrustedOwnerReviewer registers the trusted connection that validates
+// Headlamp logins for shared stateless ownership.
+func addTrustedOwnerReviewer(t *testing.T, store kubeconfig.ContextStore) {
+	t.Helper()
+
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: review.URL},
+		KubeContext: &api.Context{Cluster: "main"},
+		AuthInfo:    &api.AuthInfo{},
+	}))
+}
+
+// portForwardReviewServer serves the full Headlamp handler in shared mode over
+// store. proxyHeader, when set, enables proxy authentication with that header,
+// and dynamic enables dynamic clusters with loopback destinations allowed.
 func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 	proxyHeader string, dynamic bool,
 ) *httptest.Server {
@@ -455,6 +573,8 @@ func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster: true, KubeConfigStore: store, EnableDynamicClusters: dynamic,
 				KubeConfigPath: filepath.Join(t.TempDir(), "missing"), KubeConfigDir: t.TempDir(),
+				DynamicClusterAllowedNetworks: "127.0.0.0/8",
+				DynamicClusterAllowedPorts:    "1-65535",
 			},
 			Cache: sessions, ProxyAuthEnabled: proxyHeader != "", ProxyAuthTokenHeader: proxyHeader,
 		},
@@ -465,11 +585,13 @@ func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 	return server
 }
 
+// portForwardReviewContext returns an in-cluster context "shared" for server
+// that authenticates with token.
 func portForwardReviewContext(server, token string) *kubeconfig.Context {
 	const name = "shared"
 
 	return &kubeconfig.Context{
-		Name: name, Source: kubeconfig.DynamicCluster,
+		Name: name, Source: kubeconfig.InCluster,
 		Cluster:     &api.Cluster{Server: server, InsecureSkipTLSVerify: true},
 		KubeContext: &api.Context{Cluster: name, AuthInfo: name}, AuthInfo: &api.AuthInfo{Token: token},
 	}
@@ -556,6 +678,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 	victim := portForwardReviewContext(upstream.URL, "alice")
 	victim.Internal = true
 	require.NoError(t, store.AddContextWithKeyAndTTL(victim, key, time.Minute))
+	addTrustedOwnerReviewer(t, store)
 
 	server := portForwardReviewServer(t, store, "", true)
 	for _, token := range []string{"", "forged", "bob", "alice"} {
@@ -563,6 +686,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 			server.URL+"/clusters/shared/portforward/list", nil)
 		require.NoError(t, err)
 		request.Header.Set("KUBECONFIG", portForwardReviewKubeconfig(t, upstream.URL, token))
+		request.Header.Set("Authorization", "Bearer alice-token")
 		request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 		response, err := http.DefaultClient.Do(request)
 		require.NoError(t, err)
@@ -598,7 +722,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 	require.NoError(t, err)
 
 	_ = response.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 	select {
 	case got := <-seen:
@@ -614,12 +738,14 @@ func TestPortForwardStatelessCreationPinsRequestCredentials(t *testing.T) {
 	victim := portForwardReviewContext(upstream.URL, "alice")
 	victim.Internal = true
 	require.NoError(t, store.AddContextWithKeyAndTTL(victim, key, time.Minute))
+	addTrustedOwnerReviewer(t, store)
 	server := portForwardReviewServer(t, store, "", true)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		server.URL+"/clusters/shared/portforward",
 		strings.NewReader(`{"id":"probe","pod":"p","namespace":"default","port":"8080","targetPort":"80"}`))
 	require.NoError(t, err)
 	request.Header.Set("KUBECONFIG", portForwardReviewKubeconfig(t, upstream.URL, "bob"))
+	request.Header.Set("Authorization", "Bearer alice-token")
 	request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 	response, err := http.DefaultClient.Do(request)
 	require.NoError(t, err)
@@ -641,6 +767,7 @@ func TestPortForwardStatelessCreationPinsRequestCredentials(t *testing.T) {
 func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 	upstream, seen := portForwardReviewIdentityAPI(t)
 	store := kubeconfig.NewContextStore()
+	addTrustedOwnerReviewer(t, store)
 	server := portForwardReviewServer(t, store, "", true)
 	tokenFile := filepath.Join(t.TempDir(), "backend-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("alice"), 0o600))
@@ -655,6 +782,7 @@ func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 		server.URL+"/clusters/shared/portforward/list", nil)
 	require.NoError(t, err)
 	request.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(data))
+	request.Header.Set("Authorization", "Bearer alice-token")
 	request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 	response, err := http.DefaultClient.Do(request)
 	require.NoError(t, err)
@@ -677,12 +805,12 @@ func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 	require.NoError(t, err)
 
 	_ = response.Body.Close()
-	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, http.StatusUnauthorized, response.StatusCode,
+		"a shared Headlamp login token must not be forwarded to a dynamic destination")
 
 	select {
-	case got := <-seen:
-		require.Equal(t, "Bearer bob", got, "independent request credentials must replace local providers")
-	case <-time.After(time.Second):
-		t.Fatal("request token was not authenticated")
+	case leaked := <-seen:
+		t.Fatalf("shared Headlamp credential reached dynamic upstream: %q", leaked)
+	default:
 	}
 }
