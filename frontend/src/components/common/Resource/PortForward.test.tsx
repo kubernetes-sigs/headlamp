@@ -121,6 +121,54 @@ describe('PortForward stop handler', () => {
     });
   });
 
+  it('does not match a Pod-only forward from a Service with the same name', async () => {
+    mockUsePodList.mockReturnValue([[makePod()], null]);
+    mockListPortForward.mockResolvedValue([{ ...runningPortForward, pod: 'api' }]);
+    const service = {
+      kind: 'Service',
+      cluster: 'test-cluster',
+      metadata: { name: 'api', namespace: 'default' },
+      jsonData: { spec: { selector: { app: 'backend' } } },
+    };
+    render(
+      <TestContext>
+        <PortForward containerPort={80} resource={service as any} />
+      </TestContext>
+    );
+    await waitFor(() => expect(mockListPortForward).toHaveBeenCalledWith('test-cluster'));
+    await waitFor(() => expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument());
+    expect(screen.queryByLabelText(/Stop port forward/i)).not.toBeInTheDocument();
+  });
+
+  it('does not match a Service forward from a Pod with the same name', async () => {
+    mockListPortForward.mockResolvedValue([
+      { ...runningPortForward, pod: 'backend-pod', service: 'my-pod', serviceNamespace: 'default' },
+    ]);
+    renderPortForward();
+    await waitFor(() => expect(mockListPortForward).toHaveBeenCalledWith('test-cluster'));
+    await waitFor(() => expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument());
+    expect(screen.queryByLabelText(/Stop port forward/i)).not.toBeInTheDocument();
+  });
+
+  it('matches a Service forward for the Service itself', async () => {
+    mockUsePodList.mockReturnValue([[makePod()], null]);
+    mockListPortForward.mockResolvedValue([
+      { ...runningPortForward, pod: 'backend-pod', service: 'api', serviceNamespace: 'default' },
+    ]);
+    const service = {
+      kind: 'Service',
+      cluster: 'test-cluster',
+      metadata: { name: 'api', namespace: 'default' },
+      jsonData: { spec: { selector: { app: 'backend' } } },
+    };
+    render(
+      <TestContext>
+        <PortForward containerPort={80} resource={service as any} />
+      </TestContext>
+    );
+    await waitFor(() => expect(screen.getByLabelText(/Stop port forward/i)).toBeInTheDocument());
+  });
+
   it('shows Stop button when a port forward is running', async () => {
     renderPortForward();
     await waitFor(() => {

@@ -107,13 +107,16 @@ function checkIfPodPortForwarding(portforwardParam: {
   item: PortForwardState;
   namespace: string;
   name: string;
+  isPod: boolean;
   cluster: string;
   numericContainerPort: string | number;
 }) {
-  const { item, namespace, name, cluster, numericContainerPort } = portforwardParam;
+  const { item, namespace, name, isPod, cluster, numericContainerPort } = portforwardParam;
+  // A Pod only matches sessions started for that Pod, and a Service only those started for it.
+  const matchesResource = isPod ? item.pod === name : item.service === name;
   return (
     (item.namespace === namespace || item.serviceNamespace === namespace) &&
-    (item.pod === name || item.service === name) &&
+    matchesResource &&
     item.cluster === cluster &&
     item.targetPort === numericContainerPort.toString()
   );
@@ -235,6 +238,7 @@ function PortForwardContent(props: PortForwardProps) {
               item,
               namespace,
               name,
+              isPod,
               cluster,
               numericContainerPort,
             })
@@ -262,7 +266,7 @@ function PortForwardContent(props: PortForwardProps) {
     return () => {
       cancelled = true;
     };
-  }, [cluster, namespace, name, numericContainerPort, shouldRender]);
+  }, [cluster, namespace, name, isPod, numericContainerPort, shouldRender]);
 
   if (!shouldRender) {
     return null;
