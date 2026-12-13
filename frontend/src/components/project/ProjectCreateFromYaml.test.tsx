@@ -287,6 +287,47 @@ it('uploads multiple YAML documents through the file input', async () => {
   expect(screen.getByText('credentials')).toBeInTheDocument();
 });
 
+it('reports an uploaded file that is not valid YAML and still loads the others', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  renderForm();
+  const files = [
+    new File([yaml], 'project.yaml', { type: 'application/x-yaml' }),
+    new File(['kind: Service\n  metadata:\n'], 'broken.yaml', { type: 'application/x-yaml' }),
+  ];
+  fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files } });
+
+  expect(await screen.findByText('settings')).toBeInTheDocument();
+  expect(screen.getByText(/broken\.yaml: bad indentation of a mapping entry/)).toBeInTheDocument();
+
+  // The broken file is still missing after another upload, so the error stays.
+  const another = new File([yaml.replace(/settings/g, 'more-settings')], 'another.yaml', {
+    type: 'application/x-yaml',
+  });
+  fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files: [another] } });
+  expect(await screen.findByText('more-settings')).toBeInTheDocument();
+  expect(screen.getByText(/broken\.yaml: bad indentation/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+  expect(screen.queryByText(/broken\.yaml/)).not.toBeInTheDocument();
+});
+
+it('removes the error of an invalid YAML file when a fixed version is uploaded', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  renderForm();
+  const upload = (content: string) =>
+    fireEvent.change(screen.getByLabelText('Choose Files'), {
+      target: { files: [new File([content], 'project.yaml', { type: 'application/x-yaml' })] },
+    });
+
+  upload('kind: Service\n  metadata:\n');
+  expect(await screen.findByText(/project\.yaml: bad indentation/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Clear All' })).toBeInTheDocument();
+
+  upload(yaml);
+  expect(await screen.findByText('settings')).toBeInTheDocument();
+  expect(screen.queryByText(/project\.yaml: bad indentation/)).not.toBeInTheDocument();
+});
+
 it('keeps Kubernetes resources and reports why each other YAML document is rejected', () => {
   const configMap = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'settings' } };
 
@@ -372,7 +413,8 @@ it('logs malformed YAML uploads without adding invalid resources', async () => {
       expect.any(Error)
     )
   );
-  expect(screen.queryByRole('button', { name: 'Clear All' })).not.toBeInTheDocument();
+  // Only the error is there to clear, no resources were added.
+  expect(await screen.findByText('Loaded Resources (0)')).toBeInTheDocument();
   expect(apply).not.toHaveBeenCalled();
 });
 
