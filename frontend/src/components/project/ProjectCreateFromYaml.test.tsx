@@ -287,6 +287,22 @@ it('uploads multiple YAML documents through the file input', async () => {
   expect(screen.getByText('credentials')).toBeInTheDocument();
 });
 
+it('reports an uploaded file that is not valid YAML and still loads the others', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  renderForm();
+  const files = [
+    new File([yaml], 'project.yaml', { type: 'application/x-yaml' }),
+    new File(['kind: Service\n  metadata:\n'], 'broken.yaml', { type: 'application/x-yaml' }),
+  ];
+  fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files } });
+
+  expect(await screen.findByText('settings')).toBeInTheDocument();
+  expect(screen.getByText(/broken\.yaml: bad indentation of a mapping entry/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+  expect(screen.queryByText(/broken\.yaml/)).not.toBeInTheDocument();
+});
+
 it('keeps Kubernetes resources and reports why each other YAML document is rejected', () => {
   const configMap = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'settings' } };
 

@@ -323,7 +323,11 @@ function CreateNewForm() {
     setErrors(prev => ({ ...prev, items: '' }));
 
     const promises = acceptedFiles.map(file => {
-      return new Promise<{ docs: KubeObjectInterface[]; rejected: string[] }>((resolve, reject) => {
+      return new Promise<{
+        docs: KubeObjectInterface[];
+        rejected: string[];
+        parseError?: string;
+      }>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
           const content = reader.result as string;
@@ -332,8 +336,10 @@ function CreateNewForm() {
             resolve({ docs: resources, rejected: describeRejected(file.name, rejected) });
           } catch (err) {
             console.error('Error parsing YAML file:', file.name, err);
-            // Resolve with empty array for failed files
-            resolve({ docs: [], rejected: [] });
+            // Keep the other files, and report this one. Only the first line of the message is
+            // used: js-yaml adds a multi-line code excerpt after it.
+            const [reason] = (err as Error).message.split('\n');
+            resolve({ docs: [], rejected: [], parseError: `${file.name}: ${reason}` });
           }
         };
         reader.onerror = err => {
@@ -349,6 +355,14 @@ function CreateNewForm() {
         const newDocs = results.flatMap(result => result.docs);
         setItems(prevItems => [...prevItems, ...newDocs]);
         setRejectedDocuments(prev => [...prev, ...results.flatMap(result => result.rejected)]);
+
+        const parseErrors = results.flatMap(result => result.parseError ?? []);
+        if (parseErrors.length > 0) {
+          setErrors(prev => ({
+            ...prev,
+            items: t('Error processing files: {{error}}', { error: parseErrors.join('; ') }),
+          }));
+        }
       })
       .catch(err => {
         console.error('An error occurred while processing files.', err);
@@ -598,6 +612,7 @@ function CreateNewForm() {
                       onClick={() => {
                         setItems([]);
                         setRejectedDocuments([]);
+                        setErrors(prev => ({ ...prev, items: '' }));
                       }}
                       startIcon={<InlineIcon icon="mdi:delete" width={16} />}
                     >
