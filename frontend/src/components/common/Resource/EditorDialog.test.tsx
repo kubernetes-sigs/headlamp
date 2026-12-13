@@ -1253,4 +1253,45 @@ describe('EditorDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /upload file\/url/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
+
+  it.each([
+    ['comment-only YAML', '# comment only', [null]],
+    ['empty YAML', '', []],
+    ['empty JSON array', '[]', []],
+    ['JSON null', 'null', []],
+  ])('shows a parse error instead of applying %s', (_label, editorValue, yamlResult) => {
+    const onClose = vi.fn();
+    mockLoadAll.mockReturnValue(yamlResult);
+    renderEditorDialog({ onClose });
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: editorValue },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    expect(
+      screen.getByText("Error parsing the code. Please verify it's valid YAML or JSON!")
+    ).toBeInTheDocument();
+    expect(mockClusterAction).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /dry run/i }));
+    expect(mockClusterAction).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
+  });
+
+  it('does not invoke custom onSave callback for comment-only YAML', () => {
+    const onSave = vi.fn();
+    mockLoadAll.mockReturnValueOnce([null]);
+    renderEditorDialog({ onSave });
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: '# only a comment' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    expect(
+      screen.getByText("Error parsing the code. Please verify it's valid YAML or JSON!")
+    ).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

@@ -434,7 +434,7 @@ export default function EditorDialog(props: EditorDialogProps) {
         } else {
           helperArr = parsedCode;
         }
-        res.obj = helperArr;
+        res.obj = helperArr.filter(obj => !!obj);
         return res;
       } catch (e) {
         res.error = new Error((e as Error).message || t('Invalid JSON'));
@@ -550,7 +550,7 @@ export default function EditorDialog(props: EditorDialogProps) {
       setCode(currentCode => ({ code: currentCode.code, format }));
     }
 
-    if (!getObjectsFromCode(code)) {
+    if (!obj || obj.length === 0) {
       setError(t("Error parsing the code. Please verify it's valid YAML or JSON!"));
       return;
     }
