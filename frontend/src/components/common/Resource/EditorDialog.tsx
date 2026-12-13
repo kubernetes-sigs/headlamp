@@ -147,10 +147,18 @@ export default function EditorDialog(props: EditorDialogProps) {
 
   const theme = useCurrentAppTheme();
 
-  const [hideManagedFields, setHideManagedFields] = useLocalStorageState<boolean>(
+  const [preferredHideManagedFields, setPreferredHideManagedFields] = useLocalStorageState<boolean>(
     'hideManagedFields',
     true
   );
+  // The preference is shared across windows. Only follow it while the editor
+  // is clean, since changing the setting reloads the item over the draft.
+  const [hideManagedFields, setHideManagedFields] = React.useState(preferredHideManagedFields);
+  const hasDraft = !isReadOnly() && originalCodeRef.current.code !== code.code;
+  if (!hasDraft && hideManagedFields !== preferredHideManagedFields) {
+    setHideManagedFields(preferredHideManagedFields);
+  }
+
   const [useSimpleEditor, setUseSimpleEditor] = useLocalStorageState<boolean>(
     'useSimpleEditor',
     false
@@ -240,6 +248,9 @@ export default function EditorDialog(props: EditorDialogProps) {
         // version rather than the stale version the editor was opened with.
         originalCodeRef.current = { code: itemCode, format };
         pendingBaselineItemRef.current = clonedItem as KubeObjectInterface;
+        // Changing the ref doesn't render. Do it here, so the managed fields switch and the
+        // buttons notice when the draft and the server's version are the same now.
+        setCode(currentCode => ({ ...currentCode }));
         if (newVersion !== '') {
           previousVersionRef.current = newVersion;
         }
@@ -779,8 +790,9 @@ export default function EditorDialog(props: EditorDialogProps) {
                   <FormControlLabel
                     control={
                       <Switch
+                        disabled={hasDraft}
                         checked={hideManagedFields}
-                        onChange={() => setHideManagedFields(() => !hideManagedFields)}
+                        onChange={(_, checked) => setPreferredHideManagedFields(checked)}
                         name="hideManagedFields"
                       />
                     }
