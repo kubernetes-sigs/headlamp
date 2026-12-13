@@ -70,6 +70,13 @@ func (h *Handler) validateChartRef(chartRef string) error {
 			errInvalidChartRef, chartRef)
 	}
 
+	stateLock, fileStateLock, err := acquireRepositoryReadState(h.EnvSettings)
+	if err != nil {
+		return fmt.Errorf("locking repository state: %w", err)
+	}
+	defer stateLock.Unlock()
+	defer func() { _ = fileStateLock.Unlock() }()
+
 	repoFile, err := repo.LoadFile(h.RepositoryConfig)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading the repository file: %w", err)

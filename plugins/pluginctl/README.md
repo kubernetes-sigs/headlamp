@@ -5,6 +5,7 @@ A lightweight CLI tool for managing Headlamp plugins.
 ## Purpose
 
 This package provides a minimal, focused tool for managing Headlamp plugins. It's ideal for:
+
 - Installing plugins from ArtifactHub
 - Managing plugin configurations
 - Performing bulk plugin operations via configuration files
@@ -60,6 +61,15 @@ dependents are attempted in both sequential and parallel mode. A failed or skipp
 prerequisite causes its dependents to be skipped; independent plugins can continue.
 Parallel mode runs up to `maxConcurrent` dependency-ready plugins per batch.
 
+Plugin names and dependency names must start and end with a lowercase ASCII
+letter or digit. A single letter or digit is valid; hyphens and underscores are
+allowed internally (for example, `my-plugin` or `my_plugin`).
+
+An optional `version` must be a complete SemVer string such as `1.2.3`,
+`1.2.3-rc.1`, or `1.2.3-rc.1+build.42`. Version ranges, a leading `v`,
+leading zeros in numeric version components, whitespace, and trailing garbage
+are rejected. Omit `version` to use the installer's default version selection.
+
 ## Available Classes
 
 The package exports the following classes for programmatic use:
@@ -79,6 +89,32 @@ const manager = new PluginManager();
 const multiManager = new MultiPluginManager();
 ```
 
+## Shared implementation and builds
+
+Plugin lifecycle code lives in `src/plugin-management.ts`; bulk operations live
+in `src/multi-plugin-management.ts`. The CLI and Electron app consume this same
+implementation rather than maintaining separate copies.
+
+The package root intentionally exports only `PluginManager` and
+`MultiPluginManager` for backward-compatible package consumers.
+`@headlamp-k8s/pluginctl/plugin-management` exports the lifecycle helpers without
+loading the bulk manager. Both entry points provide CommonJS JavaScript and
+TypeScript declarations from `dist/`; import these public entry points rather
+than internal source files.
+
+Run `npm ci` and `npm run build` from this directory after changing TypeScript.
+The `prepare` hook builds when TypeScript is available, but defers compilation
+when a local file dependency is installed before its development dependencies.
+The app's postinstall installs those dependencies and completes the build.
+`prepack` always builds, so published packages include compiled output and
+declarations without requiring consumers to install TypeScript.
+The runtime build cleans `dist/` and excludes tests, scripts, and the E2E runner
+from the tarball. Test commands perform a separate full TypeScript build.
+
+Platform-specific extra files are opt-in for package consumers. The Electron
+app enables them at startup; CLI installation retains the historical
+archive-only behavior.
+
 ## Testing and statement coverage
 
 From this directory:
@@ -95,18 +131,30 @@ argument validation, listing, and removal. Fixtures use temporary directories an
 do not require network access, a global npm link, or an installed Headlamp app.
 
 `test:coverage` combines the existing Jest unit suite, those CLI tests, and the
-existing `src/plugin-management.e2e.js` install/update/uninstall workflow. The unit
+compiled `dist/src/plugin-management.e2e.js` install/update/uninstall workflow. The unit
 suite and that existing workflow **require access to Artifact Hub and its plugin
 archive host**; this is not an offline or deterministic-network test command.
 The update fixture downgrades its recorded version so the update actually runs.
-The older `npm test`/`test-pluginctl.js` global-link workflow is not invoked.
+The older `npm test`/compiled `dist/test-pluginctl.js` global-link workflow is
+not invoked.
 
-The report covers the package entrypoint (`index.js`), CLI (`bin/**/*.js`), and
-implementation (`src/**/*.js`), excluding test files. All four production files
-remain in the denominator, even if unexecuted. Istanbul coverage from Jest and
+The report covers the compiled package entrypoint (`dist/index.js`), CLI
+(`dist/bin/**/*.js`), and implementation (`dist/src/**/*.js`), excluding
+compiled test and E2E files.
+All four production files remain in the denominator, even if unexecuted.
+Istanbul coverage from Jest and
 instrumented CLI subprocesses is merged by source location, not by averaging
 percentages. Production code and existing test behavior are not excluded to
 improve the score.
+
+The combined report enforces at least 90% branch coverage. It keeps production
+lifecycle code in the denominator while excluding only generated test and E2E
+runners. The deterministic unit suite exercises malformed metadata, stale
+receipts, cancellation, cleanup, archive, platform, and filesystem failure
+paths alongside the real-process CLI suite. Lifecycle replacement coverage
+includes interrupted install/update swaps, commit markers, stale process
+recovery, and cross-process lock contention. Electron retains focused Vitest
+coverage for desktop command and path policy. Do not lower this gate.
 
 Reports are written to `coverage/index.html`, `coverage/coverage-final.json`, and
 `coverage/coverage-summary.json`. Unit-only counters are retained in
@@ -119,22 +167,26 @@ as success.
 To test your local changes to `pluginctl` in other packages:
 
 1. Create a global symlink:
+
 ```bash
 cd plugins/pluginctl
 npm link
 ```
 
 2. In the project where you want to use the local version:
+
 ```bash
 npm link @headlamp-k8s/pluginctl
 ```
 
 This will create a symlink to your local development version instead of using the published package. This is useful for:
+
 - Testing changes before publishing
 - Debugging issues
 - Developing features that require changes in both packages
 
 To unlink:
+
 ```bash
 npm unlink @headlamp-k8s/pluginctl
 ```
@@ -142,15 +194,17 @@ npm unlink @headlamp-k8s/pluginctl
 ## Relationship with @kinvolk/headlamp-plugin
 
 `pluginctl` is a minimal tool focused solely on plugin management operations. It provides the core functionality for:
+
 - Installing plugins
 - Updating plugins
 - Removing plugins
 - Listing installed plugins
 
 In contrast, `@kinvolk/headlamp-plugin` is a comprehensive package that includes:
+
 - All plugin management features from pluginctl
 - Plugin development tools
 - Build and testing infrastructure
 - Code quality tools
 
-Choose `pluginctl` if you only need plugin management features, or `headlamp-plugin` if you need the full development toolkit. 
+Choose `pluginctl` if you only need plugin management features, or `headlamp-plugin` if you need the full development toolkit.

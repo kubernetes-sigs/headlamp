@@ -36,6 +36,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 //nolint:funlen // Table-driven test with multiple cluster configurations
@@ -75,6 +77,8 @@ func TestStatelessClustersKubeConfig(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+
 			cache := cache.New[interface{}]()
 			kubeConfigStore := kubeconfig.NewContextStore()
 			c := HeadlampConfig{
@@ -82,12 +86,14 @@ func TestStatelessClustersKubeConfig(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
 					Cache: cache,
 				},
 			}
+			c.KubeConfigDir = t.TempDir()
 			handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
 
 			for _, clusterReq := range tc.clusters {
@@ -122,6 +128,7 @@ func TestParseKubeConfigInvalidJSONReturnsBadRequest(t *testing.T) {
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster:          false,
 				KubeConfigPath:        "",
+				KubeConfigDir:         t.TempDir(),
 				EnableDynamicClusters: true,
 				KubeConfigStore:       kubeConfigStore,
 			},
@@ -216,6 +223,7 @@ func TestParseKubeConfigRequiresKubeconfigs(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
@@ -248,6 +256,7 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 				UseInCluster:          false,
 				KubeConfigPath:        "",
 				EnableDynamicClusters: true,
+				KubeConfigDir:         t.TempDir(),
 				KubeConfigStore:       kubeConfigStore,
 			},
 			Cache: cache,
@@ -270,6 +279,60 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &config))
 	assert.Greater(t, len(config.Clusters), 0, "expected valid clusters to be returned despite the invalid entry")
+}
+
+func TestParseKubeConfigAllowsLocalCredentialsOnlyOnDesktop(t *testing.T) {
+	data, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{"api": {
+			Server: "https://api.example.com", CertificateAuthority: "/etc/headlamp/ca.pem",
+		}},
+		AuthInfos: map[string]*api.AuthInfo{"user": {Exec: &api.ExecConfig{
+			APIVersion: "client.authentication.k8s.io/v1", Command: "aws",
+			Args: []string{"eks", "get-token"}, InteractiveMode: api.NeverExecInteractiveMode,
+		}}},
+		Contexts:       map[string]*api.Context{"eks": {Cluster: "api", AuthInfo: "user"}},
+		CurrentContext: "eks",
+	})
+	require.NoError(t, err)
+
+	body := map[string]interface{}{"kubeconfigs": []string{base64.StdEncoding.EncodeToString(data)}}
+
+	for _, test := range []struct {
+		name       string
+		inCluster  bool
+		wantStatus int
+	}{
+		{name: "desktop", wantStatus: http.StatusOK},
+		{name: "in-cluster", inCluster: true, wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+			c := HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					UseInCluster:          test.inCluster,
+					EnableDynamicClusters: true,
+					KubeConfigDir:         t.TempDir(),
+					KubeConfigStore:       kubeconfig.NewContextStore(),
+				},
+				Cache: cache.New[interface{}](),
+			}}
+			handler := createHeadlampHandler(newTestHandlerCtx(t), &c)
+
+			resp, err := getResponseFromRestrictedEndpoint(handler, "POST", "/parseKubeConfig", body)
+			require.NoError(t, err)
+			require.Equal(t, test.wantStatus, resp.Code, resp.Body.String())
+
+			if test.wantStatus == http.StatusOK {
+				var config clientConfig
+
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &config))
+				require.Len(t, config.Clusters, 1)
+				assert.Equal(t, "eks", config.Clusters[0].Name)
+			}
+		})
+	}
 }
 
 //nolint:funlen // Test covers setup, request dispatch, and response assertions
@@ -298,6 +361,7 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster:          false,
 						KubeConfigPath:        "",
+						KubeConfigDir:         t.TempDir(),
 						EnableDynamicClusters: true,
 						KubeConfigStore:       kubeConfigStore,
 					},
@@ -327,19 +391,15 @@ func TestStatelessClusterApiRequest(t *testing.T) {
 
 			configuredClusters := c.getClusters()
 
-			var cluster *Cluster
-
-			// Get cluster we created
-			for i, val := range configuredClusters {
-				if val.Name == tc.name {
-					cluster = &configuredClusters[i]
-					break
-				}
+			for _, cluster := range configuredClusters {
+				assert.NotEqual(t, tc.name, cluster.Name,
+					"stateless connections must not become global configuration")
 			}
 
-			// Assert the response as needed
-			assert.NotNil(t, cluster)
-			assert.Equal(t, tc.name, cluster.Name)
+			stored, err := kubeConfigStore.GetContext(statelessContextKey(tc.name, tc.userID))
+			require.NoError(t, err)
+			assert.True(t, stored.Internal)
+			assert.Equal(t, kubeconfig.DynamicCluster, stored.Source)
 		})
 	}
 }

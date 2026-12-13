@@ -18,6 +18,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
+import { IDENTITY_RESET_EVENT, resetAccessibleNamespaces } from '../../../lib/queryClient';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import EditButton from './EditButton';
@@ -122,6 +123,15 @@ vi.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: any[]) => mockFetchLatestKubeObject(...args),
 }));
 
+const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+  mockUnverifiedNamespaces: new WeakSet<object>(),
+}));
+
+vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', async importOriginal => ({
+  ...((await importOriginal()) as Record<string, any>),
+  isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
+}));
+
 const compactSecretItem = {
   kind: 'Secret',
   cluster: 'test-cluster',
@@ -177,6 +187,70 @@ describe('EditButton compact Secrets', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalled());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.any(String), { variant: 'warning' });
+  });
+});
+
+describe('EditButton unverified namespaces', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([401, 403])(
+    'does not edit a namespace placeholder when fetching fails with %i',
+    async status => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      // Name-only: its real labels are unknown, so an editor based on it would drop them.
+      const placeholder = {
+        kind: 'Namespace',
+        cluster: 'test-cluster',
+        metadata: { name: 'forbidden' },
+        jsonData: { kind: 'Namespace', apiVersion: 'v1', metadata: { name: 'forbidden' } },
+      } as unknown as KubeObject;
+      mockUnverifiedNamespaces.add(placeholder);
+      mockFetchLatestKubeObject.mockRejectedValue({ status });
+      render(
+        <TestContext>
+          <EditButton item={placeholder} />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.any(String), { variant: 'error' })
+      );
+      expect(mockActivityLaunch).not.toHaveBeenCalled();
+      expect(mockDispatchEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it('edits namespace placeholders without a uid under separate activities', async () => {
+    const placeholders = ['first', 'second'].map(name => {
+      const placeholder = {
+        kind: 'Namespace',
+        cluster: 'test-cluster',
+        metadata: { name },
+        jsonData: { kind: 'Namespace', apiVersion: 'v1', metadata: { name } },
+      } as unknown as KubeObject;
+      mockUnverifiedNamespaces.add(placeholder);
+      return placeholder;
+    });
+    // Both became readable: the fetches succeed.
+    mockFetchLatestKubeObject.mockImplementation(async (placeholder: KubeObject) => placeholder);
+
+    for (const placeholder of placeholders) {
+      const view = render(
+        <TestContext>
+          <EditButton item={placeholder} />
+        </TestContext>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await waitFor(() =>
+        expect(mockActivityLaunch).toHaveBeenCalledTimes(placeholders.indexOf(placeholder) + 1)
+      );
+      view.unmount();
+    }
+
+    const ids = mockActivityLaunch.mock.calls.map(([activity]) => activity.id);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids).not.toContain('edit-undefined');
   });
 });
 
@@ -239,6 +313,11 @@ describe('EditButton', () => {
     });
     expect(screen.getByTestId('view-button')).toBeInTheDocument();
 
+    act(() => {
+      authProps.onAuthResult({ allowed: true });
+    });
+    expect(screen.queryByTestId('view-button')).not.toBeInTheDocument();
+
     // Re-render and simulate auth error
     consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(
@@ -250,7 +329,19 @@ describe('EditButton', () => {
       authProps.onError(new Error('auth failed'));
     });
     expect(consoleSpy).toHaveBeenCalled();
-    expect(screen.getAllByTestId('view-button')).toHaveLength(2);
+    expect(screen.getAllByTestId('view-button')).toHaveLength(1);
+  });
+
+  it('hides Edit while the authorization refresh is read-only', () => {
+    const item = makeItem();
+    const view = render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+    act(() => authProps.onError(new Error('auth failed')));
+    expect(view.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(view.getByTestId('view-button')).toBeInTheDocument();
   });
 
   it('fetches latest object and launches editor activity on click', async () => {
@@ -423,5 +514,105 @@ describe('EditButton', () => {
     mockWatchedItem = makeItem('opaque-v2');
     rerender(<TestContext>{launchArg.content}</TestContext>);
     expect(screen.getByTestId('editor-rv')).toHaveTextContent('opaque-v2');
+  });
+
+  it('closes an open Secret editor when the cluster identity resets', async () => {
+    const item = makeItem('10');
+    item.kind = 'Secret';
+    item.getEditableObject = () => ({
+      kind: 'Secret',
+      metadata: { ...item.metadata },
+      data: { token: 'cHJldmlvdXMtdXNlcg==' },
+    });
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledOnce());
+
+    const { content } = mockActivityLaunch.mock.calls[0][0];
+    render(<TestContext>{content}</TestContext>);
+    mockActivityClose.mockClear();
+
+    act(() =>
+      window.dispatchEvent(new CustomEvent(IDENTITY_RESET_EVENT, { detail: { cluster: 'other' } }))
+    );
+    expect(mockActivityClose).not.toHaveBeenCalled();
+
+    act(() => resetAccessibleNamespaces(item.cluster));
+    expect(mockActivityClose).toHaveBeenCalledWith('edit-uid-cm-1');
+    expect(screen.queryByTestId('editor-dialog')).not.toBeInTheDocument();
+  });
+
+  it('rejects a queued save after the cluster identity resets', async () => {
+    const item = makeItem('10');
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledOnce());
+    const { content } = mockActivityLaunch.mock.calls[0][0];
+    render(<TestContext>{content}</TestContext>);
+
+    fireEvent.click(screen.getByTestId('editor-save'));
+    const queuedSave = mockDispatch.mock.calls[0][0];
+    resetAccessibleNamespaces(item.cluster);
+
+    await expect(queuedSave.fn()).rejects.toThrow('identity changed');
+    expect(item.patchUpdate).not.toHaveBeenCalled();
+    expect(mockActivityClose).toHaveBeenCalledWith('edit-uid-cm-1');
+  });
+
+  it('does not open a Secret editor from before the current identity', async () => {
+    const item = makeItem('10');
+    item.kind = 'Secret';
+    item.getEditableObject = () => ({
+      kind: 'Secret',
+      metadata: { ...item.metadata },
+      data: { token: 'cHJldmlvdXMtdXNlcg==' },
+    });
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+    resetAccessibleNamespaces(item.cluster);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(mockFetchLatestKubeObject).not.toHaveBeenCalled();
+    expect(mockActivityLaunch).not.toHaveBeenCalled();
+  });
+
+  it('opens an editor from the refreshed identity after rerender', async () => {
+    const stale = makeItem('10');
+    const { rerender } = render(
+      <TestContext>
+        <EditButton item={stale} />
+      </TestContext>
+    );
+    resetAccessibleNamespaces(stale.cluster);
+
+    const current = makeItem('11');
+    mockFetchLatestKubeObject.mockResolvedValue(current);
+    rerender(
+      <TestContext>
+        <EditButton item={current} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledOnce());
+
+    const { content } = mockActivityLaunch.mock.calls[0][0];
+    render(<TestContext>{content}</TestContext>);
+    expect(screen.getByTestId('editor-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('editor-rv')).toHaveTextContent('11');
   });
 });

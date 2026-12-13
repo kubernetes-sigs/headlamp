@@ -110,6 +110,8 @@ function makeKubeObject({
   name = 'test-object',
 } = {}) {
   return {
+    // The node's status tells the kinds apart by their class.
+    _class: () => ({}),
     cluster,
     jsonData: { apiVersion },
     kind,

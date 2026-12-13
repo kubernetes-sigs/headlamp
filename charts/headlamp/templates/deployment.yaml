@@ -226,6 +226,12 @@
 {{-   fail "Cluster discovery requires the OIDC client ID and issuer URL; set config.oidc (or OIDC / HEADLAMP_CONFIG_OIDC env vars / externalSecret)" }}
 {{- end }}
 
+{{- $clusterRoleBindingState := include "headlamp.clusterRoleBinding.state" . | fromJson -}}
+{{- $deploymentAnnotations := deepCopy (default (dict) .Values.deploymentAnnotations) -}}
+{{- /* Persist the next automatic upgrade's ownership decision on the
+       Deployment so a later render can read the live release state. */}}
+{{- $_ := set $deploymentAnnotations "headlamp.dev/cluster-role-binding-managed" (ternary "true" "false" $clusterRoleBindingState.enabled) }}
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -236,7 +242,7 @@ metadata:
     {{- with .Values.deploymentLabels }}
       {{- tpl (toYaml .) $ | nindent 4 }}
     {{- end }}
-  {{- with .Values.deploymentAnnotations }}
+  {{- with $deploymentAnnotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -459,6 +465,12 @@ spec:
             {{- end }}
             {{- with .Values.config.nodeShellNamespace }}
             - "-node-shell-namespace={{ . }}"
+            {{- end }}
+            {{- with .Values.config.dynamicClusterAllowedNetworks }}
+            - "-dynamic-cluster-allowed-networks={{ . }}"
+            {{- end }}
+            {{- with .Values.config.dynamicClusterAllowedPorts }}
+            - "-dynamic-cluster-allowed-ports={{ . }}"
             {{- end }}
             {{- if and .Values.config.inCluster .Values.config.unsafeUseServiceAccountToken }}
             - "-unsafe-use-service-account-token"

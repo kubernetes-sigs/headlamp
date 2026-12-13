@@ -21,8 +21,10 @@ import { ResourceClasses } from '../../lib/k8s';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';
 import RoleBinding from '../../lib/k8s/roleBinding';
 import ServiceAccount from '../../lib/k8s/serviceAccount';
+import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Link from '../common/Link';
 import { DetailsGrid } from '../common/Resource';
+import { hasCompleteListSnapshot } from '../common/Resource/hasListSnapshot';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
@@ -74,10 +76,49 @@ function RoleRefLink(props: { binding: RoleBinding | ClusterRoleBinding }) {
   );
 }
 
+type BindingSubject = NonNullable<(RoleBinding | ClusterRoleBinding)['subjects']>[number];
+
+/**
+ * Returns the subjects of a (Cluster)RoleBinding that grant its role to the given
+ * ServiceAccount: the account itself, its username (`system:serviceaccount:<namespace>:<name>`)
+ * as a User, or one of the groups Kubernetes puts every service account in
+ * (`system:serviceaccounts` and `system:serviceaccounts:<namespace>`).
+ *
+ * @see https://kubernetes.io/docs/reference/access-authn-authz/rbac/#service-account-permissions
+ */
+export function getServiceAccountSubjects(
+  binding: RoleBinding | ClusterRoleBinding,
+  name: string,
+  namespace: string
+): BindingSubject[] {
+  return (binding.subjects ?? []).filter(subject => {
+    if (subject.kind === 'ServiceAccount') {
+      return (
+        subject.name === name &&
+        // A subject that omits namespace implicitly refers to the binding's own namespace
+        // (Kubernetes semantics for RoleBindings). For ClusterRoleBindings,
+        // binding.metadata.namespace is undefined, so omitting namespace produces no match.
+        (subject.namespace ?? binding.metadata.namespace) === namespace
+      );
+    }
+    if (subject.kind === 'User') {
+      return subject.name === `system:serviceaccount:${namespace}:${name}`;
+    }
+    if (subject.kind === 'Group') {
+      return (
+        subject.name === 'system:serviceaccounts' ||
+        subject.name === `system:serviceaccounts:${namespace}`
+      );
+    }
+    return false;
+  });
+}
+
 /**
  * Lists the RoleBindings and ClusterRoleBindings whose subjects reference this
- * ServiceAccount, so the permissions granted to the account are discoverable from
- * its detail page. Each row links to the binding and to its Role/ClusterRole.
+ * ServiceAccount (directly, by its username or through its service account groups), so the
+ * permissions granted to the account are discoverable from its detail page. Each row links to
+ * the binding and to its Role/ClusterRole, and shows the subject that matched.
  */
 function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
   const { serviceAccount } = props;
@@ -88,32 +129,28 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
   // Fetched cluster-wide (no namespace scope): a RoleBinding can live in any namespace while
   // still referencing a ServiceAccount from another namespace via its subject, so scoping the
   // list to the ServiceAccount's own namespace would miss cross-namespace RoleBindings.
+  const roleBindingsQuery = RoleBinding.useList({
+    cluster: serviceAccount.cluster,
+  });
   const {
     items: roleBindings,
     isLoading: roleBindingsLoading,
     isError: roleBindingsError,
-  } = RoleBinding.useList({
-    cluster: serviceAccount.cluster,
-  });
+    errors: roleBindingErrors,
+    watchErrors: roleBindingWatchErrors,
+  } = roleBindingsQuery;
+  const clusterRoleBindingsQuery = ClusterRoleBinding.useList({ cluster: serviceAccount.cluster });
   const {
     items: clusterRoleBindings,
     isLoading: clusterRoleBindingsLoading,
     isError: clusterRoleBindingsError,
-  } = ClusterRoleBinding.useList({ cluster: serviceAccount.cluster });
+    errors: clusterRoleBindingErrors,
+    watchErrors: clusterRoleBindingWatchErrors,
+  } = clusterRoleBindingsQuery;
 
   const bindings = React.useMemo(() => {
     const all = [...(roleBindings ?? []), ...(clusterRoleBindings ?? [])];
-    return all.filter(binding =>
-      binding.subjects?.some(
-        subject =>
-          subject.kind === 'ServiceAccount' &&
-          subject.name === name &&
-          // A subject that omits namespace implicitly refers to the binding's own namespace
-          // (Kubernetes semantics for RoleBindings). For ClusterRoleBindings,
-          // binding.metadata.namespace is undefined, so omitting namespace produces no match.
-          (subject.namespace ?? binding.metadata.namespace) === namespace
-      )
-    );
+    return all.filter(binding => getServiceAccountSubjects(binding, name, namespace).length > 0);
   }, [roleBindings, clusterRoleBindings, name, namespace]);
 
   const isLoading = roleBindingsLoading || clusterRoleBindingsLoading;
@@ -121,7 +158,10 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
   // useKubeObjectList returns items: [] on error, so an empty result after a failure could
   // otherwise be misreported as "no bindings" when the listing was really just incomplete. If we
   // do have any results (even partial/stale), prefer showing them rather than an error.
-  const hasError = (roleBindingsError || clusterRoleBindingsError) && bindings.length === 0;
+  const hasError =
+    ((roleBindingsError && !hasCompleteListSnapshot(roleBindingsQuery)) ||
+      (clusterRoleBindingsError && !hasCompleteListSnapshot(clusterRoleBindingsQuery))) &&
+    bindings.length === 0;
 
   // Show the loading state until both lists have finished their initial fetch, then render the
   // (possibly empty) results. When a list errors with no results, pass null data alongside an
@@ -131,6 +171,12 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
 
   return (
     <SectionBox title={t('Role Bindings')}>
+      <ClusterGroupErrorMessage
+        errors={
+          hasError ? undefined : [...(roleBindingErrors ?? []), ...(clusterRoleBindingErrors ?? [])]
+        }
+        watchErrors={[...(roleBindingWatchErrors ?? []), ...(clusterRoleBindingWatchErrors ?? [])]}
+      />
       <SimpleTable
         data={data}
         emptyMessage={t('No role bindings reference this service account.')}
@@ -153,6 +199,13 @@ function ServiceAccountBindings(props: { serviceAccount: ServiceAccount }) {
             getter: (binding: RoleBinding | ClusterRoleBinding) => (
               <RoleRefLink binding={binding} />
             ),
+          },
+          {
+            label: t('Subject'),
+            getter: (binding: RoleBinding | ClusterRoleBinding) =>
+              getServiceAccountSubjects(binding, name, namespace)
+                .map(subject => `${subject.kind}: ${subject.name}`)
+                .join(', '),
           },
           {
             label: t('Namespace'),

@@ -514,6 +514,26 @@ var parseFlagTests = []parseFlagTest{
 		},
 	},
 	{
+		name: "dynamic_cluster_allowed_networks",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-networks=10.0.0.0/8,fd00::/8",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "10.0.0.0/8,fd00::/8", conf.DynamicClusterAllowedNetworks)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_ports",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-ports=8443,30000-32767",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "8443,30000-32767", conf.DynamicClusterAllowedPorts)
+		},
+	},
+	{
 		name: "oidc_skip_tls_verify_flag",
 		args: []string{"go run ./cmd", "--oidc-skip-tls-verify"},
 		verify: func(t *testing.T, conf *config.Config) {
@@ -1532,6 +1552,22 @@ func TestValidateLogLevel(t *testing.T) {
 	}
 }
 
+func TestValidateDynamicClusterAllowedNetworks(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-networks=10.0.0.0/99",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-networks")
+}
+
+func TestValidateDynamicClusterAllowedPorts(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-ports=30000-29999",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-ports")
+}
+
 func TestValidateTLSPaths(t *testing.T) {
 	tlsTestDataPath := filepath.Join("..", "..", "cmd", "headlamp_testdata")
 	validCertPath := filepath.Join(tlsTestDataPath, "headlamp.crt")
@@ -2028,4 +2064,67 @@ func TestParseNamespaceDiscoveryLimits(t *testing.T) {
 		"go run ./cmd", "--in-cluster", "--enable-namespace-discovery", "--namespace-discovery-qps=0",
 	})
 	require.ErrorContains(t, err, "must be greater than zero")
+}
+
+func TestParseHelmRepositoryFailureLimits(t *testing.T) {
+	conf, err := config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.Equal(t, "10/m", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 5, conf.HelmRepositoryFailureBurst)
+	assert.Equal(t, time.Second, conf.HelmRepositoryFailureDelay)
+
+	conf, err = config.Parse([]string{
+		"go run ./cmd", "--helm-repository-failure-rate=3/h",
+		"--helm-repository-failure-burst=2", "--helm-repository-failure-delay=0",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "3/h", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 2, conf.HelmRepositoryFailureBurst)
+	assert.Zero(t, conf.HelmRepositoryFailureDelay)
+
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_RATE", "1/s")
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_BURST", "7")
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_DELAY", "500ms")
+
+	conf, err = config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.Equal(t, "1/s", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 7, conf.HelmRepositoryFailureBurst)
+	assert.Equal(t, 500*time.Millisecond, conf.HelmRepositoryFailureDelay)
+}
+
+func TestParseHelmRepositoryFailureLimitsRejectsInvalidValues(t *testing.T) {
+	tests := []struct {
+		arg     string
+		wantErr string
+	}{
+		{"--helm-repository-failure-rate=abc", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=0/m", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=-1/m", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=10/d", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-burst=0", "helm-repository-failure-burst must be at least 1"},
+		{"--helm-repository-failure-delay=-1s", "helm-repository-failure-delay must be between 0 and 10s"},
+		{"--helm-repository-failure-delay=1m", "helm-repository-failure-delay must be between 0 and 10s"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.arg, func(t *testing.T) {
+			_, err := config.Parse([]string{"go run ./cmd", "--enable-helm", tc.arg})
+			require.ErrorContains(t, err, tc.wantErr)
+
+			// The limits apply only to Helm, so they aren't checked without it.
+			_, err = config.Parse([]string{"go run ./cmd", tc.arg})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestParseHelmRepositoryFailureRate(t *testing.T) {
+	tests := map[string]float64{"10/m": 10.0 / 60, "2/s": 2, "36/h": 0.01}
+
+	for value, want := range tests {
+		limit, err := config.ParseHelmRepositoryFailureRate(value)
+		require.NoError(t, err)
+		assert.InDelta(t, want, float64(limit), 1e-9, value)
+	}
 }

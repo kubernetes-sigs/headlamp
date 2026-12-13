@@ -41,3 +41,4 @@ export type {
   Relation,
 } from './graph/graphModel';
 export type { GraphFilter } from './graph/graphFiltering';
+export type { GraphViewProps } from './GraphView';

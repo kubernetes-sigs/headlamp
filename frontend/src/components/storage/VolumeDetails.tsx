@@ -14,12 +14,15 @@
  * limitations under the License.
  */
 
+import Box from '@mui/material/Box';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import PersistentVolume, { KubeClaimRef } from '../../lib/k8s/persistentVolume';
 import Link from '../common/Link';
-import { DetailsGrid } from '../common/Resource';
+import { DetailsGrid, metadataStyles } from '../common/Resource';
 import { StatusLabelByPhase } from './utils';
 
 export function makePVStatusLabel(item: PersistentVolume) {
@@ -44,6 +47,70 @@ function renderClaimRef(claimRef: KubeClaimRef, cluster?: string): ReactNode {
     return `${claimRef.namespace ? `${claimRef.namespace}/` : ''}${claimRef.name}`;
   }
   return '';
+}
+
+function isEmptyValue(value: unknown) {
+  return value === undefined || value === null || value === '';
+}
+
+/**
+ * Lists the fields of a volume source as "field: value" strings, the way
+ * `kubectl describe pv` lists them under Source. Nested maps and references
+ * (CSI volumeAttributes, secret refs) are flattened one level, lists are joined.
+ */
+export function volumeSourceFields(source: unknown): string[] {
+  if (!source || typeof source !== 'object') {
+    return [];
+  }
+
+  const fields: string[] = [];
+  for (const [key, value] of Object.entries(source)) {
+    if (isEmptyValue(value)) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      const items = value.filter(item => !isEmptyValue(item) && typeof item !== 'object');
+      if (items.length > 0) {
+        fields.push(`${key}: ${items.join(', ')}`);
+      }
+    } else if (typeof value === 'object') {
+      for (const [subKey, subValue] of Object.entries(value)) {
+        if (!isEmptyValue(subValue) && typeof subValue !== 'object') {
+          fields.push(`${key}.${subKey}: ${subValue}`);
+        }
+      }
+    } else {
+      fields.push(`${key}: ${value}`);
+    }
+  }
+  return fields;
+}
+
+export function VolumeSource(props: { volume: PersistentVolume }) {
+  const { volume } = props;
+  const sourceType = volume.getSourceType();
+  if (!sourceType) {
+    return null;
+  }
+
+  const fields = volumeSourceFields(volume.spec?.[sourceType]);
+  return (
+    <Stack spacing={1}>
+      <span>{sourceType}</span>
+      {fields.length > 0 && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', rowGap: 0.5 }}>
+          {fields.map(field => (
+            <Typography
+              key={field}
+              sx={theme => ({ ...metadataStyles(theme), whiteSpace: 'normal' })}
+            >
+              {field}
+            </Typography>
+          ))}
+        </Box>
+      )}
+    </Stack>
+  );
 }
 
 export default function VolumeDetails(props: { name?: string; cluster?: string }) {
@@ -110,7 +177,7 @@ export default function VolumeDetails(props: { name?: string; cluster?: string }
           },
           {
             name: t('Source'),
-            value: sourceType,
+            value: <VolumeSource volume={item} />,
             hide: !sourceType,
           },
           {

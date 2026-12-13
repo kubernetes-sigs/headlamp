@@ -2,24 +2,49 @@
   "name": "@headlamp-k8s/pluginctl",
   "version": "0.1.1",
   "description": "CLI for managing plugins in Headlamp",
-  "bin": "bin/pluginctl.js",
-  "main": "index.js",
+  "bin": "dist/bin/pluginctl.js",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "engines": {
+    "node": ">=22"
+  },
   "private": false,
   "scripts": {
-    "test": "node test-pluginctl.js",
-    "test:unit": "jest",
-    "test:cli": "node --test test/cli.integration.js",
-    "test:coverage": "node scripts/test-coverage.js"
+    "test": "npm run build:tests && node dist/test-pluginctl.js",
+    "prepare": "node -e \"let t;try{t=require.resolve('typescript/bin/tsc')}catch(e){if(e.code==='MODULE_NOT_FOUND')process.exit(0);throw e}require('fs').rmSync('dist',{recursive:true,force:true});require('child_process').execFileSync(process.execPath,[t,'-p','tsconfig.build.json'],{stdio:'inherit'})\"",
+    "prepack": "npm run build",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
+    "build:tests": "npm run build && node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "test:unit": "npm run build:tests && jest --runInBand",
+    "test:desktop-characterization": "npm run build:tests && vitest run src/plugin-management.desktop.test.ts",
+    "test:cli": "npm run build:tests && node --test dist/test/cli.integration.js",
+    "test:coverage": "npm run build:tests && node dist/scripts/test-coverage.js"
   },
   "publishConfig": {
     "access": "public"
   },
   "exports": {
-    ".": "./index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./plugin-management": {
+      "types": "./dist/src/plugin-management.d.ts",
+      "require": "./dist/src/plugin-management.js",
+      "default": "./dist/src/plugin-management.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "plugin-management": [
+        "dist/src/plugin-management.d.ts"
+      ]
+    }
   },
   "files": [
-    "bin",
-    "src",
+    "dist",
+    "README.md",
     "package.json"
   ],
   "dependencies": {
@@ -29,23 +54,55 @@
     "js-yaml": "^4.1.1",
     "semver": "^7.5.4",
     "table": "^6.8.2",
-    "tar": "^7.5.11",
+    "tar": "^8.0.4",
     "tmp": "^0.2.5",
+    "tslib": "^2.8.1",
     "yargs": "^17.7.2"
   },
   "devDependencies": {
+    "@types/fs-extra": "^11.0.4",
+    "@types/jest": "^30.0.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.14.0",
+    "@types/semver": "^7.7.0",
     "jest": "^30.0.0",
-    "nyc": "^17.1.0"
+    "nock": "^14.0.10",
+    "nyc": "^17.1.0",
+    "ts-jest": "^29.4.5",
+    "typescript": "^5.5.4",
+    "vitest": "^4.1.12"
+  },
+  "jest": {
+    "preset": "ts-jest/presets/default",
+    "transform": {
+      "^.+\\.tsx?$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "noImplicitAny": false
+          }
+        }
+      ]
+    },
+    "testMatch": [
+      "<rootDir>/src/**/*.test.ts"
+    ],
+    "testPathIgnorePatterns": [
+      "plugin-management\\.desktop\\.test\\.ts$"
+    ]
   },
   "overrides": {
-    "js-yaml": "^4.1.1"
+    "js-yaml": "^4.1.1",
+    "istanbul-lib-processinfo": {
+      "uuid": "^11.1.1"
+    }
   },
   "nyc": {
     "all": true,
     "include": [
-      "index.js",
-      "bin/**/*.js",
-      "src/**/*.js"
+      "dist/index.js",
+      "dist/bin/**/*.js",
+      "dist/src/**/*.js"
     ],
     "exclude": [
       "**/*.test.js",

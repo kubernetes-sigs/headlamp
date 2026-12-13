@@ -28,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,28 +65,39 @@ func GetClient(t *testing.T, clusterName string) clientcmd.ClientConfig {
 	return clientcmd.NewInteractiveClientConfig(*config, clusterName, nil, nil, nil)
 }
 
-func getStatus(t *testing.T, ch cache.Cache[interface{}], action string, releaseName string) (string, *string) {
+func getStatus(t *testing.T, h *helm.Handler, action, releaseName string) (string, *string) {
 	t.Helper()
 
-	statusVal, err := ch.Get(context.Background(), "helm_"+action+"_"+releaseName)
+	request, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"/clusters/minikube/helm/action/status?action="+action+
+			"&name="+releaseName+"&namespace=default",
+		nil,
+	)
 	require.NoError(t, err)
 
-	valueBytes, err := json.Marshal(statusVal)
-	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	h.GetActionStatus(nil, recorder, request)
+	require.Equal(t, http.StatusAccepted, recorder.Code)
 
 	var status struct {
-		Status string
-		Err    *string
+		Status  string
+		Message string
 	}
 
-	err = json.Unmarshal(valueBytes, &status)
+	err = json.Unmarshal(recorder.Body.Bytes(), &status)
 	require.NoError(t, err)
 
-	return status.Status, status.Err
+	if status.Status == "failed" {
+		return status.Status, &status.Message
+	}
+
+	return status.Status, nil
 }
 
 //nolint:unparam // releaseName parameter preserved for status polling helper compatibility.
-func pingStatusTillSuccess(t *testing.T, action, releaseName string, cache cache.Cache[interface{}]) {
+func pingStatusTillSuccess(t *testing.T, action, releaseName string, h *helm.Handler) {
 	t.Helper()
 
 	now := time.Now()
@@ -99,7 +109,7 @@ func pingStatusTillSuccess(t *testing.T, action, releaseName string, cache cache
 
 		time.Sleep(5 * time.Second)
 
-		status, errStr := getStatus(t, cache, action, releaseName)
+		status, errStr := getStatus(t, h, action, releaseName)
 		if errStr != nil {
 			t.Fatalf("unexpected error: %s", *errStr)
 		}
@@ -166,7 +176,7 @@ func TestInstallRelease(t *testing.T) {
 
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
-	pingStatusTillSuccess(t, "install", "helm-test-asdf", helmHandler.Cache)
+	pingStatusTillSuccess(t, "install", "helm-test-asdf", helmHandler)
 }
 
 func TestListRelease(t *testing.T) {
@@ -220,7 +230,7 @@ func TestUpgradeRelease(t *testing.T) {
 
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
-	pingStatusTillSuccess(t, "upgrade", "helm-test-asdf", helmHandler.Cache)
+	pingStatusTillSuccess(t, "upgrade", "helm-test-asdf", helmHandler)
 }
 
 func TestRollbackRelease(t *testing.T) {
@@ -249,7 +259,7 @@ func TestRollbackRelease(t *testing.T) {
 
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
-	pingStatusTillSuccess(t, "rollback", "helm-test-asdf", helmHandler.Cache)
+	pingStatusTillSuccess(t, "rollback", "helm-test-asdf", helmHandler)
 }
 
 func TestUninstallRelease(t *testing.T) {
@@ -269,7 +279,7 @@ func TestUninstallRelease(t *testing.T) {
 
 	require.Equal(t, http.StatusAccepted, rr.Code)
 
-	pingStatusTillSuccess(t, "uninstall", "helm-test-asdf", helmHandler.Cache)
+	pingStatusTillSuccess(t, "uninstall", "helm-test-asdf", helmHandler)
 }
 
 type staticRESTGetter struct{ cfg *rest.Config }

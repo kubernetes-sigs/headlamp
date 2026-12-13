@@ -27,6 +27,13 @@ const { mockFetchLatestKubeObject, mockDump, mockEnqueueSnackbar } = vi.hoisted(
 vi.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: unknown[]) => mockFetchLatestKubeObject(...args),
 }));
+const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+  mockUnverifiedNamespaces: new WeakSet<object>(),
+}));
+
+vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+  isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
+}));
 vi.mock('js-yaml', () => ({ dump: mockDump }));
 vi.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -82,6 +89,40 @@ describe('DownloadButton', () => {
     );
     expect(mockFetchLatestKubeObject).not.toHaveBeenCalled();
     expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  describe('namespace placeholders', () => {
+    const makePlaceholder = () => {
+      const placeholder = {
+        kind: 'Namespace',
+        jsonData: { kind: 'Namespace', apiVersion: 'v1', metadata: { name: 'forbidden' } },
+        getName: () => 'forbidden',
+      } as unknown as KubeObject;
+      mockUnverifiedNamespaces.add(placeholder);
+      return placeholder;
+    };
+
+    it('downloads the fetched namespace instead of the placeholder', async () => {
+      const placeholder = makePlaceholder();
+      const latest = {
+        ...placeholder,
+        jsonData: { ...placeholder.jsonData, metadata: { name: 'forbidden', labels: { a: 'b' } } },
+      } as KubeObject;
+      mockFetchLatestKubeObject.mockResolvedValue(latest);
+      render(<DownloadButton item={placeholder} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await waitFor(() =>
+        expect(mockDump).toHaveBeenCalledWith(latest.jsonData, { lineWidth: -1 })
+      );
+    });
+
+    it('does not download the placeholder when the fetch fails', async () => {
+      mockFetchLatestKubeObject.mockRejectedValue({ status: 403 });
+      render(<DownloadButton item={makePlaceholder()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalled());
+      expect(mockDump).not.toHaveBeenCalled();
+    });
   });
 
   it('still refreshes a compact Secret with zero keys', async () => {

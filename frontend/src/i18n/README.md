@@ -28,4 +28,4 @@ This is the **single source of truth** for all Headlamp translations. Do not edi
 
 ## For Developers
 
-See the [i18n docs](../../docs/development/i18n.md) for full technical details.
+See the [i18n docs](../../../docs/development/i18n/index.md) for full technical details.

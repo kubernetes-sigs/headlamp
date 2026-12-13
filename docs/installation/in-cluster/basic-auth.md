@@ -50,6 +50,33 @@ Headlamp never sees or manages these credentials.
 The following example shows how to protect an in-cluster Headlamp deployment
 using NGINX Ingress basic authentication.
 
+> **Helm and the `Authorization: Basic` header:** After the ingress asks for
+> a password, the browser sends `Authorization: Basic ...` with every request.
+> Headlamp's Helm routes accept only Kubernetes Bearer tokens in that header,
+> so with `-enable-helm` they reject these requests with `401` unless the
+> ingress removes the header after authenticating the user. Other routes use
+> the Headlamp login cookie instead. If you don't use Helm, leave the
+> `configuration-snippet` annotation out of the example below.
+>
+> `configuration-snippet` is a
+> [Critical-risk annotation](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations-risk/)
+> that ingress-nginx disables by default. It requires enabling both settings in
+> the ingress-nginx controller ConfigMap:
+>
+> ```yaml
+> allow-snippet-annotations: "true"
+> annotations-risk-level: "Critical"
+> ```
+>
+> That permits Critical-risk annotations on every Ingress the controller
+> handles, so review tenant isolation and RBAC for the cluster first. Ingress
+> NGINX was also
+> [retired in March 2026](https://kubernetes.io/blog/2026/01/29/ingress-nginx-statement/)
+> and no longer receives security fixes. Where you can, use a controller or
+> authentication proxy that removes the header itself, such as Traefik's
+> `removeHeader` option shown below. Don't remove the header for API clients
+> that send their own Bearer token.
+
 ### 1. Create a password file
 
 Use `htpasswd` to create a username and password:
@@ -83,6 +110,8 @@ metadata:
     nginx.ingress.kubernetes.io/auth-type: basic
     nginx.ingress.kubernetes.io/auth-secret: headlamp-basic-auth
     nginx.ingress.kubernetes.io/auth-realm: "Authentication Required"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Authorization "";
 spec:
   ingressClassName: nginx
   rules:
@@ -127,6 +156,7 @@ kubectl create secret generic headlamp-basic-auth \
 ## Important notes
 
 - **Basic authentication only controls access to the UI**. Headlamp will still require Kubernetes authentication (token or kubeconfig) after the UI loads.
+- With Helm enabled (`-enable-helm`), remove the ingress `Authorization: Basic ...` header after ingress authentication, as shown in the examples. Headlamp's Helm routes accept only Kubernetes Bearer tokens in that header; the login cookie is still forwarded normally. Don't remove the header if API clients authenticate directly with a Bearer token.
 - **Authorization within the UI is controlled entirely by Kubernetes RBAC**. The username/password does not determine what resources users can view or modify.
 - This approach is intended for simple access control and is **not a replacement for full identity management solutions**.
 - For environments requiring per-user identity, auditing, or single sign-on, [OIDC-based authentication](./oidc.md) is recommended instead.
@@ -150,7 +180,11 @@ metadata:
 spec:
   basicAuth:
     secret: headlamp-basic-auth
+    removeHeader: true
 ```
+
+`removeHeader: true` stops Traefik from forwarding the Basic credentials to
+Headlamp, whose Helm routes would otherwise reject them.
 
 Then reference the middleware in your Ingress:
 ```yaml

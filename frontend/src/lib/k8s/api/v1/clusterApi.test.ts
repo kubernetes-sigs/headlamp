@@ -22,6 +22,7 @@ import store from '../../../../redux/stores/store';
 import { storeStatelessClusterKubeconfig } from '../../../../stateless';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
 import { renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
@@ -49,6 +50,10 @@ vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
 
 vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: vi.fn(() => 'browser-user'),
+}));
+
+vi.mock('../../../../stateless/updateStatelessClusterKubeconfig', () => ({
+  updateStatelessClusterKubeconfig: vi.fn(),
 }));
 
 vi.mock('../../../cluster', () => ({
@@ -226,28 +231,23 @@ describe('renameCluster', () => {
     vi.mocked(request).mockResolvedValue({ clusters: [] });
   });
 
-  it('identifies the browser whose cached IndexedDB connection must be removed', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('base64-kubeconfig');
+  it('renames browser-owned stateless clusters without a global mutation request', async () => {
+    vi.mocked(findKubeconfigByClusterName)
+      .mockResolvedValueOnce('base64-kubeconfig')
+      .mockResolvedValueOnce('renamed-kubeconfig');
 
     await renameCluster('shared-connection', 'my-workload', 'dynamic_cluster');
 
-    expect(request).toHaveBeenCalledWith(
-      '/cluster/shared-connection',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: expect.objectContaining({
-          'X-HEADLAMP_BACKEND-TOKEN': 'backend-token',
-          'X-HEADLAMP-USER-ID': 'browser-user',
-        }),
-        body: JSON.stringify({
-          newClusterName: 'my-workload',
-          source: 'dynamic_cluster',
-          stateless: true,
-        }),
-      }),
-      false,
-      false
+    expect(updateStatelessClusterKubeconfig).toHaveBeenCalledWith(
+      'base64-kubeconfig',
+      'my-workload',
+      'shared-connection'
     );
+    expect(findKubeconfigByClusterName).toHaveBeenLastCalledWith('my-workload', undefined);
+    expect(
+      vi.mocked(request).mock.calls.some(([url]) => url === '/cluster/shared-connection')
+    ).toBe(false);
+    expect(getUserIdFromLocalStorage).not.toHaveBeenCalled();
   });
 
   it('keeps file-backed renames independent of the browser identity', async () => {

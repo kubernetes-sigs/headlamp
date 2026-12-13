@@ -370,7 +370,6 @@ async function createPluginI18nInstance(pluginName: string): Promise<i18n> {
 
   const initialization = instance.init({
     lng: 'en',
-    initImmediate: false,
     // Only use the explicit chain Headlamp supplies. i18next otherwise expands
     // `pt-PT` to `pt`, which can resurrect a legacy bundle after the app removes it.
     load: 'currentOnly',
@@ -614,8 +613,6 @@ function getKeyFallbackInstance(): i18n {
     keyFallbackInstance.init({
       lng: 'en',
       resources: {},
-      // No resources to load, so initialize synchronously.
-      initImmediate: false,
       interpolation: {
         escapeValue: false,
       },

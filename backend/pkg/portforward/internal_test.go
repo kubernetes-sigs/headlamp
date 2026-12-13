@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
@@ -1121,6 +1122,17 @@ func TestGetKubeClientAndConfig(t *testing.T) {
 	badCtx := &kubeconfig.Context{Name: "broken"}
 	_, _, err = getKubeClientAndConfig(badCtx, "")
 	require.Error(t, err)
+
+	dynamicCtx := &kubeconfig.Context{
+		Name:                 "dynamic",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Cluster:              &api.Cluster{Server: "https://public.example.com"},
+		AuthInfo:             &api.AuthInfo{TokenFile: filepath.Join(t.TempDir(), "token")},
+		KubeContext:          &api.Context{Cluster: "dynamic", AuthInfo: "user"},
+	}
+	_, _, err = getKubeClientAndConfig(dynamicCtx, "")
+	require.ErrorContains(t, err, "token files")
 }
 
 func TestCheckIfPodIsRunning(t *testing.T) {

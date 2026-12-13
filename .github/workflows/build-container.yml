@@ -153,6 +153,10 @@ jobs:
         cat /tmp/free-disk-space.log
         test "$(cat /tmp/free-disk-space.status)" = 0
         df -h /
+    - name: Set up Go for process E2E tests
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: backend/go.mod
     - name: Build image
       if: steps.cache-image-restore2.outputs.cache-hit != 'true'
       run: |
@@ -241,6 +245,12 @@ jobs:
         echo "Modified kubeconfig:"
         cat $KUBECONFIG
         echo "-----------------------------Running playwright e2e tests-----------------------------"
+        E2E_BACKEND="$(pwd)/e2e-tests/.headlamp-e2e-backend"
+        E2E_CONTAINER=$(docker create --entrypoint=/bin/sh ghcr.io/headlamp-k8s/headlamp:latest -c true)
+        docker cp "${E2E_CONTAINER}:/headlamp/headlamp-server" "${E2E_BACKEND}"
+        docker rm "${E2E_CONTAINER}"
+        export HEADLAMP_HELM_E2E_BACKEND="${E2E_BACKEND}"
+        trap 'rm -f "${E2E_BACKEND}"' EXIT
         cd e2e-tests
         npm ci
         npm run test:unit:coverage

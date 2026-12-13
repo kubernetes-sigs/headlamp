@@ -19,6 +19,7 @@ import { useParams } from 'react-router-dom';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import Role from '../../lib/k8s/role';
 import { DetailsGrid } from '../common/Resource';
+import { MatchExpressions } from '../common/Resource/MatchExpressions';
 import { SectionBox } from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
@@ -71,6 +72,40 @@ export default function RoleDetails(props: {
                   ]}
                   data={item.rules || []}
                   reflectInURL="rules"
+                />
+              </SectionBox>
+            ),
+          },
+          {
+            id: 'headlamp.cluster-role-aggregation-rule',
+            section: item instanceof ClusterRole && item.aggregationRule && (
+              <SectionBox title={t('translation|Aggregation Rule')}>
+                <SimpleTable
+                  columns={[
+                    {
+                      label: t('translation|Cluster Role Selector'),
+                      getter: selector => {
+                        // An empty selector matches everything, so the controller aggregates
+                        // the rules of every ClusterRole into this one.
+                        if (
+                          Object.keys(selector.matchLabels ?? {}).length === 0 &&
+                          (selector.matchExpressions ?? []).length === 0
+                        ) {
+                          return t('translation|All ClusterRoles');
+                        }
+                        return (
+                          <MatchExpressions
+                            matchLabels={selector.matchLabels}
+                            matchExpressions={selector.matchExpressions}
+                          />
+                        );
+                      },
+                    },
+                  ]}
+                  data={item.aggregationRule.clusterRoleSelectors || []}
+                  emptyMessage={t(
+                    'translation|No selectors, so no ClusterRoles are aggregated into this one.'
+                  )}
                 />
               </SectionBox>
             ),

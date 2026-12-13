@@ -15,6 +15,7 @@
  */
 
 import { lazy, Suspense } from 'react';
+import { defaultGraphHeight } from './graphConstants';
 import type { GraphViewProps } from './GraphView';
 
 const LazyGraphView = lazy(async () => {
@@ -25,9 +26,22 @@ const LazyGraphView = lazy(async () => {
   };
 });
 
+/**
+ * Lazy loaded GraphView.
+ *
+ * While the graph code loads, an empty box with the height the graph will have
+ * is shown, so the content below it does not jump when the graph appears.
+ */
 export function GraphView(props: GraphViewProps) {
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div
+          data-testid="graph-view-fallback"
+          style={{ height: props.height ?? defaultGraphHeight }}
+        />
+      }
+    >
       <LazyGraphView {...props} />
     </Suspense>
   );

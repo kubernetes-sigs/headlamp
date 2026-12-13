@@ -19,11 +19,18 @@ package kubeconfig
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -103,6 +110,51 @@ func TestRequiresUserAuthenticationAndMakeTransport(t *testing.T) {
 	rt, err := makeTransportFor(&rest.Config{Host: "https://k8s.example.com"})
 	require.NoError(t, err)
 	assert.NotNil(t, rt)
+}
+
+func TestDynamicContextDestinationPolicy(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(upstream.Close)
+
+	connection := &Context{
+		Name:        "dynamic",
+		Source:      DynamicCluster,
+		Cluster:     &api.Cluster{Server: upstream.URL},
+		KubeContext: &api.Context{},
+	}
+	require.NoError(t, connection.ConfigureSharedDynamic(networkpolicy.Allowances{}))
+
+	restConfig, err := connection.RESTConfig()
+	require.NoError(t, err)
+	_, err = restConfig.Dial(t.Context(), "tcp", "127.0.0.1:443")
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+	proxyURL, err := restConfig.Proxy(&http.Request{URL: &url.URL{Host: "attacker.example"}})
+	require.NoError(t, err)
+	assert.Nil(t, proxyURL, "dynamic contexts must not use ambient or kubeconfig proxies")
+
+	clientConfig, err := connection.ClientConfig().ClientConfig()
+	require.NoError(t, err)
+	require.NotNil(t, clientConfig.Dial, "the shared ClientConfig boundary must carry the policy")
+	_, err = clientConfig.Dial(t.Context(), "tcp", "127.0.0.1:443")
+	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
+
+	require.NoError(t, connection.ConfigureSharedDynamic(networkpolicy.Allowances{
+		Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+		Ports:    []networkpolicy.PortRange{{First: 1, Last: 65535}},
+	}))
+	restConfig, err = connection.RESTConfig()
+	require.NoError(t, err)
+	require.NotNil(t, restConfig.Dial)
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	conn, err := restConfig.Dial(t.Context(), "tcp", listener.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
 }
 
 func TestInClusterHelpersAndProcessContext(t *testing.T) {
@@ -237,4 +289,103 @@ users:
 
 		return false
 	}, 5*time.Second, 100*time.Millisecond)
+}
+
+func TestRESTConfigRestoresBearerTokenOnlyBehindHTTPSAPIProxy(t *testing.T) {
+	newContext := func(proxyURL string, authInfo *api.AuthInfo) *Context {
+		return &Context{
+			Name:        "proxied",
+			KubeContext: &api.Context{Cluster: "proxied", AuthInfo: "proxied"},
+			Cluster:     &api.Cluster{Server: "http://cluster.example.test"},
+			AuthInfo:    authInfo,
+			OidcConf:    &OidcConfig{APIProxy: &APIProxySettings{URL: proxyURL}},
+		}
+	}
+
+	t.Run("token-only credential behind an HTTPS proxy", func(t *testing.T) {
+		kContext := newContext("https://proxy.example.test", &api.AuthInfo{Token: "user-token"})
+
+		conf, err := kContext.RESTConfig()
+		require.NoError(t, err)
+		assert.Equal(t, "https://proxy.example.test", conf.Host)
+		assert.Equal(t, "user-token", conf.BearerToken)
+
+		raw, err := kContext.ClientConfig().RawConfig()
+		require.NoError(t, err)
+		assert.Equal(t, "proxied", raw.CurrentContext)
+	})
+
+	t.Run("plain HTTP proxy", func(t *testing.T) {
+		conf, err := newContext("http://proxy.example.test", &api.AuthInfo{Token: "user-token"}).RESTConfig()
+		require.NoError(t, err)
+		assert.Empty(t, conf.BearerToken)
+	})
+
+	t.Run("token alongside a client certificate", func(t *testing.T) {
+		conf, err := newContext("https://proxy.example.test", &api.AuthInfo{
+			Token:                 "user-token",
+			ClientCertificateData: []byte("certificate"),
+			ClientKeyData:         []byte("key"),
+		}).RESTConfig()
+		require.NoError(t, err)
+		assert.Empty(t, conf.BearerToken)
+	})
+}
+
+func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Security-Policy", "unsafe-inline")
+		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Set("Set-Cookie", "headlamp-dynamic-owner=attacker; Path=/")
+		w.Header().Set("Clear-Site-Data", "\"storage\"")
+		_, _ = io.WriteString(w, "reached")
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, test := range []struct {
+		name       string
+		allowances networkpolicy.Allowances
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "denied", wantStatus: http.StatusForbidden, wantBody: "destination is not allowed"},
+		{name: "allowed", allowances: networkpolicy.Allowances{
+			Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+			Ports:    []networkpolicy.PortRange{{First: 1, Last: 65535}},
+		}, wantStatus: http.StatusOK, wantBody: "reached"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			connection := &Context{
+				Name:        "dynamic",
+				Source:      DynamicCluster,
+				Cluster:     &api.Cluster{Server: upstream.URL},
+				KubeContext: &api.Context{},
+			}
+			require.NoError(t, connection.ConfigureSharedDynamic(test.allowances))
+
+			proxy, err := connection.buildProxy()
+			require.NoError(t, err)
+
+			response := httptest.NewRecorder()
+			proxy.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
+
+			assert.Equal(t, test.wantStatus, response.Code)
+			assert.Contains(t, response.Body.String(), test.wantBody)
+			assert.Equal(t, "sandbox", response.Header().Get("Content-Security-Policy"))
+			assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
+			assert.Empty(t, response.Header().Get("Set-Cookie"))
+			assert.Empty(t, response.Header().Get("Clear-Site-Data"))
+		})
+	}
+}
+
+func TestSharedDynamicProxyKeepsBadGatewayForUnreachableUpstreams(t *testing.T) {
+	handler := sharedDynamicProxyErrorHandler("dynamic")
+	response := httptest.NewRecorder()
+	handler(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), io.ErrUnexpectedEOF)
+
+	assert.Equal(t, http.StatusBadGateway, response.Code)
+	assert.Empty(t, response.Body.String())
+	assert.Equal(t, "sandbox", response.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
 }

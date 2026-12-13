@@ -196,7 +196,7 @@
                 >
                   <th
                     aria-sort="none"
-                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-542uyz-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-head MuiTableCell-alignLeft MuiTableCell-sizeMedium css-pksupb-MuiTableCell-root"
                     colspan="1"
                     data-can-sort="true"
                     data-index="-1"
@@ -417,7 +417,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -480,7 +480,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -545,7 +545,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -608,7 +608,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
@@ -673,7 +673,7 @@
                   data-selected="false"
                 >
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-16gecr3-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1wrqa8u-MuiTableCell-root"
                   >
                     <div
                       class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"

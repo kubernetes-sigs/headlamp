@@ -25,6 +25,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 )
@@ -75,35 +76,40 @@ type HeadlampConfig struct {
 	ProxyAuthTokenHeader      string
 	ServerCtx                 context.Context
 	AdminSettings             json.RawMessage
+	ClientsetCache            *k8cache.ClientsetCache
 }
 
+// HeadlampCFG holds the settings the server needs at runtime, derived from
+// Config.
 type HeadlampCFG struct {
-	AppName                string
-	UseInCluster           bool
-	InClusterContextName   string
-	ListenAddr             string
-	CacheEnabled           bool
-	CacheMaxClientsets     int
-	DevMode                bool
-	Insecure               bool
-	EnableHelm             bool
-	EnableDynamicClusters  bool
-	AllowKubeconfigChanges bool
-	WatchPluginsChanges    bool
-	Port                   uint
-	KubeConfigPath         string
-	KubeConfigDir          string
-	SkippedKubeContexts    string
-	StaticDir              string
-	PluginDir              string
-	UserPluginDir          string
-	StaticPluginDir        string
-	KubeConfigStore        kubeconfig.ContextStore
-	Telemetry              *telemetry.Telemetry
-	Metrics                *telemetry.Metrics
-	BaseURL                string
-	ProxyURLs              []string
-	BackstageOrigin        string
+	AppName                       string
+	UseInCluster                  bool
+	InClusterContextName          string
+	ListenAddr                    string
+	CacheEnabled                  bool
+	CacheMaxClientsets            int
+	DevMode                       bool
+	Insecure                      bool
+	EnableHelm                    bool
+	EnableDynamicClusters         bool
+	DynamicClusterAllowedNetworks string // Non-public CIDRs/IPs to allow.
+	DynamicClusterAllowedPorts    string // Ports allowed beyond 443/6443.
+	AllowKubeconfigChanges        bool
+	WatchPluginsChanges           bool
+	Port                          uint
+	KubeConfigPath                string
+	KubeConfigDir                 string
+	SkippedKubeContexts           string
+	StaticDir                     string
+	PluginDir                     string
+	UserPluginDir                 string
+	StaticPluginDir               string
+	KubeConfigStore               kubeconfig.ContextStore
+	Telemetry                     *telemetry.Telemetry
+	Metrics                       *telemetry.Metrics
+	BaseURL                       string
+	ProxyURLs                     []string
+	BackstageOrigin               string
 
 	TLSCertPath                  string
 	TLSKeyPath                   string

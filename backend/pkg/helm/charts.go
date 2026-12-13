@@ -17,11 +17,11 @@ limitations under the License.
 package helm
 
 import (
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"helm.sh/helm/v3/cmd/helm/search"
 	"helm.sh/helm/v3/pkg/cli"
@@ -29,10 +29,14 @@ import (
 	"helm.sh/helm/v3/pkg/repo"
 )
 
+// ListAllChartsResponse is the stable JSON response for chart discovery. Charts
+// is always a non-nil slice, including when no scoped repository exists.
 type ListAllChartsResponse struct {
 	Charts []chartInfo `json:"charts"`
 }
 
+// chartInfo is the public-safe chart projection; repository credential and
+// local cache-path details are intentionally excluded from JSON.
 type chartInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -41,14 +45,29 @@ type chartInfo struct {
 	Repository  string `json:"repository"`
 }
 
+// listCharts reads settings-owned repository config/cache state in place while
+// holding repository state locks. A missing config represents an empty user
+// store; missing indexes and malformed data are errors because silently
+// returning partial chart discovery could hide poisoning.
 func listCharts(filter string, settings *cli.EnvSettings) ([]chartInfo, error) {
-	// read repo file
-	repoFile, err := repo.LoadFile(settings.RepositoryConfig)
+	stateLock, fileStateLock, err := acquireRepositoryReadState(settings)
 	if err != nil {
 		return nil, err
 	}
+	defer stateLock.Unlock()
+	defer func() { _ = fileStateLock.Unlock() }()
 
-	var chartInfos []chartInfo
+	// read repo file
+	repoFile, err := repo.LoadFile(settings.RepositoryConfig)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []chartInfo{}, nil
+		}
+
+		return nil, err
+	}
+
+	chartInfos := make([]chartInfo, 0)
 
 	for _, re := range repoFile.Repositories {
 		index := search.NewIndex()
@@ -89,15 +108,15 @@ func listCharts(filter string, settings *cli.EnvSettings) ([]chartInfo, error) {
 	return chartInfos, nil
 }
 
-// ListCharts lists all charts from configured repositories.
+// ListCharts lists charts from the handler's repository state, optionally
+// filtering by the filter query. It returns 200 with an empty charts array when
+// no configuration exists and 500 without a partial response for read errors.
 func (h *Handler) ListCharts(w http.ResponseWriter, r *http.Request) {
 	filterTerm := r.URL.Query().Get("filter")
 
 	chartInfos, err := listCharts(filterTerm, h.EnvSettings)
 	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "listing charts")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-
+		writeRepositoryError(w, err)
 		return
 	}
 

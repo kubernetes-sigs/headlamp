@@ -16,17 +16,30 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+const { mockPendingClusters } = vi.hoisted(() => ({
+  mockPendingClusters: vi.fn((): string[] => []),
+}));
 
 vi.mock('./useProjectResources', () => ({
   useProjectItems: () => ({ items: [], isLoading: false }),
 }));
+// ProjectList wraps itself in its own selector provider, so a cluster waiting for discovery
+// is stubbed here rather than provided around it.
+vi.mock('../App/AllowedNamespacesSelectorGate', async importOriginal => ({
+  ...(await importOriginal<typeof import('../App/AllowedNamespacesSelectorGate')>()),
+  useDiscoveryPendingClusters: () => mockPendingClusters(),
+}));
 
 import App from '../../App';
+import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import Namespace from '../../lib/k8s/namespace';
 import { createMuiTheme } from '../../lib/themes';
+import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
 import { HeadlampEventType } from '../../redux/headlampEventSlice';
+import defaultStore from '../../redux/stores/store';
 import { recordHeadlampEvents, TestContext } from '../../test';
 import {
   findProject,
@@ -49,6 +62,19 @@ function ns(name: string, opts: { project?: string; cluster?: string } = {}) {
     },
     cluster: opts.cluster ?? 'cluster-a',
   };
+}
+
+/** Configures the given clusters until the test finishes. */
+function configureClusters(...names: string[]) {
+  defaultStore.dispatch(
+    setConfig({
+      clusters: Object.fromEntries(names.map(name => [name, { name }])) as any,
+    })
+  );
+  onTestFinished(() => {
+    defaultStore.dispatch(setConfig({ clusters: null }));
+    mockPendingClusters.mockReturnValue([]);
+  });
 }
 
 describe('groupNamespacesIntoProjects', () => {
@@ -234,11 +260,212 @@ describe('useProject', () => {
 
     expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
   });
+
+  it('marks a project incomplete when some namespaces could not be read', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: false,
+      isPartial: true,
+    } as any);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
+
+  it('leaves out and marks a project incomplete while a cluster waits for discovery', () => {
+    const useList = vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: false,
+    } as any);
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    // cluster-b's requests would not be limited to the discovered namespaces yet, and it may
+    // hold more of the project's namespaces
+    expect(useList).toHaveBeenLastCalledWith(expect.objectContaining({ clusters: ['cluster-a'] }));
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+    // The project was found, so it is shown while cluster-b waits
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('keeps showing a found project while a cluster that joined later loads', () => {
+    // The late cluster's query has no data yet, so the combined list is loading.
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: true,
+    } as any);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.project?.namespaces).toEqual(['app-prod']);
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
+
+  it('marks a project incomplete while browser-stored clusters could not be loaded', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: false,
+    } as any);
+    defaultStore.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    defaultStore.dispatch(setStatelessClustersUnavailable(true));
+    onTestFinished(() => {
+      defaultStore.dispatch(setConfig({ clusters: null, isDynamicClusterEnabled: false }));
+      defaultStore.dispatch(setStatelessClustersUnavailable(false));
+    });
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    // Its namespaces in those clusters are unknown, so it must not be deleted as a whole
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
+
+  it('keeps loading a project not found yet while a cluster waits for discovery', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({ items: [], isLoading: false } as any);
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    // The project may only exist in cluster-b
+    expect(result.current.isLoading).toBe(true);
+  });
 });
 
 describe('ProjectList events', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('retains cached projects while a recovery LIST error remains visible', () => {
+    const item = new Namespace(
+      {
+        apiVersion: 'v1',
+        kind: 'Namespace',
+        status: { phase: 'Active' },
+        metadata: {
+          name: 'cached-ns',
+          uid: 'cached-ns',
+          creationTimestamp: '2026-11-26T00:00:00Z',
+          labels: { [PROJECT_ID_LABEL]: 'cached-project' },
+        },
+      },
+      'cluster-a'
+    );
+    const error = new ApiError('Project recovery forbidden', { status: 403 });
+    const tuple: [Namespace[], ApiError] = [[item], error];
+    vi.spyOn(Namespace, 'useList').mockReturnValue(
+      Object.assign(tuple, {
+        items: [item],
+        data: [],
+        dataUpdatedAt: 1,
+        error,
+        errors: [error],
+        watchErrors: [],
+        isLoading: false,
+        isFetching: false,
+        isError: true,
+        isSuccess: false,
+        status: 'error' as const,
+      })
+    );
+    const client = new QueryClient();
+    const view = render(
+      <TestContext>
+        <QueryClientProvider client={client}>
+          <ThemeProvider theme={createMuiTheme({ name: 'Light', base: 'light' })}>
+            <ProjectList />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </TestContext>
+    );
+    onTestFinished(async () => {
+      view.unmount();
+      await client.cancelQueries();
+      client.clear();
+    });
+    expect(screen.getByRole('link', { name: 'cached-project' })).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "You don't have permissions to view this resource"
+    );
+  });
+
+  it.each([
+    ['no projects were found yet', [], false],
+    ['projects were found', [ns('app-prod', { project: 'app' })], true],
+  ])('shows loading while a cluster waits for discovery and %s', (_case, items, hasProjects) => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items,
+      errors: null,
+      watchErrors: [],
+      isLoading: false,
+      hasCompleteSnapshot: true,
+    } as any);
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+
+    render(
+      <TestContext>
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider theme={createMuiTheme({ name: 'Light', base: 'light' })}>
+            <ProjectList />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </TestContext>
+    );
+
+    // cluster-b may hold projects that are not listed yet
+    expect(screen.getByTitle('Loading')).toBeInTheDocument();
+    expect(screen.queryByText('No projects found')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'app' }) !== null).toBe(hasProjects);
+    expect(screen.getByRole('button', { name: 'Create Project' })).toBeVisible();
+  });
+
+  it('keeps Create Project available during an initial namespace load failure', () => {
+    const error = new ApiError('Project listing forbidden', { status: 403 });
+    const tuple: [Namespace[], ApiError] = [[], error];
+    vi.spyOn(Namespace, 'useList').mockReturnValue(
+      Object.assign(tuple, {
+        items: [],
+        data: [],
+        dataUpdatedAt: 0,
+        error,
+        errors: [error],
+        watchErrors: [],
+        isLoading: false,
+        isFetching: false,
+        isError: true,
+        isSuccess: false,
+        status: 'error' as const,
+        hasCompleteSnapshot: false,
+      })
+    );
+
+    render(
+      <TestContext>
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider theme={createMuiTheme({ name: 'Light', base: 'light' })}>
+            <ProjectList />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByText('Failed to load resources')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create Project' })).toBeVisible();
   });
 
   it('dispatches PROJECT_LIST_VIEW with the listed projects', async () => {

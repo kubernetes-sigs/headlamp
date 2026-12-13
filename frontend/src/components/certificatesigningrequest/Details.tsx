@@ -22,6 +22,7 @@ import CertificateSigningRequest from '../../lib/k8s/certificateSigningRequest';
 import type { KubeCondition } from '../../lib/k8s/cluster';
 import { formatDuration } from '../../lib/util';
 import { ConditionList } from '../common/ConditionList';
+import { ValueLabel } from '../common/Label';
 import { DetailsGrid } from '../common/Resource';
 import CopyButton from '../common/Resource/CopyButton';
 import SectionBox from '../common/SectionBox';
@@ -81,9 +82,29 @@ export default function CertificateSigningRequestDetails(props: {
             hide: !item.requestor,
           },
           {
+            name: t('translation|Requestor UID'),
+            value: item.requestorUid,
+            hide: !item.requestorUid,
+          },
+          {
             name: t('glossary|Groups'),
             value: item.groups.join(', '),
             hide: item.groups.length === 0,
+          },
+          {
+            name: t('translation|Requestor Extra'),
+            // Plain text like Groups: values such as a credential ID are what you look for
+            // when auditing a request, so they are shown whole instead of truncated.
+            value: (
+              <Box>
+                {Object.entries(item.extra).map(([key, values]) => (
+                  <Box key={key} sx={{ overflowWrap: 'anywhere' }}>
+                    <ValueLabel>{`${key}: ${values.join(', ')}`}</ValueLabel>
+                  </Box>
+                ))}
+              </Box>
+            ),
+            hide: Object.keys(item.extra).length === 0,
           },
           {
             name: t('translation|Usages'),

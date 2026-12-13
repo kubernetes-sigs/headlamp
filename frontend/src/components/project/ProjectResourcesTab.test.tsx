@@ -308,6 +308,27 @@ describe('ProjectResourcesTab', () => {
     expect(mockActivityLaunch).toHaveBeenCalledTimes(2);
   });
 
+  it('labels the health of a kind without its own text by its status', () => {
+    render(
+      <ProjectResourcesTab
+        projectResources={[
+          resource('Job', 'job-failed', { category: 'Workloads', healthStatus: 'error' }),
+          resource('CronJob', 'cronjob-healthy', { category: 'Workloads' }),
+          resource('LeaderWorkerSet', 'lws-degraded', {
+            category: 'Workloads',
+            healthStatus: 'warning',
+          }),
+        ]}
+        selectedCategoryName="Workloads"
+        setSelectedCategoryName={() => {}}
+      />
+    );
+
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.getByText('Degraded')).toBeInTheDocument();
+  });
+
   it('omits action controls and renders safely when metadata or name is missing', () => {
     mockActivityLaunch.mockClear();
 

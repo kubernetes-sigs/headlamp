@@ -226,6 +226,8 @@ type FacetedEntry = {
 };
 
 const facetedValuesByRows = new WeakMap<object, Map<string, FacetedEntry>>();
+/** Separate cache for non-dropdown columns so unvalidated values are never reused by dropdowns. */
+const rawFacetedValuesByRows = new WeakMap<object, Map<string, Map<any, number>>>();
 
 /**
  * The options a column offers: all of its values, or the most common ones once there are more
@@ -331,78 +333,106 @@ function activeFilterValues(column: { getFilterValue: () => unknown }) {
  * `enableFacetedValues ? ... : undefined`, and the dropdown reads faceted values regardless
  * of that flag.
  */
-const getDropdownFacetedUniqueValues: NonNullable<
-  MaterialTableOptions<Record<string, any>>['getFacetedUniqueValues']
-> = (table, columnId) => {
-  // TanStack types the option's table without MRT's additions; at runtime it is the
-  // MRT instance.
-  const mrtTable = table as unknown as MRT_TableInstance<Record<string, any>>;
-  return () => {
-    const column = table.getColumn(columnId);
-    const columnDef = column?.columnDef as TableColumn<Record<string, any>> | undefined;
-    const filterVariant = columnDef?.filterVariant;
-    if (
-      !column ||
-      (filterVariant !== 'select' &&
-        filterVariant !== 'multi-select' &&
-        filterVariant !== 'autocomplete') ||
-      // Caller options win in MRT, which then also drops the value counts these feed.
-      columnDef?.filterSelectOptions
-    ) {
-      return NO_FACETED_VALUES;
-    }
-    // Faceting on: the column's faceted row model. Faceting off: TanStack falls back to
-    // the pre-filtered rows (post-filterFunction), so the options are a superset of what
-    // the table shows and the counts MRT renders next to them are dataset-wide. Narrowing
-    // them would need the per-column faceted row models the guard turned off.
-    const { flatRows } = column.getFacetedRowModel();
-    const cachedColumns = facetedValuesByRows.get(flatRows);
-    const cached = cachedColumns?.get(columnId);
-    if (cached) {
-      return facetedView(cached, column, readsLabelsFromOptions(columnDef));
-    }
-    // Nobody can see the options while the filter UI is hidden and no filter is active,
-    // so do not walk the rows for them. Showing the UI re-renders the headers and lands
-    // here again with the walk allowed. From there every data update walks again, which
-    // measured around 8 ms per dropdown column per 10k rows.
-    // Only the subheader mode ties the filter UI to showColumnFilters. The popover and custom
-    // modes render it on their own terms, and the popover's open state lives inside MRT's
-    // filter label, which asks for these values on every header render either way, so there is
-    // nothing here to gate on. The cap and the per-row-model cache bound that idle cost.
-    const optionsAreVisible =
-      mrtTable.getState().showColumnFilters ||
-      (mrtTable.options.columnFilterDisplayMode ?? 'subheader') !== 'subheader' ||
-      column.getIsFiltered();
-    if (!optionsAreVisible) {
-      return NO_FACETED_VALUES;
-    }
-    const values = new Map<any, number>();
-    // MRT sorts the options with localeCompare, so anything but a string throws during
-    // the header render. Such a column keeps the empty dropdown it had before.
-    let sortable = true;
-    for (const row of flatRows) {
-      for (const value of row.getUniqueValues(columnId) ?? []) {
-        // MRT drops these before rendering the options, so they must not count either.
-        if (value === null || value === undefined) {
-          continue;
+function makeFacetedUniqueValues(
+  includeNonDropdownColumns: boolean
+): NonNullable<MaterialTableOptions<Record<string, any>>['getFacetedUniqueValues']> {
+  return (table, columnId) => {
+    // TanStack types the option's table without MRT's additions; at runtime it is the
+    // MRT instance.
+    const mrtTable = table as unknown as MRT_TableInstance<Record<string, any>>;
+    return () => {
+      const column = table.getColumn(columnId);
+      const columnDef = column?.columnDef as TableColumn<Record<string, any>> | undefined;
+      const filterVariant = columnDef?.filterVariant;
+      const isDropdown =
+        (filterVariant === 'select' ||
+          filterVariant === 'multi-select' ||
+          filterVariant === 'autocomplete') &&
+        // Caller options win in MRT, which then also drops the value counts these feed.
+        !columnDef?.filterSelectOptions;
+
+      if (!column) {
+        return NO_FACETED_VALUES;
+      }
+
+      if (!isDropdown) {
+        if (!includeNonDropdownColumns) {
+          return NO_FACETED_VALUES;
         }
-        if (typeof value !== 'string') {
-          sortable = false;
+        const { flatRows } = column.getFacetedRowModel();
+        const cachedColumns = rawFacetedValuesByRows.get(flatRows);
+        const cached = cachedColumns?.get(columnId);
+        if (cached) {
+          return cached;
+        }
+        const values = new Map<any, number>();
+        for (const row of flatRows) {
+          for (const value of row.getUniqueValues(columnId) ?? []) {
+            values.set(value, (values.get(value) ?? 0) + 1);
+          }
+        }
+        const perColumn = cachedColumns ?? new Map();
+        perColumn.set(columnId, values);
+        rawFacetedValuesByRows.set(flatRows, perColumn);
+        return values;
+      }
+
+      // Faceting on: the column's faceted row model. Faceting off: TanStack falls back to
+      // the pre-filtered rows (post-filterFunction), so the options are a superset of what
+      // the table shows and the counts MRT renders next to them are dataset-wide. Narrowing
+      // them would need the per-column faceted row models the guard turned off.
+      const { flatRows } = column.getFacetedRowModel();
+      const cachedColumns = facetedValuesByRows.get(flatRows);
+      const cached = cachedColumns?.get(columnId);
+      if (cached) {
+        return facetedView(cached, column, readsLabelsFromOptions(columnDef));
+      }
+      // Nobody can see the options while the filter UI is hidden and no filter is active,
+      // so do not walk the rows for them. Showing the UI re-renders the headers and lands
+      // here again with the walk allowed. From there every data update walks again, which
+      // measured around 8 ms per dropdown column per 10k rows.
+      // Only the subheader mode ties the filter UI to showColumnFilters. The popover and custom
+      // modes render it on their own terms, and the popover's open state lives inside MRT's
+      // filter label, which asks for these values on every header render either way, so there is
+      // nothing here to gate on. The cap and the per-row-model cache bound that idle cost.
+      const optionsAreVisible =
+        mrtTable.getState().showColumnFilters ||
+        (mrtTable.options.columnFilterDisplayMode ?? 'subheader') !== 'subheader' ||
+        column.getIsFiltered();
+      if (!optionsAreVisible) {
+        return NO_FACETED_VALUES;
+      }
+      const values = new Map<any, number>();
+      // MRT sorts the options with localeCompare, so anything but a string throws during
+      // the header render. Such a column keeps the empty dropdown it had before.
+      let sortable = true;
+      for (const row of flatRows) {
+        for (const value of row.getUniqueValues(columnId) ?? []) {
+          // MRT drops these before rendering the options, so they must not count either.
+          if (value === null || value === undefined) {
+            continue;
+          }
+          if (typeof value !== 'string') {
+            sortable = false;
+            break;
+          }
+          values.set(value, (values.get(value) ?? 0) + 1);
+        }
+        if (!sortable) {
           break;
         }
-        values.set(value, (values.get(value) ?? 0) + 1);
       }
-      if (!sortable) {
-        break;
-      }
-    }
-    const entry: FacetedEntry = { values: sortable ? values : NO_FACETED_VALUES };
-    const perColumn = cachedColumns ?? new Map();
-    perColumn.set(columnId, entry);
-    facetedValuesByRows.set(flatRows, perColumn);
-    return facetedView(entry, column, readsLabelsFromOptions(columnDef));
+      const entry: FacetedEntry = { values: sortable ? values : NO_FACETED_VALUES };
+      const perColumn = cachedColumns ?? new Map();
+      perColumn.set(columnId, entry);
+      facetedValuesByRows.set(flatRows, perColumn);
+      return facetedView(entry, column, readsLabelsFromOptions(columnDef));
+    };
   };
-};
+}
+
+const getDropdownFacetedUniqueValues = makeFacetedUniqueValues(false);
+const getFullFacetedUniqueValues = makeFacetedUniqueValues(true);
 
 /**
  * Id MRT gives the actions column it renders for `enableRowActions`.
@@ -680,9 +710,11 @@ export default function Table<RowItem extends Record<string, any>>({
     internalActionVisibility,
   ]);
 
-  // With faceting on, MRT installs TanStack's own implementation for every column, so ours
-  // is only needed to fill the gap it leaves behind when faceting is off.
-  const ownFacetedValues = !tableProps.enableFacetedValues && !tableProps.getFacetedUniqueValues;
+  // Install our faceted-values handler unless the caller supplied one: dropdown columns
+  // always go through facetedView so active selections stay visible with count 0 even after
+  // updates remove the last matching row, while non-dropdown columns only walk rows when
+  // full faceting is enabled.
+  const ownFacetedValues = !tableProps.getFacetedUniqueValues;
 
   const table = useMaterialReactTable({
     ...tableProps,
@@ -693,8 +725,9 @@ export default function Table<RowItem extends Record<string, any>>({
     // The implementation only reads generic column metadata, so the erased row type is safe.
     ...(ownFacetedValues
       ? {
-          getFacetedUniqueValues:
-            getDropdownFacetedUniqueValues as MaterialTableOptions<RowItem>['getFacetedUniqueValues'],
+          getFacetedUniqueValues: (tableProps.enableFacetedValues
+            ? getFullFacetedUniqueValues
+            : getDropdownFacetedUniqueValues) as MaterialTableOptions<RowItem>['getFacetedUniqueValues'],
         }
       : {}),
     // Say so when the dropdown lists only part of the values. MRT renders this text field
@@ -1083,9 +1116,10 @@ export default function Table<RowItem extends Record<string, any>>({
   };
 
   const emptyMsg = emptyMessage || t('No data to be shown.');
-  const isEmpty = !tableProps.data?.length && !loading;
+  const isEmpty = !errorMessage && !tableProps.data?.length && !loading;
   const noSearchResults = !errorMessage && !loading && !isEmpty && rows.length === 0;
-  const statusMsg = isEmpty ? emptyMsg : noSearchResults ? t('No results found') : '';
+  const statusMsg =
+    errorMessage || (isEmpty ? emptyMsg : noSearchResults ? t('No results found') : '');
 
   // Defer status text by one render so NVDA always sees a change ('' → message).
   const [announcedStatus, setAnnouncedStatus] = useState<

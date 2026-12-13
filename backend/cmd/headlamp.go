@@ -57,8 +57,10 @@ import (
 	cfg "github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
@@ -92,6 +94,7 @@ type HeadlampConfig struct {
 	statelessCacheMu  sync.Mutex
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
+	helmHandler       *helm.Handler
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -232,7 +235,14 @@ type OauthConfig struct {
 	CodeVerifier string // PKCE code verifier
 	Cluster      string // cluster context name this is associated with
 	Popup        bool   // login was started from the OauthPopup window
-	createdAt    time.Time
+	IssuerURL    string
+	// PreviousOwnerID is the signed stateless owner present when login began.
+	// The cross-site callback may omit its SameSite=Strict source cookie.
+	PreviousOwnerID string
+	// PreviousGeneration is the active browser generation paired with the
+	// previous owner and is retained across a cookie-less OIDC callback.
+	PreviousGeneration string
+	createdAt          time.Time
 }
 
 // evictExpiredOidcStates removes entries from m whose createdAt timestamp is
@@ -936,6 +946,19 @@ func loadKubeConfigClusters(config *HeadlampConfig, path string, skipFunc func(k
 // loadDynamicClusters loads clusters that Headlamp itself persists when clusters are added at
 // runtime. That file will only exist once such a cluster has been added, so a missing file is normal.
 func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kubeconfig.Context) bool) {
+	// Shared in-cluster deployments use stateless, caller-owned kubeconfigs.
+	// Loading the desktop persistence file here would make its destinations
+	// globally addressable and visible across users.
+	if config.UseInCluster {
+		if ignoredPath := ignoredDynamicKubeconfigPath(config.KubeConfigPath, path); ignoredPath != "" {
+			logger.Log(logger.LevelWarn, map[string]string{"path": ignoredPath}, nil,
+				"ignoring the dynamic cluster kubeconfig in in-cluster mode; "+
+					"pass it with -kubeconfig to load it as a trusted kubeconfig")
+		}
+
+		return
+	}
+
 	if path == "" {
 		return
 	}
@@ -954,8 +977,56 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 	}
 }
 
+var legacyDynamicKubeconfigPath = "/home/headlamp/.config/Headlamp/kubeconfigs/config"
+
+// ignoredDynamicKubeconfigPath returns an existing unconfigured dynamic
+// kubeconfig path. It checks the historic in-cluster location too, because
+// XDG_CONFIG_HOME can move the currently derived path.
+func ignoredDynamicKubeconfigPath(kubeConfigPaths, dynamicPath string) string {
+	for _, candidate := range []string{dynamicPath, legacyDynamicKubeconfigPath} {
+		if candidate != "" && ignoredDynamicKubeconfig(kubeConfigPaths, candidate) {
+			return candidate
+		}
+	}
+
+	return ""
+}
+
+// ignoredDynamicKubeconfig reports whether the dynamic cluster kubeconfig
+// exists but is not also one of the operator's -kubeconfig files.
+func ignoredDynamicKubeconfig(kubeConfigPaths, dynamicPath string) bool {
+	if dynamicPath == "" {
+		return false
+	}
+
+	if _, err := os.Stat(dynamicPath); err != nil {
+		return false
+	}
+
+	for _, configured := range filepath.SplitList(kubeConfigPaths) {
+		if configured != "" && filepath.Clean(configured) == filepath.Clean(dynamicPath) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// createHeadlampHandler builds the HTTP handler for config, registering all
+// routes and middleware. With dynamic clusters enabled it also reports
+// destination-policy denials through the metrics. ctx is the server lifetime
+// and cancels background work.
+//
 //nolint:gocognit,funlen,gocyclo // Main router setup function wires all endpoints and middleware
 func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Handler {
+	if config.ClientsetCache == nil {
+		config.ClientsetCache = k8cache.NewClientsetCache()
+	}
+
+	if config.EnableDynamicClusters {
+		networkpolicy.SetDenialObserver(config.recordDynamicDestinationDenial)
+	}
+
 	kubeConfigPath := config.KubeConfigPath
 
 	config.ServerCtx = ctx
@@ -1388,7 +1459,17 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	// Websocket connections
 	if config.Multiplexer != nil {
 		r.Handle("/wsMultiplexer", config.authenticatedHandler(
-			http.HandlerFunc(config.Multiplexer.HandleClientWebSocket),
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				processWebSocketProtocolHeader(r)
+				config.normalizeMultiplexerHandshakeCredentials(r)
+				resolver := config.multiplexerOwnerResolver(r)
+				r = r.WithContext(context.WithValue(
+					r.Context(),
+					multiplexerOwnerResolverKey{},
+					resolver,
+				))
+				config.Multiplexer.HandleClientWebSocket(w, r)
+			}),
 		))
 	}
 
@@ -1523,12 +1604,15 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		}
 
 		entry := &OauthConfig{
-			Config:    oauthConfig,
-			Verifier:  verifier,
-			Ctx:       ctx,
-			Cluster:   cluster,
-			Popup:     r.URL.Query().Get("popup") == "true",
-			createdAt: time.Now(),
+			Config:             oauthConfig,
+			Verifier:           verifier,
+			Ctx:                ctx,
+			Cluster:            cluster,
+			Popup:              r.URL.Query().Get("popup") == "true",
+			IssuerURL:          oidcAuthConfig.IdpIssuerURL,
+			PreviousOwnerID:    dynamicOwnerSessionID(r),
+			PreviousGeneration: dynamicOwnerGeneration(r),
+			createdAt:          time.Now(),
 		}
 
 		var authURL string
@@ -1664,6 +1748,20 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
+		if err := auth.CacheOIDCRefreshOwner(
+			context.Background(),
+			config.Cache,
+			rawUserToken,
+			oauthConfig.Config.ClientID,
+			oauthConfig.IssuerURL,
+			time.Duration(config.SessionTTL)*time.Second,
+		); err != nil {
+			logger.Log(logger.LevelError, nil, err, "failed to bind refresh token")
+			http.Error(w, "Failed to bind refresh token: "+err.Error(), http.StatusInternalServerError)
+
+			return
+		}
+
 		if err := auth.CacheIDToken(
 			context.Background(),
 			config.Cache,
@@ -1699,6 +1797,12 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 
 			return
 		}
+
+		// The login may belong to a different account. Expire the owner session
+		// even when SameSite omitted it and fence every stale multiplexer
+		// handshake before returning success.
+		config.invalidateDynamicOwnerState(
+			w, r, true, oauthConfig.PreviousOwnerID, oauthConfig.PreviousGeneration)
 
 		if config.OidcUseTokenBroadcast {
 			auth.BroadcastOIDCToken(auth.BroadcastOIDCTokenParams{
@@ -1765,6 +1869,14 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		handler = handlers.CORS(
 			headers,
 			methods,
+			handlers.ExposedHeaders([]string{
+				"X-Headlamp-Multiplexer-Auth",
+				"X-Headlamp-Multiplexer-Reconnect",
+				"X-Headlamp-Dynamic-Owner-Retry",
+				"X-Headlamp-Auth-Changed",
+				dynamicOwnerSessionHeader,
+				dynamicOwnerSessionExpiresHeader,
+			}),
 			handlers.AllowCredentials(),
 			handlers.AllowedOriginValidator(func(s string) bool { return true }),
 		)(r)
@@ -1803,6 +1915,16 @@ func (c *HeadlampConfig) proxyAuthToken(r *http.Request) string {
 	return strings.TrimSpace(r.Header.Get(c.ProxyAuthTokenHeader))
 }
 
+func (c *HeadlampConfig) normalizeMultiplexerHandshakeCredentials(r *http.Request) {
+	token := c.proxyAuthToken(r)
+	if token == "" {
+		return
+	}
+
+	r.Header.Set("Authorization", "Bearer "+auth.BearerTokenValue(token))
+	clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
+}
+
 // Keep the shared user-authentication gate without letting credential
 // normalization hide empty or duplicate credentials from the verified-owner handler.
 func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r *http.Request, next http.Handler) {
@@ -1819,8 +1941,24 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 
 	c.requireUserAuthentication(http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
 		authenticated = authenticated.Clone(authenticated.Context())
+
+		stripCredentials := false
+		if resolved, ok := authenticated.Context().Value(
+			resolvedClusterContextKey{},
+		).(resolvedClusterContext); ok {
+			stripCredentials = c.UseInCluster && resolved.context != nil &&
+				resolved.context.Source == kubeconfig.DynamicCluster &&
+				resolved.context.SharedDynamicCluster &&
+				!resolved.context.ForwardRequestCredentials
+		}
+
 		authenticated.Header.Del("Authorization")
 		authenticated.Header.Del("Cookie")
+
+		if stripCredentials {
+			next.ServeHTTP(w, authenticated)
+			return
+		}
 
 		if supplied {
 			authenticated.Header["Authorization"] = authorization
@@ -1834,6 +1972,13 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 	})).ServeHTTP(w, request)
 }
 
+// portForwardRequestHandler starts, stops and lists port forwards. It moves a
+// configured proxy authentication header into Authorization so one credential
+// path is validated. In dynamic cluster mode a request kubeconfig is resolved
+// for its validated owner and checked against the destination policy before
+// use.
+//
+//nolint:funlen,nestif // Credential normalization and trusted-context resolution share one boundary.
 func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *http.Request) {
 	proxyHeader := strings.TrimSpace(c.ProxyAuthTokenHeader)
 	if c.ProxyAuthEnabled && proxyHeader != "" && !strings.EqualFold(proxyHeader, "Authorization") {
@@ -1849,7 +1994,14 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 	}
 
 	if supplied := r.Header.Get("KUBECONFIG"); supplied != "" && c.EnableDynamicClusters {
-		key, kContext, err := resolveStatelessRequestContext(r, supplied)
+		ownerID, err := c.statelessRequestOwner(r, supplied)
+		if err != nil {
+			c.writeDynamicOwnerError(w, r, err)
+
+			return
+		}
+
+		key, kContext, err := resolveStatelessRequestContextForOwner(r, supplied, ownerID)
 		if err != nil {
 			logger.Log(logger.LevelWarn, nil, err, "resolving portforward request kubeconfig")
 			http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
@@ -1857,6 +2009,27 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 			return
 		}
 
+		allowances, err := c.dynamicClusterAllowances()
+		if err != nil {
+			http.Error(w, "invalid dynamic cluster destination policy", http.StatusInternalServerError)
+			return
+		}
+
+		if c.UseInCluster {
+			if err := kContext.ConfigureSharedDynamic(allowances); err != nil {
+				logger.Log(logger.LevelWarn, nil, err, "validating portforward request kubeconfig")
+				http.Error(w, "invalid request kubeconfig", http.StatusBadRequest)
+
+				return
+			}
+
+			key = applySharedStatelessConnection(
+				mux.Vars(r)["clusterName"], supplied, ownerID, kContext)
+		}
+
+		kContext.OwnerID = ownerID
+		kContext.ForwardRequestCredentials = c.mayForwardRequestCredentials(
+			ownerID, kContext, mux.Vars(r)["clusterName"])
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
@@ -1901,6 +2074,10 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 
 	kContext, err := c.KubeConfigStore.GetContext(contextKey)
 	if err == nil {
+		if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+			return contextKey, nil, cache.ErrNotFound
+		}
+
 		return contextKey, kContext, nil
 	}
 
@@ -1908,8 +2085,18 @@ func (c *HeadlampConfig) getContextWithWebSocketFallback(
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
 		contextKey != clusterName &&
 		errors.Is(err, cache.ErrNotFound) {
+		if explicit, _ := r.Context().Value(
+			explicitWebSocketCapabilityKey{},
+		).(bool); explicit {
+			return contextKey, nil, err
+		}
+
 		kContext, fallbackErr := c.KubeConfigStore.GetContext(clusterName)
 		if fallbackErr == nil {
+			if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+				return contextKey, nil, cache.ErrNotFound
+			}
+
 			return clusterName, kContext, nil
 		}
 	}
@@ -1925,11 +2112,22 @@ func tokenFromCookie(r *http.Request, clusterName string) string {
 	return ""
 }
 
+// requestTokenForContext returns the user's bearer token to send to kContext
+// for a request to clusterName, from the Authorization header or the cluster's
+// login cookie. It returns "" for a shared dynamic context that has not been
+// bound to the trusted cluster, and when the service account token will be
+// used instead, so a login is never sent to a caller-chosen server.
 func (c *HeadlampConfig) requestTokenForContext(
 	r *http.Request,
 	clusterName string,
 	kContext *kubeconfig.Context,
 ) string {
+	if c != nil && c.HeadlampConfig != nil && c.UseInCluster &&
+		kContext != nil && kContext.Source == kubeconfig.DynamicCluster &&
+		!kContext.ForwardRequestCredentials {
+		return ""
+	}
+
 	if c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
 		return ""
 	}
@@ -1944,24 +2142,6 @@ func (c *HeadlampConfig) requestTokenForContext(
 	}
 
 	return token
-}
-
-func applyRequestTokenToContext(r *http.Request, clusterName string, context *kubeconfig.Context) {
-	// Only promote a cookie token when the request does not already provide Authorization.
-	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	bearerToken := auth.BearerTokenValue(r.Header.Get("Authorization"))
-	if bearerToken == "" {
-		return
-	}
-
-	if context.AuthInfo == nil {
-		context.AuthInfo = &api.AuthInfo{}
-	}
-
-	context.AuthInfo.Token = bearerToken
 }
 
 // OIDCTokenRefreshMiddleware is a thin wrapper around auth.NewOIDCTokenRefreshMiddleware.
@@ -1981,6 +2161,44 @@ func (c *HeadlampConfig) OIDCTokenRefreshMiddleware(next http.Handler) http.Hand
 		SessionTTL:                   c.SessionTTL,
 		UseInCluster:                 c.UseInCluster,
 		UnsafeUseServiceAccountToken: c.UnsafeUseServiceAccountToken,
+		ResolveContext: func(r *http.Request, cluster string) (*kubeconfig.Context, error) {
+			if err := auth.VerifyBackendToken(c.UseInCluster, r); err != nil {
+				return nil, err
+			}
+
+			request := r.Clone(r.Context())
+
+			request.Header = r.Header.Clone()
+
+			if mux.Vars(r)["clusterName"] == "" {
+				request = mux.SetURLVars(request, map[string]string{"clusterName": cluster})
+			}
+
+			if isHelmRequestPath(c.BaseURL, r.URL.Path, cluster) {
+				_, kContext, err := c.resolveHelmRequestContext(request, cluster)
+				return kContext, err
+			}
+
+			// Shared stateless ownership is validated with the trusted hosting
+			// connection. Resolve OIDC renewal from that same operator-owned
+			// context before any SelfSubjectReview uses a potentially expired
+			// caller cookie.
+			if c.UseInCluster && request.Header.Get("KUBECONFIG") != "" {
+				trusted, trustedErr := c.trustedAuthenticationContext(cluster)
+				if trustedErr == nil {
+					return trusted, nil
+				}
+			}
+
+			contextKey, err := c.getContextKeyForRequest(request)
+			if err != nil {
+				return nil, err
+			}
+
+			_, kContext, err := c.getContextWithWebSocketFallback(request, contextKey)
+
+			return kContext, err
+		},
 	}
 
 	return auth.NewOIDCTokenRefreshMiddleware(config)(next)
@@ -2105,6 +2323,7 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	}
 
 	handler = config.OIDCTokenRefreshMiddleware(handler)
+	handler = captureInvalidHelmAuthorization(config.BaseURL, handler)
 
 	// Only validate the Host header when listening on a loopback address.
 	// When bound to a non-loopback address (e.g. behind a reverse proxy),
@@ -2142,6 +2361,18 @@ func StartHeadlampServer(config *HeadlampConfig) {
 	// Create a cancellable context for watcher goroutines
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// Background Helm release operations don't start once the server shuts down.
+	// The context isn't restored when this returns: Serve returns before
+	// Shutdown has drained the handlers, which can still accept operations.
+	helm.SetReleaseOperationContext(ctx)
+
+	if config.ClientsetCache == nil {
+		config.ClientsetCache = k8cache.NewClientsetCache()
+	}
+
+	config.ClientsetCache.Start(ctx)
+	defer config.ClientsetCache.Stop()
 
 	handler, err := serverHandler(ctx, config)
 	if err != nil {
@@ -2305,213 +2536,22 @@ func setupGracefulShutdown(server *http.Server, cancel context.CancelFunc, serve
 // internalBackendReadyMessage tells the Electron parent that this child owns its listening port.
 const internalBackendReadyMessage = "HEADLAMP_BACKEND_READY"
 
-// Returns the helm.Handler given the config and request. Writes http.NotFound if clusterName is not there.
-func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (*helm.Handler, error) {
-	ctx := r.Context()
-	start := time.Now()
-
-	_, span := telemetry.CreateSpan(ctx, r, "headlamp-server", "getHelmHandler")
-	c.TelemetryHandler.RecordEvent(span, "Get helm handler started")
-
-	defer span.End()
-
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	clusterName := mux.Vars(r)["clusterName"]
-	telemetry.AddSpanAttributes(ctx, attribute.String("clusterName", clusterName))
-
-	helmHandler, err := helm.NewHandler(c.Cache)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"clusterName": clusterName},
-			err, "failed to create helm handler")
-		c.TelemetryHandler.RecordError(span, err, "failed to create helm handler")
-		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "helm handler creation failure"))
-		c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "failure"))
-		http.Error(w, "failed to create helm handler", http.StatusInternalServerError)
-
-		return nil, err
-	}
-
-	c.TelemetryHandler.RecordDuration(ctx, start, attribute.String("status", "success"))
-	c.TelemetryHandler.RecordEvent(span, "Successfully created helm handler")
-
-	return helmHandler, nil
-}
-
 // handleClusterServiceProxy registers a new route for the path serviceproxy/{namespace}/{name}
 // to proxy requests to in-cluster services.
 func handleClusterServiceProxy(c *HeadlampConfig, router *mux.Router) {
 	router.Handle("/clusters/{clusterName}/serviceproxy/{namespace}/{name}",
 		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serviceproxy.RequestHandler(c.KubeConfigStore, c.shouldUseUnsafeServiceAccountToken(), w, r)
-		}))).Queries("request", "{request}").
-		Methods("GET")
-}
-
-func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
-	router.PathPrefix("/clusters/{clusterName}/helm/{.*}").Handler(
-		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			path := r.URL.Path
-			clusterName := mux.Vars(r)["clusterName"]
-
-			_, span := telemetry.CreateSpan(ctx, r, "helm", "handleClusterHelm",
-				attribute.String("cluster", clusterName),
-			)
-
-			c.TelemetryHandler.RecordEvent(span, "Starting Helm operation request")
-			defer span.End()
-
-			c.TelemetryHandler.RecordRequestCount(ctx, r, attribute.String("cluster", clusterName))
-
-			helmHandler, err := getHelmHandler(c, w, r)
-			if err != nil {
-				c.handleError(w, ctx, span, err, "failed to get helm handler", http.StatusForbidden)
-				return
+			var resolved *kubeconfig.Context
+			if selected, ok := r.Context().Value(
+				resolvedClusterContextKey{},
+			).(resolvedClusterContext); ok {
+				resolved = selected.context
 			}
 
-			c.dispatchHelmRoute(ctx, span, w, r, path, clusterName, helmHandler)
-		})))
-}
-
-func (c *HeadlampConfig) helmRouteReleaseHandler(
-	ctx context.Context,
-	span trace.Span,
-	r *http.Request,
-	w http.ResponseWriter,
-	clusterName, route, operation string,
-	handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
-) {
-	c.TelemetryHandler.RecordEvent(span, "Executing route",
-		attribute.String("route", route),
-		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
-
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get context", http.StatusNotFound)
-		return
-	}
-
-	// Create a copy of the context to avoid modifying the cached context
-	context = context.Copy()
-
-	unsafeUseServiceAccountToken := c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		applyRequestTokenToContext(r, clusterName, context)
-	}
-
-	handler(context.ClientConfig(), w, r)
-}
-
-func (c *HeadlampConfig) helmRouteRepositoryHandler(
-	ctx context.Context,
-	span trace.Span,
-	r *http.Request,
-	w http.ResponseWriter,
-	clusterName, route, operation string,
-	handler func(http.ResponseWriter, *http.Request),
-) {
-	c.TelemetryHandler.RecordEvent(span, "Executing route",
-		attribute.String("route", route),
-		attribute.String("operation", operation))
-	c.TelemetryHandler.RecordRequestCount(ctx, r)
-
-	context, err := c.KubeConfigStore.GetContext(clusterName)
-	unsafeUseServiceAccountToken := err == nil && c.shouldUseUnsafeServiceAccountTokenForContext(context)
-
-	if unsafeUseServiceAccountToken {
-		clearRequestAuthorization(r)
-	} else {
-		// fetch token from cookie
-		auth.SetTokenFromCookie(r, clusterName)
-	}
-
-	// if no token present in in-cluster mode, return error
-	if c.UseInCluster && !unsafeUseServiceAccountToken && r.Header.Get("Authorization") == "" {
-		c.handleError(
-			w, ctx, span,
-			errors.New("no authentication token provided"),
-			"failed to get token",
-			http.StatusUnauthorized,
-		)
-
-		return
-	}
-
-	logger.Log(
-		logger.LevelInfo,
-		map[string]string{"route": route},
-		nil,
-		"Dispatching helm repository operation: "+operation,
-	)
-
-	handler(w, r)
-}
-
-func (c *HeadlampConfig) dispatchHelmRoute(
-	ctx context.Context,
-	span trace.Span,
-	w http.ResponseWriter,
-	r *http.Request,
-	path, clusterName string,
-	helmHandler *helm.Handler,
-) {
-	routeReleaseHandler := func(
-		route, operation string,
-		handler func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request),
-	) {
-		c.helmRouteReleaseHandler(ctx, span, r, w, clusterName, route, operation, handler)
-	}
-
-	routeRepositoryHandler := func(
-		route, operation string,
-		handler func(http.ResponseWriter, *http.Request),
-	) {
-		c.helmRouteRepositoryHandler(ctx, span, r, w, clusterName, route, operation, handler)
-	}
-
-	switch {
-	case strings.HasSuffix(path, "/releases/list") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases/list", "ListRelease", helmHandler.ListRelease)
-	case strings.HasSuffix(path, "/release/install") && r.Method == http.MethodPost:
-		routeReleaseHandler("/release/install", "InstallRelease", helmHandler.InstallRelease)
-	case strings.HasSuffix(path, "/release/history") && r.Method == http.MethodGet:
-		routeReleaseHandler("/release/history", "GetReleaseHistory", helmHandler.GetReleaseHistory)
-	case strings.HasSuffix(path, "/releases/uninstall") && r.Method == http.MethodDelete:
-		routeReleaseHandler("/releases/uninstall", "UninstallRelease", helmHandler.UninstallRelease)
-	case strings.HasSuffix(path, "/releases/rollback") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/rollback", "RollbackRelease", helmHandler.RollbackRelease)
-	case strings.HasSuffix(path, "/releases/upgrade") && r.Method == http.MethodPut:
-		routeReleaseHandler("/releases/upgrade", "UpgradeRelease", helmHandler.UpgradeRelease)
-	case strings.HasSuffix(path, "/releases") && r.Method == http.MethodGet:
-		routeReleaseHandler("/releases", "GetRelease", helmHandler.GetRelease)
-	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/repositories", "ListRepo", helmHandler.ListRepo)
-	case strings.HasSuffix(path, "/repositories") && r.Method == http.MethodPost:
-		routeRepositoryHandler("/repositories", "AddRepo", helmHandler.AddRepo)
-	case strings.HasSuffix(path, "/repositories/remove") && r.Method == http.MethodDelete:
-		routeRepositoryHandler("/repositories/remove", "RemoveRepo", helmHandler.RemoveRepo)
-	case strings.HasSuffix(path, "/repositories/update") && r.Method == http.MethodPut:
-		routeRepositoryHandler("/repositories/update", "UpdateRepository", helmHandler.UpdateRepository)
-	case strings.HasSuffix(path, "/charts") && r.Method == http.MethodGet:
-		routeRepositoryHandler("/charts", "ListCharts", helmHandler.ListCharts)
-	case strings.HasSuffix(path, "/action/status") && r.Method == http.MethodGet:
-		routeReleaseHandler("/action/status", "GetActionStatus", helmHandler.GetActionStatus)
-	default:
-		logger.Log(logger.LevelError, map[string]string{"path": path}, nil, "Unknown helm API route")
-
-		c.TelemetryHandler.RecordEvent(span, "Unknown API route", attribute.String("path", path))
-		span.SetStatus(codes.Error, "Unknown API route")
-		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error", "unknown_route"))
-
-		http.NotFound(w, r)
-	}
+			serviceproxy.RequestHandlerWithContext(
+				c.KubeConfigStore, resolved, c.shouldUseUnsafeServiceAccountToken(), w, r)
+		}))).Queries("request", "{request}").
+		Methods("GET")
 }
 
 func (c *HeadlampConfig) handleError(w http.ResponseWriter, ctx context.Context,
@@ -2576,6 +2616,11 @@ func writeDecodeError(w http.ResponseWriter, err error, badRequestMsg string) {
 	http.Error(w, msg, status)
 }
 
+// clusterRequestHandler proxies a request to the cluster named in the route.
+// Errors resolving the context map to 401 (with the owner session header when
+// a login is required), 429 for connection limits and 503 when logins cannot
+// be validated.
+//
 //nolint:funlen // Handler orchestrates request forwarding, auth, and telemetry
 func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2595,7 +2640,22 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
-			c.handleError(w, ctx, span, err, "failed to get context key", http.StatusBadRequest)
+			if errors.Is(err, errDynamicOwnerUnavailable) ||
+				errors.Is(err, errDynamicOwnerTokenRequired) ||
+				errors.Is(err, errDynamicOwnerAuthentication) {
+				c.writeDynamicOwnerError(w, r, err)
+
+				return
+			}
+
+			status := http.StatusBadRequest
+
+			if errors.Is(err, errStatelessContextLimit) {
+				status = http.StatusTooManyRequests
+			}
+
+			c.handleError(w, ctx, span, err, "failed to get context key", status)
+
 			return
 		}
 
@@ -2672,6 +2732,14 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleNodeDrain))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/drain-node-status",
 		c.authenticatedHandler(http.HandlerFunc(c.handleNodeDrainStatus))).Methods("GET")
+	router.Handle("/clusters/{clusterName}/multiplexer-auth",
+		c.authenticatedHandler(http.HandlerFunc(c.handleMultiplexerAuth))).Methods("POST")
+
+	if c.EnableDynamicClusters && c.UseInCluster {
+		router.Handle("/clusters/{clusterName}/dynamic-owner-session",
+			c.authenticatedHandler(http.HandlerFunc(c.handleDynamicOwnerSession))).Methods("POST")
+	}
+
 	router.Handle("/encoded-clusters/{encodedClusterName}/clear-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleClearToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/set-token",
@@ -2687,6 +2755,8 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
 }
 
+// handleClearToken clears the login cookie for the cluster in the route. It
+// requires a JSON content type, so a cross-site form cannot log the user out.
 func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
@@ -2701,6 +2771,9 @@ func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request
 	}
 
 	auth.ClearTokenCookieBounded(w, r, cluster, c.BaseURL)
+	// A logout must also end the owner session derived from that login and
+	// prevent active stateless WebSockets from retaining its identity.
+	c.invalidateDynamicOwnerState(w, r, false, dynamicOwnerSessionID(r), "")
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -2791,7 +2864,17 @@ func (c *HeadlampConfig) handleClusterRequests(router *mux.Router) {
 	handleClusterAPI(c, router)
 }
 
+// getClusters returns the clusters visible without an owner, which excludes
+// all shared dynamic clusters. See getClustersForOwner.
 func (c *HeadlampConfig) getClusters() []Cluster {
+	return c.getClustersForOwner("")
+}
+
+// getClustersForOwner returns the clusters to list for ownerID. Desktop mode
+// lists every non-internal cluster. Shared deployments list dynamic clusters
+// only when they are internal and owned by ownerID, so an empty ownerID sees
+// none.
+func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 	clusters := []Cluster{}
 
 	contexts, err := c.KubeConfigStore.GetContexts()
@@ -2802,17 +2885,24 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 	}
 
 	for _, context := range contexts {
+		if c.UseInCluster && context.Source == kubeconfig.DynamicCluster {
+			if !context.Internal || ownerID == "" || context.OwnerID != ownerID {
+				continue
+			}
+		}
+
 		if context.Error != "" {
 			clusters = append(clusters, Cluster{
-				Name:  context.Name,
+				Name:  publicStatelessClusterName(context),
 				Error: context.Error,
 			})
 
 			continue
 		}
 
-		// Dynamic clusters should not be visible to other users.
-		if context.Internal {
+		// Internal stateless clusters are visible only through the authenticated
+		// owner branch above.
+		if context.Internal && !c.UseInCluster {
 			continue
 		}
 
@@ -2825,9 +2915,13 @@ func (c *HeadlampConfig) getClusters() []Cluster {
 		}
 
 		metadata := clusterMetadata(context)
+		if c.UseInCluster && context.Internal &&
+			context.Source == kubeconfig.DynamicCluster {
+			metadata["isStateless"] = true
+		}
 
 		clusters = append(clusters, Cluster{
-			Name:                    context.Name,
+			Name:                    publicStatelessClusterName(context),
 			Server:                  context.Cluster.Server,
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
@@ -2929,15 +3023,23 @@ func parseClusterFromKubeConfig(kubeConfigs []string) ([]Cluster, []error) {
 	return clusters, setupErrors
 }
 
+// getConfig writes the client configuration. Shared dynamic clusters are
+// listed only for the owner identified by a validated login or owner session;
+// unauthenticated callers still receive the rest of the configuration.
 func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
+	ownerID := ""
+	if c.EnableDynamicClusters {
+		ownerID = c.dynamicOwnerIDBestEffort(r)
+	}
+
 	cc := clientConfig{
 		ClusterSources:            clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources),
-		Clusters:                  c.getClusters(),
+		Clusters:                  c.getClustersForOwner(ownerID),
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,
-		AllowKubeconfigChanges:    c.AllowKubeconfigChanges,
+		AllowKubeconfigChanges:    c.AllowKubeconfigChanges && !c.UseInCluster,
 		DefaultPodDebugImage:      c.PodDebugImage,
 		DefaultNodeShellImage:     c.NodeShellImage,
 		DefaultNodeShellNamespace: c.NodeShellNamespace,
@@ -2961,6 +3063,10 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 //
 //nolint:funlen // Handler validates cluster configs, updates store, and manages kubeconfig
 func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 
@@ -3012,9 +3118,34 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
+		return
+	}
+
+	setupErrors = nil
+
 	setupErrors = c.addContextsToStore(contexts, setupErrors)
 	if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
 		return
+	}
+
+	if clusterReq.KubeConfig != nil {
+		if _, err := c.writeKubeConfig(*clusterReq.KubeConfig); err != nil {
+			for i := range contexts {
+				_, _ = c.KubeConfigStore.ReplaceContext(contexts[i].Name, &contexts[i], nil)
+			}
+
+			c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
+
+			status := http.StatusInternalServerError
+			if errors.Is(err, kubeconfig.ErrKubeconfigEntryExists) {
+				status = http.StatusConflict
+			}
+
+			http.Error(w, "setting up contexts from kubeconfig", status)
+
+			return
+		}
 	}
 
 	if c.Telemetry != nil {
@@ -3049,6 +3180,9 @@ func decodeClusterRequest(w http.ResponseWriter, r *http.Request) (ClusterReq, e
 	return clusterReq, nil
 }
 
+// handleSetupErrors logs setupErrors, records them on span and writes a 400
+// response, or 409 when a context already exists. It returns setupErrors, so a
+// non-nil result means the response has been written.
 func (c *HeadlampConfig) handleSetupErrors(setupErrors []error,
 	ctx context.Context, w http.ResponseWriter, span trace.Span,
 ) []error {
@@ -3067,7 +3201,17 @@ func (c *HeadlampConfig) handleSetupErrors(setupErrors []error,
 		}
 
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "setup_context_error"))
-		http.Error(w, "setting up contexts from kubeconfig", http.StatusBadRequest)
+
+		status := http.StatusBadRequest
+
+		for _, setupErr := range setupErrors {
+			if errors.Is(setupErr, kubeconfig.ErrContextExists) {
+				status = http.StatusConflict
+				break
+			}
+		}
+
+		http.Error(w, "setting up contexts from kubeconfig", status)
 
 		return setupErrors
 	}
@@ -3093,12 +3237,12 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
 	if len(contextLoadErrors) == 0 {
-		configPath, err := c.writeKubeConfig(*clusterReq.KubeConfig)
+		configDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 		} else {
 			for i := range contexts {
-				contexts[i].KubeConfigPath = configPath
+				contexts[i].KubeConfigPath = filepath.Join(configDir, "config")
 			}
 		}
 	}
@@ -3123,7 +3267,19 @@ func (c *HeadlampConfig) processManualConfig(clusterReq ClusterReq) ([]kubeconfi
 		},
 	}
 
-	return kubeconfig.LoadContextsFromAPIConfig(conf, false)
+	contexts, setupErrors := kubeconfig.LoadContextsFromAPIConfig(conf, true)
+	validated := contexts[:0]
+
+	for index := range contexts {
+		if err := contexts[index].ValidateTransport(); err != nil {
+			setupErrors = append(setupErrors, err)
+			continue
+		}
+
+		validated = append(validated, contexts[index])
+	}
+
+	return validated, setupErrors
 }
 
 // handleLoadErrors handles the load errors.
@@ -3158,7 +3314,7 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 		return "", fmt.Errorf("getting default kubeconfig persistence dir: %w", err)
 	}
 
-	if err := kubeconfig.WriteToFile(*config, kubeConfigPersistenceDir); err != nil {
+	if err := kubeconfig.WriteToFileIfAbsent(*config, kubeConfigPersistenceDir); err != nil {
 		return "", err
 	}
 
@@ -3167,11 +3323,15 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 
 // addContextsToStore adds the contexts to the store.
 func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setupErrors []error) []error {
+	contextPointers := make([]*kubeconfig.Context, len(contexts))
+
 	for i := range contexts {
 		contexts[i].Source = kubeconfig.DynamicCluster
-		if err := c.KubeConfigStore.AddContext(&contexts[i]); err != nil {
-			setupErrors = append(setupErrors, err)
-		}
+		contextPointers[i] = &contexts[i]
+	}
+
+	if err := c.KubeConfigStore.AddContextsIfAbsent(contextPointers); err != nil {
+		setupErrors = append(setupErrors, err)
 	}
 
 	return setupErrors
@@ -3179,6 +3339,10 @@ func (c *HeadlampConfig) addContextsToStore(contexts []kubeconfig.Context, setup
 
 // deleteCluster deletes the cluster from the store and updates the kubeconfig file.
 func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 
@@ -3336,87 +3500,38 @@ func customNameToExtensions(config *api.Config, contextName, newClusterName, pat
 
 // updateCustomContextToCache updates the custom context to the cache.
 func (c *HeadlampConfig) updateCustomContextToCache(
-	config *api.Config, clusterName, contextName, source string,
+	config *api.Config, clusterName, contextName string, expected *kubeconfig.Context,
 ) []error {
 	context, ok := config.Contexts[contextName]
 	if !ok {
 		return []error{fmt.Errorf("context %q not found in kubeconfig", contextName)}
 	}
 
-	original, err := c.KubeConfigStore.GetContext(clusterName)
-	exists := err == nil
-
-	if errors.Is(err, cache.ErrNotFound) {
-		// A valid context can be renamed before it has been added to the cache.
-		contextSource := kubeconfig.DynamicCluster
-		if source == kubeConfigSource {
-			contextSource = kubeconfig.KubeConfig
-		}
-
-		original = &kubeconfig.Context{
-			Cluster:               config.Clusters[context.Cluster],
-			AuthInfo:              config.AuthInfos[context.AuthInfo],
-			KubeContext:           context,
-			Source:                contextSource,
-			KubeConfigPath:        context.LocationOfOrigin,
-			KubeConfigContextName: contextName,
-			ClusterID:             fmt.Sprintf("%s+%s", context.LocationOfOrigin, kubeconfig.MakeDNSFriendly(contextName)),
-		}
-	} else if err != nil {
-		return []error{err}
+	if expected == nil {
+		return []error{errors.New("expected registered context is required")}
 	}
 
 	// Renaming must not discard the source, kubeconfig identity, or other contexts.
-	updated := original.Copy()
+	updated := expected.Copy()
 	updated.Name = kubeconfig.MakeDNSFriendly(contextName)
 	updated.KubeContext = context.DeepCopy()
 	updated.KubeConfigContextName = contextName
 
-	if err := c.KubeConfigStore.AddContext(updated); err != nil {
+	if err := c.KubeConfigStore.MoveContextIfCurrent(
+		clusterName, expected, updated,
+	); err != nil {
 		return []error{err}
-	}
-
-	if exists && updated.Name != clusterName {
-		if err := c.KubeConfigStore.RemoveContext(clusterName); err != nil {
-			return []error{err}
-		}
 	}
 
 	return nil
 }
 
-// getPathAndLoadKubeconfig gets the path of the kubeconfig file and loads it.
-func (c *HeadlampConfig) getPathAndLoadKubeconfig(source, clusterName string) (string, *api.Config, error) {
-	// Get path of kubeconfig from source
-	path, err := c.getKubeConfigPath(source)
-
-	cachedContext, contextErr := c.KubeConfigStore.GetContext(clusterName)
-	if contextErr == nil && cachedContext.KubeConfigPath != "" {
-		path = cachedContext.KubeConfigPath
-		err = nil
-	}
-
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName},
-			err, "getting kubeconfig file")
-
-		return "", nil, err
-	}
-
-	// Load kubeconfig file
-	config, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{logFieldCluster: clusterName},
-			err, "loading kubeconfig file")
-
-		return "", nil, err
-	}
-
-	return path, config, nil
-}
-
 // Handler for renaming a cluster.
 func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	ctx := r.Context()
 	start := time.Now()
 	clusterName := mux.Vars(r)["name"]
@@ -3457,25 +3572,22 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	}, nil, "Completed renameCluster request")
 }
 
+// handleClusterRename renames the stored kubeconfig context for clusterName as
+// requested in reqBody, setting the Headlamp custom name in the file that
+// defines it. On success it writes 201 with the updated client configuration.
+// Otherwise it writes the error response itself and returns the error: 400 for
+// a name already used in the file and 409 when the new name collides with a
+// loaded context.
 func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Request,
 	clusterName string, reqBody RenameClusterRequest, ctx context.Context, span trace.Span,
 ) error {
-	stored, err := c.KubeConfigStore.GetContext(clusterName)
-	if err == nil && !stored.CanRename() {
-		renameErr := errors.New("cluster has no persistent kubeconfig origin")
-		c.handleError(w, ctx, span, renameErr, "cluster name is managed by its source", http.StatusBadRequest)
-
-		return renameErr
-	}
-
-	// Load kubeconfig
-	path, _, err := c.getPathAndLoadKubeconfig(reqBody.Source, clusterName)
+	stored, err := c.clusterRenameOrigin(w, ctx, span, clusterName)
 	if err != nil {
-		c.handleError(w, ctx, span, err, "failed to get kubeconfig file", http.StatusInternalServerError)
 		return err
 	}
 
-	var contextName string
+	path := stored.KubeConfigPath
+	contextName := stored.KubeConfigContextName
 
 	duplicateName := errors.New("cluster name already in use")
 
@@ -3483,8 +3595,6 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName) {
 			return duplicateName
 		}
-
-		contextName = findMatchingContextName(config, clusterName)
 
 		contextConfig, ok := config.Contexts[contextName]
 		if !ok {
@@ -3498,12 +3608,14 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 
 		return updateHeadlampInfo(contextConfig, map[string]interface{}{"customName": newClusterName})
 	}, func(config *api.Config) error {
-		return errors.Join(c.updateCustomContextToCache(config, clusterName, contextName, reqBody.Source)...)
+		return errors.Join(c.updateCustomContextToCache(config, clusterName, contextName, stored)...)
 	})
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, duplicateName) {
 			status = http.StatusBadRequest
+		} else if errors.Is(err, kubeconfig.ErrContextExists) {
+			status = http.StatusConflict
 		}
 
 		c.handleError(w, ctx, span, err, "failed to rename kubeconfig context", status)
@@ -3517,6 +3629,37 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	c.getConfig(w, r)
 
 	return nil
+}
+
+// clusterRenameOrigin returns the stored context to rename for clusterName. It
+// writes 403 when kubeconfig changes are disabled and 404 when the cluster is
+// unknown, returning the corresponding error.
+func (c *HeadlampConfig) clusterRenameOrigin(
+	w http.ResponseWriter, ctx context.Context, span trace.Span, clusterName string,
+) (*kubeconfig.Context, error) {
+	if !c.AllowKubeconfigChanges {
+		renameErr := errors.New("kubeconfig changes are disabled")
+		c.handleError(w, ctx, span, renameErr,
+			"renaming cluster in kubeconfig is forbidden", http.StatusForbidden)
+
+		return nil, renameErr
+	}
+
+	stored, err := c.KubeConfigStore.GetContext(clusterName)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to find cluster", http.StatusNotFound)
+
+		return nil, err
+	}
+
+	if !stored.CanRename() {
+		renameErr := errors.New("cluster has no persistent kubeconfig origin")
+		c.handleError(w, ctx, span, renameErr, "cluster name is managed by its source", http.StatusBadRequest)
+
+		return nil, renameErr
+	}
+
+	return stored, nil
 }
 
 // findMatchingContextName checks all contexts, returning the key for whichever
@@ -3631,11 +3774,15 @@ func CheckUniqueName(contexts map[string]*api.Context, currentName string, newNa
 	return true
 }
 
+// addClusterSetupRoute registers the dynamic cluster routes on r when dynamic
+// clusters are enabled: kubeconfig parsing, adding, deleting and renaming
+// clusters.
 func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 	// Do not add the route if dynamic clusters are disabled
 	if !c.EnableDynamicClusters {
 		return
 	}
+
 	// Get stateless cluster
 	r.Handle("/parseKubeConfig", c.authenticatedHandler(
 		http.HandlerFunc(c.parseKubeConfig))).Methods("POST")
@@ -3654,9 +3801,27 @@ func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.updateClusterTags))).Methods("PUT")
 }
 
+// rejectInClusterDynamicMutation limits global dynamic-cluster management to
+// the single-user desktop deployment. In-cluster callers should use the
+// per-request stateless kubeconfig flow instead.
+func (c *HeadlampConfig) rejectInClusterDynamicMutation(w http.ResponseWriter) bool {
+	if !c.UseInCluster {
+		return false
+	}
+
+	http.Error(w, "global dynamic cluster mutations are disabled in-cluster",
+		http.StatusForbidden)
+
+	return true
+}
+
 func (c *HeadlampConfig) drainContextKey(r *http.Request, cluster string) (string, error) {
 	routeCluster := mux.Vars(r)["clusterName"]
 	if routeCluster == "" {
+		if err := validatePublicClusterName(cluster); err != nil {
+			return "", err
+		}
+
 		return cluster, nil
 	}
 
@@ -4336,7 +4501,106 @@ func (c *HeadlampConfig) handleNodeDrainStatus(w http.ResponseWriter, r *http.Re
 		nil, "handleNodeDrainStatus completed")
 }
 
-// handlerSetToken sets the authentication token in a cookie.
+// handleMultiplexerAuth tells the client how its multiplexer WebSocket for the
+// route's cluster will be authenticated. X-Headlamp-Multiplexer-Auth is
+// "backend" when the backend holds the credential, or "cookie" when a shared
+// stateless connection must be bound with the owner cookie. A stale owner
+// cookie is cleared and X-Headlamp-Multiplexer-Reconnect asks the client to
+// reconnect. It writes 401 when the cluster needs a user credential and none
+// was sent.
+//
+//nolint:funlen // Authentication transport selection and cookie issuance form one boundary.
+func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Request) {
+	cluster := mux.Vars(r)["clusterName"]
+	_, token := auth.ParseClusterAndTokenWithBaseURL(r, c.BaseURL)
+
+	if cluster == "" {
+		http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+		return
+	}
+
+	staleOwnerCookie, _ := r.Context().Value(
+		staleStatelessOwnerCookieKey{},
+	).(bool)
+	if staleOwnerCookie {
+		w.Header().Set("X-Headlamp-Multiplexer-Reconnect", "true")
+		auth.ClearMultiplexerReconnectCookie(w, r, cluster, c.BaseURL)
+	}
+
+	if requestRequiresStatelessOwnerCookie(r) {
+		sessionOwnerID := dynamicOwnerSessionID(r)
+
+		resolved, _ := r.Context().Value(
+			resolvedClusterContextKey{},
+		).(resolvedClusterContext)
+		if sessionOwnerID == "" ||
+			(resolved.context != nil && resolved.context.OwnerID != sessionOwnerID) {
+			w.Header().Set(dynamicOwnerSessionHeader, "required")
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+
+			return
+		}
+	}
+
+	if token != "" && !isBrowserCookieCredential(r) {
+		multiplexerAuth := "backend"
+		if requestRequiresStatelessOwnerCookie(r) {
+			multiplexerAuth = "cookie"
+		}
+
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", multiplexerAuth)
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	if token == "" {
+		contextKey, err := c.getContextKeyForRequest(r)
+		if err != nil {
+			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+			return
+		}
+
+		kContext, err := c.KubeConfigStore.GetContext(contextKey)
+		if err != nil || kContext.RequiresUserAuthentication() {
+			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
+			return
+		}
+
+		multiplexerAuth := "backend"
+		if requestRequiresStatelessOwnerCookie(r) {
+			multiplexerAuth = "cookie"
+		}
+
+		w.Header().Set("X-Headlamp-Multiplexer-Auth", multiplexerAuth)
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	if err := auth.SetMultiplexerTokenCookie(w, r, cluster, token, c.BaseURL, c.SessionTTL); err != nil {
+		if errors.Is(err, auth.ErrAuthenticationSessionExpired) {
+			http.Error(w, "Authentication session has expired", http.StatusUnauthorized)
+
+			return
+		}
+
+		if errors.Is(err, auth.ErrAuthenticationSessionExpiryMissing) {
+			http.Error(w, "Authentication session must be renewed", http.StatusUnauthorized)
+
+			return
+		}
+
+		http.Error(w, "Authentication token exceeds cookie storage limit", http.StatusRequestEntityTooLarge)
+
+		return
+	}
+
+	w.Header().Set("X-Headlamp-Multiplexer-Auth", "cookie")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleSetToken sets the authentication token in a cookie.
 // If the token is an empty string, the cookie is cleared.
 func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) {
 	cluster := mux.Vars(r)["clusterName"]
@@ -4365,7 +4629,46 @@ func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// A changed login must not keep the owner session or active stateless
+	// WebSockets of the previous one.
+	c.invalidateDynamicOwnerState(w, r, false, dynamicOwnerSessionID(r), "")
 	w.WriteHeader(http.StatusOK)
+}
+
+// invalidateDynamicOwnerState removes the application owner session and fences
+// active or in-flight per-client stateless multiplexer state. expireOmitted is
+// true for an OIDC callback because SameSite may hide the existing cookie.
+func (c *HeadlampConfig) invalidateDynamicOwnerState(
+	w http.ResponseWriter, r *http.Request, expireOmitted bool,
+	previousOwnerID, previousGeneration string,
+) {
+	if previousGeneration == "" {
+		previousGeneration = dynamicOwnerGeneration(r)
+	}
+
+	if previousGeneration != "" {
+		activeDynamicOwnerGenerations.remove(previousGeneration)
+	}
+
+	generation := newDynamicOwnerGeneration()
+	auth.SetDynamicOwnerGenerationCookie(
+		w, r, generation, c.BaseURL, c.SessionTTL)
+
+	if expireOmitted {
+		auth.ExpireDynamicOwnerCookie(w, r, c.BaseURL)
+	} else {
+		auth.ClearDynamicOwnerCookie(w, r, c.BaseURL)
+	}
+
+	c.invalidateDynamicOwnerConnections(previousOwnerID)
+}
+
+func (c *HeadlampConfig) invalidateDynamicOwnerConnections(ownerID string) {
+	if invalidator, ok := c.Multiplexer.(interface {
+		InvalidateStatelessConnections(string)
+	}); ok {
+		invalidator.InvalidateStatelessConnections(ownerID)
+	}
 }
 
 // clusterMetadata returns the public metadata of a context that clients receive with the

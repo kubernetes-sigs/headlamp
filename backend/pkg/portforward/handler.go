@@ -427,6 +427,10 @@ func buildPortForwardDialer(
 	}
 
 	tunnelingDialer, err := portforward.NewSPDYOverWebsocketDialer(fullURL, rConf)
+	if rConf.Dial != nil {
+		tunnelingDialer, err = newValidatedSPDYOverWebsocketDialer(fullURL, rConf)
+	}
+
 	if err != nil {
 		// WebSocket dialer not available (e.g. config conversion failed);
 		// keep SPDY-only behavior.
@@ -489,6 +493,10 @@ func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targ
 	*portforward.PortForwarder, chan struct{}, chan struct{}, *bytes.Buffer, error,
 ) {
 	roundTripper, upgrader, err := spdy.RoundTripperFor(rConf)
+	if rConf.Dial != nil {
+		roundTripper, upgrader, err = validatedSPDYRoundTripperFor(rConf)
+	}
+
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("failed to create SPDY round tripper: %w", err)
 	}

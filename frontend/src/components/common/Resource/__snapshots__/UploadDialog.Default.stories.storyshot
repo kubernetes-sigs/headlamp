@@ -86,7 +86,7 @@
             class="MuiTypography-root MuiTypography-body1 css-13gio71-MuiTypography-root"
             id="full-width-tabpanel-0-UploadFile/URL-tabs-id"
             role="tabpanel"
-            tabindex="-1"
+            tabindex="0"
           >
             <div
               class="MuiBox-root css-1v3caum"

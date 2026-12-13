@@ -17,8 +17,13 @@
 import CertificateSigningRequest from '../../../lib/k8s/certificateSigningRequest';
 import { KubeObject, Workload } from '../../../lib/k8s/cluster';
 import type CompositePodGroup from '../../../lib/k8s/compositePodGroup';
+import CronJob from '../../../lib/k8s/cronJob';
+import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../lib/k8s/pod';
 import type PodGroup from '../../../lib/k8s/podGroup';
+import type { WorkloadHealthCategory } from '../../../lib/k8s/Workload';
 import { getReadyReplicas, getTotalReplicas } from '../../../lib/util';
 import type { GraphNode } from '../graph/graphModel';
 
@@ -27,16 +32,31 @@ export type KubeObjectStatus = 'error' | 'success' | 'warning';
 const POD_GROUP_API_GROUP = 'scheduling.k8s.io';
 
 /**
+ * Resource map status for each WorkloadHealthCategory, which the Workloads overview uses
+ * too. A workload that is paused on purpose is not a problem. Nor is one that is still
+ * running, such as a Job that has not finished: the overview shows it as neutral, and a
+ * warning would flag every running Job on the map and in project health. One that is only
+ * partly ready is a warning, as for a Deployment that is not fully ready.
+ */
+const HEALTH_STATUS: Record<WorkloadHealthCategory, KubeObjectStatus> = {
+  healthy: 'success',
+  suspended: 'success',
+  transitional: 'success',
+  degraded: 'warning',
+  failed: 'error',
+};
+
+/**
  * Returns a generic status for the given Pod
  * Status is determined based on phase and conditions
  */
 function getPodStatus(pod: Pod): KubeObjectStatus {
-  const phase = pod.status.phase;
+  const phase = pod.status?.phase;
 
   if (phase === 'Failed') {
     return 'error';
   } else if (phase === 'Succeeded' || phase === 'Running') {
-    const readyCondition = pod.status.conditions.find(condition => condition.type === 'Ready');
+    const readyCondition = pod.status?.conditions?.find(condition => condition.type === 'Ready');
     if (readyCondition?.status === 'True' || phase === 'Succeeded') {
       return 'success';
     } else {
@@ -110,6 +130,18 @@ export function getStatus(w: KubeObject): KubeObjectStatus {
   if (isCompositePodGroup(w)) return getCompositePodGroupStatus(w);
 
   if (isCertificateSigningRequest(w)) return getCertificateSigningRequestStatus(w);
+
+  // These kinds have no replica counts to compare (or, for a LeaderWorkerSet, counts alone
+  // can't tell a failed set from one still coming up), so they classify their own health.
+  for (const workloadClass of [Job, CronJob, JobSet, LeaderWorkerSet]) {
+    if (workloadClass.isClassOf(w)) {
+      // The map's custom resource source lists JobSets and LeaderWorkerSets with a generic
+      // class, which has the same group and kind but no getHealth.
+      const workload =
+        w instanceof workloadClass ? w : new workloadClass(w.jsonData as any, w.cluster);
+      return HEALTH_STATUS[workload.getHealth()];
+    }
+  }
 
   if (['DaemonSet', 'ReplicaSet', 'StatefulSet', 'Deployment'].includes(w.kind)) {
     const workload = w as Workload;

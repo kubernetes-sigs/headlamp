@@ -17,17 +17,24 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestBuildHeadlampCFG(t *testing.T) {
@@ -161,7 +168,70 @@ func TestCreateHeadlampConfig_ConfiguresCacheMaxClientsets(t *testing.T) {
 
 	headlampConfig := createHeadlampConfig(conf)
 	assert.NotNil(t, headlampConfig)
-	assert.Equal(t, 128, k8cache.MaxClientsets())
+	assert.Equal(t, 128, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
+}
+
+func TestCreateHeadlampConfig_AppliesCacheMaxClientsetsToProductionCache(t *testing.T) {
+	k8cache.ResetForTesting()
+	t.Cleanup(k8cache.ResetForTesting)
+
+	headlampConfig := createHeadlampConfig(&config.Config{
+		CacheMaxClientsets: 2,
+		SessionTTL:         86400,
+	})
+	require.NotNil(t, headlampConfig.ClientsetCache)
+
+	for i := range 3 {
+		key := fmt.Sprintf("cluster-%d", i)
+		context := &kubeconfig.Context{
+			Name:        key,
+			Cluster:     &api.Cluster{Server: "https://" + key + ".example.test"},
+			AuthInfo:    &api.AuthInfo{},
+			KubeContext: &api.Context{Cluster: key},
+		}
+		_, err := headlampConfig.ClientsetCache.GetClientSet(key, context, "token")
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 2, headlampConfig.ClientsetCache.Len())
+}
+
+func TestCreateHeadlampConfig_AppliesHelmRepositoryFailureLimits(t *testing.T) {
+	type appliedLimits struct {
+		limit rate.Limit
+		burst int
+		delay time.Duration
+	}
+
+	var applied []appliedLimits
+
+	previous := applyHelmRepositoryFailureLimits
+	applyHelmRepositoryFailureLimits = func(limit rate.Limit, burst int, delay time.Duration) {
+		applied = append(applied, appliedLimits{limit: limit, burst: burst, delay: delay})
+	}
+
+	t.Cleanup(func() { applyHelmRepositoryFailureLimits = previous })
+
+	k8cache.ResetForTesting()
+	t.Cleanup(k8cache.ResetForTesting)
+
+	limitArgs := []string{
+		"go run ./cmd", "--helm-repository-failure-rate=3/h",
+		"--helm-repository-failure-burst=2", "--helm-repository-failure-delay=0",
+	}
+
+	conf, err := config.Parse(limitArgs)
+	require.NoError(t, err)
+	require.NotNil(t, createHeadlampConfig(conf))
+	assert.Empty(t, applied, "limits must not be applied while Helm is disabled")
+
+	conf, err = config.Parse(append(limitArgs, "--enable-helm"))
+	require.NoError(t, err)
+	require.NotNil(t, createHeadlampConfig(conf))
+	require.Len(t, applied, 1)
+	assert.InDelta(t, 3.0/3600, float64(applied[0].limit), 1e-12)
+	assert.Equal(t, 2, applied[0].burst)
+	assert.Zero(t, applied[0].delay)
 }
 
 func TestCreateHeadlampConfig_CacheMaxClientsetsPrecedence(t *testing.T) {
@@ -175,7 +245,7 @@ func TestCreateHeadlampConfig_CacheMaxClientsetsPrecedence(t *testing.T) {
 
 		headlampConfig := createHeadlampConfig(conf)
 		assert.NotNil(t, headlampConfig)
-		assert.Equal(t, 1024, k8cache.MaxClientsets())
+		assert.Equal(t, 1024, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
 	})
 
 	t.Run("explicit --cache-max-clientsets=256 overrides HEADLAMP_MAX_CLIENTSETS", func(t *testing.T) {
@@ -188,6 +258,31 @@ func TestCreateHeadlampConfig_CacheMaxClientsetsPrecedence(t *testing.T) {
 
 		headlampConfig := createHeadlampConfig(conf)
 		assert.NotNil(t, headlampConfig)
-		assert.Equal(t, 256, k8cache.MaxClientsets())
+		assert.Equal(t, 256, headlampConfig.ClientsetCache.MaxClientsetsForTesting())
 	})
+}
+
+func TestCreateHeadlampConfig_InitializesClientsetCache(t *testing.T) {
+	conf := &config.Config{}
+	cfg := createHeadlampConfig(conf)
+
+	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampConfig must initialize ClientsetCache")
+}
+
+func TestCreateHeadlampHandler_DefaultsNilClientsetCache(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	cfg := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+			TelemetryHandler: &telemetry.RequestHandler{},
+			Cache:            cache.New[interface{}](),
+		},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	_ = createHeadlampHandler(ctx, cfg)
+
+	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampHandler must initialize nil ClientsetCache")
 }

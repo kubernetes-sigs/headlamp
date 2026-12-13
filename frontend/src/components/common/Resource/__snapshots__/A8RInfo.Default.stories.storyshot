@@ -1,0 +1,162 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-1hdbc19"
+    >
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Description
+            :
+          </strong>
+           
+          Core payment processing service handling transactions
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Owner
+            :
+          </strong>
+           
+          Billing Team
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Chat
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://kubernetes.slack.com/messages/headlamp"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://kubernetes.slack.com/messages/headlamp
+          </a>
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Documentation
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://headlamp.dev/docs/latest/"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://headlamp.dev/docs/latest/
+          </a>
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Repository
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://github.com/kubernetes-sigs/headlamp"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://github.com/kubernetes-sigs/headlamp
+          </a>
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Logs
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://grafana.example.com/logs"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://grafana.example.com/logs
+          </a>
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Bugs
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://github.com/kubernetes-sigs/headlamp/issues"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://github.com/kubernetes-sigs/headlamp/issues
+          </a>
+        </p>
+      </div>
+      <div
+        class="MuiBox-root css-70qvj9"
+      >
+        <p
+          class="MuiTypography-root MuiTypography-body2 css-ab4e19-MuiTypography-root"
+        >
+          <strong>
+            Uptime
+            :
+          </strong>
+           
+          <a
+            class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+            href="https://status.example.com"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            https://status.example.com
+          </a>
+        </p>
+      </div>
+    </div>
+  </div>
+</body>

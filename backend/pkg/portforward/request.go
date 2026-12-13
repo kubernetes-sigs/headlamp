@@ -22,6 +22,12 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+// errMultiplePortForwardCredentials reports a port-forward request with more
+// than one Authorization header, which would make the authenticated principal
+// ambiguous.
+var errMultiplePortForwardCredentials = errors.New(
+	"exactly one authorization credential is required")
+
 func portForwardOwnerKey(contextKey string, cluster *api.Cluster, user authenticationv1.UserInfo) string {
 	authority := fmt.Sprintf("%q:%q:%t:%q:%q:%q", cluster.Server, cluster.TLSServerName,
 		cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority, cluster.CertificateAuthorityData, cluster.ProxyURL)
@@ -30,10 +36,14 @@ func portForwardOwnerKey(contextKey string, cluster *api.Cluster, user authentic
 	return fmt.Sprintf("portforward-owner:%x", sha256.Sum256([]byte(identity)))
 }
 
+// requestToken returns the bearer token authenticating r: its single
+// Authorization header, or else the login cookie for the route's cluster. It
+// returns errMultiplePortForwardCredentials for repeated headers and an error
+// for an empty one. It returns "" and no error when there is no credential.
 func requestToken(r *http.Request) (string, error) {
 	if headers, supplied := r.Header["Authorization"]; supplied {
 		if len(headers) != 1 {
-			return "", errors.New("exactly one authorization credential is required")
+			return "", errMultiplePortForwardCredentials
 		}
 
 		token := auth.BearerTokenValue(headers[0])
@@ -94,6 +104,11 @@ func requestContextUsesLocalCredentials(info *api.AuthInfo) bool {
 		info.Exec != nil || info.AuthProvider != nil)
 }
 
+// pinPortForwardAuthority returns the cluster connection settings a port
+// forward for kContext must use. With an API proxy, kContext is pinned to a
+// private copy of the proxy settings and the returned copy targets the proxy
+// URL with the proxy's TLS settings, so the owner key and the dial agree on
+// the authority actually contacted.
 func pinPortForwardAuthority(kContext *kubeconfig.Context) (*api.Cluster, error) {
 	apiProxy, err := kContext.APIProxy()
 	if err != nil {
@@ -106,11 +121,15 @@ func pinPortForwardAuthority(kContext *kubeconfig.Context) (*api.Cluster, error)
 
 	pinnedProxy := *apiProxy
 
-	if kContext.OidcConf == nil {
-		kContext.OidcConf = &kubeconfig.OidcConfig{}
-	}
+	if kContext.TrustedDynamicAPIProxy != nil {
+		kContext.TrustedDynamicAPIProxy = &pinnedProxy
+	} else {
+		if kContext.OidcConf == nil {
+			kContext.OidcConf = &kubeconfig.OidcConfig{}
+		}
 
-	kContext.OidcConf.APIProxy = &pinnedProxy
+		kContext.OidcConf.APIProxy = &pinnedProxy
+	}
 
 	authority := kContext.Cluster.DeepCopy()
 	authority.Server = pinnedProxy.URL
@@ -181,13 +200,23 @@ func preparePortForwardTrust(kContext *kubeconfig.Context, token string, allowFi
 	authority.CertificateAuthorityData = tlsConfig.CAData
 	authority.CertificateAuthority = ""
 
-	if kContext.OidcConf != nil && kContext.OidcConf.APIProxy != nil {
+	if kContext.TrustedDynamicAPIProxy != nil {
+		kContext.TrustedDynamicAPIProxy.CACert = string(tlsConfig.CAData)
+	} else if kContext.OidcConf != nil && kContext.OidcConf.APIProxy != nil {
 		kContext.OidcConf.APIProxy.CACert = string(tlsConfig.CAData)
 	}
 
 	return authority, true
 }
 
+// handleRequestContext authenticates a port-forward request for kContext and
+// then starts, stops or lists the caller's sessions, which are keyed by the
+// reviewed principal and contextKey. allowContextCredentials lets a request
+// without a token use the context's own credentials; allowLocalCredentials
+// additionally lets them be host-backed files or plugins.
+// unsafeUseServiceAccountToken permits the in-cluster service account token.
+// Malformed or repeated credentials are rejected before any session operation.
+//
 //nolint:funlen // Authentication must complete before dispatching any local session operation.
 func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
 	unsafeUseServiceAccountToken bool, contextKey string, allowContextCredentials, allowLocalCredentials bool,
@@ -198,7 +227,13 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 	token, err := requestToken(r)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "reading portforward credentials")
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+
+		status := http.StatusUnauthorized
+		if errors.Is(err, errMultiplePortForwardCredentials) {
+			status = http.StatusBadRequest
+		}
+
+		http.Error(w, "invalid credentials", status)
 
 		return
 	}

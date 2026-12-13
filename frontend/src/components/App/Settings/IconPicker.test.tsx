@@ -107,6 +107,17 @@ describe('IconPicker Component', () => {
     expect(applyButton).not.toBeDisabled();
   });
 
+  it('does not apply whitespace-only custom icons', () => {
+    renderComponent();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use custom icon' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Custom icon (Iconify)' }), {
+      target: { value: '   ' },
+    });
+
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(onSelectIcon).not.toHaveBeenCalled();
+  });
+
   it('calls onSelectIcon with custom icon value when Apply clicked', () => {
     renderComponent();
 
@@ -121,6 +132,17 @@ describe('IconPicker Component', () => {
 
     expect(onSelectIcon).toHaveBeenCalledWith('mdi:cloud-outline');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('trims surrounding whitespace from a custom icon', () => {
+    renderComponent();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use custom icon' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Custom icon (Iconify)' }), {
+      target: { value: '  mdi:cloud-outline  ' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onSelectIcon).toHaveBeenCalledWith('mdi:cloud-outline');
   });
 
   it('calls onClose when Cancel clicked', () => {

@@ -68,10 +68,13 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 
 `<area>: <description of changes>`
 
-- Both the title and the body of the commit message should not exceed
-  72 characters in length.
-  i.e. Please keep the title length under 72
-  characters, and wrap the body of the message at 72 characters.
+- Choose the area from recent commits touching the same files, not the edit
+  type. For example, root instruction changes use `AGENTS.md`, not `docs`.
+  An optional component follows the area, as in the examples below.
+- Start the description with a capitalized imperative verb (`Add`, `Fix`,
+  `Remove`) and describe the actual diff, not an older commit's change.
+- Keep the title on one physical line of at most 72 characters. Separate any
+  body with a blank line and hard-wrap it at 72 characters.
 
 - Commits should be atomic and self-contained. Divide logically separate changes
   to separate commits. This principle is best explained in the Linux Kernel
@@ -80,9 +83,13 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 - Commit messages should explain the intention, _why_ something is done. This,
   too, is best explained in [this section](https://www.kernel.org/doc/html/v4.17/process/submitting-patches.html#describe-your-changes) from the Linux
   Kernel patch submission guide.
+  A self-contained title can suffice for a simple change; add a body for
+  non-obvious intent or constraints, without inventing motivation or results.
 
 - Commit titles (the first line in a commit) should be meaningful and describe
   _what_ the commit does.
+
+- Before pushing, inspect the actual message with `git log -1 --format=%B`.
 
 - Don't add code you will change in a later commit (it makes it pointless to
   review that commit), nor create a commit to add code an earlier commit should
@@ -108,6 +115,7 @@ Use **atomic commits** to keep each commit focused on a single change. Follow th
 
 - `frontend: HomeButton: Fix so it navigates to home`
 - `backend: config: Add enable-dynamic-clusters flag`
+- `AGENTS.md: Add scoped agent guides`
 
 **Bad**
 

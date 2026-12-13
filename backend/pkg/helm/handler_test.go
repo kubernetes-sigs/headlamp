@@ -18,8 +18,12 @@ package helm //nolint:testpackage // Tests cover unexported helm release handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,6 +100,204 @@ func TestSetAndGetReleaseStatusWithError(t *testing.T) {
 	assert.Equal(t, "failed", s.Status)
 	require.NotNil(t, s.Err)
 	assert.Equal(t, "something went wrong", *s.Err)
+}
+
+func TestReleaseStatusIsolationByOwnerAuthorityAndNamespace(t *testing.T) {
+	sharedCache := newTestCache()
+	owners := []*Handler{
+		{Cache: sharedCache, actionStatusScope: "alice-cluster-a"},
+		{Cache: sharedCache, actionStatusScope: "bob-cluster-a"},
+		{Cache: sharedCache, actionStatusScope: "alice-cluster-b"},
+	}
+	namespaces := []string{"team-a", "team-b", "team-a"}
+	actions := []string{"install", "upgrade", "rollback", "uninstall"}
+
+	for _, action := range actions {
+		t.Run(action, func(t *testing.T) {
+			expected := []string{processing, failed, success}
+
+			errs := make(chan error, len(owners))
+			for i := range owners {
+				i := i
+				go func() {
+					statusErr := map[int]error{1: fmt.Errorf("%s bob failed", action)}[i]
+					errs <- owners[i].setReleaseStatusForNamespace(
+						action, namespaces[i], "same-release", expected[i], statusErr,
+					)
+				}()
+			}
+
+			for range owners {
+				require.NoError(t, <-errs)
+			}
+
+			for i, owner := range owners {
+				status, err := owner.getReleaseStatusForNamespace(
+					action, namespaces[i], "same-release",
+				)
+				require.NoError(t, err)
+				assert.Equal(t, expected[i], status.Status)
+
+				if i == 1 {
+					require.NotNil(t, status.Err)
+					assert.Contains(t, *status.Err, action+" bob failed")
+				}
+			}
+		})
+	}
+
+	for _, action := range actions {
+		_, err := owners[0].getReleaseStatusForNamespace(action, "team-c", "same-release")
+		assert.Error(t, err)
+	}
+}
+
+func TestActionStatusAliasResolvesLatestNamespace(t *testing.T) {
+	h := &Handler{Cache: newTestCache(), actionStatusScope: "alice-cluster"}
+	require.NoError(t, h.setReleaseStatusForNamespace("install", "team-a", "release", success, nil))
+
+	namespace, err := h.actionStatusNamespace("install", "release")
+	require.NoError(t, err)
+	assert.Equal(t, "team-a", namespace)
+
+	setAlias := func(namespaces map[string]time.Time) {
+		t.Helper()
+		require.NoError(t, h.Cache.SetWithTTL(
+			context.Background(),
+			h.actionStatusAliasKey("install", "release"),
+			actionStatusAlias{Namespaces: namespaces},
+			statusCacheTimeout,
+		))
+	}
+
+	now := time.Now()
+	setAlias(map[string]time.Time{
+		"team-a": now.Add(time.Minute),
+		"team-b": now.Add(2 * time.Minute),
+	})
+
+	namespace, err = h.actionStatusNamespace("install", "release")
+	require.NoError(t, err)
+	assert.Equal(t, "team-b", namespace)
+
+	setAlias(map[string]time.Time{
+		"team-a": now.Add(time.Minute),
+		"team-c": now.Add(2 * time.Minute),
+		"team-b": now.Add(2 * time.Minute),
+	})
+
+	// Map iteration order varies between reads, so repeat the tied lookup.
+	for range 16 {
+		namespace, err = h.actionStatusNamespace("install", "release")
+		require.NoError(t, err)
+		assert.Equal(t, "team-b", namespace)
+	}
+
+	setAlias(map[string]time.Time{
+		"team-a": now.Add(time.Minute),
+		"team-b": now.Add(-time.Second),
+	})
+
+	namespace, err = h.actionStatusNamespace("install", "release")
+	require.NoError(t, err)
+	assert.Equal(t, "team-a", namespace)
+
+	setAlias(map[string]time.Time{"team-a": now.Add(-time.Second)})
+
+	_, err = h.actionStatusNamespace("install", "release")
+	require.Error(t, err)
+}
+
+func TestActionStatusAliasPrunesAndBoundsNamespaceCandidates(t *testing.T) { //nolint:funlen // alias lifecycle table.
+	t.Run("prunes expired candidates", func(t *testing.T) {
+		h := &Handler{Cache: newTestCache(), actionStatusScope: "alice-cluster"}
+		require.NoError(t, h.setReleaseStatusForNamespace("install", "old", "release", success, nil))
+
+		value, err := h.Cache.Get(context.Background(), h.actionStatusAliasKey("install", "release"))
+		require.NoError(t, err)
+		data, err := json.Marshal(value)
+		require.NoError(t, err)
+
+		var alias actionStatusAlias
+		require.NoError(t, json.Unmarshal(data, &alias))
+		alias.Namespaces["old"] = time.Now().Add(-time.Second)
+		require.NoError(t, h.Cache.SetWithTTL(
+			context.Background(),
+			h.actionStatusAliasKey("install", "release"),
+			alias,
+			statusCacheTimeout,
+		))
+
+		require.NoError(t, h.setReleaseStatusForNamespace("install", "current", "release", success, nil))
+		aliasValue, err := h.readActionStatusAlias("install", "release")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]time.Time{"current": aliasValue.Namespaces["current"]}, aliasValue.Namespaces)
+	})
+
+	t.Run("marks exhausted alias ambiguous", func(t *testing.T) {
+		h := &Handler{Cache: newTestCache(), actionStatusScope: "alice-cluster"}
+		for i := range maxActionStatusNamespaces + 1 {
+			require.NoError(t, h.setReleaseStatusForNamespace(
+				"install",
+				fmt.Sprintf("namespace-%02d", i),
+				"release",
+				success,
+				nil,
+			))
+		}
+
+		alias, err := h.readActionStatusAlias("install", "release")
+		require.NoError(t, err)
+		assert.Len(t, alias.Namespaces, maxActionStatusNamespaces)
+		assert.True(t, alias.Overflow)
+		assert.True(t, alias.OverflowUntil.After(time.Now()))
+
+		_, err = h.actionStatusNamespace("install", "release")
+		require.Error(t, err)
+
+		alias.Namespaces = map[string]time.Time{
+			"survivor": time.Now().Add(statusCacheTimeout),
+		}
+		alias.OverflowUntil = time.Now().Add(-time.Second)
+		require.NoError(t, h.Cache.SetWithTTL(
+			context.Background(),
+			h.actionStatusAliasKey("install", "release"),
+			alias,
+			statusCacheTimeout,
+		))
+
+		namespace, err := h.actionStatusNamespace("install", "release")
+		require.NoError(t, err)
+		assert.Equal(t, "survivor", namespace)
+	})
+
+	t.Run("rejects oversized namespace", func(t *testing.T) {
+		h := &Handler{Cache: newTestCache(), actionStatusScope: "alice-cluster"}
+		err := h.setReleaseStatusForNamespace(
+			"install",
+			strings.Repeat("x", maxActionStatusNamespaceLength+1),
+			"release",
+			success,
+			nil,
+		)
+		assert.ErrorContains(t, err, "namespace is longer")
+	})
+}
+
+func TestForAuthorityScopesUsernameLessActionStatus(t *testing.T) {
+	base := &Handler{Cache: newTestCache()}
+	clusterA := base.ForAuthority("cluster-a")
+	clusterB := base.ForAuthority("cluster-b")
+
+	require.NoError(t, clusterA.setReleaseStatusForNamespace(
+		"install", "default", "release", success, nil,
+	))
+	status, err := clusterA.getReleaseStatusForNamespace("install", "default", "release")
+	require.NoError(t, err)
+	assert.Equal(t, success, status.Status)
+
+	_, err = clusterB.getReleaseStatusForNamespace("install", "default", "release")
+	require.Error(t, err)
 }
 
 func TestGetReleaseStatusCacheMiss(t *testing.T) {
@@ -273,7 +475,7 @@ func TestGetReleaseStatusUnmarshalError(t *testing.T) {
 	h, err := NewHandler(c)
 	require.NoError(t, err)
 
-	key := "helm_install_badrelease"
+	key := h.releaseStatusKey("install", "", "badrelease")
 	err = c.SetWithTTL(context.Background(), key, "this-is-not-a-stat-struct", statusCacheTimeout)
 	require.NoError(t, err)
 

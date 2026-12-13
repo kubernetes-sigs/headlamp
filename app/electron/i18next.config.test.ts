@@ -23,4 +23,12 @@ describe('electron i18n', () => {
 
     expect(i18n.t('File')).not.toBe('File');
   });
+
+  it('formats dates with the locale', () => {
+    const date = new Date(Date.UTC(2024, 0, 2));
+
+    expect(i18n.t('{{date, date}}', { date, lng: 'de' })).toBe(
+      new Intl.DateTimeFormat('de').format(date)
+    );
+  });
 });

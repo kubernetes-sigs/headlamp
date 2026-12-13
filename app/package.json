@@ -10,9 +10,11 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "postinstall": "npm --prefix ../plugins/pluginctl ci --include=dev --ignore-scripts && npm --prefix ../plugins/pluginctl run build",
     "prebuild": "npm run electron:install",
     "build": "npm run copy-icons && npm run copy-plugins && npm run compile-electron && electron-builder --config electron-builder.config.ts --dir --publish never",
     "compile-electron": "node scripts/build-electron.js",
+    "precompile-electron": "npm --prefix ../plugins/pluginctl run build",
     "copy-icons": "mkdirp build/icons && copyfiles -f ../frontend/build/*.png ../frontend/build/*.ico ../frontend/build/*.icns ../frontend/build/*.svg build/icons",
     "copy-plugins": "npx --no-install shx rm -rf build/.plugins && mkdirp build/.plugins && copyfiles ../.plugins build/.plugins",
     "predev": "npm run electron:install",
@@ -38,6 +40,7 @@
     "star": "node scripts/start.js --star",
     "pretest": "npm run electron:install",
     "test": "vitest run",
+    "test:plugin-management-coverage": "vitest run electron/runCmd.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/runCmd.ts --coverage.thresholds.branches=90",
     "test:backend-token-coverage": "vitest run electron/backendToken.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/backendToken.ts --coverage.thresholds.branches=80",
     "pretest:oauth-coverage": "npm run electron:install",
     "test:oauth-coverage": "vitest run electron/oauthProvider.test.ts electron/protocolHandler.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/oauthProvider.ts --coverage.include=electron/protocolHandler.ts --coverage.thresholds.branches=80",
@@ -201,6 +204,7 @@
   "prettier": "@headlamp-k8s/eslint-config/prettier-config",
   "devDependencies": {
     "@headlamp-k8s/eslint-config": "^0.6.0",
+    "@headlamp-k8s/pluginctl": "file:../plugins/pluginctl",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.14.0",
     "@types/semver": "^7.7.0",
@@ -228,7 +232,9 @@
     "hono": "4.13.16",
     "@peculiar/asn1-schema": "2.8.0",
     "@langchain/langgraph-sdk": "1.9.29",
-    "@langchain/langgraph-checkpoint": "1.1.3"
+    "@langchain/langgraph-checkpoint": "1.1.3",
+    "zod": "4.6.7",
+    "i18next": "$i18next"
   },
   "dependencies": {
     "@langchain/core": "1.2.7",
@@ -241,11 +247,11 @@
     "electron-wix-msi": "^5.1.3",
     "find-process": "^1.4.10",
     "glob": "^14.0.2",
-    "i18next": "^23.12.1",
+    "i18next": "^26.3.4",
     "mkdirp": "^3.0.1",
     "nock": "^14.0.5",
     "shx": "^0.4.0",
-    "tar": "^7.5.11",
+    "tar": "^8.0.4",
     "yaml": "^2.6.1",
     "yargs": "^17.7.2"
   },

@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +130,105 @@ func deleteClusterTestRequest(c *HeadlampConfig, name string, query url.Values) 
 	c.deleteCluster(w, req)
 
 	return w
+}
+
+// renameClusterTestRequest sends a rename of cluster name to "renamed" through
+// c and returns the response.
+func renameClusterTestRequest(t *testing.T, c *HeadlampConfig, name string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req, err := makeJSONReq(http.MethodPut, "/cluster/"+name, RenameClusterRequest{
+		NewClusterName: "renamed",
+		Source:         kubeConfigSource,
+	})
+	require.NoError(t, err)
+
+	req = mux.SetURLVars(req, map[string]string{"name": name})
+
+	w := httptest.NewRecorder()
+	c.renameCluster(w, req)
+
+	return w
+}
+
+func TestRenameClusterKubeconfigChangesPolicy(t *testing.T) {
+	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	before := readClusterDeletionConfig(t, configPath)
+
+	c.AllowKubeconfigChanges = false
+	denied := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
+	assert.Equal(t, before, readClusterDeletionConfig(t, configPath))
+
+	_, err := c.KubeConfigStore.GetContext(name)
+	require.NoError(t, err, "denied rename must preserve the registered context")
+
+	c.AllowKubeconfigChanges = true
+	allowed := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusCreated, allowed.Code, allowed.Body.String())
+
+	_, err = c.KubeConfigStore.GetContext("renamed")
+	require.NoError(t, err, "allowed rename must publish the new name")
+}
+
+func TestRenameClusterUsesRegisteredKubeconfigOrigin(t *testing.T) {
+	c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	c.KubeConfigPath = outsidePath
+	outsideBefore := readClusterDeletionConfig(t, outsidePath)
+
+	registered := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusCreated, registered.Code, registered.Body.String())
+	assert.Equal(t, outsideBefore, readClusterDeletionConfig(t, outsidePath))
+
+	config, err := clientcmd.LoadFromFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, config.Contexts, "selected")
+	info, err := MarshalCustomObject(config.Contexts["selected"].Extensions["headlamp_info"], "selected")
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", info.CustomName)
+
+	unregistered := renameClusterTestRequest(t, c, "victim")
+	require.Equal(t, http.StatusNotFound, unregistered.Code, unregistered.Body.String())
+	assert.Equal(t, outsideBefore, readClusterDeletionConfig(t, outsidePath),
+		"request Source must not select a file for an unregistered context")
+}
+
+func TestRenameClusterRejectsStalePublication(t *testing.T) {
+	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	stored, err := c.KubeConfigStore.GetContext(name)
+	require.NoError(t, err)
+
+	rename := func(newName string, expected *kubeconfig.Context) error {
+		return kubeconfig.ModifyConfigFile(configPath, func(config *api.Config) error {
+			return updateHeadlampInfo(
+				config.Contexts["selected"],
+				map[string]interface{}{"customName": newName},
+			)
+		}, func(config *api.Config) error {
+			return errors.Join(c.updateCustomContextToCache(
+				config, name, "selected", expected,
+			)...)
+		})
+	}
+
+	require.NoError(t, rename("first", stored))
+
+	_, err = c.KubeConfigStore.GetContext("first")
+	require.NoError(t, err)
+
+	err = rename("stale", stored)
+	require.Error(t, err)
+
+	config, err := clientcmd.LoadFromFile(configPath)
+	require.NoError(t, err)
+	info, err := MarshalCustomObject(config.Contexts["selected"].Extensions["headlamp_info"], "selected")
+	require.NoError(t, err)
+	assert.Equal(t, "first", info.CustomName, "failed publication must roll back the file")
+
+	_, err = c.KubeConfigStore.GetContext("stale")
+	require.Error(t, err)
+	_, err = c.KubeConfigStore.GetContext(name)
+	require.Error(t, err)
 }
 
 func TestDeleteClusterUsesPersistentOrigin(t *testing.T) {

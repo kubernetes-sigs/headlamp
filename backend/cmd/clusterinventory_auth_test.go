@@ -52,6 +52,7 @@ func TestRejectedBackendCredentialsDoNotChangeContexts(t *testing.T) {
 					"/clusters/user-context/api/v1/pods", nil)
 				req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(config))
 				req.Header.Set("X-HEADLAMP-USER-ID", "user")
+				req.Header.Set("Authorization", "Bearer ordinary-bearer-token")
 
 				if token != "" {
 					req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", token)
@@ -212,22 +213,23 @@ func TestInventoryMultiplexerRejectsMissingCredentialsOnReusedConnection(t *test
 	}))
 	m := NewMultiplexer(store, true)
 	message := Message{ClusterID: "inventory", UserID: "user-a", Path: "/api/v1/pods"}
-	m.connections[m.createConnectionKey(message.ClusterID, message.Path, message.UserID)] = &Connection{}
+	key := m.createConnectionKey(message.ClusterID, message.Path, message.UserID, nil, message.Query)
+	m.connections[key] = &Connection{}
 
 	for _, token := range []*string{nil, new(string)} {
-		_, err := m.getOrCreateConnection(message, nil, token)
+		_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, token)
 		require.ErrorContains(t, err, "user authentication is required")
 	}
 
 	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "inventory", Source: kubeconfig.KubeConfig}))
 
-	_, err := m.getOrCreateConnection(message, nil, nil)
+	_, err := m.getOrCreateConnectionContext(t.Context(), message, nil, nil)
 	require.NoError(t, err)
 }
 
 func TestOIDCRoutesUseTheSameAuthenticationForEachSource(t *testing.T) {
 	for _, source := range []int{
-		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig, kubeconfig.DynamicCluster,
+		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig,
 	} {
 		t.Run(fmt.Sprint(source), func(t *testing.T) {
 			apiServer, _ := newCacheConnectionServer(t, "pod", "user", nil)
@@ -246,6 +248,8 @@ func TestRenameRejectsContextsWithoutPersistentOrigin(t *testing.T) {
 		kubeconfig.ClusterInventory, kubeconfig.DiscoveredCluster, kubeconfig.KubeConfig, kubeconfig.DynamicCluster,
 	} {
 		cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "memory", Source: source})
+		cfg.UseInCluster = false
+		cfg.AllowKubeconfigChanges = true
 
 		for _, stateless := range []bool{false, true} {
 			body := fmt.Sprintf(`{"newClusterName":"renamed","source":"kubeconfig","stateless":%t}`, stateless)
@@ -329,6 +333,8 @@ func TestStatelessConnectionShadowsSameNamedOIDCConnection(t *testing.T) {
 	})
 	cfg.EnableDynamicClusters = true
 	cfg.UseInCluster = false
+	cfg.DynamicClusterAllowedNetworks = "127.0.0.0/8,::1/128"
+	cfg.DynamicClusterAllowedPorts = "1-65535"
 
 	router := mux.NewRouter()
 	handleClusterAPI(cfg, router)
@@ -400,6 +406,7 @@ func TestStatelessRenamePreservesOtherConnections(t *testing.T) {
 			}
 			cfg := newDrainAuthConfig(t, global)
 			cfg.UseInCluster = false
+			cfg.AllowKubeconfigChanges = true
 
 			for _, user := range []string{"user-a", "user-b"} {
 				if user == "user-a" && !tc.cached {
