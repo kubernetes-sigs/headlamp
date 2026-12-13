@@ -424,11 +424,13 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 
 		_, err = os.Stat(packageJSONPath)
 		if err != nil {
-			// Only log if it's not a "does not exist" error (which is expected during deletion)
-			if !os.IsNotExist(err) {
+			if os.IsNotExist(err) {
 				logger.Log(logger.LevelInfo, map[string]string{"packageJSONPath": packageJSONPath},
-					err, `Not including plugin path, package.json not found.
+					err, `package.json not found, falling back to folder name.
 				Please run 'headlamp-plugin extract' again with headlamp-plugin >= 0.6.0`)
+			} else {
+				logger.Log(logger.LevelInfo, map[string]string{"packageJSONPath": packageJSONPath},
+					err, "Error checking package.json, falling back to folder name")
 			}
 		}
 
