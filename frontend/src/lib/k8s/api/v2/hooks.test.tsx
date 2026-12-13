@@ -2038,4 +2038,43 @@ describe('useKubeObject watch wiring', () => {
       expect(lastCall.connections[0]?.url).not.toContain('metadata.name%3Dpod-a');
     });
   });
+
+  it('does not log a missing queryFn error when object-watch queries are refetched', async () => {
+    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    mockClusterFetch.mockResolvedValue(
+      mockJsonResponse({
+        apiVersion: 'v1',
+        kind: 'Pod',
+        metadata: { name: 'pod-a', namespace: 'my-ns', resourceVersion: '42' },
+      })
+    );
+
+    const client = new QueryClient();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      renderHook(
+        () =>
+          useKubeObject({
+            kubeObjectClass: MockPod,
+            name: 'pod-a',
+            namespace: 'my-ns',
+            cluster: 'test',
+          }),
+        { wrapper: createWrapper(client) }
+      );
+
+      await waitFor(() => {
+        expect(client.getQueryCache().findAll({ queryKey: ['object-watch'] })).toHaveLength(1);
+      });
+
+      await client.refetchQueries({ queryKey: ['object-watch'] });
+
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('No queryFn was passed as an option')
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
