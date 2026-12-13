@@ -577,6 +577,25 @@ describe('environment variable resolution', () => {
     }
   });
 
+  it('resolves an omitted request to zero without an error', () => {
+    const bare: KubeContainer = { name: 'app', image: 'busybox', imagePullPolicy: 'IfNotPresent' };
+    const barePod: KubePod = { ...pod, spec: { containers: [bare], nodeName: 'node-1' } };
+    const variables = buildEnvironmentVariables(
+      [
+        { name: 'CPU_REQUEST', type: 'resourceField', resource: 'requests.cpu' },
+        { name: 'MEMORY_REQUEST', type: 'resourceField', resource: 'requests.memory' },
+      ],
+      new Map(),
+      new Map(),
+      barePod,
+      bare,
+      '2025-01-02T00:00:00Z'
+    );
+    expect(variables.map(({ key, value, isError }) => ({ key, value, isError }))).toEqual([
+      { key: 'CPU_REQUEST', value: '0', isError: false },
+      { key: 'MEMORY_REQUEST', value: '0', isError: false },
+    ]);
+  });
   it('reports missing containers and missing requested resources rather than displaying zero', () => {
     const variables = build([
       { name: 'CONTAINER', type: 'resourceField', resource: 'requests.cpu', containerName: 'gone' },

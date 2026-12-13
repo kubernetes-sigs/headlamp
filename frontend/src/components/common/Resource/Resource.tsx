@@ -1112,11 +1112,14 @@ export function buildEnvironmentVariables(
             targetContainer.resources?.[category as 'requests' | 'limits']?.[
               type as 'cpu' | 'memory'
             ];
-          if (!resourceValue) {
+          if (!resourceValue && category === 'requests') {
+            // An omitted request is a valid zero quantity, as resolved by the kubelet.
+            value = '0';
+          } else if (!resourceValue) {
             throw new Error(`Resource ${resourceType} not found for container ${containerName}`);
+          } else {
+            value = `${ceil(divideK8sResources(resourceValue, divisor, type as 'cpu' | 'memory'))}`;
           }
-
-          value = `${ceil(divideK8sResources(resourceValue, divisor, type as 'cpu' | 'memory'))}`;
         } catch (err) {
           isError = true;
           if (err instanceof Error) {
