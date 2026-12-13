@@ -338,20 +338,18 @@ export default function PortForwardingList() {
             accessorFn: portforward => portforward.port,
             Cell: ({ row }) => {
               const portforward = row.original;
+              const isRunning = portforward.status === PORT_FORWARD_RUNNING_STATUS;
               return (
                 <Box display={'flex'} alignItems="center">
+                  {/* Only a running forward gets an href: without one, the
+                      link is left out of the tab order, like a disabled one. */}
                   <MuiLink
-                    onClick={() => {
-                      window.open(
-                        `http://localhost:${portforward.port}`,
-                        '_blank',
-                        'noopener,noreferrer'
-                      );
-                    }}
+                    href={isRunning ? `http://localhost:${portforward.port}` : undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     sx={theme =>
-                      portforward.status === PORT_FORWARD_RUNNING_STATUS
+                      isRunning
                         ? {
-                            cursor: 'pointer',
                             marginRight: theme.spacing(1),
                           }
                         : {
