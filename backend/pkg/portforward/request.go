@@ -273,6 +273,18 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 			return
 		}
 
+		// Dynamic destinations are selected by the caller (and, in shared mode, scoped by an
+		// independently authenticated owner). Never attach the trusted Headlamp login
+		// credential requestToken just read -- from this request's own Authorization header or
+		// its browser-wide cluster cookie -- to that untrusted authority: matching
+		// normalizeClusterCredentials' first case for the cluster API proxy, which this
+		// package's own credential resolution does not otherwise share. Treating it the same as
+		// no token presented lets the checks below apply their usual requirements.
+		if kContext.Source == kubeconfig.DynamicCluster && kContext.SharedDynamicCluster &&
+			!kContext.ForwardRequestCredentials {
+			token = ""
+		}
+
 		if token == "" && (!allowContextCredentials || kContext.RequiresUserAuthentication()) {
 			logger.Log(logger.LevelWarn, nil, nil, "portforward context requires request credentials")
 			http.Error(w, "authentication required", http.StatusUnauthorized)

@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -397,6 +399,53 @@ func TestPortForwardRejectsURLCredentialsWithRequestToken(t *testing.T) {
 		t.Fatal("a request token stopped the URL-authenticated session")
 	default:
 	}
+}
+
+// TestPortForwardSharedDynamicClusterNeverForwardsRequestCredential locks in a fix for a gap
+// where a caller's trusted Headlamp login (its Authorization header or browser-wide cluster
+// cookie) could reach a shared dynamic destination that has not been granted
+// ForwardRequestCredentials: this package's own credential resolution (requestToken) did not
+// share normalizeClusterCredentials' same check for the cluster API proxy (see
+// backend/cmd/headlamp.go's applyClusterRequestAuthorization), so nothing stopped it here.
+func TestPortForwardSharedDynamicClusterNeverForwardsRequestCredential(t *testing.T) {
+	var sawAuthorization string
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuthorization = r.Header.Get("Authorization")
+
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+			`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(upstream.Close)
+
+	kContext := &kubeconfig.Context{
+		Name:                 "dynamic",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Cluster:              &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true},
+		KubeContext:          &api.Context{Cluster: "dynamic", AuthInfo: "dynamic"},
+		AuthInfo:             &api.AuthInfo{Token: "connection-token"},
+		DynamicClusterAllowances: networkpolicy.Allowances{
+			Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+			Ports:    []networkpolicy.PortRange{{First: 1, Last: 65535}},
+		},
+	}
+
+	sessions := cache.New[interface{}]()
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portforward/list", nil)
+	request = mux.SetURLVars(request, map[string]string{"clusterName": "dynamic"})
+	request.Header.Set("Authorization", "Bearer trusted-login-token")
+
+	response := httptest.NewRecorder()
+	RequestHandlerWithContext(kContext, sessions, false, nil, false, "dynamic", response, request)
+
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "Bearer connection-token", sawAuthorization)
+	require.NotContains(t, sawAuthorization, "trusted-login-token")
 }
 
 //nolint:funlen // Verifies client-go's scheme-less credentials and IP normalization through real HTTP requests.

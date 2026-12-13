@@ -3415,6 +3415,12 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		// the leak).
 		r.Header.Del("Cookie")
 
+		// KUBECONFIG is Headlamp's own header for a caller-supplied dynamic-cluster kubeconfig
+		// (see getContextKeyForRequest/resolveStatelessRequestContext, which already consumed it
+		// above to resolve kContext): an internal routing header, never one the upstream API
+		// server itself should see.
+		r.Header.Del("KUBECONFIG")
+
 		clearConfiguredProxyTokenHeader(r, c.ProxyAuthTokenHeader)
 
 		plugins.HandlePluginReload(c.Cache, w)
@@ -3435,13 +3441,23 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 }
 
 // applyClusterRequestAuthorization sets the credential that authorizes r against the cluster --
-// the service account's own, an impersonated identity, or the caller's bearer/cookie token, in
+// never the caller's trusted login for an untrusted shared dynamic destination, the service
+// account's own, an impersonated identity, or otherwise the caller's bearer/cookie token, in
 // that order of precedence -- and returns the (possibly replaced, for the impersonation case)
 // request together with a cancel func the caller must always defer, even when it is a no-op.
 func (c *HeadlampConfig) applyClusterRequestAuthorization(
 	r *http.Request, kContext *kubeconfig.Context, impersonation *kubeconfig.Impersonation,
 ) (*http.Request, context.CancelFunc) {
 	switch {
+	case c.UseInCluster && kContext != nil && kContext.Source == kubeconfig.DynamicCluster &&
+		kContext.SharedDynamicCluster && !kContext.ForwardRequestCredentials:
+		// Dynamic destinations are selected by the caller (and, in shared mode, scoped by an
+		// independently authenticated owner). Never attach the trusted Headlamp login
+		// credential to that untrusted authority -- matching normalizeClusterCredentials' own
+		// first case, which this handler's own credential selection does not otherwise share.
+		clearRequestAuthorization(r)
+
+		return r, func() {}
 	case c.shouldUseUnsafeServiceAccountTokenForContext(kContext):
 		// The service account credential is used, so a client must not add its own identity.
 		clearRequestAuthorization(r)
