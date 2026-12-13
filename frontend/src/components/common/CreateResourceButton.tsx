@@ -20,6 +20,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelectedClusters } from '../../lib/k8s';
 import { KubeObjectClass } from '../../lib/k8s/cluster';
+import { SelectedClustersContext } from '../../lib/k8s/SelectedClustersContext';
 import { Activity } from '../activity/Activity';
 import ActionButton from '../common/ActionButton';
 import { AuthVisible } from '../common/Resource';
@@ -77,30 +78,35 @@ function CreateResourceActivityContent(props: {
       : undefined;
 
   return (
-    <EditorDialog
-      noDialog
-      item={item}
-      open
-      setOpen={() => {}}
-      onClose={onClose}
-      cluster={cluster}
-      saveLabel={t('translation|Apply')}
-      errorMessage={errorMessage}
-      onEditorChanged={handleEditorChanged}
-      treatItemChangesAsEdits
-      title={t('translation|Create {{ name }}', { name })}
-      aria-label={t('translation|Create {{ name }}', { name })}
-      formInvalid={FormComponent ? !formValid : false}
-      formContent={
-        FormComponent ? (
-          <FormComponent
-            resource={formResource}
-            onChange={handleFormChange}
-            onValidChange={setFormValid}
-          />
-        ) : undefined
-      }
-    />
+    // Form fields such as the namespace picker use the selected clusters for their lists.
+    // The provider is rendered here and not in the activity content, because the store
+    // freezes that content and React needs to write to the context object.
+    <SelectedClustersContext.Provider value={cluster ? [cluster] : undefined}>
+      <EditorDialog
+        noDialog
+        item={item}
+        open
+        setOpen={() => {}}
+        onClose={onClose}
+        cluster={cluster}
+        saveLabel={t('translation|Apply')}
+        errorMessage={errorMessage}
+        onEditorChanged={handleEditorChanged}
+        treatItemChangesAsEdits
+        title={t('translation|Create {{ name }}', { name })}
+        aria-label={t('translation|Create {{ name }}', { name })}
+        formInvalid={FormComponent ? !formValid : false}
+        formContent={
+          FormComponent ? (
+            <FormComponent
+              resource={formResource}
+              onChange={handleFormChange}
+              onValidChange={setFormValid}
+            />
+          ) : undefined
+        }
+      />
+    </SelectedClustersContext.Provider>
   );
 }
 
@@ -114,7 +120,8 @@ export function CreateResourceButton(props: CreateResourceButtonProps) {
   const targetCluster = cluster ?? clusters[0];
 
   const name = resourceName ?? resourceClass.kind;
-  const activityId = 'create-resource-' + resourceClass.apiName;
+  // Reopening an activity restores its draft, so keep one per resource and cluster.
+  const activityId = `create-resource-${resourceClass.apiName}:${targetCluster ?? ''}`;
   const label = t('translation|Create {{ name }}', { name });
 
   const openActivity = () => {
@@ -128,7 +135,7 @@ export function CreateResourceButton(props: CreateResourceButtonProps) {
         <CreateResourceActivityContent
           resourceClass={resourceClass}
           name={name}
-          cluster={cluster}
+          cluster={targetCluster}
           onClose={() => Activity.close(activityId)}
         />
       ),
@@ -136,7 +143,7 @@ export function CreateResourceButton(props: CreateResourceButtonProps) {
   };
 
   return (
-    <AuthVisible item={resourceClass} authVerb="create" cluster={cluster}>
+    <AuthVisible item={resourceClass} authVerb="create" cluster={targetCluster}>
       {variant === 'labeled' ? (
         <Button
           onClick={openActivity}
