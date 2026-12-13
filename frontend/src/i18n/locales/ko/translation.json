@@ -357,6 +357,7 @@
   "Duplicate tag keys: {{ keys }}. Each key can only be used once.": "",
   "Duration": "기간",
   "Edit": "편집",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Edit tags": "",
   "Edit: {{ itemName }}": "편집: {{ itemName }}",
   "Editor": "에디터",

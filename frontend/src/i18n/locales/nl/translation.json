@@ -357,6 +357,7 @@
   "Duplicate tag keys: {{ keys }}. Each key can only be used once.": "",
   "Duration": "Duur",
   "Edit": "Bewerken",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Edit tags": "",
   "Edit: {{ itemName }}": "Bewerken: {{ itemName }}",
   "Editor": "Editor",

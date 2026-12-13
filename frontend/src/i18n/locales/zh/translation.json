@@ -357,6 +357,7 @@
   "Duplicate tag keys: {{ keys }}. Each key can only be used once.": "",
   "Duration": "持续时间",
   "Edit": "编辑",
+  "Edit one resource at a time. To apply multiple resources, use Create / Apply.": "",
   "Edit tags": "",
   "Edit: {{ itemName }}": "编辑：{{ itemName }}",
   "Editor": "编辑器",

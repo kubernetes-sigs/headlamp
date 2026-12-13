@@ -82,7 +82,7 @@ vi.mock('./ViewButton', () => ({
 vi.mock('./EditorDialog', () => ({
   default: (props: any) => {
     return (
-      <div data-testid="editor-dialog">
+      <div data-testid="editor-dialog" data-single-resource={props.singleResource}>
         <span data-testid="editor-rv">{props.item?.metadata?.resourceVersion}</span>
         {props.errorMessage && <span data-testid="editor-error">{props.errorMessage}</span>}
         <button
@@ -444,6 +444,8 @@ describe('EditButton', () => {
 
     const launchArg = mockActivityLaunch.mock.calls[0][0];
     render(<TestContext>{launchArg.content}</TestContext>);
+
+    expect(screen.getByTestId('editor-dialog')).toHaveAttribute('data-single-resource', 'true');
 
     // Successful save
     fireEvent.click(screen.getByTestId('editor-save'));
