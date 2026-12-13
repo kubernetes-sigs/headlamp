@@ -17,8 +17,12 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -285,4 +289,173 @@ func TestCreateHeadlampHandler_DefaultsNilClientsetCache(t *testing.T) {
 	_ = createHeadlampHandler(ctx, cfg)
 
 	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampHandler must initialize nil ClientsetCache")
+}
+
+func TestBuildHeadlampCFGServerIdleTimeout(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+
+	conf, err := config.Parse([]string{"go run ./cmd", "--server-idle-timeout=650s"})
+	require.NoError(t, err)
+
+	headlampCFG := buildHeadlampCFG(conf, store)
+	assert.Equal(t, 650*time.Second, headlampCFG.ServerIdleTimeout)
+	assert.True(t, headlampCFG.ServerIdleTimeoutExplicit)
+
+	zeroConf, err := config.Parse([]string{"go run ./cmd", "--server-idle-timeout=0"})
+	require.NoError(t, err)
+
+	zeroCFG := buildHeadlampCFG(zeroConf, store)
+	assert.Zero(t, zeroCFG.ServerIdleTimeout)
+	assert.True(t, zeroCFG.ServerIdleTimeoutExplicit)
+
+	headlampCfg := createHeadlampConfig(conf)
+	assert.Equal(t, 650*time.Second, headlampCfg.ServerIdleTimeout)
+	assert.True(t, headlampCfg.ServerIdleTimeoutExplicit)
+}
+
+func newIdleTimeoutTestConfig(timeout time.Duration, explicit bool) *HeadlampConfig {
+	return &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				ServerIdleTimeout:         timeout,
+				ServerIdleTimeoutExplicit: explicit,
+			},
+		},
+	}
+}
+
+func TestNewHTTPServer_AppliesIdleTimeout(t *testing.T) {
+	handler := http.NewServeMux()
+
+	tests := []struct {
+		name string
+		cfg  *HeadlampConfig
+		want time.Duration
+	}{
+		{name: "nil config preserves default idle timeout", cfg: nil, want: serverIdleTimeout},
+		{
+			name: "zero-value HeadlampCFG without explicit flag preserves default idle timeout",
+			cfg:  newIdleTimeoutTestConfig(0, false),
+			want: serverIdleTimeout,
+		},
+		{
+			name: "negative direct struct timeout falls back to safe default",
+			cfg:  newIdleTimeoutTestConfig(-5*time.Second, true),
+			want: serverIdleTimeout,
+		},
+		{
+			name: "positive configured idle timeout is applied",
+			cfg:  newIdleTimeoutTestConfig(650*time.Second, true),
+			want: 650 * time.Second,
+		},
+		{
+			name: "explicit zero disables idle timeout",
+			cfg:  newIdleTimeoutTestConfig(0, true),
+			want: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newHTTPServer(tc.cfg, "127.0.0.1:4466", handler)
+			assert.Equal(t, "127.0.0.1:4466", srv.Addr)
+			assert.Equal(t, handler, srv.Handler)
+			assert.Equal(t, serverReadHeaderTimeout, srv.ReadHeaderTimeout)
+			assert.Equal(t, tc.want, srv.IdleTimeout)
+		})
+	}
+}
+
+func startKeepAliveTestServer(t *testing.T, idleTimeout time.Duration, explicit bool) string {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	srv := newHTTPServer(newIdleTimeoutTestConfig(idleTimeout, explicit), ln.Addr().String(), handler)
+
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+
+	t.Cleanup(func() { _ = srv.Close() })
+
+	return ln.Addr().String()
+}
+
+func sendKeepAliveRequest(t *testing.T, conn net.Conn, reader *bufio.Reader, addr string) (int, error) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/health", nil)
+	require.NoError(t, err)
+	require.NoError(t, req.Write(conn))
+
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		return 0, err
+	}
+
+	_, _ = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, resp.Body.Close())
+
+	return resp.StatusCode, nil
+}
+
+func dialKeepAliveTestConn(t *testing.T, addr string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn, bufio.NewReader(conn)
+}
+
+func TestNewHTTPServer_KeepAliveIdleTimeoutBehavior(t *testing.T) {
+	t.Run("closes persistent connection after configured idle timeout", func(t *testing.T) {
+		addr := startKeepAliveTestServer(t, 30*time.Millisecond, true)
+		conn, reader := dialKeepAliveTestConn(t, addr)
+
+		status, err := sendKeepAliveRequest(t, conn, reader, addr)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, status)
+
+		// Wait for the server to close the idle socket rather than relying on a fixed sleep.
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+
+		_, peekErr := reader.Peek(1)
+		require.ErrorIs(t, peekErr, io.EOF, "server should close idle keep-alive connection")
+		require.NoError(t, conn.SetReadDeadline(time.Time{}))
+
+		_, err = sendKeepAliveRequest(t, conn, reader, addr)
+		require.Error(t, err, "idle persistent connection should fail after server close")
+	})
+
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+	}{
+		{name: "keeps persistent connection open when idle timeout is raised", timeout: 5 * time.Second},
+		{name: "keeps persistent connection open when idle timeout is explicitly disabled (0)", timeout: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := startKeepAliveTestServer(t, tc.timeout, true)
+			conn, reader := dialKeepAliveTestConn(t, addr)
+
+			status, err := sendKeepAliveRequest(t, conn, reader, addr)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, status)
+
+			time.Sleep(100 * time.Millisecond)
+
+			status, err = sendKeepAliveRequest(t, conn, reader, addr)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, status)
+		})
+	}
 }

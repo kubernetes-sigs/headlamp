@@ -53,6 +53,7 @@ const (
 
 const (
 	DefaultCacheMaxClientsets = defaultCacheMaxClientsets
+	DefaultServerIdleTimeout  = 120 * time.Second
 )
 
 const (
@@ -143,6 +144,10 @@ type Config struct {
 	HelmRepositoryFailureRate  string        `koanf:"helm-repository-failure-rate"`
 	HelmRepositoryFailureBurst int           `koanf:"helm-repository-failure-burst"`
 	HelmRepositoryFailureDelay time.Duration `koanf:"helm-repository-failure-delay"`
+
+	// HTTP keep-alive idle timeout (see addServerFlags).
+	ServerIdleTimeout         time.Duration `koanf:"server-idle-timeout"`
+	ServerIdleTimeoutExplicit bool          `koanf:"-"`
 
 	// OidcAPIProxy is the URL of an external Kubernetes API proxy through
 	// which all Kubernetes API requests are routed instead of the
@@ -482,6 +487,10 @@ func (c *Config) validateOptionValues() error {
 		return errors.New("log-level must be one of debug, info, warn, or error")
 	}
 
+	if c.ServerIdleTimeout < 0 {
+		return errors.New("server-idle-timeout cannot be negative")
+	}
+
 	return validateTLSPaths(c.TLSCertPath, c.TLSKeyPath)
 }
 
@@ -556,9 +565,19 @@ func hasWatchPluginsChangesEnv() bool {
 	return ok
 }
 
+func (c *Config) setExplicitFlags(explicitFlags map[string]bool) {
+	c.CacheMaxClientsetsExplicit = isCacheMaxClientsetsExplicit(explicitFlags)
+	c.ServerIdleTimeoutExplicit = isServerIdleTimeoutExplicit(explicitFlags)
+}
+
 func isCacheMaxClientsetsExplicit(explicitFlags map[string]bool) bool {
 	_, envSet := os.LookupEnv("HEADLAMP_CONFIG_CACHE_MAX_CLIENTSETS")
 	return explicitFlags["cache-max-clientsets"] || envSet
+}
+
+func isServerIdleTimeoutExplicit(explicitFlags map[string]bool) bool {
+	_, envSet := os.LookupEnv("HEADLAMP_CONFIG_SERVER_IDLE_TIMEOUT")
+	return explicitFlags["server-idle-timeout"] || envSet
 }
 
 // loadConfigFromEnv loads config values from environment variables into koanf.
@@ -721,7 +740,7 @@ func ParseWithAppNameDefault(args []string, appName string) (*Config, error) {
 		return nil, err
 	}
 
-	config.CacheMaxClientsetsExplicit = isCacheMaxClientsetsExplicit(explicitFlags)
+	config.setExplicitFlags(explicitFlags)
 
 	config.loadDiscoverySettings(k)
 
@@ -840,6 +859,7 @@ func flagset(appName string) *flag.FlagSet {
 	f := flag.NewFlagSet("config", flag.ContinueOnError)
 
 	addGeneralFlags(f, appName)
+	addServerFlags(f)
 	addCacheFlags(f)
 	addOIDCFlags(f)
 	addProxyAuthFlags(f)
@@ -849,6 +869,11 @@ func flagset(appName string) *flag.FlagSet {
 	addHelmFlags(f)
 
 	return f
+}
+
+func addServerFlags(f *flag.FlagSet) {
+	f.Duration("server-idle-timeout", DefaultServerIdleTimeout,
+		"Maximum time to wait for the next request on a keep-alive HTTP connection (0 disables idle timeout)")
 }
 
 func addCacheFlags(f *flag.FlagSet) {

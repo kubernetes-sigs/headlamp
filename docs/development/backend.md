@@ -526,6 +526,19 @@ stop, list, inspect, and delete it. Cleanup also deletes the forward if a later
 assertion fails; the test does not access owner-scoped cache records through
 legacy unscoped keys.
 
+## HTTP keep-alive idle timeout
+
+Headlamp's HTTP server waits 120 seconds (`120s`) by default for the next request
+on an idle keep-alive connection. Deployments behind a load balancer or reverse
+proxy with a longer backend connection pool timeout (such as GCP's external
+Application Load Balancer) can configure a higher duration or disable the timeout:
+
+- CLI flag: `--server-idle-timeout` (default `120s`)
+- Environment variable: `HEADLAMP_CONFIG_SERVER_IDLE_TIMEOUT`
+
+Set `--server-idle-timeout=0` to disable the server idle timeout; negative
+durations are rejected at startup.
+
 ## Telemetry
 
 Headlamp's backend supports OpenTelemetry for distributed tracing and Prometheus metrics. See the [Telemetry guide](./telemetry.md) for configuration, local setup with Jaeger and Prometheus, and in-cluster deployment.
