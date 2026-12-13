@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -882,10 +883,7 @@ func rootFingerprint(root rootConfig) string {
 	writeTLSConfigFingerprint(fingerprintHash, root.restConfig)
 	writeImpersonateFingerprint(fingerprintHash, root.restConfig)
 	writeExecFingerprint(fingerprintHash, root.restConfig.ExecProvider)
-
-	for _, namespace := range root.namespaces {
-		writeHashString(fingerprintHash, namespace)
-	}
+	writeHashStrings(fingerprintHash, root.namespaces)
 
 	return hex.EncodeToString(fingerprintHash.Sum(nil))
 }
@@ -915,10 +913,8 @@ func writeTLSConfigFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 // writeImpersonateFingerprint writes impersonation settings into the fingerprint hash.
 func writeImpersonateFingerprint(fingerprintHash hash.Hash, config *rest.Config) {
 	writeHashString(fingerprintHash, config.Impersonate.UserName)
-
-	for _, group := range config.Impersonate.Groups {
-		writeHashString(fingerprintHash, group)
-	}
+	writeHashString(fingerprintHash, config.Impersonate.UID)
+	writeHashStrings(fingerprintHash, config.Impersonate.Groups)
 
 	extraKeys := make([]string, 0, len(config.Impersonate.Extra))
 	for key := range config.Impersonate.Extra {
@@ -927,29 +923,31 @@ func writeImpersonateFingerprint(fingerprintHash hash.Hash, config *rest.Config)
 
 	sort.Strings(extraKeys)
 
+	writeHashLength(fingerprintHash, len(extraKeys))
+
 	for _, key := range extraKeys {
 		writeHashString(fingerprintHash, key)
-
-		for _, value := range config.Impersonate.Extra[key] {
-			writeHashString(fingerprintHash, value)
-		}
+		writeHashStrings(fingerprintHash, config.Impersonate.Extra[key])
 	}
 }
 
 // writeExecFingerprint writes exec credential configuration into the fingerprint hash.
 func writeExecFingerprint(fingerprintHash hash.Hash, execProvider *api.ExecConfig) {
 	if execProvider == nil {
+		writeHashString(fingerprintHash, "0")
+
 		return
 	}
+
+	writeHashString(fingerprintHash, "1")
 
 	writeHashString(fingerprintHash, execProvider.APIVersion)
 	writeHashString(fingerprintHash, execProvider.Command)
 	writeHashString(fingerprintHash, execProvider.InstallHint)
 	writeHashString(fingerprintHash, fmt.Sprintf("%t", execProvider.ProvideClusterInfo))
-
-	for _, arg := range execProvider.Args {
-		writeHashString(fingerprintHash, arg)
-	}
+	writeHashString(fingerprintHash, string(execProvider.InteractiveMode))
+	writeHashStrings(fingerprintHash, execProvider.Args)
+	writeHashLength(fingerprintHash, len(execProvider.Env))
 
 	for _, env := range execProvider.Env {
 		writeHashString(fingerprintHash, env.Name)
@@ -962,8 +960,12 @@ func writeExecFingerprint(fingerprintHash hash.Hash, execProvider *api.ExecConfi
 // writeExecConfigFingerprint writes exec plugin extension config into the fingerprint hash.
 func writeExecConfigFingerprint(fingerprintHash hash.Hash, config k8sruntime.Object) {
 	if config == nil {
+		writeHashString(fingerprintHash, "0")
+
 		return
 	}
+
+	writeHashString(fingerprintHash, "1")
 
 	writeHashString(fingerprintHash, fmt.Sprintf("%T", config))
 
@@ -977,14 +979,35 @@ func writeExecConfigFingerprint(fingerprintHash hash.Hash, config k8sruntime.Obj
 	writeHashBytes(fingerprintHash, configJSON)
 }
 
-// writeHashString writes a string value with a separator into a fingerprint hash.
+// writeHashString writes a string value, prefixed by its byte length, into a
+// fingerprint hash.
 func writeHashString(fingerprintHash hash.Hash, value string) {
-	_, _ = fingerprintHash.Write([]byte(value))
+	writeHashBytes(fingerprintHash, []byte(value))
+}
+
+// writeHashStrings writes a list of strings, prefixed by its length, into a
+// fingerprint hash. The length keeps consecutive lists from running into each
+// other, so moving a value from one list to the next changes the fingerprint.
+func writeHashStrings(fingerprintHash hash.Hash, values []string) {
+	writeHashLength(fingerprintHash, len(values))
+
+	for _, value := range values {
+		writeHashString(fingerprintHash, value)
+	}
+}
+
+// writeHashLength writes a length into a fingerprint hash, followed by a
+// separator. The value is always a decimal number, so it never contains the
+// separator.
+func writeHashLength(fingerprintHash hash.Hash, length int) {
+	_, _ = fingerprintHash.Write([]byte(strconv.Itoa(length)))
 	_, _ = fingerprintHash.Write([]byte{0})
 }
 
-// writeHashBytes writes bytes with a separator into a fingerprint hash.
+// writeHashBytes writes bytes, prefixed by their length, into a fingerprint
+// hash. The length keeps a separator byte inside the value from being read as
+// the end of the value.
 func writeHashBytes(fingerprintHash hash.Hash, value []byte) {
+	writeHashLength(fingerprintHash, len(value))
 	_, _ = fingerprintHash.Write(value)
-	_, _ = fingerprintHash.Write([]byte{0})
 }
