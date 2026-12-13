@@ -116,6 +116,11 @@ const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
 /**
  * Workload log controls and output for embedding outside the Activity view.
  */
+/** How long All Pods logs are batched after the latest update before they are rendered. */
+const PROCESS_LOGS_DEBOUNCE_MS = 250;
+/** The longest that rendering All Pods logs is postponed while updates keep arriving. */
+const PROCESS_LOGS_MAX_WAIT_MS = 1000;
+
 export function WorkloadLogs({ item }: WorkloadLogsProps) {
   const [pods, setPods] = useState<Pod[]>([]);
   const [selectedPodIndex, setSelectedPodIndex] = useState<number | 'all'>('all');
@@ -155,6 +160,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   const xtermRef = React.useRef<XTerminal | null>(null);
   const processLogsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLogsSinceRef = useRef<number | null>(null);
   const processedLogsRef = useRef<{ [podName: string]: string[] } | null>(null);
   const selectedSeveritiesRef = useRef<LogSeverity[]>(selectedSeverities);
 
@@ -527,11 +533,25 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
         clearTimeout(processLogsTimerRef.current);
         processLogsTimerRef.current = null;
       }
+      // Restart the debounce on every update, but never wait longer than the maximum
+      // wait since the first unprocessed update, so a continuous stream still renders.
+      const now = Date.now();
+      if (pendingLogsSinceRef.current === null) {
+        pendingLogsSinceRef.current = now;
+      }
+      const delay = Math.max(
+        0,
+        Math.min(
+          PROCESS_LOGS_DEBOUNCE_MS,
+          pendingLogsSinceRef.current + PROCESS_LOGS_MAX_WAIT_MS - now
+        )
+      );
       processLogsTimerRef.current = setTimeout(() => {
         processLogsTimerRef.current = null;
+        pendingLogsSinceRef.current = null;
         processedLogsRef.current = allPodLogs;
         processAllLogs(allPodLogs);
-      }, 250);
+      }, delay);
     }
     return () => {
       if (processLogsTimerRef.current) {

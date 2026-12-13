@@ -682,6 +682,48 @@ describe('LogsButton', () => {
     expect(streamedClusters).toEqual(['test-cluster']);
   });
 
+  it('keeps rendering All Pods logs while the stream never pauses', async () => {
+    mockClusterFetch.mockResolvedValue({
+      json: async () => ({ items: [mockPodData] }),
+    });
+    let onLogsCallback: any;
+    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+      onLogsCallback = args.find(arg => typeof arg === 'function');
+      return () => {};
+    }) as any;
+
+    render(
+      <TestContext>
+        <LogsButton item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByLabelText('Show logs'));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+    await waitFor(() => expect(onLogsCallback).toBeDefined());
+
+    mockXTermWrite.mockClear();
+    vi.useFakeTimers();
+    try {
+      // New output arrives every 100 ms, never leaving the 250 ms quiet gap a pure
+      // debounce needs, yet it must still be shown while the stream is running.
+      for (let i = 0; i < 20; i++) {
+        act(() => {
+          onLogsCallback({ logs: Array.from({ length: i + 1 }, (_, n) => `line ${n}\n`) });
+        });
+        act(() => {
+          vi.advanceTimersByTime(100);
+        });
+        if (i === 4) {
+          expect(mockXTermWrite).not.toHaveBeenCalled();
+        }
+      }
+      expect(mockXTermWrite).toHaveBeenCalled();
+      expect(mockXTermWrite).toHaveBeenLastCalledWith(expect.stringContaining('line 9'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('streams a selected pod in chunks and ignores updates after unmount', async () => {
     const requestAnimationFrameSpy = vi
       .spyOn(window, 'requestAnimationFrame')
