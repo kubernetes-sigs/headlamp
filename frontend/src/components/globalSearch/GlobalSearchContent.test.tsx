@@ -15,15 +15,22 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { FixedSizeList } from 'react-window';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import Endpoints from '../../lib/k8s/endpoints';
+import { KubeObject, KubeObjectClass } from '../../lib/k8s/KubeObject';
+import Pod from '../../lib/k8s/pod';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { setConfig } from '../../redux/configSlice';
+import { setDetailDrawerEnabled } from '../../redux/drawerModeSlice';
+import { setRoute } from '../../redux/routesSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import { Activity } from '../activity/Activity';
 import { setTheme } from '../App/themeSlice';
 import {
   findRenderedOptionIndex,
@@ -170,5 +177,179 @@ describe('GlobalSearchContent virtualized navigation', () => {
 
     expect(findRenderedOptionIndex(renderedOptions, renderedOptions[2])).toBe(2);
     expect(findRenderedOptionIndex(renderedOptions, { ...renderedOptions[2] })).toBe(0);
+  });
+});
+
+function LocationDisplay() {
+  const location = useLocation();
+  return <div data-testid="current-location">{location.pathname + location.search}</div>;
+}
+
+function renderSearchWithLocation(routerMap?: Record<string, string>, urlPrefix = '/c') {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TestContext routerMap={routerMap} urlPrefix={urlPrefix}>
+        <LocationDisplay />
+        <GlobalSearchContent defaultValue="" maxWidth={500} onBlur={() => {}} />
+      </TestContext>
+    </QueryClientProvider>
+  );
+}
+
+describe('GlobalSearchContent navigation and reactive options', () => {
+  const originalClusters = store.getState().config.clusters;
+  const originalDrawerEnabled = store.getState().drawerMode.isDetailDrawerEnabled;
+
+  beforeEach(() => {
+    localStorage.clear();
+    store.dispatch(setDetailDrawerEnabled(false));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.history.replaceState({}, '', '/');
+    localStorage.clear();
+    store.dispatch(setConfig({ clusters: originalClusters, forceTheme: undefined }));
+    store.dispatch(setDetailDrawerEnabled(originalDrawerEnabled));
+    store.dispatch(
+      setRoute({
+        path: '/custom-global-search-page',
+        name: 'Custom Search Page',
+        sidebar: null,
+        useClusterURL: false,
+        disabled: true,
+        component: () => null,
+      })
+    );
+  });
+
+  it('navigates Endpoints search results to the details route instead of the list route', async () => {
+    window.history.replaceState({}, '', '/c/test/workloads');
+    const endpointsItem = new Endpoints(
+      {
+        apiVersion: 'v1',
+        kind: 'Endpoints',
+        metadata: { name: 'api-ep', namespace: 'default', uid: 'ep-uid-1' },
+      } as any,
+      'test'
+    );
+    vi.spyOn(KubeObject, 'useList').mockImplementation(function (this: KubeObjectClass) {
+      if (this === Endpoints) {
+        return { items: [endpointsItem], isFetching: false, data: [endpointsItem] } as any;
+      }
+      return { items: null, isFetching: false, data: null } as any;
+    });
+
+    renderSearchWithLocation({ cluster: 'test' });
+    await userEvent.type(screen.getByRole('combobox'), 'api-ep');
+    await userEvent.click(await screen.findByRole('option', { name: /Endpoints • default/ }));
+
+    expect(screen.getByTestId('current-location').textContent).toBe(
+      '/c/test/endpoints/default/api-ep'
+    );
+  });
+
+  it('prioritizes the item cluster when clicking a multi-cluster search result', async () => {
+    window.history.replaceState({}, '', '/c/clusterA+clusterB/workloads');
+    const podInClusterB = new Pod(
+      {
+        apiVersion: 'v1',
+        kind: 'Pod',
+        metadata: { name: 'worker-b', namespace: 'prod', uid: 'pod-uid-b' },
+      } as any,
+      'clusterB'
+    );
+    vi.spyOn(KubeObject, 'useList').mockImplementation(function (this: KubeObjectClass) {
+      if (this === Pod) {
+        return { items: [podInClusterB], isFetching: false, data: [podInClusterB] } as any;
+      }
+      return { items: null, isFetching: false, data: null } as any;
+    });
+
+    renderSearchWithLocation({ cluster: 'clusterA+clusterB' });
+    await userEvent.type(screen.getByRole('combobox'), 'worker-b');
+    await userEvent.click(await screen.findByRole('option', { name: /Pod • prod/ }));
+
+    expect(screen.getByTestId('current-location').textContent).toBe(
+      '/c/clusterB+clusterA/pods/prod/worker-b'
+    );
+  });
+
+  it('respects toggling detail drawer mode without remounting', async () => {
+    window.history.replaceState({}, '', '/c/clusterA+clusterB/workloads');
+    const podInClusterB = new Pod(
+      {
+        apiVersion: 'v1',
+        kind: 'Pod',
+        metadata: { name: 'drawer-pod', namespace: 'prod', uid: 'pod-uid-drawer' },
+      } as any,
+      'clusterB'
+    );
+    vi.spyOn(KubeObject, 'useList').mockImplementation(function (this: KubeObjectClass) {
+      if (this === Pod) {
+        return { items: [podInClusterB], isFetching: false, data: [podInClusterB] } as any;
+      }
+      return { items: null, isFetching: false, data: null } as any;
+    });
+    const launchSpy = vi.spyOn(Activity, 'launch').mockImplementation(() => {});
+
+    renderSearchWithLocation({ cluster: 'clusterA+clusterB' });
+    act(() => {
+      store.dispatch(setDetailDrawerEnabled(true));
+    });
+
+    await userEvent.type(screen.getByRole('combobox'), 'drawer-pod');
+    await userEvent.click(await screen.findByRole('option', { name: /Pod • prod/ }));
+
+    expect(launchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'pod-uid-drawer',
+        cluster: 'clusterB',
+      })
+    );
+    expect(screen.getByTestId('current-location').textContent).toBe('/c/clusterA+clusterB');
+  });
+
+  it('updates cluster search options when clusters load or change after mount', async () => {
+    store.dispatch(setConfig({ clusters: { alpha: { name: 'alpha' } as any } }));
+    renderSearchWithLocation();
+
+    act(() => {
+      store.dispatch(
+        setConfig({
+          clusters: {
+            alpha: { name: 'alpha' } as any,
+            beta: { name: 'beta' } as any,
+          },
+        })
+      );
+    });
+
+    await userEvent.type(screen.getByRole('combobox'), 'beta');
+    await userEvent.click(await screen.findByRole('option', { name: 'Cluster beta' }));
+
+    expect(screen.getByTestId('current-location').textContent).toBe('/c/beta');
+  });
+
+  it('updates route search options when routes are registered after mount', async () => {
+    renderSearchWithLocation(undefined, '');
+
+    act(() => {
+      store.dispatch(
+        setRoute({
+          path: '/custom-global-search-page',
+          name: 'Custom Search Page',
+          sidebar: null,
+          useClusterURL: false,
+          component: () => null,
+        })
+      );
+    });
+
+    await userEvent.type(screen.getByRole('combobox'), 'Custom Search Page');
+    await userEvent.click(await screen.findByRole('option', { name: 'Page Custom Search Page' }));
+
+    expect(screen.getByTestId('current-location').textContent).toBe('/custom-global-search-page');
   });
 });

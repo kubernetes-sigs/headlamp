@@ -30,6 +30,7 @@ import {
   HTMLAttributes,
   lazy,
   Suspense,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -228,7 +229,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
   const history = useHistory();
   const dispatch = useDispatch();
   const [query, setQuery] = useState(defaultValue ?? '');
-  const clusters = useClustersConf() ?? {};
+  const clusters = useClustersConf();
   const selectedClusters = useSelectedClusters();
   const drawerEnabled = useTypedSelector(state => state?.drawerMode?.isDetailDrawerEnabled);
   const drawerLocation = useTypedSelector(
@@ -301,15 +302,6 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
   const items = useMemo(
     () =>
       makeKubeObjectResults(resources, item => {
-        const search = new URLSearchParams(location.search);
-        search.set('node', item.metadata.uid);
-        const url = isMap
-          ? createRouteURL('map') + `?` + search
-          : createRouteURL(item.kind, {
-              name: item.metadata.name,
-              namespace: item.metadata.namespace,
-            });
-
         if (drawerEnabled) {
           Activity.launch({
             id: item.metadata.uid,
@@ -321,18 +313,21 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
             title: item.kind + ': ' + item.metadata.name,
             icon: <KubeIcon kind={item.kind} width="100%" height="100%" />,
           });
+        } else if (isMap) {
+          const search = new URLSearchParams(location.search);
+          search.set('node', item.metadata.uid);
+          history.push(createRouteURL('map') + `?` + search);
         } else {
-          history.push(url);
+          history.push(item.getDetailsLink());
         }
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [resources, isMap, location.search, drawerLocation]
+    [resources, drawerEnabled, drawerLocation, isMap, location.search, history]
   );
 
   // Cluster items
   const clusterItems: SearchResult[] = useMemo(
     () =>
-      Object.keys(clusters).map(cluster => ({
+      Object.keys(clusters ?? {}).map(cluster => ({
         id: cluster,
         label: cluster,
         subLabel: 'Cluster',
@@ -344,46 +339,43 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
             }),
           }),
       })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
+    [clusters, history]
   );
 
   // Routes items
   const storeRoutes = useTypedSelector(state => state.routes.routes);
   const routeFilters = useTypedSelector(state => state.routes.routeFilters);
-  const defaultRoutes = Object.entries(getDefaultRoutes());
-  const filteredRoutes = Object.entries(storeRoutes)
-    .concat(defaultRoutes)
-    .filter(
-      ([, route]) =>
-        !(
-          routeFilters.length > 0 &&
-          routeFilters.filter(f => f(route)).length !== routeFilters.length
-        ) && !route.disabled
-    );
-  const routes: SearchResult[] = useMemo(
-    () =>
-      filteredRoutes
-        .filter(([, route]) => route.name && !route.path.includes(':'))
-        .filter(([key, route]) => {
-          const clusterRoute = route.useClusterURL ?? true;
-          // settingsCluster is an old route that is just a redirect and shouldn't be included in the search results
-          if (key === 'settingsCluster') {
-            return false;
-          }
-          return clusterRoute ? selectedClusters.length > 0 : true;
-        })
-        .map(([name, route]) => ({
-          id: route.path,
-          label: route.name!,
-          subLabel: t('Page'),
-          onClick: () => {
-            history.push(createRouteURL(name));
-          },
-        })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.pathname, history, selectedClusters]
-  );
+  const routes: SearchResult[] = useMemo(() => {
+    const defaultRoutes = Object.entries(getDefaultRoutes());
+    const filteredRoutes = Object.entries(storeRoutes)
+      .concat(defaultRoutes)
+      .filter(
+        ([, route]) =>
+          !(
+            routeFilters.length > 0 &&
+            routeFilters.filter(f => f(route)).length !== routeFilters.length
+          ) && !route.disabled
+      );
+
+    return filteredRoutes
+      .filter(([, route]) => route.name && !route.path.includes(':'))
+      .filter(([key, route]) => {
+        const clusterRoute = route.useClusterURL ?? true;
+        // settingsCluster is an old route that is just a redirect and shouldn't be included in the search results
+        if (key === 'settingsCluster') {
+          return false;
+        }
+        return clusterRoute ? selectedClusters.length > 0 : true;
+      })
+      .map(([name, route]) => ({
+        id: route.path,
+        label: route.name!,
+        subLabel: t('Page'),
+        onClick: () => {
+          history.push(createRouteURL(name));
+        },
+      }));
+  }, [storeRoutes, routeFilters, selectedClusters, history, t]);
 
   // Themes
   const appThemes = useAppThemes();
@@ -403,8 +395,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         dispatch(setTheme(theme.name));
       },
     }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appThemes, themeLocked]);
+  }, [appThemes, themeLocked, dispatch]);
 
   const [, setAdvancedSearchQueryKey] = useLocalStorageState(ADVANCED_SEARCH_QUERY_KEY, '');
 
@@ -424,8 +415,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         history.push(createRouteURL('advancedSearch') + '?' + params.toString());
       },
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, selectedClusters]);
+  }, [query, selectedClusters, t, setAdvancedSearchQueryKey, history]);
   const configureShortcutsAction: SearchResult = useMemo(
     () => ({
       id: 'configure-shortcuts',
@@ -544,8 +534,7 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
     if (query) return [];
 
     return allOptions.filter(it => recent[it.id]).sort((a, b) => recent[b.id] - recent[a.id]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recent, results, query]);
+  }, [allOptions, recent, query]);
 
   const displayedOptions = !query ? recentItems : results;
   const listRef = useRef<FixedSizeList>(null);
@@ -580,7 +569,9 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
   });
 
   const renderedOptions = flattenAutocompleteOptions(autocomplete.groupedOptions);
-  renderedOptionsRef.current = renderedOptions;
+  useLayoutEffect(() => {
+    renderedOptionsRef.current = renderedOptions;
+  });
 
   return (
     <Box {...autocomplete.getRootProps()}>
