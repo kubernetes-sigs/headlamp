@@ -35,7 +35,7 @@ vi.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
   BUILT_IN_RELATION_IDS: ['owner', 'owner-reversed', 'pod-configmap'],
 }));
 
-import {
+import Registry, {
   registerAppBarAction,
   registerAppTheme,
   registerClusterEmptyState,
@@ -424,5 +424,27 @@ describe('registerAppBarAction', () => {
     }
 
     expect(seen).toEqual([[ConsoleLogger]]);
+  });
+});
+
+describe('Registry.registerSidebarItem', () => {
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    activeStore = configureStore({ reducer: reducers });
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  it('warns callers to use registerSidebarEntry', () => {
+    const registry = new Registry();
+    registry.registerSidebarItem(null, 'custom', 'Custom', '/custom');
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Registry.registerSidebarItem is deprecated. Please use registerSidebarEntry.'
+    );
   });
 });

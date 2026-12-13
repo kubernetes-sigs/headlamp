@@ -192,7 +192,7 @@ export const DefaultHeadlampEvents = HeadlampEventType;
 export const DetailsViewDefaultHeaderActions = DefaultHeaderAction;
 export type { AppBarActionProcessorType };
 /**
- * @deprecated please used DetailsViewSectionType and registerDetailViewSection
+ * @deprecated please use DetailsViewSectionType and registerDetailsViewSection
  */
 export type sectionFunc = (resource: KubeObject) => SectionFuncProps | null | undefined;
 
@@ -207,7 +207,7 @@ export type DetailsViewHeaderActionsProcessor = HeaderActionsProcessor;
 
 export default class Registry {
   /**
-   * @deprecated Registry.registerSidebarItem is deprecated. Please use registerSidebarItem.
+   * @deprecated Registry.registerSidebarItem is deprecated. Please use registerSidebarEntry.
    */
   registerSidebarItem(
     parentName: string | null,
@@ -216,7 +216,7 @@ export default class Registry {
     url: string,
     opts: Pick<SidebarEntryProps, 'sidebar' | 'useClusterURL' | 'icon'> = { useClusterURL: true }
   ) {
-    console.warn('Registry.registerSidebarItem is deprecated. Please use registerSidebarItem.');
+    console.warn('Registry.registerSidebarItem is deprecated. Please use registerSidebarEntry.');
     const { useClusterURL = true, ...options } = opts;
     store.dispatch(
       setSidebarItem({
