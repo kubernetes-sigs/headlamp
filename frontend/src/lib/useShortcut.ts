@@ -81,6 +81,12 @@ export function formatShortcutKey(key: string): string {
       if (lowerPart === 'tab') return 'Tab';
       if (lowerPart === 'backspace') return 'Backspace';
       if (lowerPart === 'delete') return 'Delete';
+      // Physical key names that the shortcut recorder stores for `,`, `+`, `-` and `#`.
+      if (lowerPart === 'comma') return ',';
+      if (lowerPart === 'minus' || lowerPart === 'subtract') return '-';
+      if (lowerPart === 'equal') return '=';
+      if (lowerPart === 'add') return '+';
+      if (lowerPart === 'backslash') return '\\';
       return part.toUpperCase();
     })
     .join(' + ');
