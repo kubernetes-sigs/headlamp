@@ -573,7 +573,6 @@ func TestCreateConnectionKeyIncludesNormalizedQuery(t *testing.T) {
 	assert.NotEqual(t, keyA, keyOther)
 }
 
-
 // TestCreateWebSocketURL verifies that the createWebSocketURL function correctly converts
 // HTTP/HTTPS schemes to WebSocket schemes (ws/wss).
 func TestCreateWebSocketURL(t *testing.T) {

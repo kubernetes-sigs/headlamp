@@ -684,16 +684,9 @@ func (m *Multiplexer) establishClusterConnectionContext(
 		return nil, fmt.Errorf("getting REST config: %w", err)
 	}
 
-	authToken, err := m.clusterConnectionToken(clusterContext, token, impersonation)
+	authToken, err := m.resolveClusterConnectionAuthToken(ctx, clusterContext, config, token, impersonation)
 	if err != nil {
 		return nil, err
-	}
-
-	if authToken == nil {
-		authToken, err = restConfigBearerToken(ctx, config)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
@@ -763,6 +756,25 @@ func revalidateMultiplexerDynamicBinding(
 	resolved.ForwardRequestCredentials = forwardRequestCredentials
 
 	return resolved
+}
+
+// resolveClusterConnectionAuthToken returns the token to dial the cluster's WebSocket with,
+// falling back to the REST config's own ambient credential (service account, client cert, etc.)
+// when clusterConnectionToken finds no caller-presented or impersonated one to use instead.
+func (m *Multiplexer) resolveClusterConnectionAuthToken(
+	ctx context.Context, clusterContext *kubeconfig.Context, config *rest.Config,
+	token *string, impersonation *kubeconfig.Impersonation,
+) (*string, error) {
+	authToken, err := m.clusterConnectionToken(clusterContext, token, impersonation)
+	if err != nil {
+		return nil, err
+	}
+
+	if authToken != nil {
+		return authToken, nil
+	}
+
+	return restConfigBearerToken(ctx, config)
 }
 
 type credentialCaptureTransport struct {
@@ -1230,6 +1242,16 @@ func (m *Multiplexer) handleHeartbeatTick(
 		return nil, true
 	}
 
+	return m.reconnectAfterHeartbeatFailure(conn, consecutiveFailures, ticker)
+}
+
+// reconnectAfterHeartbeatFailure is handleHeartbeatTick's fallback once a ping fails or the
+// connection is not live: it attempts the reconnect and classifies the result into the same
+// (newly reconnected Connection, should monitorConnection stop) contract handleHeartbeatTick
+// itself returns.
+func (m *Multiplexer) reconnectAfterHeartbeatFailure(
+	conn *Connection, consecutiveFailures *int, ticker *time.Ticker,
+) (*Connection, bool) {
 	newConn, err := m.reconnect(conn, conn.Query, errors.New("upstream heartbeat or watch failed"))
 	if errors.Is(err, errWatchExpired) {
 		m.endExpiredWatch(conn)
@@ -1339,26 +1361,7 @@ func (m *Multiplexer) reconnectContext(
 		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token, impersonation,
 	)
 	if err != nil {
-		if errors.Is(err, errImpersonationExpired) {
-			// Unlike an ordinary dial failure, retrying later never helps -- expiry is
-			// monotonic -- so this must not feed either caller's generic backoff-and-retry
-			// path.
-			m.closeConnection(key)
-
-			return nil, err
-		}
-
-		m.mutex.RLock()
-		active := m.connections[key] == conn
-		m.mutex.RUnlock()
-
-		if ctx.Err() != nil || !active {
-			conn.detachAndClose()
-
-			return nil, fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
-		}
-
-		return nil, err
+		return nil, m.handleReconnectDialError(ctx, key, conn, err)
 	}
 
 	if watch {
@@ -1372,6 +1375,33 @@ func (m *Multiplexer) reconnectContext(
 	}
 
 	return newConn, nil
+}
+
+// handleReconnectDialError classifies a failed establishClusterConnectionContext dial during
+// reconnect: an expired impersonated identity closes the subscription outright, since retrying
+// later never helps once expiry is monotonic, unlike an ordinary dial failure that could feed
+// the caller's generic backoff-and-retry path. One superseded or cancelled while dialing is
+// detached and reported as inactive instead of surfacing the dial's own error.
+func (m *Multiplexer) handleReconnectDialError(
+	ctx context.Context, key connectionKey, conn *Connection, err error,
+) error {
+	if errors.Is(err, errImpersonationExpired) {
+		m.closeConnection(key)
+
+		return err
+	}
+
+	m.mutex.RLock()
+	active := m.connections[key] == conn
+	m.mutex.RUnlock()
+
+	if ctx.Err() != nil || !active {
+		conn.detachAndClose()
+
+		return fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
+	}
+
+	return err
 }
 
 // reserveReconnect atomically excludes payload writes and claims an owned
@@ -2259,37 +2289,7 @@ func (m *Multiplexer) reuseOrReconnectLocked(
 
 	m.mutex.Unlock()
 
-	if err := m.refreshConnectionToken(conn, token); err != nil {
-		return nil, err
-	}
-
-	if err := checkConnectionIdentity(conn, impersonation); err != nil {
-		// The existing connection's upstream watch must not be left running under the old
-		// identity: left alone, handleClusterMessages keeps reading from it and forwarding
-		// its events to the client indefinitely, continuing to expose data under privileges
-		// this new message's identity no longer has, even though this one message is
-		// rejected. Closing conn.WSConn (via removeConnection, idempotent regardless of what
-		// else concurrently removes the same entry) breaks its blocked ReadMessage(), which
-		// ends that loop, and removes the stale mapping so the next message establishes a
-		// fresh connection under the new identity instead of finding this one still there.
-		// removeConnection only removes the entry if it is still exactly conn, for the same
-		// reason as the waited case above.
-		m.removeConnection(connKey, conn)
-
-		conn.safeClose()
-
-		return nil, err
-	}
-
-	if msg.Reopen && !isWatchQuery(conn.Query) {
-		return nil, fmt.Errorf("reopen cannot replace a non-watch subscription")
-	}
-
-	if conn.IsClosed() || msg.Reopen {
-		return m.reconnectContext(ctx, conn, msg.Query, nil)
-	}
-
-	return conn, nil
+	return m.reuseExistingConnectionContext(ctx, connKey, conn, msg, token, impersonation)
 }
 
 // reserveAndDialLocked reserves a new initial dial while m.mutex is held,
@@ -2326,6 +2326,46 @@ func (m *Multiplexer) connectionReservationErrorLocked(
 	}
 
 	return nil
+}
+
+// reuseExistingConnectionContext is getOrCreateConnectionContext's path for a connKey that
+// already maps to conn (with no dial for it in flight): verify conn is still authorized for
+// token/impersonation before handing it back, reopening it first if it is closed or msg asks to.
+func (m *Multiplexer) reuseExistingConnectionContext(
+	ctx context.Context, connKey connectionKey, conn *Connection, msg Message,
+	token *string, impersonation *kubeconfig.Impersonation,
+) (*Connection, error) {
+	if err := m.refreshConnectionToken(conn, token); err != nil {
+		return nil, err
+	}
+
+	if err := checkConnectionIdentity(conn, impersonation); err != nil {
+		// The existing connection's upstream watch must not be left running under the old
+		// identity: left alone, handleClusterMessages keeps reading from it and forwarding its
+		// events to the client indefinitely, continuing to expose data under privileges this new
+		// message's identity no longer has, even though this one message is rejected. Closing
+		// conn.WSConn (via removeConnection, idempotent regardless of what else concurrently
+		// removes the same entry) breaks its blocked ReadMessage(), which ends that loop, and
+		// removes the stale mapping so the next message establishes a fresh connection under the
+		// new identity instead of finding this one still there. removeConnection only removes
+		// the entry if it is still exactly conn, for the same reason as the waited case in
+		// getOrCreateConnectionContext.
+		m.removeConnection(connKey, conn)
+
+		conn.safeClose()
+
+		return nil, err
+	}
+
+	if msg.Reopen && !isWatchQuery(conn.Query) {
+		return nil, fmt.Errorf("reopen cannot replace a non-watch subscription")
+	}
+
+	if conn.IsClosed() || msg.Reopen {
+		return m.reconnectContext(ctx, conn, msg.Query, nil)
+	}
+
+	return conn, nil
 }
 
 // dialInitialConnection performs the in-flight dial call for connKey,

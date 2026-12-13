@@ -663,18 +663,10 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 		}
 
 		newAuthToken := oauthTokenValue(newToken, tokenType)
-		if newAuthToken != "" {
-			if err := CacheOIDCRefreshOwner(
-				exchangeCtx, cache, newAuthToken, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
-			); err != nil {
-				return nil, fmt.Errorf("binding refreshed token: %w", err)
-			}
-
-			if newAuthToken != token {
-				if err := expireOIDCRefreshOwner(exchangeCtx, cache, token); err != nil {
-					return nil, fmt.Errorf("expiring previous refresh owner: %w", err)
-				}
-			}
+		if err := bindRefreshedTokenOwner(
+			exchangeCtx, cache, oidcAuthConfig, issuerURL, token, newAuthToken, sessionTTL,
+		); err != nil {
+			return nil, err
 		}
 
 		return newToken, nil
@@ -720,6 +712,32 @@ func RefreshAndCacheNewToken(ctx context.Context, oidcAuthConfig *kubeconfig.Oid
 	}
 
 	return result.(*oauth2.Token), nil //nolint:forcetypeassert // group.Do's fn only ever returns *oauth2.Token
+}
+
+// bindRefreshedTokenOwner records newAuthToken as owned by oidcAuthConfig's client/issuer (see
+// CacheOIDCRefreshOwner) and, once it differs from oldToken, lets oldToken's own owner binding
+// expire instead of leaving a second trusted entry alive for the same refreshed session.
+func bindRefreshedTokenOwner(
+	ctx context.Context, cache cache.Cache[interface{}], oidcAuthConfig *kubeconfig.OidcConfig,
+	issuerURL, oldToken, newAuthToken string, sessionTTL time.Duration,
+) error {
+	if newAuthToken == "" {
+		return nil
+	}
+
+	if err := CacheOIDCRefreshOwner(
+		ctx, cache, newAuthToken, oidcAuthConfig.ClientID, issuerURL, sessionTTL,
+	); err != nil {
+		return fmt.Errorf("binding refreshed token: %w", err)
+	}
+
+	if newAuthToken != oldToken {
+		if err := expireOIDCRefreshOwner(ctx, cache, oldToken); err != nil {
+			return fmt.Errorf("expiring previous refresh owner: %w", err)
+		}
+	}
+
+	return nil
 }
 
 type MeHandlerOptions struct {

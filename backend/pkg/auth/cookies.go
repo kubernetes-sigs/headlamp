@@ -375,28 +375,36 @@ func SetTokenCookie(
 
 	setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, sessionTTL, expires)
 	setAuthTokenExpiryCookie(w, secure, path, sanitizedCluster, expires)
+	setChunkCountCookie(w, secure, path, sanitizedCluster, scope, len(chunks), sessionTTL)
 
+	return nil
+}
+
+// setChunkCountCookie records how many chunks SetTokenCookie wrote and under which scope, so
+// ClearTokenCookie and tokenCookieMetadata can trust an exact count for this login instead of
+// blindly clearing or reading up to the package's widest bound.
+//
+// path matches the real chunks' own path (not unconditionally the deployment-wide one): a
+// deployment that never uses --oidc-use-impersonation must not gain an extra deployment-wide
+// cookie per cluster a user logs into, which is exactly the unconditional-width problem
+// useDeploymentScope exists to avoid (see GetCookiePath). A narrow-scoped login's metadata is
+// therefore itself narrow-scoped, falling back to the pre-metadata floor-and-visibility
+// clearing for that cluster -- acceptable since maxTokenChunks's cap (and so the need for an
+// exact count) is also only enforced when useDeploymentScope applies.
+func setChunkCountCookie(
+	w http.ResponseWriter, secure bool, path, sanitizedCluster, scope string, chunkCount, sessionTTL int,
+) {
 	// G124: Secure is set from IsSecureContext so localhost development still works;
 	// HttpOnly and SameSite are set unconditionally.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
 		Name:     chunkCountCookieName(sanitizedCluster),
-		Value:    fmt.Sprintf("%s:%d", scope, len(chunks)),
+		Value:    fmt.Sprintf("%s:%d", scope, chunkCount),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
-		// Matches the real chunks' own path (not unconditionally the deployment-wide one): a
-		// deployment that never uses --oidc-use-impersonation must not gain an extra
-		// deployment-wide cookie per cluster a user logs into, which is exactly the
-		// unconditional-width problem useDeploymentScope exists to avoid (see GetCookiePath).
-		// A narrow-scoped login's metadata is therefore itself narrow-scoped, falling back to
-		// the pre-metadata floor-and-visibility clearing for that cluster -- acceptable since
-		// maxTokenChunks's cap (and so the need for an exact count) is also only enforced when
-		// useDeploymentScope applies.
-		Path:   path,
-		MaxAge: sessionTTL,
+		Path:     path,
+		MaxAge:   sessionTTL,
 	})
-
-	return nil
 }
 
 // SetMultiplexerTokenCookie copies an already-authenticated token into the
@@ -879,8 +887,6 @@ func readChunkedCookie(r *http.Request, prefix, sanitizedName string, maxChunks 
 // one with nothing to clear at either scope) for a blind spot that path never actually has; with
 // a sizeable ID token and its own logout-hint cookie in the same response, that unconditional
 // floor could by itself push a login response past an upstream's response-header buffer.
-//
-//nolint:funlen // Clears both cookie-name formats, both path scopes, and their chunk-count metadata
 func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL string) {
 	sanitizedCluster := SanitizeClusterName(cluster)
 	if sanitizedCluster == "" {
@@ -892,9 +898,77 @@ func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL s
 	deploymentPath := GetCookiePath(baseURL, cluster, true)
 	clusterPath := GetCookiePath(baseURL, cluster, false)
 	trackedChunkCount := maxTrackedChunkCount(r, sanitizedCluster, legacySanitized)
-	multiplexerCluster := multiplexerCookieCluster(cluster)
-	multiplexerCookiePath := getMultiplexerCookiePath(baseURL)
 
+	clearAuthTokenChunkCookies(
+		w, r, secure, sanitizedCluster, legacySanitized, deploymentPath, clusterPath,
+		trackedChunkCount, multiplexerCookieCluster(cluster), getMultiplexerCookiePath(baseURL),
+	)
+
+	clear := func(name, path string) {
+		// G124: Secure is set from IsSecureContext so localhost development still works;
+		// HttpOnly and SameSite are set unconditionally.
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure attribute is dynamically set based on request context
+			Name:     name,
+			Value:    "",
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+			Path:     path,
+			MaxAge:   -1,
+		})
+	}
+
+	metadataNames := []string{chunkCountCookieName(sanitizedCluster)}
+
+	if legacySanitized != "" {
+		if legacyMetadataName := chunkCountCookieName(legacySanitized); legacyMetadataName != metadataNames[0] {
+			metadataNames = append(metadataNames, legacyMetadataName)
+		}
+	}
+
+	metadataVisible := false
+
+	for _, name := range metadataNames {
+		if _, err := r.Cookie(name); err == nil {
+			metadataVisible = true
+			break
+		}
+	}
+
+	// Cleared at both scopes, matching the write side's path (not unconditionally the
+	// deployment-wide one): the metadata for a given login could be at either path depending
+	// on whether that login used useDeploymentScope, the same reason the real chunks above
+	// are cleared at both. As above, the deployment-wide path is skipped when nothing indicates
+	// a metadata cookie could be there; the cluster-scoped path keeps its unconditional clear.
+	for _, name := range metadataNames {
+		if metadataVisible {
+			clear(name, deploymentPath)
+		}
+
+		clear(name, clusterPath)
+	}
+
+	// Cleared at both scopes, for the same reason the metadata cookie above is: this cookie's
+	// own name never varies by scope, only its path does, so a prior login could have left it
+	// at either one. As above, the deployment-wide path is skipped when nothing indicates an
+	// expiry cookie could be there; the cluster-scoped path keeps its unconditional clear.
+	if _, err := r.Cookie("headlamp-auth-expiry-" + sanitizedCluster); err == nil {
+		clearAuthTokenExpiryCookie(w, secure, deploymentPath, sanitizedCluster)
+	}
+
+	clearAuthTokenExpiryCookie(w, secure, clusterPath, sanitizedCluster)
+}
+
+// clearAuthTokenChunkCookies is ClearTokenCookie's own loop over every tracked or visible token
+// chunk index, clearing the current name, the legacy-unsuffixed name, and the multiplexer's own
+// separately-scoped copy at both the deployment-wide and cluster-scoped paths, following the
+// same visibility/floor rules ClearTokenCookie's own doc comment explains.
+func clearAuthTokenChunkCookies(
+	w http.ResponseWriter, r *http.Request, secure bool,
+	sanitizedCluster, legacySanitized, deploymentPath, clusterPath string,
+	trackedChunkCount int,
+	multiplexerCluster, multiplexerCookiePath string,
+) {
 	clear := func(name, path string) {
 		// G124: Secure is set from IsSecureContext so localhost development still works;
 		// HttpOnly and SameSite are set unconditionally.
@@ -961,46 +1035,6 @@ func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL s
 			clear(multiplexerName, multiplexerCookiePath)
 		}
 	}
-
-	metadataNames := []string{chunkCountCookieName(sanitizedCluster)}
-
-	if legacySanitized != "" {
-		if legacyMetadataName := chunkCountCookieName(legacySanitized); legacyMetadataName != metadataNames[0] {
-			metadataNames = append(metadataNames, legacyMetadataName)
-		}
-	}
-
-	metadataVisible := false
-
-	for _, name := range metadataNames {
-		if _, err := r.Cookie(name); err == nil {
-			metadataVisible = true
-			break
-		}
-	}
-
-	// Cleared at both scopes, matching the write side's path (not unconditionally the
-	// deployment-wide one): the metadata for a given login could be at either path depending
-	// on whether that login used useDeploymentScope, the same reason the real chunks above
-	// are cleared at both. As above, the deployment-wide path is skipped when nothing indicates
-	// a metadata cookie could be there; the cluster-scoped path keeps its unconditional clear.
-	for _, name := range metadataNames {
-		if metadataVisible {
-			clear(name, deploymentPath)
-		}
-
-		clear(name, clusterPath)
-	}
-
-	// Cleared at both scopes, for the same reason the metadata cookie above is: this cookie's
-	// own name never varies by scope, only its path does, so a prior login could have left it
-	// at either one. As above, the deployment-wide path is skipped when nothing indicates an
-	// expiry cookie could be there; the cluster-scoped path keeps its unconditional clear.
-	if _, err := r.Cookie("headlamp-auth-expiry-" + sanitizedCluster); err == nil {
-		clearAuthTokenExpiryCookie(w, secure, deploymentPath, sanitizedCluster)
-	}
-
-	clearAuthTokenExpiryCookie(w, secure, clusterPath, sanitizedCluster)
 }
 
 func clearAuthTokenExpiryCookie(w http.ResponseWriter, secure bool, path, cluster string) {
