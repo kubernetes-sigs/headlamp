@@ -1726,6 +1726,10 @@ func TestRefreshAndSetToken_UpdatesRequestAuthorizationHeader(t *testing.T) {
 		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
 	})
 
+	// Binds oldToken to this test's own client/issuer, as a real login would via
+	// CacheOIDCRefreshOwner, so requireOIDCRefreshOwner lets the refresh below proceed.
+	fc.store["oidc-token-owner-"+oldToken] = "cid\x00" + srv.URL
+
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()
 
@@ -1767,6 +1771,10 @@ func TestRefreshAndSetToken_RecordsLatestKnownGoodToken(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
 	})
+
+	// Binds oldToken to this test's own client/issuer, as a real login would via
+	// CacheOIDCRefreshOwner, so requireOIDCRefreshOwner lets the refresh below proceed.
+	fc.store["oidc-token-owner-"+oldToken] = "cid\x00" + srv.URL
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster, nil)
 	rr := httptest.NewRecorder()

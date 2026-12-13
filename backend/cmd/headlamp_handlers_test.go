@@ -313,10 +313,20 @@ func TestMultiplexerAuthRoutePreservesExpiryAfterCookieRemoval(t *testing.T) {
 		loginResponse, loginRequest, cluster, token, cfg.BaseURL, cfg.SessionTTL, false,
 	))
 
-	request := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	for _, cookie := range loginResponse.Result().Cookies() {
+	requestURL, err := url.Parse("http://example.com/clusters/" + cluster + "/multiplexer-auth")
+	require.NoError(t, err)
+
+	// A real cookie jar, not a raw copy of every Set-Cookie header: SetTokenCookie's own
+	// internal cleanup (ClearTokenCookie) writes a clearing Set-Cookie for the same cookie
+	// names before the real values, so the first header matching a name is not necessarily
+	// the one a browser would end up holding. jar.SetCookies collapses that to the real,
+	// later value for each name/path, the way a real cookie jar would.
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	jar.SetCookies(requestURL, loginResponse.Result().Cookies())
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, requestURL.String(), nil)
+	for _, cookie := range jar.Cookies(requestURL) {
 		request.AddCookie(cookie)
 	}
 

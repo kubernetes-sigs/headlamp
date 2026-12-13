@@ -1068,29 +1068,44 @@ func (m *Multiplexer) dialWebSocketContextWithDial(
 	}
 
 	logger.Log(logger.LevelError, nil, err, "dialing WebSocket")
-	// We only attempt to close the response body if there was an error and resp is not nil.
-	// In the successful case (when err is nil), the resp will actually be nil for WebSocket connections,
-	// so we don't need to close anything.
-	if resp != nil {
-		// Log only serializable fields from the response to avoid JSON marshaling errors
-		logger.Log(
-			logger.LevelError,
-			map[string]string{
-				"status":     resp.Status,
-				"statusCode": fmt.Sprintf("%d", resp.StatusCode),
-			},
-			nil,
-			"WebSocket response",
-		)
 
-		defer func() { _ = resp.Body.Close() }()
+	return nil, webSocketDialError(resp, err)
+}
 
-		if resp.StatusCode == http.StatusGone {
-			return nil, fmt.Errorf("dialing WebSocket: %w: %w", errWatchExpired, err)
-		}
+// webSocketDialError classifies a failed WebSocket handshake's response, if any, into the error
+// dialWebSocketContext returns. resp is nil for a connection that failed before a response was
+// ever received (for example a network error), in which case dialErr alone is reported.
+func webSocketDialError(resp *http.Response, dialErr error) error {
+	if resp == nil {
+		return fmt.Errorf("dialing WebSocket: %w", dialErr)
 	}
 
-	return nil, fmt.Errorf("dialing WebSocket: %w", err)
+	// Log only serializable fields from the response to avoid JSON marshaling errors.
+	logger.Log(
+		logger.LevelError,
+		map[string]string{
+			"status":     resp.Status,
+			"statusCode": fmt.Sprintf("%d", resp.StatusCode),
+		},
+		nil,
+		"WebSocket response",
+	)
+
+	defer func() { _ = resp.Body.Close() }()
+
+	switch resp.StatusCode {
+	case http.StatusGone:
+		return fmt.Errorf("dialing WebSocket: %w: %w", errWatchExpired, dialErr)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf(
+			"dialing WebSocket: HTTP %d %s: %w",
+			resp.StatusCode,
+			http.StatusText(resp.StatusCode),
+			dialErr,
+		)
+	default:
+		return fmt.Errorf("dialing WebSocket: %w", dialErr)
+	}
 }
 
 // calculateBackoffInterval returns the delay before the next reconnect attempt: the base

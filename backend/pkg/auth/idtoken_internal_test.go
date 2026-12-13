@@ -145,6 +145,9 @@ func TestRefreshAndCacheNewToken_TimeoutWithoutCustomTLS(t *testing.T) {
 
 			t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 			require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-OLD", "refresh"))
+			require.NoError(t, tokenCache.Set(
+				context.Background(), "oidc-token-owner-OLD", "headlamp\x00"+issuer.URL,
+			))
 
 			_, err := RefreshAndCacheNewToken(
 				context.Background(),

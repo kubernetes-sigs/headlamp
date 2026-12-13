@@ -232,6 +232,12 @@ func TestNewOIDCTokenRefreshMiddleware_BearerTokenImpersonationSkipsCookie(t *te
 
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-"+staleToken, "cached-refresh-token"))
+	// Binds staleToken to this test's own client/issuer (cid / srv.URL, see
+	// newImpersonationMiddlewareTestContext below), as a real login would via
+	// CacheOIDCRefreshOwner, so requireOIDCRefreshOwner lets the refresh below proceed.
+	require.NoError(t, tokenCache.Set(
+		context.Background(), "oidc-token-owner-"+staleToken, "cid\x00"+srv.URL,
+	))
 
 	kubeConfigStore := kubeconfig.NewContextStore()
 	newImpersonationMiddlewareTestContext(t, kubeConfigStore, clusterName, srv.URL)
@@ -295,6 +301,12 @@ func TestNewOIDCTokenRefreshMiddleware_CookieBackedImpersonationWidensCookie(t *
 
 	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
 	require.NoError(t, tokenCache.Set(context.Background(), "oidc-token-"+staleToken, "cached-refresh-token"))
+	// Binds staleToken to this test's own client/issuer (cid / srv.URL, see
+	// newImpersonationMiddlewareTestContext below), as a real login would via
+	// CacheOIDCRefreshOwner, so requireOIDCRefreshOwner lets the refresh below proceed.
+	require.NoError(t, tokenCache.Set(
+		context.Background(), "oidc-token-owner-"+staleToken, "cid\x00"+srv.URL,
+	))
 
 	kubeConfigStore := kubeconfig.NewContextStore()
 	newImpersonationMiddlewareTestContext(t, kubeConfigStore, clusterName, srv.URL)

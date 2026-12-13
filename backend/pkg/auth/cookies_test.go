@@ -453,6 +453,16 @@ func TestSetTokenCookiePathIsPercentEncoded(t *testing.T) {
 		require.NoError(t, auth.SetTokenCookie(w, req, cluster, "test-token", "", 100, false))
 
 		for _, header := range w.Result().Header.Values("Set-Cookie") {
+			if strings.Contains(header, "Max-Age=0") {
+				// SetTokenCookie defensively clears any prior login's cookies before writing
+				// its own (see ClearTokenCookie): for a cluster-scoped login, that includes a
+				// clear of the expiry cookie at the deployment-wide path, in case a previous
+				// login for this cluster was deployment-scoped. That clear's own Path is the
+				// other scope's path by design, not this login's -- irrelevant to what this
+				// test checks, the percent-encoding of the path this login's own cookies use.
+				continue
+			}
+
 			if strings.HasPrefix(header, "headlamp-multiplexer-auth-") {
 				require.Contains(t, header, "; Path=/wsMultiplexer;", "cluster %q", cluster)
 			} else {
@@ -611,10 +621,20 @@ func TestMultiplexerBootstrapPreservesLoginExpiry(t *testing.T) {
 	loginResponse := httptest.NewRecorder()
 	require.NoError(t, auth.SetTokenCookie(loginResponse, login, cluster, "token", "", 120, false))
 
-	bootstrap := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	for _, cookie := range loginResponse.Result().Cookies() {
+	bootstrapURL, err := url.Parse("http://" + localhost + "/clusters/" + cluster + "/multiplexer-auth")
+	require.NoError(t, err)
+
+	// A real cookie jar, not a raw copy of every Set-Cookie header: SetTokenCookie's own
+	// internal cleanup (ClearTokenCookie) and its later setAuthTokenExpiryCookie both write a
+	// "headlamp-auth-expiry-<cluster>" Set-Cookie header in this one response -- the clear
+	// first, the real value after -- which a real browser's cookie jar collapses to the later,
+	// real value for this name/path, exactly as jar.SetCookies does here.
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	jar.SetCookies(bootstrapURL, loginResponse.Result().Cookies())
+
+	bootstrap := httptest.NewRequestWithContext(t.Context(), http.MethodPost, bootstrapURL.String(), nil)
+	for _, cookie := range jar.Cookies(bootstrapURL) {
 		bootstrap.AddCookie(cookie)
 	}
 
@@ -683,10 +703,17 @@ func TestMultiplexerBootstrapSupportsLargeLoginTokens(t *testing.T) {
 	loginResponse := httptest.NewRecorder()
 	require.NoError(t, auth.SetTokenCookie(loginResponse, login, cluster, token, "", 120, false))
 
-	bootstrap := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil,
-	)
-	for _, cookie := range loginResponse.Result().Cookies() {
+	bootstrapURL, err := url.Parse("http://" + localhost + "/clusters/" + cluster + "/multiplexer-auth")
+	require.NoError(t, err)
+
+	// See TestMultiplexerBootstrapPreservesLoginExpiry for why a real cookie jar, not a raw
+	// copy of every Set-Cookie header, is required here.
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	jar.SetCookies(bootstrapURL, loginResponse.Result().Cookies())
+
+	bootstrap := httptest.NewRequestWithContext(t.Context(), http.MethodPost, bootstrapURL.String(), nil)
+	for _, cookie := range jar.Cookies(bootstrapURL) {
 		bootstrap.AddCookie(cookie)
 	}
 
@@ -1102,12 +1129,15 @@ func TestClearTokenCookieBoundsVisibleChunkCleanup(t *testing.T) {
 	auth.ClearTokenCookie(w, req, cluster, "")
 
 	cleared := w.Result().Cookies()
-	// maxLegacyAuthTokenChunks tracked chunk indices x up to 2 names x 2 paths, plus 2 metadata
-	// names x 2 paths (metadata is cleared at both scopes, not just the deployment-wide one --
-	// see ClearTokenCookie). The scan reaches maxLegacyAuthTokenChunks (32), not the tighter
-	// maxTrackedTokenChunks (20): it must still fully clear a legacy cookie written with up to
-	// that many chunks (see maxLegacyAuthTokenChunks's doc comment).
-	assert.LessOrEqual(t, len(cleared), 4*32+4,
+	// Per tracked chunk index (maxLegacyAuthTokenChunks of them, not the tighter
+	// maxTrackedTokenChunks -- it must still fully clear a legacy cookie written with up to
+	// that many chunks, see maxLegacyAuthTokenChunks's doc comment): up to 2 names (current and
+	// legacy-unsuffixed) each cleared at the deployment-wide path (visible, so not skipped) and
+	// the cluster-scoped path (unconditional), plus the multiplexer's own separately-scoped
+	// chunk copy -- 2*2+1 = 5 headers. Metadata (2 names, cluster-scoped only here since no
+	// chunk-count cookie is ever set in this test, so the deployment-wide clear is skipped) adds
+	// 2, and the expiry cookie (cleared unconditionally at both scopes) adds 2 more.
+	assert.LessOrEqual(t, len(cleared), 5*32+2+2,
 		"visible client cookies must not cause unbounded cleanup headers")
 
 	lastBoundedChunk := "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".31"

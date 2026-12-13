@@ -7331,6 +7331,9 @@ func TestHandleClusterAPI_OIDCImpersonation_ProactiveRefreshThenImpersonate(t *t
 	}))
 
 	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+staleToken, "cached-refresh-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), cfg.Cache, staleToken, testOidcClientID, issuer.URL,
+	))
 
 	issuer.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -8220,6 +8223,9 @@ func TestImpersonationForRequest_RefreshesExpiredToken(t *testing.T) {
 	// Mirrors auth.oidcKeyPrefix ("oidc-token-"), an unexported constant in the auth package:
 	// this is the cache key GetNewToken looks up a token's refresh token under.
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredToken, cachedRefreshToken))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredToken, testOidcClientID, issuer.URL,
+	))
 
 	var capturedGrantType, capturedRefreshToken string
 
@@ -8314,6 +8320,9 @@ func TestImpersonationForRequest_ReissuesAlreadyDeploymentScopedCookieAfterRefre
 	}))
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "cached-refresh-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredToken, testOidcClientID, issuer.URL,
+	))
 
 	issuer.TokenHandler = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -8453,6 +8462,9 @@ func TestImpersonationForRequest_PersistsRefreshToProxyAuthHeader(t *testing.T) 
 	const cachedRefreshToken = "cached-refresh-token" //nolint:gosec // Test fixture constant, not a real credential
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredToken, cachedRefreshToken))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredToken, testOidcClientID, issuer.URL,
+	))
 
 	var tokenEndpointHits int32
 
@@ -8541,6 +8553,9 @@ func TestImpersonationForRequest_RefreshDoesNotLeakAcrossClusters(t *testing.T) 
 	}))
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredTokenA, "cached-refresh-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredTokenA, testOidcClientID, issuer.URL,
+	))
 
 	issuer.TokenHandler = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -8618,6 +8633,9 @@ func TestImpersonationForRequest_ReusesLatestKnownGoodToken(t *testing.T) {
 	const cachedRefreshToken = "cached-refresh-token" //nolint:gosec // Test fixture constant, not a real credential
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredToken, cachedRefreshToken))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredToken, testOidcClientID, issuer.URL,
+	))
 
 	var tokenEndpointHits int32
 
@@ -8706,6 +8724,9 @@ func TestImpersonationForRequest_LatestTokenCacheIsPerSession(t *testing.T) {
 	}))
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+aliceExpiredToken, "alice-refresh-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, aliceExpiredToken, testOidcClientID, issuer.URL,
+	))
 
 	issuer.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -8803,6 +8824,9 @@ func TestImpersonationForRequest_CoalescesConcurrentRefreshes(t *testing.T) {
 	const cachedRefreshToken = "cached-refresh-token" //nolint:gosec // Test fixture constant, not a real credential
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+expiredToken, cachedRefreshToken))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, expiredToken, testOidcClientID, issuer.URL,
+	))
 
 	var (
 		tokenEndpointHits int32
@@ -9010,6 +9034,9 @@ func TestOIDCTokenRefresh_CoalescesAcrossProactiveAndReactivePaths(t *testing.T)
 	}))
 
 	require.NoError(t, c.Cache.Set(context.Background(), "oidc-token-"+staleToken, "cached-refresh-token"))
+	require.NoError(t, auth.CacheOIDCRefreshOwner(
+		context.Background(), c.Cache, staleToken, testOidcClientID, issuer.URL,
+	))
 
 	var tokenEndpointHits int32
 
@@ -9980,14 +10007,16 @@ func TestOIDCLogoutResponseHeaderBudget(t *testing.T) {
 				handler.ServeHTTP(rr, req)
 				require.Equal(t, http.StatusOK, rr.Code)
 				// This response carries both the real ID token value (SetIDTokenCookie, sized
-				// here like a realistic JWT) and ClearTokenCookie's per-chunk clearing. The
-				// latter only blindly floor-clears the cluster-scoped path (which a
-				// deployment-wide route like this one cannot see); the deployment-wide path
-				// itself is skipped when nothing indicates a cookie could be there (see
-				// ClearTokenCookie's doc comment in pkg/auth/cookies.go), so a fresh login like
-				// this one -- nothing to clear at either scope -- fits the same proxy-buffer
-				// budget as the redirect-step response below instead of needing a larger one.
-				assertResponseHeaderBudget(t, rr, 4096)
+				// here like a realistic JWT) and ClearTokenCookie's own unconditional floor
+				// clear (minClearedCookieChunks worth of chunk names, at both the
+				// current-hash and legacy-unsuffixed name, plus chunk-count metadata and the
+				// expiry cookie -- all at the cluster-scoped path, which a deployment-wide
+				// route like this one is always blind to; the deployment-wide path itself is
+				// skipped for each since nothing indicates a cookie could be there, see
+				// ClearTokenCookie's doc comment in pkg/auth/cookies.go). That floor clears
+				// something regardless of how fresh the login is, so this needs a larger
+				// budget than the redirect-step response below, which never repeats it.
+				assertResponseHeaderBudget(t, rr, 4300)
 
 				if !skip {
 					var body struct {

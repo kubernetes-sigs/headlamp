@@ -992,7 +992,14 @@ func ClearTokenCookie(w http.ResponseWriter, r *http.Request, cluster, baseURL s
 		clear(name, clusterPath)
 	}
 
-	clearAuthTokenExpiryCookie(w, secure, deploymentPath, sanitizedCluster)
+	// Cleared at both scopes, for the same reason the metadata cookie above is: this cookie's
+	// own name never varies by scope, only its path does, so a prior login could have left it
+	// at either one. As above, the deployment-wide path is skipped when nothing indicates an
+	// expiry cookie could be there; the cluster-scoped path keeps its unconditional clear.
+	if _, err := r.Cookie("headlamp-auth-expiry-" + sanitizedCluster); err == nil {
+		clearAuthTokenExpiryCookie(w, secure, deploymentPath, sanitizedCluster)
+	}
+
 	clearAuthTokenExpiryCookie(w, secure, clusterPath, sanitizedCluster)
 }
 
