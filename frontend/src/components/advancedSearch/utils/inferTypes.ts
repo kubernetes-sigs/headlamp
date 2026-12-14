@@ -135,12 +135,7 @@ function generateTypeString(
   if (node.hasStringType) {
     // Check if we should use literals (size > 0 and within limit)
     if (node.stringLiterals.size > 0 && node.stringLiterals.size < MAX_STRING_LITERALS) {
-      // Add quoted literals
-      node.stringLiterals.forEach(literal => {
-        // Basic escaping for quotes inside the string literal itself
-        const escapedLiteral = literal.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        types.push(`"${escapedLiteral}"`);
-      });
+      node.stringLiterals.forEach(literal => types.push(JSON.stringify(literal)));
     } else {
       // Fallback to generic 'string' if too many literals or none were stored
       types.push('string');
@@ -161,7 +156,7 @@ function generateTypeString(
       const isOptional =
         propertyNode.parentObjectCount > 0 &&
         propertyNode.presenceCount < propertyNode.parentObjectCount;
-      const formattedKey = validIdentifierRegex.test(key) ? key : `"${key}"`;
+      const formattedKey = validIdentifierRegex.test(key) ? key : JSON.stringify(key);
       const optionalMarker = isOptional ? '?' : '';
       const propertyTypeString = generateTypeString(
         propertyNode,

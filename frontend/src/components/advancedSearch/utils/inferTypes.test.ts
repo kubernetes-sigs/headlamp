@@ -17,6 +17,19 @@
 import { generateGlobalVarDeclarations } from './inferTypes';
 
 describe('generateGlobalVarDeclarations', () => {
+  it('escapes line breaks in string values and quotes in nested property names', () => {
+    const input = [{ data: { 'config"key': 'one\r\ntwo', 'path\\key': 'three\nfour' } }];
+
+    expect(generateGlobalVarDeclarations(input)).toBe(
+      [
+        'declare var data: {',
+        '  "config\\"key": "one\\r\\ntwo";',
+        '  "path\\\\key": "three\\nfour";',
+        '};',
+      ].join('\n')
+    );
+  });
+
   it('should return an empty string for an empty array', () => {
     expect(generateGlobalVarDeclarations([])).toBe('');
   });
