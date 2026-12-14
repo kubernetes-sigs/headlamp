@@ -24,6 +24,8 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/pkg/apis/clientauthentication"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -88,6 +90,39 @@ func assertErrorLogged(t *testing.T, entries []logEntry, contextName string, wan
 	}
 
 	t.Errorf("no error-level log for %q was written; got %v", want, entries)
+}
+
+func TestExecClusterFor(t *testing.T) {
+	conf := &rest.Config{
+		Host: "https://cluster.example",
+		TLSClientConfig: rest.TLSClientConfig{
+			ServerName: "cluster.internal",
+			CAData:     []byte(testCACert),
+		},
+		ExecProvider: &api.ExecConfig{ProvideClusterInfo: true},
+	}
+
+	providedCluster, err := rest.ConfigToExecCluster(conf)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name               string
+		provideClusterInfo bool
+		want               *clientauthentication.Cluster
+	}{
+		{name: "cluster info disabled", provideClusterInfo: false, want: nil},
+		{name: "cluster info enabled", provideClusterInfo: true, want: providedCluster},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := rest.CopyConfig(conf)
+			config.ExecProvider = &api.ExecConfig{ProvideClusterInfo: tt.provideClusterInfo}
+
+			cluster, err := execClusterFor(config)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cluster)
+		})
+	}
 }
 
 func TestSetupProxyTransport(t *testing.T) { //nolint:funlen // test scaffolding.

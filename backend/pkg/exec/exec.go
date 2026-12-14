@@ -74,6 +74,7 @@ var (
 	// Browser logins can take a while, kubelogin waits up to 3 minutes by default.
 	pluginTimeout        = 3 * time.Minute
 	failedRefreshBackoff = 10 * time.Second
+	errPluginCanceled    = errors.New("exec credential plugin was canceled")
 )
 
 func init() {
@@ -172,6 +173,12 @@ func (s *sometimes) Do(f func()) {
 // GetAuthenticator returns an exec-based plugin for providing client credentials.
 func GetAuthenticator(config *api.ExecConfig, cluster *clientauthentication.Cluster) (*Authenticator, error) {
 	return newAuthenticator(globalCache, term.IsTerminal, config, cluster)
+}
+
+// CancelAuthenticator requests cancellation on the cached authenticator, if present.
+func CancelAuthenticator(config *api.ExecConfig, cluster *clientauthentication.Cluster) bool {
+	a, ok := globalCache.get(cacheKey(config, cluster))
+	return ok && a.CancelRunning()
 }
 
 func newAuthenticator(c *cache, isTerminalFunc func(int) bool, config *api.ExecConfig, cluster *clientauthentication.Cluster) (*Authenticator, error) {
@@ -291,6 +298,10 @@ type Authenticator struct {
 	lastErr   error
 	lastErrAt time.Time
 
+	// The command holds mu while it runs, so cancellation uses a separate lock.
+	runMu        sync.Mutex
+	cancelActive context.CancelFunc
+
 	// getCert makes Authenticator.cert comparable to support TLS config caching
 	getCert *transport.GetCertHolder
 	// dial is used for clients which do not specify a custom dialer
@@ -301,6 +312,19 @@ type Authenticator struct {
 type credentials struct {
 	token string           `datapolicy:"token"`
 	cert  *tls.Certificate `datapolicy:"secret-key"`
+}
+
+// CancelRunning requests cancellation of the active non-interactive plugin without waiting for it to exit.
+func (a *Authenticator) CancelRunning() bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+
+	if a.cancelActive == nil {
+		return false
+	}
+
+	a.cancelActive()
+	return true
 }
 
 // UpdateTransportConfig updates the transport.Config to use credentials
@@ -411,7 +435,8 @@ func (a *Authenticator) refreshWithBackoffLocked() error {
 		return a.lastErr
 	}
 
-	if err := a.refreshCredsLocked(); err != nil {
+	err := a.refreshCredsLocked()
+	if err != nil && !errors.Is(err, errPluginCanceled) {
 		a.lastErr = err
 		a.lastErrAt = a.now()
 
@@ -420,7 +445,7 @@ func (a *Authenticator) refreshWithBackoffLocked() error {
 
 	a.lastErr = nil
 
-	return nil
+	return err
 }
 
 // maybeRefreshCreds executes the plugin to force a rotation of the
@@ -464,8 +489,8 @@ func (a *Authenticator) refreshCredsLocked() error {
 	env = append(env, fmt.Sprintf("%s=%s", execInfoEnv, data))
 
 	ctx := context.Background()
+	var cancel context.CancelFunc
 	if !interactive {
-		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, pluginTimeout)
 		defer cancel()
 	}
@@ -486,9 +511,19 @@ func (a *Authenticator) refreshCredsLocked() error {
 		// plugin.
 		cmd.SysProcAttr = GetSysProcAttr()
 		killProcessTreeOnCancel(cmd)
+
+		a.runMu.Lock()
+		a.cancelActive = cancel
+		a.runMu.Unlock()
 	}
 
 	err = cmd.Run()
+	if !interactive {
+		a.runMu.Lock()
+		a.cancelActive = nil
+		a.runMu.Unlock()
+	}
+
 	// incrementCallsMetric(err)
 	if runErr := a.pluginRunErrorLocked(ctx, err, stderr); runErr != nil {
 		return runErr
@@ -562,7 +597,11 @@ func (a *Authenticator) refreshCredsLocked() error {
 
 // pluginRunErrorLocked returns the error for a finished plugin run, or nil if it succeeded.
 func (a *Authenticator) pluginRunErrorLocked(ctx context.Context, err error, stderr *limitedBuffer) error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// The first cancellation wins. The deferred cleanup only runs after this check.
+	switch ctx.Err() {
+	case context.Canceled:
+		return errPluginCanceled
+	case context.DeadlineExceeded:
 		msg := fmt.Sprintf("exec: executable %s did not finish within %s", a.cmd, pluginTimeout)
 		if out := strings.TrimSpace(stderr.String()); out != "" {
 			msg += ": " + out

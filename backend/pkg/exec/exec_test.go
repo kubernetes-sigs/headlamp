@@ -19,6 +19,7 @@ package exec
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,6 +29,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -39,9 +41,11 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/pkg/apis/clientauthentication"
@@ -1316,13 +1320,19 @@ func setPluginTimeoutForTest(t *testing.T, timeout time.Duration) {
 func newHangingAuthenticator(t *testing.T) *Authenticator {
 	t.Helper()
 
+	return newTestAuthenticator(t,
+		api.ExecEnvVar{Name: "TEST_SLEEP_SECONDS", Value: "30"},
+		api.ExecEnvVar{Name: "TEST_STDERR", Value: "To sign in, open https://microsoft.com/devicelogin and enter the code ABC123"},
+	)
+}
+
+func newTestAuthenticator(t *testing.T, env ...api.ExecEnvVar) *Authenticator {
+	t.Helper()
+
 	c := api.ExecConfig{
 		APIVersion:      "client.authentication.k8s.io/v1beta1",
 		InteractiveMode: api.NeverExecInteractiveMode,
-		Env: []api.ExecEnvVar{
-			{Name: "TEST_SLEEP_SECONDS", Value: "30"},
-			{Name: "TEST_STDERR", Value: "To sign in, open https://microsoft.com/devicelogin and enter the code ABC123"},
-		},
+		Env:             env,
 	}
 	setTestPluginCommand(&c)
 
@@ -1482,4 +1492,226 @@ func TestGetCredsFailsFastAfterPluginTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
 		t.Fatalf("retry took %v, want the plugin to run again after the backoff", elapsed)
 	}
+}
+
+const cancelTestCredentials = `{"kind":"ExecCredential","apiVersion":"client.authentication.k8s.io/v1beta1","status":{"token":"test-token"}}`
+
+type testCredsResult struct {
+	creds *credentials
+	err   error
+}
+
+func startTestCredentialRequest(t *testing.T, getCreds func() (*credentials, error)) <-chan testCredsResult {
+	t.Helper()
+
+	result := make(chan testCredsResult, 1)
+	go func() {
+		defer close(result)
+		creds, err := getCreds()
+		result <- testCredsResult{creds: creds, err: err}
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-result:
+		case <-time.After(35 * time.Second):
+			t.Error("credential request did not finish during cleanup")
+		}
+	})
+
+	return result
+}
+
+func awaitExecTestResult[T any](t *testing.T, result <-chan T) T {
+	t.Helper()
+
+	select {
+	case value := <-result:
+		return value
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for the exec test operation")
+		var zero T
+		return zero
+	}
+}
+
+func waitForTestPluginChild(t *testing.T, pidFile string) int {
+	t.Helper()
+
+	var pid int
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(pidFile)
+		if err != nil || !strings.HasSuffix(string(data), "\n") {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil && pid > 0
+	}, 10*time.Second, 25*time.Millisecond, "plugin child did not write its PID")
+	t.Cleanup(func() {
+		if processRunning(pid) {
+			killTestProcess(pid)
+		}
+	})
+
+	return pid
+}
+
+func TestCancelAuthenticatorLookup(t *testing.T) {
+	const server = "https://cluster.example"
+	config := &api.ExecConfig{
+		Command:            "test-plugin",
+		APIVersion:         "client.authentication.k8s.io/v1beta1",
+		ProvideClusterInfo: true,
+	}
+	cluster := &clientauthentication.Cluster{Server: server}
+
+	tests := []struct {
+		name         string
+		args         []string
+		server       string
+		running      bool
+		wantCanceled bool
+	}{
+		{name: "idle authenticator", server: server},
+		{name: "different arguments", args: []string{"other"}, server: server, running: true},
+		{name: "different cluster", server: "https://other.example", running: true},
+		{name: "matching config and cluster", server: server, running: true, wantCanceled: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			previous := globalCache
+			globalCache = newCache()
+			t.Cleanup(func() { globalCache = previous })
+
+			a, err := GetAuthenticator(config, cluster)
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.running {
+				a.cancelActive = cancel
+			}
+
+			lookupConfig := config.DeepCopy()
+			lookupConfig.Args = tt.args
+			lookupCluster := cluster.DeepCopy()
+			lookupCluster.Server = tt.server
+
+			require.Equal(t, tt.wantCanceled, CancelAuthenticator(lookupConfig, lookupCluster))
+			require.Len(t, globalCache.m, 1, "canceling a missing authenticator must not populate the cache")
+			require.Equal(t, tt.wantCanceled, errors.Is(ctx.Err(), context.Canceled), "context cancellation")
+		})
+	}
+}
+
+func waitForTestPluginCall(t *testing.T, callsFile string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(callsFile)
+		return err == nil && strings.TrimSpace(string(data)) == "x"
+	}, 10*time.Second, 25*time.Millisecond, "plugin did not record its first call")
+}
+
+// Hold cmd.Run in its stderr copy until the test allows it to return.
+type gatedPluginStderr struct {
+	unblocked   chan struct{}
+	unblockOnce sync.Once
+}
+
+func newGatedPluginStderr() *gatedPluginStderr {
+	return &gatedPluginStderr{unblocked: make(chan struct{})}
+}
+
+func (w *gatedPluginStderr) unblock() {
+	w.unblockOnce.Do(func() { close(w.unblocked) })
+}
+
+func (w *gatedPluginStderr) Write(p []byte) (int, error) {
+	<-w.unblocked
+	return len(p), nil
+}
+
+func TestCancelRunningWithoutActiveExec(t *testing.T) {
+	a := newHangingAuthenticator(t)
+	a.cachedCreds = &credentials{token: "cached-token"}
+	a.lastErr = errors.New("previous refresh failed")
+	a.lastErrAt = time.Now()
+
+	creds, lastErr, lastErrAt := a.cachedCreds, a.lastErr, a.lastErrAt
+	require.False(t, a.CancelRunning())
+	require.Same(t, creds, a.cachedCreds)
+	require.Same(t, lastErr, a.lastErr)
+	require.Equal(t, lastErrAt, a.lastErrAt)
+}
+
+func TestCancelRunningStopsPluginAndChildren(t *testing.T) {
+	setPluginTimeoutForTest(t, 25*time.Second)
+	a := newHangingAuthenticator(t)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	a.env = append(a.env, "TEST_CHILD_PID_FILE="+pidFile)
+
+	result := startTestCredentialRequest(t, a.getCreds)
+	pid := waitForTestPluginChild(t, pidFile)
+	require.True(t, processRunning(pid))
+
+	require.True(t, a.CancelRunning())
+	require.Eventually(t, func() bool { return !processRunning(pid) },
+		10*time.Second, 100*time.Millisecond, "plugin child survived manual cancellation")
+	got := awaitExecTestResult(t, result)
+	require.ErrorIs(t, got.err, errPluginCanceled)
+	require.Nil(t, got.creds)
+	require.Nil(t, a.cancelActive)
+}
+
+func TestConcurrentCancelRunningReturnsBeforeExecCompletes(t *testing.T) {
+	setPluginTimeoutForTest(t, 25*time.Second)
+	callsFile := filepath.Join(t.TempDir(), "calls")
+	a := newTestAuthenticator(t, testOutputEnv(cancelTestCredentials),
+		api.ExecEnvVar{Name: "TEST_CALLS_FILE", Value: callsFile})
+
+	stderr := newGatedPluginStderr()
+	defer stderr.unblock()
+	a.stderr = stderr
+
+	result := startTestCredentialRequest(t, a.getCreds)
+	waitForTestPluginCall(t, callsFile)
+
+	// All calls must return while getCreds still holds mu and waits for stderr.
+	canceled := make(chan bool, 4)
+	for range cap(canceled) {
+		go func() { canceled <- a.CancelRunning() }()
+	}
+	for range cap(canceled) {
+		require.True(t, awaitExecTestResult(t, canceled))
+	}
+
+	stderr.unblock()
+	got := awaitExecTestResult(t, result)
+	require.ErrorIs(t, got.err, errPluginCanceled)
+	require.Nil(t, got.creds)
+	require.Nil(t, a.cancelActive)
+}
+
+func TestCancelRunningBeforeExecCompletes(t *testing.T) {
+	callsFile := filepath.Join(t.TempDir(), "calls")
+	a := newTestAuthenticator(t, testOutputEnv(cancelTestCredentials),
+		api.ExecEnvVar{Name: "TEST_CALLS_FILE", Value: callsFile})
+	stderr := newGatedPluginStderr()
+	defer stderr.unblock()
+	a.stderr = stderr
+
+	result := startTestCredentialRequest(t, a.getCreds)
+	waitForTestPluginCall(t, callsFile)
+
+	// Keep stderr blocked until cancellation is accepted.
+	canceled := make(chan bool, 1)
+	go func() { canceled <- a.CancelRunning() }()
+	require.True(t, awaitExecTestResult(t, canceled))
+
+	stderr.unblock()
+	got := awaitExecTestResult(t, result)
+	require.ErrorIs(t, got.err, errPluginCanceled)
+	require.Nil(t, got.creds)
+	require.Nil(t, a.cancelActive)
 }

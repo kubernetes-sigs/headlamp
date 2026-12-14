@@ -5707,6 +5707,205 @@ func TestClusterRequestHandlerAuthorizationPrecedence(t *testing.T) {
 	}
 }
 
+const execCancelTestBackendToken = "test-exec-cancel-token"
+
+func newExecCancelTestRouter(t *testing.T, contexts ...*kubeconfig.Context) *mux.Router {
+	t.Helper()
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", execCancelTestBackendToken)
+
+	store := kubeconfig.NewContextStore()
+	for _, ctx := range contexts {
+		require.NoError(t, store.AddContext(ctx))
+	}
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG:      &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+			Cache:            cache.New[interface{}](),
+			TelemetryHandler: &telemetry.RequestHandler{},
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+		},
+	}
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	return router
+}
+
+func execCancelTestConfig(t *testing.T, callsFile string) *api.ExecConfig {
+	t.Helper()
+
+	command, err := os.Executable()
+	require.NoError(t, err)
+
+	return &api.ExecConfig{
+		Command:         command,
+		Args:            []string{"-test.run=^TestExecCancelPluginHelper$"},
+		APIVersion:      "client.authentication.k8s.io/v1beta1",
+		InteractiveMode: api.NeverExecInteractiveMode,
+		Env:             []api.ExecEnvVar{{Name: "HEADLAMP_TEST_EXEC_CANCEL_CALLS", Value: callsFile}},
+	}
+}
+
+func TestExecCancelPluginHelper(t *testing.T) {
+	callsFile := os.Getenv("HEADLAMP_TEST_EXEC_CANCEL_CALLS")
+	if callsFile == "" {
+		t.Skip("exec credential subprocess")
+	}
+
+	_, err := fmt.Fprintln(os.Stderr, "private-plugin-output")
+	require.NoError(t, err)
+
+	//nolint:gosec // The parent test sets a path in its temporary directory.
+	calls, err := os.OpenFile(callsFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+
+	_, err = fmt.Fprintln(calls, "x")
+	require.NoError(t, errors.Join(err, calls.Close()))
+
+	time.Sleep(30 * time.Second)
+}
+
+func execCancelTestRequest(t *testing.T, cluster string) *http.Request {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/clusters/"+cluster+"/auth/exec/cancel", nil)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", execCancelTestBackendToken)
+
+	return req
+}
+
+func TestCancelExecAuthStatuses(t *testing.T) {
+	var upstreamRequests atomic.Int32
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		upstreamRequests.Add(1)
+	}))
+	t.Cleanup(upstream.Close)
+
+	cluster := &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true}
+	router := newExecCancelTestRouter(t,
+		&kubeconfig.Context{
+			Name:        "exec",
+			KubeContext: &api.Context{Cluster: "cluster", AuthInfo: "user"},
+			Cluster:     cluster,
+			AuthInfo: &api.AuthInfo{Exec: &api.ExecConfig{
+				Command:         "test-plugin",
+				APIVersion:      "client.authentication.k8s.io/v1beta1",
+				InteractiveMode: api.NeverExecInteractiveMode,
+			}},
+		},
+		&kubeconfig.Context{Name: "plain", Cluster: cluster, AuthInfo: &api.AuthInfo{}},
+	)
+
+	tests := []struct {
+		name    string
+		cluster string
+		status  int
+	}{
+		{"idle plugin", "exec", http.StatusAccepted},
+		{"unknown cluster", "missing", http.StatusNotFound},
+		{"no exec config", "plain", http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, execCancelTestRequest(t, tt.cluster))
+			require.Equal(t, tt.status, recorder.Code)
+
+			if tt.status == http.StatusAccepted {
+				assert.Empty(t, recorder.Body.String())
+			}
+		})
+	}
+
+	assert.Zero(t, upstreamRequests.Load(), "cancel route must not reach the Kubernetes API")
+}
+
+//nolint:funlen // Test drives the proxy and cancel route concurrently.
+func TestCancelExecAuthStopsActivePlugin(t *testing.T) {
+	tests := []struct {
+		name               string
+		provideClusterInfo bool
+	}{
+		{name: "provideClusterInfo=false", provideClusterInfo: false},
+		{name: "provideClusterInfo=true", provideClusterInfo: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var upstreamRequests atomic.Int32
+
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				upstreamRequests.Add(1)
+				w.WriteHeader(http.StatusTeapot)
+			}))
+			t.Cleanup(upstream.Close)
+
+			callsFile := filepath.Join(t.TempDir(), "calls")
+			config := execCancelTestConfig(t, callsFile)
+			config.ProvideClusterInfo = tt.provideClusterInfo
+			router := newExecCancelTestRouter(t, &kubeconfig.Context{
+				Name:        "exec",
+				KubeContext: &api.Context{Cluster: "cluster", AuthInfo: "user"},
+				Cluster:     &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true},
+				AuthInfo:    &api.AuthInfo{Exec: config},
+			})
+
+			proxyReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/exec/version", nil)
+			proxyReq.Header.Set("X-HEADLAMP_BACKEND-TOKEN", execCancelTestBackendToken)
+
+			proxyResponse := httptest.NewRecorder()
+
+			proxyDone := make(chan struct{})
+			go func() {
+				defer close(proxyDone)
+
+				router.ServeHTTP(proxyResponse, proxyReq)
+			}()
+
+			t.Cleanup(func() {
+				select {
+				case <-proxyDone:
+				case <-time.After(35 * time.Second):
+					t.Error("proxy request did not finish during cleanup")
+				}
+			})
+			require.Eventually(t, func() bool {
+				data, err := os.ReadFile(callsFile) //nolint:gosec // File is written by the test fixture.
+				return err == nil && string(data) == "x\n"
+			}, 10*time.Second, 25*time.Millisecond, "the proxy request did not start the exec plugin")
+
+			recorder := httptest.NewRecorder()
+			cancelReq := execCancelTestRequest(t, "exec")
+
+			cancelDone := make(chan struct{})
+			go func() {
+				defer close(cancelDone)
+
+				router.ServeHTTP(recorder, cancelReq)
+			}()
+
+			select {
+			case <-cancelDone:
+			case <-time.After(15 * time.Second):
+				t.Fatal("cancel API did not respond while the plugin was hanging")
+			}
+
+			require.Equal(t, http.StatusAccepted, recorder.Code)
+			assert.Empty(t, recorder.Body.String(), "cancel response must not include plugin output or credentials")
+
+			select {
+			case <-proxyDone:
+			case <-time.After(15 * time.Second):
+				t.Fatal("proxy request did not finish after cancellation")
+			}
+
+			assert.Equal(t, http.StatusBadGateway, proxyResponse.Code)
+			assert.Zero(t, upstreamRequests.Load(), "neither the canceled request nor the cancel API should reach Kubernetes")
+		})
+	}
+}
+
 func TestClusterRequestHandlerStripsProxyAuthTokenHeader(t *testing.T) {
 	const backendToken = "test-backend-token"
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)

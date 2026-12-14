@@ -58,6 +58,9 @@ var (
 	AppName = "Headlamp"
 )
 
+// ErrExecNotConfigured indicates that the context has no effective exec provider.
+var ErrExecNotConfigured = errors.New("cluster does not use exec authentication")
+
 // userAgentRoundTripper wraps an http.RoundTripper and adds a Headlamp User-Agent header.
 type userAgentRoundTripper struct {
 	base      http.RoundTripper
@@ -434,12 +437,20 @@ func (c *Context) ClientConfig() clientcmd.ClientConfig {
 		c.AuthInfo = &api.AuthInfo{}
 	}
 
+	authInfo := c.AuthInfo
+	if authInfo.Exec != nil {
+		// Client-go modifies ExecConfig while building the REST config.
+		execAuthInfo := *authInfo
+		execAuthInfo.Exec = authInfo.Exec.DeepCopy()
+		authInfo = &execAuthInfo
+	}
+
 	conf := api.Config{
 		Clusters: map[string]*api.Cluster{
 			c.KubeContext.Cluster: c.Cluster,
 		},
 		AuthInfos: map[string]*api.AuthInfo{
-			c.KubeContext.AuthInfo: c.AuthInfo,
+			c.KubeContext.AuthInfo: authInfo,
 		},
 		Contexts: map[string]*api.Context{
 			c.Name: c.KubeContext,
@@ -611,6 +622,19 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 	return clientConfig.ClientConfig()
 }
 
+func (c *Context) proxyRESTConfig() (*rest.Config, error) {
+	conf, err := c.RESTConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	if c.Source == KubeConfig {
+		useOwnTransport(conf)
+	}
+
+	return conf, nil
+}
+
 // useOwnTransport gives the proxy of a KubeConfig context a transport of its
 // own when its client certificate and key are files. The watcher sets that
 // proxy up again whenever it reloads the context, but client-go shares one
@@ -717,15 +741,9 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 		return nil, fmt.Errorf("failed to get transport config: %w", err)
 	}
 
-	var cluster *clientauthentication.Cluster
-
-	if conf.ExecProvider.ProvideClusterInfo {
-		var err error
-
-		cluster, err = rest.ConfigToExecCluster(conf)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get cluster info: %w", err)
-		}
+	cluster, err := execClusterFor(conf)
+	if err != nil {
+		return nil, err
 	}
 
 	// Configure authentication provider using custom authenticator
@@ -739,6 +757,44 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	}
 
 	return transport.New(cfg)
+}
+
+func execClusterFor(conf *rest.Config) (*clientauthentication.Cluster, error) {
+	if !conf.ExecProvider.ProvideClusterInfo {
+		return nil, nil //nolint:nilnil // This provider does not receive cluster information.
+	}
+
+	cluster, err := rest.ConfigToExecCluster(conf)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get cluster info: %w", err)
+	}
+
+	return cluster, nil
+}
+
+// CancelExecAuthentication requests cancellation of this context's running exec plugin, if any.
+func (c *Context) CancelExecAuthentication() error {
+	if c.AuthInfo == nil || c.AuthInfo.Exec == nil {
+		return ErrExecNotConfigured
+	}
+
+	conf, err := c.proxyRESTConfig()
+	if err != nil {
+		return err
+	}
+
+	if conf.ExecProvider == nil {
+		return ErrExecNotConfigured
+	}
+
+	cluster, err := execClusterFor(conf)
+	if err != nil {
+		return err
+	}
+
+	exec.CancelAuthenticator(conf.ExecProvider, cluster)
+
+	return nil
 }
 
 // OidcConfig returns the oidc config for the context.
@@ -954,13 +1010,12 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		}
 	}
 
-	restConf, err := c.RESTConfig()
+	restConf, err := c.proxyRESTConfig()
 	if err != nil {
 		return fmt.Errorf("build proxy configuration: %w", err)
 	}
 
 	if c.Source == KubeConfig {
-		useOwnTransport(restConf)
 		retainLastClientCertificate(restConf)
 	}
 

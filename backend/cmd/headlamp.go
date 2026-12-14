@@ -2619,6 +2619,8 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
 		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
+	router.Handle("/clusters/{clusterName}/auth/exec/cancel",
+		c.authenticatedHandler(http.HandlerFunc(c.handleCancelExecAuth))).Methods("POST")
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
@@ -2626,6 +2628,30 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 	}
 
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
+}
+
+func (c *HeadlampConfig) handleCancelExecAuth(w http.ResponseWriter, r *http.Request) {
+	contextKey, err := c.getContextKeyForRequest(r)
+	if err != nil {
+		http.Error(w, "invalid cluster request", http.StatusBadRequest)
+		return
+	}
+
+	_, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
+	if err != nil {
+		http.Error(w, "cluster not found", http.StatusNotFound)
+		return
+	}
+
+	err = kContext.CancelExecAuthentication()
+	switch {
+	case errors.Is(err, kubeconfig.ErrExecNotConfigured):
+		http.Error(w, "cluster does not use exec authentication", http.StatusBadRequest)
+	case err != nil:
+		http.Error(w, "invalid exec authentication configuration", http.StatusBadRequest)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {
