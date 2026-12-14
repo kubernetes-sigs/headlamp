@@ -29,6 +29,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKubeConfigsDirDoesNotCreateDirectories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "persistence")
+	resolved, err := config.KubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, path, resolved)
+	require.NoDirExists(t, filepath.Dir(path))
+	created, err := config.MakeKubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, resolved, created)
+	require.DirExists(t, path)
+}
+
 func TestMain(m *testing.M) {
 	clusterInventoryEnv := []string{
 		"HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY",
@@ -1738,7 +1750,13 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 
 		dir, err := config.MakeKubeConfigsDir("")
 		require.NoError(t, err)
-		assert.Contains(t, dir, filepath.Join("Headlamp", "kubeconfigs"))
+
+		expected := filepath.Join("Headlamp", "kubeconfigs")
+		if runtime.GOOS == "windows" {
+			expected = filepath.Join("Headlamp", "Config", "kubeconfigs")
+		}
+
+		assert.Contains(t, dir, expected)
 	})
 
 	t.Run("falls back to the executable directory", func(t *testing.T) {

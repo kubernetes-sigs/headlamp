@@ -41,6 +41,11 @@ var ParseAPIProxyConfig = parseAPIProxyConfig
 // NewFileWatcher is exported for testing.
 var NewFileWatcher = newFileWatcher
 
+// SetWatcherPolicy installs the policy used by watcher integration tests.
+func SetWatcherPolicy(watcher *fileWatcher, policy *FilePolicy) {
+	watcher.policy = policy
+}
+
 // UserAgentRoundTripper is exported for testing.
 type UserAgentRoundTripper struct {
 	Base      roundTripperInterface

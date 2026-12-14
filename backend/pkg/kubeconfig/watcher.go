@@ -44,11 +44,16 @@ const logFieldPath = "path"
 // so a symlink retargeted to another file needs a new watch.
 type fileWatcher struct {
 	*fsnotify.Watcher
-	files map[string]os.FileInfo
+	files   map[string]os.FileInfo
+	blocked map[string]bool
+	policy  *FilePolicy
 }
 
 func newFileWatcher(watcher *fsnotify.Watcher) *fileWatcher {
-	return &fileWatcher{Watcher: watcher, files: make(map[string]os.FileInfo)}
+	return &fileWatcher{
+		Watcher: watcher, files: make(map[string]os.FileInfo), blocked: make(map[string]bool),
+		policy: NewFilePolicy(),
+	}
 }
 
 // unwatch stops watching path. A path that shares another path's watch, as
@@ -57,6 +62,7 @@ func newFileWatcher(watcher *fsnotify.Watcher) *fileWatcher {
 func (w *fileWatcher) unwatch(path string) {
 	_ = w.Remove(path)
 	delete(w.files, path)
+	delete(w.blocked, path)
 }
 
 // watches reports whether a watch is registered on the file info describes.
@@ -75,14 +81,23 @@ func (w *fileWatcher) watches(info os.FileInfo) bool {
 // LoadAndWatchFiles watches kubeconfig files (and any referenced credential files) and reloads contexts on changes.
 // It registers the watches and reloads the contexts before returning, so that
 // contexts stored after it returns, such as dynamic clusters, still replace
-// kubeconfig contexts of the same name. It then watches the files in the
-// background until the provided context is cancelled.
+// kubeconfig contexts of the same name. Files overlapping managedPaths
+// (shared path first, optional local path second) are rejected.
 func LoadAndWatchFiles(
 	ctx context.Context,
 	kubeConfigStore ContextStore,
 	paths string,
 	source int,
 	ignoreFunc shouldBeSkippedFunc,
+	managedPaths ...string,
+) {
+	policy := NewFilePolicy(managedPaths...)
+	policy.LoadAndWatchFiles(ctx, kubeConfigStore, paths, source, ignoreFunc)
+}
+
+// LoadAndWatchFiles preserves rejected administrator paths across reloads.
+func (p *FilePolicy) LoadAndWatchFiles(
+	ctx context.Context, kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc,
 ) {
 	// Nothing to watch, for example in-cluster mode without a kubeconfig.
 	if paths == "" {
@@ -98,12 +113,13 @@ func LoadAndWatchFiles(
 	}
 
 	watched := newFileWatcher(watcher)
+	watched.policy = p
 
-	updateWatcherPaths(watched, watchedPaths(kubeConfigStore, paths))
+	updateWatcherPaths(watched, watchedPaths(kubeConfigStore, paths, p))
 
 	// Reload once the files are watched, in case one changed or was deleted
 	// after the contexts were loaded but before its watch was registered.
-	if err := syncContexts(kubeConfigStore, paths, source, ignoreFunc); err != nil {
+	if err := p.syncContexts(kubeConfigStore, paths, source, ignoreFunc); err != nil {
 		logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
 	}
 
@@ -148,7 +164,7 @@ func watchFiles(
 					watched.unwatch(event.Name)
 				}
 
-				err := syncContexts(kubeConfigStore, paths, source, ignoreFunc)
+				err := watched.policy.syncContexts(kubeConfigStore, paths, source, ignoreFunc)
 				if err != nil {
 					logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
 				}
@@ -186,13 +202,13 @@ func reAddMissingFiles(
 	ignoreFunc shouldBeSkippedFunc,
 ) {
 	for range maxWatchReloads {
-		if !updateWatcherPaths(watcher, watchedPaths(kubeConfigStore, paths)) {
+		if !updateWatcherPaths(watcher, watchedPaths(kubeConfigStore, paths, watcher.policy)) {
 			return
 		}
 
 		logger.Log(logger.LevelInfo, nil, nil, "watcher: re-added missing files")
 
-		err := syncContexts(kubeConfigStore, paths, source, ignoreFunc)
+		err := watcher.policy.syncContexts(kubeConfigStore, paths, source, ignoreFunc)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
 		}
@@ -222,19 +238,33 @@ func isEventTrigger(op fsnotify.Op) bool {
 //
 // The store is changed with ReplaceContext, against the contexts read from it
 // before, so that a context stored meanwhile, such as a dynamic cluster, is not
-// replaced or removed.
-func syncContexts(kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc) error {
+// replaced or removed. Files overlapping managedPaths (shared path first,
+// optional local path second) are rejected.
+func syncContexts(
+	kubeConfigStore ContextStore,
+	paths string,
+	source int,
+	ignoreFunc shouldBeSkippedFunc,
+	managedPaths ...string,
+) error {
+	policy := NewFilePolicy(managedPaths...)
+	return policy.syncContexts(kubeConfigStore, paths, source, ignoreFunc)
+}
+
+func (p *FilePolicy) syncContexts(
+	kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
 	return withKubeConfigLocks(paths, func() error {
-		return syncContextsLocked(kubeConfigStore, paths, source, ignoreFunc)
+		return syncContextsLocked(kubeConfigStore, paths, source, ignoreFunc, p)
 	})
 }
 
-// syncContextsLocked is syncContexts for callers already holding the locks for
-// paths.
-func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc) error {
+func syncContextsLocked(
+	kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc, policy *FilePolicy,
+) error {
 	existingPaths := ExistingKubeConfigPaths(paths)
 
-	loaded, definitions, contextErrors, err := loadKubeConfigs(existingPaths, source)
+	loaded, definitions, contextErrors, err := loadKubeConfigs(existingPaths, source, policy)
 	if err != nil {
 		return fmt.Errorf("error reading kubeconfig files: %w", err)
 	}
@@ -318,24 +348,29 @@ func removeUnloadedContexts(
 // while it is being rewritten, so a reload then leaves the store unchanged,
 // rather than removing the file's contexts, until the next one.
 func loadKubeConfigs(
-	paths string, source int,
+	paths string, source int, policy *FilePolicy,
 ) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
 	if paths == "" {
 		return nil, nil, nil, nil
 	}
 
 	for _, path := range splitKubeConfigPath(paths) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, fileSource, err := policy.ReadFile(path, source)
 		if err != nil {
+			if errors.Is(err, ErrPersistenceOverlap) {
+				contextErrors = append(contextErrors, ContextLoadError{ContextName: path, Error: err})
+				continue
+			}
+
 			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
 		}
 
-		contexts, errs, err := loadContextsFromFileData(data, path, source)
+		contexts, errs, err := loadContextsFromFileData(data, path, fileSource)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 
-		parsed, err := parseKubeConfig(data, path, source)
+		parsed, err := parseKubeConfig(data, path, fileSource)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -382,16 +417,16 @@ func parseKubeConfig(data []byte, path string, source int) ([]Context, error) {
 
 // parseKubeConfigs returns the contexts defined in the kubeconfig files, as
 // parseKubeConfig does, leaving out the files that can't be read or parsed.
-func parseKubeConfigs(paths string, source int) []Context {
+func parseKubeConfigs(paths string, source int, policy *FilePolicy) []Context {
 	var contexts []Context
 
 	for _, path := range splitKubeConfigPath(paths) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, fileSource, err := policy.ReadFile(path, source)
 		if err != nil {
 			continue
 		}
 
-		if parsed, err := parseKubeConfig(data, path, source); err == nil {
+		if parsed, err := parseKubeConfig(data, path, fileSource); err == nil {
 			contexts = append(contexts, parsed...)
 		}
 	}
@@ -661,12 +696,15 @@ func normalizePaths(desiredPaths []string) []string {
 // contexts reference. Those of the contexts defined in the files are included,
 // as a context whose proxy can't be set up, as one with an API proxy while its
 // token file is missing, is not stored, but loads once the file exists.
-func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
-	watched := append(splitKubeConfigPath(paths), getReferencedCredentialPaths(kubeConfigStore)...)
+func watchedPaths(kubeConfigStore ContextStore, paths string, policy *FilePolicy) []string {
+	watched := splitKubeConfigPath(paths)
+	watched = append(watched, getReferencedCredentialPaths(kubeConfigStore)...)
 
-	defined := parseKubeConfigs(ExistingKubeConfigPaths(paths), KubeConfig)
+	defined := parseKubeConfigs(ExistingKubeConfigPaths(paths), KubeConfig, policy)
 	for i := range defined {
-		watched = append(watched, credentialPaths(&defined[i])...)
+		if defined[i].Source == KubeConfig {
+			watched = append(watched, credentialPaths(&defined[i])...)
+		}
 	}
 
 	return watched
@@ -678,17 +716,23 @@ func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
 // is skipped and is added once it exists.
 func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
 	desiredPaths = normalizePaths(desiredPaths)
+	changed := false
 
 	// Remove any path that is no longer desired
 	for path := range watcher.files {
 		if !slices.Contains(desiredPaths, path) {
 			watcher.unwatch(path)
+
+			changed = true
 		}
 	}
 
-	changed := false
-
 	for _, absPath := range desiredPaths {
+		if blocked, updated := syncBlockedWatch(watcher, absPath); blocked {
+			changed = changed || updated
+			continue
+		}
+
 		info, err := os.Stat(absPath)
 		if err != nil {
 			// Don't keep a stale watch on a file that is gone or unreadable.
@@ -725,4 +769,23 @@ func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
 	}
 
 	return changed
+}
+
+func syncBlockedWatch(watcher *fileWatcher, absPath string) (blocked, changed bool) {
+	blocked = watcher.policy.Rejected(absPath)
+	if previous, ok := watcher.blocked[absPath]; ok && previous != blocked {
+		changed = true
+	}
+
+	if blocked {
+		if _, ok := watcher.files[absPath]; ok {
+			watcher.unwatch(absPath)
+
+			changed = true
+		}
+	}
+
+	watcher.blocked[absPath] = blocked
+
+	return blocked, changed
 }

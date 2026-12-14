@@ -242,21 +242,37 @@ backend-embed-windows-386:
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_windows_386.exe"
 
 # macOS(darwin) builds
+.PHONY: backend-embed-darwin-check
+ifneq ($(ALLOW_DARWIN_CGO_CROSS_COMPILE),1)
+ifneq ($(BACKEND_POSIX_SHELL),headlamp-posix-shell)
+backend-embed-darwin-check:
+	@echo "Darwin embedded builds require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1 with a Darwin SDK" && exit /b 1
+else
+backend-embed-darwin-check:
+	@if [ "$(word 1,$(BACKEND_BUILD_HOST))" != "darwin" ]; then \
+		echo "Darwin embedded builds require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1 with a Darwin SDK"; \
+		exit 1; \
+	fi
+endif
+else
+backend-embed-darwin-check:
+endif
+
 .PHONY: backend-embed-darwin
-backend-embed-darwin:
+backend-embed-darwin: backend-embed-darwin-check
 	@echo "Building all Darwin architectures with version $(VERSION)..."
 	$(MAKE) backend-embed-darwin-amd64 VERSION=$(VERSION)
 	$(MAKE) backend-embed-darwin-arm64 VERSION=$(VERSION)
 	@echo "✓ Completed all Darwin builds for version $(VERSION)"
 
-backend-embed-darwin-amd64:
+backend-embed-darwin-amd64: backend-embed-darwin-check
 	@echo "Building for darwin/amd64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=amd64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=amd64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64"
 
-backend-embed-darwin-arm64:
+backend-embed-darwin-arm64: backend-embed-darwin-check
 	@echo "Building for darwin/arm64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=arm64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=arm64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64"
 
 # Linux builds

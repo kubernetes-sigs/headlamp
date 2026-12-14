@@ -763,8 +763,18 @@ func MakeHeadlampKubeConfigsDir() (string, error) {
 // MakeKubeConfigsDir returns the configured directory for persisted kubeconfigs.
 // When kubeConfigDir is empty, it uses Headlamp's platform-specific default.
 func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
+	dir, err := KubeConfigsDir(kubeConfigDir)
+	if err != nil {
+		return "", err
+	}
+
+	return makeConfiguredKubeConfigsDir(dir)
+}
+
+// KubeConfigsDir resolves the persistence directory without creating it.
+func KubeConfigsDir(kubeConfigDir string) (string, error) {
 	if kubeConfigDir != "" {
-		return makeConfiguredKubeConfigsDir(kubeConfigDir)
+		return kubeConfigDir, nil
 	}
 
 	userConfigDir, err := os.UserConfigDir()
@@ -776,13 +786,7 @@ func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
 			kubeConfigDir = filepath.Join(userConfigDir, "Headlamp", "Config", "kubeconfigs")
 		}
 
-		// Create the directory if it doesn't exist.
-		fileMode := 0o755
-
-		err = os.MkdirAll(kubeConfigDir, fs.FileMode(fileMode))
-		if err == nil {
-			return kubeConfigDir, nil
-		}
+		return kubeConfigDir, nil
 	}
 
 	// if any error occurred, fallback to the current directory.

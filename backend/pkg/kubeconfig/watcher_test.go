@@ -26,6 +26,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/stretchr/testify/require"
@@ -46,6 +48,192 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/transport"
 )
+
+func TestSyncContextsRemovesRetargetedExcludedPath(t *testing.T) {
+	dir := t.TempDir()
+	trustedPath := filepath.Join(dir, "trusted")
+	excludedPath := filepath.Join(dir, "dynamic")
+	aliasPath := filepath.Join(dir, "alias")
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.CurrentContext = "context"
+	require.NoError(t, clientcmd.WriteToFile(*config, trustedPath))
+	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
+
+	if err := os.Symlink(trustedPath, aliasPath); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, aliasPath, kubeconfig.KubeConfig, nil))
+	_, err := store.GetContext("context")
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(aliasPath))
+	require.NoError(t, os.Symlink(excludedPath, aliasPath))
+	// A rejected retarget must remove the previously trusted connection.
+	config.AuthInfos["user"].Exec = &clientcmdapi.ExecConfig{Command: "credential-helper"}
+	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
+	require.Error(t, kubeconfig.SyncContexts(store, aliasPath, kubeconfig.KubeConfig, nil, excludedPath))
+
+	_, err = store.GetContext("context")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestWatchRejectsRetargetedPersistenceAlias(t *testing.T) {
+	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
+		t.Skip("skipping integration test")
+	}
+
+	dir := t.TempDir()
+	trustedPath := filepath.Join(dir, "trusted")
+	excludedPath := filepath.Join(dir, "dynamic")
+	aliasPath := filepath.Join(dir, "alias")
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.CurrentContext = "context"
+	require.NoError(t, clientcmd.WriteToFile(*config, trustedPath))
+	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
+
+	if err := os.Symlink(trustedPath, aliasPath); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	store := kubeconfig.NewContextStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	kubeconfig.LoadAndWatchFiles(
+		ctx, store, aliasPath, kubeconfig.KubeConfig, nil, excludedPath,
+	)
+	_, err := store.GetContext("context")
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(aliasPath))
+	require.NoError(t, os.Symlink(excludedPath, aliasPath))
+	require.Eventually(t, func() bool {
+		_, err := store.GetContext("context")
+
+		return errors.Is(err, cache.ErrNotFound)
+	}, 25*time.Second, 200*time.Millisecond)
+
+	require.NoError(t, os.Remove(excludedPath))
+
+	config.AuthInfos["user"].TokenFile = filepath.Join(dir, "secret")
+	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
+	require.Never(t, func() bool {
+		contexts, err := store.GetContexts()
+
+		return err == nil && len(contexts) != 0
+	}, 2*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, os.Remove(excludedPath))
+}
+
+func TestConfiguredPersistenceIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config")
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "alice"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	store := kubeconfig.NewContextStore()
+	require.Error(t, kubeconfig.SyncContexts(store, path, kubeconfig.KubeConfig, nil, path))
+	contexts, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Empty(t, contexts)
+}
+
+func TestPathListRejectsOverlapWithoutBlockingTrustedFiles(t *testing.T) {
+	dir := t.TempDir()
+	trustedPath := filepath.Join(dir, "trusted")
+	untrustedPath := filepath.Join(dir, "dynamic")
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "alice"}
+	config.Contexts["shared"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, untrustedPath))
+	config.Contexts = map[string]*clientcmdapi.Context{
+		"trusted": {Cluster: "cluster", AuthInfo: "user"},
+	}
+	config.AuthInfos["user"].TokenFile = filepath.Join(dir, "missing-token")
+	require.NoError(t, clientcmd.WriteToFile(*config, trustedPath))
+	paths := trustedPath + string(os.PathListSeparator) + untrustedPath
+	store := kubeconfig.NewContextStore()
+	require.Error(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil, untrustedPath))
+	require.Error(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil, untrustedPath))
+	context, err := store.GetContext("trusted")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.KubeConfig, context.Source)
+
+	_, err = store.GetContext("shared")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestWatcherNoChangePreservesDeletionAndProxy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "alice"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	store := kubeconfig.NewContextStore()
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+	watched := kubeconfig.NewFileWatcher(watcher)
+	kubeconfig.ReAddMissingFiles(watched, store, path, kubeconfig.KubeConfig, nil)
+	first, err := store.GetContext("context")
+	require.NoError(t, err)
+
+	kubeconfig.ReAddMissingFiles(watched, store, path, kubeconfig.KubeConfig, nil)
+	current, err := store.GetContext("context")
+	require.NoError(t, err)
+	require.Same(t, first, current)
+	require.NoError(t, store.RemoveContext("context"))
+	kubeconfig.ReAddMissingFiles(watched, store, path, kubeconfig.KubeConfig, nil)
+	_, err = store.GetContext("context")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestLocalOnlyChangesDoNotReloadConfiguredContexts(t *testing.T) {
+	dir := t.TempDir()
+	path, local := filepath.Join(dir, "config"), filepath.Join(dir, "local")
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+	watched := kubeconfig.NewFileWatcher(watcher)
+	store := kubeconfig.NewContextStore()
+
+	kubeconfig.SetWatcherPolicy(watched, kubeconfig.NewFilePolicy(filepath.Join(dir, "shared"), local))
+	kubeconfig.ReAddMissingFiles(watched, store, path, kubeconfig.KubeConfig, nil)
+	require.NoError(t, store.RemoveContext("context"))
+
+	for range 2 {
+		require.NoError(t, clientcmd.WriteToFile(*config, local))
+		kubeconfig.ReAddMissingFiles(watched, store, path, kubeconfig.KubeConfig, nil)
+		_, err := store.GetContext("context")
+		require.ErrorIs(t, err, cache.ErrNotFound)
+	}
+
+	require.NotContains(t, watcher.WatchList(), local)
+}
 
 func TestReloadWaitsForKubeconfigPublicationLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
@@ -676,6 +864,10 @@ func TestRemoveContextWithSharedCluster(t *testing.T) {
 //
 //nolint:funlen // Covers the full retarget -> reconcile -> watch flow.
 func TestReAddMissingFilesFollowsRetargetedCredentialSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fsnotify on Windows does not consistently report writes through a retargeted symlink")
+	}
+
 	tempDir := t.TempDir()
 
 	oldTarget := filepath.Join(tempDir, "token-1")
@@ -739,7 +931,7 @@ func TestReAddMissingFilesFollowsRetargetedCredentialSymlink(t *testing.T) {
 	for {
 		select {
 		case event := <-watcher.Events:
-			if event.Name == tokenPath && event.Has(fsnotify.Write) {
+			if (event.Name == tokenPath || event.Name == newTarget) && event.Has(fsnotify.Write) {
 				return
 			}
 		case err := <-watcher.Errors:
@@ -1267,8 +1459,8 @@ func TestMain(m *testing.M) {
 // credential files, but persisted desktop dynamic contexts can.
 func TestProxyPresentsRotatedClientCertificateWithoutReload(t *testing.T) {
 	for name, source := range map[string]int{
-		"kubeconfig":        kubeconfig.KubeConfig,
-		"persisted-dynamic": kubeconfig.DynamicCluster,
+		"kubeconfig": kubeconfig.KubeConfig,
+		"dynamic":    kubeconfig.DynamicCluster,
 	} {
 		t.Run(name, func(t *testing.T) {
 			seen := make(chan string, 100)
@@ -1327,8 +1519,8 @@ func reloadCounter(store kubeconfig.ContextStore) func() int {
 
 // TestLoadAndWatchFilesReloadsBeforeReturning checks that the startup reload
 // is done when LoadAndWatchFiles returns. Headlamp loads the dynamic clusters
-// after it, and they must still replace kubeconfig contexts of the same name,
-// rather than race with the reload.
+// after it, and an untrusted dynamic cluster must not replace a kubeconfig
+// context that won the startup reload.
 func TestLoadAndWatchFilesReloadsBeforeReturning(t *testing.T) {
 	config := clientcmdapi.NewConfig()
 	config.Clusters["test-cluster"] = &clientcmdapi.Cluster{Server: "https://127.0.0.1:6443"}
@@ -1365,7 +1557,9 @@ func TestLoadAndWatchFilesReloadsBeforeReturning(t *testing.T) {
 	_, err := store.GetContext("dropped-context")
 	require.Error(t, err, "the startup reload should be done when LoadAndWatchFiles returns")
 
-	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "shared-name", Source: kubeconfig.DynamicCluster}))
+	require.NoError(t,
+		store.AddContext(&kubeconfig.Context{Name: "shared-name", Source: kubeconfig.DynamicCluster}),
+	)
 
 	shared, err := store.GetContext("shared-name")
 	require.NoError(t, err)
@@ -1840,9 +2034,8 @@ func TestSyncContextsRemovesChangedAPIProxyContextWhileCredentialFileIsMissing(t
 	require.Error(t, err, "a context changed in its kubeconfig should not be kept on its old configuration")
 }
 
-// TestSyncContextsKeepsDynamicCluster checks that a reload, which any
-// credential file change causes, keeps a dynamic cluster that replaced a
-// kubeconfig context of the same name.
+// TestSyncContextsKeepsDynamicCluster checks that a dynamic context stored
+// during normal desktop operation is retained across reloads.
 func TestSyncContextsKeepsDynamicCluster(t *testing.T) {
 	tempDir := t.TempDir()
 	tokenPath := filepath.Join(tempDir, "token")
@@ -1853,7 +2046,9 @@ func TestSyncContextsKeepsDynamicCluster(t *testing.T) {
 
 	store := kubeconfig.NewContextStore()
 	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
-	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "test-context", Source: kubeconfig.DynamicCluster}))
+	require.NoError(t, store.AddContext(
+		&kubeconfig.Context{Name: "test-context", Source: kubeconfig.DynamicCluster},
+	))
 
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token-2"), 0o600))
 	require.NoError(t, kubeconfig.SyncContexts(store, kubeConfigPath, kubeconfig.KubeConfig, nil))
@@ -2015,6 +2210,10 @@ func TestLoadAndWatchFilesWatchesCredentialFilesOfStartupReload(t *testing.T) {
 // changing a credential file's permissions, which fires only a Chmod event,
 // reloads the contexts, so a file that becomes readable again is used.
 func TestLoadAndWatchFilesReloadsWhenCredentialFilePermissionsChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fsnotify does not report POSIX chmod changes on native Windows")
+	}
+
 	tempDir := t.TempDir()
 	tokenPath := filepath.Join(tempDir, "token")
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token-1"), 0o600))
@@ -2284,7 +2483,9 @@ func (s *dynamicClusterDuringSync) GetContexts() ([]*kubeconfig.Context, error) 
 	contexts, err := s.ContextStore.GetContexts()
 
 	if s.name != "" {
-		require.NoError(s.t, s.AddContext(&kubeconfig.Context{Name: s.name, Source: kubeconfig.DynamicCluster}))
+		require.NoError(s.t,
+			s.AddContext(&kubeconfig.Context{Name: s.name, Source: kubeconfig.DynamicCluster}),
+		)
 		s.name = ""
 	}
 
