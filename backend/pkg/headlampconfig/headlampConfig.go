@@ -101,6 +101,7 @@ type HeadlampCFG struct {
 	KubeConfigDir                 string
 	SkippedKubeContexts           string
 	StaticDir                     string
+	ShutdownOnStdinClose          bool
 	PluginDir                     string
 	UserPluginDir                 string
 	StaticPluginDir               string

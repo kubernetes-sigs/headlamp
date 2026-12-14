@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +143,21 @@ func TestRemoveStaticFilesCopy(t *testing.T) {
 	noCopy := newStaticFilesServerConfig(t, srcDir, 0)
 	noCopy.removeStaticFilesCopy()
 	assert.FileExists(t, filepath.Join(srcDir, "index.html"))
+}
+
+func TestWaitForStdinShutdown(t *testing.T) {
+	for _, alreadyStopped := range []bool{false, true} {
+		serverDone := make(chan struct{})
+		if alreadyStopped {
+			close(serverDone)
+		}
+
+		cancelled := false
+		server := &http.Server{ReadHeaderTimeout: time.Second}
+
+		waitForStdinShutdown(server, func() { cancelled = true }, serverDone, bytes.NewReader(nil))
+		assert.Equal(t, !alreadyStopped, cancelled, "alreadyStopped=%t", alreadyStopped)
+	}
 }
 
 // runStaticFilesCopyChild starts the server when this test binary was started
