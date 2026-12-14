@@ -223,6 +223,29 @@ describe('setCluster', () => {
       false
     );
   });
+
+  it('validates kubeconfig with parseKubeConfig before storing it', async () => {
+    const kubeconfig = 'invalid-base64-kubeconfig';
+    const requestMock = vi.mocked(request);
+    const storeMock = vi.mocked(storeStatelessClusterKubeconfig);
+
+    requestMock.mockRejectedValue(new Error('Invalid kubeconfig'));
+
+    await expect(setCluster({ kubeconfig })).rejects.toThrow('Invalid kubeconfig');
+    expect(storeMock).not.toHaveBeenCalled();
+
+    const callOrder: string[] = [];
+    requestMock.mockImplementationOnce(async () => {
+      callOrder.push('parseKubeConfig');
+      return { clusters: [{ name: 'test' }] };
+    });
+    storeMock.mockImplementationOnce(async () => {
+      callOrder.push('storeStatelessClusterKubeconfig');
+    });
+
+    await setCluster({ kubeconfig: 'valid-base64-kubeconfig' });
+    expect(callOrder).toEqual(['parseKubeConfig', 'storeStatelessClusterKubeconfig']);
+  });
 });
 
 describe('renameCluster', () => {

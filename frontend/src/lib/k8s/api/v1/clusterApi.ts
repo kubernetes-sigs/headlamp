@@ -183,26 +183,16 @@ export async function testClusterHealth(cluster?: string) {
 
 export async function setCluster(clusterReq: ClusterRequest) {
   const kubeconfig = clusterReq.kubeconfig;
-  const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
+    const parsedConfig = await parseKubeConfig(clusterReq);
     await storeStatelessClusterKubeconfig(kubeconfig);
     // Explicit user import can replace credentials even when public config is unchanged.
     queryClient.resetQueries({ queryKey: ['auth'] });
-    return request(
-      '/parseKubeConfig',
-      {
-        method: 'POST',
-        body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
-        headers: {
-          ...headers,
-          ...getHeadlampAPIHeaders(),
-        },
-      },
-      false,
-      false
-    );
+    return parsedConfig;
   }
+
+  const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   return request(
     '/cluster',

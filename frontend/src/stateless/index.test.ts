@@ -16,9 +16,12 @@
 
 import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
+import * as jsyaml from 'js-yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
+import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import {
   setConfig,
   setStatelessClustersUnavailable,
@@ -1156,5 +1159,171 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
 
     await inFlight;
     expect(settled).toHaveBeenCalledOnce();
+  });
+});
+
+describe('storeStatelessClusterKubeconfig replacement', () => {
+  const clearIndexedDB = () =>
+    new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('kubeconfigs', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('kubeconfigStore')) {
+          db.createObjectStore('kubeconfigStore', { keyPath: 'id', autoIncrement: true });
+        }
+      };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('kubeconfigStore', 'readwrite');
+        tx.objectStore('kubeconfigStore').clear();
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error);
+        };
+      };
+    });
+
+  function makeKubeconfig(
+    entries: Array<{
+      name: string;
+      token: string;
+      clusterName?: string;
+      userName?: string;
+      customName?: string;
+    }>,
+    currentContext = entries[0]?.name
+  ) {
+    return encodeBase64(
+      jsyaml.dump({
+        apiVersion: 'v1',
+        kind: 'Config',
+        'current-context': currentContext,
+        clusters: entries.map(entry => ({
+          name: entry.clusterName ?? `${entry.name}-cluster`,
+          cluster: { server: `https://${entry.name}.example.com` },
+        })),
+        contexts: entries.map(entry => ({
+          name: entry.name,
+          context: {
+            cluster: entry.clusterName ?? `${entry.name}-cluster`,
+            user: entry.userName ?? `${entry.name}-user`,
+            ...(entry.customName
+              ? {
+                  extensions: [
+                    { name: 'headlamp_info', extension: { customName: entry.customName } },
+                  ],
+                }
+              : {}),
+          },
+        })),
+        users: entries.map(entry => ({
+          name: entry.userName ?? `${entry.name}-user`,
+          user: { token: entry.token },
+        })),
+      })
+    );
+  }
+
+  beforeEach(async () => {
+    await clearIndexedDB();
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await clearIndexedDB();
+  });
+
+  it('replaces an existing context instead of keeping duplicate stale rows', async () => {
+    const oldKc = makeKubeconfig([{ name: 'prod-ctx', token: 'old-token' }]);
+    const newKc = makeKubeconfig([{ name: 'prod-ctx', token: 'new-token' }]);
+
+    await storeStatelessClusterKubeconfig(oldKc);
+    await storeStatelessClusterKubeconfig(newKc);
+
+    const rows = await getStatelessClusterKubeConfigs();
+    expect(rows).toEqual([newKc]);
+    await expect(findKubeconfigByClusterName('prod-ctx')).resolves.toBe(newKc);
+
+    await expect(deleteClusterKubeconfig('prod-ctx')).resolves.toBe(newKc);
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([]);
+  });
+
+  it('strips only matching contexts from multi-context rows and preserves siblings', async () => {
+    const combined = makeKubeconfig(
+      [
+        { name: 'ctx-a', token: 'token-a-old' },
+        { name: 'ctx-b', token: 'token-b' },
+      ],
+      'ctx-a'
+    );
+    const updatedA = makeKubeconfig([{ name: 'ctx-a', token: 'token-a-new' }]);
+    const updatedAAgain = makeKubeconfig([{ name: 'ctx-a', token: 'token-a-final' }]);
+
+    await storeStatelessClusterKubeconfig(combined);
+    await storeStatelessClusterKubeconfig(updatedA);
+
+    const rowsAfterFirstUpdate = await getStatelessClusterKubeConfigs();
+    expect(rowsAfterFirstUpdate).toHaveLength(2);
+    await expect(findKubeconfigByClusterName('ctx-a')).resolves.toBe(updatedA);
+
+    const remainingMulti = jsyaml.load(
+      decodeBase64(rowsAfterFirstUpdate.find(row => row !== updatedA)!)
+    ) as KubeconfigObject;
+    expect(remainingMulti.contexts.map(c => c.name)).toEqual(['ctx-b']);
+    expect(remainingMulti.clusters.map(c => c.name)).toEqual(['ctx-b-cluster']);
+    expect(remainingMulti.users.map(u => u.name)).toEqual(['ctx-b-user']);
+    expect(remainingMulti['current-context']).toBe('ctx-b');
+
+    await storeStatelessClusterKubeconfig(updatedAAgain);
+    expect(await getStatelessClusterKubeConfigs()).toHaveLength(2);
+    await expect(findKubeconfigByClusterName('ctx-a')).resolves.toBe(updatedAAgain);
+  });
+
+  it('replaces a renamed context matched by customName', async () => {
+    const original = makeKubeconfig([
+      { name: 'raw-ctx', token: 'old-token', customName: 'Custom Prod' },
+    ]);
+    const replacement = makeKubeconfig([{ name: 'Custom Prod', token: 'fresh-token' }]);
+
+    await storeStatelessClusterKubeconfig(original);
+    await storeStatelessClusterKubeconfig(replacement);
+
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([replacement]);
+  });
+
+  it('finds and replaces valid clusters even when an unrelated row fails YAML parsing', async () => {
+    const corrupt = btoa('contexts: [invalid yaml');
+    const validOld = makeKubeconfig([{ name: 'healthy-ctx', token: 'old-token' }]);
+    const validNew = makeKubeconfig([{ name: 'healthy-ctx', token: 'new-token' }]);
+
+    await storeStatelessClusterKubeconfig(corrupt);
+    await storeStatelessClusterKubeconfig(validOld);
+
+    await expect(findKubeconfigByClusterName('healthy-ctx')).resolves.toBe(validOld);
+
+    await storeStatelessClusterKubeconfig(validNew);
+    await expect(findKubeconfigByClusterName('healthy-ctx')).resolves.toBe(validNew);
+    expect(await getStatelessClusterKubeConfigs()).toEqual([corrupt, validNew]);
+
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(findKubeconfigByClusterName('missing-ctx')).rejects.toThrow();
+  });
+
+  it('aborts findAndReplaceKubeconfig cleanly when create is false and cluster is missing', async () => {
+    const existing = makeKubeconfig([{ name: 'other-ctx', token: 'token-1' }]);
+    const replacement = makeKubeconfig([{ name: 'other-ctx', token: 'token-2' }]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await storeStatelessClusterKubeconfig(existing);
+    await expect(findAndReplaceKubeconfig('missing-ctx', replacement, false)).rejects.toThrow(
+      'No existing kubeconfig found for cluster missing-ctx and create is false'
+    );
+
+    await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([existing]);
   });
 });

@@ -17,7 +17,7 @@
 import * as jsyaml from 'js-yaml';
 import { decodeBase64 } from '../helpers/base64';
 import { KubeconfigObject } from '../lib/k8s/kubeconfig';
-import { findMatchingContexts } from '.';
+import { findMatchingContexts } from './kubeconfigOps';
 import { visitKubeconfigRows } from './visitKubeconfigRows';
 
 /**
@@ -35,19 +35,30 @@ export function findKubeconfigByClusterName(
   /** The ID for a cluster, composed of the kubeconfig path and cluster name */
   clusterID?: string
 ): Promise<string | null> {
+  let firstError: unknown;
+
   return visitKubeconfigRows<string | null>('readonly', cursor => {
     if (!cursor) {
+      if (firstError !== undefined) {
+        throw firstError;
+      }
       return { value: null };
     }
     const kubeconfig = cursor.value.kubeconfig;
-    const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(
-      clusterName,
-      parsed,
-      clusterID
-    );
-    if (matchingKubeconfig || matchingContext) {
-      return { value: kubeconfig };
+    try {
+      const parsed = jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject;
+      const { matchingKubeconfig, matchingContext } = findMatchingContexts(
+        clusterName,
+        parsed,
+        clusterID
+      );
+      if (matchingKubeconfig || matchingContext) {
+        return { value: kubeconfig };
+      }
+    } catch (error) {
+      if (firstError === undefined) {
+        firstError = error;
+      }
     }
   });
 }
