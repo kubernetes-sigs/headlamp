@@ -2143,7 +2143,13 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 				!resolved.context.ForwardRequestCredentials
 		}
 
-		authenticated.Header.Del("Authorization")
+		// The shared token was already checked against the context resolved above;
+		// restoring the earlier copy could hand it to a context that replaced it.
+		keepNormalized := !stripCredentials && auth.IsSharedTokenRequest(authenticated)
+		if !keepNormalized {
+			authenticated.Header.Del("Authorization")
+		}
+
 		authenticated.Header.Del("Cookie")
 
 		if stripCredentials {
@@ -2151,7 +2157,7 @@ func (c *HeadlampConfig) authenticatePortForwardRequest(w http.ResponseWriter, r
 			return
 		}
 
-		if supplied {
+		if supplied && !keepNormalized {
 			authenticated.Header["Authorization"] = authorization
 		}
 

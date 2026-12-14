@@ -8556,3 +8556,92 @@ func TestClusterMetadataSeparatesResourceAndContextNamespaces(t *testing.T) {
 	require.Equal(t, "workload", presentation.DisplayName)
 	require.Equal(t, connection.Name, c.getClusters()[0].Name)
 }
+
+// TestNormalizeClusterCredentialsKeepsSharedTokenOnItsAuthorizedContext: the
+// handlers resolve the cluster again after the OIDC middleware authorized the
+// shared token. A context replaced in between must not receive it.
+//
+//nolint:funlen // The proxy and port forward flows share one setup.
+func TestNormalizeClusterCredentialsKeepsSharedTokenOnItsAuthorizedContext(t *testing.T) {
+	const cluster = "operator"
+
+	load := func(source int) *kubeconfig.Context {
+		contexts, _, err := kubeconfig.LoadContextsFromBase64String(
+			base64.StdEncoding.EncodeToString(oidcTestKubeconfig(cluster, "https://kube.example.com")), source)
+		require.NoError(t, err)
+		require.Len(t, contexts, 1)
+
+		return &contexts[0]
+	}
+
+	operator := load(kubeconfig.KubeConfig)
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(operator))
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, OidcUseTokenBroadcast: true},
+	}}
+
+	sharedRequest := func() *http.Request {
+		var handed *http.Request
+
+		auth.NewOIDCTokenRefreshMiddleware(auth.OIDCTokenRefreshConfig{
+			KubeConfigStore:       store,
+			TelemetryHandler:      &telemetry.RequestHandler{},
+			OidcUseTokenBroadcast: true,
+		})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handed = r
+		})).ServeHTTP(httptest.NewRecorder(), func() *http.Request {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/"+cluster+"/api", nil)
+			req.Header.Set("Cookie", "headlamp-auth~shared-"+
+				auth.SharedTokenKey("https://idp.example.com", "client-id")+".0=shared-token")
+
+			return req
+		}())
+		require.NotNil(t, handed)
+		require.True(t, auth.IsSharedTokenRequest(handed))
+
+		return handed
+	}
+
+	r := sharedRequest()
+	c.normalizeClusterCredentials(r, cluster, operator)
+	assert.Equal(t, "Bearer shared-token", r.Header.Get("Authorization"))
+
+	r = sharedRequest()
+	c.normalizeClusterCredentials(r, cluster, load(kubeconfig.DynamicCluster))
+	assert.Empty(t, r.Header.Get("Authorization"), "a context uploaded after the middleware")
+
+	// Port forward restores the request's own credentials after authentication.
+	// It must not restore the shared token once the context was replaced by one
+	// whose stored credentials let authentication pass without it.
+	portForwardAuthorization := func(r *http.Request) []string {
+		var got []string
+
+		router := mux.NewRouter()
+		router.HandleFunc("/clusters/{clusterName}/api", func(w http.ResponseWriter, r *http.Request) {
+			c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values("Authorization")
+			}))
+		})
+		router.ServeHTTP(httptest.NewRecorder(), r)
+
+		return got
+	}
+
+	assert.Equal(t, []string{"Bearer shared-token"}, portForwardAuthorization(sharedRequest()))
+
+	r = sharedRequest()
+
+	replacement, _, err := kubeconfig.LoadContextsFromBase64String(base64.StdEncoding.EncodeToString([]byte(
+		"apiVersion: v1\nkind: Config\ncurrent-context: "+cluster+
+			"\nclusters:\n- name: "+cluster+"\n  cluster:\n    server: https://other.example.com\n"+
+			"contexts:\n- name: "+cluster+"\n  context:\n    cluster: "+cluster+"\n    user: stored\n"+
+			"users:\n- name: stored\n  user:\n    token: stored-token\n")), kubeconfig.DynamicCluster)
+	require.NoError(t, err)
+	require.Len(t, replacement, 1)
+	require.NoError(t, store.RemoveContext(cluster))
+	require.NoError(t, store.AddContext(&replacement[0]))
+
+	assert.Empty(t, portForwardAuthorization(r), "the shared token after the context was replaced")
+}
