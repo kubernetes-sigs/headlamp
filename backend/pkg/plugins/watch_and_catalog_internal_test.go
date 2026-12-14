@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +113,45 @@ func TestHandlePluginEventsAndReload(t *testing.T) {
 		_, err := os.Stat(pDir)
 		assert.True(t, os.IsNotExist(err))
 	})
+}
+
+// A folder created while the watcher runs is watched right away, so a plugin copied into it is
+// seen without waiting for the next periodic walk of subfolders.
+func TestWatchNewFolderBeforePeriodicWalk(t *testing.T) {
+	root := t.TempDir()
+	notify := make(chan string, 100)
+	ready := make(chan struct{}, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go Watch(ctx, root, notify, ready)
+
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("watcher did not get ready")
+	}
+
+	// The next periodic walk is subFolderWatchInterval away, like a plugin's "npm start" copying its build.
+	pluginDir := filepath.Join(root, "my-plugin")
+	require.NoError(t, os.Mkdir(pluginDir, 0o750))
+
+	mainJS := filepath.Join(pluginDir, "main.js")
+	require.NoError(t, os.WriteFile(mainJS, []byte("x"), 0o600))
+
+	timeout := time.After(subFolderWatchInterval / 2)
+
+	for {
+		select {
+		case event := <-notify:
+			if strings.HasPrefix(event, mainJS+":") {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no event for %s before the periodic walk", mainJS)
+		}
+	}
 }
 
 func TestPluginsWatchAndCatalogHelpers(t *testing.T) {

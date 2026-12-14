@@ -109,6 +109,14 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 				logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher during event notify")
 				return
 			}
+
+			// Watch a new folder right away: files copied into it before the next periodic walk
+			// (like a plugin's main.js) would otherwise send no event and the plugin would stay unlisted.
+			if event.Has(fsnotify.Create) && isDir(event.Name) {
+				if err := watchFolder(ctx, watcher, notify, event.Name); err != nil && ctx.Err() != nil {
+					return
+				}
+			}
 		case err := <-watcher.Errors:
 			logger.Log(logger.LevelError, nil, err, "Plugin watcher Error")
 		}
@@ -136,29 +144,7 @@ func periodicallyWatchSubfolders(
 			}
 
 			if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
-				err := watcher.Add(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "adding path to watcher")
-
-					return err
-				}
-				// when a folder is added, send events for all the files in the folder
-				entries, err := os.ReadDir(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "reading dir")
-
-					return err
-				}
-
-				for _, entry := range entries {
-					select {
-					case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
+				return watchFolder(ctx, watcher, notify, entryPath)
 			}
 
 			return nil
@@ -181,6 +167,47 @@ func periodicallyWatchSubfolders(
 			walk()
 		}
 	}
+}
+
+// watchFolder adds a folder to the watcher and sends a create event for every entry already in it,
+// because the files created before the folder was watched sent no event.
+func watchFolder(ctx context.Context, watcher *fsnotify.Watcher, notify chan<- string, dirPath string) error {
+	if slices.Contains(watcher.WatchList(), dirPath) {
+		return nil
+	}
+
+	err := watcher.Add(dirPath)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldPath: dirPath},
+			err, "adding path to watcher")
+
+		return err
+	}
+
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldPath: dirPath},
+			err, "reading dir")
+
+		return err
+	}
+
+	for _, entry := range entries {
+		select {
+		case notify <- filepath.Join(dirPath, entry.Name()) + ":" + fsnotify.Create.String():
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return nil
+}
+
+// isDir reports whether path is a folder (not following symlinks, like the periodic walk).
+func isDir(path string) bool {
+	info, err := os.Lstat(path)
+
+	return err == nil && info.IsDir()
 }
 
 func notifyReady(ready chan<- struct{}) {
