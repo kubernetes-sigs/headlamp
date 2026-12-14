@@ -394,6 +394,29 @@ func TestLoadDynamicClustersLogging(t *testing.T) {
 	}
 }
 
+func TestLoadDynamicClustersInClusterWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "managed-kubeconfig")
+	require.NoError(t, os.WriteFile(path, []byte("config"), 0o600))
+	logs := captureLogs(t)
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: kubeconfig.NewContextStore(),
+				UseInCluster:    true,
+			},
+		},
+	}
+
+	loadDynamicClusters(config, path, nil)
+
+	entries := logs()
+	require.Len(t, entries, 1)
+	assert.Equal(t, uint(logger.LevelWarn), entries[0].level)
+	assert.Contains(t, entries[0].msg, "move it to a separate path")
+	assert.Contains(t, entries[0].msg, "pass that path with -kubeconfig")
+}
+
 func TestCreateHeadlampHandlerLoadsDynamicClustersFromKubeConfigDir(t *testing.T) {
 	kubeConfigDir := t.TempDir()
 	kubeConfigFile := filepath.Join(kubeConfigDir, "config")

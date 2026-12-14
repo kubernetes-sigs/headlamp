@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -1077,6 +1079,119 @@ users:
 	onDisk, err := os.ReadFile(configPath) //nolint:gosec // Test path is controlled by t.TempDir.
 	require.NoError(t, err)
 	assert.Equal(t, persisted, string(onDisk), "a conflicting import must not overwrite the persisted entry")
+}
+
+func TestAddClusterRollsBackPersistenceWhenStoreBatchConflicts(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+
+	existing := &kubeconfig.Context{
+		Name:   "test-ctx",
+		Source: kubeconfig.KubeConfig,
+		Cluster: &api.Cluster{
+			Server: "https://existing.example.com",
+		},
+	}
+	require.NoError(t, cfg.KubeConfigStore.AddContext(existing))
+
+	incoming := `apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://incoming.example.com
+  name: incoming-cluster
+contexts:
+- context:
+    cluster: incoming-cluster
+    user: incoming-user
+  name: test-ctx
+users:
+- name: incoming-user
+  user:
+    token: incoming
+`
+	body, err := json.Marshal(map[string]string{
+		"kubeconfig": base64.StdEncoding.EncodeToString([]byte(incoming)),
+	})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(
+		response,
+		httptest.NewRequestWithContext(
+			t.Context(), http.MethodPost, "/cluster", bytes.NewReader(body),
+		),
+	)
+	require.Equal(t, http.StatusConflict, response.Code)
+
+	stored, err := cfg.KubeConfigStore.GetContext("test-ctx")
+	require.NoError(t, err)
+	require.Same(t, existing, stored)
+
+	_, err = os.Stat(filepath.Join(cfg.KubeConfigDir, "config"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestHandleKubeconfigPersistenceErrorRejectsCommittedPublicationFailure(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	response := httptest.NewRecorder()
+	err := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		fmt.Errorf("%w: collision", kubeconfig.ErrKubeconfigEntryExists),
+		kubeconfig.ErrKubeconfigPublicationFailed,
+	)
+
+	require.True(t, cfg.handleKubeconfigPersistenceError(response, err))
+	require.Equal(t, http.StatusConflict, response.Code)
+}
+
+func TestCommittedKubeconfigDurabilityErrorIsSuccessful(t *testing.T) {
+	durability := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		errors.New("directory sync failed"),
+	)
+	require.True(t, isCommittedKubeconfigDurabilityError(durability))
+	require.False(t, isCommittedKubeconfigDurabilityError(errors.Join(
+		durability,
+		kubeconfig.ErrKubeconfigPublicationFailed,
+	)))
+}
+
+func TestProcessKubeConfigDoesNotCreatePersistenceDirectory(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = filepath.Join(t.TempDir(), "missing")
+	encoded := base64.StdEncoding.EncodeToString([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://cluster.example.test
+users:
+- name: user
+  user:
+    token: token
+contexts:
+- name: context
+  context:
+    cluster: cluster
+    user: user
+current-context: context
+`))
+
+	contexts, errs := cfg.processKubeConfig(ClusterReq{KubeConfig: &encoded})
+	require.NotEmpty(t, contexts)
+	require.Empty(t, errs)
+	require.NoDirExists(t, cfg.KubeConfigDir)
+}
+
+func TestDefaultKubeConfigPathDoesNotCreatePersistenceDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+
+	path, err := defaultHeadlampKubeConfigFile(dir)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "config"), path)
+	require.NoDirExists(t, dir)
 }
 
 func TestClusterRequestHandlerMapsDynamicOwnerFailures(t *testing.T) {

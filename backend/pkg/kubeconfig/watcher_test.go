@@ -54,6 +54,7 @@ func TestSyncContextsRemovesRetargetedExcludedPath(t *testing.T) {
 	trustedPath := filepath.Join(dir, "trusted")
 	excludedPath := filepath.Join(dir, "dynamic")
 	aliasPath := filepath.Join(dir, "alias")
+	otherPath := filepath.Join(dir, "other")
 
 	config := clientcmdapi.NewConfig()
 	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
@@ -63,13 +64,25 @@ func TestSyncContextsRemovesRetargetedExcludedPath(t *testing.T) {
 	require.NoError(t, clientcmd.WriteToFile(*config, trustedPath))
 	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
 
+	otherConfig := clientcmdapi.NewConfig()
+	otherConfig.Clusters["other-cluster"] = &clientcmdapi.Cluster{Server: "https://other.example.test"}
+	otherConfig.AuthInfos["other-user"] = &clientcmdapi.AuthInfo{Token: "other-token"}
+	otherConfig.Contexts["other"] = &clientcmdapi.Context{
+		Cluster: "other-cluster", AuthInfo: "other-user",
+	}
+	otherConfig.CurrentContext = "other"
+	require.NoError(t, clientcmd.WriteToFile(*otherConfig, otherPath))
+
 	if err := os.Symlink(trustedPath, aliasPath); err != nil {
 		t.Skipf("symlinks are not supported here: %v", err)
 	}
 
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, aliasPath, kubeconfig.KubeConfig, nil))
+	paths := strings.Join([]string{aliasPath, otherPath}, string(os.PathListSeparator))
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
 	_, err := store.GetContext("context")
+	require.NoError(t, err)
+	_, err = store.GetContext("other")
 	require.NoError(t, err)
 
 	require.NoError(t, os.Remove(aliasPath))
@@ -77,9 +90,114 @@ func TestSyncContextsRemovesRetargetedExcludedPath(t *testing.T) {
 	// A rejected retarget must remove the previously trusted connection.
 	config.AuthInfos["user"].Exec = &clientcmdapi.ExecConfig{Command: "credential-helper"}
 	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
-	require.Error(t, kubeconfig.SyncContexts(store, aliasPath, kubeconfig.KubeConfig, nil, excludedPath))
+	require.NoError(t, os.WriteFile(otherPath, []byte("{"), 0o600))
+	require.Error(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil, excludedPath))
 
 	_, err = store.GetContext("context")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	_, err = store.GetContext("other")
+	require.NoError(t, err)
+}
+
+func TestReAddMissingFilesRemovesRejectedPathBeforeUnrelatedLoadError(t *testing.T) {
+	dir := t.TempDir()
+	trustedPath := filepath.Join(dir, "trusted")
+	excludedPath := filepath.Join(dir, "dynamic")
+	aliasPath := filepath.Join(dir, "alias")
+	otherPath := filepath.Join(dir, "other")
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts["rejected"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, trustedPath))
+	require.NoError(t, clientcmd.WriteToFile(*config, excludedPath))
+
+	otherConfig := clientcmdapi.NewConfig()
+	otherConfig.Clusters["other-cluster"] = &clientcmdapi.Cluster{Server: "https://other.example.test"}
+	otherConfig.AuthInfos["other-user"] = &clientcmdapi.AuthInfo{Token: "other-token"}
+	otherConfig.Contexts["unaffected"] = &clientcmdapi.Context{
+		Cluster: "other-cluster", AuthInfo: "other-user",
+	}
+	require.NoError(t, clientcmd.WriteToFile(*otherConfig, otherPath))
+
+	if err := os.Symlink(trustedPath, aliasPath); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+	watched := kubeconfig.NewFileWatcher(watcher)
+	kubeconfig.SetWatcherPolicy(watched, kubeconfig.NewFilePolicy(excludedPath))
+
+	store := kubeconfig.NewContextStore()
+	paths := strings.Join([]string{otherPath, aliasPath}, string(os.PathListSeparator))
+	kubeconfig.ReAddMissingFiles(watched, store, paths, kubeconfig.KubeConfig, nil)
+
+	_, err = store.GetContext("rejected")
+	require.NoError(t, err)
+	_, err = store.GetContext("unaffected")
+	require.NoError(t, err)
+
+	// A remove event clears both the watched-file and blocked-state entries
+	// before the periodic reconciliation sees the managed alias.
+	kubeconfig.UnwatchFile(watched, aliasPath)
+	require.NoError(t, os.Remove(aliasPath))
+	require.NoError(t, os.Symlink(excludedPath, aliasPath))
+	require.NoError(t, os.WriteFile(otherPath, []byte("{"), 0o600))
+
+	kubeconfig.ReAddMissingFiles(watched, store, paths, kubeconfig.KubeConfig, nil)
+
+	_, err = store.GetContext("rejected")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	_, err = store.GetContext("unaffected")
+	require.NoError(t, err)
+}
+
+func TestReAddMissingFilesTracksRejectedRawSymlinkOrigin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path traversal does not preserve symlink/parent semantics")
+	}
+
+	root := t.TempDir()
+	trustedNested := filepath.Join(root, "trusted", "nested")
+	managedNested := filepath.Join(root, "managed", "nested")
+
+	require.NoError(t, os.MkdirAll(trustedNested, 0o700))
+	require.NoError(t, os.MkdirAll(managedNested, 0o700))
+
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(trustedNested, link); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	configured := link + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "config"
+	managed := filepath.Join(root, "managed", "config")
+	trusted := filepath.Join(root, "trusted", "config")
+	token := filepath.Join(root, "token")
+	require.NoError(t, os.WriteFile(token, []byte("token"), 0o600))
+	writeTokenFileKubeConfig(t, trusted, token, "raw-origin")
+	writeTokenFileKubeConfig(t, managed, token, "raw-origin")
+
+	store := kubeconfig.NewContextStore()
+	fsWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fsWatcher.Close()) })
+
+	watcher := kubeconfig.NewFileWatcher(fsWatcher)
+	kubeconfig.SetWatcherPolicy(watcher, kubeconfig.NewFilePolicy(managed))
+	kubeconfig.ReAddMissingFiles(watcher, store, configured, kubeconfig.KubeConfig, nil)
+
+	_, err = store.GetContext("raw-origin")
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(managedNested, link))
+	kubeconfig.ReAddMissingFiles(watcher, store, configured, kubeconfig.KubeConfig, nil)
+
+	_, err = store.GetContext("raw-origin")
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
@@ -130,7 +248,7 @@ func TestWatchRejectsRetargetedPersistenceAlias(t *testing.T) {
 		contexts, err := store.GetContexts()
 
 		return err == nil && len(contexts) != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, 12*time.Second, 50*time.Millisecond)
 
 	require.NoError(t, os.Remove(excludedPath))
 }

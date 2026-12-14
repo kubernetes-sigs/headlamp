@@ -263,10 +263,35 @@ func syncContextsLocked(
 	kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc, policy *FilePolicy,
 ) error {
 	existingPaths := ExistingKubeConfigPaths(paths)
+	policyErr := policy.CheckPaths(paths, source)
 
 	loaded, definitions, contextErrors, err := loadKubeConfigs(existingPaths, source, policy)
 	if err != nil {
-		return fmt.Errorf("error reading kubeconfig files: %w", err)
+		rejectedErr := removeRejectedContexts(kubeConfigStore, source, policy)
+
+		return errors.Join(
+			fmt.Errorf("error reading kubeconfig files: %w", err),
+			policyErr,
+			rejectedErr,
+		)
+	}
+
+	rejectedErr := removeRejectedContexts(kubeConfigStore, source, policy)
+
+	return syncLoadedContexts(
+		kubeConfigStore, source, ignoreFunc, loaded, definitions, contextErrors, policyErr, rejectedErr, paths,
+	)
+}
+
+func syncLoadedContexts(
+	kubeConfigStore ContextStore, source int, ignoreFunc shouldBeSkippedFunc,
+	loaded, definitions []Context, contextErrors []ContextLoadError,
+	policyErr, rejectedErr error, paths string,
+) error {
+	if policyErr != nil && !errors.Is(policyErr, ErrPersistenceOverlap) {
+		contextErrors = append(contextErrors, ContextLoadError{
+			ContextName: paths, Error: policyErr,
+		})
 	}
 
 	stored, err := kubeConfigStore.GetContexts()
@@ -308,11 +333,42 @@ func syncContextsLocked(
 		errs = append(errs, fmt.Errorf("error in context %s: %w", contextError.ContextName, contextError.Error))
 	}
 
+	if rejectedErr != nil {
+		errs = append(errs, rejectedErr)
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("error loading kubeconfig files: %w", errors.Join(errs...))
 	}
 
 	return nil
+}
+
+func removeRejectedContexts(
+	kubeConfigStore ContextStore, source int, policy *FilePolicy,
+) error {
+	stored, err := kubeConfigStore.GetContexts()
+	if err != nil {
+		return fmt.Errorf("error getting existing contexts for rejected origins: %w", err)
+	}
+
+	var errs []error
+
+	for _, storedContext := range stored {
+		if storedContext.Source != source ||
+			storedContext.KubeConfigPath == "" ||
+			!policy.Rejected(storedContext.KubeConfigPath) {
+			continue
+		}
+
+		if _, err := kubeConfigStore.ReplaceContext(
+			storedContext.Name, storedContext, nil,
+		); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
@@ -660,33 +716,46 @@ func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
 	return paths
 }
 
-// normalizePaths converts relative paths to absolute and de-duplicates them.
-func normalizePaths(desiredPaths []string) []string {
-	normalizedDesired := make([]string, 0, len(desiredPaths))
+type normalizedWatchPath struct {
+	path    string
+	origins []string
+}
 
-	seen := make(map[string]struct{}, len(desiredPaths))
+// normalizePaths resolves filesystem semantics while retaining raw policy origins.
+func normalizePaths(desiredPaths []string) []normalizedWatchPath {
+	normalizedDesired := make([]normalizedWatchPath, 0, len(desiredPaths))
+
+	seen := make(map[string]int, len(desiredPaths))
 	for _, p := range desiredPaths {
 		if p == "" {
 			continue
 		}
 
-		absPath := filepath.Clean(p)
-		if !filepath.IsAbs(p) {
-			var err error
-
-			absPath, err = filepath.Abs(p)
-			if err != nil {
-				logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "getting absolute path")
-				continue
-			}
-		}
-
-		if _, ok := seen[absPath]; ok {
+		origin, err := absolutePathWithoutCleaning(p)
+		if err != nil {
+			logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "getting absolute path")
 			continue
 		}
 
-		seen[absPath] = struct{}{}
-		normalizedDesired = append(normalizedDesired, absPath)
+		absPath := filepath.Clean(origin)
+		if hasSymlinkParentTraversal(origin) {
+			if resolved, ok, err := resolvedPathLocation(origin); err == nil && ok {
+				absPath = resolved
+			}
+		}
+
+		if index, ok := seen[absPath]; ok {
+			normalizedDesired[index].origins = append(
+				normalizedDesired[index].origins, origin,
+			)
+
+			continue
+		}
+
+		seen[absPath] = len(normalizedDesired)
+		normalizedDesired = append(normalizedDesired, normalizedWatchPath{
+			path: absPath, origins: []string{origin},
+		})
 	}
 
 	return normalizedDesired
@@ -715,20 +784,26 @@ func watchedPaths(kubeConfigStore ContextStore, paths string, policy *FilePolicy
 // resolves to a different file, or dropped because it is gone. A missing file
 // is skipped and is added once it exists.
 func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
-	desiredPaths = normalizePaths(desiredPaths)
+	normalizedPaths := normalizePaths(desiredPaths)
 	changed := false
+
+	watchPaths := make([]string, len(normalizedPaths))
+	for i := range normalizedPaths {
+		watchPaths[i] = normalizedPaths[i].path
+	}
 
 	// Remove any path that is no longer desired
 	for path := range watcher.files {
-		if !slices.Contains(desiredPaths, path) {
+		if !slices.Contains(watchPaths, path) {
 			watcher.unwatch(path)
 
 			changed = true
 		}
 	}
 
-	for _, absPath := range desiredPaths {
-		if blocked, updated := syncBlockedWatch(watcher, absPath); blocked {
+	for _, desired := range normalizedPaths {
+		absPath := desired.path
+		if blocked, updated := syncBlockedWatch(watcher, absPath, desired.origins); blocked {
 			changed = changed || updated
 			continue
 		}
@@ -771,9 +846,22 @@ func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
 	return changed
 }
 
-func syncBlockedWatch(watcher *fileWatcher, absPath string) (blocked, changed bool) {
+func syncBlockedWatch(
+	watcher *fileWatcher, absPath string, origins []string,
+) (blocked, changed bool) {
 	blocked = watcher.policy.Rejected(absPath)
-	if previous, ok := watcher.blocked[absPath]; ok && previous != blocked {
+	for _, origin := range origins {
+		if watcher.policy.Rejected(origin) {
+			blocked = true
+
+			break
+		}
+	}
+
+	previous, ok := watcher.blocked[absPath]
+	if !ok {
+		changed = blocked
+	} else if previous != blocked {
 		changed = true
 	}
 

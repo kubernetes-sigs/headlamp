@@ -86,6 +86,14 @@ func TestOwnerSessionSignerRejectsTamperedExpiredAndForeignSessions(t *testing.T
 	}
 }
 
+func TestOwnerSessionSignerRejectsSeparatorFields(t *testing.T) {
+	signer := newOwnerSessionSigner()
+	expires := time.Now().Add(time.Minute)
+
+	require.Empty(t, signer.issue("auth-owner.with-dot", expires))
+	require.Empty(t, signer.issueWithGeneration("auth-owner", "generation.with-dot", expires))
+}
+
 // ownerSessionRouter routes the owner session endpoint through c's
 // authentication middleware, as the server does.
 func ownerSessionRouter(c *HeadlampConfig) *mux.Router {
