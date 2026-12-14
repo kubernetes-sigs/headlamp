@@ -15,14 +15,22 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
-import { RestartButton } from './RestartButton';
+import StatefulSet from '../../../lib/k8s/statefulSet';
+import { RestartButton, usesOnDeleteStrategy } from './RestartButton';
+import RestartMultipleButton from './RestartMultipleButton';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key.split('|')[1] || key,
+    t: (key: string, options?: Record<string, unknown>) =>
+      (key.split('|')[1] || key).replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name) =>
+        String(options?.[name] ?? '')
+      ),
   }),
 }));
 const { MockKubeObject } = vi.hoisted(() => {
@@ -49,6 +57,10 @@ const { MockKubeObject } = vi.hoisted(() => {
 
     get metadata() {
       return this.jsonData?.metadata;
+    }
+
+    get spec() {
+      return this.jsonData?.spec;
     }
 
     getName() {
@@ -158,5 +170,78 @@ describe('RestartButton', () => {
       expect(verbs).toContain('patch');
       expect(verbs).not.toContain('update');
     });
+  });
+});
+
+function makeItem(Class: any, kind: string, name: string, updateStrategy?: string) {
+  const item = new Class({
+    kind,
+    metadata: { name, namespace: 'default', uid: `uid-${name}` },
+    spec: updateStrategy ? { updateStrategy: { type: updateStrategy } } : {},
+  } as any);
+  item.getAuthorization = vi.fn(async () => ({ status: { allowed: true } }));
+  return item;
+}
+
+function renderWithQueryClient(ui: React.ReactElement) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
+
+describe('usesOnDeleteStrategy', () => {
+  it.each([
+    ['StatefulSet', StatefulSet, 'OnDelete', true],
+    ['DaemonSet', DaemonSet, 'OnDelete', true],
+    ['StatefulSet', StatefulSet, 'RollingUpdate', false],
+    ['DaemonSet', DaemonSet, undefined, false],
+    ['Deployment', Deployment, undefined, false],
+  ])('%s with %s update strategy', (kind, Class, strategy, expected) => {
+    expect(usesOnDeleteStrategy(makeItem(Class, kind, 'x', strategy))).toBe(expected);
+  });
+});
+
+describe('RestartButton OnDelete warning', () => {
+  it('warns that the pods of an OnDelete DaemonSet are not replaced', async () => {
+    renderWithQueryClient(
+      <RestartButton item={makeItem(DaemonSet, 'DaemonSet', 'agent', 'OnDelete')} />
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart' }));
+
+    expect(screen.getByText('Are you sure you want to restart agent?')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'agent uses the OnDelete update strategy, so its pods are not replaced. ' +
+        'Each pod restarts only when you delete it.'
+    );
+  });
+
+  it('does not warn for a RollingUpdate StatefulSet', async () => {
+    renderWithQueryClient(
+      <RestartButton item={makeItem(StatefulSet, 'StatefulSet', 'db', 'RollingUpdate')} />
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart' }));
+
+    expect(screen.getByText('Are you sure you want to restart db?')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('RestartMultipleButton OnDelete warning', () => {
+  it('names only the selected items that use OnDelete', () => {
+    render(
+      <MemoryRouter>
+        <RestartMultipleButton
+          items={[
+            makeItem(Deployment, 'Deployment', 'web'),
+            makeItem(DaemonSet, 'DaemonSet', 'agent', 'OnDelete'),
+            makeItem(StatefulSet, 'StatefulSet', 'db', 'OnDelete'),
+          ]}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Restart items' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'agent, db use the OnDelete update strategy, so their pods are not replaced.'
+    );
   });
 });

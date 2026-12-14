@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -37,6 +38,18 @@ export type RestartableResource = Deployment | StatefulSet | DaemonSet;
 
 export function isRestartableResource(item: KubeObject): item is RestartableResource {
   return item instanceof Deployment || item instanceof StatefulSet || item instanceof DaemonSet;
+}
+
+/**
+ * Returns whether a StatefulSet or DaemonSet uses the OnDelete update strategy. Its
+ * controller does not replace pods when the template changes, so a restart only takes
+ * effect for pods that are deleted afterwards.
+ */
+export function usesOnDeleteStrategy(item: RestartableResource): boolean {
+  return (
+    (item.kind === 'StatefulSet' || item.kind === 'DaemonSet') &&
+    (item as StatefulSet | DaemonSet).spec?.updateStrategy?.type === 'OnDelete'
+  );
 }
 
 interface RestartButtonProps {
@@ -120,9 +133,21 @@ function RestartButtonInner(
       <ConfirmDialog
         open={openDialog}
         title={t('translation|Restart')}
-        description={t('translation|Are you sure you want to restart {{ itemName }}?', {
-          itemName: item.metadata.name,
-        })}
+        description={
+          <>
+            {t('translation|Are you sure you want to restart {{ itemName }}?', {
+              itemName: item.metadata.name,
+            })}
+            {usesOnDeleteStrategy(item) && (
+              <Alert severity="warning" sx={{ mt: 2 }}>
+                {t(
+                  'translation|{{ itemName }} uses the OnDelete update strategy, so its pods are not replaced. Each pod restarts only when you delete it.',
+                  { itemName: item.metadata.name }
+                )}
+              </Alert>
+            )}
+          </>
+        }
         handleClose={() => setOpenDialog(false)}
         onConfirm={() => {
           dispatchRestartEvent({

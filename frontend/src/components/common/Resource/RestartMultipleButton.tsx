@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -27,7 +28,7 @@ import {
 import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
-import { RestartableResource } from './RestartButton';
+import { RestartableResource, usesOnDeleteStrategy } from './RestartButton';
 
 interface RestartMultipleButtonProps {
   items: RestartableResource[];
@@ -37,6 +38,7 @@ interface RestartMultipleButtonProps {
 
 function RestartMultipleButtonDescription(props: Pick<RestartMultipleButtonProps, 'items'>) {
   const { t } = useTranslation(['translation']);
+  const onDeleteItems = props.items.filter(usesOnDeleteStrategy);
   return (
     <>
       {t('Are you sure you want to restart the following items?')}
@@ -45,6 +47,14 @@ function RestartMultipleButtonDescription(props: Pick<RestartMultipleButtonProps
           <li key={item.metadata.uid}>{item.metadata.name}</li>
         ))}
       </ul>
+      {onDeleteItems.length > 0 && (
+        <Alert severity="warning">
+          {t(
+            'translation|{{ itemNames }} use the OnDelete update strategy, so their pods are not replaced. Each pod restarts only when you delete it.',
+            { itemNames: onDeleteItems.map(item => item.metadata.name).join(', ') }
+          )}
+        </Alert>
+      )}
     </>
   );
 }
