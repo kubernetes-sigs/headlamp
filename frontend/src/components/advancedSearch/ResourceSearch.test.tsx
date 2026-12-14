@@ -123,6 +123,18 @@ function renderSearch() {
   );
 }
 
+it('preserves managed fields on resources passed to Advanced Search', async () => {
+  const pod = makeItem(Pod, 'managed-pod', 'v1');
+  const managedFields = [{ manager: 'kubectl', operation: 'Apply' }];
+  Object.assign(pod.jsonData.metadata, { managedFields });
+  mockUseKubeLists.mockReturnValue({ items: [pod], errors: [], isLoading: false });
+
+  renderSearch();
+
+  expect(await screen.findByRole('link', { name: 'managed-pod' })).toBeInTheDocument();
+  expect(pod.jsonData.metadata).toHaveProperty('managedFields', managedFields);
+});
+
 describe('ResourceSearch result-link eligibility (issue #7321)', () => {
   beforeEach(() => {
     const matched = makeItem(Pod, 'matched-pod', 'v1');
