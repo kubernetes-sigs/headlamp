@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import PersistentVolume from '../../lib/k8s/persistentVolume';
 import { TestContext } from '../../test';
 import { BASE_PV } from './storyHelper';
-import { VolumeSource, volumeSourceFields } from './VolumeDetails';
+import { makePVStatusLabel, VolumeSource, volumeSourceFields } from './VolumeDetails';
 
 describe('volumeSourceFields', () => {
   it('lists the fields of a hostPath source', () => {
@@ -88,5 +88,29 @@ describe('VolumeSource', () => {
     );
 
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('makePVStatusLabel', () => {
+  // Released is the normal state of a Retain volume after its claim is
+  // deleted, and Available/Pending are transient; only Failed is an error.
+  it.each([
+    ['Bound', 'success'],
+    ['Pending', 'warning'],
+    ['Available', 'warning'],
+    ['Released', 'warning'],
+    ['Failed', 'error'],
+  ])('renders %s as %s', (phase, expected) => {
+    const { props } = makePVStatusLabel(
+      new PersistentVolume({ ...BASE_PV, status: { phase } } as any)
+    );
+    const status =
+      phase === props.successPhase
+        ? 'success'
+        : props.warningPhases.includes(phase)
+        ? 'warning'
+        : 'error';
+    expect(props.phase).toBe(phase);
+    expect(status).toBe(expected);
   });
 });

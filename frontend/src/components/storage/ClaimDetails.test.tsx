@@ -17,10 +17,11 @@
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
-import VolumeClaimDetails from './ClaimDetails';
+import VolumeClaimDetails, { makePVCStatusLabel } from './ClaimDetails';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
+const { mockDetailsGrid, mockPhaseLabel } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
+  mockPhaseLabel: vi.fn(),
 }));
 
 vi.mock('../common/Link', () => ({
@@ -30,6 +31,13 @@ vi.mock('../common/Link', () => ({
 vi.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
+    return null;
+  },
+}));
+
+vi.mock('../common/PhaseLabel', () => ({
+  PhaseLabel: (props: any) => {
+    mockPhaseLabel(props);
     return null;
   },
 }));
@@ -93,5 +101,26 @@ describe('VolumeClaimDetails', () => {
 
     expect(r['Volume Attributes Class Change'].hide).toBe(false);
     expect(r['Volume Attributes Class Change'].value).toBe('gold (Infeasible)');
+  });
+});
+
+describe('makePVCStatusLabel', () => {
+  it.each([
+    ['Bound', 'success'],
+    ['Pending', 'warning'],
+    ['Lost', 'error'],
+  ])('renders %s as %s', (phase, expected) => {
+    mockPhaseLabel.mockClear();
+    render(makePVCStatusLabel({ status: { phase } } as any));
+
+    const props = mockPhaseLabel.mock.calls[0][0];
+    expect(props.phase).toBe(phase);
+    const status =
+      phase === props.successPhase
+        ? 'success'
+        : props.warningPhases.includes(phase)
+        ? 'warning'
+        : 'error';
+    expect(status).toBe(expected);
   });
 });
