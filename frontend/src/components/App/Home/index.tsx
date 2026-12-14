@@ -19,7 +19,7 @@ import { Box, Tab, Tabs, Typography } from '@mui/material';
 import { isEqual } from 'lodash';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useHistory, useLocation } from 'react-router-dom';
+import { Redirect, useHistory, useLocation } from 'react-router-dom';
 import { useAutoConnectClusters } from '../../../helpers/clusterAutoConnect';
 import {
   getClusterSource,
@@ -45,7 +45,6 @@ import { getCustomClusterNames } from './customClusterNames';
 import RecentClusters from './RecentClusters';
 
 export default function Home() {
-  const history = useHistory();
   const location = useLocation<{
     fromAuthChooser?: boolean;
     showClusterChooser?: boolean;
@@ -65,15 +64,17 @@ export default function Home() {
     const clusterPath = formatClusterPathParam([cluster]);
     const isLogout = new URLSearchParams(location.search).get('logout') === 'true';
     if (isLogout) {
-      history.push(createRouteURL('login', { clusterPathParam: clusterPath }) + '?logout=true');
-      return null;
+      return (
+        <Redirect
+          to={createRouteURL('login', { clusterPathParam: clusterPath }) + '?logout=true'}
+        />
+      );
     } else if (
       !fromAuthChooser &&
       !location.state?.showClusterChooser &&
       !hasConfiguredClusterSources(sources)
     ) {
-      history.push(createRouteURL('cluster', { clusterPathParam: clusterPath }));
-      return null;
+      return <Redirect to={createRouteURL('cluster', { clusterPathParam: clusterPath })} />;
     }
   }
 
