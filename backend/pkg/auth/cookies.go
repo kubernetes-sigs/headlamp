@@ -183,12 +183,16 @@ func SetTokenCookie(
 		return nil
 	}
 
+	chunks, sizeErr := boundedAuthTokenChunks(token)
+	if sizeErr != nil {
+		return sizeErr
+	}
+
 	secure := IsSecureContext(r)
 	cookiePath := GetCookiePath(baseURL, cluster)
 	expires := time.Now().Add(time.Duration(sessionTTL) * time.Second)
 	setRequestSessionExpiry(r, expires)
 
-	chunks, sizeErr := boundedAuthTokenChunks(token)
 	for i, chunk := range chunks {
 		// G124: Secure is set from IsSecureContext so localhost development still works;
 		// HttpOnly and SameSite are set unconditionally.
@@ -209,19 +213,10 @@ func SetTokenCookie(
 		clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
 	}
 
-	if sizeErr == nil {
-		setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, sessionTTL, expires)
-	} else {
-		clearMultiplexerAuthTokenChunkCookie(
-			w, secure, getMultiplexerCookiePath(baseURL), multiplexerCookieCluster(cluster), 0,
-		)
-	}
+	setMultiplexerTokenCookieChunks(w, r, cluster, chunks, baseURL, sessionTTL, expires)
+	setAuthTokenExpiryCookie(w, secure, cookiePath, sanitizedCluster, expires)
 
-	if sizeErr == nil {
-		setAuthTokenExpiryCookie(w, secure, cookiePath, sanitizedCluster, expires)
-	}
-
-	return sizeErr
+	return nil
 }
 
 // SetMultiplexerTokenCookie copies an already-authenticated token into the
@@ -825,11 +820,14 @@ func SetIDTokenCookie(
 		return nil
 	}
 
+	chunks, sizeErr := boundedIDTokenChunks(idToken)
+	if sizeErr != nil {
+		return sizeErr
+	}
+
 	secure := IsSecureContext(r)
 
 	cookiePath := GetOIDCLogoutCookiePath(baseURL, cluster)
-
-	chunks, sizeErr := boundedIDTokenChunks(idToken)
 
 	for i, chunk := range chunks {
 		// G124: Secure is set from IsSecureContext so localhost development still works;
@@ -851,7 +849,7 @@ func SetIDTokenCookie(
 		clearIDTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
 	}
 
-	return sizeErr
+	return nil
 }
 
 func boundedIDTokenChunks(idToken string) ([]string, error) {

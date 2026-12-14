@@ -687,29 +687,65 @@ func TestSetAuthTokenCookieEnforcesBoundedChunks(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects oversized token and clears first chunk", func(t *testing.T) {
+	t.Run("rejects oversized token without emitting cleanup cookies", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		token := strings.Repeat("a", 32*3800+1)
 
-		if err := auth.SetTokenCookie(w, req, "test-cluster", token, "", 86400); err == nil {
-			t.Fatal("Expected oversized authentication token error")
-		}
-
-		cookies := w.Result().Cookies()
-		if len(cookies) != 2 {
-			t.Fatalf("Expected scoped and multiplexer cleanup cookies, got %d", len(cookies))
-		}
-
-		for _, cookie := range cookies {
-			if cookie.SameSite != http.SameSiteStrictMode {
-				t.Fatal("Auth cleanup cookie must retain desktop SameSite rewrite compatibility")
-			}
-
-			if cookie.Value != "" || cookie.MaxAge != -1 {
-				t.Fatalf("Expected oversized token cleanup cookie, got %#v", cookie)
-			}
-		}
+		err := auth.SetTokenCookie(w, req, "test-cluster", token, "", 86400)
+		require.Error(t, err)
+		require.Empty(t, w.Result().Cookies(), "oversized token rejection must not emit Set-Cookie headers")
 	})
+}
+
+func TestSetAuthTokenCookieRejectsOversizedWithoutClearingExisting(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+
+	target, err := url.Parse("https://headlamp.example" + auth.GetCookiePath("", "test-cluster"))
+	require.NoError(t, err)
+
+	muxTarget, err := url.Parse("https://headlamp.example/wsMultiplexer")
+	require.NoError(t, err)
+
+	seedReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://headlamp.example/", nil)
+	seedW := httptest.NewRecorder()
+	require.NoError(t, auth.SetTokenCookie(seedW, seedReq, "test-cluster", "existing-token", "", 86400))
+	jar.SetCookies(target, seedW.Result().Cookies())
+	jar.SetCookies(muxTarget, seedW.Result().Cookies())
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://headlamp.example/", nil)
+	w := httptest.NewRecorder()
+
+	err = auth.SetTokenCookie(w, req, "test-cluster", strings.Repeat("a", 32*3800+1), "", 86400)
+	require.Error(t, err)
+
+	cookies := w.Result().Cookies()
+	require.Empty(t, cookies, "oversized token rejection must not emit Set-Cookie headers")
+
+	muxErr := auth.SetMultiplexerTokenCookie(httptest.NewRecorder(), req, "test-cluster", "valid-token", "", 86400)
+	require.ErrorIs(t, muxErr, auth.ErrAuthenticationSessionExpiryMissing,
+		"failed SetTokenCookie must not record session expiry on the request")
+
+	jar.SetCookies(target, cookies)
+	jar.SetCookies(muxTarget, cookies)
+
+	verifyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
+	for _, cookie := range jar.Cookies(target) {
+		verifyReq.AddCookie(cookie)
+	}
+
+	got, err := auth.GetTokenFromCookie(verifyReq, "test-cluster")
+	require.NoError(t, err)
+	require.Equal(t, "existing-token", got)
+
+	muxVerifyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, muxTarget.String(), nil)
+	for _, cookie := range jar.Cookies(muxTarget) {
+		muxVerifyReq.AddCookie(cookie)
+	}
+
+	gotMux, err := auth.GetTokenFromCookie(muxVerifyReq, "test-cluster")
+	require.NoError(t, err)
+	require.Equal(t, "existing-token", gotMux)
 }
 
 func TestGetAuthTokenCookieIgnoresChunksBeyondStorageLimit(t *testing.T) {
@@ -1089,25 +1125,36 @@ func TestSetIDTokenCookieClearsAllSurplusChunks(t *testing.T) {
 }
 
 func TestSetIDTokenCookieRejectsMoreThanBoundedChunks(t *testing.T) {
-	req := httptest.NewRequestWithContext(context.Background(), "GET", localhostOrigin, nil)
-	req.Host = localhost
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+
+	logoutURL, err := url.Parse("https://headlamp.example" + auth.GetOIDCLogoutCookiePath("", "test-cluster"))
+	require.NoError(t, err)
+
+	seedReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://headlamp.example/", nil)
+	seedW := httptest.NewRecorder()
+	require.NoError(t, auth.SetIDTokenCookie(seedW, seedReq, "test-cluster", "existing-id-token", "", 86400))
+	jar.SetCookies(logoutURL, seedW.Result().Cookies())
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://headlamp.example/", nil)
 	w := httptest.NewRecorder()
 
-	err := auth.SetIDTokenCookie(w, req, "test-cluster", strings.Repeat("a", 100_000), "", 86400)
-	if err == nil {
-		t.Fatal("Expected oversized ID token error")
-	}
+	err = auth.SetIDTokenCookie(w, req, "test-cluster", strings.Repeat("a", 100_000), "", 86400)
+	require.Error(t, err)
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("Expected one terminal cleanup cookie, got %d cookies", len(cookies))
+	require.Empty(t, cookies, "oversized ID token rejection must not emit Set-Cookie headers")
+
+	jar.SetCookies(logoutURL, cookies)
+
+	verifyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, logoutURL.String(), nil)
+	for _, cookie := range jar.Cookies(logoutURL) {
+		verifyReq.AddCookie(cookie)
 	}
 
-	for _, cookie := range cookies {
-		if cookie.Value != "" || cookie.MaxAge != -1 {
-			t.Errorf("Expected oversized token cleanup cookie, got %#v", cookie)
-		}
-	}
+	got, err := auth.GetIDTokenFromCookie(verifyReq, "test-cluster")
+	require.NoError(t, err)
+	require.Equal(t, "existing-id-token", got)
 }
 
 func newSecureTestCookie(name, value, path string) *http.Cookie {
