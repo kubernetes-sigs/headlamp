@@ -251,6 +251,11 @@ export default function EditorDialog(props: EditorDialogProps) {
           setResourceModifiedWarning(true);
           return;
         }
+        // The editor already shows the latest version, so there are no edits left to keep
+        // apart from it. Rebase the save baseline now, or a later save would be diffed
+        // against the old version.
+        pendingBaselineItemRef.current = null;
+        onBaselineAccepted?.(clonedItem as KubeObjectInterface);
       }
       // Conflict condition is no longer met — clear any stale warning.
       setResourceModifiedWarning(false);

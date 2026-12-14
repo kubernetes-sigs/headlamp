@@ -490,6 +490,7 @@ describe('EditorDialog', () => {
   });
 
   it('clears the warning when the server-side change matches what the user already typed', () => {
+    const onBaselineAccepted = vi.fn();
     const initialItem = {
       apiVersion: 'v1',
       kind: 'ConfigMap',
@@ -506,6 +507,7 @@ describe('EditorDialog', () => {
           item={initialItem}
           onClose={vi.fn()}
           onSave={vi.fn<(...args: any[]) => void>()}
+          onBaselineAccepted={onBaselineAccepted}
         />
       </TestContext>
     );
@@ -536,6 +538,7 @@ describe('EditorDialog', () => {
             item={newItem}
             onClose={vi.fn()}
             onSave={vi.fn<(...args: any[]) => void>()}
+            onBaselineAccepted={onBaselineAccepted}
           />
         </TestContext>
       );
@@ -544,6 +547,10 @@ describe('EditorDialog', () => {
     // No warning: once the baseline is rebased onto the latest version, the user's
     // content no longer differs from it, so there's nothing left to protect.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // The save baseline moves to the latest version too, so the next save isn't diffed
+    // against the old one.
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newItem);
   });
 
   it('cancels pending validation when undo restores the original content', () => {

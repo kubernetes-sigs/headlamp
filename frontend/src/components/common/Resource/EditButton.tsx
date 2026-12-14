@@ -169,11 +169,10 @@ function EditorActivityContent({
     [watchedVersion, Boolean(watchedItem)]
   );
 
-  // Keep the patch baseline tied to the fetched object the user started editing.
-  // Later watch updates must not rebase unsaved edits onto a different server version.
-  const originalItemRef = React.useRef<KubeObjectInterface>(
-    normalizeBaselineForPatch(item.getEditableObject() as KubeObjectInterface)
-  );
+  // Keep the patch baseline tied to the object the editor opens with, which can be a
+  // newer watched version than `item`. Later watch updates must not rebase unsaved
+  // edits onto a different server version.
+  const originalItemRef = React.useRef<KubeObjectInterface>(normalizeBaselineForPatch(editorItem));
 
   async function updateFunc(newItem: KubeObjectInterface) {
     if (identityGeneration !== getClusterIdentityGeneration(item.cluster)) {

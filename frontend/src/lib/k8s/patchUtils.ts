@@ -65,8 +65,8 @@ export function computePatchOperations(
  * removed on the server after `original` was read, an op like
  * `/spec/template/spec/containers/1/image` ends up changing a different item.
  *
- * For every list the ops reach into by index, this returns a `test` op that
- * checks the list is still the same as in `original`. If it isn't, the API
+ * For every list the ops reach into by index, or remove or replace as a whole,
+ * this returns a `test` op that checks the list is still the same as in `original`. If it isn't, the API
  * server rejects the whole patch instead of applying it to the wrong item.
  * Changes elsewhere (like status updates) don't affect these checks.
  */
@@ -77,8 +77,10 @@ function listGuardOperations(original: KubeObjectInterface, ops: OpPatch[]): OpP
     const segments = op.path.split('/').slice(1);
     let current: any = original;
 
-    // Only look at the parents of the last segment. Replacing a whole list is fine.
-    for (let i = 0; i < segments.length - 1 && current && typeof current === 'object'; i++) {
+    // Walk every segment, so an op that removes or replaces a whole list checks it too,
+    // the same as one that empties it item by item. Adding a list that wasn't there has
+    // nothing to check.
+    for (let i = 0; i < segments.length && current && typeof current === 'object'; i++) {
       current = current[segments[i].replace(/~1/g, '/').replace(/~0/g, '~')];
       if (Array.isArray(current)) {
         lists.set('/' + segments.slice(0, i + 1).join('/'), current);

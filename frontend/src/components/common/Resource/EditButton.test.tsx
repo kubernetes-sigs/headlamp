@@ -518,6 +518,60 @@ describe('EditButton', () => {
     });
   });
 
+  it('shows the status code for a 422 that is not a failed patch check', async () => {
+    const item = makeItem('10');
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+
+    // An ordinary validation error, e.g. an invalid field value.
+    item.patchUpdate.mockRejectedValueOnce(
+      Object.assign(new Error('Deployment.apps "web" is invalid: spec.replicas: Invalid value'), {
+        status: 422,
+      })
+    );
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await expect(mockDispatch.mock.calls[0][0].fn()).rejects.toThrow();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('editor-error')).toHaveTextContent('code 422');
+    });
+    expect(screen.getByTestId('editor-error')).not.toHaveTextContent('modified by another process');
+  });
+
+  it('diffs the save against the newer watched version the editor opens with', async () => {
+    const item = makeItem('10');
+    // The query cache already has a newer version when the editor opens.
+    mockWatchedItem = makeItem('15');
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+    expect(screen.getByTestId('editor-rv')).toHaveTextContent('15');
+
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await mockDispatch.mock.calls[0][0].fn();
+    expect(item.patchUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '15' }) }),
+      expect.anything()
+    );
+  });
+
   it('prefers fresher watchedItem and ignores stale numeric watchedItem', async () => {
     const item = makeItem('10');
     mockWatchedItem = makeItem('5'); // stale

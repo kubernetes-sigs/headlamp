@@ -445,6 +445,24 @@ describe('computePatchOperations with lists', () => {
     ]);
   });
 
+  it('checks a whole list before removing it, like emptying it item by item', () => {
+    const tolerations = [{ key: 'gpu', operator: 'Exists' }];
+    const original = deployment([{ name: 'app', image: 'app:1' }]);
+    original.spec.tolerations = tolerations;
+    const modified = deepClone(original);
+    delete modified.spec.tolerations;
+    const ops = computePatchOperations(original, modified);
+
+    expect(ops).toEqual([
+      { op: 'test', path: '/spec/tolerations', value: tolerations },
+      { op: 'remove', path: '/spec/tolerations' },
+    ]);
+
+    const onServer = deepClone(original);
+    onServer.spec.tolerations.push({ key: 'spot', operator: 'Exists' });
+    expect(() => applyOnServer(onServer, ops)).toThrow(/test operation failed/i);
+  });
+
   it('does not add a check when a whole list is added', () => {
     const original = deployment([{ name: 'app', image: 'app:1' }]);
     const modified = deepClone(original);
