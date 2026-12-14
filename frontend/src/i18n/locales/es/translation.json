@@ -1230,6 +1230,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Este valor puede diferir en el contenedor, ya que el pod es más antiguo que {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "Esto descartará sus cambios en el editor. ¿Desea avanzar?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Esto desencadenará un nuevo Job basado en el CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

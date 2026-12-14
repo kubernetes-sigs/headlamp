@@ -91,3 +91,56 @@ describe('ScaleButton', () => {
     expect(desiredReplicas()).toHaveValue(2);
   });
 });
+
+function makeItem(kind: string, ownerReferences?: Record<string, unknown>[]) {
+  return {
+    kind,
+    isScalable: true,
+    metadata: { name: 'web-6bd469df5c', namespace: 'hunt', ownerReferences },
+    spec: { replicas: 2 },
+    scale: vi.fn(),
+  } as any;
+}
+
+function renderAndOpen(item: any) {
+  render(
+    <TestContext>
+      <ScaleButton item={item} />
+    </TestContext>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Scale' }));
+}
+
+describe('ScaleButton controller warning', () => {
+  it('warns that the controller resets the replicas of a ReplicaSet owned by a Deployment', () => {
+    renderAndOpen(
+      makeItem('ReplicaSet', [
+        { apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', uid: 'u1', controller: true },
+      ])
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This ReplicaSet is managed by Deployment web, which may reset its number of replicas. ' +
+        'To change it, update the Deployment instead.'
+    );
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+  });
+
+  it('does not warn for an owner that is not the controller', () => {
+    renderAndOpen(
+      makeItem('ReplicaSet', [
+        { apiVersion: 'v1', kind: 'ConfigMap', name: 'holder', uid: 'u2', controller: false },
+      ])
+    );
+
+    expect(screen.getByText('Current number of replicas: 2')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not warn for a Deployment without owners', () => {
+    renderAndOpen(makeItem('Deployment'));
+
+    expect(screen.getByText('Current number of replicas: 2')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});

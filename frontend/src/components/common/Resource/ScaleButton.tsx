@@ -15,6 +15,7 @@
  */
 
 import { Icon } from '@iconify/react';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog, { DialogProps } from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -152,6 +153,10 @@ function ScaleDialog(props: ScaleDialogProps) {
   // The dialog stays mounted while it's closed, so forget the entered count each time it opens.
   const handleEnter = () => setEnteredNumReplicas(null);
 
+  // The controller of a ReplicaSet (usually a Deployment) or of a StatefulSet (such as a
+  // LeaderWorkerSet) usually sets its replicas, so a change made here may be reverted.
+  const controller = resource.metadata.ownerReferences?.find(owner => owner.controller);
+
   return (
     <Dialog
       open={open}
@@ -167,6 +172,20 @@ function ScaleDialog(props: ScaleDialogProps) {
         }}
       >
         <Grid container spacing={2}>
+          {controller && (
+            <Grid item xs={12}>
+              <Alert severity="warning">
+                {t(
+                  'translation|This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.',
+                  {
+                    kind: resource.kind,
+                    ownerKind: controller.kind,
+                    ownerName: controller.name,
+                  }
+                )}
+              </Alert>
+            </Grid>
+          )}
           <Grid item xs={12}>
             <DialogContentText>
               {t('translation|Current number of replicas: {{ numReplicas }}', {

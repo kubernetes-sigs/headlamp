@@ -1230,6 +1230,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "",
   "This will discard your changes in the editor. Do you want to proceed?": "Questo annullerà le modifiche apportate nell'editor. Vuoi procedere?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Questo avvierà un nuovo Job basato sul CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

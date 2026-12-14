@@ -1216,6 +1216,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Nilai ini mungkin berbeda dalam kontainer, karena pod lebih lama dari {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "Tindakan ini akan membuang perubahan Anda di editor. Ingin melanjutkan?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Tindakan ini akan memicu Pekerjaan baru berdasarkan CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

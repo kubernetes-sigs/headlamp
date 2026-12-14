@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "এই মান কনটেইনারে ভিন্ন হতে পারে, কারণ Pod {{from}} এর চেয়ে পুরনো",
   "This will discard your changes in the editor. Do you want to proceed?": "এটি Editorটিতে আপনার পরিবর্তনগুলি বাতিল করবে। ",
   "This will trigger a new Job based on the CronJob {{ name }}": "এটি ক্রোনজব ভিত্তিক একটি নতুন কাজ ট্রিগার করবে {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

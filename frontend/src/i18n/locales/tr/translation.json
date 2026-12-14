@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Pod {{from}} sürümünden eski olduğu için bu değer kapsayıcıda farklı olabilir",
   "This will discard your changes in the editor. Do you want to proceed?": "Bu işlem düzenleyicideki değişikliklerinizi atar. Devam etmek istiyor musunuz?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Bu, {{ name }} CronJob'una bağlı olarak yeni bir İş tetikleyecek",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",
