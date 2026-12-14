@@ -642,6 +642,7 @@
   "Failed to scale {{ itemName }}.": "Не удалось масштабировать {{ itemName }}.",
   "Scale": "Масштабировать",
   "Scale Replicas": "Масштабировать реплики",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Текущее количество реплик: {{ numReplicas }}",
   "Desired number of replicas:": "Желаемое количество реплик:",
   "Decrement": "Декремент",

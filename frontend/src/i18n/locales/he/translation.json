@@ -637,6 +637,7 @@
   "Failed to scale {{ itemName }}.": "Failed to scale {{ itemName }}.",
   "Scale": "Scale",
   "Scale Replicas": "Scale Replicas",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Current number of replicas: {{ numReplicas }}",
   "Desired number of replicas:": "Desired number of replicas:",
   "Decrement": "Decrement",

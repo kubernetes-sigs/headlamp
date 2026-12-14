@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }}-ஐ ஸ்கேல் செய்வதில் தோல்வி.",
   "Scale": "ஸ்கேல்",
   "Scale Replicas": "ரெப்லிக்காக்களை ஸ்கேல் செய்",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "தற்போதைய ரெப்லிக்காக்களின் எண்ணிக்கை: {{ numReplicas }}",
   "Desired number of replicas:": "விரும்பிய ரெப்லிக்காக்களின் எண்ணிக்கை:",
   "Decrement": "குறை",

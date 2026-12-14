@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }} ölçeklendirilemedi.",
   "Scale": "Ölçeklendir",
   "Scale Replicas": "Çoğaltmaları Ölçeklendir",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Geçerli çoğaltma sayısı: {{ numReplicas }}",
   "Desired number of replicas:": "İstenen çoğaltma sayısı:",
   "Decrement": "Azalış",

@@ -642,6 +642,7 @@
   "Failed to scale {{ itemName }}.": "Nepovedlo se škálovat {{ itemName }}.",
   "Scale": "Škálovat",
   "Scale Replicas": "Škálovat repliky",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Aktuální počet replik: {{ numReplicas }}",
   "Desired number of replicas:": "Požadovaný počet replik:",
   "Decrement": "Snížení",

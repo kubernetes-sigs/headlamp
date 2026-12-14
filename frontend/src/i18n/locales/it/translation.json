@@ -637,6 +637,7 @@
   "Failed to scale {{ itemName }}.": "Impossibile ridimensionare {{ itemName }}.",
   "Scale": "Ridimensiona",
   "Scale Replicas": "Ridimensiona repliche",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Numero attuale di repliche: {{ numReplicas }}",
   "Desired number of replicas:": "Numero desiderato di repliche:",
   "Decrement": "Decrementa",

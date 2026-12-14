@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "Kan de schaal van {{ itemName }} niet aanpassen.",
   "Scale": "Schalen",
   "Scale Replicas": "Replica's schalen",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Huidig aantal replica's: {{ numReplicas }}",
   "Desired number of replicas:": "Gewenst aantal replica's:",
   "Decrement": "Verlagen",

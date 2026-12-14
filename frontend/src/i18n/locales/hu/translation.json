@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }} vertikális felskálázása nem sikerült.",
   "Scale": "Skálázás",
   "Scale Replicas": "Replikák skálázása",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "A replikák aktuális száma: {{ numReplicas }}",
   "Desired number of replicas:": "A replikák kívánt száma:",
   "Decrement": "Csökkentés",

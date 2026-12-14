@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }} اسکیل کرنے میں ناکامی",
   "Scale": "اسکیل",
   "Scale Replicas": "ریپلیکا اسکیل کریں",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "ریپلیکا کی موجودہ تعداد: {{ numReplicas }}",
   "Desired number of replicas:": "ریپلیکا کی مطلوبہ تعداد:",
   "Decrement": "کم کریں",

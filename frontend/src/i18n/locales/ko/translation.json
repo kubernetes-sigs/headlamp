@@ -627,6 +627,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }} 스케일링 실패.",
   "Scale": "스케일",
   "Scale Replicas": "레플리카 스케일",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "현재 레플리카 수: {{ numReplicas }}",
   "Desired number of replicas:": "원하는 레플리카 수:",
   "Decrement": "감소",

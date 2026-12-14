@@ -627,6 +627,7 @@
   "Failed to scale {{ itemName }}.": "Gagal menskalakan {{ itemName }}.",
   "Scale": "Skala",
   "Scale Replicas": "Replika Skala",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Jumlah replika saat ini: {{ numReplicas }}",
   "Desired number of replicas:": "Jumlah replika yang diinginkan:",
   "Decrement": "Pengurangan",

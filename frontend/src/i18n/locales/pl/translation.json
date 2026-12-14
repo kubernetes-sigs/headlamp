@@ -642,6 +642,7 @@
   "Failed to scale {{ itemName }}.": "Nie można skalować elementu {{ itemName }}.",
   "Scale": "Skaluj",
   "Scale Replicas": "Skalowanie replik",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Bieżąca liczba replik: {{ numReplicas }}",
   "Desired number of replicas:": "Żądana liczba replik:",
   "Decrement": "Redukcja",

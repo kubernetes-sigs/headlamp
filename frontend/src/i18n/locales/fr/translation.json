@@ -637,6 +637,7 @@
   "Failed to scale {{ itemName }}.": "Échec de la mise à l'échelle de {{ itemName }}.",
   "Scale": "Mettre à l'échelle",
   "Scale Replicas": "Répliques à l'échelle",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Nombre actuel de réplique(s) : {{ numReplicas }}",
   "Desired number of replicas:": "Nombre souhaité de réplique(s) :",
   "Decrement": "Décrémenter",

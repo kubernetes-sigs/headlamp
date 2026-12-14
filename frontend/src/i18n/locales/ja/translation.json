@@ -627,6 +627,7 @@
   "Failed to scale {{ itemName }}.": "{{ itemName }} のスケーリングに失敗しました。",
   "Scale": "スケール",
   "Scale Replicas": "レプリカのスケール",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "現在のレプリカ数: {{ numReplicas }}",
   "Desired number of replicas:": "希望するレプリカ数:",
   "Decrement": "減らす",

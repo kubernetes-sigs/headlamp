@@ -632,6 +632,7 @@
   "Failed to scale {{ itemName }}.": "Det gick inte att skala {{ itemName }}.",
   "Scale": "Skala",
   "Scale Replicas": "Skala repliker",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "Aktuellt antal repliker: {{ numReplicas }}",
   "Desired number of replicas:": "Önskat antal repliker:",
   "Decrement": "Minskning",

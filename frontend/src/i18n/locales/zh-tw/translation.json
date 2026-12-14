@@ -627,6 +627,7 @@
   "Failed to scale {{ itemName }}.": "縮放 {{ itemName }} 失敗。",
   "Scale": "縮放",
   "Scale Replicas": "縮放副本",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which will reset its number of replicas. To change it, scale the {{ ownerKind }} instead.": "",
   "Current number of replicas: {{ numReplicas }}": "當前副本數：{{ numReplicas }}",
   "Desired number of replicas:": "期望的副本數：",
   "Decrement": "減少",
