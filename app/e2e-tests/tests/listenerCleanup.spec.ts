@@ -182,6 +182,18 @@ test.describe('desktop listener cleanup', () => {
     expect(result.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
   });
 
+  test('keeps repeated command invocations isolated after listener cleanup', async () => {
+    await setCommandConsent(true);
+
+    const first = await electronPage.evaluate(() => (window as any).runE2ECommand());
+    const second = await electronPage.evaluate(() => (window as any).runE2ECommand());
+
+    expect(first.stdout.join('')).toContain('gh version');
+    expect(second.stdout.join('')).toContain('gh version');
+    expect(first.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
+    expect(second.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
+  });
+
   test('cleans up listeners when command consent is denied', async () => {
     await setCommandConsent(false);
 
