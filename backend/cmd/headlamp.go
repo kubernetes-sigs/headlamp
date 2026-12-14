@@ -101,6 +101,7 @@ type HeadlampConfig struct {
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
+	staticFilesCopyMu  sync.RWMutex
 }
 
 func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
@@ -1849,8 +1850,8 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			}
 		}
 
-		spa := spa.NewHandler(staticPath, "index.html", config.BaseURL)
-		r.PathPrefix("/").Handler(spa)
+		frontend := config.guardStaticFilesCopy(spa.NewHandler(staticPath, "index.html", config.BaseURL))
+		r.PathPrefix("/").Handler(frontend)
 
 		http.Handle("/", r)
 	}
@@ -2363,8 +2364,6 @@ func StartHeadlampServer(config *HeadlampConfig) {
 	defer cancel()
 
 	// Background Helm release operations don't start once the server shuts down.
-	// The context isn't restored when this returns: Serve returns before
-	// Shutdown has drained the handlers, which can still accept operations.
 	helm.SetReleaseOperationContext(ctx)
 
 	if config.ClientsetCache == nil {
@@ -2380,12 +2379,17 @@ func StartHeadlampServer(config *HeadlampConfig) {
 		return
 	}
 
-	runServer(config, cancel, handler)
+	var shutdownInput io.Reader
+	if config.ShutdownOnStdinClose {
+		shutdownInput = os.Stdin
+	}
+
+	runServer(config, cancel, handler, shutdownInput)
 }
 
 // runServer creates the HTTP server, sets up graceful shutdown, starts
 // listening (TLS or plain), and handles the server completion and errors.
-func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.Handler) {
+func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.Handler, shutdownInput io.Reader) {
 	listenHost := strings.TrimPrefix(strings.TrimSuffix(config.ListenAddr, "]"), "[")
 	addr := net.JoinHostPort(listenHost, fmt.Sprintf("%d", config.Port))
 
@@ -2397,7 +2401,7 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 	}
 
 	serverDone := make(chan struct{})
-	setupGracefulShutdown(server, cancel, serverDone)
+	shutdownDone := setupGracefulShutdown(server, cancel, serverDone, shutdownInput)
 
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
@@ -2427,6 +2431,9 @@ func runServer(config *HeadlampConfig, cancel context.CancelFunc, handler http.H
 	}
 
 	close(serverDone)
+	// Serve returns as soon as the listener closes. Keep the temporary
+	// frontend copy available until Shutdown finishes draining requests.
+	<-shutdownDone
 
 	if err != nil && err != http.ErrServerClosed {
 		logger.Log(logger.LevelError, nil, err, "Failed to start server")
@@ -2484,10 +2491,33 @@ func copyStaticFiles(config *HeadlampConfig) error {
 	return nil
 }
 
+// guardStaticFilesCopy prevents cleanup while a response is using the copy.
+// After a forced connection close, a handler may still be releasing its files.
+func (c *HeadlampConfig) guardStaticFilesCopy(handler http.Handler) http.Handler {
+	if c.staticFilesCopyDir == "" {
+		return handler
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.staticFilesCopyMu.RLock()
+		defer c.staticFilesCopyMu.RUnlock()
+
+		if c.staticFilesCopyDir == "" {
+			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+			return
+		}
+
+		handler.ServeHTTP(w, r)
+	})
+}
+
 // removeStaticFilesCopy removes the temporary copy made by copyStaticFiles.
 // Without this, every start leaves a full copy of the frontend in the
 // temp dir. It does nothing if there is no copy or it was already removed.
 func (c *HeadlampConfig) removeStaticFilesCopy() {
+	c.staticFilesCopyMu.Lock()
+	defer c.staticFilesCopyMu.Unlock()
+
 	if c.staticFilesCopyDir == "" {
 		return
 	}
@@ -2502,35 +2532,66 @@ func (c *HeadlampConfig) removeStaticFilesCopy() {
 	c.staticFilesCopyDir = ""
 }
 
-// setupGracefulShutdown starts a goroutine that listens for OS signals
-// (SIGINT, SIGTERM) and gracefully shuts down the server. It cancels
-// the context to stop all watcher goroutines. The serverDone channel
-// is used to stop this goroutine if the server exits for a non-signal reason.
-func setupGracefulShutdown(server *http.Server, cancel context.CancelFunc, serverDone <-chan struct{}) {
+// setupGracefulShutdown stops the server on an OS signal or EOF from an
+// optional parent pipe. Its return channel closes after shutdown completes.
+func setupGracefulShutdown(
+	server *http.Server, cancel context.CancelFunc, serverDone <-chan struct{}, shutdownInput io.Reader,
+) <-chan struct{} {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
+	stdinClosed := notifyStdinClosed(shutdownInput)
+	shutdownDone := make(chan struct{})
+
 	go func() {
+		defer close(shutdownDone)
 		defer signal.Stop(sigChan)
 
 		select {
 		case <-sigChan:
 			logger.Log(logger.LevelInfo, nil, nil, "Received shutdown signal, stopping watchers...")
-
-			cancel() // Cancel context to stop all watcher goroutines
-
-			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer shutdownCancel()
-
-			if err := server.Shutdown(shutdownCtx); err != nil {
-				logger.Log(logger.LevelError, nil, err, "Failed to gracefully shutdown server")
-			}
+		case <-stdinClosed:
+			logger.Log(logger.LevelInfo, nil, nil, "Stdin closed, stopping server...")
 		case <-serverDone:
-			// Server exited on its own, clean up watchers and stop the signal goroutine
 			cancel()
 			return
 		}
+
+		cancel()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logger.Log(logger.LevelError, nil, err, "Failed to gracefully shutdown server")
+
+			if closeErr := server.Close(); closeErr != nil {
+				logger.Log(logger.LevelError, nil, closeErr, "Failed to close active server connections")
+			}
+		}
 	}()
+
+	return shutdownDone
+}
+
+// notifyStdinClosed waits for EOF without retaining data written to the pipe.
+func notifyStdinClosed(stdin io.Reader) <-chan struct{} {
+	if stdin == nil {
+		return nil
+	}
+
+	closed := make(chan struct{})
+
+	go func() {
+		if _, err := io.Copy(io.Discard, stdin); err != nil {
+			logger.Log(logger.LevelWarn, nil, err, "Failed while waiting for stdin to close")
+			return
+		}
+
+		close(closed)
+	}()
+
+	return closed
 }
 
 // internalBackendReadyMessage tells the Electron parent that this child owns its listening port.

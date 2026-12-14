@@ -20,12 +20,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -39,9 +42,10 @@ import (
 
 // Environment variables used to run StartHeadlampServer in a child process.
 const (
-	staticFilesCopyChildEnv     = "HEADLAMP_TEST_STATIC_FILES_COPY_CHILD"
-	staticFilesCopyChildDirEnv  = "HEADLAMP_TEST_STATIC_FILES_COPY_DIR"
-	staticFilesCopyChildPortEnv = "HEADLAMP_TEST_STATIC_FILES_COPY_PORT"
+	staticFilesCopyChildEnv      = "HEADLAMP_TEST_STATIC_FILES_COPY_CHILD"
+	staticFilesCopyChildDirEnv   = "HEADLAMP_TEST_STATIC_FILES_COPY_DIR"
+	staticFilesCopyChildPortEnv  = "HEADLAMP_TEST_STATIC_FILES_COPY_PORT"
+	staticFilesCopyChildStdinEnv = "HEADLAMP_TEST_STATIC_FILES_COPY_STDIN"
 )
 
 // useIsolatedTempDir points os.TempDir at a new empty directory for the
@@ -144,8 +148,93 @@ func TestRemoveStaticFilesCopy(t *testing.T) {
 	assert.FileExists(t, filepath.Join(srcDir, "index.html"))
 }
 
+func waitForServerPort(t *testing.T, addr string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		conn, err := (&net.Dialer{Timeout: 100 * time.Millisecond}).DialContext(t.Context(), "tcp", addr)
+		if err != nil {
+			return false
+		}
+
+		_ = conn.Close()
+
+		return true
+	}, 20*time.Second, 20*time.Millisecond, "server did not start")
+}
+
+func TestRunServerDrainsRequestsOnStdinClose(t *testing.T) {
+	cfg := newStaticFilesServerConfig(t, "", freeTCPPort(t))
+	addr := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(cfg.Port), 10))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	stdin, parent := io.Pipe()
+	defer func() { _ = parent.Close() }()
+
+	requestStarted := make(chan struct{})
+	requestRelease := make(chan struct{})
+
+	release := sync.OnceFunc(func() { close(requestRelease) })
+	defer release()
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(requestStarted)
+		<-requestRelease
+		w.WriteHeader(http.StatusNoContent)
+	})
+	stopped := make(chan struct{})
+
+	go func() {
+		runServer(cfg, cancel, handler, stdin)
+		close(stopped)
+	}()
+
+	waitForServerPort(t, addr)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr, nil)
+	require.NoError(t, err)
+
+	status := make(chan int, 1)
+
+	go func() {
+		resp, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			status <- 0
+			return
+		}
+
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+
+	require.Eventually(t, func() bool { return channelClosed(requestStarted) }, time.Second, time.Millisecond)
+	require.NoError(t, parent.Close())
+	require.Eventually(t, func() bool { return ctx.Err() != nil }, time.Second, time.Millisecond)
+	require.Never(t, func() bool { return channelClosed(stopped) }, 100*time.Millisecond, time.Millisecond)
+
+	release()
+	require.Eventually(t, func() bool { return channelClosed(stopped) }, time.Second, time.Millisecond)
+
+	select {
+	case code := <-status:
+		assert.Equal(t, http.StatusNoContent, code)
+	case <-time.After(time.Second):
+		t.Fatal("the active request did not complete")
+	}
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
 // runStaticFilesCopyChild starts the server when this test binary was started
-// by startStaticFilesCopyChild, and reports whether it did. The server runs in
+// by staticFilesCopyChildCommand, and reports whether it did. The server runs in
 // its own process because it registers a handler on http.DefaultServeMux,
 // which can only be done once per process, and because it may exit the process.
 func runStaticFilesCopyChild(t *testing.T) bool {
@@ -158,15 +247,15 @@ func runStaticFilesCopyChild(t *testing.T) bool {
 	port, err := strconv.Atoi(os.Getenv(staticFilesCopyChildPortEnv))
 	require.NoError(t, err)
 
-	StartHeadlampServer(newStaticFilesServerConfig(t, os.Getenv(staticFilesCopyChildDirEnv), port))
+	cfg := newStaticFilesServerConfig(t, os.Getenv(staticFilesCopyChildDirEnv), port)
+	cfg.ShutdownOnStdinClose = os.Getenv(staticFilesCopyChildStdinEnv) == "1"
+	StartHeadlampServer(cfg)
 
 	return true
 }
 
-// startStaticFilesCopyChild re-runs testName from this test binary in a child
-// process that serves the frontend build in staticDir on port. The child
-// inherits the test's temp dir settings.
-func startStaticFilesCopyChild(
+// staticFilesCopyChildCommand prepares the subprocess that serves staticDir on port.
+func staticFilesCopyChildCommand(
 	t *testing.T, testName string, staticDir string, port int,
 ) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
@@ -187,7 +276,12 @@ func startStaticFilesCopyChild(
 	cmd.Stdout = out
 	cmd.Stderr = out
 
-	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
 
 	return cmd, out
 }
@@ -205,18 +299,9 @@ func TestStartHeadlampServerRemovesStaticFilesCopyOnShutdown(t *testing.T) {
 	port := freeTCPPort(t)
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 
-	cmd, out := startStaticFilesCopyChild(t, t.Name(), newStaticFilesSourceDir(t), port)
-
-	require.Eventually(t, func() bool {
-		conn, err := (&net.Dialer{Timeout: 100 * time.Millisecond}).DialContext(context.Background(), "tcp", addr)
-		if err != nil {
-			return false
-		}
-
-		_ = conn.Close()
-
-		return true
-	}, 20*time.Second, 20*time.Millisecond, "server did not start")
+	cmd, out := staticFilesCopyChildCommand(t, t.Name(), newStaticFilesSourceDir(t), port)
+	require.NoError(t, cmd.Start())
+	waitForServerPort(t, addr)
 
 	require.Len(t, staticFilesCopies(t, tempDir), 1, "the static files should be copied on startup")
 
@@ -225,6 +310,31 @@ func TestStartHeadlampServerRemovesStaticFilesCopyOnShutdown(t *testing.T) {
 	require.NoError(t, cmd.Wait(), "server should stop cleanly after SIGTERM\n%s", out)
 
 	assert.Empty(t, staticFilesCopies(t, tempDir), "the static files copy must be removed on shutdown")
+}
+
+func TestStartHeadlampServerRemovesStaticFilesCopyOnStdinClose(t *testing.T) {
+	if runStaticFilesCopyChild(t) {
+		return
+	}
+
+	tempDir := useIsolatedTempDir(t)
+	srcDir := newStaticFilesSourceDir(t)
+	port := freeTCPPort(t)
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	cmd, out := staticFilesCopyChildCommand(t, t.Name(), srcDir, port)
+	cmd.Env = append(cmd.Env, staticFilesCopyChildStdinEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	waitForServerPort(t, addr)
+	require.Len(t, staticFilesCopies(t, tempDir), 1, "the static files should be copied on startup")
+
+	// This is how the desktop app stops the backend on Windows.
+	require.NoError(t, stdin.Close())
+	require.NoError(t, cmd.Wait(), "server should stop cleanly after stdin closes\n%s", out)
+
+	assert.Empty(t, staticFilesCopies(t, tempDir), "the static files copy must be removed on shutdown")
+	assert.FileExists(t, filepath.Join(srcDir, "index.html"), "the original static files must be kept")
 }
 
 func TestStartHeadlampServerRemovesStaticFilesCopyWhenPortInUse(t *testing.T) {
@@ -245,7 +355,8 @@ func TestStartHeadlampServerRemovesStaticFilesCopyWhenPortInUse(t *testing.T) {
 
 	// The port is taken, so the server exits the process with the
 	// port-in-use code that the desktop app uses to retry on another port.
-	cmd, out := startStaticFilesCopyChild(t, t.Name(), newStaticFilesSourceDir(t), ln.Addr().(*net.TCPAddr).Port)
+	cmd, out := staticFilesCopyChildCommand(t, t.Name(), newStaticFilesSourceDir(t), ln.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, cmd.Start())
 	err = cmd.Wait()
 
 	var exitErr *exec.ExitError
@@ -268,7 +379,8 @@ func TestStartHeadlampServerRemovesStaticFilesCopyWhenIndexRewriteFails(t *testi
 	srcDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "main.js"), []byte("// js"), 0o600))
 
-	cmd, out := startStaticFilesCopyChild(t, t.Name(), srcDir, freeTCPPort(t))
+	cmd, out := staticFilesCopyChildCommand(t, t.Name(), srcDir, freeTCPPort(t))
+	require.NoError(t, cmd.Start())
 	err := cmd.Wait()
 
 	var exitErr *exec.ExitError

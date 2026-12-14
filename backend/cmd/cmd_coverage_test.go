@@ -172,7 +172,7 @@ func TestGlobalOidcConfigAndCopyStaticFiles(t *testing.T) {
 func TestSetupGracefulShutdownServerDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan struct{})
-	setupGracefulShutdown(&http.Server{ReadHeaderTimeout: time.Second}, cancel, serverDone)
+	setupGracefulShutdown(&http.Server{ReadHeaderTimeout: time.Second}, cancel, serverDone, nil)
 	close(serverDone)
 
 	require.Eventually(t, func() bool {

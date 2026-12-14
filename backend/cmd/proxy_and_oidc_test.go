@@ -187,10 +187,10 @@ func TestSetupGracefulShutdownAndFileHelpers(t *testing.T) {
 		serverDone := make(chan struct{})
 		srv := &http.Server{ReadHeaderTimeout: time.Second}
 
-		setupGracefulShutdown(srv, cancel, serverDone)
+		shutdownDone := setupGracefulShutdown(srv, cancel, serverDone, nil)
 		close(serverDone)
 
-		<-ctx.Done()
+		<-shutdownDone
 		assert.ErrorIs(t, ctx.Err(), context.Canceled)
 	})
 
@@ -612,7 +612,7 @@ func TestMiscCmdHelpers(t *testing.T) {
 				},
 			},
 		}
-		runServer(hc, cancel, http.NotFoundHandler())
+		runServer(hc, cancel, http.NotFoundHandler(), nil)
 		<-ctx.Done()
 	})
 }
