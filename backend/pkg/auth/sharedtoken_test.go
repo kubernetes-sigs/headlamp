@@ -926,3 +926,37 @@ func TestRefreshAndSetTokenNotifiesPrivateAndSharedScopes(t *testing.T) {
 	assert.Equal(t, "1", privateRR.Header().Get("X-Headlamp-Auth-Changed"))
 	assert.Equal(t, "all", sharedRR.Header().Get("X-Headlamp-Auth-Changed"))
 }
+
+// TestSharedTokenAllowedForOnlyTheAuthorizedIdentity: the handlers resolve the
+// cluster again after the middleware. If the context is replaced in between
+// (for example by a dynamic cluster upload during a refresh), the shared token
+// must not follow it.
+func TestSharedTokenAllowedForOnlyTheAuthorizedIdentity(t *testing.T) {
+	var handed *http.Request
+
+	handler := auth.NewOIDCTokenRefreshMiddleware(auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:       sharedTestStore(t),
+		TelemetryHandler:      &telemetry.RequestHandler{},
+		OidcUseTokenBroadcast: true,
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handed = r
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/"+sharedTestCluster+"/api", nil)
+	req.Header.Set("Cookie", sharedCookieName(sharedTestKey, 0)+"="+sharedTestToken)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	require.NotNil(t, handed)
+	require.True(t, auth.IsSharedTokenRequest(handed))
+
+	assert.True(t, auth.SharedTokenAllowedFor(handed, newOIDCContext(sharedTestCluster, testIssuerA, testClientFoo)))
+	assert.False(t, auth.SharedTokenAllowedFor(handed,
+		newDynamicOIDCContext(sharedTestCluster)), "replaced by an upload")
+	assert.False(t, auth.SharedTokenAllowedFor(handed,
+		newOIDCContext(sharedTestCluster, testIssuerB, testClientFoo)), "another identity")
+	assert.False(t, auth.SharedTokenAllowedFor(handed, nil))
+
+	plain := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	assert.False(t, auth.SharedTokenAllowedFor(plain, newOIDCContext(sharedTestCluster, testIssuerA, testClientFoo)))
+}

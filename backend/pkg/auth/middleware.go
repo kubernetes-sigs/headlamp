@@ -133,7 +133,7 @@ func handOff(inner http.Handler, token, sharedKey *string) http.Handler {
 				}
 			}
 
-			*r = *r.WithContext(context.WithValue(r.Context(), sharedTokenRequestKey{}, true))
+			*r = *r.WithContext(context.WithValue(r.Context(), sharedTokenRequestKey{}, *sharedKey))
 		}
 
 		StripSharedTokenCookies(r)
@@ -147,9 +147,20 @@ type sharedTokenRequestKey struct{}
 // in this request's Authorization header: like the cluster's own cookie, it is
 // a browser cookie credential, not one supplied by an external caller.
 func IsSharedTokenRequest(r *http.Request) bool {
-	shared, _ := r.Context().Value(sharedTokenRequestKey{}).(bool)
+	key, _ := r.Context().Value(sharedTokenRequestKey{}).(string)
 
-	return shared
+	return key != ""
+}
+
+// SharedTokenAllowedFor reports whether the context the request is finally
+// sent to may still receive the shared token that authorized it. The handlers
+// resolve the cluster again after this middleware, and a context replaced in
+// between (for example by a dynamic cluster upload) must not get the token.
+func SharedTokenAllowedFor(r *http.Request, kCtx *kubeconfig.Context) bool {
+	key, _ := r.Context().Value(sharedTokenRequestKey{}).(string)
+	issuer, clientID, ok := SharedTokenIdentity(kCtx)
+
+	return key != "" && ok && SharedTokenKey(issuer, clientID) == key
 }
 
 // NewOIDCTokenRefreshMiddleware creates an HTTP middleware that checks whether
