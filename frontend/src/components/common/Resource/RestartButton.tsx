@@ -33,23 +33,12 @@ import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
 import AuthVisible from './AuthVisible';
+import { usesOnDeleteStrategy } from './restartStrategy';
 
 export type RestartableResource = Deployment | StatefulSet | DaemonSet;
 
 export function isRestartableResource(item: KubeObject): item is RestartableResource {
   return item instanceof Deployment || item instanceof StatefulSet || item instanceof DaemonSet;
-}
-
-/**
- * Returns whether a StatefulSet or DaemonSet uses the OnDelete update strategy. Its
- * controller does not replace pods when the template changes, so a restart only takes
- * effect for pods that are deleted afterwards.
- */
-export function usesOnDeleteStrategy(item: RestartableResource): boolean {
-  return (
-    (item.kind === 'StatefulSet' || item.kind === 'DaemonSet') &&
-    (item as StatefulSet | DaemonSet).spec?.updateStrategy?.type === 'OnDelete'
-  );
 }
 
 interface RestartButtonProps {
