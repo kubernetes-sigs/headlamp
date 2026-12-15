@@ -19,23 +19,28 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { configuredBackendExecutable } from './backendExecutable';
 
 const repositoryRoot = path.resolve(__dirname, '../..');
 const fixtureRoot = path.join(repositoryRoot, 'e2e-tests', 'fixtures', 'desktop-dynamic-clusters');
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-desktop-dynamic-'));
 const executableSuffix = process.platform === 'win32' ? '.exe' : '';
-const backendExecutable = path.join(temporaryRoot, `headlamp-server${executableSuffix}`);
+const localBackendExecutable = path.join(temporaryRoot, `headlamp-server${executableSuffix}`);
+const sharedBackendExecutable = configuredBackendExecutable();
+const backendExecutable = sharedBackendExecutable || localBackendExecutable;
 const fixtureExecutable = path.join(temporaryRoot, `desktop-dynamic-clusters${executableSuffix}`);
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(() => {
   test.setTimeout(240_000);
-  execFileSync('go', ['build', '-o', backendExecutable, './cmd'], {
-    cwd: path.join(repositoryRoot, 'backend'),
-    stdio: 'inherit',
-    timeout: 180_000,
-  });
+  if (!sharedBackendExecutable) {
+    execFileSync('go', ['build', '-o', localBackendExecutable, './cmd'], {
+      cwd: path.join(repositoryRoot, 'backend'),
+      stdio: 'inherit',
+      timeout: 180_000,
+    });
+  }
   execFileSync('go', ['build', '-o', fixtureExecutable, path.join(fixtureRoot, 'main.go')], {
     cwd: repositoryRoot,
     stdio: 'inherit',
