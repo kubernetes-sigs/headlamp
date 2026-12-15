@@ -146,10 +146,13 @@
     "axe-core": "npm:dry-uninstall",
     "nth-check": "2.0.1",
     "domain-browser": "npm:dry-uninstall",
+    "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "rollup": "^4.59.0",
     "webpack-dev-middleware": "^7.4.6",
-    "i18next": "$i18next"
+    "i18next": "$i18next",
+    "css-what": "^8.1.0",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   },
   "files": [
     "bin",
