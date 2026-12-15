@@ -2381,7 +2381,12 @@ yargs(process.argv.slice(2))
         if (URL) {
           // Single plugin installation
           try {
-            await PluginManager.install(URL, folderName, headlampVersion, progressCallback);
+            await PluginManager.install(URL, folderName, headlampVersion, data => {
+              if (data.type === 'error') {
+                process.exitCode = 1;
+              }
+              progressCallback(data);
+            });
           } catch (e) {
             console.error(e.message);
             process.exit(1); // Exit with error status
@@ -2395,6 +2400,7 @@ yargs(process.argv.slice(2))
               error: error.message,
               stack: error.stack,
             });
+            if (!watch) process.exitCode = 1;
           }
 
           if (watch) {
@@ -2434,7 +2440,7 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    'update <pluginName>',
+    'update <pluginName> [folderName] [headlampVersion]',
     'Update a plugin to the latest version',
     yargs => {
       yargs
@@ -2458,9 +2464,17 @@ yargs(process.argv.slice(2))
     },
     async argv => {
       const { pluginName, folderName, headlampVersion, quiet } = argv;
+      const NO_UPDATES_MESSAGE = 'No updates available';
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              if (data.message === NO_UPDATES_MESSAGE) {
+                console.log(data.message);
+                return;
+              }
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -2468,6 +2482,9 @@ yargs(process.argv.slice(2))
       try {
         await PluginManager.update(pluginName, folderName, headlampVersion, progressCallback);
       } catch (e) {
+        if (e instanceof Error && e.message === NO_UPDATES_MESSAGE) {
+          return;
+        }
         console.error(e.message);
         process.exit(1); // Exit with error status
       }
@@ -2497,6 +2514,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -2527,6 +2547,11 @@ yargs(process.argv.slice(2))
     async argv => {
       const { folderName, json } = argv;
       const progressCallback = data => {
+        if (data.type === 'error') {
+          process.exitCode = 1;
+          console.error(`${data.type}: ${data.message}`);
+          return;
+        }
         if (json) {
           console.log(JSON.stringify(data.data));
         } else {
