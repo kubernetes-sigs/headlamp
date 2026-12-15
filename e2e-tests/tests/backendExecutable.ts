@@ -14,18 +14,31 @@
  * limitations under the License.
  */
 
+import path from 'node:path';
+
 /**
  * Returns a configured backend executable shared by process E2E suites.
  *
  * @param environment - Environment variables to inspect.
+ * @param invocationDirectory - Directory from which the configured path was provided.
  * @returns The configured executable path, or undefined when a suite should build one.
  */
 export function configuredBackendExecutable(
-  environment: NodeJS.ProcessEnv = process.env
+  environment: NodeJS.ProcessEnv = process.env,
+  invocationDirectory = process.cwd()
 ): string | undefined {
-  return (
+  const configured =
     environment.HEADLAMP_E2E_BACKEND?.trim() ||
     environment.HEADLAMP_HELM_E2E_BACKEND?.trim() ||
-    undefined
-  );
+    undefined;
+
+  if (
+    !configured ||
+    path.isAbsolute(configured) ||
+    path.basename(configured) === configured
+  ) {
+    return configured;
+  }
+
+  return path.resolve(invocationDirectory, configured);
 }

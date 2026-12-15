@@ -15,6 +15,7 @@
  */
 
 import { describe, expect, test } from 'vitest';
+import path from 'node:path';
 import { configuredBackendExecutable } from './backendExecutable';
 
 describe('configuredBackendExecutable', () => {
@@ -33,6 +34,30 @@ describe('configuredBackendExecutable', () => {
         HEADLAMP_HELM_E2E_BACKEND: ' /tmp/legacy-backend ',
       })
     ).toBe('/tmp/legacy-backend');
+  });
+
+  test('resolves relative paths from the invocation directory', () => {
+    const invocationDirectory = path.resolve('test-invocation');
+
+    expect(
+      configuredBackendExecutable(
+        {
+          HEADLAMP_E2E_BACKEND: '../backend/headlamp-server',
+        },
+        invocationDirectory
+      )
+    ).toBe(path.resolve(invocationDirectory, '../backend/headlamp-server'));
+  });
+
+  test('preserves bare commands for PATH lookup', () => {
+    expect(
+      configuredBackendExecutable(
+        {
+          HEADLAMP_E2E_BACKEND: 'headlamp-server',
+        },
+        path.resolve('test-invocation')
+      )
+    ).toBe('headlamp-server');
   });
 
   test('requests a checkout build when neither variable has a value', () => {
