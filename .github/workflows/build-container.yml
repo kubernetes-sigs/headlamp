@@ -224,7 +224,7 @@ jobs:
         kubectl get deployments -n kube-system
         echo "----------------------------------Opening the service----------------------------------"
         echo "${HEADLAMP_TEST_URL}"
-        curl -fL --connect-timeout 5 --max-time 30 "${HEADLAMP_TEST_URL}" | grep -q "Headlamp: Kubernetes Web UI"
+        curl -fL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 5 --max-time 30 "${HEADLAMP_TEST_URL}" | grep -q "Headlamp: Kubernetes Web UI"
         echo "---------------------------------Certificate handling---------------------------------"
         # The Multi-Cluster Setup step already resolved the node address and NodePort.
         AUTHORITY="${HEADLAMP_TEST_URL#http://}"
