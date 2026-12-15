@@ -1378,6 +1378,13 @@ func getResourceAttributes(r *http.Request) (*authorizationv1.ResourceAttributes
 		Subresource: request.subresource, Namespace: request.namespace, Name: request.name, Verb: kubeVerb,
 	}
 
+	// Kubernetes authorizes GET/WATCH on /api/v1/namespaces/<name> (and its
+	// status/finalize subresources) with both Namespace and Name set to <name>,
+	// so a RoleBinding in that namespace can grant access.
+	if attributes.Group == "" && attributes.Resource == namespacePathSegment && request.name != "" {
+		attributes.Namespace = request.name
+	}
+
 	query := r.URL.Query()
 
 	if selector := query.Get("fieldSelector"); selector != "" {
