@@ -416,6 +416,23 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     expect(errCb2).toHaveBeenCalledWith(err, expect.any(Function));
   });
 
+  it('does not invoke errCb when streamResult fails after it was cancelled', async () => {
+    let fail: (err: Error) => void = () => {};
+    vi.mocked(clusterRequest).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      })
+    );
+    const errCb = vi.fn();
+
+    const cancel = await streamResult('/api/v1/pods', 'p1', vi.fn(), errCb, undefined, 'c1');
+    cancel();
+    fail(new Error('aborted'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(errCb).not.toHaveBeenCalled();
+  });
+
   it('handles close, error, kubeconfig lookup failure, and reconnect in stream()', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});

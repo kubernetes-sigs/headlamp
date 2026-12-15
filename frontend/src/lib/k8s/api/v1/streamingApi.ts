@@ -97,6 +97,8 @@ export function streamResult<T extends KubeObjectInterface>(
 
       socket = stream(watchUrl, (x: any) => cb(x.object), { isJson: true, cluster: clusterName });
     } catch (err) {
+      if (isCancelled) return;
+
       console.error('Error in api request', { err, url });
       // @todo: sometimes errCb is {}, the typing for apiProxy needs improving.
       //        See https://github.com/kinvolk/headlamp/pull/833
