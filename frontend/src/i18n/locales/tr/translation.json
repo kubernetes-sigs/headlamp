@@ -1363,5 +1363,6 @@
   "Go to Pods": "Podlara Git",
   "Navigate to the Pods list": "Pod listesine git",
   "Go to Deployments": "Dağıtımlara Git",
-  "Navigate to the Deployments list": "Dağıtım listesine git"
+  "Navigate to the Deployments list": "Dağıtım listesine git",
+  "When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.": ""
 }
