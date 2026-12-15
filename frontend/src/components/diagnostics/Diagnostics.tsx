@@ -579,7 +579,11 @@ function getPodDominantReason(pod: PodLike) {
     return 'Unschedulable';
   }
 
-  for (const group of getContainerStatusGroups(pod)) {
+  // Check every container for a failure happening now before looking at any
+  // previous termination, so a container that has since recovered cannot hide
+  // another container that is failing right now.
+  const groups = getContainerStatusGroups(pod);
+  for (const group of groups) {
     for (const status of group.statuses) {
       if (status.state?.waiting?.reason) {
         return status.state.waiting.reason;
@@ -587,6 +591,12 @@ function getPodDominantReason(pod: PodLike) {
       if (status.state?.terminated?.reason && status.state.terminated.exitCode !== 0) {
         return status.state.terminated.reason;
       }
+    }
+  }
+
+  // Nothing is failing now, so fall back to the most relevant previous termination.
+  for (const group of groups) {
+    for (const status of group.statuses) {
       if (status.lastState?.terminated?.reason && status.restartCount > 0) {
         return status.lastState.terminated.reason;
       }
