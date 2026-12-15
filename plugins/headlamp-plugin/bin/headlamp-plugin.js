@@ -1387,12 +1387,13 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withA
   }
 
   /**
-   * In order to more robustly upgrade packages,
-   * we reset the package-lock.json and node_modules.
+   * Remove the installed dependency tree before applying the lockfile's upgrade.
+   * The lockfile remains in place so npm updates only the required dependency
+   * graph instead of resolving every transitive package again.
    *
    * @returns true unless there is a problem.
    */
-  function resetPackageLock() {
+  function resetNodeModules() {
     if (fs.existsSync('node_modules')) {
       console.log(`Resetting node_modules folder for more robust package upgrade...`);
       // Remove the node_modules folder
@@ -1402,10 +1403,6 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withA
         console.error(`Failed to remove node_modules folder.`);
         return false;
       }
-    }
-    if (fs.existsSync('package-lock.json')) {
-      console.log(`Resetting package-lock.json file for more robust package upgrade...`);
-      fs.unlinkSync('package-lock.json');
     }
     return true;
   }
@@ -1492,9 +1489,9 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withA
         failed = true;
         reason = 'removing @headlamp-k8s/eslint-config failed.';
       }
-      if (!failed && !resetPackageLock()) {
+      if (!failed && !resetNodeModules()) {
         failed = true;
-        reason = 'resetting package-lock.json and node_modules failed.';
+        reason = 'resetting node_modules failed.';
       }
       if (!failed && !upgradeHeadlampPlugin()) {
         failed = true;

@@ -487,7 +487,8 @@ test('upgrade updates a collection and stops after a failed package', async t =>
   assert.ok(result.commands.some(c => c.command.includes('npm audit fix')));
   assert.ok(result.commands.some(c => c.command.includes('@mui/codemod')));
   assert.ok(!fs.existsSync('packages/one/jsconfig.json'));
-  assert.ok(!fs.existsSync('packages/one/package-lock.json'));
+  assert.ok(fs.existsSync('packages/one/package-lock.json'));
+  assert.ok(fs.existsSync('packages/two/package-lock.json'));
   const failure = await run(['upgrade', 'packages', '--headlamp-plugin-version', '1.2.3'], {
     execute(command) {
       if (command.includes('npm install')) throw Object.assign(new Error('offline'), { status: 1 });
