@@ -106,7 +106,7 @@ export function matchExpressionSimplifier(
     let values = '';
 
     if (expectedValuesLength === 1) {
-      values = expr.values[0] ?? '';
+      values = expr.values?.[0] ?? '';
     } else if (expectedValuesLength === NoLengthLimits) {
       values = [...(expr.values ?? [])].sort().join(',');
       if (needsParensWrap) {
