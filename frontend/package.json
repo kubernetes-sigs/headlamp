@@ -114,6 +114,7 @@
       "serialize-javascript": "7.1.3"
     },
     "i18next": "$i18next",
+    "css-what": "^8.1.0",
     "storybook": {
       "@vitest/mocker": "4.1.12"
     }
