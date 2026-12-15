@@ -499,3 +499,21 @@ func TestPortForwardCancelsStalledPermissionCheck(t *testing.T) {
 		t.Fatal("permission check outlived the cancelled request")
 	}
 }
+
+func TestCheckPortForwardPermissionHonorsDeadline(t *testing.T) {
+	clientset, err := kubernetes.NewForConfig(&rest.Config{
+		Host: "http://127.0.0.1:1",
+		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+
+			return nil, req.Context().Err()
+		}),
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, checkPortForwardPermission(ctx, clientset, "default", "pod1"),
+		context.DeadlineExceeded)
+}
