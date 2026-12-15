@@ -11,5 +11,6 @@
 *.yml  text eol=lf
 *.css  text eol=lf
 *.md   text eol=lf
+*.mdx  text eol=lf
 *.storyshot text eol=lf whitespace=-blank-at-eol
 charts/headlamp/tests/expected_templates/*.yaml whitespace=-blank-at-eol

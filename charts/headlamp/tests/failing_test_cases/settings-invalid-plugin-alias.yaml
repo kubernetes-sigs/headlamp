@@ -1,0 +1,9 @@
+pluginsManager:
+  enabled: true
+  config:
+    plugins:
+      - name: team-logo
+        settingsName: change-logo
+        source: https://artifacthub.io/packages/headlamp/example/change-logo
+        settings:
+          url: 42

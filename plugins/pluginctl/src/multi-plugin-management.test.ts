@@ -140,6 +140,44 @@ plugins:
       expect(result.plugins[0].name).toBe(PLUGIN_DATA[1].name);
     });
 
+    it('should preserve plugin settings in a valid configuration', async () => {
+      const config = `
+plugins:
+  - name: ${PLUGIN_DATA[1].name}
+    source: ${PLUGIN_DATA[1].source}
+    settingsName: "@example/${PLUGIN_DATA[1].name}"
+    settings:
+      endpoint:
+        $value: https://example.com
+        $display: disabled
+`;
+      await fsp.writeFile(configPath, config);
+
+      const result = await installer.validateConfig(configPath);
+
+      expect(result.plugins[0].settings).toEqual({
+        endpoint: {
+          $value: 'https://example.com',
+          $display: 'disabled',
+        },
+      });
+      expect(result.plugins[0].settingsName).toBe(`@example/${PLUGIN_DATA[1].name}`);
+    });
+
+    it('should reject non-object plugin settings', async () => {
+      const config = `
+plugins:
+  - name: ${PLUGIN_DATA[1].name}
+    source: ${PLUGIN_DATA[1].source}
+    settings: invalid
+`;
+      await fsp.writeFile(configPath, config);
+
+      await expect(installer.validateConfig(configPath)).rejects.toThrow(
+        'Configuration validation failed'
+      );
+    });
+
     it('should reject invalid configuration', async () => {
       const config = `
 plugins:
@@ -410,5 +448,39 @@ plugins:
 
       await expect(installer.installPlugin(plugin)).rejects.toThrow();
     });
+  });
+
+  it('rejects non-string settingsName aliases', async () => {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        plugins: [
+          {
+            name: PLUGIN_DATA[1].name,
+            source: PLUGIN_DATA[1].source,
+            settingsName: 42,
+          },
+        ],
+      })
+    );
+
+    await expect(installer.validateConfig(configPath)).rejects.toThrow(
+      'Configuration validation failed'
+    );
+  });
+
+  it('accepts object settings with package-name aliases at the type boundary', async () => {
+    const value = {
+      plugins: [
+        {
+          name: PLUGIN_DATA[1].name,
+          source: PLUGIN_DATA[1].source,
+          settingsName: '@example/plugin',
+          settings: { endpoint: 'https://example.com' },
+        },
+      ],
+    };
+    fs.writeFileSync(configPath, JSON.stringify(value));
+    await expect(installer.validateConfig(configPath)).resolves.toEqual(value);
   });
 });

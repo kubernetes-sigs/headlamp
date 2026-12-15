@@ -27,8 +27,22 @@ describe('getNestedValue', () => {
     expect(getNestedValue(obj, 'plugins.myPlugin.address')).toBe('http://localhost');
   });
 
+  it('returns values whose path segments contain dots', () => {
+    expect(
+      getNestedValue(
+        { plugins: { 'example.com/plugin': { 'api.endpoint': 'https://example.com' } } },
+        'plugins.example\\.com/plugin.api\\.endpoint'
+      )
+    ).toBe('https://example.com');
+  });
+
   it('returns undefined for missing path', () => {
     expect(getNestedValue({ a: 1 }, 'b')).toBeUndefined();
+  });
+
+  it('does not traverse inherited properties', () => {
+    expect(getNestedValue({}, 'constructor.name')).toBeUndefined();
+    expect(getNestedValue(Object.create({ secret: 'inherited' }), 'secret')).toBeUndefined();
   });
 
   it('returns undefined for null input', () => {
@@ -44,6 +58,8 @@ describe('resolveSettingValue', () => {
     clusterDefined: {},
     sources: {},
     clusterSettings: {},
+    clusterSettingsReady: {},
+    clusterSettingsRevision: 0,
     ...overrides,
   });
 
@@ -140,6 +156,20 @@ describe('resolveSettingValue', () => {
       'prod'
     );
     expect(result).toEqual({ value: 'http://admin:9090', source: 'default' });
+  });
+
+  it('does not use inherited cluster allow-list entries', () => {
+    const admin = makeAdminSettings({
+      clusterDefined: Object.create({ 'plugins.example.secret': ['constructor'] }),
+      clusterDefinedSettings: Object.create({ constructor: true }),
+      clusterSettings: Object.create({
+        constructor: { plugins: { example: { secret: 'inherited' } } },
+      }),
+    });
+
+    expect(
+      resolveSettingValue('plugins.example.secret', undefined, 'fallback', admin, 'constructor')
+    ).toEqual({ value: 'fallback', source: 'built-in' });
   });
 
   it('uses global clusterDefinedSettings when no per-setting override', () => {

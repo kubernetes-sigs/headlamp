@@ -58,6 +58,12 @@ Share your plugins with the community through Artifact Hub.
 
 Add support for multiple languages and locales
 
+### ⚙️ [Plugin Settings Schemas (Experimental / Preview)](./settings.md)
+
+Describe settings once for generated forms, validation, localization, and
+preview deployment tooling. Validate schemas and rollout behavior before
+production use.
+
 ## Ready to Start?
 
 👉 **New to plugins?** Start with our [Getting Started Guide](./getting-started.md)

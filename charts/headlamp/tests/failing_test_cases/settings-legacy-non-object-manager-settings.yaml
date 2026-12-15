@@ -1,0 +1,6 @@
+pluginsManager:
+  enabled: true
+  configContent: |
+    plugins:
+      - name: example
+        settings: false
