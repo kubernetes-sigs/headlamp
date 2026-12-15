@@ -1,0 +1,14 @@
+env:
+  - name: HEADLAMP_CONFIG_USER_PLUGINS_DIR
+    value: /ignored/user-plugins
+config:
+  extraArgs:
+    - -user-plugins-dir=/also-ignored/user-plugins
+    - --user-plugins-dir
+    - /home/headlamp/.config/Headlamp/user-plugins
+volumeMounts:
+  - name: user-plugins
+    mountPath: /home/headlamp/.config/Headlamp/user-plugins
+volumes:
+  - name: user-plugins
+    emptyDir: {}

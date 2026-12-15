@@ -136,13 +136,26 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
           imagePullPolicy: IfNotPresent
           env:
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
           args:
             - "-in-cluster"
             - "-in-cluster-context-name=main"
@@ -183,6 +196,8 @@ spec:
               readOnly: true
             - name: plugins-dir
               mountPath: /headlamp/plugins
+            - name: headlamp-tmp
+              mountPath: /tmp
         - name: headlamp-plugin
           image: node:lts-alpine
           command: ["/bin/sh", "-c"]
@@ -203,13 +218,22 @@ spec:
               mountPath: /headlamp/plugins
             - name: plugin-config
               mountPath: /config
+            - name: headlamp-plugins-tmp
+              mountPath: /tmp
           resources:
             null
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
       volumes:
         - name: headlamp-admin-settings
           configMap:
@@ -219,3 +243,7 @@ spec:
         - name: plugin-config
           configMap:
             name: headlamp-plugin-config
+        - name: headlamp-plugins-tmp
+          emptyDir: {}
+        - name: headlamp-tmp
+          emptyDir: {}

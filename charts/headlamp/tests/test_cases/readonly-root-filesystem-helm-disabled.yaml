@@ -1,0 +1,6 @@
+config:
+  enableHelm: false
+pluginsManager:
+  enabled: false
+securityContext:
+  readOnlyRootFilesystem: true

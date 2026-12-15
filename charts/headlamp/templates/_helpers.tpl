@@ -291,6 +291,25 @@ Check if readOnlyRootFilesystem is enabled, returns string "true" if enabled, ot
 {{- end }}
 
 {{/*
+Return "true" when two non-empty normalized paths are identical or one is an
+ancestor directory of the other on a "/" path-segment boundary.
+*/}}
+{{- define "headlamp.pathsOverlap" -}}
+{{- $rawA := .a | default "" | toString -}}
+{{- $rawB := .b | default "" | toString -}}
+{{- if and (ne $rawA "") (ne $rawB "") -}}
+  {{- $a := clean $rawA -}}
+  {{- $b := clean $rawB -}}
+  {{- if or
+        (eq $a $b)
+        (and (eq $a "/") (hasPrefix "/" $b))
+        (and (eq $b "/") (hasPrefix "/" $a))
+        (hasPrefix (printf "%s/" $a) $b)
+        (hasPrefix (printf "%s/" $b) $a) -}}true{{- else -}}false{{- end -}}
+{{- else -}}false{{- end -}}
+{{- end }}
+
+{{/*
 Compute whether to auto-add a writable /tmp emptyDir for a container with
 readOnlyRootFilesystem: true.
 
