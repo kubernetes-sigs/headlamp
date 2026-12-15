@@ -39,7 +39,6 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream" //nolint:staticcheck // SA1019: client-go/tools/portforward still uses this; migrate when upstream does.
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -197,12 +196,13 @@ type portForward struct {
 	mu               *sync.Mutex
 	ID               string `json:"id"`
 	closeChan        chan struct{}
-	Pod              string       `json:"pod"`
-	Service          string       `json:"service"`
-	ServiceNamespace string       `json:"serviceNamespace"`
-	Namespace        string       `json:"namespace"`
-	Cluster          string       `json:"cluster"`
-	cacheKey         string       `json:"-"`
+	Pod              string `json:"pod"`
+	Service          string `json:"service"`
+	ServiceNamespace string `json:"serviceNamespace"`
+	Namespace        string `json:"namespace"`
+	Cluster          string `json:"cluster"`
+	cacheKey         string `json:"-"`
+	servicePortName  *string
 	Port             string       `json:"port"`
 	TargetPort       string       `json:"targetPort"`
 	Status           string       `json:"status"`
@@ -622,42 +622,6 @@ func handlePodCheck(
 	return true
 }
 
-// resolveServicePod queries the EndpointSlice API for the given service and
-// returns the name and namespace of the first ready pod backing the service.
-func resolveServicePod(
-	clientset kubernetes.Interface, serviceNamespace, serviceName string,
-) (podName string, podNamespace string, err error) {
-	slices, err := clientset.DiscoveryV1().EndpointSlices(serviceNamespace).List(
-		context.Background(), v1.ListOptions{
-			LabelSelector: discoveryv1.LabelServiceName + "=" + serviceName,
-		})
-	if err != nil {
-		return "", "", fmt.Errorf("failed to list endpointslices for service %s/%s: %w",
-			serviceNamespace, serviceName, err)
-	}
-
-	for i := range slices.Items {
-		for j := range slices.Items[i].Endpoints {
-			ep := &slices.Items[i].Endpoints[j]
-			if ep.Conditions.Ready != nil && !*ep.Conditions.Ready {
-				continue
-			}
-
-			if ep.TargetRef != nil && ep.TargetRef.Kind == "Pod" {
-				ns := serviceNamespace
-				if ep.TargetRef.Namespace != "" {
-					ns = ep.TargetRef.Namespace
-				}
-
-				return ep.TargetRef.Name, ns, nil
-			}
-		}
-	}
-
-	return "", "", fmt.Errorf("no ready endpoints for service %s/%s",
-		serviceNamespace, serviceName)
-}
-
 // attemptReconnect tries to re-establish a port-forward by finding a new pod
 // behind the same service. It retries up to 3 times with exponential backoff
 // (5s, 10s, 20s). Returns true if reconnection succeeded.
@@ -719,8 +683,8 @@ func tryReconnectOnce(
 	pfDetails *portForward,
 	logParams map[string]string,
 ) (ok bool, abort bool) {
-	newPod, podNamespace, err := resolveServicePod(
-		clientset, pfDetails.ServiceNamespace, pfDetails.Service)
+	newPod, podNamespace, targetPort, err := resolveServicePod(
+		clientset, pfDetails.ServiceNamespace, pfDetails.Service, pfDetails.servicePortName)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "resolving service endpoint for reconnect")
 		storeReconnecting(cache, pfDetails)
@@ -733,10 +697,10 @@ func tryReconnectOnce(
 		return false, true
 	}
 
-	portMapping := pfDetails.Port + ":" + pfDetails.TargetPort
+	portMapping := pfDetails.Port + ":" + targetPort
 
 	forwarder, stopChan, readyChan, errOut, err := initPortForwarder(
-		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort,
+		pfDetails.rConf, podNamespace, newPod, portMapping, targetPort,
 	)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "re-initializing port forwarder")
@@ -751,6 +715,7 @@ func tryReconnectOnce(
 	pfDetails.closeChan = stopChan
 	pfDetails.Pod = newPod
 	pfDetails.Namespace = podNamespace
+	pfDetails.TargetPort = targetPort
 	pfDetails.mu.Unlock()
 
 	safeCloseChan(oldCloseChan)
@@ -936,6 +901,19 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		return fmt.Errorf("permission check failed: %w", err)
 	}
 
+	var servicePortName *string
+
+	if p.Service != "" {
+		name, resolveErr := servicePortNameForPod(clientset, p)
+		if resolveErr == nil {
+			servicePortName = &name
+		} else {
+			// Preserve the initial forward when EndpointSlice access is unavailable.
+			// Reconnect must not guess a Service port from that number later.
+			logger.Log(logger.LevelWarn, nil, resolveErr, "could not identify service port for reconnect")
+		}
+	}
+
 	portMapping := p.Port + ":" + p.TargetPort
 
 	var (
@@ -962,6 +940,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		Namespace:        p.Namespace,
 		Service:          p.Service,
 		ServiceNamespace: p.ServiceNamespace,
+		servicePortName:  servicePortName,
 		TargetPort:       p.TargetPort,
 		Status:           RUNNING,
 		Port:             p.Port,

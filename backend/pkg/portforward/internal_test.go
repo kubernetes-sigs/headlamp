@@ -49,6 +49,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/tools/portforward"
 	streamhttp "k8s.io/streaming/pkg/httpstream"
+	"k8s.io/utils/ptr"
 )
 
 // TestHandlePortForwardReadiness tests handlePortForwardReadiness function.
@@ -1289,6 +1290,7 @@ func TestHandlePodCheckAndReconnect(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(&discoveryv1.EndpointSliceList{
 				Items: []discoveryv1.EndpointSlice{{
+					Ports: []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}},
 					Endpoints: []discoveryv1.Endpoint{{
 						TargetRef: &corev1.ObjectReference{Kind: "Pod", Name: "web-1", Namespace: "default"},
 					}},
@@ -1300,8 +1302,9 @@ func TestHandlePodCheckAndReconnect(t *testing.T) {
 		close(closeChan)
 
 		pf := &portForward{
-			ID: "pf-4", Service: "svc", ServiceNamespace: "default",
-			mu: &sync.Mutex{}, closeChan: closeChan,
+			ID: "pf-4", Service: "svc", ServiceNamespace: "default", servicePortName: ptr.To(""),
+			TargetPort: "80",
+			mu:         &sync.Mutex{}, closeChan: closeChan,
 		}
 		ok, abort := tryReconnectOnce(cs, c, pf, map[string]string{"id": "pf-4"})
 		assert.False(t, ok)
@@ -1316,6 +1319,7 @@ func TestTryReconnectOnceInitFailure(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&discoveryv1.EndpointSliceList{
 			Items: []discoveryv1.EndpointSlice{{
+				Ports: []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}},
 				Endpoints: []discoveryv1.Endpoint{{
 					Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: "web-1", Namespace: "default"},
@@ -1326,7 +1330,7 @@ func TestTryReconnectOnceInitFailure(t *testing.T) {
 	c := cache.New[interface{}]()
 	pf := &portForward{
 		ID: "pf-5", Cluster: "c1", Pod: "web-0", Namespace: "default",
-		Service: "svc", ServiceNamespace: "default",
+		Service: "svc", ServiceNamespace: "default", servicePortName: ptr.To(""),
 		Port: "8080", TargetPort: "80",
 		rConf: &rest.Config{Host: "://bad"},
 		mu:    &sync.Mutex{}, closeChan: make(chan struct{}),
@@ -1350,6 +1354,7 @@ func TestTryReconnectOnceSwapsPodAndCloseChan(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(&discoveryv1.EndpointSliceList{
 				Items: []discoveryv1.EndpointSlice{{
+					Ports: []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}},
 					Endpoints: []discoveryv1.Endpoint{{
 						Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 						TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: "web-1", Namespace: "ns-2"},
@@ -1372,13 +1377,12 @@ func TestTryReconnectOnceSwapsPodAndCloseChan(t *testing.T) {
 	oldCloseChan := make(chan struct{})
 	pf := &portForward{
 		ID: "pf-6", Cluster: "c1", Pod: "web-0", Namespace: "default",
-		Service: "svc", ServiceNamespace: "default", Port: "0", TargetPort: "80",
+		Service: "svc", ServiceNamespace: "default", servicePortName: ptr.To(""), Port: "0", TargetPort: "80",
 		rConf: rConf, mu: &sync.Mutex{}, closeChan: oldCloseChan,
 	}
 
 	ok, abort := tryReconnectOnce(cs, c, pf, map[string]string{"id": "pf-6"})
-	assert.False(t, ok)
-	assert.False(t, abort)
+	assert.False(t, ok || abort)
 	assert.Equal(t, "web-1", pf.Pod)
 	assert.Equal(t, "ns-2", pf.Namespace)
 	assert.Equal(t, RECONNECTING, pf.Status)
@@ -1436,12 +1440,13 @@ func TestResolveServicePod_ReturnsReadyPod(t *testing.T) {
 		},
 	}
 
+	slice.Ports = []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}}
 	clientset := fake.NewClientset(slice)
-
-	podName, podNamespace, err := resolveServicePod(clientset, "default", "my-service")
+	podName, podNamespace, targetPort, err := resolveServicePod(clientset, "default", "my-service", ptr.To(""))
 	require.NoError(t, err)
 	assert.Equal(t, "my-pod-abc", podName)
 	assert.Equal(t, "default", podNamespace)
+	assert.Equal(t, "80", targetPort)
 }
 
 func TestResolveServicePod_NoReadyEndpoints(t *testing.T) {
@@ -1466,9 +1471,11 @@ func TestResolveServicePod_NoReadyEndpoints(t *testing.T) {
 		},
 	}
 
+	slice.Ports = []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}}
 	clientset := fake.NewClientset(slice)
 
-	_, _, err := resolveServicePod(clientset, "default", "my-service")
+	podName, _, _, err := resolveServicePod(clientset, "default", "my-service", ptr.To(""))
+	assert.Empty(t, podName)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no ready endpoints")
 }
@@ -1478,7 +1485,8 @@ func TestResolveServicePod_ServiceNotFound(t *testing.T) {
 
 	clientset := fake.NewClientset()
 
-	_, _, err := resolveServicePod(clientset, "default", "nonexistent-service")
+	podName, _, _, err := resolveServicePod(clientset, "default", "nonexistent-service", ptr.To(""))
+	assert.Empty(t, podName)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no ready endpoints")
 }
@@ -1504,9 +1512,11 @@ func TestResolveServicePod_SkipsNonPodTargetRef(t *testing.T) {
 		},
 	}
 
+	slice.Ports = []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}}
 	clientset := fake.NewClientset(slice)
 
-	_, _, err := resolveServicePod(clientset, "default", "my-service")
+	podName, _, _, err := resolveServicePod(clientset, "default", "my-service", ptr.To(""))
+	assert.Empty(t, podName)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no ready endpoints")
 }
@@ -1547,9 +1557,10 @@ func TestResolveServicePod_MultipleSlices(t *testing.T) {
 		},
 	}
 
+	slice1.Ports = []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}}
+	slice2.Ports = []discoveryv1.EndpointPort{{Port: ptr.To(int32(80))}}
 	clientset := fake.NewClientset(slice1, slice2)
-
-	podName, podNamespace, err := resolveServicePod(clientset, "production", "my-service")
+	podName, podNamespace, _, err := resolveServicePod(clientset, "production", "my-service", ptr.To(""))
 	require.NoError(t, err)
 	assert.Equal(t, "backend-pod-xyz", podName)
 	assert.Equal(t, "production", podNamespace)
