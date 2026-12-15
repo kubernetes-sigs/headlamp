@@ -16,10 +16,14 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { describe, expect, it, vi } from 'vitest';
-import { ClusterSettings } from '../../../helpers/clusterSettings';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ClusterSettings,
+  loadClusterSettings,
+  storeClusterSettings,
+} from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import type { AdminSettingsState, DisplayMode } from '../../../settings/adminSettingsSlice';
 import { initialAdminSettingsState } from '../../../settings/adminSettingsSlice';
@@ -46,6 +50,7 @@ function renderSettings(
   adminSettings: Partial<AdminSettingsState>,
   clusterSettings: ClusterSettings = {}
 ) {
+  const setClusterSettings = vi.fn<React.Dispatch<React.SetStateAction<ClusterSettings>>>();
   const store = configureStore({
     reducer: (state: any) => state,
     preloadedState: {
@@ -60,15 +65,17 @@ function renderSettings(
         <NodeShellSettings
           cluster={CLUSTER}
           clusterSettings={clusterSettings}
-          setClusterSettings={vi.fn()}
+          setClusterSettings={setClusterSettings}
         />
       </ThemeProvider>
     </Provider>
   );
+
+  return setClusterSettings;
 }
 
 const linuxImageInput = () => screen.getByLabelText('Linux image');
-const nodeShellSwitch = () => screen.getByRole('checkbox');
+const nodeShellSwitch = () => screen.getByRole('checkbox', { name: 'Enable Node Shell' });
 
 describe('NodeShellSettings admin-managed settings', () => {
   it('uses the user value when no admin settings are configured', () => {
@@ -126,7 +133,7 @@ describe('NodeShellSettings admin-managed settings', () => {
     );
 
     expect(screen.queryByLabelText('Linux image')).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Enable Node Shell' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Namespace')).toBeInTheDocument();
   });
 
@@ -139,4 +146,61 @@ describe('NodeShellSettings admin-managed settings', () => {
 
     expect(linuxImageInput()).toHaveValue('cluster-image:3');
   });
+});
+
+describe('NodeShellSettings host chroot option', () => {
+  afterEach(() => {
+    localStorage.removeItem('cluster_settings.my-cluster');
+  });
+
+  it('defaults host chroot to off and persists it when enabled', () => {
+    const setClusterSettings = renderSettings({});
+    const toggle = screen.getByRole('checkbox', { name: /Chroot to host$/ });
+
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+
+    expect(setClusterSettings).toHaveBeenCalledTimes(1);
+    const update = setClusterSettings.mock.calls[0][0];
+    if (typeof update !== 'function') {
+      throw new Error('Expected a functional cluster settings updater');
+    }
+    const settings = update({});
+    expect(settings).toEqual({ nodeShellTerminal: { chrootHostRoot: true } });
+
+    storeClusterSettings(CLUSTER, settings);
+    expect(loadClusterSettings(CLUSTER)).toEqual(settings);
+  });
+
+  it.each([false, true])(
+    'toggles host chroot from %s while preserving other settings',
+    chrootHostRoot => {
+      const settings: ClusterSettings = {
+        defaultNamespace: 'app',
+        nodeShellTerminal: {
+          isEnabled: true,
+          linuxImage: 'busybox',
+          namespace: 'kube-system',
+          chrootHostRoot,
+        },
+        podDebugTerminal: { isEnabled: false, debugImage: 'alpine' },
+      };
+      const setClusterSettings = renderSettings({}, settings);
+      const toggle = screen.getByRole('checkbox', { name: /Chroot to host$/ });
+
+      expect(toggle).toHaveProperty('checked', chrootHostRoot);
+      fireEvent.click(toggle);
+
+      expect(setClusterSettings).toHaveBeenCalledTimes(1);
+      const update = setClusterSettings.mock.calls[0][0];
+      if (typeof update !== 'function') {
+        throw new Error('Expected a functional cluster settings updater');
+      }
+      const latestSettings = { ...settings, currentName: 'Production' };
+      expect(update(latestSettings)).toEqual({
+        ...latestSettings,
+        nodeShellTerminal: { ...settings.nodeShellTerminal, chrootHostRoot: !chrootHostRoot },
+      });
+    }
+  );
 });
