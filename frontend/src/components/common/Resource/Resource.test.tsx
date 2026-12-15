@@ -39,6 +39,7 @@ import {
   buildEnvironmentVariables,
   ConditionsTable,
   ContainerEnvironmentVariables,
+  ContainerInfo,
   ContainersSection,
   DataField,
   DetailsGrid,
@@ -47,6 +48,55 @@ import {
   SectionGrid,
   VolumeMounts,
 } from './Resource';
+
+it('shows only explicitly configured container stop signals', () => {
+  const { rerender } = render(
+    <TestContext>
+      <ThemedContext>
+        <ContainerInfo
+          container={{ ...container, lifecycle: { stopSignal: 'SIGUSR1' } }}
+          resource={null}
+        />
+      </ThemedContext>
+    </TestContext>
+  );
+  expect(screen.getByText('Stop Signal')).toBeVisible();
+  expect(screen.getByText('SIGUSR1')).toBeVisible();
+  rerender(
+    <TestContext>
+      <ThemedContext>
+        <ContainerInfo container={container} resource={null} />
+      </ThemedContext>
+    </TestContext>
+  );
+  expect(screen.queryByText('Stop Signal')).not.toBeInTheDocument();
+});
+
+it('shows configured writable-cgroup and OCI seccomp options', () => {
+  render(
+    <TestContext>
+      <ThemedContext>
+        <ContainerInfo
+          container={{
+            ...container,
+            securityContext: {
+              cgroupOptions: { mountMode: 'ReadWrite' },
+              seccompProfile: {
+                type: 'OCI',
+                oci: { ref: 'registry.example.com/security/app@sha256:abc' },
+              },
+            },
+          }}
+          resource={null}
+        />
+      </ThemedContext>
+    </TestContext>
+  );
+  expect(screen.getByText('Cgroup Mount Mode')).toBeVisible();
+  expect(screen.getByText('ReadWrite')).toBeVisible();
+  expect(screen.getByText('Seccomp Profile')).toBeVisible();
+  expect(screen.getByText('OCI: registry.example.com/security/app@sha256:abc')).toBeVisible();
+});
 
 vi.mock('@monaco-editor/react', () => ({
   default: ({

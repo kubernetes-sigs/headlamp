@@ -205,6 +205,7 @@
   "Debug Node": "",
   "Debug node is not supported in this OS: {{ nodeOS }}": "",
   "Shell: {{ itemName }}": "",
+  "Pod Resources": "",
   "Seconds": "秒",
   "State": "状态",
   "Host IP": "主机 IP",

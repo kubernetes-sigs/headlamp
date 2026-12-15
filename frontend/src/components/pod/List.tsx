@@ -240,15 +240,32 @@ function getContainerDisplayStatus(container: KubeContainerStatus, t: TFunction)
 }
 
 /**
- * Returns the highest CPU usage of the pod's containers, as a percentage of each container's own
- * CPU limit. Usage is compared per container, so a container without a limit, such as a sidecar,
- * can't make a limited container look close to its limit. The CPU column shows a near-limit
- * warning when this reaches 95%, as a container is throttled at its CPU limit.
+ * Gets the currently applied Pod-level quantity, falling back to the desired quantity.
+ * @param pod - The Pod whose aggregate resources are checked.
+ * @param kind - Whether to read requests or limits.
+ * @param resource - The aggregate CPU or memory quantity to read.
+ * @returns The applied quantity, desired quantity, or undefined.
+ */
+function getPodResourceQuantity(
+  pod: Pod,
+  kind: 'limits' | 'requests',
+  resource: 'cpu' | 'memory'
+): string | undefined {
+  return pod.status?.resources
+    ? pod.status.resources[kind]?.[resource]
+    : pod.spec.resources?.[kind]?.[resource];
+}
+
+/**
+ * Returns the highest CPU limit usage for a Pod. Container usage is compared with each
+ * container's limit, and total Pod usage is also compared with the optional applied Pod-level
+ * limit, falling back to the desired limit when applied resources are not reported.
+ * The CPU column shows a near-limit warning when either percentage reaches 95%.
  *
  * @param pod - The pod whose containers and init containers are checked.
  * @param metric - The pod's metrics from the metrics server, if available.
- * @returns The highest usage of a limited container as a percentage of its limit, which can be
- *   above 100, or 0 when there are no metrics or no container has both a CPU limit and usage.
+ * @returns The highest container or Pod-level CPU usage percentage, which can be above 100,
+ * or 0 when there are no metrics or no applicable limit.
  */
 export function getMaxContainerCpuLimitPercent(pod: Pod, metric?: PodMetrics): number {
   if (!metric) return 0;
@@ -267,20 +284,28 @@ export function getMaxContainerCpuLimitPercent(pod: Pod, metric?: PodMetrics): n
       }
     }
   }
+
+  const podLimit = parseCpu(getPodResourceQuantity(pod, 'limits', 'cpu') || '0');
+  if (podLimit > 0) {
+    const usage = (metric.jsonData?.containers ?? [])
+      .map(container => parseCpu(container.usage?.cpu || '0'))
+      .reduce((total, containerUsage) => total + containerUsage, 0);
+    maxPercent = Math.max(maxPercent, (usage / podLimit) * 100);
+  }
+
   return maxPercent;
 }
 
 /**
- * Returns the highest memory usage of the pod's containers, as a percentage of each container's
- * own memory limit. Usage is compared per container, so a container without a limit, such as a
- * sidecar, can't make a limited container look close to its limit. The memory column shows a
- * high memory warning from 75% and an OOM risk alert from 90%, as a container is OOM killed when
- * it goes over its limit.
+ * Returns the highest memory limit usage for a Pod. Container usage is compared with each
+ * container's limit, and total Pod usage is also compared with the optional applied Pod-level
+ * limit, falling back to the desired limit when applied resources are not reported.
+ * The memory column shows a high warning from 75% and an OOM risk alert from 90%.
  *
  * @param pod - The pod whose containers and init containers are checked.
  * @param metric - The pod's metrics from the metrics server, if available.
- * @returns The highest usage of a limited container as a percentage of its limit, which can be
- *   above 100, or 0 when there are no metrics or no container has both a memory limit and usage.
+ * @returns The highest container or Pod-level memory usage percentage, which can be above 100,
+ * or 0 when there are no metrics or no applicable limit.
  */
 export function getMaxContainerMemoryLimitPercent(pod: Pod, metric?: PodMetrics): number {
   if (!metric) return 0;
@@ -299,6 +324,15 @@ export function getMaxContainerMemoryLimitPercent(pod: Pod, metric?: PodMetrics)
       }
     }
   }
+
+  const podLimit = parseRam(getPodResourceQuantity(pod, 'limits', 'memory') || '0');
+  if (podLimit > 0) {
+    const usage = (metric.jsonData?.containers ?? [])
+      .map(container => parseRam(container.usage?.memory || '0'))
+      .reduce((total, containerUsage) => total + containerUsage, 0);
+    maxPercent = Math.max(maxPercent, (usage / podLimit) * 100);
+  }
+
   return maxPercent;
 }
 
@@ -516,13 +550,18 @@ export function PodListRenderer(props: PodListProps) {
 
                   const { value: aValue, unit: aUnit } = unparseCpu(String(cpu));
 
-                  const request = (pod.spec?.containers ?? [])
-                    .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
-                    .reduce((a, b) => a + b, 0);
-
-                  const limit = (pod.spec?.containers ?? [])
-                    .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
-                    .reduce((a, b) => a + b, 0);
+                  const podRequest = getPodResourceQuantity(pod, 'requests', 'cpu');
+                  const request = podRequest
+                    ? parseCpu(podRequest)
+                    : (pod.spec?.containers ?? [])
+                        .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
+                        .reduce((a, b) => a + b, 0);
+                  const podLimit = getPodResourceQuantity(pod, 'limits', 'cpu');
+                  const limit = podLimit
+                    ? parseCpu(podLimit)
+                    : (pod.spec?.containers ?? [])
+                        .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
+                        .reduce((a, b) => a + b, 0);
 
                   const tooltipLines = [];
                   if (request > 0) {
@@ -603,13 +642,18 @@ export function PodListRenderer(props: PodListProps) {
                   if (memory === undefined) return;
                   const { value: aValue, unit: aUnit } = unparseRam(memory);
 
-                  const request = (pod.spec?.containers ?? [])
-                    .map(c => parseRam(c.resources?.requests?.memory || '0'))
-                    .reduce((a, b) => a + b, 0);
-
-                  const limit = (pod.spec?.containers ?? [])
-                    .map(c => parseRam(c.resources?.limits?.memory || '0'))
-                    .reduce((a, b) => a + b, 0);
+                  const podRequest = getPodResourceQuantity(pod, 'requests', 'memory');
+                  const request = podRequest
+                    ? parseRam(podRequest)
+                    : (pod.spec?.containers ?? [])
+                        .map(c => parseRam(c.resources?.requests?.memory || '0'))
+                        .reduce((a, b) => a + b, 0);
+                  const podLimit = getPodResourceQuantity(pod, 'limits', 'memory');
+                  const limit = podLimit
+                    ? parseRam(podLimit)
+                    : (pod.spec?.containers ?? [])
+                        .map(c => parseRam(c.resources?.limits?.memory || '0'))
+                        .reduce((a, b) => a + b, 0);
 
                   const tooltipLines = [];
                   if (request > 0) {
