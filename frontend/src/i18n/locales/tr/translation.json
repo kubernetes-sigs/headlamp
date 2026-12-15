@@ -70,6 +70,7 @@
   "Allowed namespaces": "İzin verilen ad alanları",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Ad alanlarını da silin (bu işlem içlerindeki tüm kaynakları kaldırır)",
+  "Alternatives": "",
   "An update is available": "Güncelleştirme mevcut",
   "Annotations": "Ek Açıklamalar",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Bu kapsayıcının işlemi için tüm yeni çıktılar aşağıda gösterilmelidir. Gösterilmiyorsa Enter tuşuna basın…",

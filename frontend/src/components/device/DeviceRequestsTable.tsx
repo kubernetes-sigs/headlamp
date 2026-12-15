@@ -43,6 +43,9 @@ export default function DeviceRequestsTable({
 }: DeviceRequestsTableProps) {
   const { t } = useTranslation(['glossary', 'translation']);
   const hasCapacityRequests = requests.some(request => capacityRequests(request).length > 0);
+  // Alternatives often share a device class, so their names are what tell them apart,
+  // and they are what the allocated devices name as the chosen alternative.
+  const hasAlternatives = requests.some(request => !!request.firstAvailable?.length);
 
   return (
     <SimpleTable
@@ -51,6 +54,17 @@ export default function DeviceRequestsTable({
           label: t('translation|Request'),
           getter: (request: DeviceRequest) => request.name,
         },
+        ...(hasAlternatives
+          ? [
+              {
+                label: t('translation|Alternatives'),
+                getter: (request: DeviceRequest) =>
+                  request.firstAvailable?.map(subrequest => (
+                    <div key={subrequest.name}>{subrequest.name}</div>
+                  )),
+              },
+            ]
+          : []),
         {
           label: t('glossary|Device Classes'),
           getter: (request: DeviceRequest) =>

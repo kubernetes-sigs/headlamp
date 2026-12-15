@@ -70,6 +70,7 @@
   "Allowed namespaces": "Toegestane naamruimten",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Verwijder ook de naamruimten (hiermee worden alle resources erin verwijderd)",
+  "Alternatives": "",
   "An update is available": "Er is een update beschikbaar",
   "Annotations": "Aantekeningen",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Alle nieuwe uitvoer voor het proces van deze container wordt hieronder weergegeven. Druk op Enter als het niet verschijnt...",

@@ -23,6 +23,7 @@ import Pod from '../../lib/k8s/pod';
 import ResourceClaim, { type KubeResourceClaim } from '../../lib/k8s/resourceClaim';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
+import DeviceRequestsTable from './DeviceRequestsTable';
 import ResourceClaimAllocatedDevices from './ResourceClaimAllocatedDevices';
 import ResourceClaimConsumers from './ResourceClaimConsumers';
 import { DEVICE_HEALTH_POD, RESOURCE_CLAIM_DUMMY_DATA } from './storyHelper';
@@ -60,6 +61,27 @@ const mockPods = (pods: Pod[] | null, isError = false) =>
 
 const healthLabels = () =>
   screen.queryAllByText(/^(Healthy|Unhealthy|Unknown)$/).map(label => label.textContent);
+
+describe('DeviceRequestsTable', () => {
+  it('names each alternative of a prioritized request', () => {
+    renderInContext(
+      <DeviceRequestsTable requests={fallbackClaim.spec.devices!.requests!} emptyMessage="" />
+    );
+
+    const row = screen.getByText('a100.example.com').closest('tr')!;
+    expect(within(row).getByText('big')).toBeVisible();
+    expect(within(row).getByText('small')).toBeVisible();
+    expect(screen.getByText('Alternatives')).toBeVisible();
+  });
+
+  it('shows no alternatives for requests without a prioritized list', () => {
+    renderInContext(
+      <DeviceRequestsTable requests={sharedClaim.spec.devices!.requests!} emptyMessage="" />
+    );
+
+    expect(screen.queryByText('Alternatives')).not.toBeInTheDocument();
+  });
+});
 
 describe('ResourceClaimAllocatedDevices', () => {
   beforeEach(() => {

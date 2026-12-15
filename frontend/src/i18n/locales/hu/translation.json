@@ -70,6 +70,7 @@
   "Allowed namespaces": "Engedélyezett névterek",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Törölje a névtereket is (ez eltávolítja a bennük lévő összes erőforrást)",
+  "Alternatives": "",
   "An update is available": "Frissítés áll rendelkezésre",
   "Annotations": "Jegyzetek",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "A tárolófolyamat minden új kimenetének meg kell jelennie alább. Ha nem jelenik meg, nyomja le az Enter billentyűt…",
