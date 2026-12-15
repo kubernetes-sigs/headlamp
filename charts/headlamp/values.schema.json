@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "definitions": {
+  "chartDefinitions": {
     "discoveryNamespaces": {
       "type": "array",
       "description": "Management namespaces watched for cluster discovery. Empty uses each root default namespace; [\"*\"] watches all and requires equivalent cluster-wide RBAC permissions",
@@ -204,24 +204,23 @@
           "volumeMounts": {
             "type": "array",
             "description": "Volume mounts of the init container",
-            "items":
-              {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "description": "Name of the volume mount"
-                  },
-                  "mountPath": {
-                    "type": "string",
-                    "description": "Mount path of the volume mount"
-                  },
-                  "readOnly": {
-                    "type": "boolean",
-                    "description": "Read only of the volume mount"
-                  }
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Name of the volume mount"
+                },
+                "mountPath": {
+                  "type": "string",
+                  "description": "Mount path of the volume mount"
+                },
+                "readOnly": {
+                  "type": "boolean",
+                  "description": "Read only of the volume mount"
                 }
               }
+            }
           }
         }
       }
@@ -262,6 +261,31 @@
           "type": "string",
           "pattern": "^[0-9, -]*$",
           "description": "Comma-separated ports or ranges that shared dynamic cluster upstreams may use in addition to 443 and 6443"
+        },
+        "settings": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Experimental / Preview: organization-wide Headlamp and plugin settings written to the backend admin settings file; validate before production use",
+          "properties": {
+            "defaults": {
+              "type": "object",
+              "properties": {
+                "plugins": {
+                  "type": "object",
+                  "properties": {
+                    "@kinvolk/headlamp-pod-counter": {
+                      "$ref": "#/definitions/knownPluginSettings/plugin_b1e9b087f366"
+                    },
+                    "change-logo": {
+                      "$ref": "#/definitions/knownPluginSettings/plugin_577421e1c66f"
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         "unsafeUseServiceAccountToken": {
           "type": "boolean",
@@ -353,7 +377,7 @@
           },
           "additionalProperties": false
         },
-         "tlsCertPath": {
+        "tlsCertPath": {
           "type": "string",
           "description": "Path of certificate file for TLS"
         },
@@ -375,7 +399,7 @@
               "description": "Kubernetes label selector used to filter Cluster resources",
               "default": "!headlamp.dev/ignore"
             },
-            "namespaces": { "$ref": "#/definitions/discoveryNamespaces" }
+            "namespaces": { "$ref": "#/chartDefinitions/discoveryNamespaces" }
           }
         },
         "clusterInventory": {
@@ -392,7 +416,7 @@
               "description": "Kubernetes label selector used to filter experimental/alpha ClusterProfile resources",
               "default": "!headlamp.dev/ignore"
             },
-            "namespaces": { "$ref": "#/definitions/discoveryNamespaces" },
+            "namespaces": { "$ref": "#/chartDefinitions/discoveryNamespaces" },
             "rootReconcileInterval": {
               "type": "string",
               "description": "Override the experimental/alpha Cluster Inventory root reconcile interval. Empty uses the Headlamp default",
@@ -512,19 +536,43 @@
             "oneOf": [
               {
                 "required": ["secretKeyRef"],
-                "not": { "anyOf": [{ "required": ["configMapKeyRef"] }, { "required": ["fieldRef"] }, { "required": ["resourceFieldRef"] }] }
+                "not": {
+                  "anyOf": [
+                    { "required": ["configMapKeyRef"] },
+                    { "required": ["fieldRef"] },
+                    { "required": ["resourceFieldRef"] }
+                  ]
+                }
               },
               {
                 "required": ["configMapKeyRef"],
-                "not": { "anyOf": [{ "required": ["secretKeyRef"] }, { "required": ["fieldRef"] }, { "required": ["resourceFieldRef"] }] }
+                "not": {
+                  "anyOf": [
+                    { "required": ["secretKeyRef"] },
+                    { "required": ["fieldRef"] },
+                    { "required": ["resourceFieldRef"] }
+                  ]
+                }
               },
               {
                 "required": ["fieldRef"],
-                "not": { "anyOf": [{ "required": ["secretKeyRef"] }, { "required": ["configMapKeyRef"] }, { "required": ["resourceFieldRef"] }] }
+                "not": {
+                  "anyOf": [
+                    { "required": ["secretKeyRef"] },
+                    { "required": ["configMapKeyRef"] },
+                    { "required": ["resourceFieldRef"] }
+                  ]
+                }
               },
               {
                 "required": ["resourceFieldRef"],
-                "not": { "anyOf": [{ "required": ["secretKeyRef"] }, { "required": ["configMapKeyRef"] }, { "required": ["fieldRef"] }] }
+                "not": {
+                  "anyOf": [
+                    { "required": ["secretKeyRef"] },
+                    { "required": ["configMapKeyRef"] },
+                    { "required": ["fieldRef"] }
+                  ]
+                }
               }
             ],
             "additionalProperties": false
@@ -742,10 +790,7 @@
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "required": [
-                    "path",
-                    "type"
-                  ],
+                  "required": ["path", "type"],
                   "properties": {
                     "path": {
                       "type": "string"
@@ -776,23 +821,15 @@
                               },
                               "oneOf": [
                                 {
-                                  "required": [
-                                    "number"
-                                  ],
+                                  "required": ["number"],
                                   "not": {
-                                    "required": [
-                                      "name"
-                                    ]
+                                    "required": ["name"]
                                   }
                                 },
                                 {
-                                  "required": [
-                                    "name"
-                                  ],
+                                  "required": ["name"],
                                   "not": {
-                                    "required": [
-                                      "number"
-                                    ]
+                                    "required": ["number"]
                                   }
                                 }
                               ]
@@ -929,10 +966,7 @@
             },
             {
               "type": "string",
-              "enum": [
-                "IfHealthyBudget",
-                "AlwaysAllow"
-              ]
+              "enum": ["IfHealthyBudget", "AlwaysAllow"]
             }
           ],
           "default": null,
@@ -963,7 +997,7 @@
           "properties": {
             "custom": {
               "allOf": [
-                { "$ref": "#/definitions/customProbe" },
+                { "$ref": "#/chartDefinitions/customProbe" },
                 { "properties": { "successThreshold": { "const": 1 } } }
               ]
             },
@@ -1005,7 +1039,7 @@
           "type": "object",
           "description": "Readiness probe settings",
           "properties": {
-            "custom": { "$ref": "#/definitions/customProbe" },
+            "custom": { "$ref": "#/chartDefinitions/customProbe" },
             "initialDelaySeconds": {
               "type": "integer",
               "description": "Initial delay in seconds before starting readiness probe",
@@ -1040,6 +1074,165 @@
         }
       }
     },
+    "pluginsManager": {
+      "type": "object",
+      "description": "Plugin manager sidecar configuration",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the plugin manager"
+        },
+        "config": {
+          "type": ["object", "null"],
+          "description": "Structured plugin installation and settings configuration",
+          "required": ["plugins"],
+          "properties": {
+            "plugins": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "source"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$",
+                    "description": "Plugin manager identifier"
+                  },
+                  "source": {
+                    "type": "string",
+                    "pattern": "^https://artifacthub\\.io/packages/[^\\s]+$",
+                    "description": "Artifact Hub plugin URL"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$"
+                  },
+                  "settingsName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Experimental / Preview: package name used by Headlamp when resolving plugin settings"
+                  },
+                  "dependencies": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$"
+                    }
+                  },
+                  "settings": {
+                    "type": "object",
+                    "description": "Experimental / Preview: organization defaults for this plugin"
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "name": {
+                              "const": "headlamp-pod-counter"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "not": {
+                            "required": [
+                              "settingsName"
+                            ]
+                          }
+                        },
+                        {
+                          "properties": {
+                            "settingsName": {
+                              "const": "@kinvolk/headlamp-pod-counter"
+                            }
+                          },
+                          "required": [
+                            "settingsName"
+                          ]
+                        }
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "settingsName": {
+                          "const": "@kinvolk/headlamp-pod-counter"
+                        },
+                        "settings": {
+                          "$ref": "#/definitions/knownPluginSettings/plugin_b1e9b087f366"
+                        }
+                      },
+                      "dependencies": {
+                        "settings": [
+                          "settingsName"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "name": {
+                              "const": "change-logo"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "not": {
+                            "required": [
+                              "settingsName"
+                            ]
+                          }
+                        },
+                        {
+                          "properties": {
+                            "settingsName": {
+                              "const": "change-logo"
+                            }
+                          },
+                          "required": [
+                            "settingsName"
+                          ]
+                        }
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/definitions/knownPluginSettings/plugin_577421e1c66f"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "installOptions": {
+              "type": "object",
+              "properties": {
+                "parallel": {
+                  "type": "boolean"
+                },
+                "maxConcurrent": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "configContent": {
+          "type": "string",
+          "description": "Legacy YAML plugin configuration; ignored when config is set"
+        }
+      }
+    },
     "hostAliases": {
       "type": "array",
       "description": "Host aliases to add to the pod's /etc/hosts file",
@@ -1060,6 +1253,100 @@
         },
         "required": ["ip", "hostnames"],
         "additionalProperties": false
+      }
+    }
+  },
+  "definitions": {
+    "knownPluginSettings": {
+      "plugin_b1e9b087f366": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "errorMessage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "title": "Custom Error Message",
+                "description": "The message shown when the pod count cannot be retrieved.",
+                "default": "Uh... pods!?"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "$value"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "$value": {
+                    "type": "string",
+                    "title": "Custom Error Message",
+                    "description": "The message shown when the pod count cannot be retrieved.",
+                    "default": "Uh... pods!?"
+                  },
+                  "$display": {
+                    "enum": [
+                      "normal",
+                      "disabled",
+                      "hidden"
+                    ]
+                  },
+                  "$clusterDefined": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "plugin_577421e1c66f": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "title": "Logo URL",
+                "description": "Enter the URL of your logo."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "$value"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "$value": {
+                    "type": "string",
+                    "format": "uri",
+                    "title": "Logo URL",
+                    "description": "Enter the URL of your logo."
+                  },
+                  "$display": {
+                    "enum": [
+                      "normal",
+                      "disabled",
+                      "hidden"
+                    ]
+                  },
+                  "$clusterDefined": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
       }
     }
   }
