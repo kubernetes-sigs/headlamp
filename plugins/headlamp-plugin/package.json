@@ -143,6 +143,8 @@
     "istanbul-reports": "^3.2.0"
   },
   "overrides": {
+    "@babel/core@^7.0.0": "7.29.17",
+    "@babel/helpers@^7.0.0": "7.29.17",
     "axe-core": "npm:dry-uninstall",
     "nth-check": "2.0.1",
     "domain-browser": "npm:dry-uninstall",
