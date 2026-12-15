@@ -77,10 +77,17 @@ function plugin(name = 'example', extra = {}) {
 test('extracts one package or a directory of packages without including unrelated folders', () => {
   const first = plugin('first');
   plugin('second');
+  const translation = 'locales/en/translation.json';
+  fs.mkdirSync(path.join(first, 'dist', path.dirname(translation)), { recursive: true });
+  fs.writeFileSync(path.join(first, 'dist', translation), '{"title":"Example"}');
   fs.mkdirSync(path.join(directory, 'packages/empty'));
   const single = path.join(directory, 'single');
   run(['extract', first + path.sep, single]);
   assert.equal(fs.readFileSync(path.join(single, 'first/main.js'), 'utf8'), '// first plugin');
+  assert.equal(
+    fs.readFileSync(path.join(single, 'first', translation), 'utf8'),
+    '{"title":"Example"}'
+  );
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(single, 'first/package.json'))).name,
     '@example/first'
@@ -89,6 +96,10 @@ test('extracts one package or a directory of packages without including unrelate
   const all = path.join(directory, 'all');
   run(['extract', path.dirname(first), all]);
   assert.deepEqual(fs.readdirSync(all).sort(), ['first', 'second']);
+  assert.equal(
+    fs.readFileSync(path.join(all, 'first', translation), 'utf8'),
+    '{"title":"Example"}'
+  );
 });
 
 test('rejects nonexistent packages, empty directories, and invalid package metadata', () => {
@@ -104,18 +115,33 @@ test('rejects nonexistent packages, empty directories, and invalid package metad
   assert.match(run(['package', empty], 1).stderr, /Failed to read package.json/);
   fs.writeFileSync(path.join(empty, 'package.json'), '{"name":"empty","version":"1"}');
   assert.match(run(['package', empty], 1).stderr, /Failed to extract plugin package/);
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
 });
 
-test('packages extra files, reports the correct checksum, and refuses overwrite', async () => {
+test('removes the packaging temp directory when extraction throws', () => {
+  const root = path.dirname(plugin());
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: 'packages', version: '1.2.3' })
+  );
+  fs.rmSync(path.join(root, 'example', 'package.json'));
+  assert.match(run(['package', root], 1).stderr, /ENOENT.*package\.json/);
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
+});
+
+test('packages files and directory extras, reports the checksum, and refuses overwrite', async () => {
   const root = plugin('archive', {
     headlamp: {
       extraDist: {
         'config.json': './settings.json',
+        assets: './resources',
         'absent.txt': './missing.txt',
       },
     },
   });
   fs.writeFileSync(path.join(root, 'settings.json'), '{"enabled":true}');
+  fs.mkdirSync(path.join(root, 'resources', 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'resources', 'nested', 'icon.svg'), '<svg/>');
   const output = path.join(directory, 'archives');
   const result = run(['package', root, output]);
   const archive = path.join(output, 'example-archive-1.2.3.tar.gz');
@@ -136,6 +162,11 @@ test('packages extra files, reports the correct checksum, and refuses overwrite'
     fs.readFileSync(path.join(extracted, 'archive/main.js'), 'utf8'),
     '// archive plugin'
   );
+  assert.equal(
+    fs.readFileSync(path.join(extracted, 'archive/assets/nested/icon.svg'), 'utf8'),
+    '<svg/>'
+  );
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
   assert.match(run(['package', root, output], 1).stderr, /already exists/);
 });
 
