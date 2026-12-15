@@ -37,7 +37,7 @@ APP_VERSION ?= $(shell node -p "require('./app/package.json').version" 2>/dev/nu
 APP_NAME ?= $(shell node -p "require('./app/package.json').productName" 2>/dev/null || echo "Headlamp")
 APP_VERSION := $(APP_VERSION)
 APP_NAME := $(APP_NAME)
-export APP_VERSION APP_NAME
+export APP_VERSION APP_NAME APP_VERSION_NUM
 # The shared driver combines version metadata with caller-supplied Go flags.
 BUILD_VERSION_FLAGS := --version-metadata
 # embed build flags

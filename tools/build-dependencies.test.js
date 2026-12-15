@@ -117,6 +117,10 @@ function fixture(t) {
     path.join(root, "tools/build-backend.go"),
     path.join(directory, "tools/build-backend.go")
   );
+  fs.copyFileSync(
+    path.join(root, "backend/cmd/versioninfo.json"),
+    path.join(directory, "backend/cmd/versioninfo.json")
+  );
   fs.writeFileSync(
     path.join(directory, "app/scripts/setup-plugins.ts"),
     `
@@ -661,8 +665,10 @@ test("quoted linker values preserve backslashes and invalid settings fail explic
 test("the npm bootstrap runs on the host while building a foreign target", t => {
   const project = fixture(t);
   const bin = pathWithTools(project.directory, ["npm", "node", "go", "env", "sh", "bash"]);
+  fs.writeFileSync(path.join(project.directory, "app/package.json"), '{"version":"1.2.3"}');
   project.run("npm run backend:build", {
     PATH: bin,
+    APP_VERSION: undefined,
     GOOS: "windows",
     GOARCH: "amd64",
     GOARM64: "v9.0",
@@ -671,6 +677,10 @@ test("the npm bootstrap runs on the host while building a foreign target", t => 
   });
   project.run("cd backend && go run inspect-debug.go headlamp-server > ../debug-info");
   assert.equal(project.read("debug-info"), "true");
+  const executable = fs.readFileSync(path.join(project.directory, "backend/headlamp-server"));
+  for (const value of ["The Kubernetes Authors", "Headlamp Server", "Headlamp", "1.2.3"]) {
+    assert.ok(executable.includes(Buffer.from(`${value}\0`, "utf16le")), value);
+  }
 });
 
 test("stdlib bootstraps ignore surrounding module requirements without changing backend settings", t => {

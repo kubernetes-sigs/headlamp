@@ -17,12 +17,15 @@ limitations under the License.
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -209,18 +212,108 @@ func buildArguments(args []string, lookup func(string) (string, bool), goFlags s
 	return result, nil
 }
 
+func windowsVersion() (string, error) {
+	if version, ok := os.LookupEnv("APP_VERSION"); ok {
+		return version, nil
+	}
+	file, err := os.ReadFile(filepath.Join("..", "app", "package.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "unknown", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var app struct{ Version string }
+	if err := json.Unmarshal(file, &app); err != nil {
+		return "", err
+	}
+	return app.Version, nil
+}
+
+func numericVersionFlags(version string) []string {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return nil // versioninfo.json provides the zero fallback for prereleases.
+	}
+	var flags []string
+	for i, name := range []string{"major", "minor", "patch"} {
+		value, err := strconv.ParseUint(parts[i], 10, 16)
+		if err != nil {
+			return nil
+		}
+		number := strconv.FormatUint(value, 10)
+		flags = append(flags, "-ver-"+name, number, "-product-ver-"+name, number)
+	}
+	return flags
+}
+
+func generateWindowsVersionInfo(arch string) error {
+	version, err := windowsVersion()
+	if err != nil {
+		return err
+	}
+	numericVersion, numericOverride := os.LookupEnv("APP_VERSION_NUM")
+	if !numericOverride {
+		numericVersion = version
+	}
+	// Generate beside the destination and publish only the completed resource.
+	// Each target architecture has its own file, including in parallel builds.
+	temp, err := os.MkdirTemp("cmd", ".versioninfo-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	resource := filepath.Join(temp, "resource.syso")
+	args := []string{"run", "github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.1",
+		"-o", resource, "-file-version", version, "-product-version", version}
+	switch arch {
+	case "amd64":
+		args = append(args, "-64")
+	case "arm64":
+		args = append(args, "-64", "-arm")
+	case "arm":
+		args = append(args, "-arm")
+	case "386":
+	default:
+		return fmt.Errorf("unsupported Windows resource architecture: %s", arch)
+	}
+	args = append(args, numericVersionFlags(numericVersion)...)
+	args = append(args, filepath.Join("cmd", "versioninfo.json"))
+	generator := exec.Command("go", args...)
+	// The generator runs on the host and does not use the backend's build flags.
+	// A nonempty GOFLAGS value also supersedes flags saved with go env -w.
+	generator.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH,
+		"CGO_ENABLED=0", "GO111MODULE=on", "GOFLAGS=-mod=mod", "GOWORK=off")
+	generator.Stdout, generator.Stderr = os.Stdout, os.Stderr
+	if err := generator.Run(); err != nil {
+		return err
+	}
+	return os.Rename(resource, filepath.Join("cmd", "resource_windows_"+arch+".syso"))
+}
+
 func run() int {
-	query := exec.Command("go", "env", "-json=false", "GOFLAGS")
+	query := exec.Command("go", "env", "-json", "GOFLAGS", "GOOS", "GOARCH")
 	query.Stderr = os.Stderr
-	goFlags, err := query.Output()
+	output, err := query.Output()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Failed to read Go build settings:", err)
 		return 1
 	}
-	args, err := buildArguments(os.Args[1:], os.LookupEnv, string(goFlags))
+	var settings struct{ GOFLAGS, GOOS, GOARCH string }
+	if err := json.Unmarshal(output, &settings); err != nil {
+		fmt.Fprintln(os.Stderr, "Failed to parse Go build settings:", err)
+		return 1
+	}
+	args, err := buildArguments(os.Args[1:], os.LookupEnv, settings.GOFLAGS)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Invalid backend build flags:", err)
 		return 1
+	}
+	if settings.GOOS == "windows" {
+		if err := generateWindowsVersionInfo(settings.GOARCH); err != nil {
+			fmt.Fprintln(os.Stderr, "Failed to generate Windows publisher metadata:", err)
+			return 1
+		}
 	}
 	child := exec.Command("go", args...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
