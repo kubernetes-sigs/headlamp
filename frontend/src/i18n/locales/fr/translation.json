@@ -813,6 +813,7 @@
   "Parameters": "Paramètres",
   "No driver configuration.": "Aucune configuration de pilote.",
   "All devices": "Tous les périphériques",
+  "Alternatives": "",
   "Request": "Demande",
   "The driver is still publishing a pool. The cluster waits up to 15 seconds for it.": "",
   "Calculating availability": "",
