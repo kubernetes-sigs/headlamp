@@ -24,6 +24,7 @@ import {
   HeaderActionType,
 } from '../../../../redux/actionButtonsSlice';
 import { useTypedSelector } from '../../../../redux/hooks';
+import ActionButton from '../../ActionButton';
 import ErrorBoundary from '../../ErrorBoundary';
 import SectionHeader, { HeaderStyle } from '../../SectionHeader';
 import CopyButton from '../CopyButton';
@@ -45,6 +46,38 @@ export interface MainInfoHeaderProps<T extends KubeObject> {
   noDefaultActions?: boolean;
   /** The route or location to go to. If it's an empty string, then the "browser back" function is used. If null, no back button will be shown. */
   backLink?: string | ReturnType<typeof useLocation> | null;
+}
+
+function ActionWrapper({
+  actionObj,
+  resource,
+  Action,
+}: {
+  actionObj: HeaderAction;
+  resource: any;
+  Action: any;
+}) {
+  const PropsAction = React.useMemo(
+    () =>
+      function PropsAction({ item }: { item: any }) {
+        const actionResult = Action({ item });
+        if (
+          actionResult !== null &&
+          typeof actionResult === 'object' &&
+          !isValidElement(actionResult)
+        ) {
+          return <ActionButton {...actionResult} />;
+        }
+        return null;
+      },
+    [Action]
+  );
+
+  if (actionObj.isLegacy === false) {
+    return <PropsAction item={resource} />;
+  }
+
+  return <Action item={resource} />;
 }
 
 export function MainInfoHeader<T extends KubeObject>(props: MainInfoHeaderProps<T>) {
@@ -86,7 +119,7 @@ export function MainInfoHeader<T extends KubeObject>(props: MainInfoHeaderProps<
     } else if (typeof Action === 'function' && resource) {
       return (
         <ErrorBoundary>
-          <Action item={resource} />
+          <ActionWrapper actionObj={headerAction} resource={resource} Action={Action} />
         </ErrorBoundary>
       );
     }
