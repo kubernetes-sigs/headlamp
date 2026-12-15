@@ -68,6 +68,10 @@ export interface AdminSettingsState {
   sources: Record<string, SettingsSource[]>;
   /** Cluster settings keyed by cluster name, fetched from cluster resources. */
   clusterSettings: Record<string, any>;
+  /** Clusters whose configured sources have completed successfully at least once. */
+  clusterSettingsReady: Record<string, boolean>;
+  /** Changes whenever cluster settings readiness must be re-established. */
+  clusterSettingsRevision: number;
 }
 
 /** State used until the backend config (and so the admin settings) has been loaded. */
@@ -78,6 +82,8 @@ export const initialAdminSettingsState: AdminSettingsState = {
   clusterDefined: {},
   sources: {},
   clusterSettings: {},
+  clusterSettingsReady: {},
+  clusterSettingsRevision: 0,
 };
 
 const adminSettingsSlice = createSlice({
@@ -92,7 +98,7 @@ const adminSettingsSlice = createSlice({
     setAdminSettings(
       state,
       action: PayloadAction<{
-        defaults: Record<string, any>;
+        defaults: Record<string, any> | null;
         display: Record<string, DisplayMode>;
         clusterDefinedSettings: any;
         clusterDefined: Record<string, string[]>;
@@ -104,6 +110,8 @@ const adminSettingsSlice = createSlice({
       state.clusterDefinedSettings = action.payload.clusterDefinedSettings;
       state.clusterDefined = action.payload.clusterDefined;
       state.sources = action.payload.sources ?? {};
+      state.clusterSettingsReady = {};
+      state.clusterSettingsRevision++;
     },
     /**
      * Stores the settings fetched from the clusters' own ConfigMaps/Secrets,
@@ -113,19 +121,33 @@ const adminSettingsSlice = createSlice({
     setClusterSettings(state, action: PayloadAction<Record<string, any>>) {
       state.clusterSettings = action.payload;
     },
+    markClusterSettingsReady(state, action: PayloadAction<string[]>) {
+      for (const cluster of action.payload) {
+        state.clusterSettingsReady = {
+          ...state.clusterSettingsReady,
+          [cluster]: true,
+        };
+      }
+    },
     clearClusterSettings(state, action: PayloadAction<string | undefined>) {
       if (action.payload === undefined) {
         state.clusterSettings = {};
+        state.clusterSettingsReady = {};
         return;
       }
 
       delete state.clusterSettings[action.payload];
+      delete state.clusterSettingsReady[action.payload];
     },
   },
 });
 
-export const { clearClusterSettings, setAdminSettings, setClusterSettings } =
-  adminSettingsSlice.actions;
+export const {
+  clearClusterSettings,
+  markClusterSettingsReady,
+  setAdminSettings,
+  setClusterSettings,
+} = adminSettingsSlice.actions;
 
 /** Reducer for the `adminSettings` slice of the store. */
 

@@ -72,6 +72,8 @@
     "@xterm/addon-search": "^0.15.0",
     "@xterm/xterm": "^5.5.0",
     "@xyflow/react": "^12.2.0",
+    "ajv": "^8.18.0",
+    "ajv-formats": "^3.0.1",
     "cronstrue": "^2.50.0",
     "elkjs": "^0.9.3",
     "env-paths": "^2.2.1",
