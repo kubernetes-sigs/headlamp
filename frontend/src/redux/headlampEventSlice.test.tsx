@@ -15,7 +15,14 @@
  */
 
 import { configureStore } from '@reduxjs/toolkit';
-import eventCallbackReducer, { addEventCallback, eventAction } from './headlampEventSlice';
+import { act, renderHook } from '@testing-library/react';
+import { recordHeadlampEvents, TestContext } from '../test';
+import eventCallbackReducer, {
+  addEventCallback,
+  eventAction,
+  HeadlampEventType,
+  useEventCallback,
+} from './headlampEventSlice';
 import { listenerMiddleware } from './headlampEventSlice';
 
 function getStore() {
@@ -80,6 +87,45 @@ describe('eventsSlice', () => {
       );
 
       expect(callbackResponses).toEqual([0, 1]);
+    });
+  });
+
+  describe('useEventCallback', () => {
+    it('keeps the same callback across renders and dispatches list view events', () => {
+      const events = recordHeadlampEvents();
+      const { result, rerender } = renderHook(() => useEventCallback(HeadlampEventType.LIST_VIEW), {
+        wrapper: TestContext,
+      });
+
+      const firstCallback = result.current;
+      rerender();
+
+      expect(result.current).toBe(firstCallback);
+
+      act(() => {
+        result.current({ resources: [], resourceKind: 'Pod' });
+      });
+      expect(events).toContainEqual({
+        type: HeadlampEventType.LIST_VIEW,
+        data: { resources: [], resourceKind: 'Pod' },
+      });
+    });
+
+    it('keeps the same untyped callback across renders', () => {
+      const events = recordHeadlampEvents();
+      const { result, rerender } = renderHook(() => useEventCallback(), {
+        wrapper: TestContext,
+      });
+
+      const firstCallback = result.current;
+      rerender();
+
+      expect(result.current).toBe(firstCallback);
+
+      act(() => {
+        result.current({ type: 'custom-event', data: { id: 1 } });
+      });
+      expect(events).toContainEqual({ type: 'custom-event', data: { id: 1 } });
     });
   });
 });
