@@ -249,7 +249,7 @@ jobs:
         E2E_CONTAINER=$(docker create --entrypoint=/bin/sh ghcr.io/headlamp-k8s/headlamp:latest -c true)
         docker cp "${E2E_CONTAINER}:/headlamp/headlamp-server" "${E2E_BACKEND}"
         docker rm "${E2E_CONTAINER}"
-        export HEADLAMP_HELM_E2E_BACKEND="${E2E_BACKEND}"
+        export HEADLAMP_E2E_BACKEND="${E2E_BACKEND}"
         trap 'rm -f "${E2E_BACKEND}"' EXIT
         cd e2e-tests
         npm ci
