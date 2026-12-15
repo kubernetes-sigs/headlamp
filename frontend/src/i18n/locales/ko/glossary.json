@@ -179,6 +179,7 @@
   "Node Pool": "노드 풀",
   "Pod CIDR": "파드 CIDR",
   "Allocatable": "할당 가능",
+  "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
   "Uptime": "업타임",
   "Resource Allocation": "리소스 할당",
   "Total limits may be over 100 percent, i.e., overcommitted.": "제한 합계는 100%를 넘을 수 있습니다(오버커밋).",

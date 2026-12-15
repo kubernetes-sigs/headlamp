@@ -179,6 +179,7 @@
   "Node Pool": "Pool de nœuds",
   "Pod CIDR": "CIDR du pod",
   "Allocatable": "Allouable",
+  "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",
   "Uptime": "Temps de fonctionnement",
   "Resource Allocation": "Allocation des ressources",
   "Total limits may be over 100 percent, i.e., overcommitted.": "Le total des limites peut dépasser 100 %, ce qui correspond à une surallocation.",
