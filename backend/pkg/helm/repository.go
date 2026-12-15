@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"sigs.k8s.io/yaml"
 
@@ -58,6 +59,7 @@ const (
 	maxDynamicRepositoryTotalBytes   int64       = 32 << 20
 	maxDynamicRepositoryConfigBytes  int64       = 256 << 10
 	maxRepositoryRequestBytes        int64       = 64 << 10
+	maxRepositoryTLSFileSize         int64       = 1 << 20
 	maxConcurrentRepositorySnapshots             = 8
 	defaultRepositoryDownloadTimeout             = 30 * time.Second
 	repositorySnapshotPrefix                     = ".helm-read-snapshot-"
@@ -1042,7 +1044,11 @@ func repositoryDownloadTLSConfig(entry *repo.Entry, existing *tls.Config) (*tls.
 	}
 
 	if entry.CAFile != "" {
-		pem, err := os.ReadFile(entry.CAFile)
+		pem, err := kubeconfig.ReadBoundedRegularFile(
+			entry.CAFile,
+			maxRepositoryTLSFileSize,
+			"repository CA",
+		)
 		if err != nil {
 			return nil, fmt.Errorf("read repository CA file: %w", err)
 		}
@@ -1056,9 +1062,9 @@ func repositoryDownloadTLSConfig(entry *repo.Entry, existing *tls.Config) (*tls.
 	}
 
 	if entry.CertFile != "" || entry.KeyFile != "" {
-		certificate, err := tls.LoadX509KeyPair(entry.CertFile, entry.KeyFile)
+		certificate, err := loadRepositoryClientCertificate(entry.CertFile, entry.KeyFile)
 		if err != nil {
-			return nil, fmt.Errorf("load repository client certificate: %w", err)
+			return nil, err
 		}
 
 		tlsConfig.Certificates = append(tlsConfig.Certificates, certificate)
@@ -1067,6 +1073,35 @@ func repositoryDownloadTLSConfig(entry *repo.Entry, existing *tls.Config) (*tls.
 	tlsConfig.InsecureSkipVerify = entry.InsecureSkipTLSverify
 
 	return tlsConfig, nil
+}
+
+// loadRepositoryClientCertificate loads a bounded mutual-TLS keypair without
+// blocking on Unix special files or buffering oversized credential files.
+func loadRepositoryClientCertificate(certFile, keyFile string) (tls.Certificate, error) {
+	certPEM, err := kubeconfig.ReadBoundedRegularFile(
+		certFile,
+		maxRepositoryTLSFileSize,
+		"repository client certificate",
+	)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load repository client certificate: %w", err)
+	}
+
+	keyPEM, err := kubeconfig.ReadBoundedRegularFile(
+		keyFile,
+		maxRepositoryTLSFileSize,
+		"repository client key",
+	)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load repository client certificate: %w", err)
+	}
+
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load repository client certificate: %w", err)
+	}
+
+	return certificate, nil
 }
 
 // refreshDependencyRepositoryIndexes prepares all indexes required by one chart
