@@ -14,7 +14,54 @@
  * limitations under the License.
  */
 
+import type { ConfigState } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
+import type { Cluster } from './cluster';
+
+type ClusterConfigSource = 'unresolved' | 'stateless' | 'server' | 'fallback';
+
+/**
+ * Resolves the selected cluster config and the auth query key consumers use.
+ *
+ * @param cluster - Selected cluster name, or null when no cluster is selected.
+ * @param config - Current configuration state.
+ * @param allClusters - Merged cluster config used as the final fallback.
+ * @returns The resolved config, its source, and a stable React Query key.
+ */
+export function getClusterAuthQueryState(
+  cluster: string | null,
+  config: ConfigState,
+  allClusters: ConfigState['allClusters'] = config.allClusters
+) {
+  let clusterConfig: Cluster | undefined;
+  let source: ClusterConfigSource = 'unresolved';
+  const fallbackClusters = allClusters ?? config.allClusters;
+
+  if (cluster) {
+    if (config.statelessClusters?.[cluster]) {
+      clusterConfig = config.statelessClusters[cluster];
+      source = 'stateless';
+    } else if (config.clusters?.[cluster]) {
+      clusterConfig = config.clusters[cluster];
+      source = 'server';
+    } else if (fallbackClusters?.[cluster]) {
+      clusterConfig = fallbackClusters[cluster];
+      source = 'fallback';
+    }
+  }
+
+  return {
+    clusterConfig,
+    source,
+    queryKey: [
+      'auth',
+      cluster,
+      source,
+      clusterConfig?.auth_type ?? '',
+      clusterConfig?.server ?? '',
+    ] as const,
+  };
+}
 
 /**
  * @returns Auth type of the cluster, or an empty string if the cluster is not found.
@@ -23,13 +70,13 @@ import store from '../../redux/stores/store';
  * @param cluster - Name of the cluster.
  */
 export function getClusterAuthType(cluster: string): string {
-  const state = store.getState();
-  const config = state.config;
-  const clusterConfig =
-    config?.statelessClusters?.[cluster] ??
-    config?.clusters?.[cluster] ??
-    config?.allClusters?.[cluster];
-  return clusterConfig?.auth_type || '';
+  return getClusterConfig(cluster)?.auth_type || '';
+}
+
+/** Resolve the selected entry without treating missing config as a known empty auth type. */
+export function getClusterConfig(cluster: string): Cluster | undefined {
+  const config = store.getState().config;
+  return getClusterAuthQueryState(cluster, config).clusterConfig;
 }
 
 /** Provider logout is limited to server-owned contexts, not user-scoped stateless contexts. */

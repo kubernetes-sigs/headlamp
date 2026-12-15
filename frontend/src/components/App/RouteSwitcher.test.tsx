@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
+import { setRoute } from '../../redux/routesSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 
@@ -97,6 +99,167 @@ describe('RouteSwitcher', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  describe('AuthRoute selected config lifecycle', () => {
+    let client: QueryClient;
+    const config = (auth_type = 'oidc', server = 'https://one.example', useToken = false) => ({
+      sample: { name: 'sample', auth_type, server, useToken },
+    });
+    function deferred() {
+      return Promise.withResolvers<unknown>();
+    }
+    function replace(clusters: ReturnType<typeof config> | null, stateless = false) {
+      act(() =>
+        store.dispatch(
+          stateless ? setStatelessConfig({ statelessClusters: clusters }) : setConfig({ clusters })
+        )
+      );
+    }
+    beforeEach(() => {
+      client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 180_000 } },
+      });
+      vi.mocked(useCluster).mockReturnValue('sample');
+      vi.mocked(getCluster).mockReturnValue('sample');
+      vi.mocked(testAuthWithRetry).mockReset().mockResolvedValue({ current: true });
+      store.dispatch(setConfig({ clusters: config() }));
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      store.dispatch(
+        setRoute({
+          path: '/protected',
+          name: 'Protected test',
+          sidebar: null,
+          component: () => <div>Protected content</div>,
+        })
+      );
+      sessionStorage.clear();
+    });
+    afterEach(() => {
+      cleanup();
+      client.clear();
+      vi.mocked(useCluster).mockReturnValue(null);
+    });
+
+    function mount(fetchConfig?: () => Promise<unknown>) {
+      function FetchConfig() {
+        useQuery({ queryKey: ['cluster-fetch'], queryFn: fetchConfig!, retry: false });
+        return null;
+      }
+      return render(
+        <Provider store={store}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={['/c/sample/protected']}>
+              <CurrentPath />
+              {fetchConfig && <FetchConfig />}
+              <Switch>
+                <Route exact path="/">
+                  <div>Login page</div>
+                </Route>
+                <Route>
+                  <RouteSwitcher requiresToken={() => false} />
+                </Route>
+              </Switch>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </Provider>
+      );
+    }
+
+    it.each(['auth', 'server', 'source'])(
+      '%s replacement invalidates old success and late work',
+      async changed => {
+        mount();
+        await screen.findByText('Protected content');
+        const finishes: ReturnType<typeof deferred>[] = [];
+        vi.mocked(testAuthWithRetry).mockImplementation(() => {
+          const pending = deferred();
+          finishes.push(pending);
+          return pending.promise;
+        });
+        void client.refetchQueries({ queryKey: ['auth'] });
+        await waitFor(() => expect(finishes).toHaveLength(1));
+        sessionStorage.setItem('oidc-login-attempted.sample', 'true');
+        const replacements: Record<string, ReturnType<typeof config>> = {
+          auth: config(''),
+          server: config('oidc', 'https://two.example'),
+          source: config(),
+        };
+        replace(replacements[changed], changed === 'source');
+        await waitFor(() => expect(finishes).toHaveLength(2));
+        expect(screen.queryByText('Protected content')).not.toBeInTheDocument();
+        await act(async () => finishes[0].resolve({ old: true }));
+        expect(screen.queryByText('Protected content')).not.toBeInTheDocument();
+        expect(sessionStorage.getItem('oidc-login-attempted.sample')).toBe('true');
+        await act(async () => finishes[1].resolve({ current: true }));
+        await screen.findByText('Protected content');
+        expect(sessionStorage.getItem('oidc-login-attempted.sample')).toBe(
+          changed === 'auth' ? 'true' : null
+        );
+      }
+    );
+
+    it('equal polls, unrelated entries and useToken changes do not churn auth', async () => {
+      mount();
+      await screen.findByText('Protected content');
+      const keys = () =>
+        client
+          .getQueryCache()
+          .findAll({ queryKey: ['auth'] })
+          .map(query => query.queryHash);
+      const originalKeys = keys();
+      replace(config());
+      replace({ ...config(), other: { name: 'other' } } as ReturnType<typeof config>);
+      replace(config('oidc', 'https://one.example', true));
+      await act(async () => {});
+      expect(keys()).toEqual(originalKeys);
+      expect(testAuthWithRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+      'server-null readiness distinguishes resolved stateless from pending parse (%s)',
+      async ready => {
+        replace(null);
+        if (ready) replace(config(), true);
+        const parsing = deferred();
+        mount(() => parsing.promise);
+        if (!ready) {
+          await act(async () => {});
+          expect(testAuthWithRetry).not.toHaveBeenCalled();
+          expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+          act(() => store.dispatch(setStatelessConfig({ statelessClusters: config() })));
+          await act(async () => {
+            parsing.resolve({});
+          });
+        }
+        await screen.findByText('Protected content');
+        expect(testAuthWithRetry).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('failed config settles via ordinary 503 routing, preserves attempt and recovers', async () => {
+      store.dispatch(setConfig({ clusters: null }));
+      sessionStorage.setItem('oidc-login-attempted.sample', 'true');
+      const loading = deferred();
+      vi.mocked(testAuthWithRetry).mockRejectedValueOnce(
+        Object.assign(new Error('Unavailable'), { status: 503 })
+      );
+      const first = mount(() => loading.promise);
+      await act(async () => {});
+      expect(testAuthWithRetry).not.toHaveBeenCalled();
+      await act(async () => {
+        loading.reject(new Error('parse failed'));
+      });
+      await waitFor(() => expect(testAuthWithRetry).toHaveBeenCalledTimes(1));
+      await screen.findByText('Login page');
+      expect(sessionStorage.getItem('oidc-login-attempted.sample')).toBe('true');
+      first.unmount();
+      act(() => store.dispatch(setConfig({ clusters: config() })));
+      mount();
+      await screen.findByText('Protected content');
+      expect(testAuthWithRetry).toHaveBeenCalledTimes(2);
+      expect(sessionStorage.getItem('oidc-login-attempted.sample')).toBeNull();
+    });
   });
 
   it('does not throw when rendering with no cluster set', () => {
