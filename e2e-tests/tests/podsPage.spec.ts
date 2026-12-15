@@ -51,6 +51,10 @@ function makePod(name: string, resourceVersion: string) {
 }
 
 test('loads the next page of pods', async ({ page }) => {
+  // The mocked list uses a synthetic snapshot. Keep live watches from expiring it
+  // and refetching the first page before the assertions can inspect pagination.
+  await page.routeWebSocket(/.*/, () => {});
+
   const headlampPage = new HeadlampPage(page);
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
 
