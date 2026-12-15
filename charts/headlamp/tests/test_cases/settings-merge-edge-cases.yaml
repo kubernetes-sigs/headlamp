@@ -5,7 +5,7 @@ config:
   settings:
     defaults:
       plugins:
-        example-plugin: null
+        example-plugin: {}
 pluginsManager:
   enabled: true
   config:
