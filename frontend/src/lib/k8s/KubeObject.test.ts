@@ -265,8 +265,10 @@ describe('KubeObject', () => {
     it('wraps a get response and forwards request errors and cancellation', async () => {
       const cancel = vi.fn();
       const onError = vi.fn();
-      vi.mocked(endpoint.get).mockImplementation(async (_namespace, _name, onGet) => {
+      const failure = new ApiError('server error');
+      vi.mocked(endpoint.get).mockImplementation(async (_namespace, _name, onGet, onFail) => {
         onGet(data);
+        onFail(failure, cancel);
         return cancel;
       });
       const onGet = vi.fn();
@@ -277,11 +279,12 @@ describe('KubeObject', () => {
         'apps',
         'sample',
         expect.any(Function),
-        onError,
+        expect.any(Function),
         undefined,
         'east'
       );
       expect(onGet).toHaveBeenCalledWith(expect.objectContaining({ jsonData: data }));
+      expect(onError).toHaveBeenCalledWith(failure, cancel);
     });
 
     it('refetches a get only when the requested object or query changes', async () => {
@@ -294,11 +297,11 @@ describe('KubeObject', () => {
       vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
         actualUseConnectApi.current(calls, deps)
       );
-      const initialProps = {
-        name: 'n1',
-        namespace: 'a',
-        opts: { cluster: 'east', queryParams: { limit: 5 } as QueryParameters },
-      };
+      const initialProps: {
+        name: string;
+        namespace: string;
+        opts?: { cluster: string; queryParams: QueryParameters };
+      } = { name: 'n1', namespace: 'a', opts: { cluster: 'east', queryParams: { limit: 5 } } };
       const { rerender } = renderHook(
         ({ name, namespace, opts }) => Widget.useApiGet(vi.fn(), name, namespace, undefined, opts),
         { initialProps, wrapper: MemoryRouter }
@@ -310,8 +313,9 @@ describe('KubeObject', () => {
       const changes = [
         { ...initialProps, name: 'n2' },
         { ...initialProps, name: 'n2', namespace: 'b' },
-        { name: 'n2', namespace: 'b', opts: { ...initialProps.opts, cluster: 'west' } },
+        { name: 'n2', namespace: 'b', opts: { cluster: 'west', queryParams: { limit: 5 } } },
         { name: 'n2', namespace: 'b', opts: { cluster: 'west', queryParams: { limit: 10 } } },
+        { name: 'n2', namespace: 'b', opts: undefined },
       ];
       for (const props of changes) {
         rerender(props);
@@ -323,16 +327,55 @@ describe('KubeObject', () => {
         ['b', 'n2'],
         ['b', 'n2'],
         ['b', 'n2'],
+        ['b', 'n2'],
       ]);
-      expect(vi.mocked(endpoint.get).mock.calls.map(call => call[5])).toEqual([
-        'east',
-        'east',
-        'east',
-        'west',
-        'west',
+      expect(vi.mocked(endpoint.get).mock.calls.map(call => call.slice(4))).toEqual([
+        [{ limit: 5 }, 'east'],
+        [{ limit: 5 }, 'east'],
+        [{ limit: 5 }, 'east'],
+        [{ limit: 5 }, 'west'],
+        [{ limit: 10 }, 'west'],
+        [undefined, undefined],
       ]);
-      await waitFor(() => expect(cancels.slice(0, 4).every(c => c.mock.calls.length)).toBe(true));
-      expect(cancels[4]).not.toHaveBeenCalled();
+      await waitFor(() => expect(cancels.slice(0, 5).every(c => c.mock.calls.length)).toBe(true));
+      expect(cancels[5]).not.toHaveBeenCalled();
+    });
+
+    it('drops get callbacks from a superseded or unmounted request', async () => {
+      const requests: Array<{ onGet: (obj: any) => void; onFail: (err: ApiError) => void }> = [];
+      vi.mocked(endpoint.get).mockImplementation(async (_namespace, _name, onGet, onFail) => {
+        requests.push({ onGet, onFail });
+        return () => {};
+      });
+      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
+        actualUseConnectApi.current(calls, deps)
+      );
+      const firstOnGet = vi.fn();
+      const latestOnGet = vi.fn();
+      const onError = vi.fn();
+      const failure = new ApiError('not found');
+      const { rerender, unmount } = renderHook(
+        ({ name, onGet }) => Widget.useApiGet(onGet, name, 'apps', onError),
+        { initialProps: { name: 'n1', onGet: firstOnGet }, wrapper: MemoryRouter }
+      );
+
+      rerender({ name: 'n2', onGet: firstOnGet });
+      requests[0].onGet(data);
+      requests[0].onFail(failure);
+      expect(firstOnGet).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+
+      rerender({ name: 'n2', onGet: latestOnGet });
+      requests[1].onGet(data);
+      expect(firstOnGet).not.toHaveBeenCalled();
+      expect(latestOnGet).toHaveBeenCalledWith(expect.objectContaining({ jsonData: data }));
+
+      unmount();
+      requests[1].onGet(data);
+      requests[1].onFail(failure);
+      expect(latestOnGet).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+      expect(endpoint.get).toHaveBeenCalledTimes(2);
     });
 
     it('sets background propagation and immediate deletion for a forced Job deletion', () => {

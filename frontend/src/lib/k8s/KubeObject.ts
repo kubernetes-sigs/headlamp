@@ -870,13 +870,41 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       cluster?: string;
     }
   ) {
-    // We do the type conversion here because we want to be able to use hooks that may not have
-    // the exact signature as get callbacks.
-    const getCallback = onGet as (item: K) => void;
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const callbacks = React.useRef({ onGet, onError });
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const requestId = React.useRef(0);
+
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    React.useLayoutEffect(() => {
+      callbacks.current = { onGet, onError };
+    });
+
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    React.useEffect(
+      () => () => {
+        requestId.current++;
+      },
+      []
+    );
+
+    const request = () => {
+      const id = ++requestId.current;
+      const isCurrent = () => id === requestId.current;
+      return this.apiGet(
+        (item: K) => isCurrent() && callbacks.current.onGet(item),
+        name,
+        namespace,
+        (...args: Parameters<NonNullable<typeof onError>>) =>
+          isCurrent() && callbacks.current.onError?.(...args),
+        opts
+      )();
+    };
+
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useConnectApi(
-      [this.apiGet(getCallback, name, namespace, onError, opts)],
-      [name, namespace, opts?.cluster, asQuery(opts?.queryParams)]
+      [request],
+      [name, namespace, opts?.cluster, asQuery(opts?.queryParams ?? undefined)]
     );
   }
 
