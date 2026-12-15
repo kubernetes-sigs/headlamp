@@ -16,7 +16,10 @@
 
 import { render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { storeClusterSettings } from '../../helpers/clusterSettings';
 import { Channel } from '../../lib/k8s/useTerminalStream';
+import store from '../../redux/stores/store';
+import { initialAdminSettingsState, setAdminSettings } from '../../settings/adminSettingsSlice';
 import { TestContext } from '../../test';
 import { NodeShellTerminal } from './NodeShellTerminal';
 
@@ -105,6 +108,8 @@ const fakeNode = {
 describe('NodeShellTerminal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
     terminalHookArgsRef.current = null;
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
@@ -113,6 +118,8 @@ describe('NodeShellTerminal', () => {
   });
 
   afterEach(() => {
+    localStorage.clear();
+    store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -158,6 +165,175 @@ describe('NodeShellTerminal', () => {
     );
     expect(res.stream).toBe(mockStream.mock.results[0].value);
   });
+
+  it('uses distributed defaults for debugger pod namespace, image, and attach URL', async () => {
+    store.dispatch(
+      setAdminSettings({
+        ...initialAdminSettingsState,
+        defaults: {
+          clusters: {
+            '*': {
+              nodeShellTerminal: {
+                namespace: 'ops-debug',
+                linuxImage: 'ghcr.io/example/node-debug:1.0',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const onData = vi.fn();
+    await terminalHookArgsRef.current.connectStream(onData);
+
+    expect(mockApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'Pod',
+        metadata: expect.objectContaining({ namespace: 'ops-debug' }),
+        spec: expect.objectContaining({
+          nodeName: 'worker-1',
+          containers: [
+            expect.objectContaining({
+              image: 'ghcr.io/example/node-debug:1.0',
+            }),
+          ],
+        }),
+      }),
+      'test-cluster'
+    );
+    expect(mockStream).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\/api\/v1\/namespaces\/ops-debug\/pods\/node-debugger-worker-1-.*\/attach/
+      ),
+      onData,
+      expect.objectContaining({ cluster: 'test-cluster', isJson: false })
+    );
+  });
+
+  it('allows local overrides when distributed settings use normal display mode', async () => {
+    store.dispatch(
+      setAdminSettings({
+        ...initialAdminSettingsState,
+        defaults: {
+          clusters: {
+            '*': {
+              nodeShellTerminal: {
+                namespace: 'ops-debug',
+                linuxImage: 'ghcr.io/example/node-debug:1.0',
+              },
+            },
+          },
+        },
+        display: {
+          'clusters.*.nodeShellTerminal.namespace': 'normal',
+          'clusters.*.nodeShellTerminal.linuxImage': 'normal',
+        },
+      })
+    );
+    storeClusterSettings('test-cluster', {
+      nodeShellTerminal: {
+        namespace: 'local-debug-ns',
+        linuxImage: 'local/node-debug:2.0',
+      },
+    });
+
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const onData = vi.fn();
+    await terminalHookArgsRef.current.connectStream(onData);
+
+    expect(mockApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ namespace: 'local-debug-ns' }),
+        spec: expect.objectContaining({
+          containers: [
+            expect.objectContaining({
+              image: 'local/node-debug:2.0',
+            }),
+          ],
+        }),
+      }),
+      'test-cluster'
+    );
+    expect(mockStream).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\/api\/v1\/namespaces\/local-debug-ns\/pods\/node-debugger-worker-1-.*\/attach/
+      ),
+      onData,
+      expect.objectContaining({ cluster: 'test-cluster', isJson: false })
+    );
+  });
+
+  it.each(['disabled', 'hidden'] as const)(
+    'ignores conflicting local overrides when distributed settings are %s',
+    async mode => {
+      store.dispatch(
+        setAdminSettings({
+          ...initialAdminSettingsState,
+          defaults: {
+            clusters: {
+              '*': {
+                nodeShellTerminal: {
+                  namespace: 'enforced-ns',
+                  linuxImage: 'ghcr.io/example/enforced:1.0',
+                },
+              },
+            },
+          },
+          display: {
+            'clusters.*.nodeShellTerminal.namespace': mode,
+            'clusters.*.nodeShellTerminal.linuxImage': mode,
+          },
+        })
+      );
+      storeClusterSettings('test-cluster', {
+        nodeShellTerminal: {
+          namespace: 'local-override-ns',
+          linuxImage: 'local/override:9.9',
+        },
+      });
+
+      render(
+        <TestContext>
+          <NodeShellTerminal item={fakeNode} />
+        </TestContext>
+      );
+
+      const onData = vi.fn();
+      await terminalHookArgsRef.current.connectStream(onData);
+
+      expect(mockApply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ namespace: 'enforced-ns' }),
+          spec: expect.objectContaining({
+            containers: [
+              expect.objectContaining({
+                image: 'ghcr.io/example/enforced:1.0',
+              }),
+            ],
+          }),
+        }),
+        'test-cluster'
+      );
+      expect(mockStream).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\/api\/v1\/namespaces\/enforced-ns\/pods\/node-debugger-worker-1-.*\/attach/
+        ),
+        onData,
+        expect.objectContaining({ cluster: 'test-cluster', isJson: false })
+      );
+    }
+  );
 
   it('handles pod creation error (Error and non-Error) in connectStream', async () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});

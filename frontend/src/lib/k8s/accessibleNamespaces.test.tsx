@@ -30,7 +30,7 @@ import {
 } from '../../helpers/clusterSettings';
 import { setConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
-import { setClusterSettings } from '../../settings/adminSettingsSlice';
+import { setAdminSettings, setClusterSettings } from '../../settings/adminSettingsSlice';
 import { TestContext } from '../../test';
 import {
   IDENTITY_RESET_CHANNEL,
@@ -41,6 +41,7 @@ import {
 import {
   ACCESSIBLE_NAMESPACES_REFRESH_MS,
   accessibleNamespacesQueryOptions,
+  shouldDiscoverNamespaces,
   useAccessibleNamespaces,
 } from './accessibleNamespaces';
 import { ApiError } from './api/v2/ApiError';
@@ -554,5 +555,74 @@ describe('AllowedNamespacesSelectorGate with namespace discovery', () => {
 
     expect(screen.getByText(/allowed:/)).toBeInTheDocument();
     expect(mockClusterFetch).not.toHaveBeenCalled();
+  });
+
+  it('runs discovery when a disabled admin setting overrides a local allow-list with empty', async () => {
+    storeClusterSettings('prod', {
+      allowedNamespaces: ['ignored-local'],
+      allowedNamespacesSelector: 'env=ignored',
+    });
+    const adminOverride = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespaces: [],
+            allowedNamespacesSelector: '',
+          },
+        },
+      },
+      display: {
+        'clusters.*.allowedNamespaces': 'disabled' as const,
+        'clusters.*.allowedNamespacesSelector': 'hidden' as const,
+      },
+      clusterDefinedSettings: {},
+      clusterDefined: {},
+      sources: {},
+    };
+    store.dispatch(setAdminSettings(adminOverride));
+    respond({ status: 'restricted', namespaces: ['discovered-ns'] });
+
+    expect(shouldDiscoverNamespaces('prod', true, adminOverride)).toBe(true);
+    // Already-discovered namespaces must not be treated as explicit configuration.
+    setDiscoveredNamespaces('prod', ['discovered-ns']);
+    expect(shouldDiscoverNamespaces('prod', true, adminOverride)).toBe(true);
+
+    setDiscoveredNamespaces('prod', null);
+    const { result } = renderHook(() => useAccessibleNamespaces('prod'), {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() => expect(result.current.namespaces).toEqual(['discovered-ns']));
+    expect(mockClusterFetch).toHaveBeenCalledWith('accessible-namespaces', { cluster: 'prod' });
+
+    // Clean up adminSettings for subsequent tests.
+    store.dispatch(
+      setAdminSettings({
+        defaults: {},
+        display: {},
+        clusterDefinedSettings: {},
+        clusterDefined: {},
+        sources: {},
+      })
+    );
+  });
+
+  it('skips discovery when admin settings configure allowedNamespaces or selector', () => {
+    const adminWithNamespaces = {
+      defaults: { clusters: { '*': { allowedNamespaces: ['admin-ns'] } } },
+      display: {},
+      clusterDefinedSettings: {},
+      clusterDefined: {},
+      sources: {},
+    };
+    expect(shouldDiscoverNamespaces('prod', true, adminWithNamespaces)).toBe(false);
+
+    const adminWithSelector = {
+      defaults: { clusters: { '*': { allowedNamespacesSelector: 'team=platform' } } },
+      display: {},
+      clusterDefinedSettings: {},
+      clusterDefined: {},
+      sources: {},
+    };
+    expect(shouldDiscoverNamespaces('prod', true, adminWithSelector)).toBe(false);
   });
 });

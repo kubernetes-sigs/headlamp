@@ -50,15 +50,19 @@ export default function NodeShellSettings(props: SettingsProps) {
 
   const adminLinuxImage = useSetting<string>('clusters.*.nodeShellTerminal.linuxImage', cluster);
   const adminIsEnabled = useSetting<boolean>('clusters.*.nodeShellTerminal.isEnabled', cluster);
+  const adminNamespace = useSetting<string>('clusters.*.nodeShellTerminal.namespace', cluster);
 
-  const namespace = clusterSettings.nodeShellTerminal?.namespace ?? '';
   // When a setting is admin-managed (disabled or hidden) the admin value is
   // forced; otherwise the user's cluster setting wins, falling back to the
   // admin-provided default.
+  const namespace =
+    adminNamespace.disabled || adminNamespace.hidden
+      ? adminNamespace.value ?? ''
+      : clusterSettings.nodeShellTerminal?.namespace || adminNamespace.value || '';
   const image =
     adminLinuxImage.disabled || adminLinuxImage.hidden
       ? adminLinuxImage.value ?? ''
-      : clusterSettings.nodeShellTerminal?.linuxImage ?? adminLinuxImage.value ?? '';
+      : clusterSettings.nodeShellTerminal?.linuxImage || adminLinuxImage.value || '';
   const isEnabled =
     adminIsEnabled.disabled || adminIsEnabled.hidden
       ? adminIsEnabled.value ?? true
@@ -67,7 +71,12 @@ export default function NodeShellSettings(props: SettingsProps) {
   const [namespaceInput, setNamespaceInput] = React.useState(namespace);
   React.useEffect(() => {
     setNamespaceInput(namespace);
-  }, [namespace]);
+  }, [namespace, cluster, adminNamespace.disabled, adminNamespace.hidden]);
+
+  const [imageInput, setImageInput] = React.useState(image);
+  React.useEffect(() => {
+    setImageInput(image);
+  }, [image, cluster, adminLinuxImage.disabled, adminLinuxImage.hidden]);
 
   const isValidNamespace = isValidNamespaceFormat(namespaceInput);
   const invalidNamespaceMessage = t(
@@ -106,9 +115,18 @@ export default function NodeShellSettings(props: SettingsProps) {
               <TextField
                 onChange={event => {
                   const value = event.target.value.replace(/\s/g, '');
-                  updateNodeShell({ linuxImage: value });
+                  setImageInput(value);
+                  if (value !== '') {
+                    updateNodeShell({ linuxImage: value });
+                  }
                 }}
-                value={image}
+                onBlur={() => {
+                  if (imageInput === '') {
+                    updateNodeShell({ linuxImage: '' });
+                    setImageInput(adminLinuxImage.value || '');
+                  }
+                }}
+                value={imageInput}
                 disabled={adminLinuxImage.disabled}
                 placeholder={defaultNodeShellImage}
                 helperText={t(
@@ -127,6 +145,7 @@ export default function NodeShellSettings(props: SettingsProps) {
           },
           {
             name: 'Namespace',
+            hide: adminNamespace.hidden,
             value: (
               <TextField
                 onChange={event => {
@@ -137,6 +156,7 @@ export default function NodeShellSettings(props: SettingsProps) {
                   }
                 }}
                 value={namespaceInput}
+                disabled={adminNamespace.disabled}
                 placeholder={defaultNodeShellNamespace}
                 error={!isValidNamespace}
                 helperText={
