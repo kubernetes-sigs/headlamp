@@ -24,6 +24,7 @@ import _ from 'lodash';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useId } from '../../../../lib/util';
+import { isDuplicateContainerName } from './containerValidation';
 import {
   buildLabelRows,
   FieldLabel,
@@ -281,6 +282,7 @@ export function ContainerTextField(props: ContainerTextFieldProps) {
           container.ports !== undefined &&
           container.ports !== null &&
           (!Array.isArray(container.ports) || invalidPortIndices.includes(0));
+        const duplicateName = isDuplicateContainerName(safeValue, index);
         return (
           <Box
             key={rowIds[index] ?? `container-fallback-${index}`}
@@ -302,6 +304,10 @@ export function ContainerTextField(props: ContainerTextFieldProps) {
                 label={t('translation|Name') + ' *'}
                 value={container.name ?? ''}
                 onChange={e => handleEdit(index, 'name', e.target.value)}
+                error={duplicateName}
+                helperText={
+                  duplicateName ? t('translation|Container names must be unique') : undefined
+                }
                 inputProps={{ 'aria-label': t('translation|Container name') }}
               />
               <FormTextField
