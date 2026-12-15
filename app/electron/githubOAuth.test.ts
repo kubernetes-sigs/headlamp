@@ -62,6 +62,7 @@ vi.mock('electron', () => ({
 import './preload';
 import crypto from 'node:crypto';
 import {
+  cleanupGitHubOAuth,
   DEV_REDIRECT_URI,
   GITHUB_OAUTH_REFRESH,
   GITHUB_OAUTH_START,
@@ -514,6 +515,26 @@ describe('GitHub browser OAuth protocol callback', () => {
     expect(delivered.error).not.toContain('<script>');
   });
 
+  it.each([
+    ['missing', {}],
+    ['malformed', { code: 'invalid code' }],
+  ] as const)(
+    'rejects a %s authorization code without requesting tokens',
+    async (_name, params) => {
+      const window = fakeWindow();
+      setup(window);
+      const { state, result } = await startAndGetUrl(window);
+
+      dispatchOAuthCallback(callbackUrl({ ...params, state }), SCHEME);
+
+      await expect(result).resolves.toEqual({
+        success: false,
+        error: 'GitHub authorization callback had no valid code',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
   it('cancels without tokens when the main frame navigates during the exchange', async () => {
     const window = fakeWindow();
     setup(window);
@@ -886,6 +907,22 @@ describe('GitHub OAuth development loopback callback', () => {
     }
   });
 
+  it('cancels the flow when the loopback server fails after listening', async () => {
+    const createServer = vi.spyOn(http, 'createServer');
+    const window = fakeWindow();
+    setup(window, { isDev: true });
+    const { result } = await startAndGetUrl(window);
+    const server = createServer.mock.results.at(-1)!.value as http.Server;
+
+    server.emit('error', new Error('callback listener failed'));
+
+    await expect(result).resolves.toEqual({
+      success: false,
+      error: 'GitHub sign-in callback server failed',
+    });
+    await expect(get('http://127.0.0.1:48321/oauth/callback')).rejects.toThrow();
+  });
+
   it('stops the loopback server and settles the start request on cleanup', async () => {
     const window = fakeWindow();
     const cleanup = setup(window, { isDev: true });
@@ -894,6 +931,18 @@ describe('GitHub OAuth development loopback callback', () => {
     cleanup();
     await expect(result).resolves.toMatchObject({ success: false });
     await flush();
+    await expect(get('http://127.0.0.1:48321/oauth/callback')).rejects.toThrow();
+  });
+
+  it('cleans up the active development integration through the global cleanup entry point', async () => {
+    const window = fakeWindow();
+    setup(window, { isDev: true });
+    const { result } = await startAndGetUrl(window);
+
+    cleanupGitHubOAuth();
+    cleanupGitHubOAuth();
+
+    await expect(result).resolves.toMatchObject({ success: false });
     await expect(get('http://127.0.0.1:48321/oauth/callback')).rejects.toThrow();
   });
 });
