@@ -24,14 +24,23 @@ import Typography from '@mui/material/Typography';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { matchPath, useLocation } from 'react-router-dom';
-import { getCluster } from '../../lib/cluster';
+import { getCluster, getSelectedClusters } from '../../lib/cluster';
 import { testClusterHealth } from '../../lib/k8s/api/v1/clusterApi';
+import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
 import Link from './Link';
 
 // in ms
 const NETWORK_STATUS_CHECK_TIME = 5000;
+
+// Upper bound for the failure backoff, so a recovery is never more than
+// (MAX_BACKOFF_FACTOR + 1) * NETWORK_STATUS_CHECK_TIME away.
+const MAX_BACKOFF_FACTOR = 6;
+
+// Statuses that mean "not authenticated (yet)" rather than "cluster unreachable".
+// The auth routes take care of these, see AuthRoute.
+const AUTH_ERROR_STATUSES = [401, 403];
 
 // Safety cap in case a reason is unexpectedly long.
 const MAX_ERROR_DETAIL_LENGTH = 200;
@@ -53,71 +62,46 @@ function formatErrorDetail(error: null | string | boolean): string {
 }
 
 export interface PureAlertNotificationProps {
-  checkerFunction(): Promise<any>;
+  /** Checks the health of the clusters. The signal cancels a check that is no longer needed. */
+  checkerFunction(signal?: AbortSignal): Promise<any>;
 }
 
-const ROUTES_WITHOUT_ALERT = ['login', 'token', 'settingsCluster'];
+const ROUTES_WITHOUT_HEALTH_CHECK = [
+  'login',
+  'encodedClusterLogin',
+  'token',
+  'oidcAuth',
+  'settingsCluster',
+];
 
 export function PureAlertNotification({ checkerFunction }: PureAlertNotificationProps) {
-  const [networkStatusCheckTimeFactor, setNetworkStatusCheckTimeFactor] = React.useState(0);
   const [error, setError] = React.useState<null | string | boolean>(null);
   const [dismissed, setDismissed] = React.useState(false);
+  const [retryCount, setRetryCount] = React.useState(0);
 
   const { t } = useTranslation();
   const { pathname } = useLocation();
 
-  function registerSetInterval(): NodeJS.Timeout {
-    return setInterval(() => {
-      if (!window.navigator.onLine) {
-        setError(t('translation|Offline') as string);
-        return;
-      }
+  const cluster = getCluster();
+  // Every selected cluster is checked, not only the first one.
+  const selectedClusters = getSelectedClusters([], pathname).join('+');
 
-      if (!getCluster()) {
-        setError(null);
-        return;
-      }
-
-      checkerFunction()
-        .then(() => {
-          setError(false);
-          // Reset the backoff so polling returns to the normal cadence once the
-          // cluster recovers; otherwise the interval stays elevated for the rest
-          // of the session and the banner lingers after connectivity is restored.
-          setNetworkStatusCheckTimeFactor(0);
-        })
-        .catch(err => {
-          const message = err instanceof Error ? err.message : String(err);
-          setError(message);
-          setNetworkStatusCheckTimeFactor(
-            (networkStatusCheckTimeFactor: number) => networkStatusCheckTimeFactor + 1
-          );
-        });
-    }, (networkStatusCheckTimeFactor + 1) * NETWORK_STATUS_CHECK_TIME);
-  }
-
+  const checkerRef = React.useRef(checkerFunction);
   React.useEffect(() => {
-    if (!getCluster()) {
-      setError(null);
-    }
-  }, [pathname]);
+    checkerRef.current = checkerFunction;
+  }, [checkerFunction]);
 
-  // Show the bar again whenever the error changes, even if it was dismissed before.
+  const retry = React.useCallback(() => setRetryCount(count => count + 1), []);
+
+  // An error belongs to the clusters it was found on.
   React.useEffect(() => {
-    setDismissed(false);
-  }, [error]);
+    setError(null);
+  }, [selectedClusters]);
 
-  React.useEffect(
-    () => {
-      const id = registerSetInterval();
-      return () => clearInterval(id);
-    },
-    // eslint-disable-next-line
-    [networkStatusCheckTimeFactor]
-  );
-
+  // The auth routes cannot answer a health check yet: polling them only piles up
+  // transient failures whose backoff then delays the recovery.
   const showOnRoute = React.useMemo(() => {
-    for (const routeName of ROUTES_WITHOUT_ALERT) {
+    for (const routeName of ROUTES_WITHOUT_HEALTH_CHECK) {
       const maybeRoute = getRoute(routeName);
       if (maybeRoute) {
         const routePath = getRoutePath(maybeRoute);
@@ -130,6 +114,89 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
     }
     return true;
   }, [pathname]);
+
+  React.useEffect(() => {
+    if (!cluster || !showOnRoute) {
+      setError(null);
+      return;
+    }
+    // A route change, a "Try Again" or going online restarts the checks, which cancels the
+    // one still open so it cannot pile up or hold back the new one.
+    const controller = new AbortController();
+    let timeoutId: NodeJS.Timeout | undefined;
+    let backoffFactor = 0;
+
+    function scheduleNextCheck() {
+      if (controller.signal.aborted) {
+        return;
+      }
+      const factor = Math.min(backoffFactor, MAX_BACKOFF_FACTOR);
+      timeoutId = setTimeout(runCheck, (factor + 1) * NETWORK_STATUS_CHECK_TIME);
+    }
+
+    async function runCheck() {
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      if (!window.navigator.onLine) {
+        setError(t('translation|Offline') as string);
+        scheduleNextCheck();
+        return;
+      }
+
+      try {
+        await checkerRef.current(controller.signal);
+        if (controller.signal.aborted) {
+          return;
+        }
+        setError(false);
+        backoffFactor = 0;
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const status = (err as ApiError)?.status;
+        if (status !== undefined && AUTH_ERROR_STATUSES.includes(status)) {
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : String(err));
+          backoffFactor += 1;
+        }
+      }
+
+      scheduleNextCheck();
+    }
+
+    // Check right away so the banner reflects the current state instead of the
+    // one from before the last route change, login or connectivity event.
+    runCheck();
+
+    return () => {
+      controller.abort();
+      clearTimeout(timeoutId);
+    };
+  }, [cluster, pathname, showOnRoute, retryCount, t]);
+
+  React.useEffect(() => {
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        retry();
+      }
+    }
+
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [retry]);
+
+  // Show the bar again whenever the error changes, even if it was dismissed before.
+  React.useEffect(() => {
+    setDismissed(false);
+  }, [error]);
 
   if (!error || !showOnRoute || dismissed) {
     return null;
@@ -174,7 +241,7 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
                 background: theme.palette.error.dark,
               },
             })}
-            onClick={() => setNetworkStatusCheckTimeFactor(0)}
+            onClick={retry}
             size="small"
           >
             {t('translation|Try Again')}
@@ -226,6 +293,10 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
   );
 }
 
+function checkSelectedClusters(signal?: AbortSignal) {
+  return testClusterHealth(undefined, signal);
+}
+
 export default function AlertNotification() {
-  return <PureAlertNotification checkerFunction={testClusterHealth} />;
+  return <PureAlertNotification checkerFunction={checkSelectedClusters} />;
 }
