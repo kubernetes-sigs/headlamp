@@ -230,6 +230,7 @@
   "Request": "",
   "Limit": "",
   "Readiness Gates": "準備ゲート",
+  "Pod": "",
   "Pod Disruption Budget": "ポッド中断バジェット",
   "Port Forwarding": "ポートフォワーディング",
   "PriorityClass": "優先度クラス",

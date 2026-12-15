@@ -1129,6 +1129,8 @@
   "Extended resource": "",
   "Not generated yet": "",
   "Source": "",
+  "Disrupted Pods": "",
+  "Eviction Time": "",
   "Min Available": "Minimo Disponibile",
   "Unhealthy Pod Eviction Policy": "",
   "All pods in the namespace": "",

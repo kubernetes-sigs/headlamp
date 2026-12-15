@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material/styles';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
-import PDBDetails from './Details';
+import PDBDetails, { PDBDisruptedPods } from './Details';
 
 const { mockDetailsGrid } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
@@ -29,6 +31,13 @@ vi.mock('../../lib/k8s/podDisruptionBudget', () => ({
 
 vi.mock('../common/Label', () => ({
   StatusLabel: ({ children }: any) => children,
+  DateLabel: ({ date }: any) => <span>{date}</span>,
+}));
+
+vi.mock('../common/Link', () => ({
+  default: ({ routeName, params, children }: any) => (
+    <a href={`/${routeName}/${params.namespace}/${params.name}`}>{children}</a>
+  ),
 }));
 
 vi.mock('../common/Resource', () => ({
@@ -36,7 +45,20 @@ vi.mock('../common/Resource', () => ({
     mockDetailsGrid(props);
     return null;
   },
+  ConditionsTable: ({ resource }: any) => (
+    <span>{resource.status.conditions.map((c: any) => c.reason).join(',')}</span>
+  ),
 }));
+
+const theme = createMuiTheme({ base: 'light', name: 'light' });
+
+function renderWithTheme(ui: React.ReactElement) {
+  return render(
+    <TestContext>
+      <ThemeProvider theme={theme}>{ui}</ThemeProvider>
+    </TestContext>
+  );
+}
 
 const pdb = {
   spec: { minAvailable: 2, maxUnavailable: 1 },
@@ -148,5 +170,74 @@ describe('PDBDetails', () => {
     expect(withPolicy.hide).toBe(false);
 
     expect(policyRow(pdb).hide).toBe(true);
+  });
+
+  it('shows the conditions only when the budget reports some', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-pdb' }}>
+        <PDBDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const conditionsSection = (item: any) =>
+      props.extraSections(item).find((s: any) => s.id === 'headlamp.pdb-conditions').section;
+
+    const withConditions = {
+      ...pdb,
+      jsonData: {
+        status: {
+          conditions: [{ type: 'DisruptionAllowed', status: 'False', reason: 'InsufficientPods' }],
+        },
+      },
+      status: {
+        ...pdb.status,
+        conditions: [{ type: 'DisruptionAllowed', status: 'False', reason: 'InsufficientPods' }],
+      },
+    };
+    const { container } = renderWithTheme(<>{conditionsSection(withConditions)}</>);
+    expect(container.textContent).toContain('InsufficientPods');
+
+    expect(conditionsSection(pdb)).toBeFalsy();
+    expect(conditionsSection({ selectors: [] })).toBeFalsy();
+  });
+
+  it('lists the disrupted pods with links and their eviction times', () => {
+    const disrupted = {
+      ...pdb,
+      cluster: 'test',
+      getNamespace: () => 'default',
+      status: {
+        ...pdb.status,
+        disruptedPods: {
+          'web-0': '2026-12-16T10:00:00Z',
+          'web-1': '2026-12-16T10:00:05Z',
+        },
+      },
+    };
+
+    renderWithTheme(<PDBDisruptedPods pdb={disrupted} />);
+
+    expect(screen.getByText('Disrupted Pods')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'web-0' })).toHaveAttribute(
+      'href',
+      '/pod/default/web-0'
+    );
+    expect(screen.getByRole('link', { name: 'web-1' })).toBeInTheDocument();
+    expect(screen.getByText('2026-12-16T10:00:05Z')).toBeInTheDocument();
+  });
+
+  it('renders nothing when no pods are being disrupted', () => {
+    const { container } = renderWithTheme(
+      <PDBDisruptedPods pdb={{ ...pdb, getNamespace: () => 'default' }} />
+    );
+    expect(container).toBeEmptyDOMElement();
+
+    const { container: emptyMap } = renderWithTheme(
+      <PDBDisruptedPods
+        pdb={{ ...pdb, getNamespace: () => 'default', status: { disruptedPods: {} } } as any}
+      />
+    );
+    expect(emptyMap).toBeEmptyDOMElement();
   });
 });

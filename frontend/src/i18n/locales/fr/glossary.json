@@ -230,6 +230,7 @@
   "Request": "Demande",
   "Limit": "Limite",
   "Readiness Gates": "Portes de disponibilité",
+  "Pod": "",
   "Pod Disruption Budget": "Pod Disruption Budget",
   "Port Forwarding": "Redirection de port",
   "PriorityClass": "PriorityClass",

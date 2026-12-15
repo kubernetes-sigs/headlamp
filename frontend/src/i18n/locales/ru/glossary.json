@@ -230,6 +230,7 @@
   "Request": "Запрос",
   "Limit": "Лимит",
   "Readiness Gates": "Ворота готовности",
+  "Pod": "",
   "Pod Disruption Budget": "PodDisruptionBudget",
   "Port Forwarding": "Переадресация портов",
   "PriorityClass": "Приоритетный класс",

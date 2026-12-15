@@ -1113,6 +1113,8 @@
   "Extended resource": "",
   "Not generated yet": "",
   "Source": "소스",
+  "Disrupted Pods": "",
+  "Eviction Time": "",
   "Min Available": "최소 Available",
   "Unhealthy Pod Eviction Policy": "",
   "All pods in the namespace": "",

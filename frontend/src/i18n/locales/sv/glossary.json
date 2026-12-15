@@ -230,6 +230,7 @@
   "Request": "Förfrågan",
   "Limit": "Gräns",
   "Readiness Gates": "Beredskapsgrindar",
+  "Pod": "",
   "Pod Disruption Budget": "Störningsbudget för podd",
   "Port Forwarding": "Portvidarebefordran",
   "PriorityClass": "PriorityClass",

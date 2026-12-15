@@ -164,6 +164,45 @@ WithUnhealthyPodEvictionPolicy.parameters = {
   },
 };
 
+/**
+ * A budget that is blocking evictions: two pods were just evicted and are still shutting
+ * down, so they count as disrupted and no further disruption is allowed.
+ */
+export const WithDisruptedPods = Template.bind({});
+WithDisruptedPods.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/policy/v1/namespaces/my-namespace/poddisruptionbudgets/my-endpoint`,
+          () =>
+            HttpResponse.json({
+              ...mockPDB,
+              status: {
+                ...mockPDB.status,
+                conditions: [
+                  {
+                    lastTransitionTime: '2022-10-17T21:58:10Z',
+                    message: '',
+                    observedGeneration: 1,
+                    reason: 'InsufficientPods',
+                    status: 'False',
+                    type: 'DisruptionAllowed',
+                  },
+                ],
+                currentHealthy: 1,
+                disruptionsAllowed: 0,
+                disruptedPods: {
+                  'coredns-76f75df574-8kq2v': '2022-10-17T21:58:05Z',
+                },
+              },
+            })
+        ),
+      ],
+    },
+  },
+};
+
 export const Error = Template.bind({});
 Error.parameters = {
   msw: {

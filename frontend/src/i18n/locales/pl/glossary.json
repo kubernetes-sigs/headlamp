@@ -230,6 +230,7 @@
   "Request": "Żądanie",
   "Limit": "Limit",
   "Readiness Gates": "Bramy gotowości",
+  "Pod": "",
   "Pod Disruption Budget": "Budżet zakłóceń zasobników",
   "Port Forwarding": "Przekierowanie portów",
   "PriorityClass": "PriorityClass",
