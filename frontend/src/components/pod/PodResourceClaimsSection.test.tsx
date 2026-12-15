@@ -22,7 +22,7 @@ import Pod from '../../lib/k8s/pod';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import PodResourceClaimsSection from './PodResourceClaimsSection';
-import { podList, podWithResourceClaims } from './storyHelper';
+import { podList, podWithClaimRequests, podWithResourceClaims } from './storyHelper';
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -74,6 +74,14 @@ describe('PodResourceClaimsSection', () => {
         `/c/${cluster}/resourceclaimtemplates/${namespace}/${template}`
       );
     }
+  });
+
+  it('names the requests a container is limited to', () => {
+    const pod = new Pod(podWithClaimRequests, cluster);
+    renderSection(pod);
+
+    const row = screen.getByRole('link', { name: 'multi' }).closest('tr')!;
+    expect(row).toHaveTextContent('train (gpus), net (nic), debug');
   });
 
   it('marks a template claim that has not been generated yet', () => {

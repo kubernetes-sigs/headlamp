@@ -78,7 +78,13 @@ export default function PodResourceClaimsSection({ pod }: PodResourceClaimsSecti
           },
           {
             label: t('translation|Containers'),
-            getter: claim => claim.containers.join(', '),
+            getter: (claim: PodClaimReference) =>
+              claim.containers
+                .map(name => {
+                  const requests = claim.containerRequests?.[name];
+                  return requests ? `${name} (${requests.join(', ')})` : name;
+                })
+                .join(', '),
           },
         ]}
       />
