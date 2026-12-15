@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -27,16 +28,20 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 )
 
 const (
@@ -56,6 +61,8 @@ const (
 	HeartbeatInterval = 30 * time.Second
 	// MaxReconnectBackoff caps the delay between failed reconnect attempts.
 	MaxReconnectBackoff = 10 * time.Minute
+	// TerminalGracePeriod is how long a detached terminal session is kept for its client to reattach.
+	TerminalGracePeriod = 30 * time.Second
 	// HandshakeTimeout is the timeout for the handshake with the client.
 	HandshakeTimeout = 45 * time.Second
 	// CleanupRoutineInterval is the interval at which the multiplexer cleans up unused connections.
@@ -96,6 +103,12 @@ type ConnectionStatus struct {
 	Error string `json:"error,omitempty"`
 	// LastMsg is the last message time of the connection.
 	LastMsg time.Time `json:"lastMsg"`
+}
+
+// bufferedMessage represents a message buffered during client disconnection.
+type bufferedMessage struct {
+	Type int
+	Data []byte
 }
 
 // Connection represents a WebSocket connection to a Kubernetes cluster.
@@ -150,6 +163,36 @@ type Connection struct {
 	// reconnecting and dialCancel are guarded by mu.
 	reconnecting bool
 	dialCancel   context.CancelFunc
+	// ownerToken is the requester's token that opened a terminal session; only a
+	// request presenting the same token may reattach to the session after a disconnect.
+	ownerToken *string
+	// buffer holds the output of a terminal session while no client is attached.
+	buffer []bufferedMessage
+	// bufferBytes is the total size in bytes of the messages in buffer.
+	bufferBytes int
+	// isFlushing is true when the connection is flushing its buffer during reconnect.
+	isFlushing bool
+	// drained is set while a client that took the session over is sent what was
+	// buffered during the takeover, and closed when that ends. The session stays
+	// reserved for the client until then, and output for it waits, to follow that.
+	drained chan struct{}
+	// attachment changes when a client starts taking the session over, so a write
+	// to the client the cluster reader picked before can tell that it may be stale.
+	attachment atomic.Uint64
+	// cleanupTimer is a timer that cleans up the connection if the client does not reconnect.
+	cleanupTimer *time.Timer
+	// upstreamClosed is true when the backend cluster connection has closed.
+	upstreamClosed bool
+	// upstreamErr is why the cluster connection closed, unless it ended normally.
+	upstreamErr error
+	// ownerIdentity is the user the API server identified ownerToken as, or empty
+	// if it could not tell. It lets the owner reattach after their token changed.
+	ownerIdentity string
+	// ownerIdentityReady is closed once ownerIdentity is looked up, or nil if it is not.
+	ownerIdentityReady chan struct{}
+	// inputTimeout bounds each write of terminal input to the cluster, or
+	// clientWriteTimeout if it is zero; tests shorten it. Guarded by mu.
+	inputTimeout time.Duration
 }
 
 // Message represents a WebSocket message structure.
@@ -273,6 +316,14 @@ type Multiplexer struct {
 	saTokenMu sync.RWMutex
 	// heartbeatInterval is HeartbeatInterval; tests shorten it.
 	heartbeatInterval time.Duration
+	// terminals indexes the terminal sessions a client of the same user may reattach to,
+	// by their connection key without a client. It is guarded by mutex.
+	terminals map[terminalSessionKey]*Connection
+	// terminalGracePeriod is how long a detached terminal session is kept.
+	terminalGracePeriod time.Duration
+	// afterTerminalInputCheck, when set, runs after terminal input passed the check that
+	// its sender is attached. Tests use it to take the session over at that point.
+	afterTerminalInputCheck func(msg Message)
 }
 
 // errDialIncomplete is what waiters get if the dial they wait on never finished, e.g. it panicked.
@@ -312,6 +363,23 @@ type WSConnLock struct {
 	// writeMu is a mutex to synchronize access to write operations.
 	// This prevents concurrent writes to the WebSocket connection.
 	writeMu sync.Mutex
+	// writeTimeout bounds each write, or clientWriteTimeout if it is zero; tests shorten it.
+	writeTimeout time.Duration
+	// closeOnce closes the connection once, whether a failed write or Close closes it
+	// first, so the other gets the first close's result rather than a closed-socket error.
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// clientWriteTimeout bounds each write to a client. A client whose network dropped
+// stops reading without the backend knowing, and a write to it would otherwise block
+// the session until TCP gives up. It is long enough for a large watch event or log
+// chunk over a slow link.
+const clientWriteTimeout = 30 * time.Second
+
+// setWriteDeadline starts the time the next write may take. The caller holds writeMu.
+func (conn *WSConnLock) setWriteDeadline() {
+	_ = conn.conn.SetWriteDeadline(time.Now().Add(cmp.Or(conn.writeTimeout, clientWriteTimeout)))
 }
 
 // NewWSConnLock creates a new WSConnLock instance that wraps the provided
@@ -329,7 +397,14 @@ func (conn *WSConnLock) WriteJSON(v interface{}) error {
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	return conn.conn.WriteJSON(v)
+	return conn.writeJSONLocked(v)
+}
+
+// writeJSONLocked writes v with the client write timeout. The caller holds writeMu.
+func (conn *WSConnLock) writeJSONLocked(v interface{}) error {
+	conn.setWriteDeadline()
+
+	return conn.closeOnError(conn.conn.WriteJSON(v))
 }
 
 // ReadJSON reads the next JSON-encoded message from the WebSocket connection
@@ -352,13 +427,29 @@ func (conn *WSConnLock) WriteMessage(messageType int, data []byte) error {
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	return conn.conn.WriteMessage(messageType, data)
+	conn.setWriteDeadline()
+
+	return conn.closeOnError(conn.conn.WriteMessage(messageType, data))
+}
+
+// closeOnError closes the connection after a failed write and returns err. Once a
+// write fails, e.g. because it timed out, none can succeed, so closing ends the read
+// loop: the client's sessions are cleaned up and the client sees the connection close
+// and reconnects. The caller holds writeMu.
+func (conn *WSConnLock) closeOnError(err error) error {
+	if err != nil {
+		_ = conn.Close()
+	}
+
+	return err
 }
 
 // Close may run concurrently with writes, as supported by gorilla/websocket.
 // In particular, it must unblock a stalled writer rather than wait for it.
 func (conn *WSConnLock) Close() error {
-	return conn.conn.Close()
+	conn.closeOnce.Do(func() { conn.closeErr = conn.conn.Close() })
+
+	return conn.closeErr
 }
 
 // NewMultiplexer creates a new Multiplexer instance.
@@ -374,6 +465,8 @@ func NewMultiplexer(kubeConfigStore kubeconfig.ContextStore, unsafeUseServiceAcc
 		unsafeUseServiceAccountToken: unsafeUseServiceAccountToken,
 		saTokenCache:                 make(map[string]saTokenCacheEntry),
 		heartbeatInterval:            HeartbeatInterval,
+		terminals:                    make(map[terminalSessionKey]*Connection),
+		terminalGracePeriod:          TerminalGracePeriod,
 		upgrader: websocket.Upgrader{
 			Subprotocols: []string{MultiplexerWatchProtocol, MultiplexerProtocol},
 			CheckOrigin:  checkWebSocketOrigin,
@@ -518,6 +611,19 @@ func (c *Connection) writeStatusContext(ctx context.Context) error {
 		return nil
 	}
 
+	statusMsg, err := c.statusMessageLocked()
+	c.mu.RUnlock()
+
+	if err != nil {
+		return err
+	}
+
+	return client.writeJSONLocked(statusMsg)
+}
+
+// statusMessageLocked returns the message that reports the connection's status.
+// The caller must hold c.mu.
+func (c *Connection) statusMessageLocked() (Message, error) {
 	statusData := struct {
 		State string `json:"state"`
 		Error string `json:"error"`
@@ -525,25 +631,22 @@ func (c *Connection) writeStatusContext(ctx context.Context) error {
 		State: string(c.Status.State),
 		Error: c.Status.Error,
 	}
-	c.mu.RUnlock()
 
 	jsonData, jsonErr := json.Marshal(statusData)
 	if jsonErr != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: c.ClusterID}, jsonErr, "marshaling status message")
 
-		return jsonErr
+		return Message{}, jsonErr
 	}
 
-	statusMsg := Message{
+	return Message{
 		ClusterID: c.ClusterID,
 		Path:      c.Path,
 		Query:     c.Query,
 		UserID:    c.UserID,
 		Data:      string(jsonData),
 		Type:      "STATUS",
-	}
-
-	return client.conn.WriteJSON(statusMsg)
+	}, nil
 }
 
 // safeClose safely closes the connection and its resources.
@@ -594,8 +697,6 @@ func (c *Connection) closeTransport() bool {
 }
 
 // establishClusterConnectionContext creates and dials a connection without registering it.
-//
-//nolint:unparam // The legacy test helper keeps every routing field explicit.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, path, query, dialQuery string,
@@ -612,8 +713,6 @@ func (m *Multiplexer) establishClusterConnectionContext(
 // routing ID kept on the connection, query the subscription query it is
 // registered under, and token the caller's credential, used only when the
 // context may receive it.
-//
-//nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishOwnedClusterConnectionContext(
 	ctx context.Context,
 	clusterID, userID, ownerID, path, query, dialQuery string,
@@ -657,15 +756,7 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 
 	wsURL := createWebSocketURL(config.Host, path, dialQuery)
 
-	tlsConfig, err := rest.TLSConfigFor(config)
-	if err != nil {
-		connection.updateStatusContext(ctx, StateError, err)
-
-		return nil, fmt.Errorf("failed to get TLS config: %w", err)
-	}
-
-	conn, err := m.dialWebSocketContextWithDial(
-		ctx, wsURL, tlsConfig, config.Host, authToken, config.Dial)
+	conn, err := m.dialWebSocketContext(ctx, wsURL, config, authToken)
 	if err != nil {
 		if ctx.Err() == nil {
 			connection.updateStatusContext(ctx, StateError, err)
@@ -676,6 +767,7 @@ func (m *Multiplexer) establishOwnedClusterConnectionContext(
 
 	connection.WSConn = conn
 	connection.Status.State = StateConnected
+	connection.trackTerminalOwner(config, token, receivesRequestCredentials(clusterContext))
 
 	return connection, nil
 }
@@ -727,7 +819,7 @@ func (transport *credentialCaptureTransport) RoundTrip(request *http.Request) (*
 }
 
 func restConfigBearerToken(ctx context.Context, config *rest.Config) (*string, error) {
-	transportConfig, err := config.TransportConfig()
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
 	if err != nil {
 		return nil, fmt.Errorf("building credential transport: %w", err)
 	}
@@ -776,6 +868,13 @@ func (m *Multiplexer) startConnectionContext(
 
 	m.connections[key] = conn
 	m.forgetCompletedConnectionLocked(key)
+
+	terminal := isTerminalPath(conn.Path)
+	if terminal {
+		// A newer session replaces an older one with the same key, which is no longer
+		// found to reattach to and ends with its client or its grace period.
+		m.terminals[m.terminalKeyOf(conn)] = conn
+	}
 	m.mutex.Unlock()
 
 	if previous != nil {
@@ -787,7 +886,12 @@ func (m *Multiplexer) startConnectionContext(
 
 	conn.updateStatus(StateConnected, nil)
 	go m.monitorConnection(conn)
-	go m.handleClusterMessages(conn, key.client)
+
+	if terminal {
+		go m.handleTerminalMessages(conn)
+	} else {
+		go m.handleClusterMessages(conn, key.client)
+	}
 
 	return nil
 }
@@ -834,6 +938,13 @@ func (m *Multiplexer) getClusterContextWithFallback(clusterID, userID string) (*
 	return clusterContext, nil
 }
 
+// receivesRequestCredentials reports whether a request's token may be sent to
+// clusterContext: a shared dynamic context not bound to the trusted cluster never
+// receives it.
+func receivesRequestCredentials(clusterContext *kubeconfig.Context) bool {
+	return !clusterContext.SharedDynamicCluster || clusterContext.ForwardRequestCredentials
+}
+
 // clusterConnectionToken returns the token to dial clusterContext with. A
 // shared dynamic context not bound to the trusted cluster never receives
 // requestToken. It returns errUserAuthRequired when the context needs a user
@@ -843,7 +954,7 @@ func (m *Multiplexer) clusterConnectionToken(
 	clusterContext *kubeconfig.Context,
 	requestToken *string,
 ) (*string, error) {
-	if clusterContext.SharedDynamicCluster && !clusterContext.ForwardRequestCredentials {
+	if !receivesRequestCredentials(clusterContext) {
 		requestToken = nil
 	}
 
@@ -891,42 +1002,37 @@ func (m *Multiplexer) createConnection(
 }
 
 // dialWebSocket establishes a WebSocket connection.
-func (m *Multiplexer) dialWebSocket(
-	wsURL string,
-	tlsConfig *tls.Config,
-	host string,
-	token *string,
-) (*websocket.Conn, error) {
-	return m.dialWebSocketContext(context.Background(), wsURL, tlsConfig, host, token)
+func (m *Multiplexer) dialWebSocket(wsURL string, config *rest.Config, token *string) (*websocket.Conn, error) {
+	return m.dialWebSocketContext(context.Background(), wsURL, config, token)
 }
 
-// cancellableWebSocketDialerWithDial returns a WebSocket dialer whose
-// connections are closed when ctx is cancelled during the handshake, and a
-// function that stops watching ctx. dial opens the underlying connection; nil
-// uses a plain net.Dialer.
-func cancellableWebSocketDialerWithDial(
-	ctx context.Context,
-	tlsConfig *tls.Config,
-	dial func(context.Context, string, string) (net.Conn, error),
+// cancellableWebSocketDialer returns a dialer for the cluster of config, which
+// goes through config's proxy, or else the environment's, and dials with config's
+// dial function, if any, as the cluster proxy does.
+func cancellableWebSocketDialer(
+	ctx context.Context, tlsConfig *tls.Config, config *rest.Config,
 ) (websocket.Dialer, func()) {
 	dialer := websocket.Dialer{
 		TLSClientConfig:  tlsConfig,
 		HandshakeTimeout: HandshakeTimeout,
+		Proxy:            config.Proxy,
+	}
+
+	if dialer.Proxy == nil {
+		dialer.Proxy = utilnet.NewProxierWithNoProxyCIDR(http.ProxyFromEnvironment)
+	}
+
+	dial := config.Dial
+	if dial == nil {
+		var netDialer net.Dialer
+
+		dial = netDialer.DialContext
 	}
 
 	var stopCancel func() bool
 
-	dialTarget := dial
-
 	dialer.NetDialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
-		target := dialTarget
-		if target == nil {
-			var netDialer net.Dialer
-
-			target = netDialer.DialContext
-		}
-
-		conn, err := target(dialCtx, network, address)
+		conn, err := dial(dialCtx, network, address)
 		if err == nil {
 			// DialContext alone does not interrupt a pending HTTP upgrade read.
 			stopCancel = context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -942,37 +1048,81 @@ func cancellableWebSocketDialerWithDial(
 	}
 }
 
-// dialWebSocketContext dials wsURL with the default network dialer. See
-// dialWebSocketContextWithDial.
-func (m *Multiplexer) dialWebSocketContext(
-	ctx context.Context, wsURL string, tlsConfig *tls.Config, host string, token *string,
-) (*websocket.Conn, error) {
-	return m.dialWebSocketContextWithDial(ctx, wsURL, tlsConfig, host, token, nil)
+// headerCapture is the innermost round tripper of credentialHeaders: it keeps the
+// headers of the request client-go's wrappers built, and sends nothing.
+type headerCapture struct {
+	header http.Header
 }
 
-// dialWebSocketContextWithDial opens a WebSocket to wsURL with tlsConfig,
-// sending host as the Origin and token, when non-nil, as a bearer credential.
-// dial opens the underlying connection, for example through the destination
-// policy; nil uses a plain net.Dialer. The handshake is abandoned when ctx is
-// cancelled.
-func (m *Multiplexer) dialWebSocketContextWithDial(
-	ctx context.Context,
-	wsURL string,
-	tlsConfig *tls.Config,
-	host string,
-	token *string,
-	dial func(context.Context, string, string) (net.Conn, error),
+func (capture *headerCapture) RoundTrip(request *http.Request) (*http.Response, error) {
+	capture.header = request.Header
+
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: request}, nil
+}
+
+// credentialHeaders returns the headers a request to wsURL carries through the
+// client-go wrappers of transportConfig, as the cluster proxy's requests do: the
+// context's credentials, e.g. a bearer token, basic auth or an exec plugin's
+// credential, and impersonation. A non-empty token, from the request or a service
+// account, is sent instead of the context's own credential.
+func credentialHeaders(
+	ctx context.Context, transportConfig *transport.Config, wsURL, host string, token *string,
+) (http.Header, error) {
+	capture := &headerCapture{}
+
+	roundTripper, err := transport.HTTPWrappersForConfig(transportConfig, capture)
+	if err != nil {
+		return nil, fmt.Errorf("setting up cluster credentials: %w", err)
+	}
+
+	// #nosec G704 -- wsURL is built from the administrator-configured cluster server.
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, wsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating cluster request: %w", err)
+	}
+
+	request.Header.Set("Origin", host)
+
+	if token != nil && *token != "" {
+		request.Header.Set("Authorization", "Bearer "+*token)
+	}
+
+	response, err := roundTripper.RoundTrip(request)
+	if err != nil {
+		return nil, fmt.Errorf("resolving cluster credentials: %w", err)
+	}
+
+	_ = response.Body.Close()
+
+	return capture.header, nil
+}
+
+// dialWebSocketContext opens a WebSocket to the cluster at wsURL with the same
+// credentials and network settings as the cluster proxy: TLS, the headers of
+// credentialHeaders, and the proxy and dial function of cancellableWebSocketDialer.
+func (m *Multiplexer) dialWebSocketContext(
+	ctx context.Context, wsURL string, config *rest.Config, token *string,
 ) (*websocket.Conn, error) {
-	dialer, stopCancel := cancellableWebSocketDialerWithDial(ctx, tlsConfig, dial)
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
+	if err != nil {
+		return nil, fmt.Errorf("getting transport config: %w", err)
+	}
+
+	tlsConfig, err := transport.TLSConfigFor(transportConfig)
+	if err != nil {
+		return nil, fmt.Errorf("getting TLS config: %w", err)
+	}
+
+	headers, err := credentialHeaders(ctx, transportConfig, wsURL, config.Host, token)
+	if err != nil {
+		return nil, err
+	}
+
+	dialer, stopCancel := cancellableWebSocketDialer(ctx, tlsConfig, config)
 	defer stopCancel()
 
-	headers := http.Header{
-		"Origin": {host},
-	}
-
-	if token != nil {
-		headers.Set("Authorization", "Bearer "+*token)
-	}
+	dialer.Subprotocols = terminalSubprotocolsFor(wsURL)
+	terminal := dialer.Subprotocols != nil
 
 	conn, resp, err := dialer.DialContext(
 		ctx,
@@ -991,30 +1141,38 @@ func (m *Multiplexer) dialWebSocketContextWithDial(
 		return nil, fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
 	}
 
+	return nil, webSocketDialError(resp, err, terminal)
+}
+
+// webSocketDialError logs a failed dial and returns its error, closing the body of
+// the server's response, if there was one.
+func webSocketDialError(resp *http.Response, err error, terminal bool) error {
 	logger.Log(logger.LevelError, nil, err, "dialing WebSocket")
-	// We only attempt to close the response body if there was an error and resp is not nil.
-	// In the successful case (when err is nil), the resp will actually be nil for WebSocket connections,
-	// so we don't need to close anything.
-	if resp != nil {
-		// Log only serializable fields from the response to avoid JSON marshaling errors
-		logger.Log(
-			logger.LevelError,
-			map[string]string{
-				"status":     resp.Status,
-				"statusCode": fmt.Sprintf("%d", resp.StatusCode),
-			},
-			nil,
-			"WebSocket response",
-		)
 
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode == http.StatusGone {
-			return nil, fmt.Errorf("dialing WebSocket: %w: %w", errWatchExpired, err)
-		}
+	if resp == nil {
+		return fmt.Errorf("dialing WebSocket: %w", err)
 	}
 
-	return nil, fmt.Errorf("dialing WebSocket: %w", err)
+	// Log only serializable fields from the response to avoid JSON marshaling errors
+	logger.Log(
+		logger.LevelError,
+		map[string]string{
+			"status":     resp.Status,
+			"statusCode": fmt.Sprintf("%d", resp.StatusCode),
+		},
+		nil,
+		"WebSocket response",
+	)
+
+	_ = resp.Body.Close()
+
+	// A terminal has no resource version, so its 410 is an ordinary failure.
+	if resp.StatusCode == http.StatusGone && !terminal {
+		return fmt.Errorf("dialing WebSocket: %w: %w", errWatchExpired, err)
+	}
+
+	// The terminals show this error, so tell them apart, e.g. a 403 from a 404.
+	return fmt.Errorf("dialing WebSocket (HTTP %s): %w", resp.Status, err)
 }
 
 // calculateBackoffInterval returns the delay before the next reconnect attempt: the base
@@ -1048,12 +1206,51 @@ func (m *Multiplexer) monitorConnectionTicks(conn *Connection, heartbeat <-chan 
 			if conn.IsClosed() {
 				return
 			}
+
+			if isTerminalPath(conn.Path) {
+				if m.pingTerminal(conn) {
+					return
+				}
+
+				continue
+			}
 			// A reconnected connection runs its own monitor.
 			if newConn, stop := m.handleHeartbeatTick(conn, &consecutiveFailures, ticker); stop || newConn != nil {
 				return
 			}
 		}
 	}
+}
+
+// pingTerminal pings a terminal's cluster connection and reports whether to stop
+// monitoring it.
+func (m *Multiplexer) pingTerminal(conn *Connection) bool {
+	conn.mu.RLock()
+	upstreamClosed := conn.upstreamClosed
+	conn.mu.RUnlock()
+
+	// An ended terminal stream is only kept for its buffered output until
+	// the client reattaches or the grace period expires. Reconnecting it
+	// would replace the session and lose that output.
+	if upstreamClosed {
+		return true
+	}
+
+	// WriteControl may run concurrently with the data writes of the terminal's input.
+	if err := conn.WSConn.WriteControl(
+		websocket.PingMessage, nil, time.Now().Add(m.heartbeatInterval),
+	); err != nil {
+		// Reconnecting a terminal would start a new exec without a reader in
+		// place of the session. Close it instead, so its reader reports the
+		// break after any output a drain is still writing: to the client, or
+		// on reattach after the client returns. Its status is not written
+		// here, as that would wait for such a drain holding the session's lock.
+		_ = conn.WSConn.Close()
+
+		return true
+	}
+
+	return false
 }
 
 // resumeWatchQuery returns the query a reconnecting watch dials with, so it resumes from the
@@ -1548,7 +1745,10 @@ func (work *clientWork) enqueue(request *clientRequest) bool {
 	defer work.mu.Unlock()
 
 	request.ctx, request.cancel = context.WithCancel(work.ctx)
-	if request.err == nil && request.msg.Type == multiplexerRequestType {
+	// Terminal input never opens a session, and is dropped quietly if its sender is not
+	// attached: an error would make a client a reattach replaced retry and take it back.
+	terminalInput := isTerminalPath(request.msg.Path) && request.msg.Data != ""
+	if request.err == nil && request.msg.Type == multiplexerRequestType && !terminalInput {
 		needsDial, reconnecting := work.connectionState(request.key)
 		if reconnecting {
 			request.err = errReconnectInProgress
@@ -1603,7 +1803,21 @@ func (work *clientWork) cancelKey(key connectionKey) {
 
 func (work *clientWork) closeSubscription(key connectionKey) {
 	work.cancelKey(key)
-	conn := work.m.removeConnection(key)
+
+	work.m.mutex.RLock()
+	conn := work.m.connections[key]
+	work.m.mutex.RUnlock()
+
+	// A terminal session another client is taking over, which still maps this
+	// client's key to it until it attaches, is left to that client.
+	if conn != nil && isTerminalPath(conn.Path) && !conn.claimTerminal(key.client) {
+		return
+	}
+
+	conn = work.m.removeConnection(key)
+	if conn != nil && isTerminalPath(conn.Path) {
+		work.m.forgetTerminal(conn)
+	}
 
 	// Invalidate and close immediately; only the notification waits for work.
 	if conn != nil && conn.closeTransport() {
@@ -1659,6 +1873,10 @@ func (m *Multiplexer) processClientMessage(
 	}
 
 	conn, err := m.connectionForClientRequest(r, msg, lockClientConn, tokenPtr)
+	if m.handledTerminalRequest(r.Context(), lockClientConn, conn, msg, err) {
+		return
+	}
+
 	if err != nil {
 		if r.Context().Err() == nil && !errors.Is(err, errSubscriptionInactive) {
 			m.handleConnectionErrorContext(r.Context(), lockClientConn, msg, err)
@@ -1690,16 +1908,26 @@ func (m *Multiplexer) connectionForClientRequest(
 }
 
 // closeClientConnections closes all connections associated with a specific client.
+// A terminal session that a client of the same user may reattach to is kept instead,
+// detached, for the grace period.
 func (m *Multiplexer) closeClientConnections(clientConn *WSConnLock) {
 	var connsToClose []*Connection
 
 	m.mutex.Lock()
 	for key, conn := range m.connections {
-		if key.client == clientConn {
-			connsToClose = append(connsToClose, conn)
-
-			delete(m.connections, key)
+		if key.client != clientConn {
+			continue
 		}
+
+		delete(m.connections, key)
+
+		if m.terminals[m.terminalKeyOf(conn)] == conn {
+			m.detachTerminal(conn, clientConn)
+
+			continue
+		}
+
+		connsToClose = append(connsToClose, conn)
 	}
 
 	delete(m.completed, clientConn)
@@ -1774,6 +2002,7 @@ func (m *Multiplexer) invalidateExpiredHandshake(client *WSConnLock, ownerID str
 		if key.client == client {
 			delete(m.connections, key)
 			m.forgetCompletedConnectionLocked(key)
+			m.forgetTerminalLocked(conn)
 
 			connections = append(connections, conn)
 		}
@@ -1808,6 +2037,7 @@ func (m *Multiplexer) InvalidateStatelessConnections(ownerID string) {
 	m.invalidateHandshakeOwnersLocked(ownerID, clients)
 	m.invalidateActiveConnectionsLocked(ownerID, clients, &connections)
 	m.invalidateCompletedConnectionsLocked(ownerID, clients)
+	m.invalidateTerminalsLocked(ownerID, &connections)
 	m.mutex.Unlock()
 
 	for _, conn := range connections {
@@ -1865,6 +2095,26 @@ func (m *Multiplexer) invalidateActiveConnectionsLocked(
 	}
 }
 
+// invalidateTerminalsLocked stops ownerID's terminal sessions, and those of the
+// clients it fenced, from being reattached to, including detached ones, and adds them
+// to connections to close.
+func (m *Multiplexer) invalidateTerminalsLocked(ownerID string, connections *[]*Connection) {
+	for key, conn := range m.terminals {
+		conn.mu.RLock()
+		client := conn.Client
+		conn.mu.RUnlock()
+
+		_, fenced := m.invalidatedClients[client]
+		if !fenced && m.connectionOwnerID(conn) != ownerID {
+			continue
+		}
+
+		delete(m.terminals, key)
+
+		*connections = append(*connections, conn)
+	}
+}
+
 // invalidateCompletedConnectionsLocked removes ownerID's completed subscriptions.
 func (m *Multiplexer) invalidateCompletedConnectionsLocked(
 	ownerID string, clients map[*WSConnLock]struct{},
@@ -1898,6 +2148,24 @@ func (m *Multiplexer) connectionOwnerID(conn *Connection) string {
 	}
 
 	return stored.OwnerID
+}
+
+// detachTerminal detaches clientConn from the terminal session conn, if it is attached,
+// and starts the grace period for a client to reattach. A client that another client
+// took the session over from is not attached anymore, so the session is left alone.
+func (m *Multiplexer) detachTerminal(conn *Connection, clientConn *WSConnLock) {
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+
+	if conn.Client != clientConn || conn.closed {
+		return
+	}
+
+	conn.Client = nil
+	conn.Status.State = StateClosed
+	conn.Status.LastMsg = time.Now()
+	conn.Status.Error = ""
+	m.startCleanupTimer(conn)
 }
 
 func logUnexpectedClientReadClose(err error) {
@@ -1964,6 +2232,8 @@ func (m *Multiplexer) getOrCreateConnectionContext(
 // selects the stateless context to dial and token is the caller's credential.
 // It returns errSubscriptionInactive when ctx ends before the connection is
 // registered.
+//
+//nolint:funlen // A terminal's reattach and a dial's reservation share the connection key.
 func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 	ctx context.Context, msg Message, ownerID string, clientConn *WSConnLock, token *string,
 ) (*Connection, error) {
@@ -1972,6 +2242,10 @@ func (m *Multiplexer) getOrCreateConnectionContextWithOwner(
 	}
 
 	connKey := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
+
+	if conn, handled, err := m.terminalConnection(ctx, msg, connKey, ownerID, token); handled {
+		return conn, err
+	}
 
 	m.mutex.Lock()
 	if err := m.connectionReservationErrorLocked(ctx, clientConn); err != nil {
@@ -2161,7 +2435,7 @@ func (m *Multiplexer) sendClientErrorContext(
 		Type:      "ERROR",
 	}
 
-	if err := clientConn.conn.WriteJSON(errorMsg); err != nil {
+	if err := clientConn.writeJSONLocked(errorMsg); err != nil {
 		logger.Log(
 			logger.LevelError,
 			map[string]string{logFieldClusterID: clusterID},
@@ -2197,7 +2471,7 @@ func (m *Multiplexer) handleConnectionErrorContext(
 			return
 		}
 
-		if writeErr := clientConn.conn.WriteJSON(expiredMsg); writeErr != nil {
+		if writeErr := clientConn.writeJSONLocked(expiredMsg); writeErr != nil {
 			logger.Log(logger.LevelInfo, map[string]string{logFieldClusterID: msg.ClusterID}, writeErr,
 				"sending watch expiry to client")
 		}
@@ -2663,6 +2937,14 @@ func (m *Multiplexer) cleanupConnections() {
 		conn.mu.Unlock()
 	}
 
+	// Detached terminal sessions have no subscription, only their index entry.
+	for _, conn := range m.terminals {
+		if !slices.Contains(connections, conn) {
+			connections = append(connections, conn)
+		}
+	}
+
+	clear(m.terminals)
 	clear(m.completed)
 	m.mutex.Unlock()
 

@@ -18,6 +18,7 @@ import { useTheme } from '@mui/material/styles';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerminal } from '@xterm/xterm';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { getI18n } from 'react-i18next';
 import { getXtermTheme } from '../../components/common/xtermTheme';
 
 const encoder = new TextEncoder();
@@ -66,7 +67,10 @@ export interface TerminalStreamOptions {
   /**
    * Function that establishes stream connection. It should call onConnect each time the
    * stream opens a new connection, for example by passing it as the stream's connectCb, so
-   * that a reconnect doesn't carry anything over from the last connection.
+   * that a reconnect doesn't carry anything over from the last connection. A multiplexed
+   * stream reattaches to the same session, whose output goes on, so it doesn't call it.
+   * Without a stream, `retry` says the terminal could still start, so it is tried again like
+   * a failed connection.
    */
   connectStream: (
     onData: (data: ArrayBuffer) => void,
@@ -74,6 +78,7 @@ export interface TerminalStreamOptions {
   ) => Promise<{
     stream: any;
     initialMessage?: string;
+    retry?: boolean;
   }>;
   /** Terminal container HTML element */
   containerRef: HTMLElement | null;
@@ -97,6 +102,51 @@ export interface TerminalStreamOptions {
     rows?: number;
     windowsMode?: boolean;
   };
+}
+
+/**
+ * Calls onStable once socket has stayed open for stableMs, counting from when it
+ * opens, so a handshake that takes longer than stableMs still counts.
+ */
+export function onSocketStable(socket: WebSocket, stableMs: number, onStable: () => void) {
+  const start = () =>
+    setTimeout(() => {
+      if (socket.readyState === WebSocket.OPEN) {
+        onStable();
+      }
+    }, stableMs);
+
+  if (socket.readyState === WebSocket.OPEN) {
+    start();
+  } else if (socket.readyState === WebSocket.CONNECTING) {
+    socket.addEventListener('open', start, { once: true });
+  }
+}
+
+/**
+ * Decides what to do after a terminal's connection fails. Until the terminal has
+ * connected once it retries quietly, up to maxStartAttempts times, as a new shell pod
+ * or debug container can take a while to start. A connection that dropped is retried
+ * up to maxAttempts times.
+ */
+export function reconnectDecision(
+  hasConnected: boolean,
+  attempts: number,
+  maxAttempts: number,
+  maxStartAttempts: number
+): 'retry-quietly' | 'retry' | 'give-up' {
+  if (!hasConnected) return attempts < maxStartAttempts ? 'retry-quietly' : 'give-up';
+  return attempts < maxAttempts ? 'retry' : 'give-up';
+}
+
+/**
+ * Reports whether a request that failed while starting a terminal, such as creating
+ * its pod, is retried. Only failures that are clearly transient are: the request
+ * could not be sent (clusterRequest reports a failed fetch as 502) or was throttled.
+ * Others, such as a timeout, a server error or Forbidden, are reported instead.
+ */
+export function isRetryableStartError(error: any): boolean {
+  return error?.status === 502 || error?.status === 429;
 }
 
 /**
@@ -132,6 +182,7 @@ export function useTerminalStream(options: TerminalStreamOptions) {
   useLayoutEffect(() => {
     callbacksRef.current = { connectStream, onClose, errorHandlers };
   });
+  const isFirstConnect = useRef(true);
   const muiTheme = useTheme();
   const xtermTheme = useMemo(() => getXtermTheme(muiTheme), [muiTheme]);
 
@@ -171,6 +222,26 @@ export function useTerminalStream(options: TerminalStreamOptions) {
   }, []);
 
   /**
+   * Marks the terminal connected and sends its size. Clears the terminal on the first
+   * connection, and says it reconnected on later ones.
+   */
+  const markConnected = useCallback(
+    (xtermc: XTerminalConnected) => {
+      const xterm = xtermc.xterm;
+      if (isFirstConnect.current) {
+        xterm.clear();
+        isFirstConnect.current = false;
+      } else {
+        xterm.writeln(`\r\n\x1b[32m[${getI18n().t('translation|Reconnected!')}]\x1b[0m`);
+      }
+      send(Channel.Resize, `{"Width":${xterm.cols},"Height":${xterm.rows}}`);
+      xtermc.connected = true;
+      console.debug('Terminal is now connected');
+    },
+    [send]
+  );
+
+  /**
    * Handles incoming data from WebSocket stream.
    * Processes channel routing, connection setup, and error handling.
    */
@@ -192,15 +263,8 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       const decoder = (decodersRef.current[channel] ??= new TextDecoder('utf-8'));
       const text = decoder.decode(data, { stream: true });
 
-      // Send resize command to server once connection is established.
-      if (!xtermc.connected) {
-        xterm.clear();
-        send(Channel.Resize, `{"Width":${xterm.cols},"Height":${xterm.rows}}`);
-        // On server error, don't set it as connected
-        if (channel !== Channel.ServerError) {
-          xtermc.connected = true;
-          console.debug('Terminal is now connected');
-        }
+      if (!xtermc.connected && channel !== Channel.ServerError) {
+        markConnected(xtermc);
       }
 
       // Use custom error handlers if provided
@@ -221,7 +285,7 @@ export function useTerminalStream(options: TerminalStreamOptions) {
 
       xterm.write(text);
     },
-    [send]
+    [markConnected]
   );
 
   /**
@@ -324,47 +388,218 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       reconnectOnEnter: false,
     };
     xtermRef.current = xtermc;
-    // Set once this terminal is closed or replaced. Its stream can still call back after that,
-    // for example from a retry it had already scheduled, and those calls must not reach the
-    // terminal and decoders that replaced it.
-    let retired = false;
 
     fitAddonRef.current = new FitAddon();
     xtermc.xterm.loadAddon(fitAddonRef.current);
+    isFirstConnect.current = true;
 
     // Open the terminal before connecting, so what connectStream writes while it works, like
     // the debug container being created, shows up then and not only once it has connected.
     setupTerminal(containerRef, xtermc.xterm, fitAddonRef.current);
 
-    (async function () {
-      const { stream, initialMessage } = await callbacksRef.current.connectStream(
-        (items: ArrayBuffer) => {
-          if (!retired) {
+    // Set once this terminal is closed or replaced. Its stream can still call back after that,
+    // for example from a retry it had already scheduled, and those calls must not reach the
+    // terminal and decoders that replaced it.
+    let isCancelled = false;
+    // Whether connectStream has returned before, so a reconnect fits the terminal again.
+    let hasConnected = false;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let isReconnecting = false;
+    let reconnectAttempts = 0;
+    // The backend keeps a detached terminal session for 30s, so retry at a fixed
+    // interval that keeps attempting throughout that whole window.
+    const reconnectDelay = 3000;
+    const maxReconnectAttempts = 10;
+    // Starting allows 3 minutes, for example to pull the image of a shell pod.
+    const maxStartAttempts = 60;
+    // Why the last connection closed, shown if the terminal gives up.
+    let lastCloseReason = '';
+    // The last reason a connection closed for that was shown while the terminal starts.
+    let shownStartReason = '';
+
+    async function connect() {
+      if (isCancelled) return;
+      // Each attempt reports why it failed, if it knows.
+      lastCloseReason = '';
+
+      try {
+        const { stream, initialMessage, retry } = await callbacksRef.current.connectStream(
+          (items: ArrayBuffer) => {
+            if (isCancelled) return;
+            const wasStarting = isFirstConnect.current;
             onData(xtermc, items);
+            // Failed starts don't count against the budget for a dropped connection.
+            if (wasStarting && !isFirstConnect.current) {
+              reconnectAttempts = 0;
+            }
+          },
+          // A stream that reconnects by itself ends the output of its last connection, so
+          // start new decoders. A multiplexed stream doesn't: reopening it reattaches to the
+          // same session, whose output goes on where it stopped.
+          () => {
+            if (!isCancelled) {
+              flushDecoders(decodersRef.current, xtermc.xterm);
+              decodersRef.current = {};
+            }
           }
-        },
-        // The stream can reconnect by itself, so each of its connections ends the output of the
-        // last one and starts new decoders.
-        () => {
-          if (!retired) {
-            flushDecoders(decodersRef.current, xtermc.xterm);
-            decodersRef.current = {};
-          }
+        );
+
+        if (isCancelled) {
+          if (stream) stream.cancel();
+          return;
         }
+
+        if (initialMessage && isFirstConnect.current) {
+          xtermRef.current?.xterm.writeln(initialMessage);
+        }
+
+        if (stream) {
+          const originalCancel = stream.cancel;
+          stream.cancel = () => {
+            isCancelled = true;
+            originalCancel.call(stream);
+          };
+        }
+
+        streamRef.current = stream;
+
+        const attachSocketListeners = (socket: WebSocket) => {
+          // A multiplexed terminal's socket only opens once the backend has attached the
+          // session, so the size sent below after a reconnect is dropped. Send it again
+          // then, or a program that prints nothing would keep the old size. An idle shell
+          // prints nothing either, so the terminal counts as connected once it opens, also
+          // the first time, so a later drop shows its banners and gets the reconnect budget.
+          const onOpen = () => {
+            const xtermc = xtermRef.current;
+            if (isCancelled || !xtermc) return;
+            if (xtermc.connected) {
+              send(Channel.Resize, `{"Width":${xtermc.xterm.cols},"Height":${xtermc.xterm.rows}}`);
+            } else {
+              const wasStarting = isFirstConnect.current;
+              markConnected(xtermc);
+              // Failed starts don't count against the budget for a dropped connection.
+              if (wasStarting) {
+                reconnectAttempts = 0;
+              }
+            }
+          };
+          if (socket.readyState === WebSocket.CONNECTING) {
+            socket.addEventListener('open', onOpen, { once: true });
+          } else if (socket.readyState === WebSocket.OPEN) {
+            onOpen();
+          }
+          // Only reset attempts after the socket has stayed open briefly. This avoids
+          // infinite reconnect loops when the server accepts then immediately closes.
+          onSocketStable(socket, 1000, () => {
+            if (!isCancelled) {
+              reconnectAttempts = 0;
+            }
+          });
+          const originalOnClose = socket.onclose;
+          let isCloseHandled = false;
+          socket.onclose = (event: CloseEvent) => {
+            isCloseHandled = true;
+            if (originalOnClose) {
+              originalOnClose.call(socket, event);
+            }
+            // Skip reconnect for a clean, intentional server close, but say why if known,
+            // e.g. because the session was opened in another window.
+            if (event.code === 1000) {
+              if (event.reason) {
+                xtermRef.current?.xterm.writeln(`\r\n\x1b[33m[${event.reason}]\x1b[0m`);
+              }
+              return;
+            }
+            lastCloseReason = event.reason;
+            handleDisconnect();
+          };
+          // The socket may have closed in the window between the await and here, without
+          // telling onclose, which would have handled it.
+          if (!isCloseHandled && socket.readyState === WebSocket.CLOSED) {
+            handleDisconnect();
+          }
+        };
+
+        const socket = stream?.getSocket();
+        if (socket) {
+          attachSocketListeners(socket);
+        }
+
+        if (hasConnected) {
+          fitAddonRef.current?.fit();
+          send(Channel.Resize, `{"Width":${xtermc.xterm.cols},"Height":${xtermc.xterm.rows}}`);
+        }
+        hasConnected = true;
+
+        if (!stream && retry) {
+          handleDisconnect();
+        }
+      } catch (err) {
+        console.error('Failed to connect terminal stream:', err);
+        lastCloseReason = err instanceof Error ? err.message : String(err);
+        handleDisconnect();
+      }
+    }
+
+    function handleDisconnect() {
+      if (isCancelled || isReconnecting) return;
+
+      const decision = reconnectDecision(
+        !isFirstConnect.current,
+        reconnectAttempts,
+        maxReconnectAttempts,
+        maxStartAttempts
       );
 
-      if (retired) {
-        // The terminal was closed while this connected, so nothing else will cancel the stream.
-        stream?.cancel();
+      if (decision === 'give-up') {
+        if (xtermRef.current) {
+          xtermRef.current.connected = false;
+          let message = getI18n().t(
+            'translation|Connection lost. Close and reopen the terminal to try again.'
+          );
+          if (isFirstConnect.current) {
+            message = lastCloseReason
+              ? getI18n().t(
+                  'translation|Could not open the terminal: {{reason}}. Close and reopen it to try again.',
+                  { reason: lastCloseReason }
+                )
+              : getI18n().t(
+                  'translation|Could not open the terminal. Close and reopen it to try again.'
+                );
+          }
+          xtermRef.current.xterm.writeln(`\r\n\x1b[31m[${message}]\x1b[0m`);
+        }
+        // Keep the terminal open so its output and why it failed stay readable.
         return;
       }
 
-      if (initialMessage) {
-        xtermc.xterm.writeln(initialMessage);
+      isReconnecting = true;
+      reconnectAttempts++;
+
+      if (decision === 'retry') {
+        if (xtermRef.current) {
+          xtermRef.current.connected = false;
+          const message = getI18n().t(
+            'translation|Connection lost. Reconnecting in {{seconds}}s...',
+            {
+              seconds: reconnectDelay / 1000,
+            }
+          );
+          xtermRef.current.xterm.writeln(`\r\n\x1b[33m[${message}]\x1b[0m`);
+        }
+      } else if (lastCloseReason && lastCloseReason !== shownStartReason) {
+        // Starting retries quietly, but says once why a connection closed, e.g. Forbidden.
+        shownStartReason = lastCloseReason;
+        xtermRef.current?.xterm.writeln(`\r\n\x1b[33m[${lastCloseReason}]\x1b[0m`);
       }
 
-      streamRef.current = stream;
-    })();
+      reconnectTimeout = setTimeout(() => {
+        isReconnecting = false;
+        connect();
+      }, reconnectDelay);
+    }
+
+    connect();
 
     const resizeHandler = () => {
       fitAddonRef.current?.fit();
@@ -378,13 +613,18 @@ export function useTerminalStream(options: TerminalStreamOptions) {
     resizeObserver?.observe(containerRef);
 
     return function cleanup() {
-      retired = true;
-      xtermRef.current?.xterm.dispose();
+      isCancelled = true;
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+      }
       streamRef.current?.cancel();
+      streamRef.current = null;
+      xtermRef.current?.xterm.dispose();
+      xtermRef.current = null;
       window.removeEventListener('resize', resizeHandler);
       resizeObserver?.disconnect();
     };
-  }, [containerRef, enabled, send, onData, setupTerminal]);
+  }, [containerRef, enabled, send, onData, setupTerminal, markConnected]);
 
   return {
     xtermRef,

@@ -23,7 +23,7 @@ import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLo
 import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
 
-const MULTIPLEXER_PROTOCOL = 'headlamp.multiplexer.k8s.io';
+export const MULTIPLEXER_PROTOCOL = 'headlamp.multiplexer.k8s.io';
 const MULTIPLEXER_WATCH_PROTOCOL = 'headlamp.multiplexer.v2.k8s.io';
 const WATCH_REQUEST_TIMEOUT = 60_000;
 const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
@@ -54,7 +54,7 @@ function multiplexerCredentialVersion(cluster: string): string {
  * @param cluster - The cluster whose multiplexer auth to bootstrap.
  * @returns Whether the socket must carry the stateless owner cookie.
  */
-function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
+export function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   const existing = multiplexerAuthBootstraps.get(cluster);
   if (existing) return existing;
   const credentialVersion = multiplexerCredentialVersion(cluster);
