@@ -21,6 +21,7 @@ import {
   fetchAndExecutePlugins,
   initializePlugins,
   loadMonacoEditorForPlugins,
+  loadMuiLabForPlugins,
   permissionSecretsFromApp,
 } from './index';
 import { PluginInfo } from './pluginsSlice';
@@ -419,6 +420,56 @@ describe('monaco-editor for plugins', () => {
 
     await expect(loading).resolves.toBeUndefined();
     expect(report).toHaveBeenCalledWith('initialized');
+  });
+});
+
+describe('@mui/lab for plugins', () => {
+  const originalMuiLab = window.pluginLib.MuiLab;
+  const muiLab = { LoadingButton: () => null };
+
+  beforeEach(() => {
+    window.pluginLib.MuiLab = undefined;
+    vi.doMock('@mui/lab', () => muiLab);
+  });
+
+  afterEach(() => {
+    window.pluginLib.MuiLab = originalMuiLab;
+    vi.doUnmock('@mui/lab');
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { access: 'dot notation', source: 'pluginLib.MuiLab' },
+    { access: 'optional chaining', source: 'pluginLib?.MuiLab' },
+    { access: 'bracket notation', source: "pluginLib['MuiLab']" },
+    { access: 'an alias of pluginLib', source: 'const lib = window.pluginLib; lib.MuiLab' },
+  ])('loads it for a plugin that reads it with $access', async ({ source }) => {
+    await loadMuiLabForPlugins([source], Date.now() + 30000);
+
+    expect(window.pluginLib.MuiLab?.LoadingButton).toBe(muiLab.LoadingButton);
+  });
+
+  it('does not load it for a plugin that does not read MuiLab', async () => {
+    await loadMuiLabForPlugins(['const MuiLab = pluginLib.MuiMaterial;'], Date.now() + 30000);
+
+    expect(window.pluginLib.MuiLab).toBeUndefined();
+  });
+
+  it('logs and resolves when loading @mui/lab stalls past half the deadline', async () => {
+    vi.useFakeTimers();
+    vi.doMock('@mui/lab', () => new Promise(() => {}));
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const loading = loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 10000);
+    await vi.advanceTimersByTimeAsync(10000);
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(window.pluginLib.MuiLab).toBeUndefined();
+    expect(logError).toHaveBeenCalledWith(
+      'Failed to load @mui/lab for plugins:',
+      expect.any(Error)
+    );
   });
 });
 

@@ -21,7 +21,6 @@
  */
 import * as Iconify from '@iconify/react';
 import * as ReactMonacoEditor from '@monaco-editor/react';
-import * as MuiLab from '@mui/lab';
 import * as MuiMaterial from '@mui/material';
 import * as MuiMaterialStyles from '@mui/material/styles';
 import { styled } from '@mui/system';
@@ -101,7 +100,6 @@ window.pluginLib = {
   MuiStyles: {
     makeStyles: styled,
   },
-  MuiLab,
   React,
   ReactJSX,
   ReactDOM,
@@ -154,10 +152,12 @@ export async function beforePluginStartupDeadline<T>(
   return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
 }
 
-// Plugins built with headlamp-plugin get `monaco-editor` from `pluginLib.MonacoEditor`.
+// Plugins built with headlamp-plugin get `monaco-editor` from `pluginLib.MonacoEditor`
+// and `@mui/lab` from `pluginLib.MuiLab`.
 // Match the property being read, on pluginLib or an alias of it, rather than the name
-// alone: unminified plugins can have local variables named MonacoEditor.
+// alone: unminified plugins can have local variables with the same name.
 const MONACO_EDITOR_PROPERTY = /\.\s*MonacoEditor\b|\[\s*(['"`])MonacoEditor\1\s*\]/;
+const MUI_LAB_PROPERTY = /\.\s*MuiLab\b|\[\s*(['"`])MuiLab\1\s*\]/;
 
 /**
  * Loads monaco-editor into `pluginLib.MonacoEditor` when a plugin about to run reads it.
@@ -188,6 +188,29 @@ export async function loadMonacoEditorForPlugins(sources: string[], deadline: nu
     );
   } catch (error) {
     console.error('Failed to load monaco-editor for plugins:', error);
+  }
+}
+
+/**
+ * Loads `@mui/lab` into `pluginLib.MuiLab` when a plugin about to run reads it.
+ *
+ * Headlamp core does not use `@mui/lab`, so this keeps it out of initial startup
+ * unless a plugin needs it.
+ *
+ * @param sources Source code of the plugins about to run.
+ * @param deadline Time by which plugin startup must finish.
+ */
+export async function loadMuiLabForPlugins(sources: string[], deadline: number) {
+  if (window.pluginLib.MuiLab || !sources.some(source => MUI_LAB_PROPERTY.test(source))) {
+    return;
+  }
+
+  const muiLabDeadline = Date.now() + remainingStartupTime(deadline) / 2;
+
+  try {
+    window.pluginLib.MuiLab = await beforePluginStartupDeadline(import('@mui/lab'), muiLabDeadline);
+  } catch (error) {
+    console.error('Failed to load @mui/lab for plugins:', error);
   }
 }
 
@@ -820,7 +843,10 @@ export async function fetchAndExecutePlugins(
     return 0;
   });
 
-  await loadMonacoEditorForPlugins(sourcesToExecute, deadline);
+  await Promise.all([
+    loadMonacoEditorForPlugins(sourcesToExecute, deadline),
+    loadMuiLabForPlugins(sourcesToExecute, deadline),
+  ]);
   infoForRunningPlugins.forEach(runPluginInner);
 
   // Initialize plugin i18n after plugins are loaded
