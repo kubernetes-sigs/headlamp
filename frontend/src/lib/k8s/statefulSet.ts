@@ -21,8 +21,18 @@ import ControllerRevision from './controllerRevision';
 import type { KubeMetadata } from './KubeMetadata';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
+import type { KubePersistentVolumeClaim } from './persistentVolumeClaim';
 import type { KubePodSpec } from './pod';
 import type { RevisionInfo, RollbackOptions, RollbackResult } from './rollback';
+
+/**
+ * A claim the StatefulSet controller creates for every replica, named
+ * `<template name>-<statefulset name>-<ordinal>`.
+ */
+export interface KubeStatefulSetVolumeClaimTemplate {
+  metadata: KubeMetadata;
+  spec?: KubePersistentVolumeClaim['spec'];
+}
 
 export interface KubeStatefulSet extends KubeObjectInterface {
   spec: {
@@ -39,6 +49,7 @@ export interface KubeStatefulSet extends KubeObjectInterface {
       metadata?: KubeMetadata;
       spec: KubePodSpec;
     };
+    volumeClaimTemplates?: KubeStatefulSetVolumeClaimTemplate[];
     [other: string]: any;
   };
   status: {

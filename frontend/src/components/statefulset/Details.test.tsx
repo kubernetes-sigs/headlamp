@@ -102,3 +102,21 @@ describe('StatefulSetDetails extraInfo and sections', () => {
     expect(selector.hide).toBeFalsy();
   });
 });
+
+describe('StatefulSetDetails volume claim templates section', () => {
+  it('adds the volume claim templates section', () => {
+    mockDetailsGrid.mockReset();
+    render(
+      <TestContext>
+        <StatefulSetDetails name="web" namespace="default" />
+      </TestContext>
+    );
+
+    const sections = mockDetailsGrid.mock.calls[0][0].extraSections(
+      new StatefulSet({ metadata: { name: 'web', namespace: 'default' }, spec: {} } as any)
+    );
+    expect(sections.map((section: any) => section.id)).toContain(
+      'headlamp.statefulset-volume-claim-templates'
+    );
+  });
+});
