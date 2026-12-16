@@ -186,7 +186,7 @@ describe('MCPClient', () => {
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn(() => tools),
+        listToolsets: vi.fn(() => tools.then(serverA => ({ serverA }))),
         close,
       };
     });
@@ -270,11 +270,11 @@ describe('MCPClient', () => {
   it('constructs the MCP client when a tool is first used', async () => {
     const ensureCertificates = vi.fn();
     const invoke = vi.fn().mockResolvedValue({ ok: true });
-    const fakeTools = [{ name: 'serverA.t1', schema: {}, invoke }];
-    const getTools = vi.fn().mockResolvedValue(fakeTools);
+    const fakeTools = [{ name: 't1', schema: {}, invoke }];
+    const listToolsets = vi.fn().mockResolvedValue({ serverA: fakeTools });
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools, close };
+      return { listToolsets, close };
     });
     const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: { url: 'http://x' } });
 
@@ -294,7 +294,7 @@ describe('MCPClient', () => {
     expect(MultiServerMCPClientMock).not.toHaveBeenCalled();
     await client.handleClustersChange(['cluster-a']);
 
-    const result = await (client as any).mcpExecuteTool('serverA.t1', {}, 'call-1');
+    const result = await (client as any).mcpExecuteTool('serverA__t1', {}, 'call-1');
 
     expect(makeMcpServersFromSettings).toHaveBeenCalledWith(settingsPath, ['cluster-a']);
     expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1);
@@ -306,13 +306,15 @@ describe('MCPClient', () => {
   it('discovers configured tools when their inventory is first requested', async () => {
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn().mockResolvedValue([
-          {
-            name: 'serverA__tool1',
-            schema: { type: 'object' },
-            description: 'First tool',
-          },
-        ]),
+        listToolsets: vi.fn().mockResolvedValue({
+          serverA: [
+            {
+              name: 'tool1',
+              schema: { type: 'object' },
+              description: 'First tool',
+            },
+          ],
+        }),
         close: vi.fn().mockResolvedValue(undefined),
       };
     });
@@ -357,8 +359,11 @@ describe('MCPClient', () => {
       }));
     const closeFirst = vi.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn().mockResolvedValue([{ name: 'old' }]), close: closeFirst },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'new' }]), close: vi.fn() },
+      {
+        listToolsets: vi.fn().mockResolvedValue({ serverA: [{ name: 'old' }] }),
+        close: closeFirst,
+      },
+      { listToolsets: vi.fn().mockResolvedValue({ serverA: [{ name: 'new' }] }), close: vi.fn() },
     ];
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return instances.shift();
@@ -385,7 +390,7 @@ describe('MCPClient', () => {
     expect(makeMcpServersFromSettings).toHaveBeenNthCalledWith(2, settingsPath, ['new-cluster']);
     expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(2);
     expect(closeFirst).toHaveBeenCalledTimes(1);
-    expect(client.clientTools).toEqual([{ name: 'new' }]);
+    expect(client.clientTools).toEqual([{ name: 'serverA__new' }]);
   });
 
   it('serializes concurrent cluster-change restarts', async () => {
@@ -405,9 +410,15 @@ describe('MCPClient', () => {
     const closeInitial = vi.fn().mockResolvedValue(undefined);
     const closeFirstRestart = vi.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn(() => initialTools), close: closeInitial },
-      { getTools: vi.fn(() => firstRestartTools), close: closeFirstRestart },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'final' }]), close: vi.fn() },
+      {
+        listToolsets: vi.fn(() => initialTools.then(serverA => ({ serverA }))),
+        close: closeInitial,
+      },
+      {
+        listToolsets: vi.fn(() => firstRestartTools.then(serverA => ({ serverA }))),
+        close: closeFirstRestart,
+      },
+      { listToolsets: vi.fn().mockResolvedValue({ serverA: [{ name: 'final' }] }), close: vi.fn() },
     ];
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return instances.shift();
@@ -443,7 +454,7 @@ describe('MCPClient', () => {
     expect(makeMcpServersFromSettings).toHaveBeenNthCalledWith(3, settingsPath, ['second-cluster']);
     expect(closeInitial).toHaveBeenCalledTimes(1);
     expect(closeFirstRestart).toHaveBeenCalledTimes(1);
-    expect(client.clientTools).toEqual([{ name: 'final' }]);
+    expect(client.clientTools).toEqual([{ name: 'serverA__final' }]);
   });
 
   it('serializes cleanup behind an active cluster restart', async () => {
@@ -459,7 +470,7 @@ describe('MCPClient', () => {
     const closeReplacement = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn(() => replacementTools),
+        listToolsets: vi.fn(() => replacementTools.then(serverA => ({ serverA }))),
         close: closeReplacement,
       };
     });
@@ -569,8 +580,8 @@ describe('MCPClient', () => {
     });
     const closeFirst = vi.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn(() => firstTools), close: closeFirst },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'new' }]), close: vi.fn() },
+      { listToolsets: vi.fn(() => firstTools.then(serverA => ({ serverA }))), close: closeFirst },
+      { listToolsets: vi.fn().mockResolvedValue({ serverA: [{ name: 'new' }] }), close: vi.fn() },
     ];
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return instances.shift();
@@ -605,7 +616,7 @@ describe('MCPClient', () => {
 
     expect(closeFirst).toHaveBeenCalledTimes(1);
     expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(2);
-    expect(client.clientTools).toEqual([{ name: 'new' }]);
+    expect(client.clientTools).toEqual([{ name: 'serverA__new' }]);
   });
 
   it.each([null, ['old-cluster'], ['z-current', 'a-selected']])(
@@ -652,7 +663,9 @@ describe('MCPClient', () => {
         process.env.HEADLAMP_MCP_DEBUG = 'true';
       }
       const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-        return { getTools: vi.fn().mockResolvedValue([{ name: 'private-server__private-tool' }]) };
+        return {
+          listToolsets: vi.fn().mockResolvedValue({ 'private-server': [{ name: 'private-tool' }] }),
+        };
       });
 
       vi.resetModules();
@@ -688,10 +701,10 @@ describe('MCPClient', () => {
   );
 
   it('handleClustersChange logs and returns early when no cluster-dependent servers', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
+    const listToolsets = vi.fn().mockResolvedValue({});
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools, close };
+      return { listToolsets, close };
     });
 
     vi.resetModules();
@@ -721,10 +734,10 @@ describe('MCPClient', () => {
   });
 
   it('handleClustersChange does nothing when clusters array is identical', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
+    const listToolsets = vi.fn().mockResolvedValue({});
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools, close };
+      return { listToolsets, close };
     });
 
     vi.resetModules();
@@ -761,7 +774,7 @@ describe('MCPClient', () => {
   ])('preserves caller order for lazy MCP configuration after %j', async (...updates) => {
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn().mockResolvedValue([]),
+        listToolsets: vi.fn().mockResolvedValue({}),
         close: vi.fn().mockResolvedValue(undefined),
       };
     });
@@ -808,10 +821,10 @@ describe('MCPClient', () => {
   });
 
   it('does not restart MCP for secondary-cluster reordering', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
+    const listToolsets = vi.fn().mockResolvedValue({});
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools, close };
+      return { listToolsets, close };
     });
 
     vi.resetModules();
@@ -841,7 +854,7 @@ describe('MCPClient', () => {
   it('restarts MCP when the current cluster changes within the same membership', async () => {
     const close = vi.fn().mockResolvedValue(undefined);
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools: vi.fn().mockResolvedValue([]), close };
+      return { listToolsets: vi.fn().mockResolvedValue({}), close };
     });
 
     vi.resetModules();
@@ -871,15 +884,15 @@ describe('MCPClient', () => {
   });
 
   it('handleClustersChange restarts client when cluster-dependent servers exist', async () => {
-    const getToolsFirst = vi.fn().mockResolvedValue([{ name: 'a' }]);
+    const listToolsetsFirst = vi.fn().mockResolvedValue({ serverA: [{ name: 'a' }] });
     const closeFirst = vi.fn().mockResolvedValue(undefined);
-    const getToolsSecond = vi.fn().mockResolvedValue([{ name: 'b' }]);
+    const listToolsetsSecond = vi.fn().mockResolvedValue({ serverA: [{ name: 'b' }] });
     const closeSecond = vi.fn().mockResolvedValue(undefined);
 
     // We'll create a factory to return different instances on subsequent constructions
     const instances: any[] = [
-      { getTools: getToolsFirst, close: closeFirst },
-      { getTools: getToolsSecond, close: closeSecond },
+      { listToolsets: listToolsetsFirst, close: closeFirst },
+      { listToolsets: listToolsetsSecond, close: closeSecond },
     ];
     const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
       return instances.shift();
@@ -920,7 +933,7 @@ describe('MCPClient', () => {
     const afterClientRef = (client as any).client;
     expect(afterClientRef).not.toBeNull();
     // And tools should reflect second initialization
-    expect((client as any).clientTools).toEqual([{ name: 'b' }]);
+    expect((client as any).clientTools).toEqual([{ name: 'serverA__b' }]);
     expect((client as any).clusters).toEqual(['new-cluster']);
   });
 });
@@ -1001,11 +1014,11 @@ describe('MCPClient#mcpExecuteTool', () => {
       }),
     }));
 
-    // Ensure initialize can construct a client with getTools/close methods
+    // Ensure initialize can construct a client with listToolsets/close methods
     vi.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: vi.fn().mockImplementation(function () {
         return {
-          getTools: vi.fn().mockResolvedValue([]),
+          listToolsets: vi.fn().mockResolvedValue({}),
           close: vi.fn().mockResolvedValue(undefined),
         };
       }),
