@@ -449,6 +449,7 @@
   "Failed to load plugins. Please try reloading the app.": "",
   "Failed to load resources": "리소스를 불러오는 데 실패했습니다",
   "Failed to load revision history: {{ error }}": "리비전 기록을 불러오지 못했습니다: {{ error }}",
+  "Failed to load this view. Please try reloading the app.": "",
   "Failed to open node shell: {{message}}": "",
   "Failed to perform operation: code {{ status }}.": "작업 실패: 코드 {{ status }}.",
   "Failed to perform operation: {{ message }}.": "작업 실패: {{ message }}.",

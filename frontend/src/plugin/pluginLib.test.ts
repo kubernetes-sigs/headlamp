@@ -16,16 +16,19 @@
 
 import { loader } from '@monaco-editor/react';
 import { describe, expect, it, vi } from 'vitest';
-import { loadMonacoEditorForPlugins } from './index'; // this import will init window.pluginLib
+import { loadMonacoEditorForPlugins, loadMuiLabForPlugins } from './index'; // this import will init window.pluginLib
 
 describe('pluginLib variable', () => {
   it('should stay the same for plugin compatibility', async () => {
-    // Plugins that use MonacoEditor get it loaded before they run.
+    // Plugins that use MonacoEditor or MuiLab get them loaded before they run.
     const initSpy = vi
       .spyOn(loader, 'init')
       .mockResolvedValue({ editor: {} } as unknown as Awaited<ReturnType<typeof loader.init>>);
     try {
-      await loadMonacoEditorForPlugins(['pluginLib.MonacoEditor'], Date.now() + 30000);
+      await Promise.all([
+        loadMonacoEditorForPlugins(['pluginLib.MonacoEditor'], Date.now() + 30000),
+        loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 30000),
+      ]);
     } finally {
       initSpy.mockRestore();
     }

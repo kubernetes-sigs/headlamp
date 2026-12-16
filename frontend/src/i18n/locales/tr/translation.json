@@ -449,6 +449,7 @@
   "Failed to load plugins. Please try reloading the app.": "Eklentiler yüklenemedi. Lütfen uygulamayı yeniden yüklemeyi deneyin.",
   "Failed to load resources": "Kaynaklar yüklenemedi",
   "Failed to load revision history: {{ error }}": "Düzeltme geçmişi yüklenemedi: {{ error }}",
+  "Failed to load this view. Please try reloading the app.": "",
   "Failed to open node shell: {{message}}": "",
   "Failed to perform operation: code {{ status }}.": "İşlem gerçekleştirilemedi: kod {{ status }}.",
   "Failed to perform operation: {{ message }}.": "İşlem gerçekleştirilemedi: {{ message }}.",
