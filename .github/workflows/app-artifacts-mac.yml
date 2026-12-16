@@ -122,11 +122,12 @@ jobs:
         name: dmgs
         path: ./dmgs
     - name: Verify Notarization
+      env:
+        ARCH: ${{ matrix.arch }}
       run: |
         cd ./dmgs
 
         # Map x86 to x64
-        ARCH=${{ matrix.arch }}
         if [ "$ARCH" = "x86" ]; then
           ARCH="x64"
         fi

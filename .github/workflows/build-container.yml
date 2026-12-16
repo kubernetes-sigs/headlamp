@@ -53,20 +53,29 @@ jobs:
     - name: Check if sha256 lines changed in this PR for verifying image digest changes
       id: check-sha
       if: github.event_name == 'pull_request'
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
       run: |
         set -euo pipefail
 
         echo "Checking only Dockerfile and Dockerfile.plugins for sha256 changes"
 
         # Prefer the base SHA from the PR event, which works for both forks and same-repo branches.
-        BASE_SHA="${{ github.event.pull_request.base.sha }}"
+        if [[ ! "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          echo "::error::Invalid PR base SHA"
+          exit 1
+        fi
         echo "Initial diff target from PR base SHA: $BASE_SHA"
 
         # If the base SHA is not present in the local clone (e.g., shallow fetch), try fetching the base ref.
         if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
           echo "Base SHA not found locally, trying to fetch base ref"
-          BASE_REF="${{ github.event.pull_request.base.ref }}"
-          git fetch origin "$BASE_REF" --depth=5000 || git fetch origin "$BASE_REF" || true
+          if [[ "$BASE_REF" == -* ]] || ! git check-ref-format --branch "$BASE_REF" >/dev/null 2>&1; then
+            echo "::error::Invalid PR base ref"
+            exit 1
+          fi
+          git fetch --depth=5000 origin "$BASE_REF" || git fetch origin "$BASE_REF" || true
           if git show-ref --verify --quiet "refs/remotes/origin/${BASE_REF}"; then
             BASE_SHA="origin/${BASE_REF}"
             echo "Using origin/${BASE_REF} as diff target"
@@ -153,11 +162,14 @@ jobs:
         key: ${{ runner.os }}-plugins-image-${{ hashFiles('plugins/examples/**', 'plugins/headlamp-plugin/**', 'Dockerfile.plugins', 'Makefile', '.dockerignore') }}
     - name: Restore Cached Docker Images
       if: steps.cache-image-restore2.outputs.cache-hit == 'true' || steps.cache-plugins-image-restore.outputs.cache-hit == 'true'
+      env:
+        IMAGE_CACHE_HIT: ${{ steps.cache-image-restore2.outputs.cache-hit }}
+        PLUGINS_IMAGE_CACHE_HIT: ${{ steps.cache-plugins-image-restore.outputs.cache-hit }}
       run: |
-        if [ "${{ steps.cache-image-restore2.outputs.cache-hit }}" = "true" ]; then
+        if [ "$IMAGE_CACHE_HIT" = "true" ]; then
           docker load -i ~/image-cache/headlamp.tar
         fi
-        if [ "${{ steps.cache-plugins-image-restore.outputs.cache-hit }}" = "true" ]; then
+        if [ "$PLUGINS_IMAGE_CACHE_HIT" = "true" ]; then
           docker load -i ~/plugins-image-cache/headlamp-plugins-test.tar
         fi
     - name: Make a .plugins folder for testing later

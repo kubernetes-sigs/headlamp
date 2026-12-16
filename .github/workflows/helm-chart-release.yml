@@ -156,10 +156,10 @@ jobs:
       - name: Push Charts to GHCR
         run: |
           for pkg in .cr-release-packages/*.tgz; do
-            if [ -z "${pkg:-}" ]; then
+            if [ ! -f "$pkg" ]; then
               break
             fi
-            helm push "${pkg}" oci://ghcr.io/${{ github.repository }}/charts
+            helm push "${pkg}" "oci://ghcr.io/${GITHUB_REPOSITORY}/charts"
           done
 
       - name: Install Cosign

@@ -151,9 +151,11 @@ jobs:
       - name: Run tsc type checker
         run: make app-tsc
       - name: App Windows ${{ matrix.arch }}
+        shell: pwsh
         env:
+          ARCH: ${{ matrix.arch }}
           GOFLAGS: -trimpath=false -ldflags=-compressdwarf=false
-        run: make app-win-${{ matrix.arch }}
+        run: make "app-win-$env:ARCH"
       - name: Verify packaged backend debug information
         run: go run tools/check-backend-debug/main.go app/dist
       - name: Install desktop e2e dependencies

@@ -135,7 +135,7 @@ describe('desktop package configuration', () => {
       expect(makefile).toMatch(new RegExp(`^${target}: app-prepare$`, 'm'));
     }
 
-    expect(appWorkflow).toContain('run: make app-win-${{ matrix.arch }}');
+    expect(appWorkflow).toContain('run: make "app-win-$env:ARCH"');
     expect(appWorkflow).not.toContain('make app-build');
   });
 
