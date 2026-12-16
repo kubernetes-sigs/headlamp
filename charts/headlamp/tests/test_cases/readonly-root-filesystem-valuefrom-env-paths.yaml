@@ -1,0 +1,13 @@
+config:
+  enableHelm: true
+env:
+  - name: XDG_CONFIG_HOME
+    valueFrom:
+      secretKeyRef:
+        name: custom-paths
+        key: config
+  - name: XDG_CACHE_HOME
+    valueFrom:
+      configMapKeyRef:
+        name: custom-paths
+        key: cache

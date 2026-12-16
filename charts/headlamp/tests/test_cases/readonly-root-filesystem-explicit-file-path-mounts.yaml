@@ -1,0 +1,31 @@
+config:
+  extraArgs:
+    - -settings=/home/headlamp/.config/Headlamp/settings.json
+    - -oidc-ca-file=/home/headlamp/.config/Headlamp/ca.crt
+    - -kubeconfig=/home/headlamp/.config/Headlamp//kubeconfigs/config
+env:
+  - name: HEADLAMP_HELM_REPOSITORY_TEMPLATE_CONFIG
+    value: /home/headlamp/.config/helm/repositories.yaml
+volumeMounts:
+  - name: settings
+    mountPath: /home/headlamp/.config/Headlamp/settings.json
+    subPath: settings.json
+  - name: oidc-ca
+    mountPath: /home/headlamp/.config/Headlamp/ca.crt
+    subPath: ca.crt
+  - name: kubeconfig
+    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
+  - name: helm-tpl
+    mountPath: /home/headlamp/.config/helm
+volumes:
+  - name: settings
+    configMap:
+      name: headlamp-settings
+  - name: oidc-ca
+    configMap:
+      name: oidc-ca
+  - name: kubeconfig
+    emptyDir: {}
+  - name: helm-tpl
+    configMap:
+      name: helm-repos

@@ -1,0 +1,9 @@
+env:
+  - name: HELM_CONFIG_HOME
+    value: /home/headlamp/.config/helm
+volumeMounts:
+  - name: helm-config
+    mountPath: /home/headlamp/.config/helm
+volumes:
+  - name: helm-config
+    emptyDir: {}

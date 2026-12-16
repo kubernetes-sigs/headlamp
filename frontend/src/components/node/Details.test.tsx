@@ -33,6 +33,7 @@ const {
   mockDrainNode,
   mockDrainNodeStatus,
   mockEnqueueSnackbar,
+  conditionsTableRef,
   renderModeRef,
   node,
 } = vi.hoisted(() => {
@@ -46,6 +47,8 @@ const {
     mockDrainNode: vi.fn(),
     mockDrainNodeStatus: vi.fn(),
     mockEnqueueSnackbar: vi.fn(),
+    // A stable ref callback is only called on mount and unmount, so it detects remounts.
+    conditionsTableRef: vi.fn(),
     renderModeRef: { full: false },
     node: {
       metadata: { name: 'worker' },
@@ -126,7 +129,7 @@ vi.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
 // Keep the real allocation section and its table. Other node details and
 // actions do not participate in resource accounting.
 vi.mock('../common/Resource', () => ({
-  ConditionsSection: () => <div data-testid="conditions-section" />,
+  ConditionsTable: () => <div data-testid="conditions-table" ref={conditionsTableRef} />,
   OwnedPodsSection: () => <div data-testid="owned-pods-section" />,
   MetadataDictGrid: ({ dict }: any) => (
     <div data-testid="metadata-dict">{JSON.stringify(dict)}</div>
@@ -426,6 +429,88 @@ describe('NodeDetails sections and actions', () => {
       </TestContext>
     );
     expect(screen.getByText('Scheduling Disabled')).toBeInTheDocument();
+  });
+
+  it('explains reported drain conditions without interpreting them as current state', () => {
+    useGet.mockReturnValue([
+      {
+        ...node,
+        status: {
+          ...node.status,
+          conditions: [
+            { type: 'DrainInProgress', status: 'False' },
+            { type: 'Drained', status: 'True' },
+          ],
+        },
+      },
+      null,
+    ]);
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+          <NodeDetails name="worker" cluster="cluster-a" />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByTestId('conditions-table')).toBeInTheDocument();
+    expect(screen.getByText(/Drain conditions are best-effort observations/)).toBeInTheDocument();
+    expect(screen.getByText('Scheduling Enabled')).toBeInTheDocument();
+  });
+
+  it('hides the drain explanation when drain conditions are absent or cleared', () => {
+    const renderWithConditions = (conditions: { type: string; status: string }[]) => {
+      useGet.mockReturnValue([{ ...node, status: { ...node.status, conditions } }, null]);
+      return render(
+        <TestContext>
+          <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+            <NodeDetails name="worker" cluster="cluster-a" />
+          </ThemeProvider>
+        </TestContext>
+      );
+    };
+
+    const { unmount } = renderWithConditions([{ type: 'Ready', status: 'True' }]);
+    expect(screen.getByTestId('conditions-table')).toBeInTheDocument();
+    expect(screen.queryByText(/Drain conditions are best-effort/)).not.toBeInTheDocument();
+    unmount();
+
+    // kubectl uncordon leaves both conditions behind with status False.
+    renderWithConditions([
+      { type: 'DrainInProgress', status: 'False' },
+      { type: 'Drained', status: 'False' },
+    ]);
+    expect(screen.getByTestId('conditions-table')).toBeInTheDocument();
+    expect(screen.queryByText(/Drain conditions are best-effort/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the conditions table mounted when the drain explanation toggles', () => {
+    const renderWithStatus = (status: string) => {
+      useGet.mockReturnValue([
+        { ...node, status: { ...node.status, conditions: [{ type: 'DrainInProgress', status }] } },
+        null,
+      ]);
+      return (
+        <TestContext>
+          <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+            <NodeDetails name="worker" cluster="cluster-a" />
+          </ThemeProvider>
+        </TestContext>
+      );
+    };
+
+    const { rerender } = render(renderWithStatus('False'));
+    expect(screen.queryByText(/Drain conditions are best-effort/)).not.toBeInTheDocument();
+
+    rerender(renderWithStatus('True'));
+    expect(screen.getByText(/Drain conditions are best-effort/)).toBeInTheDocument();
+
+    rerender(renderWithStatus('False'));
+    expect(screen.queryByText(/Drain conditions are best-effort/)).not.toBeInTheDocument();
+
+    expect(conditionsTableRef).toHaveBeenCalledTimes(1);
+    expect(conditionsTableRef).toHaveBeenCalledWith(screen.getByTestId('conditions-table'));
   });
 
   it('handles cordon and drain actions with status polling', async () => {

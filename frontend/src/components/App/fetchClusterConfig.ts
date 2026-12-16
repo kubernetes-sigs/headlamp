@@ -32,9 +32,16 @@ let pendingConfigFetch: ReturnType<typeof fetchServerConfig> | undefined;
 
 export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
   if (!pendingConfigFetch) {
-    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch)).finally(() => {
-      pendingConfigFetch = undefined;
-    });
+    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch))
+      .then(async config => {
+        if (config.isDynamicClusterEnabled) {
+          await fetchStatelessClusterKubeConfigs(dispatch);
+        }
+        return config;
+      })
+      .finally(() => {
+        pendingConfigFetch = undefined;
+      });
   }
   return pendingConfigFetch;
 }
@@ -97,8 +104,21 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     });
     dispatch(setConfig({ ...configToStore, clusters: mergedClusters }));
   }
-  if (config?.adminSettings) {
-    dispatch(setAdminSettings(parseAdminSettings(config.adminSettings)));
+  const nextAdminSettings = parseAdminSettings(config?.adminSettings ?? {});
+  const currentAdminSettings = store.getState().adminSettings;
+  if (
+    !isEqual(
+      {
+        defaults: currentAdminSettings.defaults,
+        display: currentAdminSettings.display,
+        clusterDefinedSettings: currentAdminSettings.clusterDefinedSettings,
+        clusterDefined: currentAdminSettings.clusterDefined,
+        sources: currentAdminSettings.sources,
+      },
+      nextAdminSettings
+    )
+  ) {
+    dispatch(setAdminSettings(nextAdminSettings));
   }
   dispatch(
     applyBackendThemeConfig({
@@ -108,9 +128,5 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     })
   );
 
-  // Do not await a nested operation on this queue.
-  if (config?.isDynamicClusterEnabled) {
-    fetchStatelessClusterKubeConfigs(dispatch);
-  }
   return configToStore;
 }

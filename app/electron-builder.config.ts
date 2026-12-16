@@ -23,12 +23,7 @@
  * file as `app-build-manifest.json`, because the packaged app reads that fixed
  * runtime filename from its resources directory.
  */
-import {
-  type AfterPackContext,
-  type BeforeBuildContext,
-  type Configuration,
-  DIR_TARGET,
-} from 'electron-builder';
+import type { AfterPackContext, BeforeBuildContext, Configuration } from 'electron-builder';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,7 +115,7 @@ export function createBuildTimingHooks({
         ).toFixed(3)}s`
       );
     }
-    if (context.targets.length > 0 && context.targets.every(target => target.name === DIR_TARGET)) {
+    if (context.targets.length > 0 && context.targets.every(target => target.name === 'dir')) {
       return;
     }
     const postPackStartedAt = now();

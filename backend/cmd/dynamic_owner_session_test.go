@@ -69,9 +69,15 @@ func TestOwnerSessionSignerRejectsTamperedExpiredAndForeignSessions(t *testing.T
 		"other version": strings.Join([]string{"v2", parts[1], parts[2], parts[3]}, "."),
 		"other key":     newOwnerSessionSigner().issue("auth-alice", now.Add(time.Minute)),
 		"not an owner":  signer.issue("kubeconfig-abc", now.Add(time.Minute)),
-		"expired":       signer.issue("auth-alice", now),
-		"empty":         "",
-		"malformed":     "v1.auth-alice",
+		"owner separator": signer.issue(
+			"auth-0.2000000000", now.Add(time.Minute),
+		),
+		"generation separator": signer.issueWithGeneration(
+			"auth-alice", "browser.example", now.Add(time.Minute),
+		),
+		"expired":   signer.issue("auth-alice", now),
+		"empty":     "",
+		"malformed": "v1.auth-alice",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ok := signer.verify(value, now)

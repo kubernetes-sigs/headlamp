@@ -65,6 +65,7 @@ import {
   getDormantDevelopmentPluginSettings,
 } from './developmentPlugins';
 import { fetchPluginResource } from './fetchPluginResource';
+import { captureGitHubOAuthBridge, getPluginGitHubOAuthArgValues } from './githubOAuth';
 import { Headlamp, Plugin } from './lib';
 import { changePluginLanguage, initializePluginI18n } from './pluginI18n';
 import { getPluginTranslation, useTranslation } from './pluginI18n';
@@ -380,8 +381,8 @@ export function updateSettingsPackages(
   const pluginsChanged =
     backendPlugins.length !== settingsPlugins.length ||
     settingsPlugins.some(plugin => plugin.isDevelopmentModeBlocked) ||
-    backendPlugins.map(p => getPluginKey(p) + p.version).join('') !==
-      settingsPlugins.map(p => getPluginKey(p) + p.version).join('');
+    backendPlugins.map(p => getPluginKey(p) + p.version + JSON.stringify(p.headlamp)).join('') !==
+      settingsPlugins.map(p => getPluginKey(p) + p.version + JSON.stringify(p.headlamp)).join('');
 
   if (!pluginsChanged) {
     return settingsPlugins;
@@ -401,6 +402,7 @@ export function updateSettingsPackages(
 
     const settingsPlugin = { ...settingsPlugins[index] };
     delete settingsPlugin.isDevelopmentModeBlocked;
+    delete settingsPlugin.headlamp;
 
     // Merge settings with backend info, preserving user's isEnabled preference
     return {
@@ -701,6 +703,7 @@ export async function fetchAndExecutePlugins(
   const pluginDesktopApiSend = window?.desktopApi?.send;
   const pluginDesktopApiReceive = window?.desktopApi?.receive;
   const pluginRegisterCluster = window?.desktopApi?.registerCluster;
+  const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
   const internalRunCommand = runCommand;
   const PrivateFunction = Function;
   const internalRunPlugin = runPlugin;
@@ -781,6 +784,13 @@ export async function fetchAndExecutePlugins(
           );
           argumentNames.push(...registrationArgs);
           argumentValues.push(...registrationValues);
+          const [gitHubOAuthArgs, gitHubOAuthValues] = getPluginGitHubOAuthArgValues(
+            commandCapabilities,
+            packageInfosToExecute[index],
+            pluginGitHubOAuthBridge
+          );
+          argumentNames.push(...gitHubOAuthArgs);
+          argumentValues.push(...gitHubOAuthValues);
           const storageNamespace = secureStorageNamespaces[index];
           const storageCapability = storageNamespace
             ? secureStorageCapabilities[storageNamespace]

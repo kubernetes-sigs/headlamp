@@ -49,7 +49,7 @@ import ConfirmDialog from '../common/ConfirmDialog';
 import { StatusLabelProps } from '../common/Label';
 import { HeaderLabel, StatusLabel, ValueLabel } from '../common/Label';
 import {
-  ConditionsSection,
+  ConditionsTable,
   DetailsGrid,
   MetadataDictGrid,
   OwnedPodsSection,
@@ -73,6 +73,21 @@ function NodeConditionsLabel(props: { node: Node; pods?: Pod[] | null; podsLoade
       ? t('translation|Scheduling Disabled (Drained)')
       : t('translation|Scheduling Disabled');
   return <StatusLabel status="warning">{label}</StatusLabel>;
+}
+
+/**
+ * Whether the node reports drain lifecycle conditions (KEP-5683) that are currently `True`.
+ * Writers clear these by setting them to `False`, so their presence alone is not meaningful.
+ *
+ * @param node - The node whose status conditions are checked.
+ * @returns True if `DrainInProgress` or `Drained` has status `True`.
+ */
+function hasActiveDrainCondition(node: Node) {
+  return !!node.status?.conditions?.some(
+    condition =>
+      (condition.type === 'DrainInProgress' || condition.type === 'Drained') &&
+      condition.status === 'True'
+  );
 }
 
 export default function NodeDetails(props: { name?: string; cluster?: string }) {
@@ -412,7 +427,19 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
             },
             {
               id: 'headlamp.node-conditions',
-              section: <ConditionsSection resource={item} />,
+              // Keep one SectionBox so toggling the note doesn't remount the table.
+              section: (
+                <SectionBox title={t('translation|Conditions')}>
+                  {hasActiveDrainCondition(item) && (
+                    <Typography>
+                      {t(
+                        'Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.'
+                      )}
+                    </Typography>
+                  )}
+                  <ConditionsTable resource={item} />
+                </SectionBox>
+              ),
             },
             {
               id: 'headlamp.node-owned-pods',
