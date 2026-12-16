@@ -21,6 +21,11 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import svgr from 'vite-plugin-svgr';
 
+const lazyDatePickersPath = resolve(
+  process.cwd(),
+  'src/components/common/Table/lazyDatePickers.tsx'
+);
+
 // Use environment variable for backend port, defaulting to 4466
 const backendPort = process.env.HEADLAMP_PORT || '4466';
 const backendTarget = `http://localhost:${backendPort}`;
@@ -45,6 +50,10 @@ export default defineConfig({
       {
         find: /^history$/,
         replacement: resolve(process.cwd(), 'src/lib/router/history.ts'),
+      },
+      {
+        find: /^@mui\/x-date-pickers\/(DatePicker|DateTimePicker|TimePicker)$/,
+        replacement: lazyDatePickersPath,
       },
     ],
   },

@@ -20,6 +20,11 @@ import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
 import { resolve } from 'node:path';
 
+const lazyDatePickersPath = resolve(
+  process.cwd(),
+  'src/components/common/Table/lazyDatePickers.tsx'
+);
+
 // Dynamically inject REACT_APP_ environment variables
 const reactAppEnvVars = Object.entries(process.env)
   .filter(([key, value]) => key.startsWith('REACT_APP_') && value !== undefined)
@@ -164,6 +169,9 @@ export default defineConfig({
       resolve: {
         alias: {
           history$: resolve(process.cwd(), 'src/lib/router/history.ts'),
+          '@mui/x-date-pickers/DatePicker$': lazyDatePickersPath,
+          '@mui/x-date-pickers/DateTimePicker$': lazyDatePickersPath,
+          '@mui/x-date-pickers/TimePicker$': lazyDatePickersPath,
         },
       },
       module: {
