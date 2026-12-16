@@ -35,6 +35,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -109,7 +110,7 @@ func getHelmHandler(c *HeadlampConfig, w http.ResponseWriter, r *http.Request) (
 // all repository and release operations from the verified request scope.
 func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 	router.PathPrefix(helmRouteTemplate).Handler(
-		c.authenticatedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.authenticatedHandler(c.stsTokenMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 			path := r.URL.Path
 			clusterName := mux.Vars(r)["clusterName"]
@@ -130,7 +131,7 @@ func handleClusterHelm(c *HeadlampConfig, router *mux.Router) {
 			}
 
 			c.dispatchHelmRoute(ctx, span, w, r, path, clusterName, helmHandler)
-		})))
+		}))))
 }
 
 // helmContextForRequest returns an attached context when middleware already
@@ -447,7 +448,21 @@ func (c *HeadlampConfig) helmRouteReleaseHandlerWithHelm(
 	}
 	defer release()
 
-	handler(helmHandler, kContext.ClientConfig(), w, r)
+	clientConfig := kContext.ClientConfig()
+
+	// Install, upgrade, rollback and uninstall keep running after the request,
+	// possibly for longer than the exchanged token lasts.
+	if tokenSource := c.requestSTSTokenSource(r); tokenSource != nil &&
+		!c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
+		clientConfig = stsClientConfig{
+			baseClientConfig: clientConfig,
+			restConfig: func() (*rest.Config, error) {
+				return kContext.RESTConfigWithTokenSource(tokenSource)
+			},
+		}
+	}
+
+	handler(helmHandler, clientConfig, w, r)
 }
 
 // helmRouteRepositoryHandler applies connection and user verification before a

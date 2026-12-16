@@ -36,6 +36,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
@@ -264,15 +265,17 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Cluster: &api.Cluster{Server: "https://user.example.com"},
 	}))
 
-	context, err := m.getClusterContextWithFallback(cluster, userID)
+	context, key, err := m.getClusterContextWithFallback(cluster, userID)
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://user.example.com", context.Cluster.Server)
+	require.Equal(t, statelessContextKey(cluster, userID), key)
 
-	context, err = m.getClusterContextWithFallback(cluster, "other-user")
+	context, key, err = m.getClusterContextWithFallback(cluster, "other-user")
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://global.example.com", context.Cluster.Server)
+	require.Equal(t, cluster, key)
 
 	userStore := kubeconfig.NewContextStore()
 	userMultiplexer := NewMultiplexer(userStore, false)
@@ -280,7 +283,7 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Name:    statelessContextKey(cluster, userID),
 		Cluster: &api.Cluster{Server: "https://only-user.example.com"},
 	}))
-	context, err = userMultiplexer.getClusterContextWithFallback(cluster, userID)
+	context, _, err = userMultiplexer.getClusterContextWithFallback(cluster, userID)
 	require.NoError(t, err)
 	require.Equal(t, "https://only-user.example.com", context.Cluster.Server)
 }
@@ -964,7 +967,7 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test successful connection establishment
 	conn, err := m.establishClusterConnectionContext(
-		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 	assert.Equal(t, "test-cluster", conn.ClusterID)
@@ -974,7 +977,7 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test with invalid cluster
 	conn, err = m.establishClusterConnectionContext(
-		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil, nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
 }
@@ -1011,7 +1014,7 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 	defer clientServer.Close()
 
 	connection, err := m.establishClusterConnectionContext(
-		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", clientConn, nil)
+		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", clientConn, nil, nil)
 	require.ErrorContains(t, err, "exec authentication")
 	assert.Nil(t, connection)
 
@@ -1027,7 +1030,7 @@ func TestMultiplexerUsesOnlyConnectionBoundDynamicCredential(t *testing.T) {
 	}
 	requestToken := "trusted-login-token"
 
-	token, err := m.clusterConnectionToken(context, &requestToken)
+	token, err := m.clusterConnectionToken(t.Context(), "dynamic", context, "dynamic", &requestToken, nil)
 	require.NoError(t, err)
 	assert.Nil(t, token, "the shared login token must not cross into an untrusted dynamic destination")
 
@@ -1036,7 +1039,7 @@ func TestMultiplexerUsesOnlyConnectionBoundDynamicCredential(t *testing.T) {
 		Token:        &connectionToken,
 		RequestToken: &requestToken,
 	}
-	require.NoError(t, m.refreshConnectionToken(connection, &requestToken))
+	require.NoError(t, m.refreshConnectionToken(connection, &requestToken, nil))
 }
 
 func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
@@ -1067,7 +1070,7 @@ func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	connection, err := m.establishClusterConnectionContext(
-		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", client, nil)
+		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", client, nil, nil)
 	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
 	assert.Nil(t, connection)
 }
@@ -1082,7 +1085,7 @@ func TestMultiplexerExpiredScopedConnectionDoesNotFallbackToGlobal(t *testing.T)
 	}))
 	m := NewMultiplexer(store, false)
 
-	_, err := m.getClusterContextWithFallback(
+	_, _, err := m.getClusterContextWithFallback(
 		"shared", "connection-"+strings.Repeat("a", 64))
 	require.ErrorContains(t, err, "getting scoped cluster context")
 }
@@ -1122,7 +1125,8 @@ func TestMultiplexerRevalidatesTrustedCredentialBinding(t *testing.T) {
 	require.NotSame(t, dynamic, resolved)
 
 	token := "login-token"
-	requestToken, err := NewMultiplexer(store, false).clusterConnectionToken(resolved, &token)
+	requestToken, err := NewMultiplexer(store, false).clusterConnectionToken(
+		t.Context(), "shared", resolved, "shared", &token, nil)
 	require.NoError(t, err)
 	assert.Nil(t, requestToken)
 
@@ -1193,6 +1197,7 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 		"watch=true", "watch=true",
 		clientConn,
 		&requestToken,
+		nil,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, conn)
@@ -1206,6 +1211,56 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	assert.Equal(t, "Bearer "+testServiceAccountToken, receivedAuth)
 	require.NotNil(t, conn.Token)
 	assert.Equal(t, testServiceAccountToken, *conn.Token)
+}
+
+// TestEstablishClusterConnectionPrefersServiceAccountTokenToSTS checks that a
+// connection that uses the service account token keeps it, and doesn't exchange
+// the subject token, when STS is enabled too.
+func TestEstablishClusterConnectionPrefersServiceAccountTokenToSTS(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, true)
+
+	exchanges := 0
+	m.exchangeToken = func(context.Context, *kubeconfig.Context, string, string, string) (string, error) {
+		exchanges++
+
+		return "exchanged-token", nil
+	}
+
+	receivedAuth := make(chan string, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedAuth <- r.Header.Get("Authorization")
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		if ws, err := upgrader.Upgrade(w, r, nil); err == nil {
+			_ = ws.Close()
+		}
+	}))
+	defer server.Close()
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:     "test-cluster",
+		Cluster:  &api.Cluster{Server: server.URL},
+		AuthInfo: &api.AuthInfo{TokenFile: writeTestTokenFile(t)},
+		Source:   kubeconfig.InCluster,
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	subject := "subject-token"
+	conn, err := m.establishClusterConnectionContext(
+		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true",
+		clientConn, &subject, &subject)
+	require.NoError(t, err)
+	t.Cleanup(conn.safeClose)
+
+	assert.Equal(t, "Bearer "+testServiceAccountToken, <-receivedAuth)
+	require.NotNil(t, conn.Token)
+	assert.Equal(t, testServiceAccountToken, *conn.Token)
+	assert.True(t, conn.usesServiceAccountToken)
+	assert.Zero(t, exchanges, "the subject token was exchanged for a service account connection")
 }
 
 // newWebSocketUpgradeServer returns a TLS server that upgrades every request
@@ -1264,6 +1319,7 @@ func TestEstablishClusterConnectionUsesAPIProxy(t *testing.T) {
 		"watch=true", "watch=true",
 		clientConn,
 		&oidcBearer,
+		nil,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, conn)
@@ -1978,7 +2034,7 @@ func TestReconnect_WithToken(t *testing.T) {
 
 	// Rejected replacement credentials must not change later reconnect authentication.
 	newToken := "new-refreshed-token"
-	require.ErrorContains(t, m.refreshConnectionToken(newConn, &newToken), "connection credentials changed")
+	require.ErrorContains(t, m.refreshConnectionToken(newConn, &newToken, nil), "connection credentials changed")
 
 	// Reconnect with the original authenticated credential.
 	reconnConn, err := m.reconnect(newConn, newConn.Query, nil)
@@ -3064,6 +3120,90 @@ func TestReconnectHandshakeExpiryEndsWatch(t *testing.T) {
 	assert.False(t, exists)
 }
 
+// TestReconnectRejectedBySTSEndsWatch checks that a watch whose reconnect fails
+// because the STS rejects the user's token ends and reports the error to the
+// client, rather than retrying for good, while an STS that is unavailable is
+// retried with backoff.
+func TestReconnectRejectedBySTSEndsWatch(t *testing.T) { //nolint:funlen // Reconnect and client integration.
+	for name, tc := range map[string]struct {
+		status   int
+		wantStop bool
+	}{
+		"rejected token":  {status: http.StatusUnauthorized, wantStop: true},
+		"STS unavailable": {status: http.StatusBadGateway, wantStop: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := createMockKubeAPIServer()
+			defer server.Close()
+
+			store := kubeconfig.NewContextStore()
+			m := NewMultiplexer(store, false)
+			m.exchangeToken = func(context.Context, *kubeconfig.Context, string, string, string) (string, error) {
+				return "", &auth.STSError{
+					StatusCode: tc.status,
+					Message: fmt.Sprintf("STS token exchange failed (HTTP %d %s)",
+						tc.status, http.StatusText(tc.status)),
+				}
+			}
+
+			require.NoError(t, store.AddContext(&kubeconfig.Context{
+				Name:    "test-cluster",
+				Cluster: &api.Cluster{Server: server.URL, InsecureSkipTLSVerify: true},
+			}))
+
+			clientConn, clientServer := createTestWebSocketConnection()
+			defer clientServer.Close()
+
+			subject := "subject-token"
+			conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", clientConn, nil)
+			conn.SubjectToken = &subject
+			conn.Status.State = StateError
+			connKey := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, clientConn, conn.Query)
+
+			m.mutex.Lock()
+			m.connections[connKey] = conn
+			m.mutex.Unlock()
+
+			failures := 0
+
+			ticker := time.NewTicker(m.heartbeatInterval)
+			defer ticker.Stop()
+
+			newConn, stop := m.handleHeartbeatTick(conn, &failures, ticker)
+			assert.Nil(t, newConn)
+			assert.Equal(t, tc.wantStop, stop)
+
+			m.mutex.RLock()
+			_, exists := m.connections[connKey]
+			m.mutex.RUnlock()
+
+			if !tc.wantStop {
+				assert.Equal(t, 1, failures)
+				assert.True(t, exists)
+
+				return
+			}
+
+			assert.Equal(t, 0, failures)
+			assert.False(t, exists)
+			assert.True(t, conn.IsClosed())
+
+			require.NoError(t, clientConn.conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+			for {
+				var msg Message
+
+				require.NoError(t, clientConn.ReadJSON(&msg))
+
+				if msg.Type == "ERROR" {
+					assert.Contains(t, msg.Data, "HTTP 401 Unauthorized")
+					break
+				}
+			}
+		})
+	}
+}
+
 func TestResumeWatchQuery(t *testing.T) {
 	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=100&watch=1", "250"))
 	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=&watch=1", "250"))
@@ -3487,6 +3627,64 @@ func testRetryAfterFailedDial(t *testing.T) {
 	m.cleanupConnections()
 }
 
+// TestGetOrCreateConnectionJoinsInFlightExchangedDialBySubjectToken checks that a
+// request joining a dial that is still in flight, for a connection that exchanges
+// the user's token, is compared on its subject token, as the dialed connection is.
+func TestGetOrCreateConnectionJoinsInFlightExchangedDialBySubjectToken(t *testing.T) {
+	g := newGatedUpstream(t, false)
+	m := newMultiplexerForGatedUpstream(t, g)
+	m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, _ string, token string) (string, error) {
+		return "exchanged-" + token, nil
+	}
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := inFlightTestMessage("/api/v1/pods")
+	key := m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query)
+	cookie, subject, renewed := "cookie-token", "subject-token", "renewed-subject-token"
+
+	owner := make(chan getOrCreateResult, 1)
+
+	go func() {
+		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &cookie, &subject)
+		owner <- getOrCreateResult{conn, err}
+	}()
+
+	require.Eventually(t, func() bool { return g.arrived.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	// The request token doesn't count for this connection, the subject token does.
+	// A request that wrongly joins the dial gives up after a second instead.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &cookie, &renewed)
+	require.ErrorContains(t, err, "connection credentials changed")
+
+	joined := make(chan getOrCreateResult, 1)
+
+	go func() {
+		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, nil, &subject)
+		joined <- getOrCreateResult{conn, err}
+	}()
+
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		return m.inFlight[key] != nil && m.inFlight[key].waiters == 1
+	}, 5*time.Second, 5*time.Millisecond, "the request didn't join the dial in flight")
+	g.releaseHandshakes()
+
+	first, second := <-owner, <-joined
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	assert.Same(t, first.conn, second.conn)
+	assert.EqualValues(t, 1, g.upgrades.Load())
+
+	m.cleanupConnections()
+}
+
 func TestGetOrCreateConnection_InFlightIsPerClient(t *testing.T) {
 	g := newGatedUpstream(t, false)
 	m := newMultiplexerForGatedUpstream(t, g)
@@ -3499,7 +3697,7 @@ func TestGetOrCreateConnection_InFlightIsPerClient(t *testing.T) {
 		t.Cleanup(clientServer.Close)
 
 		go func() {
-			conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
+			conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token, nil)
 			results <- getOrCreateResult{conn, err}
 		}()
 	}
@@ -3526,14 +3724,14 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	owner := make(chan getOrCreateResult, 1)
 
 	go func() {
-		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token)
+		conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &token, nil)
 		owner <- getOrCreateResult{conn, err}
 	}()
 
 	require.Eventually(t, func() bool { return g.arrived.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
 
 	changedToken := "different-token"
-	_, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &changedToken)
+	_, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &changedToken, nil)
 	require.ErrorContains(t, err, "credentials changed")
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -3542,7 +3740,7 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	waiter := make(chan error, 1)
 
 	go func() {
-		_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &token)
+		_, err := m.getOrCreateConnectionContext(ctx, msg, clientConn, &token, nil)
 		waiter <- err
 	}()
 
@@ -3569,4 +3767,210 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	require.NoError(t, result.err)
 	assert.EqualValues(t, 1, g.upgrades.Load())
 	m.cleanupConnections()
+}
+
+func TestClusterConnectionTokenUsesSTSExchange(t *testing.T) {
+	m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+	m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, clusterName, token string) (string, error) {
+		return clusterName + ":" + token, nil
+	}
+
+	subject := "subject-token"
+
+	clusterContext := &kubeconfig.Context{}
+
+	token, err := m.clusterConnectionToken(t.Context(), "cluster-a", clusterContext, "cluster-a", nil, &subject)
+	require.NoError(t, err)
+	assert.Equal(t, "cluster-a:subject-token", *token)
+}
+
+// TestGetOrCreateConnectionCountsSubjectTokenOnlyWhenExchanged checks that for a
+// connection that requires user authentication, the user's token is the STS
+// subject token when it is exchanged for the connection, and the request token
+// otherwise, so that another credential, such as Basic, never stands in for it.
+func TestGetOrCreateConnectionCountsSubjectTokenOnlyWhenExchanged(t *testing.T) {
+	basic := "Basic dXNlcjpwYXNz"
+	subject := "proxy-subject"
+
+	for name, tc := range map[string]struct {
+		source         int
+		token, subject *string
+		wantErr        bool
+	}{
+		"subject token, added by a user":    {source: kubeconfig.DynamicCluster, subject: &subject, wantErr: true},
+		"subject token, loaded by Headlamp": {source: kubeconfig.KubeConfig, subject: &subject},
+		"Basic, loaded by Headlamp":         {source: kubeconfig.KubeConfig, token: &basic, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := kubeconfig.NewContextStore()
+			require.NoError(t, store.AddContext(&kubeconfig.Context{
+				Name: "dev", Source: tc.source,
+				Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+				AuthInfo: &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+			}))
+
+			m := NewMultiplexer(store, false)
+			m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, _ string, token string) (string, error) {
+				return "exchanged-" + token, nil
+			}
+
+			msg := Message{ClusterID: "dev", UserID: "user-a", Path: "/api/v1/pods"}
+			m.connections[m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, nil)] = &Connection{
+				RequestToken: &subject, exchangesToken: true,
+			}
+
+			_, err := m.getOrCreateConnectionContext(t.Context(), msg, nil, tc.token, tc.subject)
+			if tc.wantErr {
+				require.ErrorIs(t, err, errUserAuthRequired)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// TestGetOrCreateConnectionDecidesExchangeOnTheDialedContext checks that a request
+// is checked against the context its dial connects to: for a user's stateless
+// context, which no token is exchanged for, the user's token is the request token,
+// as without STS, even when the cluster's own context would exchange one.
+func TestGetOrCreateConnectionDecidesExchangeOnTheDialedContext(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "dev", Source: kubeconfig.KubeConfig,
+		Cluster:  &api.Cluster{Server: "https://127.0.0.1:1"},
+		AuthInfo: &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+	}))
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    statelessContextKey("dev", "user-a"),
+		Cluster: &api.Cluster{Server: "https://127.0.0.1:2"},
+	}))
+
+	m := NewMultiplexer(store, false)
+	m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, _ string, token string) (string, error) {
+		return "exchanged-" + token, nil
+	}
+
+	token := "user-token"
+	msg := Message{ClusterID: "dev", UserID: "user-a", Path: "/api/v1/pods"}
+	m.connections[m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, nil)] = &Connection{RequestToken: &token}
+
+	_, err := m.getOrCreateConnectionContext(t.Context(), msg, nil, &token, nil)
+	require.NoError(t, err)
+}
+
+func TestReconnectWithSTSExchangesSubjectToken(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	m := NewMultiplexer(store, false)
+
+	var exchanged []string
+
+	m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, _ string, token string) (string, error) {
+		exchanged = append(exchanged, token)
+		return "exchanged-" + token, nil
+	}
+
+	mockServer := createMockKubeAPIServer()
+	defer mockServer.Close()
+
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: mockServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	cookie, subject := "cookie-token", "subject-token"
+
+	msg := Message{ClusterID: "test-cluster", UserID: "test-user", Path: "/api/v1/pods", Query: "watch=true"}
+
+	conn, err := m.getOrCreateConnectionContext(t.Context(), msg, clientConn, &cookie, &subject)
+	require.NoError(t, err)
+
+	newConn, err := m.reconnect(conn, conn.Query, nil)
+	require.NoError(t, err)
+	t.Cleanup(newConn.safeClose)
+
+	assert.Equal(t, []string{subject, subject}, exchanged, "reconnect must exchange the original subject token")
+	assert.Equal(t, subject, *newConn.RequestToken, "the connection keeps the user's token, not the exchanged one")
+	assert.Equal(t, subject, *newConn.Token, "the exchanged token is not kept")
+
+	// Reusing the subscription needs the subject token it was opened with, the
+	// user's token for a connection that exchanges it.
+	renewed := "renewed-subject-token"
+	require.ErrorContains(t, m.refreshConnectionToken(newConn, &cookie, &renewed), "connection credentials changed")
+	require.NoError(t, m.refreshConnectionToken(newConn, nil, &subject))
+}
+
+func TestProcessClientMessageExchangesProxyAuthToken(t *testing.T) { //nolint:funlen // handshake/dial integration.
+	dialAuth := make(chan string, 1)
+
+	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dialAuth <- r.Header.Get("Authorization")
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = c.Close() }()
+
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer kubeAPI.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test-cluster",
+		Cluster: &api.Cluster{Server: kubeAPI.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	m := NewMultiplexer(store, false)
+	m.exchangeToken = func(_ context.Context, _ *kubeconfig.Context, _, _ string, token string) (string, error) {
+		return "exchanged-" + token, nil
+	}
+
+	// #nosec G101 -- header name, not a credential.
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG:          &headlampconfig.HeadlampCFG{},
+		ProxyAuthEnabled:     true,
+		ProxyAuthTokenHeader: "X-Forwarded-Access-Token",
+	}}
+	m.subjectToken = func(r *http.Request, clusterName string) string {
+		return cfg.clusterRequestToken(r, clusterName, nil)
+	}
+
+	// The cluster's auth cookies are scoped to /clusters/<name>, so the
+	// handshake only carries the token the auth proxy injected, which the
+	// handshake's normalization moves into Authorization.
+	handshake := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/wsMultiplexer", nil)
+	handshake.Header.Set("X-Forwarded-Access-Token", "proxy-user-token")
+	cfg.normalizeMultiplexerHandshakeCredentials(handshake)
+
+	clientConn, clientServer := createTestWebSocketConnection()
+	defer clientServer.Close()
+
+	msg := Message{
+		Type:      "REQUEST",
+		ClusterID: "test-cluster",
+		Path:      "/api/v1/pods",
+		Query:     "watch=true",
+		UserID:    "test-user",
+	}
+	m.processClientMessage(handshake, clientConn, msg)
+
+	defer m.closeConnection(m.createConnectionKey(msg.ClusterID, msg.Path, msg.UserID, clientConn, msg.Query))
+
+	select {
+	case got := <-dialAuth:
+		assert.Equal(t, "Bearer exchanged-proxy-user-token", got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("multiplexer never dialed the cluster")
+	}
 }
