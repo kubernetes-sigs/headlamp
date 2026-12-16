@@ -168,8 +168,20 @@ describe('ResourceClaimAllocatedDevices', () => {
   });
 });
 
+const podWith = (name: string, uid: string) =>
+  new Pod(
+    { ...DEVICE_HEALTH_POD, metadata: { ...DEVICE_HEALTH_POD.metadata, name, uid } },
+    cluster
+  );
+
 describe('ResourceClaimConsumers', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('links every Pod reserved for the claim to its page', () => {
+    mockPods([podWith('trainer-0', 'pod-uid-1'), podWith('trainer-1', 'pod-uid-2')]);
+
     renderInContext(<ResourceClaimConsumers claim={sharedClaim} />);
 
     for (const pod of ['trainer-0', 'trainer-1']) {
@@ -180,7 +192,20 @@ describe('ResourceClaimConsumers', () => {
     }
   });
 
+  it('keeps the link when the Pod cannot be read', () => {
+    mockPods([], true);
+
+    renderInContext(<ResourceClaimConsumers claim={sharedClaim} />);
+
+    expect(screen.getByRole('link', { name: 'trainer-0' })).toHaveAttribute(
+      'href',
+      `/c/${cluster}/pods/default/trainer-0`
+    );
+  });
+
   it('shows a consumer of another resource without a link', () => {
+    mockPods([]);
+
     const claim = new ResourceClaim(
       {
         ...RESOURCE_CLAIM_DUMMY_DATA[1],
@@ -200,7 +225,25 @@ describe('ResourceClaimConsumers', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('does not link a Pod that was recreated after the claim reserved it', () => {
+    // A recreated Pod keeps its name but gets a new UID. Until the claim's
+    // reservedFor catches up it still names the previous Pod, so following the
+    // name would open a Pod that holds no reservation for this claim.
+    mockPods([podWith('trainer-0', 'pod-uid-replaced')]);
+
+    renderInContext(<ResourceClaimConsumers claim={sharedClaim} />);
+
+    expect(screen.getByText('trainer-0')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'trainer-0' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'trainer-1' })).toHaveAttribute(
+      'href',
+      `/c/${cluster}/pods/default/trainer-1`
+    );
+  });
+
   it('says that nothing uses a pending claim', () => {
+    mockPods([]);
+
     renderInContext(<ResourceClaimConsumers claim={pendingClaim} />);
 
     expect(screen.getByRole('status')).toHaveTextContent('Nothing uses this claim yet.');
