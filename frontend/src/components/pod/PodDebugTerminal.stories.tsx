@@ -18,6 +18,7 @@ import Box from '@mui/material/Box';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { useEffect } from 'react';
+import { expect } from 'storybook/test';
 import Pod from '../../lib/k8s/pod';
 import { API_BASE, TestContext } from '../../test';
 import { PodDebugTerminal } from './PodDebugTerminal';
@@ -171,6 +172,14 @@ export default {
     },
   ],
   parameters: {
+    storyshots: {
+      fakeAnimationFrames: true,
+      waitForState: () => {
+        expect(document.querySelector('.xterm-rows')).toHaveTextContent(
+          'Creating ephemeral debug container...'
+        );
+      },
+    },
     msw: {
       handlers: [
         // Mock authorization checks

@@ -19,6 +19,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerminal } from '@xterm/xterm';
 import React from 'react';
 import { TestContext } from '../../test';
+import * as xtermLoader from './loadXterm';
 import Terminal from './Terminal';
 
 const encoder = new TextEncoder();
@@ -53,12 +54,18 @@ function createMockPod(
 }
 
 describe('Terminal', () => {
+  beforeAll(async () => {
+    // Load xterm before the socket tests start advancing fake timers.
+    await xtermLoader.loadXtermCore();
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('does not throw when the pod has no main containers', () => {
@@ -117,6 +124,40 @@ describe('Terminal', () => {
     } finally {
       writeSpy.mockRestore();
     }
+  });
+
+  it('tells the user when xterm fails to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
+    const exec = vi.fn();
+
+    render(
+      <TestContext>
+        <Terminal item={createMockPod(exec) as any} open noDialog onClose={() => {}} />
+      </TestContext>
+    );
+    await act(async () => {});
+
+    expect(screen.getByText(/Failed to load this view/)).toBeInTheDocument();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('does not connect when it is closed before xterm loads', async () => {
+    const loading = Promise.withResolvers<xtermLoader.XtermCoreModules>();
+    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
+    const exec = vi.fn();
+
+    const { unmount } = render(
+      <TestContext>
+        <Terminal item={createMockPod(exec) as any} open noDialog onClose={() => {}} />
+      </TestContext>
+    );
+    unmount();
+    await act(async () => loading.resolve({ Terminal: XTerminal, FitAddon }));
+
+    expect(exec).not.toHaveBeenCalled();
   });
 
   describe('resize frames', () => {
@@ -586,6 +627,40 @@ describe('Terminal', () => {
 
       expect(writeSpy.mock.calls.map(call => call[0]).join('')).toBe('€');
       expect(connections).toHaveLength(2);
+    });
+
+    it('keeps using the new connection when a replaced one is set up late', async () => {
+      const connections: { failCb: () => void; cancel: ReturnType<typeof vi.fn> }[] = [];
+      let finishFirst!: () => void;
+      const pod = {
+        ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
+        exec: async (_c: string, _onData: (d: ArrayBuffer) => void, opts: any) => {
+          const cancel = vi.fn();
+          connections.push({ failCb: opts.failCb, cancel });
+          if (connections.length === 1) {
+            await new Promise<void>(resolve => (finishFirst = resolve));
+          }
+          return { cancel, getSocket: () => null };
+        },
+      };
+
+      const { unmount } = render(
+        <TestContext>
+          <Terminal item={pod as any} open onClose={() => {}} />
+        </TestContext>
+      );
+      await act(() => new Promise(res => process.nextTick(res)));
+      act(() => connections[0].failCb());
+      await act(() => new Promise(res => process.nextTick(res)));
+      expect(connections).toHaveLength(2);
+
+      finishFirst();
+      await act(() => new Promise(res => process.nextTick(res)));
+
+      expect(connections[0].cancel).toHaveBeenCalled();
+      expect(connections[1].cancel).not.toHaveBeenCalled();
+      unmount();
+      expect(connections[1].cancel).toHaveBeenCalled();
     });
 
     it('does not add the attach notice when the first message holds only part of a character', async () => {

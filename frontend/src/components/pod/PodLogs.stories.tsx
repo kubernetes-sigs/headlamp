@@ -15,6 +15,7 @@
  */
 
 import { Meta, StoryFn } from '@storybook/react';
+import { expect } from 'storybook/test';
 import { getTestDate } from '../../helpers/testHelpers';
 import { StreamResultsCb } from '../../lib/k8s/api/v1/streamingApi';
 import { LogOptions } from '../../lib/k8s/pod';
@@ -24,6 +25,14 @@ import { PodLogViewer } from './Details';
 export default {
   title: 'Pod/PodLogViewer',
   component: PodLogViewer,
+  parameters: {
+    storyshots: {
+      fakeAnimationFrames: true,
+      waitForState: () => {
+        expect(document.querySelector('.xterm-rows')?.textContent?.trim()).toBeTruthy();
+      },
+    },
+  },
   argTypes: {
     open: {
       control: 'boolean',

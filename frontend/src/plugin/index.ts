@@ -37,6 +37,7 @@ import { Activity } from '../components/activity/Activity';
 import { runCommand } from '../components/App/runCommand';
 import { applyBackendThemeConfig, ensureValidThemeName } from '../components/App/themeSlice';
 import * as CommonComponents from '../components/common';
+import { getLoadedXtermWithSearch, loadXtermWithSearch } from '../components/common/loadXterm';
 import { configureMonacoLoader } from '../components/monaco/MonacoEditorLoaderInitializer';
 import * as ResourceMap from '../components/resourceMap';
 import { addBackstageAuthHeaders } from '../helpers/addBackstageAuthHeaders';
@@ -295,6 +296,29 @@ export async function loadMuiLabForPlugins(sources: string[], deadline: number) 
     window.pluginLib.MuiLab = await beforePluginStartupDeadline(import('@mui/lab'), muiLabDeadline);
   } catch (error) {
     console.error('Failed to load @mui/lab for plugins:', error);
+  }
+}
+
+/**
+ * Loads xterm when a plugin about to run uses `LogViewer`.
+ *
+ * LogViewer shares its terminal through the `xtermRef` prop. Plugins write to it as soon as
+ * they get logs and skip that while the ref is empty, so it must be set once the viewer mounts.
+ *
+ * @param sources Source code of the plugins about to run.
+ * @param deadline Time by which plugin startup must finish.
+ */
+export async function loadXtermForPlugins(sources: string[], deadline: number) {
+  if (getLoadedXtermWithSearch() || !sources.some(source => /\bLogViewer\b/.test(source))) {
+    return;
+  }
+
+  const xtermDeadline = Date.now() + remainingStartupTime(deadline) / 2;
+
+  try {
+    await beforePluginStartupDeadline(loadXtermWithSearch(), xtermDeadline);
+  } catch (error) {
+    console.error('Failed to load xterm for plugins:', error);
   }
 }
 
@@ -979,6 +1003,7 @@ export async function fetchAndExecutePlugins(
   await Promise.all([
     loadMonacoEditorForPlugins(sourcesToExecute, deadline),
     loadMuiLabForPlugins(sourcesToExecute, deadline),
+    loadXtermForPlugins(sourcesToExecute, deadline),
   ]);
   infoForRunningPlugins.forEach(info => {
     withPluginInitializationOwner(info[1], () =>

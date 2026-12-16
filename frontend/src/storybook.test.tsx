@@ -19,6 +19,7 @@ import { act, render as testingLibraryRender, waitFor } from '@testing-library/r
 import { getWorker } from 'msw-storybook-addon';
 import path from 'path';
 import * as previewAnnotations from '../.storybook/preview';
+import { loadXtermWithSearch } from './components/common/loadXterm';
 
 vi.mock('./lib/k8s/api/v1/clusterRequests', async () => {
   const actual = await vi.importActual('./lib/k8s/api/v1/clusterRequests');
@@ -151,8 +152,8 @@ function replaceUseId(node: any) {
 }
 
 describe('Storybook Tests', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
+  beforeAll(async () => {
+    await loadXtermWithSearch();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -186,6 +187,20 @@ describe('Storybook Tests', () => {
         test(
           name,
           async () => {
+            if (story.parameters?.storyshots?.fakeAnimationFrames) {
+              vi.useFakeTimers({
+                toFake: [
+                  'Date',
+                  'setTimeout',
+                  'clearTimeout',
+                  'requestAnimationFrame',
+                  'cancelAnimationFrame',
+                ],
+              });
+            } else {
+              vi.useFakeTimers();
+            }
+
             // Keep track of sent requests to wait for the to finish
             let requestsSent = 0;
             let requestsEnded = 0;

@@ -189,9 +189,9 @@ export default defineConfig({
               chunks: 'all',
             },
             vendorXterm: {
-              test: /[\\/]node_modules[\\/]xterm[\\/]/,
+              test: /[\\/]node_modules[\\/]@xterm[\\/]/,
               name: 'vendor-xterm',
-              chunks: 'all',
+              chunks: 'async',
             },
             vendorRecharts: {
               test: /[\\/]node_modules[\\/]recharts[\\/]/,

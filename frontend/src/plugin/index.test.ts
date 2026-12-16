@@ -15,6 +15,7 @@
  */
 
 import { loader } from '@monaco-editor/react';
+import * as xtermLoader from '../components/common/loadXterm';
 import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
 import store from '../redux/stores/store';
 import {
@@ -336,6 +337,35 @@ describe('plugin initialization', () => {
     window.plugins = {};
     return fetch;
   }
+
+  it('loads xterm before running a plugin that uses LogViewer', async () => {
+    const ran = vi.fn();
+    vi.stubGlobal('ran', ran);
+    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
+    const load = vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockReturnValue(loading.promise);
+    stubPackages([
+      { name: 'logs', folder: 'logs', source: 'ran(pluginLib.CommonComponents.LogViewer);' },
+    ]);
+
+    const result = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(ran).not.toHaveBeenCalled();
+
+    loading.reject(new Error('chunk failed'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await result;
+    expect(ran).toHaveBeenCalled();
+  });
+
+  it('does not load xterm for plugins that do not use LogViewer', async () => {
+    const load = vi.spyOn(xtermLoader, 'loadXtermWithSearch');
+    stubPackages([{ name: 'other', folder: 'other', source: 'const PodLogViewer = 1;' }]);
+
+    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+
+    expect(load).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['arbitrary-registration', 'pluginLib.Headlamp.registerPlugin'],
