@@ -38,6 +38,7 @@ import { Activity } from '../components/activity/Activity';
 import { runCommand } from '../components/App/runCommand';
 import { applyBackendThemeConfig, ensureValidThemeName } from '../components/App/themeSlice';
 import * as CommonComponents from '../components/common';
+import { configureMonacoLoader } from '../components/monaco/MonacoEditorLoaderInitializer';
 import * as ResourceMap from '../components/resourceMap';
 import { addBackstageAuthHeaders } from '../helpers/addBackstageAuthHeaders';
 import { getAppUrl } from '../helpers/getAppUrl';
@@ -180,8 +181,9 @@ export async function loadMonacoEditorForPlugins(sources: string[], deadline: nu
   const monacoDeadline = Date.now() + remainingStartupTime(deadline) / 2;
 
   try {
+    configureMonacoLoader(i18next.language);
     window.pluginLib.MonacoEditor = await beforePluginStartupDeadline(
-      import('monaco-editor'),
+      ReactMonacoEditor.loader.init(),
       monacoDeadline
     );
   } catch (error) {
