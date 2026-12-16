@@ -56,7 +56,9 @@ func TestConfigParseAndDirHelpers(t *testing.T) {
 	})
 
 	t.Run("setKubeConfigPath sets default when empty and not in-cluster", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		tempDir := t.TempDir()
+		t.Setenv("HOME", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 
 		cfg := &Config{InCluster: false, KubeConfigPath: ""}
 		require.NoError(t, setKubeConfigPath(cfg))
