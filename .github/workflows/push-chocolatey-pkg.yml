@@ -37,12 +37,14 @@ jobs:
         shell: powershell
 
       - name: Push to Chocolatey
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
         run: |
           cd app/windows/chocolatey
           $nupkg = Get-ChildItem -Filter *.nupkg | Select-Object -First 1
           if ($nupkg) {
             Write-Host "Pushing package: $($nupkg.Name)"
-            choco push $nupkg.FullName --source https://push.chocolatey.org/ --key ${{ secrets.CHOCOLATEY_API_KEY }}
+            choco push $nupkg.FullName --source https://push.chocolatey.org/ --key $env:CHOCOLATEY_API_KEY
           } else {
             Write-Error "No .nupkg file found"
             exit 1

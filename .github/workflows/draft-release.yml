@@ -28,24 +28,45 @@ jobs:
         id: get_prev_tag
         run: |
           PREV_TAG=$(git tag -l 'v*' --sort=-version:refname | head -n 1)
-          echo "prev_tag=$PREV_TAG" >> $GITHUB_OUTPUT
+          if [[ ! "$PREV_TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || [[ "$PREV_TAG" == *".."* ]]; then
+            echo "::error::Invalid previous release tag"
+            exit 1
+          fi
+          echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
           echo "Previous tag: $PREV_TAG"
 
       - name: Generate release issue body
         id: issue_body
+        env:
+          RELEASE_NAME: ${{ github.event.inputs.releaseName }}
+          PREV_TAG: ${{ steps.get_prev_tag.outputs.prev_tag }}
         run: |
-          ISSUE_BODY=$(node .github/scripts/generate-release-issue-body.js issue "${{ github.event.inputs.releaseName }}" "${{ steps.get_prev_tag.outputs.prev_tag }}" "${{ github.actor }}")
-          echo "body<<EOF" >> $GITHUB_OUTPUT
-          echo "$ISSUE_BODY" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          if [[ ! "$RELEASE_NAME" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+            echo "::error::Invalid releaseName input (expected semver without leading v, e.g. 0.46.0)"
+            exit 1
+          fi
+          if [[ ! "$GITHUB_ACTOR" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\[bot\])?$ ]]; then
+            echo "::error::Invalid GitHub actor"
+            exit 1
+          fi
+          ISSUE_BODY=$(node .github/scripts/generate-release-issue-body.js issue "$RELEASE_NAME" "$PREV_TAG" "$GITHUB_ACTOR")
+          DELIMITER="EOF_$(openssl rand -hex 8)"
+          {
+            echo "body<<${DELIMITER}"
+            echo "$ISSUE_BODY"
+            echo "${DELIMITER}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes template
         id: release_notes
         run: |
           RELEASE_NOTES=$(node .github/scripts/generate-release-issue-body.js release-notes)
-          echo "template<<EOF" >> $GITHUB_OUTPUT
-          echo "$RELEASE_NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          DELIMITER="EOF_$(openssl rand -hex 8)"
+          {
+            echo "template<<${DELIMITER}"
+            echo "$RELEASE_NOTES"
+            echo "${DELIMITER}"
+          } >> "$GITHUB_OUTPUT"
 
       # - name: Create Release Coordination Issue
       #   uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8

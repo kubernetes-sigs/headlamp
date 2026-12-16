@@ -38,13 +38,40 @@ jobs:
       # a signature made from any other branch would fail verification.
       - name: Check that the workflow runs from main
         if: github.ref != 'refs/heads/main' && (!inputs.allow_non_main || inputs.force)
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
-          if [ "${{ inputs.force }}" == "true" ]; then
+          if [ "$FORCE" = "true" ]; then
             echo "::error::Force upload is not allowed from ${GITHUB_REF}."
           else
             echo "::error::Enable 'Allow non-main' to test a draft release upload from ${GITHUB_REF}."
           fi
           exit 1
+
+      - name: Validate inputs
+        env:
+          RELEASE_NAME: ${{ inputs.release_name }}
+          RUN_IDS_INPUT: ${{ inputs.run_ids }}
+        run: |
+          if [[ ! "$RELEASE_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || [[ "$RELEASE_NAME" == *".."* ]]; then
+            echo "::error::Invalid release_name input"
+            exit 1
+          fi
+          if [ -n "$RUN_IDS_INPUT" ]; then
+            if [[ "$RUN_IDS_INPUT" == *$'\n'* ]] || [[ "$RUN_IDS_INPUT" == *$'\r'* ]]; then
+              echo "::error::Invalid run_ids input"
+              exit 1
+            fi
+            IFS=',' read -ra RUN_IDS <<< "$RUN_IDS_INPUT"
+            for run_id in "${RUN_IDS[@]}"; do
+              run_id="${run_id#"${run_id%%[![:space:]]*}"}"
+              run_id="${run_id%"${run_id##*[![:space:]]}"}"
+              if [ -n "$run_id" ] && [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+                echo "::error::Invalid workflow run ID in run_ids input"
+                exit 1
+              fi
+            done
+          fi
 
       - name: Warn about non-main test upload
         if: github.ref != 'refs/heads/main' && inputs.allow_non_main
@@ -65,15 +92,27 @@ jobs:
 
       - name: Download artifacts from workflow runs
         if: ${{ inputs.run_ids != '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS_INPUT: ${{ inputs.run_ids }}
         run: |
           mkdir -p ./artifacts
 
           # Split the run_ids input by comma and process each run ID
-          IFS=',' read -ra RUN_IDS <<< "${{ inputs.run_ids }}"
+          if [[ "$RUN_IDS_INPUT" == *$'\n'* ]] || [[ "$RUN_IDS_INPUT" == *$'\r'* ]]; then
+            echo "::error::Invalid run_ids input"
+            exit 1
+          fi
+          IFS=',' read -ra RUN_IDS <<< "$RUN_IDS_INPUT"
 
           for run_id in "${RUN_IDS[@]}"; do
-            run_id=$(echo $run_id | xargs)  # Trim whitespace
+            run_id="${run_id#"${run_id%%[![:space:]]*}"}"
+            run_id="${run_id%"${run_id##*[![:space:]]}"}"
             if [ -n "$run_id" ]; then
+              if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+                echo "::error::Invalid workflow run ID"
+                exit 1
+              fi
               echo "Downloading artifacts from run ID: $run_id"
 
               # Create a subdirectory for this run
@@ -81,11 +120,9 @@ jobs:
 
               # Download artifacts for this run ID
               # Note: This action will automatically download all artifacts from the run
-              gh run download $run_id --dir "./artifacts/run-$run_id"
+              gh run download "$run_id" --dir "./artifacts/run-$run_id"
             fi
           done
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: List artifacts
         run: |
@@ -245,25 +282,28 @@ jobs:
       - name: Upload assets to release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          FORCE_FLAG=""
-          if [ "${{ github.event.inputs.force }}" == "true" ]; then
-            FORCE_FLAG="--force"
+          shopt -s nullglob
+          ARTIFACTS_PATH="$(pwd)/flattened-artifacts"
+          ASSETS=("$ARTIFACTS_PATH"/*)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "::error::No artifacts found to upload"
+            exit 1
           fi
 
-          ARTIFACTS_PATH="$(pwd)/flattened-artifacts"
-          ASSETS=($(ls -1 $ARTIFACTS_PATH))
-
-          # Create the command with all artifact paths
           cd ./app/scripts/push-release-assets/
-          CMD="node push-release-assets.js $FORCE_FLAG ${{ inputs.release_name }}"
+          CMD=(node push-release-assets.js)
+          if [ "$FORCE" = "true" ]; then
+            CMD+=(--force)
+          fi
+          CMD+=("$RELEASE_NAME" "${ASSETS[@]}")
 
-          for asset in "${ASSETS[@]}"; do
-            CMD+=" $ARTIFACTS_PATH/$asset"
-          done
-
-          echo "Executing: $CMD"
-          eval $CMD
+          printf 'Executing:'
+          printf ' %q' "${CMD[@]}"
+          printf '\n'
+          "${CMD[@]}"
 
       # The release is still a draft at this point and is not attached to its
       # vX.Y.Z tag yet, so `gh release download/upload <name>` cannot find it.
@@ -308,16 +348,20 @@ jobs:
           RELEASE_NAME: ${{ inputs.release_name }}
           FORCE: ${{ inputs.force }}
         run: |
-          FORCE_FLAG=""
-          if [ "$FORCE" == "true" ]; then
-            FORCE_FLAG="--force"
+          CMD=(node push-release-assets.js)
+          if [ "$FORCE" = "true" ]; then
+            CMD+=(--force)
           fi
 
           # --skip-checksums so the signature and provenance are not added to
           # checksums.txt, which would invalidate the signature.
-          node push-release-assets.js $FORCE_FLAG --skip-checksums "$RELEASE_NAME" \
-            ../../../temp-checksums/checksums.txt.sigstore.json \
+          CMD+=(
+            --skip-checksums
+            "$RELEASE_NAME"
+            ../../../temp-checksums/checksums.txt.sigstore.json
             "../../../temp-checksums/headlamp-${RELEASE_NAME}.intoto.jsonl"
+          )
+          "${CMD[@]}"
 
       - name: Install releaser
         working-directory: ./tools/releaser

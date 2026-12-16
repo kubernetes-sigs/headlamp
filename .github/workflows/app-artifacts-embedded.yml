@@ -39,13 +39,19 @@ jobs:
           backend/go.sum
     - name: Get version
       id: get-version
+      env:
+        INPUT_VERSION: ${{ github.event.inputs.version }}
       run: |
-        if [ -n "${{ github.event.inputs.version }}" ]; then
-          VERSION="${{ github.event.inputs.version }}"
+        if [ -n "$INPUT_VERSION" ]; then
+          VERSION="$INPUT_VERSION"
         else
           VERSION=$(node -p "require('./app/package.json').version")
         fi
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        if [[ ! "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || [[ "$VERSION" == *".."* ]]; then
+          echo "::error::Invalid version"
+          exit 1
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         echo "Building embedded binaries with version: $VERSION"
     - name: Build frontend
       run: |
@@ -54,8 +60,10 @@ jobs:
       run: |
         make backend-embed-prepare
     - name: Build embedded binaries
+      env:
+        VERSION: ${{ steps.get-version.outputs.version }}
       run: |
-        make backend-embed-all-compressed VERSION=${{ steps.get-version.outputs.version }}
+        make backend-embed-all-compressed "VERSION=${VERSION}"
     - name: Upload embedded binaries
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
