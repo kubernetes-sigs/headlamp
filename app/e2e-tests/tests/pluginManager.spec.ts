@@ -67,19 +67,50 @@ async function action(data: Record<string, unknown>) {
   }, data);
 }
 
-async function progress(identifier: string) {
-  const errors = await app.evaluate(() => Reflect.get(globalThis, '__pluginManagerE2E').errors);
-  expect(errors).toEqual([]);
-  const response = await exchange(
-    'plugin-manager',
-    'plugin-manager',
-    JSON.stringify({
-      action: 'GET',
-      identifier,
-    })
+async function pluginManagerReply(
+  payload: Record<string, unknown>,
+  expectedAction: 'GET' | 'LIST' | 'CANCEL'
+): Promise<Record<string, unknown>> {
+  const identifier = payload.identifier;
+  return page.evaluate(
+    ({ payload, identifier, expectedAction }) => {
+      const api = (window as Window & { desktopApi?: DesktopBridge }).desktopApi;
+      if (!api) throw new Error('Desktop preload bridge is unavailable');
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const receive = (response: unknown) => {
+          if (typeof response !== 'string') return;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(response);
+          } catch (error) {
+            unsubscribe?.();
+            reject(error);
+            return;
+          }
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            (parsed as Record<string, unknown>).identifier === identifier &&
+            (parsed as Record<string, unknown>).action === expectedAction
+          ) {
+            unsubscribe?.();
+            resolve(parsed as Record<string, unknown>);
+          }
+        };
+        const unsubscribe = api.receive('plugin-manager', receive);
+        api.send('plugin-manager', JSON.stringify(payload));
+      });
+    },
+    { payload, identifier, expectedAction }
   );
-  if (typeof response !== 'string') throw new Error('Expected serialized plugin progress');
-  return JSON.parse(response);
+}
+
+async function progress(identifier: string, options?: { allowErrorBox?: boolean }) {
+  if (!options?.allowErrorBox) {
+    const errors = await app.evaluate(() => Reflect.get(globalThis, '__pluginManagerE2E').errors);
+    expect(errors).toEqual([]);
+  }
+  return pluginManagerReply({ action: 'GET', identifier }, 'GET');
 }
 
 test.beforeEach(async () => {
@@ -158,18 +189,60 @@ test.beforeEach(async () => {
   await app.evaluate(
     ({ dialog }, { metadataUrl, metadata }) => {
       const errors: string[] = [];
-      const state = { consent: 0, version: 0, errors };
+      const state: {
+        consent: number;
+        version: number;
+        errors: string[];
+        fetchMode: 'ok' | 'fail' | 'hang';
+        fetchPendingStarted: boolean;
+        fetchAborted: boolean;
+        messageBoxError: string | null;
+      } = {
+        consent: 0,
+        version: 0,
+        errors,
+        fetchMode: 'ok',
+        fetchPendingStarted: false,
+        fetchAborted: false,
+        messageBoxError: null,
+      };
       Reflect.set(globalThis, '__pluginManagerE2E', state);
       const originalFetch = globalThis.fetch;
       const archives = new Set(metadata.map(info => info.data['headlamp/plugin/archive-url']));
       globalThis.fetch = async (input, init) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url === metadataUrl) return new Response(JSON.stringify(metadata[state.version]));
+        if (url === metadataUrl) {
+          if (state.fetchMode === 'fail') {
+            return new Response('Not Found', { status: 404 });
+          }
+          if (state.fetchMode === 'hang') {
+            state.fetchPendingStarted = true;
+            return new Promise((_resolve, reject) => {
+              const onAbort = () => {
+                state.fetchAborted = true;
+                const abortError = new Error('The operation was aborted');
+                abortError.name = 'AbortError';
+                reject(abortError);
+              };
+              if (init?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              init?.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          return new Response(JSON.stringify(metadata[state.version]));
+        }
         if (!archives.has(url)) throw new Error(`Unexpected network request: ${url}`);
         return originalFetch(input, init);
       };
-      dialog.showMessageBox = async () => ({ response: state.consent, checkboxChecked: false });
+      dialog.showMessageBox = async () => {
+        if (state.messageBoxError) {
+          throw new Error(state.messageBoxError);
+        }
+        return { response: state.consent, checkboxChecked: false };
+      };
       dialog.showErrorBox = (title, content) => {
         state.errors.push(`${title}: ${content}`);
       };
@@ -222,18 +295,17 @@ test('installs, lists, updates and removes a plugin through the renderer bridge'
     .toMatchObject({ type: 'success', message: 'Plugin Installed' });
   expect(JSON.parse(fs.readFileSync(packageFile, 'utf8')).version).toBe('1.0.0');
 
-  const listed = await exchange(
-    'plugin-manager',
-    'plugin-manager',
-    JSON.stringify({
+  const listed = await pluginManagerReply(
+    {
       action: 'LIST',
       identifier: 'list',
       destinationFolder: destination,
-    })
+    },
+    'LIST'
   );
-  if (typeof listed !== 'string') throw new Error('Expected serialized plugin list');
-  expect(JSON.parse(listed)).toMatchObject({
+  expect(listed).toMatchObject({
     identifier: 'list',
+    action: 'LIST',
     type: 'success',
     data: [expect.objectContaining({ pluginName, pluginVersion: '1.0.0' })],
   });
@@ -265,15 +337,116 @@ test('installs, lists, updates and removes a plugin through the renderer bridge'
 
 test('reports invalid operations without creating files', async () => {
   expect(await progress('unknown')).toMatchObject({
+    identifier: 'unknown',
     type: 'error',
     message: 'No such operation in progress',
   });
+  await action({
+    action: 'INSTALL',
+    identifier: 'install-missing-url',
+    destinationFolder: destination,
+  });
+  await expect
+    .poll(() => progress('install-missing-url'))
+    .toMatchObject({
+      identifier: 'install-missing-url',
+      type: 'error',
+      message: 'URL is required',
+    });
   for (const operation of ['UPDATE', 'UNINSTALL']) {
     await action({ action: operation, identifier: operation, destinationFolder: destination });
     await expect
       .poll(() => progress(operation))
-      .toMatchObject({ type: 'error', message: 'Plugin Name is required' });
+      .toMatchObject({ identifier: operation, type: 'error', message: 'Plugin Name is required' });
   }
+  expect(fs.existsSync(destination)).toBe(false);
+});
+
+test('reports terminal error and shows error box when fetchPluginInfo fails', async () => {
+  await app.evaluate(() => {
+    Reflect.get(globalThis, '__pluginManagerE2E').fetchMode = 'fail';
+  });
+  await action({
+    action: 'INSTALL',
+    identifier: 'fetch-fail',
+    URL: packageUrl,
+    destinationFolder: destination,
+  });
+
+  await expect
+    .poll(() => progress('fetch-fail', { allowErrorBox: true }))
+    .toMatchObject({
+      identifier: 'fetch-fail',
+      action: 'GET',
+      type: 'error',
+      message: 'Failed to fetch plugin info',
+    });
+  const errors = await app.evaluate(() => Reflect.get(globalThis, '__pluginManagerE2E').errors);
+  expect(errors).toEqual([expect.stringContaining('Failed to fetch plugin info')]);
+  expect(fs.existsSync(destination)).toBe(false);
+});
+
+test('cancels a pending fetchPluginInfo without showing an error box or installing', async () => {
+  await app.evaluate(() => {
+    Reflect.get(globalThis, '__pluginManagerE2E').fetchMode = 'hang';
+  });
+  await action({
+    action: 'INSTALL',
+    identifier: 'cancel-fetch',
+    URL: packageUrl,
+    destinationFolder: destination,
+  });
+
+  await expect
+    .poll(() =>
+      app.evaluate(() => Reflect.get(globalThis, '__pluginManagerE2E').fetchPendingStarted)
+    )
+    .toBe(true);
+
+  expect(
+    await pluginManagerReply({ action: 'CANCEL', identifier: 'cancel-fetch' }, 'CANCEL')
+  ).toEqual({
+    identifier: 'cancel-fetch',
+    action: 'CANCEL',
+    type: 'info',
+    message: 'cancellation requested',
+  });
+
+  await expect
+    .poll(() => app.evaluate(() => Reflect.get(globalThis, '__pluginManagerE2E').fetchAborted))
+    .toBe(true);
+
+  await expect
+    .poll(() => progress('cancel-fetch'))
+    .toEqual({
+      identifier: 'cancel-fetch',
+      action: 'GET',
+      type: 'error',
+      message: 'Installation cancelled',
+      percentage: 0,
+    });
+  expect(fs.existsSync(destination)).toBe(false);
+});
+
+test('reports terminal error when dialog.showMessageBox rejects', async () => {
+  await app.evaluate(() => {
+    Reflect.get(globalThis, '__pluginManagerE2E').messageBoxError = 'dialog failed';
+  });
+  await action({
+    action: 'INSTALL',
+    identifier: 'dialog-reject',
+    URL: packageUrl,
+    destinationFolder: destination,
+  });
+
+  await expect
+    .poll(() => progress('dialog-reject'))
+    .toMatchObject({
+      identifier: 'dialog-reject',
+      action: 'GET',
+      type: 'error',
+      message: 'An error occurred during the installation process',
+    });
   expect(fs.existsSync(destination)).toBe(false);
 });
 
