@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { loader } from '@monaco-editor/react';
 import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
 import store from '../redux/stores/store';
 import {
@@ -1041,16 +1042,19 @@ describe('monaco-editor for plugins', () => {
   const originalPlugins = window.plugins;
   const originalMonacoEditor = window.pluginLib.MonacoEditor;
   const monacoEditor = { editor: { create: () => {} } };
+  let loaderConfigSpy: ReturnType<typeof vi.spyOn>;
+  let loaderInitSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    // Importing the real module can take longer than the test timeout in CI.
-    vi.doMock('monaco-editor', () => monacoEditor);
+    loaderConfigSpy = vi.spyOn(loader, 'config').mockImplementation(() => {});
+    loaderInitSpy = vi
+      .spyOn(loader, 'init')
+      .mockResolvedValue(monacoEditor as unknown as Awaited<ReturnType<typeof loader.init>>);
   });
 
   afterEach(() => {
     window.pluginLib.MonacoEditor = originalMonacoEditor;
     window.plugins = originalPlugins;
-    vi.doUnmock('monaco-editor');
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1091,12 +1095,20 @@ describe('monaco-editor for plugins', () => {
     return report;
   }
 
-  it('loads it before running a plugin that uses it', async () => {
+  it('loads it via local assets/vs before running a plugin that uses it', async () => {
     const report = stubPlugins('report(typeof pluginLib.MonacoEditor.editor.create);');
 
     await fetchAndExecutePlugins([], vi.fn(), vi.fn());
 
     expect(report).toHaveBeenCalledWith('function');
+    expect(loaderConfigSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paths: { vs: expect.stringMatching(/\/assets\/vs$/) },
+      })
+    );
+    expect(loaderConfigSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      loaderInitSpy.mock.invocationCallOrder[0]
+    );
   });
 
   it.each([
@@ -1119,11 +1131,14 @@ describe('monaco-editor for plugins', () => {
     await loadMonacoEditorForPlugins([source], Date.now() + 30000);
 
     expect(window.pluginLib.MonacoEditor).toBeUndefined();
+    expect(loaderInitSpy).not.toHaveBeenCalled();
   });
 
   it('leaves time to initialize other plugins when it stalls', async () => {
     vi.useFakeTimers();
-    vi.doMock('monaco-editor', () => new Promise(() => {}));
+    loaderInitSpy.mockReturnValue(
+      new Promise(() => {}) as unknown as ReturnType<typeof loader.init>
+    );
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const report = stubPlugins(
       'report(typeof pluginLib.MonacoEditor);',
