@@ -229,6 +229,7 @@ const endpointslices = [
       },
       {
         addresses: ['127.0.0.2'],
+        conditions: { ready: false },
         nodeName: 'mynode',
         targetRef: {
           kind: 'Pod',
