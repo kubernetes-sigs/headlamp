@@ -104,6 +104,63 @@ Details.args = {
   name: 'mydefinition.phonyresources.io',
 };
 
+/**
+ * A CRD whose objects are converted by a webhook, with an older version that is deprecated
+ * but still listed in status.storedVersions.
+ */
+export const DetailsWithConversionWebhook = Template.bind({});
+DetailsWithConversionWebhook.args = {
+  viewType: 'details',
+  name: 'mydefinition.phonyresources.io',
+};
+DetailsWithConversionWebhook.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/apiextensions.k8s.io/v1/customresourcedefinitions/mydefinition.phonyresources.io`,
+          () =>
+            HttpResponse.json({
+              ...mockCRD,
+              spec: {
+                ...mockCRD.spec,
+                versions: [
+                  { ...mockCRD.spec.versions[0], storage: true },
+                  {
+                    name: 'v1beta1',
+                    served: true,
+                    storage: false,
+                    deprecated: true,
+                    deprecationWarning:
+                      'my.phonyresources.io/v1beta1 MyCustomResource is deprecated; use v1',
+                    additionalPrinterColumns: [],
+                  },
+                ],
+                conversion: {
+                  strategy: 'Webhook',
+                  webhook: {
+                    clientConfig: {
+                      service: {
+                        namespace: 'phony-system',
+                        name: 'phony-converter',
+                        path: '/convert',
+                      },
+                    },
+                    conversionReviewVersions: ['v1'],
+                  },
+                },
+              },
+              status: { storedVersions: ['v1beta1', 'v1'] },
+            })
+        ),
+        http.get(`${API_BASE}/apis/my.phonyresources.io/v1beta1/mycustomresources`, () =>
+          HttpResponse.json({ kind: 'List', metadata: {}, items: mockCRList })
+        ),
+      ],
+    },
+  },
+};
+
 export const InstancesRecoveryError = Template.bind({});
 InstancesRecoveryError.args = { viewType: 'instances' };
 InstancesRecoveryError.parameters = {
