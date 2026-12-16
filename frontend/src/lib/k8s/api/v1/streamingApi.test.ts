@@ -17,8 +17,11 @@
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL } from '../../discoveryOrigin';
 import { clusterRequest } from './clusterRequests';
 import {
   connectStreamWithParams,
@@ -457,5 +460,70 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     handle.cancel();
     expect(replacementSocket.close).toHaveBeenCalled();
     expect(initialSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('sends the server-context subprotocol for discovery-pinned clusters even when a browser kubeconfig exists', async () => {
+    const previous = store.getState().config;
+    const hub = { name: 'management', auth_type: '' };
+    const spoke = {
+      name: 'spoke',
+      auth_type: '',
+      meta_data: {
+        discoveryOrigin: {
+          cluster: 'management',
+          resource: {
+            apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+            plural: 'clusterprofiles',
+            namespace: 'fleet',
+            name: 'spoke',
+            uid: 'uid-1',
+          },
+          entryKey: 'provider',
+        },
+      },
+    };
+    store.dispatch(
+      setConfig({
+        clusters: { management: hub, spoke },
+        isDynamicClusterEnabled: true,
+      })
+    );
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    (findKubeconfigByClusterName as Mock).mockClear();
+    (findKubeconfigByClusterName as Mock).mockResolvedValue('browser-kubeconfig');
+    (getUserIdFromLocalStorage as Mock).mockReturnValue('browser-user');
+
+    const capturedProtocols: string[][] = [];
+    vi.stubGlobal(
+      'WebSocket',
+      vi.fn(function (_url: string, protocols: string[]) {
+        capturedProtocols.push(protocols);
+        return {
+          binaryType: '',
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          close: vi.fn(),
+        };
+      })
+    );
+
+    try {
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), { cluster: 'management' });
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), { cluster: 'spoke' });
+
+      for (const protocols of capturedProtocols) {
+        expect(protocols).toContain(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+        expect(protocols).not.toContain('base64url.headlamp.authorization.k8s.io.browser-user');
+      }
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
   });
 });

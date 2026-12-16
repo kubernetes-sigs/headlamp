@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -630,32 +631,24 @@ func TestClusterProfileDeletePrunesContextOutsideRunnerLock(t *testing.T) {
 	})
 	store.runner = runner
 
-	state := &rootState{rootID: inClusterRootID}
-	profileKey := makeOwnerKey(state.rootID, "default/spoke-a")
-	contextName := contextNameFromProfileKey(profileKey, "provider")
-	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: contextName}))
+	profile := clusterProfile("spoke-a", "provider", "https://spoke-a.example.com")
+	client := ciafake.NewSimpleClientset(profile)
+	runner.source.(*clusterProfileSource).clientForConfig = func(*rest.Config) (ciaclient.Interface, error) {
+		return client, nil
+	}
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+	key := makeOwnerKey(inClusterRootID, "default/spoke-a")
+	requireProfileContextEventually(t, store, key)
 
-	runner.mu.Lock()
-	runner.roots[state.rootID] = state
-	runner.ownerKeysByRoot[state.rootID] = map[string]string{profileKey: "default"}
-	runner.owners[profileKey] = ownerState{contextNames: []string{contextName}}
-	runner.mu.Unlock()
-
-	runner.handleOwnerDelete(state, &apisv1alpha1.ClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "default",
-			Name:      "spoke-a",
-		},
-	})
-
+	profiles := client.ApisV1alpha1().ClusterProfiles(profile.Namespace)
+	require.NoError(t, profiles.Delete(ctx, profile.Name, metav1.DeleteOptions{}))
+	requireNoProfileContextEventually(t, store, key)
 	assert.False(t, store.removeWhileLocked.Load())
 
-	_, err := store.GetContext(contextName)
-	require.Error(t, err)
-
 	runner.mu.Lock()
-	_, profileExists := runner.owners[profileKey]
-	_, rootProfileExists := runner.ownerKeysByRoot[state.rootID][profileKey]
+	_, profileExists := runner.owners[key]
+	_, rootProfileExists := runner.ownerKeysByRoot[inClusterRootID][key]
 	runner.mu.Unlock()
 
 	assert.False(t, profileExists)
@@ -995,6 +988,66 @@ func TestInformerSyncsEachAccessProvider(t *testing.T) {
 	requireNoProfileContextEventually(t, store, key)
 }
 
+// A ClusterProfile created again under the same name replaces every provider's connection.
+func TestClusterProfileRecreationReplacesProviderConnections(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	runner := newTestRunner(t, Options{Store: store, HubConfig: &rest.Config{Host: "https://hub.example.com"}})
+	profile := clusterProfile("spoke", "direct", "https://direct.example.com")
+	profile.UID = "profile-uid"
+	profile.Status.AccessProviders = append(profile.Status.AccessProviders,
+		apisv1alpha1.AccessProvider{Name: "gateway", Cluster: clientcmdv1.Cluster{Server: "https://gateway.example.com"}})
+	client := ciafake.NewSimpleClientset(profile)
+	runner.source.(*clusterProfileSource).clientForConfig = func(*rest.Config) (ciaclient.Interface, error) {
+		return client, nil
+	}
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+
+	namesByID := func() map[string]string {
+		names := map[string]string{}
+
+		contexts, _ := store.GetContexts()
+		for _, connection := range contexts {
+			names[connection.ClusterID] = connection.Name
+		}
+
+		return names
+	}
+
+	var original map[string]string
+
+	require.Eventually(t, func() bool {
+		original = namesByID()
+		return len(original) == 2
+	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
+
+	key := "in-cluster/default/spoke"
+	for _, provider := range []string{"direct", "gateway"} {
+		require.Equal(t,
+			nameWithOwnerUID(contextNameFromProfileKey(key, provider), "profile-uid"),
+			original[clusterInventoryIDPrefix+key+"/"+provider])
+	}
+
+	profiles := client.ApisV1alpha1().ClusterProfiles("default")
+	require.NoError(t, profiles.Delete(ctx, profile.Name, metav1.DeleteOptions{}))
+	requireNoProfileContextEventually(t, store, key)
+
+	profile.UID = "profile-uid-recreated"
+	_, err := profiles.Create(ctx, profile, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		recreated := namesByID()
+		for id, name := range original {
+			if recreated[id] == "" || recreated[id] == name {
+				return false
+			}
+		}
+
+		return len(recreated) == 2
+	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
+}
+
 func TestInformerDoesNotDiscoverClusterProfilesFromDiscoveredClusters(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 	runner := newTestRunner(t, Options{
@@ -1113,6 +1166,11 @@ func TestStoreSeedsSkipClusterInventoryAndAllowSameServerPerRoot(t *testing.T) {
 	assert.Equal(t, "seed-b", fromB.Presentation.Fields["root"])
 	assert.Equal(t, "store/seed-a", fromA.Discovery.Root)
 	assert.Equal(t, "store/seed-b", fromB.Discovery.Root)
+	assert.NotEmpty(t, fromA.Discovery.ClusterKey)
+	assert.NotEmpty(t, fromB.Discovery.ClusterKey)
+	assert.NotEqual(t, fromA.Discovery.ClusterKey, fromB.Discovery.ClusterKey)
+	assert.Equal(t, "clusterprofiles", fromA.Discovery.ResourcePlural)
+	assert.Equal(t, "multicluster.x-k8s.io/v1alpha1", fromA.Discovery.ResourceAPIVersion)
 }
 
 func TestRemovedStoreSeedStopsWatcherAndPrunesDiscoveredContexts(t *testing.T) {
@@ -1160,19 +1218,21 @@ func TestRemovedStoreSeedStopsWatcherAndPrunesDiscoveredContexts(t *testing.T) {
 	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
 }
 
-func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
+func TestStoreSeedCredentialRotationRefreshesDiscoveryOrigin(t *testing.T) {
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, store.AddContext(testStoreContext(
-		"seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-a", false)))
+	seed := testStoreContext("seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-a", false)
+	require.NoError(t, store.AddContext(seed))
 
 	runner := newTestRunner(t, Options{
-		Store:             store,
-		DiscoverFromStore: true,
+		Store:                 store,
+		DiscoverFromStore:     true,
+		RootReconcileInterval: time.Hour,
 	})
 
-	requestedTokens := map[string]int{}
+	var clients atomic.Int32
+
 	runner.source.(*clusterProfileSource).clientForConfig = func(config *rest.Config) (ciaclient.Interface, error) {
-		requestedTokens[config.BearerToken]++
+		clients.Add(1)
 
 		switch config.BearerToken {
 		case "token-a":
@@ -1184,25 +1244,27 @@ func TestStoreSeedConfigChangeRestartsWatcher(t *testing.T) {
 				clusterProfile("from-b", "static-token", "https://from-b.example.com"),
 			), nil
 		default:
-			t.Fatalf("unexpected token %q", config.BearerToken)
-
-			return nil, nil
+			return nil, errors.New("unexpected seed credentials")
 		}
 	}
 
-	ctx := testRunnerContext(t, runner)
-	reconcileAndWaitForRoot(t, ctx, runner, "store/seed-a")
-	requireProfileContextEventually(t, store, "store/seed-a/default/from-a")
+	var workers sync.WaitGroup
+	workers.Go(func() { runner.Run(t.Context()) })
+	t.Cleanup(workers.Wait)
 
-	require.NoError(t, store.AddContext(testStoreContext(
-		"seed-a", kubeconfig.KubeConfig, "https://seed.example.com", "token-b", false)))
+	original := requireProfileContextEventually(t, store, "store/seed-a/default/from-a")
 
-	reconcileAndWaitForRoot(t, ctx, runner, "store/seed-a")
+	rotated := seed.Copy()
+	rotated.AuthInfo.Token = "token-b"
+	replaced, err := store.ReplaceContext(seed.Name, seed, rotated)
+	require.NoError(t, err)
+	require.True(t, replaced)
 
-	assert.Equal(t, 1, requestedTokens["token-a"])
-	assert.Equal(t, 1, requestedTokens["token-b"])
 	requireNoProfileContextEventually(t, store, "store/seed-a/default/from-a")
-	requireProfileContextEventually(t, store, "store/seed-a/default/from-b")
+	replacement := requireProfileContextEventually(t, store, "store/seed-a/default/from-b")
+	require.EqualValues(t, 2, clients.Load())
+	require.Equal(t, ManagementConnectionKey(rotated), replacement.Discovery.ClusterKey)
+	require.NotEqual(t, original.Discovery.ClusterKey, replacement.Discovery.ClusterKey)
 }
 
 func TestStoreSeedNamespaceChangeRestartsWatcher(t *testing.T) {

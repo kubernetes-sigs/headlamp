@@ -122,9 +122,9 @@ func requestClusterName(r *http.Request, pathTemplate string) string {
 
 // resolveRequestContext returns the connection the request will use. A user's own
 // kubeconfig shadows a global connection with the same name, so the lookup follows
-// the handlers' resolution. The result is attached to the returned request: the
-// WebSocket user-id subprotocol is consumed on first use and must not be resolved twice.
-// It returns nil when the cluster is unknown, leaving the error to the handler.
+// the handlers' resolution. WebSocket routing subprotocols are consumed on
+// first use. Cache the result or reject a missing explicit route so the
+// handler cannot select a different connection on a second lookup.
 func (c *HeadlampConfig) resolveRequestContext(
 	r *http.Request,
 	clusterName string,
@@ -147,7 +147,7 @@ func (c *HeadlampConfig) resolveRequestContext(
 	contextKey, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
 	if err != nil {
 		if explicit, _ := r.Context().Value(
-			explicitWebSocketCapabilityKey{},
+			explicitWebSocketRouteKey{},
 		).(bool); explicit {
 			return r, nil, err
 		}

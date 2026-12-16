@@ -28,6 +28,12 @@ For a Cluster named `spoke-a` in `workload-team-a`, Headlamp reads the Secret
 - Label `cluster.x-k8s.io/cluster-name: spoke-a`.
 - A `data.value` containing the workload kubeconfig.
 
+If the Secret has a Cluster API `Cluster` owner reference, its name and UID
+must match the discovered Cluster. For a Secret without a direct Cluster
+reference, such as one owned by a KubeadmControlPlane, Headlamp checks the
+Cluster UID and Secret version against the management API before using a new
+pair. Rotating that Secret preserves the connection name for the same Cluster.
+
 The kubeconfig's `current-context` selects the connection. If it is absent, the
 kubeconfig must contain exactly one context. Headlamp copies the HTTPS endpoint,
 inline CA, TLS server name, TLS verification setting, proxy URL, compression
@@ -50,9 +56,12 @@ for example `--cluster-api-namespaces=workload-team-a`. Avoid
 `--cluster-api-namespaces=*` if namespaces have differently trusted writers,
 because this option includes discovery resource writers in every namespace.
 
-One Cluster creates one connection named `cluster-api-<root-and-cluster-key>--<hash>`,
-with ID `cluster-api/<root>/<namespace>/<cluster-name>`. The name and ID are stable
+One Cluster creates one connection named
+`cluster-api-<root-and-cluster-key>--<hash>-<cluster-uid-hash>`, with ID
+`cluster-api/<root>/<namespace>/<cluster-name>`. The name and ID are stable
 across Secret updates. Deleting the Cluster or Secret, invalidating its connection,
 or excluding the Cluster with the selector removes its connection. Restoring the
-resources restores it. Generated kubeconfigs are held in memory and cannot be
-renamed in Headlamp.
+Secret or the selection restores the same connection. A Cluster that is deleted
+and created again has a new UID, and therefore a new connection name with the
+same ID; users sign in to it again. Generated kubeconfigs are held in memory and
+cannot be renamed in Headlamp.

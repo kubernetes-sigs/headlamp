@@ -26,11 +26,11 @@ import {
   establishDynamicOwnerSession,
   requiresDynamicOwnerSession,
 } from '../../../../stateless/dynamicOwnerSession';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
 import { notifyTokenRefreshed } from '../../../queryClient';
+import { getRequestKubeconfig } from '../../discoveryOrigin';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
@@ -208,7 +208,7 @@ export async function clusterRequest(
   let fullPath = path;
   let statelessRequest = false;
   if (cluster) {
-    const kubeconfig = await findKubeconfigByClusterName(cluster);
+    const kubeconfig = await getRequestKubeconfig(cluster);
     if (kubeconfig !== null) {
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;

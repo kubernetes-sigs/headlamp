@@ -17,6 +17,8 @@
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getClusterAuthType } from '../../clusterAuthType';
@@ -251,5 +253,60 @@ describe('clusterFetch', () => {
     await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toThrow(
       'Code parameter is missing'
     );
+  });
+
+  it('omits stateless kubeconfig headers for discovery-pinned clusters', async () => {
+    const previous = store.getState().config;
+    store.dispatch(
+      setConfig({
+        clusters: {
+          [clusterName]: { name: clusterName, auth_type: '' },
+          spoke: {
+            name: 'spoke',
+            auth_type: '',
+            meta_data: {
+              discoveryOrigin: {
+                cluster: clusterName,
+                resource: {
+                  apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+                  plural: 'clusterprofiles',
+                  namespace: 'fleet',
+                  name: 'spoke',
+                  uid: 'uid-1',
+                },
+                entryKey: 'provider',
+              },
+            },
+          },
+        },
+        isDynamicClusterEnabled: true,
+      })
+    );
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(kubeconfig);
+    (getUserIdFromLocalStorage as Mock).mockReturnValue(userID);
+
+    let capturedHeaders: Record<string, unknown> = {};
+    nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(function () {
+        capturedHeaders = this.req.headers;
+        return [200, mockResponse];
+      });
+
+    try {
+      await clusterFetch(testUrl, { cluster: clusterName });
+      expect(capturedHeaders.kubeconfig).toBeUndefined();
+      expect(capturedHeaders['x-headlamp-user-id']).toBeUndefined();
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
   });
 });
