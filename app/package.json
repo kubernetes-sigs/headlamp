@@ -222,7 +222,7 @@
     "istanbul-lib-source-maps": "^5.0.6",
     "istanbul-reports": "^3.2.0",
     "typescript": "5.5.4",
-    "vite": "^7.3.6",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12"
   },
   "overrides": {
