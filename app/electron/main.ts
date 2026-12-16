@@ -16,15 +16,12 @@
 
 import {
   addToPath,
-  ArtifactHubHeadlampPkg,
   defaultKubeConfigsDir,
   defaultPluginsDir,
   defaultUserPluginsDir,
-  getMatchingExtraFiles,
   getPluginBinDirectories,
   isExistingDirectory,
   isPathWithinDirectory,
-  PluginManager,
   setAppConfigDirName,
   setExtraFileDownloadsEnabled,
   setInstallationIntegrityEnabled,
@@ -33,17 +30,7 @@ import {
 } from '@headlamp-k8s/pluginctl/plugin-management';
 import { ChildProcessWithoutNullStreams, execFileSync, spawn } from 'child_process';
 import dotenv from 'dotenv';
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  ipcMain,
-  Menu,
-  MenuItem,
-  MessageBoxOptions,
-  screen,
-  shell,
-} from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import { IpcMainEvent, MenuItemConstructorOptions } from 'electron/main';
 import * as fsPromises from 'fs/promises';
 import * as net from 'net';
@@ -85,15 +72,10 @@ import {
 import MCPClient from './mcp/MCPClient';
 import { AppMenu, menusToTemplate } from './menu';
 import { filterUserOwnedPids } from './ownedProcesses';
+import { PluginManagerEventListeners } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
-import {
-  addRunCmdConsent,
-  environmentOverrides,
-  removeRunCmdConsent,
-  runScript,
-  setupRunCmdHandlers,
-} from './runCmd';
+import { environmentOverrides, runScript, setupRunCmdHandlers } from './runCmd';
 import { pluginConfigDirName } from './runtimeProductIdentity';
 import { isTrustedDocumentUrl, setupSecureStorageHandlers } from './secureStorage';
 import { areDevelopmentPluginsEnabled, loadSettings, SETTINGS_PATH } from './settings';
@@ -380,6 +362,8 @@ function isFromMainWindowFrame(
 ): boolean {
   return (
     !!window &&
+    !window.isDestroyed() &&
+    !!event.senderFrame &&
     event.sender === window.webContents &&
     event.senderFrame === window.webContents.mainFrame &&
     isTrustedDocumentUrl(event.senderFrame.url, startUrl)
@@ -394,449 +378,6 @@ const protocolHandler = createProtocolHandler({
   startUrl,
   getMainWindow: () => mainWindow,
 });
-
-/**
- * `Action` is an interface for an action to be performed by the plugin manager.
- *
- * @interface
- * @property {string} identifier - The unique identifier for the action.
- * @property {'INSTALL' | 'UNINSTALL' | 'UPDATE' | 'LIST' | 'CANCEL' | 'GET'} action - The type of the action.
- * @property {string} [URL] - The URL for the action. Optional.
- * @property {string} [destinationFolder] - The destination folder for the action. Optional.
- * @property {string} [headlampVersion] - The version of Headlamp for the action. Optional.
- * @property {string} [pluginName] - The name of the plugin for the action. Optional.
- */
-interface Action {
-  identifier: string;
-  action: 'INSTALL' | 'UNINSTALL' | 'UPDATE' | 'LIST' | 'CANCEL' | 'GET';
-  URL?: string;
-  destinationFolder?: string;
-  headlampVersion?: string;
-  pluginName?: string;
-}
-
-/**
- * `ProgressResp` is an interface for progress response.
- *
- * @interface
- * @property {string} type - The type of the progress response.
- * @property {string} message - The message of the progress response.
- * @property {Record<string, any>} data - Additional data for the progress response. Optional.
- */
-interface ProgressResp {
-  type: string;
-  message: string;
-  data?: Record<string, any>;
-}
-
-/**
- * `PluginManagerEventListeners` is a class that manages event listeners for plugins-manager.
- *
- * @class
- */
-class PluginManagerEventListeners {
-  private cache: {
-    [key: string]: {
-      action: 'INSTALL' | 'UNINSTALL' | 'UPDATE' | 'LIST' | 'CANCEL';
-      progress: ProgressResp;
-      controller?: AbortController;
-      percentage?: number;
-    };
-  } = {};
-
-  constructor(private readonly window: BrowserWindow) {
-    this.cache = {};
-  }
-
-  /**
-   * Converts the progress response to a percentage.
-   *
-   * @param {ProgressResp} progress - The progress response object.
-   * @returns {number} The progress as a percentage.
-   */
-  private convertProgressToPercentage(progress: ProgressResp): number {
-    switch (progress.message) {
-      case 'Fetching Plugin Metadata':
-        return 20;
-      case 'Plugin Metadata Fetched':
-        return 30;
-      case 'Downloading Plugin':
-        return 50;
-      case 'Plugin Downloaded':
-        return 100;
-      default:
-        return 0;
-    }
-  }
-
-  /**
-   * Sets up event handlers for plugin-manager.
-   *
-   * @method
-   * @name setupEventHandlers
-   */
-  setupEventHandlers() {
-    ipcMain.on('plugin-manager', async (event, data) => {
-      if (!isFromMainWindowFrame(event, this.window)) {
-        return;
-      }
-      let eventData: Action;
-
-      try {
-        eventData = JSON.parse(data) as Action;
-      } catch (error) {
-        console.error('plugin-manager: failed to parse event data as JSON:', error);
-        return;
-      }
-
-      const { identifier, action } = eventData;
-      const updateCache = (progress: ProgressResp) => {
-        const percentage = this.convertProgressToPercentage(progress);
-        this.cache[identifier].progress = progress;
-        this.cache[identifier].percentage = percentage;
-      };
-
-      switch (action) {
-        case 'INSTALL':
-          this.handleInstall(eventData, updateCache);
-          break;
-        case 'UPDATE':
-          this.handleUpdate(eventData, updateCache);
-          break;
-        case 'UNINSTALL':
-          this.handleUninstall(eventData, updateCache);
-          break;
-        case 'LIST':
-          this.handleList(event, eventData);
-          break;
-        case 'CANCEL':
-          this.handleCancel(event, identifier);
-          break;
-        case 'GET':
-          this.handleGet(event, identifier);
-          break;
-        default:
-          console.error(`Unknown action: ${action}`);
-      }
-    });
-  }
-
-  /**
-   * Handles the installation process.
-   *
-   * @method
-   * @name handleInstall
-   * @private
-   */
-  private async handleInstall(eventData: Action, updateCache: (progress: ProgressResp) => void) {
-    const { identifier, URL, destinationFolder, headlampVersion, pluginName } = eventData;
-
-    if (!mainWindow) {
-      return { type: 'error', message: 'Main window is not available' };
-    }
-
-    if (!URL) {
-      return { type: 'error', message: 'URL is required' };
-    }
-
-    const controller = new AbortController();
-
-    this.cache[identifier] = {
-      action: 'INSTALL',
-      progress: { type: 'info', message: 'waiting for user consent' },
-      percentage: 0,
-      controller,
-    };
-
-    let pluginInfo: ArtifactHubHeadlampPkg | undefined = undefined;
-    try {
-      ensureCertificates();
-      pluginInfo = await PluginManager.fetchPluginInfo(URL, { signal: controller.signal });
-    } catch (error) {
-      console.error('Error fetching plugin info:', error);
-      dialog.showErrorBox(
-        i18n.t('Failed to fetch plugin info'),
-        i18n.t('An error occurred while fetching plugin info from {{  URL }}.', { URL })
-      );
-      return { type: 'error', message: 'Failed to fetch plugin info' };
-    }
-
-    const { matchingExtraFiles } = getMatchingExtraFiles(
-      pluginInfo?.extraFiles ? pluginInfo?.extraFiles : {}
-    );
-    const extraUrls = matchingExtraFiles.map(file => file.url);
-    const allUrls = [pluginInfo.archiveURL, ...extraUrls].join(', ');
-
-    const dialogOptions: MessageBoxOptions = {
-      type: 'question',
-      buttons: [i18n.t('Yes'), i18n.t('No')],
-      defaultId: 1,
-      title: i18n.t('Plugin Installation'),
-      message: i18n.t('Do you want to install the plugin "{{ pluginName }}"?', { pluginName }),
-      detail: i18n.t('You are about to install a plugin from: {{ url }}\nDo you want to proceed?', {
-        url: allUrls,
-      }),
-    };
-
-    let userChoice: number;
-    try {
-      const answer = await dialog.showMessageBox(mainWindow, dialogOptions);
-      userChoice = answer.response;
-    } catch (error) {
-      console.error('Error during installation process:', error);
-      return { type: 'error', message: 'An error occurred during the installation process' };
-    }
-
-    console.log('User response:', userChoice);
-    if (userChoice === 1) {
-      // User clicked "No"
-      this.cache[identifier] = {
-        action: 'INSTALL',
-        progress: { type: 'error', message: 'installation cancelled due to user consent' },
-        percentage: 0,
-        controller,
-      };
-      return { type: 'error', message: 'Installation cancelled due to user consent' };
-    }
-
-    // User clicked "Yes", proceed with installation
-    this.cache[identifier] = {
-      action: 'INSTALL',
-      progress: { type: 'info', message: 'installing plugin' },
-      percentage: 10,
-      controller,
-    };
-
-    addRunCmdConsent(pluginInfo);
-
-    PluginManager.installFromPluginPkg(
-      pluginInfo,
-      destinationFolder,
-      headlampVersion,
-      progress => {
-        updateCache(progress);
-      },
-      controller.signal
-    );
-
-    return { type: 'info', message: 'Installation started' };
-  }
-  /**
-   * Handles the update process.
-   *
-   * @method
-   * @name handleUpdate
-   * @private
-   */
-  private handleUpdate(eventData: Action, updateCache: (progress: ProgressResp) => void) {
-    const { identifier, pluginName, destinationFolder, headlampVersion } = eventData;
-    if (!pluginName) {
-      this.cache[identifier] = {
-        action: 'UPDATE',
-        progress: { type: 'error', message: 'Plugin Name is required' },
-      };
-      return;
-    }
-
-    const controller = new AbortController();
-    this.cache[identifier] = {
-      action: 'UPDATE',
-      percentage: 10,
-      progress: { type: 'info', message: 'updating plugin' },
-      controller,
-    };
-
-    ensureCertificates();
-    PluginManager.update(
-      pluginName,
-      destinationFolder,
-      headlampVersion,
-      progress => {
-        updateCache(progress);
-      },
-      controller.signal
-    );
-  }
-
-  /**
-   * Handles the uninstallation process.
-   *
-   * @method
-   * @name handleUninstall
-   * @private
-   */
-  private handleUninstall(eventData: Action, updateCache: (progress: ProgressResp) => void) {
-    const { identifier, pluginName, destinationFolder } = eventData;
-    if (!pluginName) {
-      this.cache[identifier] = {
-        action: 'UNINSTALL',
-        progress: { type: 'error', message: 'Plugin Name is required' },
-      };
-      return;
-    }
-
-    this.cache[identifier] = {
-      action: 'UNINSTALL',
-      progress: { type: 'info', message: 'uninstalling plugin' },
-    };
-
-    PluginManager.uninstall(
-      pluginName,
-      destinationFolder,
-      progress => {
-        updateCache(progress);
-      },
-      // Clear the consents of the bundle being removed while it can still be found: if saving
-      // them fails, the uninstall stops and can be retried.
-      bundleName => removeRunCmdConsent(pluginName, bundleName)
-    );
-  }
-
-  /**
-   * Handles the list event.
-   *
-   * Lists plugins from all three directories (shipped, user-installed, development)
-   * and returns a combined list with their locations.
-   *
-   * @method
-   * @name handleList
-   * @param {Electron.IpcMainEvent} event - The IPC Main Event.
-   * @param {Action} eventData - The event data.
-   * @private
-   */
-  private handleList(event: Electron.IpcMainEvent, eventData: Action) {
-    const { identifier, destinationFolder } = eventData;
-
-    // If a specific folder is requested, list only from that folder
-    if (destinationFolder) {
-      PluginManager.list(destinationFolder, progress => {
-        event.sender.send(
-          'plugin-manager',
-          JSON.stringify({ identifier: identifier, ...progress })
-        );
-      });
-      return;
-    }
-
-    // Otherwise, list from all three directories
-    try {
-      const allPlugins: any[] = [];
-
-      // List from shipped plugins (.plugins)
-      const shippedDir = path.join(__dirname, '.plugins');
-      try {
-        const shippedPlugins = PluginManager.list(shippedDir);
-        if (shippedPlugins) {
-          allPlugins.push(...shippedPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing shipped plugins:', error);
-        }
-      }
-
-      // List from user-installed plugins (user-plugins)
-      const userDir = defaultUserPluginsDir();
-      try {
-        const userPlugins = PluginManager.list(userDir);
-        if (userPlugins) {
-          allPlugins.push(...userPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing user plugins:', error);
-        }
-      }
-
-      // List from development plugins (plugins)
-      const devDir = defaultPluginsDir();
-      try {
-        const devPlugins = PluginManager.list(devDir);
-        if (devPlugins) {
-          allPlugins.push(...devPlugins);
-        }
-      } catch (error: any) {
-        // Only ignore if directory doesn't exist, log other errors
-        if (error?.code !== 'ENOENT') {
-          console.error('Error listing development plugins:', error);
-        }
-      }
-
-      // Send combined results
-      event.sender.send(
-        'plugin-manager',
-        JSON.stringify({
-          identifier: identifier,
-          type: 'success',
-          message: 'Plugins Listed',
-          data: allPlugins,
-        })
-      );
-    } catch (error) {
-      event.sender.send(
-        'plugin-manager',
-        JSON.stringify({
-          identifier: identifier,
-          type: 'error',
-          message: error instanceof Error ? error.message : String(error),
-        })
-      );
-    }
-  }
-
-  /**
-   * Handles the cancel event.
-   *
-   * @method
-   * @name handleCancel
-   * @param {Electron.IpcMainEvent} event - The IPC Main Event.
-   * @param {string} identifier - The identifier of the event to cancel.
-   * @private
-   */
-  private handleCancel(event: Electron.IpcMainEvent, identifier: string) {
-    const cacheEntry = this.cache[identifier];
-    if (cacheEntry?.controller) {
-      cacheEntry.controller.abort();
-      event.sender.send(
-        'plugin-manager',
-        JSON.stringify({ type: 'success', message: 'cancelled' })
-      );
-    }
-  }
-
-  /**
-   * Handles the get event.
-   *
-   * @method
-   * @name handleGet
-   * @param {Electron.IpcMainEvent} event - The IPC Main Event.
-   * @param {string} identifier - The identifier of the event to get.
-   * @private
-   */
-  private handleGet(event: Electron.IpcMainEvent, identifier: string) {
-    const cacheEntry = this.cache[identifier];
-    if (cacheEntry) {
-      event.sender.send(
-        'plugin-manager',
-        JSON.stringify({
-          identifier: identifier,
-          ...cacheEntry.progress,
-          percentage: cacheEntry.percentage,
-        })
-      );
-    } else {
-      event.sender.send(
-        'plugin-manager',
-        JSON.stringify({
-          type: 'error',
-          message: 'No such operation in progress',
-        })
-      );
-    }
-  }
-}
 
 let shellEnvironmentPromise: Promise<NodeJS.ProcessEnv> | null = null;
 
@@ -2017,7 +1558,11 @@ function startElectron() {
 
     setupSecureStorageHandlers(mainWindow, startUrl);
 
-    new PluginManagerEventListeners(mainWindow).setupEventHandlers();
+    new PluginManagerEventListeners(mainWindow, {
+      isAuthorizedEvent: event => isFromMainWindowFrame(event, mainWindow),
+      shippedDir: path.join(__dirname, '.plugins'),
+      ensureCertificatesFn: ensureCertificates,
+    }).setupEventHandlers();
 
     // Handle opening plugin folder in file explorer
     ipcMain.on(
