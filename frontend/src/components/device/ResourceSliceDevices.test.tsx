@@ -54,6 +54,15 @@ describe('ResourceSliceDevices', () => {
     for (const name of ['gpu-0', 'gpu-1', 'gpu-2', 'gpu-3']) {
       expect(screen.getByText(name)).toBeVisible();
     }
+    for (const column of [
+      'Binds To Node',
+      'Binding Conditions',
+      'Binding Failure Conditions',
+      'Multiple Allocations',
+      'Node Resources',
+    ]) {
+      expect(screen.queryByText(column)).not.toBeInTheDocument();
+    }
   });
 
   it('says when the slice publishes no devices', () => {
@@ -87,6 +96,59 @@ describe('ResourceSliceDevices', () => {
       '/c/gpu-cluster/nodes/gpu-worker-0'
     );
     expect(screen.getByText('All nodes')).toBeVisible();
+  });
+
+  it('shows allocation and node-allocatable requirements', () => {
+    renderDevices({
+      ...nodeSlice,
+      spec: {
+        ...nodeSlice.spec,
+        devices: [
+          {
+            ...nodeSlice.spec.devices![0],
+            bindsToNode: true,
+            bindingConditions: ['driver.example.com/Ready'],
+            bindingFailureConditions: ['driver.example.com/Failed'],
+            allowMultipleAllocations: true,
+            nodeAllocatableResources: {
+              memory: { overhead: { perPod: '2Gi' } },
+              cpu: { mapping: { capacityKey: 'cores', capacityMultiplier: '2' } },
+            },
+          },
+        ],
+      },
+    });
+
+    const row = within(screen.getByText('gpu-0').closest('tr')!);
+    expect(screen.getByText('Binds To Node')).toBeVisible();
+    expect(row.getAllByText('Yes')).toHaveLength(2);
+    expect(row.getByText('driver.example.com/Ready')).toBeVisible();
+    expect(row.getByText('driver.example.com/Failed')).toBeVisible();
+    expect(screen.getByText('Multiple Allocations')).toBeVisible();
+    expect(row.getByText('cpu: mapping: capacityKey=cores, capacityMultiplier=2')).toBeVisible();
+    expect(row.getByText('memory: overhead: perPod=2Gi')).toBeVisible();
+  });
+
+  it('leaves the new cells blank for devices without those fields', () => {
+    const [withFields, withoutFields] = nodeSlice.spec.devices!;
+    renderDevices({
+      ...nodeSlice,
+      spec: {
+        ...nodeSlice.spec,
+        devices: [
+          { ...withFields, bindsToNode: false, allowMultipleAllocations: false },
+          withoutFields,
+        ],
+      },
+    });
+
+    const header = screen.getAllByRole('columnheader').map(cell => cell.textContent);
+    const cell = (device: string, column: string) =>
+      within(screen.getByText(device).closest('tr')!).getAllByRole('cell')[header.indexOf(column)];
+    expect(cell(withFields.name, 'Binds To Node')).toHaveTextContent(/^No$/);
+    expect(cell(withFields.name, 'Multiple Allocations')).toHaveTextContent(/^No$/);
+    expect(cell(withoutFields.name, 'Binds To Node')).toHaveTextContent(/^$/);
+    expect(cell(withoutFields.name, 'Multiple Allocations')).toHaveTextContent(/^$/);
   });
 
   it('shows the taints of each device only when a device is tainted', () => {
