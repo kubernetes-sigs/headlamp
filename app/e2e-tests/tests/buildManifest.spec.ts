@@ -29,7 +29,7 @@ test('keeps the MCP adapter out of the Electron startup bundle', () => {
 
   expect(fs.existsSync(adapterBundlePath)).toBe(true);
   expect(mainBundle).toContain('./mcp/MCPAdapter.js');
-  expect(mainBundle).not.toContain('@modelcontextprotocol/sdk');
+  expect(mainBundle).not.toContain('@modelcontextprotocol/client');
   expect(fs.statSync(adapterBundlePath).size).toBeGreaterThan(100_000);
 });
 
