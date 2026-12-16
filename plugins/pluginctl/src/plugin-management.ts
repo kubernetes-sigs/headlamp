@@ -1141,12 +1141,22 @@ function removeStagingRootIfEmpty(stagingRoot: string): void {
   }
 }
 
-function hasCorePluginFiles(bundlePath: string): boolean {
+/**
+ * Checks whether a plugin bundle directory has a `main.js` entry point and a
+ * `package.json` that parses to a non-null JSON object.
+ *
+ * @param bundlePath - Path to the plugin bundle directory.
+ * @returns True when both core files exist and `package.json` is a JSON object.
+ */
+export function hasCorePluginFiles(bundlePath: string): boolean {
   try {
-    return (
-      fs.existsSync(path.join(bundlePath, 'main.js')) &&
-      typeof JSON.parse(fs.readFileSync(path.join(bundlePath, 'package.json'), 'utf8')) === 'object'
+    if (!fs.existsSync(path.join(bundlePath, 'main.js'))) {
+      return false;
+    }
+    const parsed: unknown = JSON.parse(
+      fs.readFileSync(path.join(bundlePath, 'package.json'), 'utf8')
     );
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
   } catch {
     return false;
   }
