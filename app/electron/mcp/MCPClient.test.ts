@@ -923,6 +923,37 @@ describe('MCPClient', () => {
     expect((client as any).clientTools).toEqual([{ name: 'b' }]);
     expect((client as any).clusters).toEqual(['new-cluster']);
   });
+
+  it('closes the local adapter client if getTools throws during initialization', async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+      return {
+        getTools: vi.fn().mockRejectedValue(new Error('tool discovery failed')),
+        close,
+      };
+    });
+
+    vi.resetModules();
+    vi.doMock('@langchain/mcp-adapters', () => ({
+      MultiServerMCPClient: MultiServerMCPClientMock,
+    }));
+    vi.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: {} }),
+      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    }));
+
+    const { default: MCPClient } = await import('./MCPClient');
+    const client = new MCPClient(cfgPath, settingsPath) as any;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await client.initialize();
+    await expect(client.initializeClient()).rejects.toThrow('tool discovery failed');
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(client.client).toBeNull();
+    expect(client.clientTools).toEqual([]);
+    expect(client.isInitialized).toBe(false);
+  });
 });
 
 describe('MCPClient logging behavior', () => {

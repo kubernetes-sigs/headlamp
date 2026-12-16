@@ -223,11 +223,8 @@ describe('MultiServerMCPClient', () => {
     // StdioClientTransport merges its own per-platform baseline env
     // underneath it, so we don't duplicate that allowlist here.
     expect(entry.env).toEqual({ MCP_VAR: 'mcp' });
-    // restart settings
-    expect(entry.restart).toBeDefined();
-    expect(entry.restart.enabled).toBe(true);
-    expect(entry.restart.maxAttempts).toBe(3);
-    expect(entry.restart.delayMs).toBe(2000);
+    // Adapter-level restart is omitted so intentional closes never respawn old servers
+    expect(entry.restart).toBeUndefined();
   });
 
   it('passes undefined env when no explicit server env is configured', () => {

@@ -185,11 +185,32 @@ export default class MCPClient {
   }
 
   /**
+   * Closes an active adapter client and resets cached client state.
+   *
+   * @param client - Adapter instance to close (defaults to `this.client`).
+   */
+  private async closeClient(client: MultiServerMCPClient | null = this.client): Promise<void> {
+    try {
+      if (client && typeof (client as { close?: unknown }).close === 'function') {
+        await client.close();
+      }
+    } finally {
+      if (client === this.client) {
+        this.client = null;
+        this.clientTools = [];
+        this.isInitialized = false;
+        this.initializationPromise = null;
+      }
+    }
+  }
+
+  /**
    * Perform the actual initialization of the MCP client.
    *
    * @throws {Error} If initialization fails
    */
   private async doInitializeClient(): Promise<void> {
+    let client: MultiServerMCPClient | null = null;
     try {
       const mcpServers = makeMcpServersFromSettings(this.settingsPath, this.clusters);
 
@@ -206,7 +227,7 @@ export default class MCPClient {
       this.ensureCertificates();
       // Importing here keeps the large adapter graph out of startup memory.
       const { MultiServerMCPClient } = await import('./MCPAdapter');
-      const client = new MultiServerMCPClient({
+      client = new MultiServerMCPClient({
         throwOnLoadError: false, // Don't throw on load error to allow partial initialization
         prefixToolNameWithServerName: true, // Prefix to avoid name conflicts
         additionalToolNamePrefix: '',
@@ -226,7 +247,16 @@ export default class MCPClient {
       });
     } catch (error) {
       console.error('Failed to initialize MCP client:', error);
+      // Close any local client whose getTools() failed so spawned stdio servers do not leak.
+      if (client) {
+        try {
+          await this.closeClient(client);
+        } catch (closeError) {
+          console.error('Error closing failed MCP client:', closeError);
+        }
+      }
       this.client = null;
+      this.clientTools = [];
       this.isInitialized = false;
       this.initializationPromise = null;
       throw error;
@@ -258,17 +288,11 @@ export default class MCPClient {
       }
     }
 
-    if (this.client) {
-      try {
-        await this.client.close();
-      } catch (error) {
-        console.error('Error cleaning up MCP client:', error);
-      }
+    try {
+      await this.closeClient();
+    } catch (error) {
+      console.error('Error cleaning up MCP client:', error);
     }
-    this.client = null;
-    this.clientTools = [];
-    this.isInitialized = false;
-    this.initializationPromise = null;
 
     mcpDebugInfo('MCPClient: cleaned up');
   }
@@ -346,14 +370,7 @@ export default class MCPClient {
       }
 
       // Reset the client
-      if (this.client) {
-        if (typeof (this.client as any).close === 'function') {
-          await (this.client as any).close();
-        }
-      }
-      this.client = null;
-      this.isInitialized = false;
-      this.initializationPromise = null;
+      await this.closeClient();
       // Re-initialize with new cluster context
       await this.initializeClient();
       mcpDebugLog('MCP client restarted successfully for new cluster:', newClusters);
@@ -456,16 +473,7 @@ export default class MCPClient {
 
       mcpDebugLog('Resetting MCP client...');
       return await this.enqueueLifecycleMutation(async () => {
-        if (this.client) {
-          // If the client has a close/dispose method, call it
-          if (typeof (this.client as any).close === 'function') {
-            await (this.client as any).close();
-          }
-        }
-
-        this.client = null;
-        this.isInitialized = false;
-        this.initializationPromise = null;
+        await this.closeClient();
 
         // Re-initialize
         await this.initializeClient();
@@ -511,13 +519,7 @@ export default class MCPClient {
         saveMCPSettings(this.settingsPath, mcpSettings);
 
         const wasActive = this.client !== null;
-        if (this.client && typeof this.client.close === 'function') {
-          await this.client.close();
-        }
-        this.client = null;
-        this.clientTools = [];
-        this.isInitialized = false;
-        this.initializationPromise = null;
+        await this.closeClient();
 
         // Keep unused servers out of memory; only reconnect a client that was already active.
         if (wasActive) {

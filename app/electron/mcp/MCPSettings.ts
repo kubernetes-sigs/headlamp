@@ -208,16 +208,16 @@ export function makeMcpServersFromSettings(
       expandedArgs,
     });
 
+    // Do not set adapter-level stdio `restart`: @langchain/mcp-adapters 1.x fires
+    // transport.onclose before clearing its connection map in close(), treating
+    // intentional closes (cluster switch, reset, cleanup) as crashes and leaking
+    // old servers. Trade-off: crashed servers do not auto-restart and recover via
+    // tool-call errors or mcpResetClient instead.
     mcpServers[server.name] = {
       transport: 'stdio',
       command: server.command,
       args: expandedArgs,
       env: sanitizeServerEnv(server.env),
-      restart: {
-        enabled: true,
-        maxAttempts: 3,
-        delayMs: 2000,
-      },
     };
   }
 
