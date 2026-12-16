@@ -97,8 +97,7 @@
     "vite": "^6.4.1",
     "vite-plugin-node-polyfills": "^0.23.0",
     "vite-plugin-static-copy": "^3.1.2",
-    "vite-plugin-svgr": "^4.3.0",
-    "yaml": "^2.7.0"
+    "vite-plugin-svgr": "^4.3.0"
   },
   "overrides": {
     "domain-browser": "npm:dry-uninstall",

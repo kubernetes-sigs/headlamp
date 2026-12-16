@@ -49,6 +49,7 @@ const dependenciesFrontDoesNotHave = new Set([
   'path-browserify',
   'process',
   '@iconify/icons-mdi',
+  'yaml',
 ]);
 
 // Dependencies from frontend/package.json that aren't wanted by headlamp-plugin.
