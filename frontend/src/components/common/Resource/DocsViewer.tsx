@@ -17,13 +17,18 @@
 import { Icon } from '@iconify/react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import { TreeItem } from '@mui/x-tree-view/TreeItem';
-import { TreeView } from '@mui/x-tree-view/TreeView';
+import type { TreeItem as TreeItemComponent } from '@mui/x-tree-view/TreeItem';
+import type { TreeView as TreeViewComponent } from '@mui/x-tree-view/TreeView';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import getDocDefinitions from '../../../lib/docs';
 import Empty from '../EmptyContent';
 import Loader from '../Loader';
+
+type TreeComponents = {
+  TreeItem: typeof TreeItemComponent;
+  TreeView: typeof TreeViewComponent;
+};
 
 export interface DocsViewerProps {
   docSpecs: { apiVersion?: string; kind: string }[];
@@ -46,18 +51,35 @@ function DocsViewer(props: DocsViewerProps) {
       | undefined
     )[]
   >([]);
+  const [treeComponents, setTreeComponents] = React.useState<TreeComponents | null>(null);
   const [docsLoading, setDocsLoading] = React.useState(false);
   const { t } = useTranslation();
 
   React.useEffect(() => {
+    let cancelled = false;
     setDocsLoading(true);
+    // Load @mui/x-tree-view alongside OpenAPI docs so the tree view stays out of initial startup.
+    const treePromise =
+      docSpecs.length > 0
+        ? Promise.all([
+            import('@mui/x-tree-view/TreeView'),
+            import('@mui/x-tree-view/TreeItem'),
+          ]).then(([{ TreeView }, { TreeItem }]) => ({ TreeView, TreeItem }))
+        : Promise.resolve(null);
+
     // fetch docSpecs for all the resources specified
-    Promise.allSettled(
-      docSpecs.map(docSpec => {
-        return getDocDefinitions(docSpec.apiVersion ?? '', docSpec.kind);
-      })
-    )
-      .then(values => {
+    Promise.all([
+      Promise.allSettled(
+        docSpecs.map(docSpec => {
+          return getDocDefinitions(docSpec.apiVersion ?? '', docSpec.kind);
+        })
+      ),
+      treePromise,
+    ])
+      .then(([values, loadedTree]) => {
+        if (cancelled) {
+          return;
+        }
         const docSpecsFromApi = values.map((value, index) => {
           if (value.status === 'fulfilled') {
             return {
@@ -73,15 +95,24 @@ function DocsViewer(props: DocsViewerProps) {
             };
           }
         });
+        if (loadedTree) {
+          setTreeComponents(loadedTree);
+        }
         setDocsLoading(false);
         setDocs(docSpecsFromApi);
       })
       .catch(() => {
-        setDocsLoading(false);
+        if (!cancelled) {
+          setDocsLoading(false);
+        }
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, [docSpecs]);
 
-  function makeItems(name: string, value: any, key: string) {
+  function makeItems(TreeItem: typeof TreeItemComponent, name: string, value: any, key: string) {
     return (
       <TreeItem
         key={key}
@@ -97,7 +128,7 @@ function DocsViewer(props: DocsViewerProps) {
       >
         <Typography color="textSecondary">{value.description}</Typography>
         {Object.entries(value.properties || {}).map(([name, value], i) =>
-          makeItems(name, value, `${key}_${i}`)
+          makeItems(TreeItem, name, value, `${key}_${i}`)
         )}
       </TreeItem>
     );
@@ -127,7 +158,8 @@ function DocsViewer(props: DocsViewerProps) {
               </Empty>
             );
           }
-          if (docSpec.data) {
+          if (docSpec.data && treeComponents) {
+            const { TreeView, TreeItem } = treeComponents;
             return (
               <Box p={2} key={`docs_${idx}`}>
                 <Typography>
@@ -141,7 +173,7 @@ function DocsViewer(props: DocsViewerProps) {
                   defaultExpandIcon={<Icon icon="mdi:chevron-right" />}
                 >
                   {Object.entries(docSpec.data.properties || {}).map(([name, value], i) =>
-                    makeItems(name, value, i.toString())
+                    makeItems(TreeItem, name, value, i.toString())
                   )}
                 </TreeView>
               </Box>
