@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import bellIcon from '@iconify/icons-mdi/bell';
+import '../icons';
 import { Icon } from '@iconify/react';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
@@ -279,11 +279,11 @@ export default function Notifications() {
         {!areAllNotificationsInDeleteState && areThereUnseenNotifications ? (
           <Badge variant="dot" color="error">
             <Tooltip title={`${t('translation|You have unread notifications')}`}>
-              <Icon icon={bellIcon} />
+              <Icon icon="mdi:bell" />
             </Tooltip>
           </Badge>
         ) : (
-          <Icon icon={bellIcon} />
+          <Icon icon="mdi:bell" />
         )}
       </IconButton>
       <Popover
