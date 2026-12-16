@@ -66,8 +66,10 @@ cross-compilation targets. `CC`, `CXX`, `CGO_CFLAGS`, `CGO_CXXFLAGS`, and
 cross-compilation targets continue to disable cgo.
 Generic C/C++ `CFLAGS` and `LDFLAGS` are not reinterpreted as Go options; use the
 Go and cgo variables above.
-The container build accepts `--build-arg GOFLAGS=...` and continues to use Go's
-unstripped defaults unless stripping is explicitly requested.
+The container build uses `-trimpath` and `-ldflags=-w` by default (omitting
+DWARF while keeping the ELF symbol table) and accepts `--build-arg GOFLAGS=...`
+to override them (for example, `--build-arg GOFLAGS='-ldflags='` to retain
+DWARF debugging information).
 
 CI exercises native Make/npm entrypoints on Linux, macOS, and Windows. Desktop
 packaging and a backend-only container build request
