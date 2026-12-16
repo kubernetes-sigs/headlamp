@@ -539,6 +539,7 @@ func TestWriteMergedConfigRollsBackRetargetBeforeValidation(t *testing.T) {
 	path := filepath.Join(dir, "config")
 	policy := NewFilePolicy(path)
 	require.NoError(t, policy.SetAdministratorPaths(other))
+
 	ops := defaultAtomicWriteOps()
 	syncDirectory := ops.syncDirectory
 	retargeted := false
@@ -546,6 +547,7 @@ func TestWriteMergedConfigRollsBackRetargetBeforeValidation(t *testing.T) {
 		if !retargeted {
 			require.NoError(t, os.Remove(dir))
 			require.NoError(t, os.Symlink(filepath.Dir(other), dir))
+
 			retargeted = true
 		}
 
@@ -571,6 +573,7 @@ func TestWriteMergedConfigRollsBackRetargetBeforeValidation(t *testing.T) {
 	unchanged, err := os.ReadFile(other) //nolint:gosec // Test-owned temporary kubeconfig.
 	require.NoError(t, err)
 	require.Equal(t, otherData, unchanged)
+
 	restored, err := os.ReadFile(target) //nolint:gosec // Test-owned temporary kubeconfig.
 	require.NoError(t, err)
 	require.Equal(t, originalData, restored)
@@ -609,6 +612,7 @@ func TestModifyConfigFileRollsBackRetargetDuringPublish(t *testing.T) {
 	unchanged, err := os.ReadFile(other) //nolint:gosec // Test-owned temporary kubeconfig.
 	require.NoError(t, err)
 	require.Equal(t, otherData, unchanged)
+
 	restored, err := os.ReadFile(target) //nolint:gosec // Test-owned temporary kubeconfig.
 	require.NoError(t, err)
 	require.Equal(t, originalData, restored)
