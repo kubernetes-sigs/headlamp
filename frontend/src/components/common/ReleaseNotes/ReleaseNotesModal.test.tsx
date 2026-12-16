@@ -41,6 +41,84 @@ describe('ReleaseNotesModal', () => {
     );
   });
 
+  it('links bare GitHub issue and pull request references', () => {
+    render(
+      <ReleaseNotesModal
+        releaseNotes="Fixes #1234, and related work is in #5678."
+        appVersion="1.2.3"
+      />
+    );
+
+    const firstReference = screen.getByRole('link', { name: '#1234' });
+    expect(firstReference).toHaveAttribute(
+      'href',
+      'https://github.com/kubernetes-sigs/headlamp/issues/1234'
+    );
+    expect(firstReference).toHaveAttribute('target', '_blank');
+    expect(firstReference).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByRole('link', { name: '#5678' })).toHaveAttribute(
+      'href',
+      'https://github.com/kubernetes-sigs/headlamp/issues/5678'
+    );
+  });
+
+  it('does not relink existing Markdown links or code', () => {
+    render(
+      <ReleaseNotesModal
+        releaseNotes={
+          '[Issue #1234](https://example.com/issue)\n\n' +
+          '[Reference #2345][issue]\n\n[issue]: https://example.com/reference\n\n' +
+          '`#5678`\n\n```\n#9012\n```'
+        }
+        appVersion="1.2.3"
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'Issue #1234' })).toHaveAttribute(
+      'href',
+      'https://example.com/issue'
+    );
+    expect(screen.getByRole('link', { name: 'Reference #2345' })).toHaveAttribute(
+      'href',
+      'https://example.com/reference'
+    );
+    expect(screen.getByText('#5678')).not.toHaveAttribute('href');
+    expect(screen.getByText('#9012')).not.toHaveAttribute('href');
+    expect(screen.queryByRole('link', { name: '#5678' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '#9012' })).not.toBeInTheDocument();
+  });
+
+  it('does not link references inside inline HTML links or code', () => {
+    render(
+      <ReleaseNotesModal
+        releaseNotes={
+          '<a href="https://example.com/issue">#1234</a>\n\n' +
+          '<code>#5678</code>\n\n<pre>#9012</pre>'
+        }
+        appVersion="1.2.3"
+      />
+    );
+
+    expect(screen.getByRole('link', { name: '#1234' })).toHaveAttribute(
+      'href',
+      'https://example.com/issue'
+    );
+    expect(screen.getByText('#5678').closest('code')).toBeInTheDocument();
+    expect(screen.getByText('#9012').closest('pre')).toBeInTheDocument();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('does not link hashes embedded in identifiers or non-reference text', () => {
+    render(
+      <ReleaseNotesModal
+        releaseNotes="item#1234, abc##5678, and color #ff00aa"
+        appVersion="1.2.3"
+      />
+    );
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   // Regression coverage for the accessibility audit findings on #6966-adjacent
   // work: the dialog previously relied entirely on MUI's implicit
   // DialogContext id propagation for its accessible name, never moved focus

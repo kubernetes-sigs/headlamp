@@ -118,7 +118,14 @@
                     <br />
                     @illume
                     <br />
-                    #7358
+                    <a
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      href="https://github.com/kubernetes-sigs/headlamp/issues/7358"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      #7358
+                    </a>
                   </td>
                 </tr>
               </tbody>
