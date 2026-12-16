@@ -308,12 +308,17 @@ ScaleInProgress.play = async ({ canvasElement }) => {
   });
 };
 
+const scaleCalls: number[] = [];
+
 /**
  * Scale success feedback: after the scale request succeeds, a success snackbar is displayed.
  */
 export const ScaleSuccessFeedback = Template.bind({});
 ScaleSuccessFeedback.args = {
-  item: createMockDeployment(3, () => Promise.resolve({})),
+  item: createMockDeployment(3, (numReplicas: number) => {
+    scaleCalls.push(numReplicas);
+    return Promise.resolve({});
+  }),
 };
 ScaleSuccessFeedback.parameters = {
   storyshots: { disable: true },
@@ -325,10 +330,15 @@ ScaleSuccessFeedback.parameters = {
   },
 };
 ScaleSuccessFeedback.play = async ({ canvasElement }) => {
+  scaleCalls.length = 0;
   const scaleButton = await within(canvasElement).findByRole('button', { name: /scale/i });
   await userEvent.click(scaleButton);
 
   await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
+
+  const input = await screen.findByRole('spinbutton');
+  await userEvent.clear(input);
+  await userEvent.type(input, '5');
 
   const applyButton = screen.getByRole('button', { name: /apply/i });
   await userEvent.click(applyButton);
@@ -339,6 +349,7 @@ ScaleSuccessFeedback.play = async ({ canvasElement }) => {
     },
     { timeout: 8000 }
   );
+  expect(scaleCalls).toEqual([5]);
 };
 
 /**
