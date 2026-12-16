@@ -77,6 +77,7 @@
   "Drivers": "Drivers",
   "Pool Availability": "Pool Availability",
   "Resource Claims": "Resource Claims",
+  "Pod": "Pod",
   "Resource Claim Templates": "Resource Claim Templates",
   "Capacity": "Capacity",
   "Resource Slices": "Resource Slices",
