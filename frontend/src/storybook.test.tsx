@@ -19,6 +19,7 @@ import { act, render as testingLibraryRender, waitFor } from '@testing-library/r
 import { getWorker } from 'msw-storybook-addon';
 import path from 'path';
 import * as previewAnnotations from '../.storybook/preview';
+import { loadXtermWithSearch } from './components/common/loadXterm';
 
 vi.mock('./lib/k8s/api/v1/clusterRequests', async () => {
   const actual = await vi.importActual('./lib/k8s/api/v1/clusterRequests');
@@ -151,6 +152,9 @@ function replaceUseId(node: any) {
 }
 
 describe('Storybook Tests', () => {
+  beforeAll(async () => {
+    await loadXtermWithSearch();
+  });
   beforeEach(() => {
     vi.useFakeTimers();
   });

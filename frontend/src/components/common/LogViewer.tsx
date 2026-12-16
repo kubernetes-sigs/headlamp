@@ -21,9 +21,8 @@ import Grid from '@mui/material/Grid';
 import InputBase from '@mui/material/InputBase';
 import Paper from '@mui/material/Paper';
 import { alpha, useTheme } from '@mui/material/styles';
-import { FitAddon } from '@xterm/addon-fit';
-import { ISearchOptions, SearchAddon } from '@xterm/addon-search';
-import { Terminal as XTerminal } from '@xterm/xterm';
+import type { ISearchOptions, SearchAddon } from '@xterm/addon-search';
+import type { Terminal as XTerminal } from '@xterm/xterm';
 import _ from 'lodash';
 import { useSnackbar } from 'notistack';
 import React, { ReactNode, useEffect } from 'react';
@@ -31,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import { useShortcut } from '../../lib/useShortcut';
 import ActionButton from './ActionButton';
 import { Dialog, DialogProps } from './Dialog';
+import { getLoadedXtermWithSearch, loadXtermWithSearch, XtermWithSearchModules } from './loadXterm';
 import { getXtermTheme } from './xtermTheme';
 
 export interface LogViewerProps extends DialogProps {
@@ -70,6 +70,10 @@ export function LogViewer(props: LogViewerProps) {
   const { enqueueSnackbar } = useSnackbar();
   const muiTheme = useTheme();
   const xtermTheme = React.useMemo(() => getXtermTheme(muiTheme), [muiTheme]);
+  const xtermThemeRef = React.useRef(xtermTheme);
+  xtermThemeRef.current = xtermTheme;
+  const logsRef = React.useRef(logs);
+  logsRef.current = logs;
   const xtermRef = React.useRef<XTerminal | null>(null);
   const fitAddonRef = React.useRef<any>(null);
   const searchAddonRef = React.useRef<any>(null);
@@ -160,40 +164,64 @@ export function LogViewer(props: LogViewerProps) {
       return;
     }
 
-    fitAddonRef.current = new FitAddon();
-    searchAddonRef.current = new SearchAddon();
-
-    xtermRef.current = new XTerminal({
-      cursorStyle: 'bar',
-      scrollback: 10000,
-      rows: 30, // initial rows before fit
-      lineHeight: 1.21,
-      allowProposedApi: true,
-      theme: xtermTheme,
-    });
-
-    if (!!outXtermRef) {
-      outXtermRef.current = xtermRef.current;
-    }
-
-    xtermRef.current.loadAddon(fitAddonRef.current);
-    xtermRef.current.loadAddon(searchAddonRef.current);
-    enableCopyPasteInXterm(xtermRef.current);
-
-    xtermRef.current.open(terminalContainerRef!);
-
-    fitAddonRef.current!.fit();
-
-    xtermRef.current?.write(getJointLogs());
-
+    let cancelled = false;
+    let resizeAttached = false;
     const pageResizeHandler = () => {
-      fitAddonRef.current!.fit();
+      fitAddonRef.current?.fit();
       console.debug('resize');
     };
-    window.addEventListener('resize', pageResizeHandler);
+
+    const initTerminal = ({
+      Terminal: XTerminal,
+      FitAddon,
+      SearchAddon,
+    }: XtermWithSearchModules) => {
+      if (cancelled || xtermRef.current) {
+        return;
+      }
+
+      fitAddonRef.current = new FitAddon();
+      searchAddonRef.current = new SearchAddon();
+
+      xtermRef.current = new XTerminal({
+        cursorStyle: 'bar',
+        scrollback: 10000,
+        rows: 30, // initial rows before fit
+        lineHeight: 1.21,
+        allowProposedApi: true,
+        theme: xtermThemeRef.current,
+      });
+
+      if (!!outXtermRef) {
+        outXtermRef.current = xtermRef.current;
+      }
+
+      xtermRef.current.loadAddon(fitAddonRef.current);
+      xtermRef.current.loadAddon(searchAddonRef.current);
+      enableCopyPasteInXterm(xtermRef.current);
+
+      xtermRef.current.open(terminalContainerRef);
+
+      fitAddonRef.current.fit();
+
+      xtermRef.current.write(logsRef.current?.join('').replaceAll('\n', '\r\n'));
+
+      window.addEventListener('resize', pageResizeHandler);
+      resizeAttached = true;
+    };
+
+    const loaded = getLoadedXtermWithSearch();
+    if (loaded) {
+      initTerminal(loaded);
+    } else {
+      loadXtermWithSearch().then(initTerminal);
+    }
 
     return function cleanup() {
-      window.removeEventListener('resize', pageResizeHandler);
+      cancelled = true;
+      if (resizeAttached) {
+        window.removeEventListener('resize', pageResizeHandler);
+      }
       xtermRef.current?.dispose();
       searchAddonRef.current?.dispose();
       xtermRef.current = null;
@@ -327,7 +355,7 @@ export function LogViewer(props: LogViewerProps) {
       title={title}
       onFullScreenToggled={() => {
         setTimeout(() => {
-          fitAddonRef.current!.fit();
+          fitAddonRef.current?.fit();
         }, 1);
       }}
       withFullScreen
