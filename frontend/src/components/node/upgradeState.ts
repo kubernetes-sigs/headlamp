@@ -151,6 +151,8 @@ export function buildNodeUpgradeStates(
     ) {
       state.isUpgrading = true;
       state.currentStage = 'completed';
+      state.failedStage = null;
+      state.failureMessage = null;
       if (!state.stageTimestamps.completed && eventTime) {
         state.stageTimestamps.completed = eventTime;
       }
