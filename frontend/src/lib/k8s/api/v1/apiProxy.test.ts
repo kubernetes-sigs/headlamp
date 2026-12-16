@@ -1391,6 +1391,39 @@ describe('apiProxy', () => {
         const response = await apiProxy.listPortForward(clusterName);
         expect(response).toEqual(mockListResponse);
       });
+
+      it('Rejects with text error message on non-OK plain-text response', async () => {
+        (global.fetch as MockedFunction<typeof fetch>).mockResolvedValueOnce(
+          new Response('unauthorized\n', {
+            status: 401,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          })
+        );
+
+        await expect(apiProxy.listPortForward(clusterName)).rejects.toThrow('unauthorized');
+      });
+
+      it('Rejects with JSON message on non-OK JSON response', async () => {
+        (global.fetch as MockedFunction<typeof fetch>).mockResolvedValueOnce(
+          new Response(JSON.stringify({ message: 'Access denied' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          })
+        );
+
+        await expect(apiProxy.listPortForward(clusterName)).rejects.toThrow('Access denied');
+      });
+
+      it('Returns empty array when server returns null JSON payload', async () => {
+        (global.fetch as MockedFunction<typeof fetch>).mockResolvedValueOnce(
+          new Response(JSON.stringify(null), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        );
+
+        await expect(apiProxy.listPortForward(clusterName)).resolves.toEqual([]);
+      });
     });
   });
 
