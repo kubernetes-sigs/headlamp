@@ -25,7 +25,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import { styled } from '@mui/material/styles';
 import Switch from '@mui/material/Switch';
-import { Terminal as XTerminal } from '@xterm/xterm';
+import type { Terminal as XTerminal } from '@xterm/xterm';
 import { t } from 'i18next';
 import { useSnackbar } from 'notistack';
 import React, { useEffect, useRef, useState } from 'react';
