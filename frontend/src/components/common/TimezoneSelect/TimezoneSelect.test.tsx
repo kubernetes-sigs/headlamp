@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import spacetime from 'spacetime';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TimezoneSelect from './TimezoneSelect';
 
@@ -108,8 +107,15 @@ describe('TimezoneSelect', () => {
     expect(handleChange).toHaveBeenCalledWith('UTC');
   });
 
+  it('renders with pre-selected half-hour offset alias timezone', () => {
+    render(<TimezoneSelect initialTimezone="Asia/Kolkata" onChange={vi.fn()} />);
+
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveValue('(UTC+5:30) Asia/Kolkata');
+  });
+
   it('memoizes timezone options on same-language rerenders and recalculates when language changes', () => {
-    const timezonesSpy = vi.spyOn(spacetime, 'timezones');
+    const timezonesSpy = vi.spyOn(Intl, 'supportedValuesOf');
     timezonesSpy.mockClear();
 
     const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
