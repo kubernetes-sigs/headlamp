@@ -20,6 +20,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type { KubeObject } from '../../lib/k8s/KubeObject';
 import type Pod from '../../lib/k8s/pod';
+import type StatefulSet from '../../lib/k8s/statefulSet';
 import type { Workload, WorkloadClass } from '../../lib/k8s/Workload';
 import { useEventCallback } from '../../redux/headlampEventSlice';
 import Link from '../common/Link';
@@ -38,6 +39,7 @@ import {
   RollbackButton,
 } from '../common/Resource';
 import { WorkloadDiagnosticsSection } from '../diagnostics/Diagnostics';
+import { VolumeClaimTemplatesSection } from '../statefulset/VolumeClaimTemplates';
 import { KIND_EXTRA_INFO } from './extraInfo';
 
 interface WorkloadDetailsProps<T extends WorkloadClass> {
@@ -325,6 +327,14 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
             id: 'headlamp.workload-owned-pods',
             section: <OwnedPodsSection resource={item} onPodsUpdate={handleOwnedPodsUpdate} />,
           },
+          ...(workloadKind.kind === 'StatefulSet'
+            ? [
+                {
+                  id: 'headlamp.workload-volume-claim-templates',
+                  section: <VolumeClaimTemplatesSection statefulSet={item as StatefulSet} />,
+                },
+              ]
+            : []),
           // ContainersSection reads spec.containers or spec.template.spec.containers.
           // A leader worker set has neither, keeping its containers under
           // spec.leaderWorkerTemplate, so the section would render as an untitled

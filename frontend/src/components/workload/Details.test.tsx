@@ -19,13 +19,19 @@ import React from 'react';
 import { TestContext } from '../../test';
 import WorkloadDetails from './Details';
 
-const { mockLaunchWorkloadLogs, mockDetailsGrid, mockOwnedPodsSection, mockDiagnosticsSection } =
-  vi.hoisted(() => ({
-    mockLaunchWorkloadLogs: vi.fn(),
-    mockDetailsGrid: vi.fn(),
-    mockOwnedPodsSection: vi.fn(),
-    mockDiagnosticsSection: vi.fn(),
-  }));
+const {
+  mockLaunchWorkloadLogs,
+  mockDetailsGrid,
+  mockOwnedPodsSection,
+  mockDiagnosticsSection,
+  mockVolumeClaimTemplatesSection,
+} = vi.hoisted(() => ({
+  mockLaunchWorkloadLogs: vi.fn(),
+  mockDetailsGrid: vi.fn(),
+  mockOwnedPodsSection: vi.fn(),
+  mockDiagnosticsSection: vi.fn(),
+  mockVolumeClaimTemplatesSection: vi.fn(),
+}));
 
 // The test passes a fake workload through the mocked DetailsGrid's onResourceUpdate.
 // All other DetailsGrid concerns (data fetching, rendering) are out of scope here.
@@ -60,6 +66,13 @@ vi.mock('../common/Resource', () => ({
   RevisionHistorySection: () => null,
   launchWorkloadLogs: (...args: any[]) => mockLaunchWorkloadLogs(...args),
   LOGGABLE_WORKLOAD_KINDS: new Set(['Deployment', 'ReplicaSet', 'DaemonSet', 'StatefulSet']),
+}));
+
+vi.mock('../statefulset/VolumeClaimTemplates', () => ({
+  VolumeClaimTemplatesSection: (props: any) => {
+    mockVolumeClaimTemplatesSection(props);
+    return null;
+  },
 }));
 
 vi.mock('../diagnostics/Diagnostics', () => ({
@@ -258,5 +271,35 @@ describe('WorkloadDetails Deployment replicas', () => {
       Available: 0,
       Total: 0,
     });
+  });
+});
+
+describe('WorkloadDetails volume claim templates', () => {
+  beforeEach(() => {
+    mockVolumeClaimTemplatesSection.mockReset();
+  });
+
+  it('shows the volume claim templates of a StatefulSet', () => {
+    render(
+      <TestContext>
+        <WorkloadDetails
+          workloadKind={{ kind: 'StatefulSet' } as any}
+          name="nginx"
+          namespace="default"
+        />
+      </TestContext>
+    );
+
+    expect(mockVolumeClaimTemplatesSection).toHaveBeenCalledWith({ statefulSet: fakeDeployment });
+  });
+
+  it('does not add the section for other workloads', () => {
+    render(
+      <TestContext>
+        <WorkloadDetails workloadKind={fakeWorkloadKind} name="nginx" namespace="default" />
+      </TestContext>
+    );
+
+    expect(mockVolumeClaimTemplatesSection).not.toHaveBeenCalled();
   });
 });
