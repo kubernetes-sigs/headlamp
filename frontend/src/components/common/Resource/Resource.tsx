@@ -30,13 +30,13 @@ import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/system';
 import { Location } from 'history';
 import { Base64 } from 'js-base64';
+import yaml from 'js-yaml';
 import { JSONPath } from 'jsonpath-plus';
 import _, { ceil, has } from 'lodash';
 import { useSnackbar } from 'notistack';
 import React, { PropsWithChildren, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { generatePath, NavLinkProps, useLocation } from 'react-router-dom';
-import YAML from 'yaml';
 import { labelSelectorToQuery, ResourceClasses, useCluster } from '../../../lib/k8s';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { KubeCondition, KubeContainer, KubeContainerStatus } from '../../../lib/k8s/cluster';
@@ -2328,7 +2328,7 @@ export function VolumeSection(props: VolumeSectionProps) {
               name: volKey,
               value: (
                 <Typography component="pre" variant="body2">
-                  {YAML.stringify(volValue)}
+                  {yaml.dump(volValue)}
                 </Typography>
               ),
             };
