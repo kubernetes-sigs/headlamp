@@ -21,3 +21,20 @@ export function formatOffset(offset: number) {
   const rest = minutes % 60;
   return `${offset < 0 ? '-' : '+'}${hours}${rest ? `:${String(rest).padStart(2, '0')}` : ''}`;
 }
+
+/** Returns the current UTC offset in hours for an IANA timezone using Intl. */
+export function getTimezoneOffsetHours(timeZone: string, date: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    timeZoneName: 'shortOffset',
+  }).formatToParts(date);
+  const tzPart = parts.find(part => part.type === 'timeZoneName')?.value ?? 'GMT';
+  const match = tzPart.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/);
+  if (!match) {
+    return 0;
+  }
+  const sign = match[1] === '-' ? -1 : 1;
+  const hours = Number(match[2]);
+  const minutes = match[3] ? Number(match[3]) : 0;
+  return sign * (hours + minutes / 60);
+}
