@@ -319,14 +319,9 @@ func commitStagedMutation(
 		if err := publish(config); err != nil {
 			publicationErr := fmt.Errorf("%w: %w", ErrKubeconfigPublicationFailed, err)
 
-			restoreErr := writeFileAtomically(targetPath, originalData, metadata, ops, func() error {
-				if snapshotErr := validateReplacementSnapshot(path, committedSnapshot); snapshotErr != nil {
-					return snapshotErr
-				}
-
-				return validateReplacementSnapshot(targetPath, committedSnapshot)
-			})
-			if restoreErr != nil {
+			if restoreErr := rollbackMergedConfig(
+				targetPath, committedSnapshot, originalData, metadata, true, ops,
+			); restoreErr != nil {
 				return errors.Join(publicationErr, restoreErr)
 			}
 
@@ -812,10 +807,6 @@ func validateCommittedMergePublication(
 	configFile, targetPath string, committedInfo os.FileInfo, data []byte,
 	metadata fileMetadata, existed bool, check func() error,
 ) (replacementSnapshot, error) {
-	if err := validateFileIdentity(configFile, committedInfo); err != nil {
-		return replacementSnapshot{}, err
-	}
-
 	if err := validateFileIdentity(targetPath, committedInfo); err != nil {
 		return replacementSnapshot{}, err
 	}
@@ -831,6 +822,12 @@ func validateCommittedMergePublication(
 	)
 	if err != nil {
 		return replacementSnapshot{}, err
+	}
+
+	// Preserve the original target's snapshot even if the configured alias
+	// changed after the write, so rollback can restore only that target.
+	if err := validateFileIdentity(configFile, committedInfo); err != nil {
+		return committedSnapshot, err
 	}
 
 	if check != nil {

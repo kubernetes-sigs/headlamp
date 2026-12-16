@@ -520,6 +520,100 @@ func TestWriteMergedConfigRollsBackTargetAfterAliasRetarget(t *testing.T) {
 	require.Equal(t, administratorData, unchanged)
 }
 
+func TestWriteMergedConfigRollsBackRetargetBeforeValidation(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("retargeting a symlink requires replacement privileges on Windows")
+	}
+
+	dir := filepath.Join(t.TempDir(), "managed")
+	target := filepath.Join(t.TempDir(), "config")
+	other := filepath.Join(t.TempDir(), "config")
+	originalData, err := clientcmd.Write(testAtomicConfig("https://original.example.test", "original"))
+	require.NoError(t, err)
+	otherData, err := clientcmd.Write(testAtomicConfig("https://other.example.test", "other"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, originalData, 0o600))
+	require.NoError(t, os.WriteFile(other, otherData, 0o600))
+	require.NoError(t, os.Symlink(filepath.Dir(target), dir))
+
+	path := filepath.Join(dir, "config")
+	policy := NewFilePolicy(path)
+	require.NoError(t, policy.SetAdministratorPaths(other))
+	ops := defaultAtomicWriteOps()
+	syncDirectory := ops.syncDirectory
+	retargeted := false
+	ops.syncDirectory = func(directory string) error {
+		if !retargeted {
+			require.NoError(t, os.Remove(dir))
+			require.NoError(t, os.Symlink(filepath.Dir(other), dir))
+			retargeted = true
+		}
+
+		return syncDirectory(directory)
+	}
+
+	published := false
+	err = writeMergedConfigWithOpsAndMerge(
+		testAtomicConfig("https://incoming.example.test", "incoming"),
+		dir, nil,
+		func(*clientcmdapi.Config) error {
+			published = true
+
+			return nil
+		},
+		func() error { return policy.CheckPath(path, DynamicCluster) },
+		nil, ops,
+	)
+	require.ErrorIs(t, err, ErrKubeconfigPublicationFailed)
+	require.True(t, retargeted)
+	require.False(t, published)
+
+	unchanged, err := os.ReadFile(other) //nolint:gosec // Test-owned temporary kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, otherData, unchanged)
+	restored, err := os.ReadFile(target) //nolint:gosec // Test-owned temporary kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, originalData, restored)
+}
+
+func TestModifyConfigFileRollsBackRetargetDuringPublish(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("retargeting a symlink requires replacement privileges on Windows")
+	}
+
+	target := filepath.Join(t.TempDir(), "config")
+	other := filepath.Join(t.TempDir(), "config")
+	path := filepath.Join(t.TempDir(), "config")
+	originalData, err := clientcmd.Write(testAtomicConfig("https://original.example.test", "original"))
+	require.NoError(t, err)
+	otherData, err := clientcmd.Write(testAtomicConfig("https://other.example.test", "other"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, originalData, 0o600))
+	require.NoError(t, os.WriteFile(other, otherData, 0o600))
+	require.NoError(t, os.Symlink(target, path))
+
+	publishErr := errors.New("failed publication")
+	err = ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.Clusters["cluster"].Server = "https://updated.example.test"
+
+		return nil
+	}, func(*clientcmdapi.Config) error {
+		require.NoError(t, os.Remove(path))
+		require.NoError(t, os.Symlink(other, path))
+
+		return publishErr
+	})
+	require.ErrorIs(t, err, ErrKubeconfigPublicationFailed)
+	require.ErrorIs(t, err, publishErr)
+
+	unchanged, err := os.ReadFile(other) //nolint:gosec // Test-owned temporary kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, otherData, unchanged)
+	restored, err := os.ReadFile(target) //nolint:gosec // Test-owned temporary kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, originalData, restored)
+}
+
 func TestAtomicMutationRejectsTimestampPreservingRewrite(t *testing.T) {
 	t.Run("modify existing file", func(t *testing.T) {
 		dir := t.TempDir()
