@@ -1,0 +1,11 @@
+config:
+  enableHelm: false
+env:
+  - name: CONFIG_ROOT
+    valueFrom:
+      secretKeyRef:
+        name: custom-paths
+        key: config-root
+        optional: true
+  - name: XDG_CONFIG_HOME
+    value: "$(CONFIG_ROOT)"

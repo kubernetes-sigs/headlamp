@@ -34,6 +34,19 @@ import MultiPluginManager from '../src/multi-plugin-management';
 import type { PluginData, ProgressCallback, ProgressResp } from '../src/plugin-management';
 import { PluginManager } from '../src/plugin-management';
 
+function copyDistContents(distPath: string, destination: string): void {
+  for (const entry of fs.readdirSync(distPath, { withFileTypes: true })) {
+    const source = path.join(distPath, entry.name);
+    const target = path.join(destination, entry.name);
+    console.log(`Copying "${source}" to "${target}".`);
+    if (entry.isDirectory()) {
+      fs.copySync(source, target);
+    } else {
+      fs.copyFileSync(source, target);
+    }
+  }
+}
+
 /**
  * extract copies folders of packages in the form:
  *   packageName/dist/main.js to packageName/main.js
@@ -71,13 +84,7 @@ function extract(pluginPackagesPath: string, outputPlugins: string, logSteps = t
 
       fs.ensureDirSync(plugName);
 
-      const files = fs.readdirSync(distPath);
-      files.forEach((file: string) => {
-        const srcFile = path.join(distPath, file);
-        const destFile = path.join(plugName, file);
-        console.log(`Copying "${srcFile}" to "${destFile}".`);
-        fs.copyFileSync(srcFile, destFile);
-      });
+      copyDistContents(distPath, plugName);
 
       const inputPackageJson = path.join(pluginPackagesPath, 'package.json');
       const outputPackageJson = path.join(plugName, 'package.json');
@@ -104,13 +111,7 @@ function extract(pluginPackagesPath: string, outputPlugins: string, logSteps = t
 
       fs.ensureDirSync(plugName);
 
-      const files = fs.readdirSync(distPath);
-      files.forEach((file: string) => {
-        const srcFile = path.join(distPath, file);
-        const destFile = path.join(plugName, file);
-        console.log(`Copying "${srcFile}" to "${destFile}".`);
-        fs.copyFileSync(srcFile, destFile);
-      });
+      copyDistContents(distPath, plugName);
 
       const inputPackageJson = path.join(pluginPackagesPath, folder.name, 'package.json');
       const outputPackageJson = path.join(plugName, 'package.json');
@@ -252,30 +253,31 @@ async function createArchive(pluginDir: string, outputDir: string): Promise<0 | 
   // Create temporary folder
   const tempFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-'));
 
-  // Make sure any extraDist files are in the dist folder before extraction
-  await copyExtraDistFiles(pluginPath);
+  try {
+    // Make sure any extraDist files are in the dist folder before extraction
+    await copyExtraDistFiles(pluginPath);
 
-  if (extract(pluginPath, tempFolder, false) !== 0) {
-    console.error(
-      `Error: Failed to extract plugin package to "${tempFolder}". Not creating archive.`
+    if (extract(pluginPath, tempFolder, false) !== 0) {
+      console.error(
+        `Error: Failed to extract plugin package to "${tempFolder}". Not creating archive.`
+      );
+      return 1;
+    }
+
+    const folderName = path.basename(pluginPath);
+
+    // Create tarball
+    await tar.c(
+      {
+        gzip: true,
+        file: tarballPath,
+        cwd: tempFolder,
+      },
+      [folderName]
     );
-    return 1;
+  } finally {
+    fs.rmSync(tempFolder, { recursive: true, force: true });
   }
-
-  const folderName = path.basename(pluginPath);
-
-  // Create tarball
-  await tar.c(
-    {
-      gzip: true,
-      file: tarballPath,
-      cwd: tempFolder,
-    },
-    [folderName]
-  );
-
-  // Remove temporary folder
-  fs.rmSync(tempFolder, { recursive: true });
 
   console.log(`Created tarball: "${tarballPath}".`);
 
@@ -430,12 +432,12 @@ yargs(process.argv.slice(2))
         if (URL) {
           // Single plugin installation
           try {
-            await PluginManager.install(
-              URL,
-              folderName,
-              headlampVersion,
-              progressCallback as unknown as ProgressCallback
-            );
+            await PluginManager.install(URL, folderName, headlampVersion, (data: ProgressResp) => {
+              if (data.type === 'error') {
+                process.exitCode = 1;
+              }
+              (progressCallback as unknown as ProgressCallback)(data);
+            });
           } catch (e) {
             console.error(e.message);
             process.exit(1); // Exit with error status
@@ -513,9 +515,17 @@ yargs(process.argv.slice(2))
     },
     async argv => {
       const { pluginName, folderName, headlampVersion, quiet } = argv;
+      const NO_UPDATES_MESSAGE = 'No updates available';
       const progressCallback: ProgressCallback | null = quiet
         ? null
         : (data: ProgressResp) => {
+            if (data.type === 'error') {
+              if (data.message === NO_UPDATES_MESSAGE) {
+                console.log(data.message);
+                return;
+              }
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -528,6 +538,9 @@ yargs(process.argv.slice(2))
           progressCallback
         );
       } catch (e) {
+        if (e instanceof Error && e.message === NO_UPDATES_MESSAGE) {
+          return;
+        }
         console.error(e.message);
         process.exit(1); // Exit with error status
       }
@@ -557,6 +570,9 @@ yargs(process.argv.slice(2))
       const progressCallback: ProgressCallback | null = quiet
         ? null
         : (data: ProgressResp) => {
+            if (data.type === 'error') {
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -591,6 +607,11 @@ yargs(process.argv.slice(2))
     async argv => {
       const { folderName, json } = argv;
       const progressCallback: ProgressCallback = data => {
+        if (data.type === 'error') {
+          process.exitCode = 1;
+          console.error(`${data.type}: ${data.message}`);
+          return;
+        }
         if (json) {
           console.log(JSON.stringify(data.data));
         } else {

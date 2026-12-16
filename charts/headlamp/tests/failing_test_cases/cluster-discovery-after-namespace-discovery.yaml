@@ -1,0 +1,4 @@
+config:
+  extraArgs:
+    - -enable-namespace-discovery
+    - -enable-cluster-inventory

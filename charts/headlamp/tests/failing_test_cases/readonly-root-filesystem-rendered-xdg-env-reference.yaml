@@ -1,0 +1,9 @@
+env:
+  - name: HELM_CONFIG_HOME
+    value: "$(XDG_CONFIG_HOME)/helm"
+volumeMounts:
+  - name: old-kubeconfig
+    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
+volumes:
+  - name: old-kubeconfig
+    emptyDir: {}

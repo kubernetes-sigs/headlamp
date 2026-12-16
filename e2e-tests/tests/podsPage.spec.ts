@@ -51,8 +51,17 @@ function makePod(name: string, resourceVersion: string) {
 }
 
 test('loads the next page of pods', async ({ page }) => {
+  // The mocked list uses a synthetic snapshot. Keep live watches from expiring it
+  // and refetching the first page before the assertions can inspect pagination.
+  await page.routeWebSocket(/.*/, () => {});
+
   const headlampPage = new HeadlampPage(page);
   await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
+
+  const livePodList = await page.request.get('/clusters/test/api/v1/pods');
+  expect(livePodList.ok()).toBe(true);
+  const watchResourceVersion = (await livePodList.json()).metadata.resourceVersion;
+  expect(watchResourceVersion).toBeTruthy();
 
   await page.route('**/clusters/test/apis/metrics.k8s.io/v1beta1/pods?*', async route => {
     await route.fulfill({
@@ -79,7 +88,9 @@ test('loads the next page of pods', async ({ page }) => {
         apiVersion: 'v1',
         kind: 'PodList',
         metadata: {
-          resourceVersion: isNextPage ? '2' : '1',
+          // Keep the mocked snapshot compatible with the real cluster watch. Old versions
+          // trigger a 410 recovery LIST, which replaces the appended page during this test.
+          resourceVersion: watchResourceVersion,
           continue: isNextPage ? '' : 'next-page',
           remainingItemCount: isNextPage ? 0 : 1,
         },

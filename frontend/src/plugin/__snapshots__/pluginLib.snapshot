@@ -822,12 +822,17 @@
     "getRouteUseClusterURL": [Function],
   },
   "Settings": {
+    "createValidator": [Function],
     "get": [Function],
     "getAdminDefault": [Function],
     "getClusterSetting": [Function],
     "getSource": [Function],
+    "getValidated": [Function],
     "isDisabled": [Function],
     "isHidden": [Function],
+    "useValidated": [Function],
+    "validate": [Function],
+    "validateForPlugin": [Function],
   },
   "Utils": {
     "CLUSTER_ACTION_GRACE_PERIOD": 5000,

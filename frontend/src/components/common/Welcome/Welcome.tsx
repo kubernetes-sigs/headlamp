@@ -33,8 +33,10 @@ import { isElectron } from '../../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../../helpers/recentClusters';
 import { useClustersConf } from '../../../lib/k8s';
 import { useCluster } from '../../../lib/k8s/api/v1/hooks';
+import { getClusterAuthQueryState } from '../../../lib/k8s/clusterAuthType';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { setAppSettings } from '../../../redux/configSlice';
+import { useTypedSelector } from '../../../redux/hooks';
 import { useSetting } from '../../../settings/useAdminSettings';
 import { Dialog } from '../Dialog';
 
@@ -136,10 +138,12 @@ export default function Welcome() {
   const dispatch = useDispatch();
   const tutorialTooltips = useSetting<boolean>('tutorialTooltips');
   const clusters = useClustersConf();
+  const config = useTypedSelector(state => state.config);
+  const { queryKey: authQueryKey } = getClusterAuthQueryState(cluster, config, clusters);
   // Observes the auth check that AuthRoute in RouteSwitcher runs under the same key, without
   // running it here. It succeeds once the user is signed in, and is cleared on logout.
   const { isSuccess: isSignedIn } = useQuery({
-    queryKey: ['auth', cluster],
+    queryKey: authQueryKey,
     queryFn: skipToken,
   });
   const [shownOnLoad] = React.useState(shouldShowWelcome);

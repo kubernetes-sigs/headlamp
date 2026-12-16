@@ -25,6 +25,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { useClusterTags } from '../../components/App/Home/useClusterTags';
 import { loadClusterTags, storeClusterTags } from '../../helpers/clusterTags';
 import configReducer, { setConfig, setStatelessConfig } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
 import { createRouteURL } from '../router/createRouteURL';
 import {
   getResourceClass,
@@ -679,5 +680,35 @@ describe('getResourceClass', () => {
     expect(() => getResourceClass('constructor', 'v1')).not.toThrow();
     expect(getResourceClass('constructor', 'v1')).toBeNull();
     expect(getResourceClass('hasOwnProperty', 'apps/v1')).toBeNull();
+  });
+});
+
+describe('useClustersConf reactivity', () => {
+  it('reflects same-name replacement, retains stateless precedence and does not expose mutable store objects', () => {
+    store.dispatch(setConfig({ clusters: { sample: { name: 'sample', auth_type: '' } } }));
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    const { result, unmount } = renderHook(() => useClustersConf(), {
+      wrapper: ({ children }) => createElement(Provider, { store, children }),
+    });
+    expect(result.current?.sample.auth_type).toBe('');
+    act(() =>
+      store.dispatch(setConfig({ clusters: { sample: { name: 'sample', auth_type: 'oidc' } } }))
+    );
+    expect(result.current?.sample.auth_type).toBe('oidc');
+    act(() =>
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            sample: { name: 'sample', auth_type: '', server: 'https://imported' },
+          },
+        })
+      )
+    );
+    expect(result.current?.sample.server).toBe('https://imported');
+    result.current!.sample.server = 'local-mutation';
+    expect(store.getState().config.statelessClusters?.sample.server).toBe('https://imported');
+    act(() => store.dispatch(setConfig({ clusters: null })));
+    expect(result.current).toBeNull();
+    unmount();
   });
 });

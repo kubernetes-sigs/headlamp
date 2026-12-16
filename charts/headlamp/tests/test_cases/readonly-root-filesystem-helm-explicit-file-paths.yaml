@@ -1,0 +1,27 @@
+env:
+  - name: HELM_CONFIG_HOME
+    value: /home/headlamp/.config/customer-helm
+  - name: HELM_REPOSITORY_CONFIG
+    value: /home/headlamp/.config/helm/repositories.yaml
+  - name: HELM_REPOSITORY_CACHE
+    value: /home/headlamp/.config/helm-cache/repository
+  - name: HELM_REGISTRY_CONFIG
+    value: /home/headlamp/.config/helm-registry/config.json
+volumeMounts:
+  - name: helm-config
+    mountPath: /home/headlamp/.config/customer-helm
+  - name: helm-repositories
+    mountPath: /home/headlamp/.config/helm
+  - name: helm-cache
+    mountPath: /home/headlamp/.config/helm-cache
+  - name: helm-registry
+    mountPath: /home/headlamp/.config/helm-registry
+volumes:
+  - name: helm-config
+    emptyDir: {}
+  - name: helm-repositories
+    emptyDir: {}
+  - name: helm-cache
+    emptyDir: {}
+  - name: helm-registry
+    emptyDir: {}

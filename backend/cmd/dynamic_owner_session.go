@@ -192,6 +192,12 @@ func (s *ownerSessionSigner) issue(ownerID string, expires time.Time) string {
 func (s *ownerSessionSigner) issueWithGeneration(
 	ownerID, generation string, expires time.Time,
 ) string {
+	// Identity fields are dot-delimited. Emitting a separator here can turn a
+	// legacy session into a generation-bound session with a different owner.
+	if strings.Contains(ownerID, ".") || strings.Contains(generation, ".") {
+		return ""
+	}
+
 	payload := ownerID + "." + strconv.FormatInt(expires.Unix(), 10)
 	if generation != "" {
 		payload += "." + generation
