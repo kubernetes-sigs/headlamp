@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright 2025 The Kubernetes Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -49,28 +49,42 @@ export async function nodeSummaryStats(
     return () => {};
   }
 
-  const handle = setInterval(getNodeSummaryStats, 10000);
+  let cancelled = false;
+  let inFlight = false;
   const clusterName = cluster || getCluster() || '';
 
   async function getNodeSummaryStats() {
+    if (cancelled || inFlight) {
+      return;
+    }
+
+    inFlight = true;
     try {
-      const summary: KubeNodeSummaryStats = await clusterFetch(
+      const response = await clusterFetch(
         `/api/v1/nodes/${encodeURIComponent(nodeName)}/proxy/stats/summary`,
         { cluster: clusterName }
-      ).then(response => response.json());
-      onStats(summary);
+      );
+      const summary: KubeNodeSummaryStats = await response.json();
+      if (!cancelled) {
+        onStats(summary);
+      }
     } catch (err) {
       if (isDebugVerbose('k8s/apiProxy@nodeSummaryStats')) {
         console.debug('k8s/apiProxy@nodeSummaryStats', { err, nodeName });
       }
 
-      if (onError) {
+      if (!cancelled && onError) {
         onError(err as ApiError);
       }
+    } finally {
+      inFlight = false;
     }
   }
 
+  const handle = setInterval(getNodeSummaryStats, 10000);
+
   function cancel() {
+    cancelled = true;
     clearInterval(handle);
   }
 
