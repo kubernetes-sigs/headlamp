@@ -21,6 +21,36 @@ import { getBaseUrl } from '../../helpers/getBaseUrl';
 import { isElectron } from '../../helpers/isElectron';
 import { makeUrl } from '../../lib/k8s/api/v2/makeUrl';
 
+const SUPPORTED_MONACO_LANGUAGES = ['de', 'es', 'fr', 'it', 'ja', 'ko', 'ru', 'zh-cn', 'zh-tw'];
+
+/**
+ * Configures the @monaco-editor/react loader to fetch Monaco's AMD assets from
+ * Headlamp's local `assets/vs` directory instead of the default internet CDN.
+ */
+export function configureMonacoLoader(language?: string) {
+  const isLanguageSupported = !!language && SUPPORTED_MONACO_LANGUAGES.includes(language);
+
+  // Configure the monaco loader to load its scripts from the "assets/vs" local url instead of the default internet-based CDN.
+  // This needs to include the origin and not just a relative path because it is used as a fetch
+  // from inside a web worker; which isn't allowed to fetch from relative paths.
+  // The bundler configuration copies the relevant source files into the served assets/vs/ folder.
+  let url = makeUrl([window.location.origin, getBaseUrl(), 'assets', 'vs']);
+
+  // If electron in the built app, get the base url from window.location.href
+  // eg window.location.href
+  //   'file:///Applications/Headlamp.app/Contents/Resources/frontend/index.html#/c/minikube-1/'
+  if (isElectron() && window.location.href.includes('index.html')) {
+    url = window.location.href.split('index.html')[0] + 'assets/vs';
+  }
+
+  loader.config({
+    paths: {
+      vs: url,
+    },
+    ...(isLanguageSupported ? { 'vs/nls': { availableLanguages: { '*': language } } } : {}),
+  });
+}
+
 /**
  * A React component which configures the monaco-editor loader to make sure
  * it loads using local files instead of via a CDN. This component does not
@@ -33,39 +63,7 @@ export function MonacoEditorLoaderInitializer({ children }: React.PropsWithChild
   // causes an editor instance to be initialized further in the tree; that's why it's
   // inside the initializer of a useState, because that runs before the first render
   useState(() => {
-    // We also set the language for Monaco to load if it's available; but this only happens once, changing language is not supported
-    const isLanguageSupported = [
-      'de',
-      'es',
-      'fr',
-      'it',
-      'ja',
-      'ko',
-      'ru',
-      'zh-cn',
-      'zh-tw',
-    ].includes(i18n.language);
-
-    // Configure the monaco loader to load its scripts from the "assets/vs" local url instead of the default internet-based CDN.
-    // This needs to include the origin and not just a relative path because it is used as a fetch
-    // from inside a web worker; which isn't allowed to fetch from relative paths.
-    // The Vite configuration will copy the relevant source files into the served assets/vs/ folder
-    let url = makeUrl([window.location.origin, getBaseUrl(), 'assets', 'vs']);
-
-    // If electron in the built app, get the base url from window.location.href
-    // eg window.location.href
-    //   'file:///Applications/Headlamp.app/Contents/Resources/frontend/index.html#/c/minikube-1/'
-
-    if (isElectron() && window.location.href.includes('index.html')) {
-      url = window.location.href.split('index.html')[0] + 'assets/vs';
-    }
-
-    loader.config({
-      paths: {
-        vs: url,
-      },
-      ...(isLanguageSupported ? { 'vs/nls': { availableLanguages: { '*': i18n.language } } } : {}),
-    });
+    configureMonacoLoader(i18n.language);
   });
 
   return <>{children}</>;
