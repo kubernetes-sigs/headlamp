@@ -87,7 +87,7 @@ vi.mock('./legal-documents', () => ({
   readLegalDocument: vi.fn(),
 }));
 
-vi.mock('./plugin-management', () => ({
+vi.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   addToPath: vi.fn(),
   defaultKubeConfigsDir: vi.fn(() => ''),
   defaultPluginsDir: vi.fn(() => ''),
@@ -104,6 +104,10 @@ vi.mock('./plugin-management', () => ({
     update: vi.fn(),
   },
   setAppConfigDirName: vi.fn(),
+  setExtraFileDownloadsEnabled: vi.fn(),
+  setInstallationIntegrityEnabled: vi.fn(),
+  setLocalhostDownloadsEnabledForTesting: vi.fn(),
+  setPluginDataPath: vi.fn(),
 }));
 
 vi.mock('./protocol', () => ({
