@@ -2618,6 +2618,7 @@ func initTelemetry(config *HeadlampConfig) (*telemetry.Telemetry, error) {
 	config.Telemetry = tel
 	config.Metrics = metrics
 	config.TelemetryHandler = telemetry.NewRequestHandler(tel, metrics)
+	observeCacheEvictions(k8sResponseCache, config.TelemetryHandler)
 
 	return tel, nil
 }

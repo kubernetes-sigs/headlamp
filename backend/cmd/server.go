@@ -505,18 +505,25 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 	serveCachedResource(c, next, w, r, span, key, kContext)
 }
 
+func observeCacheEvictions(c cache.Cache[string], handler *telemetry.RequestHandler) {
+	c.SetOnEvicted(func(_, _ string) {
+		handler.RecordCacheEviction(context.Background())
+	})
+}
+
 // serveCachedResource forwards the request while the shared watch of its resource is not
 // synchronized. Otherwise it serves the cached response, or forwards the request and
 // stores the response.
 func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWriter,
 	r *http.Request, span trace.Span, key string, kContext *kubeconfig.Context,
 ) {
-	read := k8cache.BeginCacheRead(
+	read := k8cache.BeginCacheReadWithObserver(
 		k8sResponseCache,
 		key,
 		kContext,
 		auth.BearerTokenValue(r.Header.Get("Authorization")),
 		c.ClientsetCache,
+		c.TelemetryHandler,
 	)
 
 	if !read.Ready() {
@@ -527,12 +534,16 @@ func serveCachedResource(c *HeadlampConfig, next http.Handler, w http.ResponseWr
 	if served, err := read.Load(w, r); served {
 		if err != nil {
 			logger.Log(logger.LevelInfo, nil, err, "failed to write cached response")
+			return
 		}
 
+		c.TelemetryHandler.RecordCacheHit(r.Context())
 		c.TelemetryHandler.RecordEvent(span, "Served from cache")
 
 		return
 	}
+
+	c.TelemetryHandler.RecordCacheMiss(r.Context())
 
 	response := k8cache.NewResponseCapture(w)
 	next.ServeHTTP(response, r)
