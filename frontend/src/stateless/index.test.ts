@@ -17,6 +17,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
+import * as jsyaml from 'js-yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clusterPreOpenOptions } from '../lib/clusterPreOpen';
 import type { Cluster } from '../lib/k8s/cluster';
@@ -381,6 +382,127 @@ describe('findAndReplaceKubeconfig', () => {
       run.release();
     }
   });
+
+  const replacementDocument = (names: string[], server = 'https://original.example') =>
+    btoa(
+      JSON.stringify({
+        apiVersion: 'v1',
+        kind: 'Config',
+        contexts: names.map(name => ({ name, context: { cluster: name, user: name } })),
+        clusters: names.map(name => ({
+          name,
+          cluster: { server: name === 'cluster-a' ? server : `https://${name}.example` },
+        })),
+        users: names.map(name => ({ name, user: { token: name } })),
+        'current-context': names[0],
+      })
+    );
+
+  it.each([
+    ['explicit', 'lookup'],
+    ['explicit', 'insertion'],
+    ['inferred', 'lookup'],
+    ['inferred', 'insertion'],
+  ] as const)(
+    'preserves the original and siblings when an %s hook is cancelled during %s',
+    async (ownership, timing) => {
+      const original = replacementDocument(['cluster-a', 'sibling']);
+      const unrelated = replacementDocument(['unrelated']);
+      const replacement = replacementDocument(['cluster-a'], 'https://replacement.example');
+      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+      await storeStatelessClusterKubeconfig(original);
+      await storeStatelessClusterKubeconfig(unrelated);
+      completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: original });
+      const controller = new AbortController();
+      const run = beginClusterPreparationRun('cluster-a', controller.signal);
+      const transaction = IDBDatabase.prototype.transaction;
+      let insertions = 0;
+      const spy = vi
+        .spyOn(IDBDatabase.prototype, 'transaction')
+        .mockImplementation(function (this: IDBDatabase, ...args) {
+          const tx = transaction.apply(this, args);
+          if (timing === 'lookup' && args[1] === 'readonly') {
+            tx.addEventListener('complete', () => controller.abort(), { once: true });
+          } else if (timing === 'insertion' && args[1] === 'readwrite') {
+            const objectStore = tx.objectStore('kubeconfigStore');
+            const add = objectStore.add.bind(objectStore);
+            vi.spyOn(objectStore, 'add').mockImplementation(value => {
+              const request = add(value);
+              insertions++;
+              request.addEventListener('success', () => controller.abort(), { once: true });
+              return request;
+            });
+          }
+          return tx;
+        });
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(
+          findAndReplaceKubeconfig(
+            'cluster-a',
+            replacement,
+            true,
+            ownership === 'explicit' ? run.id : undefined
+          )
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        expect(insertions).toBe(timing === 'insertion' ? 1 : 0);
+        expect(getCompletedClusterConnection('cluster-a')?.kubeconfig).toBe(original);
+      } finally {
+        spy.mockRestore();
+        log.mockRestore();
+        run.release();
+      }
+      await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original, unrelated]);
+      await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(original);
+      await expect(findKubeconfigByClusterName('sibling')).resolves.toBe(original);
+      vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+      await fetchStatelessClusterKubeConfigs(store.dispatch);
+      expect(request).toHaveBeenLastCalledWith(
+        '/parseKubeConfig',
+        expect.objectContaining({ body: JSON.stringify({ kubeconfigs: [original, unrelated] }) }),
+        false,
+        false
+      );
+    }
+  );
+
+  it.each(['explicit', 'inferred'] as const)(
+    'commits a successful %s replacement while retaining sibling contexts',
+    async ownership => {
+      const original = replacementDocument(['cluster-a', 'sibling']);
+      const unrelated = replacementDocument(['unrelated']);
+      const replacement = replacementDocument(['cluster-a'], 'https://replacement.example');
+      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+      await storeStatelessClusterKubeconfig(original);
+      await storeStatelessClusterKubeconfig(unrelated);
+      const controller = new AbortController();
+      const run = beginClusterPreparationRun('cluster-a', controller.signal);
+      try {
+        await findAndReplaceKubeconfig(
+          'cluster-a',
+          replacement,
+          true,
+          ownership === 'explicit' ? run.id : undefined
+        );
+        expect(controller.signal.aborted).toBe(false);
+        const inventory = await getStatelessClusterKubeConfigs();
+        expect(inventory).toHaveLength(3);
+        expect(inventory).toContain(unrelated);
+        expect(inventory).toContain(replacement);
+        const sibling = await findKubeconfigByClusterName('sibling');
+        expect(sibling).not.toBeNull();
+        expect(jsyaml.load(atob(sibling!))).toMatchObject({
+          contexts: [{ name: 'sibling' }],
+          clusters: [{ name: 'sibling' }],
+          users: [{ name: 'sibling' }],
+          'current-context': 'sibling',
+        });
+        await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(replacement);
+      } finally {
+        run.release();
+      }
+    }
+  );
 
   it('releases connection pins when replacement storage fails', async () => {
     const original = btoa(`apiVersion: v1
