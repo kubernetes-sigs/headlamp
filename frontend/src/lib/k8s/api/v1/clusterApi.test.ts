@@ -223,6 +223,15 @@ describe('setCluster', () => {
       false
     );
   });
+
+  it('does not persist stateless kubeconfig when parseKubeConfig fails', async () => {
+    const kubeconfig = 'base64-kubeconfig';
+    vi.mocked(request).mockRejectedValueOnce(new Error('Network error: unreachable'));
+
+    await expect(setCluster({ kubeconfig })).rejects.toThrow('Network error: unreachable');
+
+    expect(storeStatelessClusterKubeconfig).not.toHaveBeenCalled();
+  });
 });
 
 describe('renameCluster', () => {
