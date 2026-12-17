@@ -32,6 +32,58 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestLiveBackendRejectsManagedKubeconfigDirectoryAlias(t *testing.T) {
+	trustedDir, trustedPath, original := writeTrustedKubeconfig(t)
+	managedDir := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(trustedDir, managedDir); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	backend := startLiveBackendAtPaths(
+		t,
+		liveBackendBinary(t),
+		trustedPath,
+		managedDir,
+		"-enable-dynamic-clusters",
+	)
+
+	require.Empty(t, exposedClusterNames(t, backend.baseURL))
+	require.Equal(
+		t,
+		http.StatusInternalServerError,
+		importKubeconfig(t, backend.baseURL, incomingKubeconfig(t, "https://injected.example.test")),
+	)
+	assertFileUnchanged(t, trustedPath, original)
+}
+
+func TestLiveBackendRejectsManagedKubeconfigDirectoryRetarget(t *testing.T) {
+	trustedDir, trustedPath, original := writeTrustedKubeconfig(t)
+	initialManagedDir := t.TempDir()
+	managedDir := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(initialManagedDir, managedDir); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	backend := startLiveBackendAtPaths(
+		t,
+		liveBackendBinary(t),
+		trustedPath,
+		managedDir,
+		"-enable-dynamic-clusters",
+	)
+	require.Equal(t, []string{"trusted"}, exposedClusterNames(t, backend.baseURL))
+
+	require.NoError(t, os.Remove(managedDir))
+	require.NoError(t, os.Symlink(trustedDir, managedDir))
+
+	require.Equal(
+		t,
+		http.StatusInternalServerError,
+		importKubeconfig(t, backend.baseURL, incomingKubeconfig(t, "https://injected.example.test")),
+	)
+	assertFileUnchanged(t, trustedPath, original)
+}
+
 func TestLiveBackendPersistsManagedKubeconfigImport(t *testing.T) {
 	_, trustedPath, _ := writeTrustedKubeconfig(t)
 	managedDir := t.TempDir()

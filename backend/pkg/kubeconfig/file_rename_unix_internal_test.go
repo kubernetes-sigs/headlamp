@@ -60,6 +60,85 @@ func TestRollbackReplacementPreservesUpdateBeforeSwapBack(t *testing.T) {
 	require.Equal(t, "original", string(data))
 }
 
+func TestRollbackReplacementRestoresLiveTargetReplacedBeforeSwapBack(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "staged")
+	destination := filepath.Join(dir, "config")
+
+	require.NoError(t, os.WriteFile(staged, []byte("installed"), 0o600))
+	require.NoError(t, os.WriteFile(destination, []byte("original"), 0o600))
+
+	installed, err := captureReplacementSnapshot(staged)
+	require.NoError(t, err)
+	require.NoError(t, exchangeFileAtomically(staged, destination))
+
+	originalExchange := exchangeFileAtomicallyCall
+	exchanges := 0
+	exchangeFileAtomicallyCall = func(oldPath, newPath string) error {
+		exchanges++
+		if exchanges == 1 {
+			_, err := os.Stat(newPath + ".lock")
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(newPath))
+			require.NoError(t, os.WriteFile(newPath, []byte("competitor"), 0o600))
+		}
+
+		return originalExchange(oldPath, newPath)
+	}
+
+	t.Cleanup(func() { exchangeFileAtomicallyCall = originalExchange })
+
+	err = rollbackReplacement(staged, destination, installed, errors.New("validation failed"))
+	require.ErrorIs(t, err, ErrKubeconfigCommitted)
+	require.ErrorIs(t, err, ErrKubeconfigPublicationFailed)
+	require.Equal(t, 2, exchanges)
+
+	data, err := os.ReadFile(destination) //nolint:gosec // Test-owned temporary path.
+	require.NoError(t, err)
+	require.Equal(t, "competitor", string(data))
+
+	_, err = os.Stat(destination + ".lock")
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	preserved, err := filepath.Glob(filepath.Join(dir, ".headlamp-displaced-kubeconfig-*"))
+	require.NoError(t, err)
+	require.Len(t, preserved, 1)
+	data, err = os.ReadFile(preserved[0])
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+}
+
+func TestRollbackReplacementRespectsClientGoLock(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "staged")
+	destination := filepath.Join(dir, "config")
+
+	require.NoError(t, os.WriteFile(staged, []byte("installed"), 0o600))
+	require.NoError(t, os.WriteFile(destination, []byte("original"), 0o600))
+
+	installed, err := captureReplacementSnapshot(staged)
+	require.NoError(t, err)
+	require.NoError(t, exchangeFileAtomically(staged, destination))
+	require.NoError(t, os.WriteFile(destination+".lock", []byte("client-go"), 0o600))
+
+	err = rollbackReplacement(staged, destination, installed, errors.New("validation failed"))
+	require.ErrorIs(t, err, ErrKubeconfigCommitted)
+	require.ErrorIs(t, err, os.ErrExist)
+	data, err := os.ReadFile(destination + ".lock") //nolint:gosec // Test-owned temporary path.
+	require.NoError(t, err)
+	require.Equal(t, "client-go", string(data))
+	data, err = os.ReadFile(destination) //nolint:gosec // Test-owned temporary path.
+	require.NoError(t, err)
+	require.Equal(t, "installed", string(data))
+
+	preserved, err := filepath.Glob(filepath.Join(dir, ".headlamp-displaced-kubeconfig-*"))
+	require.NoError(t, err)
+	require.Len(t, preserved, 1)
+	data, err = os.ReadFile(preserved[0])
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+}
+
 func TestRollbackReplacementPreservesPermissionRestrictedInstall(t *testing.T) {
 	dir := t.TempDir()
 	staged := filepath.Join(dir, "staged")

@@ -28,16 +28,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/fsnotify/fsnotify"
-	"github.com/gofrs/flock"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
-	"github.com/stretchr/testify/require"
-	k8sruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/client-go/transport"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +39,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/gofrs/flock"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/stretchr/testify/require"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/transport"
 )
 
 func TestSyncContextsEvictsRejectedOriginAfterLockResolutionFailure(t *testing.T) {
@@ -3490,15 +3491,4 @@ func TestSyncContextsKeepsContextsOfKubeConfigRewrittenDuringReload(t *testing.T
 
 	_, err = inner.GetContext("test-context")
 	require.NoError(t, err, "a failed reload should leave the store unchanged")
-}
-
-func (s *dynamicClusterDuringSync) GetContexts() ([]*kubeconfig.Context, error) {
-	contexts, err := s.ContextStore.GetContexts()
-
-	if s.name != "" {
-		require.NoError(s.t, s.AddContext(&kubeconfig.Context{Name: s.name, Source: kubeconfig.DynamicCluster}))
-		s.name = ""
-	}
-
-	return contexts, err
 }

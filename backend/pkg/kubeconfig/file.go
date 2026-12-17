@@ -20,17 +20,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/gofrs/flock"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"io"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 const (
@@ -41,8 +42,14 @@ const (
 // ErrKubeconfigHardLink indicates that atomic replacement would detach a linked kubeconfig alias.
 var ErrKubeconfigHardLink = errors.New("kubeconfig has multiple hard links and cannot be replaced atomically")
 
+// ErrKubeconfigCommitted reports that the file namespace changed before a
+// later durability operation failed. Callers must reconcile with the
+// committed disk state rather than treat it as a pre-commit failure.
 var ErrKubeconfigCommitted = errors.New("kubeconfig change committed before durability failure")
 
+// ErrKubeconfigPublicationFailed reports that a committed file change could
+// not be published to the caller's in-memory state. Restoration may itself
+// have encountered a durability error, but the publication did not succeed.
 var ErrKubeconfigPublicationFailed = errors.New("kubeconfig publication failed")
 
 // ErrKubeconfigRollbackFailed reports that the disk state could not be safely restored.
@@ -106,7 +113,7 @@ func withKubeConfigPathsContext(ctx context.Context, configPaths []string, actio
 			return err
 		}
 
-		configPaths[index] = canonicalFilePath(absolute)
+		configPaths[index] = absolute
 	}
 
 	slices.Sort(configPaths)
@@ -459,6 +466,7 @@ type atomicWriteOps struct {
 	cleanupTemp func(path string) error
 }
 
+// defaultAtomicWriteOps returns the production filesystem implementations.
 func defaultAtomicWriteOps() atomicWriteOps {
 	return atomicWriteOps{
 		createTemp:    createStagingFile,
@@ -475,6 +483,8 @@ func defaultAtomicWriteOps() atomicWriteOps {
 	}
 }
 
+// modifyConfigFile applies modify under the production atomic-write operations
+// and runs committed callbacks only after the replacement is validated.
 func modifyConfigFile(
 	path string, check func(*os.File) error,
 	modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
@@ -748,6 +758,7 @@ func loadOpenedConfig(file *os.File, path string) (*clientcmdapi.Config, []byte,
 	return config, data, nil
 }
 
+// writeFileAtomically stages data in the target directory, fsyncs it, and atomically replaces targetPath.
 func writeFileAtomically(
 	targetPath string, data []byte, metadata fileMetadata, ops atomicWriteOps, beforeRename func() error,
 ) error {

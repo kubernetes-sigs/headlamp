@@ -28,6 +28,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
 	oidc "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gobwas/glob"
 	"github.com/google/uuid"
@@ -52,9 +71,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/oauth2"
-	"io"
-	"io/fs"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -64,22 +80,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
-	"mime"
-	"net"
-	"net/http"
-	"net/url"
-	"os"
-	"os/signal"
-	"path"
-	"path/filepath"
-	"runtime"
-	"slices"
-	"sort"
-	"strconv"
-	"strings"
-	"sync"
-	"syscall"
-	"time"
+
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -624,6 +626,21 @@ func serveWithNoCacheHeader(fs http.Handler) http.HandlerFunc {
 	}
 }
 
+// defaultHeadlampKubeConfigFile resolves kubeConfigDir without creating it and
+// returns its managed config file path.
+func watchManagedKubeconfig(
+	ctx context.Context, config *HeadlampConfig, path string, skip func(kubeconfig.Context) bool,
+) {
+	policy, err := config.kubeConfigFilePolicy()
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "getting kubeconfig file policy")
+
+		return
+	}
+
+	policy.LoadAndWatchFile(ctx, config.KubeConfigStore, path, kubeconfig.DynamicCluster, skip)
+}
+
 func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 	dir, err := cfg.KubeConfigsDir(kubeConfigDir)
 	if err != nil {
@@ -633,6 +650,8 @@ func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
 	return filepath.Join(dir, "config"), nil
 }
 
+// kubeConfigFilePolicy lazily constructs the process-wide policy from the
+// configured persistence and administrator paths.
 func (c *HeadlampConfig) kubeConfigFilePolicy() (*kubeconfig.FilePolicy, error) {
 	c.filePolicyOnce.Do(func() {
 		dir, err := cfg.KubeConfigsDir(c.KubeConfigDir)
@@ -1263,6 +1282,11 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		logger.Log(logger.LevelError, nil, err, "getting default kubeconfig persistence file")
 	} else {
 		loadDynamicClusters(config, kubeConfigPersistenceFile, skipFunc)
+
+		// Start even when persistence is absent so the first import and later credential rotations are observed.
+		if !config.UseInCluster {
+			watchManagedKubeconfig(ctx, config, kubeConfigPersistenceFile, skipFunc)
+		}
 	}
 
 	addPluginRoutes(config, r)
@@ -2482,9 +2506,18 @@ func StartHeadlampServer(config *HeadlampConfig) {
 		defer config.removeStaticFilesCopy()
 	}
 
-	// Create a cancellable context for watcher goroutines
+	// Cancel watcher goroutines before joining them on every production return path.
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	defer func() {
+		cancel()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+
+		if err := kubeconfig.WaitForKubeConfigWatchers(shutdownCtx); err != nil {
+			logger.Log(logger.LevelError, nil, err, "Failed to stop kubeconfig watchers")
+		}
+	}()
 
 	// Background Helm release operations don't start once the server shuts down.
 	// The context isn't restored when this returns: Serve returns before
@@ -4058,7 +4091,7 @@ func (c *HeadlampConfig) getKubeConfigPath(source string) (string, error) {
 		return c.KubeConfigPath, nil
 	}
 
-	return defaultHeadlampKubeConfigFile(c.KubeConfigDir)
+	return c.kubeConfigPersistenceFile()
 }
 
 // Handler for renaming a stateless cluster.
@@ -4313,6 +4346,10 @@ func (c *HeadlampConfig) clusterRenameOrigin(
 func findMatchingContextName(config *api.Config, clusterName string) string {
 	// 1. Custom name takes priority: return the real context key immediately.
 	for k, v := range config.Contexts {
+		if v == nil {
+			continue
+		}
+
 		info := v.Extensions["headlamp_info"]
 		if info == nil {
 			continue

@@ -26,21 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
-	"gopkg.in/yaml.v2"
 	"io"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8sruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/pkg/apis/clientauthentication"
-	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
-	rest "k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/client-go/transport"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -50,6 +36,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
+
+	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/pkg/apis/clientauthentication"
+	rest "k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 )
 
 var (
@@ -2688,59 +2690,4 @@ func (c *Context) SetDiscoveryMetadata(metadata map[string]json.RawMessage) erro
 	}
 
 	return nil
-}
-
-// loadAndStoreKubeConfigs is LoadAndStoreKubeConfigs for callers already
-// holding the locks for kubeConfigs.
-func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, source int,
-	ignoreFunc shouldBeSkippedFunc,
-) error {
-	var errs []error
-
-	kubeConfigContexts, contextErrors, err := LoadContextsFromMultipleFiles(kubeConfigs, source)
-	if err != nil {
-		return fmt.Errorf("error loading kubeconfig files: %w", err)
-	}
-
-	// if pass the shouldBeSkippedFunc=nil, it works like before
-	_ignoreFunc := ignoreFunc
-	if _ignoreFunc == nil {
-		_ignoreFunc = AllowAllKubeContext
-	}
-
-	dynamicContexts := []*Context{}
-
-	for _, kubeConfigContext := range kubeConfigContexts {
-		if _ignoreFunc(kubeConfigContext) {
-			continue
-		}
-
-		kubeConfigContext := kubeConfigContext
-
-		if source == DynamicCluster {
-			dynamicContexts = append(dynamicContexts, &kubeConfigContext)
-			continue
-		}
-
-		err := kubeConfigStore.AddContext(&kubeConfigContext)
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	if source == DynamicCluster {
-		for _, dynamicContext := range dynamicContexts {
-			if err := kubeConfigStore.AddContextsIfAbsent(
-				[]*Context{dynamicContext},
-			); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-
-	for _, contextError := range contextErrors {
-		errs = append(errs, fmt.Errorf("error in context %s: %w", contextError.ContextName, contextError.Error))
-	}
-
-	return errors.Join(errs...)
 }

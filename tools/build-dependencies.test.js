@@ -648,7 +648,9 @@ test("embedded builds keep caller tags, and every cross-platform target retains 
   project.source("embedded frontend");
   project.make(["frontend-build", "backend-embed-prepare", "backend-embed-clean"]);
   if (process.platform !== "darwin") {
-    const guard = project.make("backend-embed-darwin-check", {}, 2);
+    const guard = project.make("backend-embed-darwin-check", {
+      ALLOW_DARWIN_CGO_CROSS_COMPILE: undefined,
+    }, 2);
     assert.match(guard.stdout, /require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1/);
   }
 

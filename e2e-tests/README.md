@@ -265,7 +265,9 @@ hooks or a browser UI.
 
 `backend/e2e/kubeconfig_persistence_test.go` starts the actual Headlamp backend
 without a Kubernetes cluster. It verifies accepted imports are persisted and
-exposed without replacing the persisted file on collision.
+exposed without replacement on collision, and that an administrator kubeconfig
+aliased or retargeted through a symlinked managed directory is neither exposed
+through `/config` nor overwritten by a dynamic-cluster import.
 
 After building the backend, run from `backend/`:
 

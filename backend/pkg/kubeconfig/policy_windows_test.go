@@ -25,23 +25,80 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-func TestWindowsQuotedKubeConfigPathListParsing(t *testing.T) {
+func quotedPathTestConfig(server, name string) clientcmdapi.Config {
+	return clientcmdapi.Config{
+		Clusters:  map[string]*clientcmdapi.Cluster{"cluster": {Server: server}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"user": {Token: "token"}},
+		Contexts:  map[string]*clientcmdapi.Context{name: {Cluster: "cluster", AuthInfo: "user"}},
+	}
+}
+
+func TestWindowsQuotedKubeConfigPathList(t *testing.T) {
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first;config")
 	second := filepath.Join(dir, "second config;entry")
 	missing := filepath.Join(dir, "missing;config")
+	managed := filepath.Join(dir, "managed")
 	quoted := func(path string) string { return `"` + path + `"` }
 	list := strings.Join([]string{quoted(first), quoted(missing), quoted(second)}, ";")
-	require.NoError(t, os.WriteFile(first, []byte("config"), 0o600))
-	require.NoError(t, os.WriteFile(second, []byte("config"), 0o600))
+	require.NoError(t, clientcmd.WriteToFile(quotedPathTestConfig("https://first.example.test", "first"), first))
+	require.NoError(t, clientcmd.WriteToFile(quotedPathTestConfig("https://second.example.test", "second"), second))
+
 	require.Equal(t, []string{first, missing, second}, splitKubeConfigPath(list))
-	require.Equal(t, []string{`C:\one;file`, `C:\two`, `C:\three`}, splitKubeConfigPath(`"C:\one;file";C:\two;"C:\three"`))
-	policy := NewFilePolicy(filepath.Join(dir, "managed"))
+	require.Equal(t, []string{`C:\one;file`, `C:\two`, `C:\three`},
+		splitKubeConfigPath(`"C:\one;file";C:\two;"C:\three"`))
+	require.Equal(t, strings.Join([]string{quoted(first), quoted(second)}, ";"), ExistingKubeConfigPaths(list))
+
+	policy := NewFilePolicy(managed)
 	require.NoError(t, policy.SetAdministratorPaths(list))
 	require.Equal(t, []string{first, missing, second}, policy.administratorPaths)
+	require.ErrorIs(t, policy.CheckPath(second, DynamicCluster), ErrPersistenceOverlap)
 	require.NoError(t, policy.CheckPaths(list, KubeConfig))
+
+	contexts, contextErrors, err := policy.LoadContextsFromMultipleFiles(ExistingKubeConfigPaths(list), KubeConfig)
+	require.NoError(t, err)
+	require.Empty(t, contextErrors)
+	require.Len(t, contexts, 2)
+	require.Equal(t, first, contexts[0].KubeConfigPath)
+	require.Equal(t, second, contexts[1].KubeConfigPath)
+
+	store := NewContextStore()
+	watched := watchedPathEntries(store, kubeConfigPathEntries(list), KubeConfig, policy)
+	require.Contains(t, watched, first)
+	require.Contains(t, watched, missing)
+	require.Contains(t, watched, second)
+	require.NoError(t, policy.syncContexts(store, list, KubeConfig, nil))
+	stored, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+}
+
+func TestWindowsManagedSnapshotPinsIdentityBeforeReplacement(t *testing.T) {
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed")
+	administrator := filepath.Join(dir, "administrator")
+	require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+
+	policy := NewFilePolicy(managed)
+	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+	snapshot, err := snapshotManagedFile(managed)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot.info)
+
+	require.NoError(t, os.Remove(managed))
+	require.NoError(t, os.WriteFile(managed, []byte("replacement"), 0o600))
+	require.NoError(t, os.WriteFile(administrator, []byte("administrator"), 0o600))
+
+	current, err := snapshotManagedFile(managed)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(snapshot.info, current.info))
+	data, _, err := policy.ReadFile(administrator, KubeConfig)
+	require.NoError(t, err)
+	require.Equal(t, []byte("administrator"), data)
 }
 
 func TestFilePolicyRejectsCaseVariantManagedPathOnWindows(t *testing.T) {

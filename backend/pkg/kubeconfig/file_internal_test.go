@@ -19,15 +19,16 @@ package kubeconfig
 import (
 	"errors"
 	"fmt"
-	"github.com/stretchr/testify/require"
 	"io"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func macOSFixturePath(t *testing.T, path string) string {
@@ -216,6 +217,74 @@ func TestModifyConfigFileFailureStagesDoNotPublish(t *testing.T) {
 			return nil
 		}))
 	})
+}
+
+//nolint:funlen // The matrix covers each guard before and after staging.
+func TestAtomicPersistenceGuardBranches(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config")
+	require.NoError(t, clientcmd.WriteToFile(
+		testAtomicConfig("https://original.example.test", "original"), path,
+	))
+
+	injected := errors.New("policy rejected")
+	policy := NewFilePolicy(path)
+	require.ErrorIs(t, policy.ModifyConfigFile(
+		path, KubeConfig,
+		func(*clientcmdapi.Config, int) error { return injected },
+		nil,
+	), ErrPersistenceOverlap)
+
+	require.ErrorIs(t, NewFilePolicy(path).ModifyConfigFile(
+		path, DynamicCluster,
+		func(*clientcmdapi.Config, int) error { return nil },
+		func(*clientcmdapi.Config, int) error { return injected },
+	), injected)
+
+	require.Error(t, checkPathWithOpenedFile(filepath.Join(dir, "missing"), func(*os.File) error {
+		return nil
+	}))
+	require.NoError(t, checkPathWithOpenedFile(path, func(*os.File) error { return nil }))
+
+	metadataFile, err := os.Open(path) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, metadataFile.Close()) }()
+
+	ops := defaultAtomicWriteOps()
+	ops.sync = func(*os.File) error { return injected }
+	require.ErrorIs(t, syncStagedMetadata(metadataFile, ops), injected)
+
+	require.Error(t, writeFileAtomically(
+		path, []byte("replacement"), defaultFileMetadata(0o600), defaultAtomicWriteOps(),
+		func() error { return injected },
+	))
+	require.Error(t, validateFileIdentity(filepath.Join(dir, "missing"), mustStatFile(t, path)))
+	require.Error(t, validateFileIdentity(path, mustStatFile(t, dir)))
+
+	checkErr := errors.New("merge check failed")
+	err = writeMergedConfigWithOpsAndMerge(
+		testAtomicConfig("https://incoming.example.test", "incoming"), dir, nil, nil,
+		func() error { return checkErr }, nil, defaultAtomicWriteOps(),
+	)
+	require.ErrorIs(t, err, checkErr)
+
+	validatorErr := errors.New("validator failed")
+	err = writeMergedConfigWithOpsAndMerge(
+		testAtomicConfig("https://incoming.example.test", "incoming"), dir,
+		[]func(*clientcmdapi.Config) error{
+			func(*clientcmdapi.Config) error { return validatorErr },
+		},
+		nil, nil, nil, defaultAtomicWriteOps(),
+	)
+	require.ErrorIs(t, err, validatorErr)
+
+	data, metadata, info, existed, err := loadExistingForMerge(dir)
+	require.Error(t, err)
+	require.Nil(t, data)
+	require.Empty(t, metadata.mode)
+	require.Nil(t, info)
+	require.False(t, existed)
 }
 
 func mustStatFile(t *testing.T, path string) os.FileInfo {
@@ -1466,6 +1535,53 @@ func TestWriteMergedConfigRollbackDoesNotRemoveRetainedCollision(t *testing.T) {
 	stored, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
 	require.Contains(t, stored.Contexts, "incoming")
+}
+
+func TestKubeConfigLocksUseResolvedSpellingAndHeadlampSuffix(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "RealDir")
+	require.NoError(t, os.Mkdir(real, 0o700))
+
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	path := filepath.Join(alias, "Config")
+	resolvedDir, err := filepath.EvalSymlinks(alias)
+	require.NoError(t, err)
+
+	resolved := filepath.Join(resolvedDir, "Config")
+	key, err := kubeConfigLockPath(path)
+	require.NoError(t, err)
+	require.Equal(t, canonicalFilePath(resolved), key)
+
+	spelling, err := resolvedKubeConfigLockPath(path)
+	require.NoError(t, err)
+	require.Equal(t, resolved, spelling)
+
+	if goruntime.GOOS == "windows" {
+		require.NotEqual(t, key, spelling)
+	}
+
+	kubectlLock := resolved + ".lock"
+	require.NoError(t, os.WriteFile(kubectlLock, []byte("kubectl"), 0o600))
+	locked, lock, err := lockKubeConfigFile(t.Context(), path)
+	require.NoError(t, err)
+	require.True(t, locked)
+
+	lockPath := lock.Path()
+	require.NoError(t, lock.Unlock())
+	require.Equal(t, resolved+".headlamp-lock", lockPath)
+
+	require.NoError(t, withManagedKubeConfigReadLocks(path, DynamicCluster, func() error {
+		_, err := os.Stat(resolved + ".headlamp-lock")
+		return err
+	}))
+
+	data, err := os.ReadFile(kubectlLock) //nolint:gosec // Test-owned path.
+	require.NoError(t, err)
+	require.Equal(t, "kubectl", string(data))
 }
 
 //nolint:funlen // Verifies per-origin references and preservation across merge groups.

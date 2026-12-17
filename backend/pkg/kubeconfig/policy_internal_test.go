@@ -17,12 +17,13 @@ limitations under the License.
 package kubeconfig
 
 import (
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFilePolicyBoundsIdentityHandlesAndFailsClosed(t *testing.T) {

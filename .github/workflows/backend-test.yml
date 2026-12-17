@@ -82,6 +82,14 @@ jobs:
           cd $GITHUB_WORKSPACE
           make backend
 
+      - name: Test managed kubeconfig persistence
+        run: |
+          cd backend
+          HEADLAMP_E2E_BINARY="$PWD/headlamp-server" \
+            go test -tags=e2e ./e2e \
+            -run '^TestLiveBackend.*ManagedKubeconfig' \
+            -count=1 -v -timeout=90s
+
       - name: Run tests and calculate code coverage
         run: |
           set -x

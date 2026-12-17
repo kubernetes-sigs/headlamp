@@ -130,6 +130,49 @@ func TestReplaceFileAttributesRemovesStaleAndUpdatesAttributes(t *testing.T) {
 	}
 }
 
+func TestStagedKubeconfigClearsInheritedLinuxACLBeforeWrite(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("POSIX default ACL inheritance is Linux-specific")
+	}
+
+	dir := t.TempDir()
+	directory, err := os.Open(dir) //nolint:gosec // Test-owned temporary directory.
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+	err = unix.Fsetxattr(
+		int(directory.Fd()), "system.posix_acl_default", linuxDefaultACLForTest(), 0,
+	)
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+		t.Skip("test filesystem does not support POSIX ACLs")
+	}
+
+	require.NoError(t, err)
+
+	ops := defaultAtomicWriteOps()
+	ops.write = func(file *os.File, data []byte) (int, error) {
+		stagingInfo, statErr := os.Stat(filepath.Dir(file.Name()))
+		require.NoError(t, statErr)
+		require.Zero(t, stagingInfo.Mode().Perm()&0o077)
+
+		_, attrErr := unix.Fgetxattr(int(file.Fd()), posixAccessACLAttribute, nil)
+		require.ErrorIs(t, attrErr, unix.ENODATA, "staging must not inherit a readable ACL before credentials are written")
+
+		return file.Write(data)
+	}
+
+	require.NoError(t, writeMergedConfigWithOps(
+		testAtomicConfig("https://uploaded.example.test", "uploaded"),
+		dir,
+		nil,
+		ops,
+	))
+
+	stagingDirs, err := filepath.Glob(filepath.Join(dir, ".headlamp-kubeconfig-staging-*"))
+	require.NoError(t, err)
+	require.Empty(t, stagingDirs)
+}
+
 func TestAtomicKubeconfigWritePreservesLinuxAccessACL(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("POSIX ACL inheritance is Linux-specific")

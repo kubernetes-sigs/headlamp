@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,7 +72,7 @@ func TestDarwinACLRestoredBeforeModeBroadening(t *testing.T) {
 	metadata, err := captureFileMetadata(sourceFile, sourceInfo)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o644), metadata.mode.Perm())
-	require.Contains(t, string(metadata.acl), "deny read")
+	require.Regexp(t, `\bdeny\b[^\n]*\bread(?:[_-]data)?\b`, string(metadata.acl))
 
 	staged := filepath.Join(t.TempDir(), "staged")
 	stagedFile, err := os.OpenFile(staged, os.O_CREATE|os.O_RDWR, 0o600)
@@ -82,7 +83,7 @@ func TestDarwinACLRestoredBeforeModeBroadening(t *testing.T) {
 	require.NoError(t, applyFileMetadataWithACLHook(stagedFile, metadata, func() error {
 		acl, err := captureDarwinACLFromFile(stagedFile)
 		require.NoError(t, err)
-		restoredBeforeMode = len(acl) > 0
+		restoredBeforeMode = regexp.MustCompile(`\bdeny\b[^\n]*\bread(?:[_-]data)?\b`).Match(acl)
 
 		return nil
 	}))
@@ -95,4 +96,44 @@ func TestDarwinACLRestoredBeforeModeBroadening(t *testing.T) {
 	stagedInfo, err := stagedFile.Stat()
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o644), stagedInfo.Mode().Perm())
+}
+
+func TestStagedKubeconfigClearsInheritedDarwinACLBeforeWrite(t *testing.T) {
+	dir := t.TempDir()
+	entry := "everyone allow read,readattr,file_inherit"
+	if err := exec.Command("/bin/chmod", "+a", entry, dir).Run(); err != nil {
+		t.Skipf("Darwin inheritable ACL fixture is unavailable: %v", err)
+	}
+
+	ops := defaultAtomicWriteOps()
+	ops.write = func(file *os.File, data []byte) (int, error) {
+		stagingDirectory, err := os.Open(filepath.Dir(file.Name())) //nolint:gosec // Backend-owned staging dir.
+		require.NoError(t, err)
+		defer func() { require.NoError(t, stagingDirectory.Close()) }()
+
+		acl, err := captureDarwinACLFromFile(stagingDirectory)
+		require.NoError(t, err)
+		requireNoDarwinACL(t, acl, "staging directory must not inherit a readable ACL")
+
+		acl, err = captureDarwinACLFromFile(file)
+		require.NoError(t, err)
+		requireNoDarwinACL(t, acl, "staging must not inherit a readable ACL before credentials are written")
+
+		return file.Write(data)
+	}
+
+	require.NoError(t, writeMergedConfigWithOps(
+		testAtomicConfig("https://uploaded.example.test", "uploaded"),
+		dir,
+		nil,
+		ops,
+	))
+}
+
+func requireNoDarwinACL(t *testing.T, acl []byte, message string) {
+	t.Helper()
+
+	if len(acl) != 0 {
+		require.Regexp(t, `^!#acl\s+0\s*$`, string(acl), message)
+	}
 }
