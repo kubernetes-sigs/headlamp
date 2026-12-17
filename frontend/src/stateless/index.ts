@@ -20,7 +20,6 @@ import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 import { JSON_HEADERS } from '../lib/k8s/api/v1/constants';
 import { Cluster } from '../lib/k8s/cluster';
-import { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import {
   ConfigState,
   setStatelessClustersUnavailable,
@@ -31,7 +30,10 @@ import { enqueueConfigOperation } from './configOperationQueue';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from './findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from './getUserIdFromLocalStorage';
+import { findMatchingContexts, upsertStatelessClusterKubeconfig } from './kubeconfigOps';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
+
+export { findMatchingContexts };
 
 /**
  * ParsedConfig is the object that is fetched from the backend.
@@ -173,52 +175,7 @@ export function handleDataBaseError(event: DatabaseErrorEvent, reject: (reason?:
  * @throws Error if the kubeconfig is invalid.
  */
 export function storeStatelessClusterKubeconfig(kubeconfig: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open('kubeconfigs', 1) as any;
-
-    // The onupgradeneeded event is fired when the database is created for the first time.
-    request.onupgradeneeded = handleDatabaseUpgrade;
-
-    /** The onsuccess event is fired when the database is opened.
-     * This event is where you specify the actions to take when the database is opened.
-     * Once the database is opened, it creates a transaction and an object store.
-     * The transaction is used to add the kubeconfig to the object store.
-     * The object store is used to store the kubeconfig.
-     * */
-    request.onsuccess = function handleDatabaseSuccess(event: DatabaseEvent) {
-      const db = event.target ? event.target.result : null;
-
-      if (db) {
-        const transaction = db.transaction(['kubeconfigStore'], 'readwrite');
-        const store = transaction.objectStore('kubeconfigStore');
-
-        const newItem = { kubeconfig: kubeconfig };
-        const addRequest = store.add(newItem);
-
-        // The onsuccess event is fired when the request has succeeded.
-        // This is where you handle the results of the request.
-        addRequest.onsuccess = function requestSuccess() {
-          console.debug('Kubeconfig added to IndexedDB');
-          resolve(); // Resolve the promise when the kubeconfig is successfully added
-        };
-
-        // The onerror event is fired when the request has failed.
-        // This is where you handle the error.
-        addRequest.onerror = function requestError(event: Event) {
-          const errorEvent = event as DatabaseErrorEvent;
-          console.error(errorEvent.target ? errorEvent.target.error : 'An error occurred');
-          reject(errorEvent.target ? errorEvent.target.error : 'An error occurred'); // Reject the promise on error
-        };
-      } else {
-        console.error('Failed to open IndexedDB');
-        reject('Failed to open IndexedDB');
-      }
-    };
-
-    // The onerror event is fired when the database is opened.
-    // This is where you handle errors.
-    request.onerror = (event: DatabaseErrorEvent) => handleDataBaseError(event, reject);
-  });
+  return upsertStatelessClusterKubeconfig(kubeconfig);
 }
 
 /**
@@ -291,59 +248,12 @@ export function getStatelessClusterKubeConfigs(): Promise<string[]> {
 }
 
 /**
- * Finds the kubeconfig and context with the matching cluster name or custom name in headlamp_info.
- * @param clusterID The ID for a cluster, composed of the kubeconfig path and cluster name
- * @param clusterName The name of the cluster to find.
- * @param parsedKubeconfig The parsed kubeconfig object.
- * @returns An object containing the matching kubeconfig and context.
- */
-export function findMatchingContexts(
-  clusterName: string,
-  parsedKubeconfig: KubeconfigObject,
-  clusterID?: string
-) {
-  let matchingContext;
-  let matchingKubeconfig;
-
-  // Note: currently clusterID is being used for non dynamic clusters only
-  if (clusterID) {
-    // Find source for the kubeconfig
-    const source = parsedKubeconfig.contexts.find(
-      context => context.context.clusterID === clusterID
-    )?.context.source;
-
-    // Find the context with the matching clusterID
-    if (source === 'kubeconfig') {
-      matchingKubeconfig = parsedKubeconfig.contexts.find(
-        context => context.context.clusterID === clusterID
-      );
-    }
-  } else {
-    // Find the context with the matching cluster name or custom name in headlamp_info
-    matchingContext = parsedKubeconfig.contexts.find(
-      context =>
-        context.name === clusterName ||
-        context.context.extensions?.find(extension => extension.name === 'headlamp_info')?.extension
-          .customName === clusterName
-    );
-
-    matchingKubeconfig = parsedKubeconfig.contexts.find(context => context.name === clusterName);
-  }
-
-  return { matchingKubeconfig, matchingContext };
-}
-
-/**
  * Finds and replaces a kubeconfig by cluster name.
  * @param clusterName - The name of the cluster to find and replace.
  * @param kubeconfig - The base64 encoded kubeconfig to replace the existing one with.
  * @param create - If true, create a new kubeconfig if it doesn't exist. If false, only replace existing kubeconfigs.
  * @returns A promise that resolves when the kubeconfig is successfully replaced.
  * @throws Error if the kubeconfig replacement fails at any step.
- *
- * Note: If deletion of the existing kubeconfig fails, the operation will still proceed
- * to store the new kubeconfig. This ensures the new configuration is applied even if
- * cleanup of the old one encounters issues.
  */
 export async function findAndReplaceKubeconfig(
   clusterName: string,
@@ -351,32 +261,10 @@ export async function findAndReplaceKubeconfig(
   create: boolean = false
 ): Promise<void> {
   try {
-    // First try to find the existing kubeconfig
-    const existingKubeconfig = await findKubeconfigByClusterName(clusterName);
-
-    if (existingKubeconfig) {
-      // If found, delete the old one
-      // Note: If deletion fails, we continue with storing the new kubeconfig
-      // to ensure the new configuration is applied
-      try {
-        await deleteClusterKubeconfig(clusterName);
-      } catch (deleteError) {
-        console.warn(
-          `Failed to delete existing kubeconfig for cluster ${clusterName}, but continuing with replacement:`,
-          deleteError
-        );
-      }
-      // Store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
-    } else if (create) {
-      // If not found and create is true, store the new kubeconfig
-      await storeStatelessClusterKubeconfig(kubeconfig);
-    } else {
-      // If not found and create is false, throw error
-      throw new Error(
-        `No existing kubeconfig found for cluster ${clusterName} and create is false`
-      );
-    }
+    await upsertStatelessClusterKubeconfig(kubeconfig, {
+      targetClusterName: clusterName,
+      requireExisting: !create,
+    });
   } catch (error) {
     console.error('Error in findAndReplaceKubeconfig:', error);
     throw error;

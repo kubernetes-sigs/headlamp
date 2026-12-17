@@ -63,3 +63,69 @@ it('retains other contexts, updates current-context and removes unreferenced clu
   expect(parsed.users?.map(user => user.name)).toEqual(['second']);
   expect(parsed['current-context']).toBe('second');
 });
+
+it('removes all matching rows for a context in a single delete', async () => {
+  const first = document(['dup']);
+  const second = document(['dup']);
+  const keep = document(['keep']);
+
+  // Seed duplicate rows directly via raw IndexedDB to test cleanup of pre-existing duplicates.
+  await new Promise<void>((resolve, reject) => {
+    const opening = indexedDB.open('kubeconfigs', 1);
+    opening.onupgradeneeded = () => {
+      const db = opening.result;
+      if (!db.objectStoreNames.contains('kubeconfigStore')) {
+        db.createObjectStore('kubeconfigStore', { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const tx = db.transaction('kubeconfigStore', 'readwrite');
+      const store = tx.objectStore('kubeconfigStore');
+      store.add({ kubeconfig: first });
+      store.add({ kubeconfig: keep });
+      store.add({ kubeconfig: second });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+
+  await expect(deleteClusterKubeconfig('dup')).resolves.toBe(first);
+  await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([keep]);
+});
+
+it('prunes unreferenced clusters and users independently when names collide', async () => {
+  const collided = encodeBase64(
+    jsyaml.dump({
+      'current-context': 'remove-me',
+      contexts: [
+        { name: 'remove-me', context: { cluster: 'removed-cluster', user: 'shared-name' } },
+        { name: 'keep-me', context: { cluster: 'shared-name', user: 'kept-user' } },
+      ],
+      clusters: [
+        { name: 'removed-cluster', cluster: {} },
+        { name: 'shared-name', cluster: {} },
+      ],
+      users: [
+        { name: 'shared-name', user: {} },
+        { name: 'kept-user', user: {} },
+      ],
+    })
+  );
+
+  await storeStatelessClusterKubeconfig(collided);
+  await expect(deleteClusterKubeconfig('remove-me')).resolves.toBe(collided);
+
+  const [updated] = await getStatelessClusterKubeConfigs();
+  const parsed = jsyaml.load(decodeBase64(updated)) as KubeconfigObject;
+  expect(parsed.contexts.map(c => c.name)).toEqual(['keep-me']);
+  expect(parsed.clusters.map(c => c.name)).toEqual(['shared-name']);
+  expect(parsed.users.map(u => u.name)).toEqual(['kept-user']);
+});
