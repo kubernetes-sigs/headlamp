@@ -37,6 +37,9 @@ const (
 	kubeConfigLockSuffix = ".headlamp-lock"
 )
 
+// ErrKubeconfigHardLink indicates that atomic replacement would detach a linked kubeconfig alias.
+var ErrKubeconfigHardLink = errors.New("kubeconfig has multiple hard links and cannot be replaced atomically")
+
 var (
 	kubeConfigOperationLocks sync.Map
 	kubeConfigOperationMu    sync.Mutex
