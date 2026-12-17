@@ -25,6 +25,7 @@ const test = require('node:test');
 const {
   PACKAGES,
   WORKFLOW_PATH,
+  assertExpectedSource,
   releaseInfo,
   stageRelease,
   publishRelease,
@@ -179,8 +180,11 @@ async function createFixture(t, pkgKey = 'headlamp-plugin', version = '0.15.0-al
     throw new Error(`Unexpected command ${JSON.stringify(args)}`);
   };
 
-  const publish = () =>
-    publishRelease({ root, directory, pkgKey, repository: REPOSITORY, source: SOURCE }, run);
+  const publish = (options = {}) =>
+    publishRelease(
+      { root, directory, pkgKey, repository: REPOSITORY, source: SOURCE, ...options },
+      run
+    );
   const writes = () =>
     state.calls.filter(call => call.args.includes('POST') || call.args[0] === 'release');
   return {
@@ -380,7 +384,7 @@ test('published release, multiple releases, unexpected assets, and corrupt uploa
   await assert.rejects(f2.publish(), /Multiple releases/);
 
   const f3 = await createFixture(t);
-  f3.state.releases.push({ id: 123, tag_name: f3.info.tag, draft: true });
+  f3.state.releases.push({ id: 123, tag_name: f3.info.tag, draft: true, prerelease: true });
   f3.state.assets.push({
     id: 1,
     name: 'unexpected.tgz',
@@ -500,10 +504,42 @@ test('stageRelease validates real npm pack output and rejects missing files or t
   await assert.rejects(stageRelease(dir, 'pluginctl', SOURCE, packJson, outDir), /integrity/);
 });
 
+test('assertExpectedSource allows empty or matching SHA and rejects malformed or mismatched SHA', () => {
+  assertExpectedSource(SOURCE, '');
+  assertExpectedSource(SOURCE, SOURCE);
+  assert.throws(() => assertExpectedSource(SOURCE, 'not-a-sha'), /40-character lowercase hex/);
+  assert.throws(() => assertExpectedSource(SOURCE, 'A'.repeat(40)), /40-character lowercase hex/);
+  assert.throws(() => assertExpectedSource(SOURCE, 'b'.repeat(40)), /does not match/);
+});
+
+test('publishRelease enforces expected_source and requires a pre-existing draft when set', async t => {
+  const f1 = await createFixture(t, 'pluginctl', '0.3.0');
+  await assert.rejects(f1.publish({ expectedSource: 'b'.repeat(40) }), /does not match/);
+  assert.equal(f1.state.calls.length, 0);
+
+  const f2 = await createFixture(t, 'pluginctl', '0.3.0');
+  await assert.rejects(f2.publish({ expectedSource: SOURCE }), /Expected pre-existing draft/);
+  assert.equal(f2.writes().length, 0);
+
+  const f3 = await createFixture(t, 'pluginctl', '0.3.0');
+  f3.state.releases.push({ id: 123, tag_name: f3.info.tag, draft: true, prerelease: false });
+  const result = await f3.publish({ expectedSource: SOURCE });
+  assert.equal(result.tag, 'pluginctl-0.3.0');
+  assert.equal(f3.state.assets.length, 3);
+  assert.equal(f3.state.calls.filter(call => call.args.includes('POST')).length, 0);
+
+  const f4 = await createFixture(t, 'headlamp-plugin', '0.15.0-alpha.3');
+  f4.state.releases.push({ id: 123, tag_name: f4.info.tag, draft: true, prerelease: false });
+  await assert.rejects(f4.publish({ expectedSource: SOURCE }), /Unexpected release response/);
+  assert.equal(f4.state.assets.length, 0);
+});
+
 test('workflow enforces main-only builds, minimal privileges, no run interpolation, and docs alignment', async () => {
   const workflowPath = path.join(__dirname, '../workflows/prepare-package-release.yml');
   const workflow = await fsp.readFile(workflowPath, 'utf8');
   assert.match(workflow, /if: github\.ref != 'refs\/heads\/main'/);
+  assert.match(workflow, /expected_source:/);
+  assert.match(workflow, /EXPECTED_SOURCE: \$\{\{ inputs\.expected_source \}\}/);
   assert.match(workflow, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
   assert.match(workflow, /group: package-release-\$\{\{ inputs\.package \}\}/);
   assert.match(workflow, /cancel-in-progress: false/);
