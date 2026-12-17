@@ -20,28 +20,77 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"sync"
-	"time"
-
 	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 )
 
-const timeoutForLock = 30 * time.Second
+const (
+	timeoutForLock       = 30 * time.Second
+	kubeConfigLockSuffix = ".headlamp-lock"
+)
 
-var kubeConfigOperationLocks sync.Map
+var (
+	kubeConfigOperationLocks sync.Map
+	kubeConfigOperationMu    sync.Mutex
+	clientGoOwnedLocks       sync.Map
+)
+
+type kubeConfigOperationLock struct {
+	gate chan struct{}
+	refs int
+}
+
+// clientGoKubeconfigLockKey identifies the physical .lock entry, not the
+// kubeconfig symlink target: client-go can lock either spelling.
+func clientGoKubeconfigLockKey(path string) string {
+	_, key := clientGoKubeconfigLockLocation(path)
+
+	return key
+}
+
+// clientGoKubeconfigLockLocation pins the physical lock path and ownership key
+// together so later symlink changes cannot redirect cleanup to another file.
+func clientGoKubeconfigLockLocation(path string) (string, string) {
+	lockPath := path + ".lock"
+	if parent, err := resolvedKubeConfigLockPath(filepath.Dir(lockPath)); err == nil {
+		lockPath = filepath.Join(parent, filepath.Base(lockPath))
+	}
+
+	return lockPath, canonicalFilePath(lockPath)
+}
+
+func ownsClientGoKubeconfigLock(path string) bool {
+	_, ok := clientGoOwnedLocks.Load(clientGoKubeconfigLockKey(path))
+
+	return ok
+}
 
 // withKubeConfigLocks orders in-process reload publication with writes without
 // requiring read-only kubeconfig directories to support a writable lock file.
 func withKubeConfigLocks(paths string, action func() error) error {
-	configPaths := splitKubeConfigPath(paths)
+	return withKubeConfigPaths(splitKubeConfigPath(paths), action)
+}
+
+func withKubeConfigPaths(configPaths []string, action func() error) error {
+	return withKubeConfigPathsContext(context.Background(), configPaths, action)
+}
+
+func withKubeConfigPathsContext(ctx context.Context, configPaths []string, action func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	configPaths = slices.Clone(configPaths)
 	for index, path := range configPaths {
-		absolute, err := filepath.Abs(path)
+		absolute, err := kubeConfigLockPath(path)
 		if err != nil {
 			return err
 		}
@@ -52,25 +101,166 @@ func withKubeConfigLocks(paths string, action func() error) error {
 	slices.Sort(configPaths)
 	configPaths = slices.Compact(configPaths)
 
+	var held []string
+	defer func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			releaseKubeConfigOperationLock(held[i])
+		}
+	}()
+
 	for _, path := range configPaths {
-		value, _ := kubeConfigOperationLocks.LoadOrStore(path, &sync.Mutex{})
-		lock := value.(*sync.Mutex)
-		lock.Lock()
-		defer lock.Unlock()
+		lock := referenceKubeConfigOperationLock(path)
+		select {
+		case lock.gate <- struct{}{}:
+			held = append(held, path)
+		case <-ctx.Done():
+			unreferenceKubeConfigOperationLock(path)
+			return ctx.Err()
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	return action()
 }
 
-// lockKubeConfigFile acquires an exclusive file lock on configPath + ".lock",
-// blocking up to the deadline in ctx. It returns whether the lock was acquired,
-// the flock handle (so the caller can unlock), and any error.
+func referenceKubeConfigOperationLock(path string) *kubeConfigOperationLock {
+	kubeConfigOperationMu.Lock()
+	defer kubeConfigOperationMu.Unlock()
+
+	value, ok := kubeConfigOperationLocks.Load(path)
+	if !ok {
+		value, _ = kubeConfigOperationLocks.LoadOrStore(path, &kubeConfigOperationLock{gate: make(chan struct{}, 1)})
+	}
+
+	lock := value.(*kubeConfigOperationLock)
+	lock.refs++
+
+	return lock
+}
+
+func unreferenceKubeConfigOperationLock(path string) {
+	kubeConfigOperationMu.Lock()
+	defer kubeConfigOperationMu.Unlock()
+
+	value, _ := kubeConfigOperationLocks.Load(path)
+	lock := value.(*kubeConfigOperationLock)
+	lock.refs--
+
+	if lock.refs == 0 {
+		kubeConfigOperationLocks.Delete(path)
+	}
+}
+
+func releaseKubeConfigOperationLock(path string) {
+	kubeConfigOperationMu.Lock()
+	value, _ := kubeConfigOperationLocks.Load(path)
+	lock := value.(*kubeConfigOperationLock)
+	<-lock.gate
+	kubeConfigOperationMu.Unlock()
+	unreferenceKubeConfigOperationLock(path)
+}
+
+// kubeConfigLockPath unifies equivalent symlinked paths for in-process mutexes.
+func kubeConfigLockPath(path string) (string, error) {
+	resolved, err := resolvedKubeConfigLockPath(path)
+	if err != nil {
+		return "", err
+	}
+
+	return canonicalFilePath(resolved), nil
+}
+
+// resolvedKubeConfigLockPath preserves the resolved spelling used for on-disk locks.
+func resolvedKubeConfigLockPath(path string) (string, error) {
+	absolute, err := absolutePathWithoutCleaning(path)
+	if err != nil {
+		return "", err
+	}
+
+	return resolveExistingAncestor(absolute)
+}
+
+// withManagedKubeConfigReadLocks coordinates persisted startup and watcher reads
+// with writers in other processes. Administrator directories need not be writable.
+func withManagedKubeConfigReadLocks(paths string, source int, action func() error) error {
+	return withManagedKubeConfigReadLocksContext(context.Background(), paths, source, action)
+}
+
+func withManagedKubeConfigReadLocksContext(ctx context.Context, paths string, source int, action func() error) error {
+	if source != DynamicCluster {
+		return action()
+	}
+
+	var held []*flock.Flock
+	defer func() {
+		for _, lock := range held {
+			if err := lock.Unlock(); err != nil {
+				logger.Log(logger.LevelError, nil, err, "unlocking managed kubeconfig reader")
+			}
+		}
+	}()
+
+	for _, path := range splitKubeConfigPath(paths) {
+		if path == "" {
+			continue
+		}
+
+		resolved, err := resolvedKubeConfigLockPath(path)
+		if err != nil {
+			return err
+		}
+
+		if _, err := os.Stat(filepath.Dir(resolved)); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		lock := flock.New(resolved + kubeConfigLockSuffix)
+		waitCtx, cancel := context.WithTimeout(ctx, timeoutForLock)
+		locked, err := lock.TryRLockContext(waitCtx, time.Second)
+
+		cancel()
+
+		if err != nil || !locked {
+			if err == nil {
+				err = fmt.Errorf("timed out acquiring managed kubeconfig read lock")
+			}
+
+			return err
+		}
+
+		held = append(held, lock)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return action()
+}
+
+// lockKubeConfigFile acquires an exclusive Headlamp file lock, blocking up to
+// the deadline in ctx. It returns whether the lock was acquired, the flock
+// handle (so the caller can unlock), and any error.
 func lockKubeConfigFile(ctx context.Context, configPath string) (bool, *flock.Flock, error) {
 	if configPath == "" {
 		return false, nil, fmt.Errorf("kubeconfig path is empty")
 	}
 
-	lockPath := configPath + ".lock"
+	resolved, err := resolvedKubeConfigLockPath(configPath)
+	if err != nil {
+		return false, nil, err
+	}
+
+	lockPath := resolved + kubeConfigLockSuffix
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLockContext(ctx, time.Second)
 
@@ -82,9 +272,115 @@ func lockKubeConfigFile(ctx context.Context, configPath string) (bool, *flock.Fl
 func ModifyConfigFile(
 	path string, modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
 ) error {
-	return withKubeConfigLocks(path, func() error {
+	return withKubeConfigPaths([]string{path}, func() error {
 		return modifyConfigFile(path, modify, committed...)
 	})
+}
+
+func withClientGoKubeconfigLock(path string, action func() error) error {
+	unlock, err := acquireClientGoKubeconfigLocks(path, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return action()
+}
+
+func clientGoKubeconfigLockPaths(path string) ([]string, error) {
+	paths := []string{path}
+	if resolved, err := resolvedKubeConfigLockPath(path); err == nil {
+		paths = append(paths, resolved)
+	} else {
+		return nil, err
+	}
+
+	var unique []string
+
+	seen := make(map[string]bool, len(paths))
+	for _, candidate := range paths {
+		key := clientGoKubeconfigLockKey(candidate)
+		if !seen[key] {
+			seen[key] = true
+
+			unique = append(unique, candidate)
+		}
+	}
+
+	slices.SortFunc(unique, func(a, b string) int {
+		return strings.Compare(clientGoKubeconfigLockKey(a), clientGoKubeconfigLockKey(b))
+	})
+
+	return unique, nil
+}
+
+// acquireClientGoKubeconfigLocks coordinates both the spelling passed to
+// client-go and the resolved target used by rollback. Only physical entries we
+// created are marked owned, and failure releases all entries acquired so far.
+func acquireClientGoKubeconfigLocks(path string, wait bool) (func(), error) {
+	paths, err := clientGoKubeconfigLockPaths(path)
+	if err != nil {
+		return nil, err
+	}
+
+	type lockEntry struct {
+		path string
+		key  string
+	}
+
+	var held []lockEntry
+
+	unlock := func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			entry := held[i]
+			_ = os.Remove(entry.path)
+			clientGoOwnedLocks.Delete(entry.key)
+		}
+
+		held = nil
+	}
+
+	deadline := time.Now().Add(timeoutForLock)
+
+	for _, entry := range paths {
+		lockPath, key := clientGoKubeconfigLockLocation(entry)
+		if _, owned := clientGoOwnedLocks.Load(key); owned {
+			continue
+		}
+
+		for {
+			//nolint:gosec // Backend-selected kubeconfig lock.
+			file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err == nil {
+				closeErr := file.Close()
+				if closeErr != nil {
+					_ = os.Remove(lockPath)
+
+					unlock()
+
+					return nil, closeErr
+				}
+
+				clientGoOwnedLocks.Store(key, struct{}{})
+				held = append(held, lockEntry{path: lockPath, key: key})
+
+				break
+			}
+
+			if !wait || !errors.Is(err, os.ErrExist) || time.Now().After(deadline) {
+				unlock()
+				return nil, fmt.Errorf("locking kubeconfig rollback at %q: %w", lockPath, err)
+			}
+
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	return unlock, nil
+}
+
+func lockRollbackKubeconfig(path string) (func(), error) {
+	return acquireClientGoKubeconfigLocks(path, false)
 }
 
 // modifyConfigFile is ModifyConfigFile for callers already holding the
@@ -141,6 +437,31 @@ func modifyConfigFile(
 	return nil
 }
 
+// withKubeConfigFileLock serializes file reads, writes, and publication across processes.
+func withKubeConfigFileLock(path string, action func() error) error {
+	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+	defer cancel()
+
+	locked, fileLock, err := lockKubeConfigFile(lockCtx, path)
+	if err == nil && locked {
+		defer func() {
+			if unlockErr := fileLock.Unlock(); unlockErr != nil {
+				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
+			}
+		}()
+	}
+
+	if err != nil || !locked {
+		if err == nil {
+			err = fmt.Errorf("failed to acquire file lock for %q within %s", path, timeoutForLock)
+		}
+
+		return fmt.Errorf("locking kubeconfig file %q: %w", path, err)
+	}
+
+	return action()
+}
+
 // WriteToFile writes the given config to the kubeconfig file.
 // If the config file already exists, the new config is merged into it.
 func WriteToFile(config clientcmdapi.Config, path string) error {
@@ -154,59 +475,6 @@ var ErrKubeconfigEntryExists = errors.New("kubeconfig entry already exists")
 // WriteToFileIfAbsent merges only entries that do not already exist.
 func WriteToFileIfAbsent(config clientcmdapi.Config, path string) error {
 	return writeToFile(config, path, true)
-}
-
-// writeToFile merges config into the kubeconfig file named "config" in the
-// directory path, creating it if needed, while holding the file lock. When
-// rejectExisting is true, incoming clusters and users whose names exist on
-// disk are renamed, and an existing context name returns
-// ErrKubeconfigEntryExists instead of being replaced.
-func writeToFile(config clientcmdapi.Config, path string, rejectExisting bool) error {
-	configFile := filepath.Join(path, "config")
-
-	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
-	defer cancel()
-
-	locked, fileLock, err := lockKubeConfigFile(lockCtx, configFile)
-	if err == nil && locked {
-		defer func() {
-			if unlockErr := fileLock.Unlock(); unlockErr != nil {
-				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
-			}
-		}()
-	}
-
-	if err != nil || !locked {
-		if err == nil {
-			err = fmt.Errorf("failed to acquire file lock for %q within %s", configFile, timeoutForLock)
-		}
-
-		return fmt.Errorf("locking kubeconfig file %q: %w", configFile, err)
-	}
-
-	// If a config file already exists, merge the new config into it.
-	//nolint:nestif // Locking and non-replacing validation must share this atomic merge boundary.
-	if _, err := os.Stat(configFile); err == nil {
-		if rejectExisting {
-			existing, loadErr := clientcmd.LoadFromFile(configFile)
-			if loadErr != nil {
-				return loadErr
-			}
-
-			if err := namespaceConflictingKubeconfigEntries(&config, existing); err != nil {
-				return err
-			}
-		}
-
-		merged, mergeErr := mergeWithExisting(config, path, configFile)
-		if mergeErr != nil {
-			return mergeErr
-		}
-
-		config = *merged
-	}
-
-	return clientcmd.WriteToFile(config, configFile)
 }
 
 // namespaceConflictingKubeconfigEntries renames incoming clusters and users
@@ -415,4 +683,57 @@ func removeOrphanedClusterAndUser(config *clientcmdapi.Config, clusterToRemove, 
 	if !userUsed {
 		delete(config.AuthInfos, userToRemove)
 	}
+}
+
+// writeToFile merges config into the kubeconfig file named "config" in the
+// directory path, creating it if needed, while holding the file lock. When
+// rejectExisting is true, incoming clusters and users whose names exist on
+// disk are renamed, and an existing context name returns
+// ErrKubeconfigEntryExists instead of being replaced.
+func writeToFile(config clientcmdapi.Config, path string, rejectExisting bool) error {
+	configFile := filepath.Join(path, "config")
+
+	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
+	defer cancel()
+
+	locked, fileLock, err := lockKubeConfigFile(lockCtx, configFile)
+	if err == nil && locked {
+		defer func() {
+			if unlockErr := fileLock.Unlock(); unlockErr != nil {
+				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
+			}
+		}()
+	}
+
+	if err != nil || !locked {
+		if err == nil {
+			err = fmt.Errorf("failed to acquire file lock for %q within %s", configFile, timeoutForLock)
+		}
+
+		return fmt.Errorf("locking kubeconfig file %q: %w", configFile, err)
+	}
+
+	// If a config file already exists, merge the new config into it.
+	//nolint:nestif // Locking and non-replacing validation must share this atomic merge boundary.
+	if _, err := os.Stat(configFile); err == nil {
+		if rejectExisting {
+			existing, loadErr := clientcmd.LoadFromFile(configFile)
+			if loadErr != nil {
+				return loadErr
+			}
+
+			if err := namespaceConflictingKubeconfigEntries(&config, existing); err != nil {
+				return err
+			}
+		}
+
+		merged, mergeErr := mergeWithExisting(config, path, configFile)
+		if mergeErr != nil {
+			return mergeErr
+		}
+
+		config = *merged
+	}
+
+	return clientcmd.WriteToFile(config, configFile)
 }
