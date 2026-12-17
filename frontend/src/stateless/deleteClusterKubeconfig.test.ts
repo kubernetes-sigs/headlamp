@@ -75,6 +75,30 @@ it.each([
   }
 );
 
+it('guards a replacement and commits it with deletion in one transaction', async () => {
+  const original = document(['first']);
+  const replacement = document(['replacement']);
+  await storeStatelessClusterKubeconfig(original);
+  const controller = new AbortController();
+  controller.abort();
+  const guarded = {
+    kubeconfig: replacement,
+    assertActive: () => controller.signal.throwIfAborted(),
+    signal: controller.signal,
+  };
+  await expect(
+    deleteClusterKubeconfig('first', undefined, false, original, undefined, guarded)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original]);
+  await expect(
+    deleteClusterKubeconfig('first', undefined, false, original, undefined, {
+      kubeconfig: replacement,
+      assertActive: () => {},
+    })
+  ).resolves.toBe(original);
+  await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([replacement]);
+});
+
 it('returns null when no rows match', async () => {
   await expect(deleteClusterKubeconfig('missing')).resolves.toBeNull();
 });
