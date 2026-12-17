@@ -1158,57 +1158,158 @@ func availableKubeconfigEntryName[T any](
 	}
 }
 
-// mergeWithExisting writes config to a temp file, then loads and merges
-// it with the existing configFile. The temp file is always cleaned up.
-func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*clientcmdapi.Config, error) {
-	tmpFile, err := os.CreateTemp(dir, "config_*.yaml")
+// mergeWithExisting merges incoming entries into bytes captured from the
+// already-validated existing file. Incoming entries take priority.
+func mergeWithExisting(
+	config clientcmdapi.Config, originalData []byte, configFile string,
+) (*clientcmdapi.Config, error) {
+	existing, err := clientcmd.Load(originalData)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create temp kubeconfig file: %w", err)
+		return nil, fmt.Errorf("failed to load existing kubeconfig: %w", err)
 	}
 
-	tmpPath := tmpFile.Name()
+	setMergeOrigin(existing, configFile)
 
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	// Write directly to the open file descriptor to avoid a TOCTOU
-	// window that would exist if we closed and re-opened by path.
-	data, err := clientcmd.Write(config)
-	if err != nil {
-		_ = tmpFile.Close()
-
-		return nil, fmt.Errorf("failed to serialize kubeconfig: %w", err)
+	if err := resolveIncomingReferences(&config); err != nil {
+		return nil, err
 	}
 
-	n, err := tmpFile.Write(data)
-	if err != nil {
-		_ = tmpFile.Close()
+	setMergeOrigin(&config, configFile)
 
-		return nil, fmt.Errorf("failed to write temp kubeconfig file: %w", err)
+	merged := existing.DeepCopy()
+	if config.Kind != "" {
+		merged.Kind = config.Kind
 	}
 
-	if n != len(data) {
-		_ = tmpFile.Close()
-
-		return nil, fmt.Errorf("short write to temp kubeconfig file: wrote %d of %d bytes", n, len(data))
+	if config.APIVersion != "" {
+		merged.APIVersion = config.APIVersion
 	}
 
-	if err = tmpFile.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close temp kubeconfig file: %w", err)
+	if config.Preferences.Colors {
+		merged.Preferences.Colors = true
 	}
 
-	// The incoming config comes first so that it wins over the existing file:
-	// clientcmd resolves conflicts in favour of the first entry. Entries that
-	// only exist in the file on disk are still preserved by the merge.
-	load := clientcmd.ClientConfigLoadingRules{
-		Precedence: []string{tmpPath, configFile},
+	merged.Preferences.Extensions = mergeMapValues(
+		merged.Preferences.Extensions, config.Preferences.Extensions,
+	)
+	merged.Extensions = mergeMapValues(merged.Extensions, config.Extensions)
+	merged.Clusters = mergeMapValues(merged.Clusters, config.Clusters)
+	merged.AuthInfos = mergeMapValues(merged.AuthInfos, config.AuthInfos)
+	merged.Contexts = mergeMapValues(merged.Contexts, config.Contexts)
+
+	if config.CurrentContext != "" {
+		merged.CurrentContext = config.CurrentContext
 	}
 
-	merged, err := load.Load()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load merged kubeconfig: %w", err)
+	if err := resolveMergedKubeconfigPaths(merged); err != nil {
+		return nil, err
 	}
 
 	return merged, nil
+}
+
+// resolveMergedKubeconfigPaths resolves each entry against its own origin. The
+// existing file and request can have different origins, and a symlink-sensitive
+// reference must not be cleaned before resolving its parent.
+func resolveMergedKubeconfigPaths(config *clientcmdapi.Config) error {
+	groups := make(map[string]*clientcmdapi.Config)
+
+	for name, cluster := range config.Clusters {
+		if cluster == nil || cluster.LocationOfOrigin == "" {
+			continue
+		}
+
+		group := mergeOriginGroup(groups, cluster.LocationOfOrigin)
+		group.Clusters[name] = cluster
+	}
+
+	for name, authInfo := range config.AuthInfos {
+		if authInfo == nil || authInfo.LocationOfOrigin == "" {
+			continue
+		}
+
+		group := mergeOriginGroup(groups, authInfo.LocationOfOrigin)
+		group.AuthInfos[name] = authInfo
+	}
+
+	for origin, group := range groups {
+		if err := resolveKubeconfigPaths(group, origin); err != nil {
+			return err
+		}
+
+		for _, cluster := range group.Clusters {
+			cluster.LocationOfOrigin = origin
+		}
+
+		for _, authInfo := range group.AuthInfos {
+			authInfo.LocationOfOrigin = origin
+		}
+	}
+
+	return nil
+}
+
+func mergeOriginGroup(groups map[string]*clientcmdapi.Config, origin string) *clientcmdapi.Config {
+	if group := groups[origin]; group != nil {
+		return group
+	}
+
+	group := &clientcmdapi.Config{
+		Clusters:  make(map[string]*clientcmdapi.Cluster),
+		AuthInfos: make(map[string]*clientcmdapi.AuthInfo),
+	}
+	groups[origin] = group
+
+	return group
+}
+
+func resolveIncomingReferences(config *clientcmdapi.Config) error {
+	for _, cluster := range config.Clusters {
+		if cluster != nil && cluster.LocationOfOrigin != "" && cluster.CertificateAuthority != "" {
+			config := &clientcmdapi.Config{Clusters: map[string]*clientcmdapi.Cluster{"cluster": cluster}}
+			if err := resolveKubeconfigPaths(config, cluster.LocationOfOrigin); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, auth := range config.AuthInfos {
+		if auth != nil && auth.LocationOfOrigin != "" {
+			config := &clientcmdapi.Config{AuthInfos: map[string]*clientcmdapi.AuthInfo{"auth": auth}}
+			if err := resolveKubeconfigPaths(config, auth.LocationOfOrigin); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func setMergeOrigin(config *clientcmdapi.Config, origin string) {
+	for _, cluster := range config.Clusters {
+		if cluster != nil && cluster.LocationOfOrigin == "" {
+			cluster.LocationOfOrigin = origin
+		}
+	}
+
+	for _, authInfo := range config.AuthInfos {
+		if authInfo != nil && authInfo.LocationOfOrigin == "" {
+			authInfo.LocationOfOrigin = origin
+		}
+	}
+}
+
+// mergeMapValues copies source entries into destination, replacing equal keys.
+func mergeMapValues[K comparable, V any](destination, source map[K]V) map[K]V {
+	if destination == nil {
+		destination = make(map[K]V, len(source))
+	}
+
+	for key, value := range source {
+		destination[key] = value
+	}
+
+	return destination
 }
 
 // RemoveContextFromFile removes the given context and its related
@@ -1335,7 +1436,11 @@ func writeToFile(config clientcmdapi.Config, path string, rejectExisting bool) e
 			}
 		}
 
-		merged, mergeErr := mergeWithExisting(config, path, configFile)
+		data, mergeErr := os.ReadFile(configFile) //nolint:gosec // Backend-selected kubeconfig path.
+		if mergeErr != nil {
+			return mergeErr
+		}
+		merged, mergeErr := mergeWithExisting(config, data, configFile)
 		if mergeErr != nil {
 			return mergeErr
 		}
