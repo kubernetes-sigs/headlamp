@@ -1020,6 +1020,7 @@
   "Remove replicated job {{ name }}": "",
   "Replicated job names must be unique.": "",
   "Use up to 63 lowercase letters, numbers and hyphens, starting and ending with a letter or number.": "",
+  "{{ kind }} is not installed on cluster {{ cluster }}, so it cannot be applied there.": "",
   "New Replicated Job": "",
   "Replicated Jobs": "",
   "Group Size": "",

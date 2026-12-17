@@ -15,6 +15,7 @@
  */
 
 import { Icon, InlineIcon } from '@iconify/react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControl from '@mui/material/FormControl';
@@ -71,6 +72,33 @@ export const RESOURCE_DEFINITIONS = {
 
 export type ResourceType = keyof typeof RESOURCE_DEFINITIONS;
 
+/** Whether `cluster` serves `kind`. Built-in kinds have no `isEnabled` probe
+ *  and always count as served. `undefined` while the probe is running. */
+function useServedOnCluster(kind: ResourceType | undefined, cluster: string) {
+  const [served, setServed] = React.useState<boolean | undefined>(true);
+
+  React.useEffect(() => {
+    const resourceClass = kind && RESOURCE_DEFINITIONS[kind].class;
+    if (!resourceClass || !('isEnabled' in resourceClass) || !cluster) {
+      setServed(true);
+      return;
+    }
+    let cancelled = false;
+    setServed(undefined);
+    resourceClass
+      .isEnabled(cluster)
+      .catch(() => false)
+      .then(isServed => {
+        if (!cancelled) setServed(isServed);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, cluster]);
+
+  return served;
+}
+
 /** Parse a YAML string into a plain object. Returns `null` for non-empty
  *  invalid input so the form state is not overwritten mid-edit. Blank input
  *  yields `{}`. Used by {@link CreateActivityContent} to sync the form when
@@ -104,6 +132,7 @@ function CreateActivityContent(props: { onClose: () => void }) {
   const [targetCluster, setTargetCluster] = React.useState(clusters[0] || '');
 
   const [formValid, setFormValid] = React.useState(false);
+  const servedOnTarget = useServedOnCluster(selectedResource, targetCluster);
 
   function handleResourceChange(resource: ResourceType | undefined) {
     setSelectedResource(resource);
@@ -179,6 +208,14 @@ function CreateActivityContent(props: { onClose: () => void }) {
             ))}
           </Select>
         </FormControl>
+        {selectedResource && servedOnTarget === false && (
+          <Alert severity="warning" sx={{ alignSelf: 'stretch' }}>
+            {t(
+              'translation|{{ kind }} is not installed on cluster {{ cluster }}, so it cannot be applied there.',
+              { kind: selectedResource, cluster: targetCluster }
+            )}
+          </Alert>
+        )}
         {selectedResource &&
           (() => {
             const FormComponent = RESOURCE_DEFINITIONS[selectedResource].form;
@@ -208,7 +245,7 @@ function CreateActivityContent(props: { onClose: () => void }) {
       title={t('translation|Create / Apply')}
       cluster={targetCluster}
       formContent={renderFormContent()}
-      formInvalid={!formValid}
+      formInvalid={!formValid || servedOnTarget !== true}
       actions={
         clusters.length > 1
           ? [

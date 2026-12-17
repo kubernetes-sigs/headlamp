@@ -15,7 +15,7 @@
  */
 
 import { createTheme, ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../../test';
@@ -76,6 +76,14 @@ vi.mock('../../pod/CreatePodForm', () => ({
 }));
 
 let capturedEditorProps: any = null;
+vi.mock('../../jobset/CreateJobSetForm', () => ({
+  default: (props: any) => (
+    <button data-testid="jobset-valid-btn" onClick={() => props.onValidChange(true)}>
+      Mark JobSet Valid
+    </button>
+  ),
+}));
+
 vi.mock('./EditorDialog', () => ({
   default: (props: any) => {
     capturedEditorProps = props;
@@ -106,6 +114,7 @@ vi.mock('./EditorDialog', () => ({
   },
 }));
 
+import JobSet from '../../../lib/k8s/jobSet';
 import CreateButton, { parseEditorObject } from './CreateButton';
 
 describe('parseEditorObject', () => {
@@ -222,4 +231,34 @@ describe('CreateButton', () => {
     expect(screen.getByTestId('editor-cluster')).toHaveTextContent('');
     expect(capturedEditorProps.actions).toEqual([]);
   });
+
+  it.each([
+    [false, 'true', true],
+    [true, 'false', false],
+  ])(
+    'when the cluster serves JobSet is %s, Apply disabled is %s',
+    async (served, formInvalid, warns) => {
+      const isEnabled = vi.spyOn(JobSet, 'isEnabled').mockResolvedValue(served);
+      mockUseSelectedClusters.mockReturnValue(['main']);
+      renderWithTheme(<CreateButton />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+      renderWithTheme(mockActivityLaunch.mock.calls[0][0].content);
+      fireEvent.mouseDown(screen.getByLabelText('Resource Type'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByText('JobSet'));
+      fireEvent.click(screen.getByTestId('jobset-valid-btn'));
+
+      await waitFor(() => expect(isEnabled).toHaveBeenCalledWith('main'));
+      await waitFor(() =>
+        expect(screen.getByTestId('editor-form-invalid')).toHaveTextContent(formInvalid)
+      );
+      const warning = 'JobSet is not installed on cluster main, so it cannot be applied there.';
+      if (warns) {
+        expect(screen.getByRole('alert')).toHaveTextContent(warning);
+      } else {
+        expect(screen.queryByText(warning)).not.toBeInTheDocument();
+      }
+      isEnabled.mockRestore();
+    }
+  );
 });
