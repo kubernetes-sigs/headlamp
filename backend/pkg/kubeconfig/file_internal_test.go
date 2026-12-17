@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -455,6 +456,83 @@ func TestModifyConfigFileRollsBackTargetWhenPublicationRetargetsAlias(t *testing
 	unchanged, err := os.ReadFile(administrator) //nolint:gosec // Test-owned path.
 	require.NoError(t, err)
 	require.Equal(t, administratorData, unchanged)
+}
+
+func TestRemoveContextFromFileIfCurrentRejectsStaleIdentity(t *testing.T) {
+	changes := []string{"raw name", "custom name", "cluster reference", "auth reference", "server", "missing"}
+	for _, change := range changes {
+		t.Run(change, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			initial := testAtomicConfig("https://original.example.test", "original")
+			require.NoError(t, clientcmd.WriteToFile(initial, path))
+			contexts, loadErrors, err := LoadContextsFromFile(path, KubeConfig)
+			require.NoError(t, err)
+			require.Empty(t, loadErrors)
+			require.Len(t, contexts, 1)
+			expected := &contexts[0]
+
+			updated := initial.DeepCopy()
+			name := "original"
+
+			switch change {
+			case "raw name":
+				name = "other"
+				updated.Contexts[name] = updated.Contexts["original"]
+			case "custom name":
+				updated.Contexts[name].Extensions = map[string]k8sruntime.Object{
+					"headlamp_info": &CustomObject{CustomName: "changed"},
+				}
+			case "cluster reference":
+				updated.Clusters["other"] = updated.Clusters["cluster"].DeepCopy()
+				updated.Contexts[name].Cluster = "other"
+			case "auth reference":
+				updated.AuthInfos["other"] = updated.AuthInfos["user"].DeepCopy()
+				updated.Contexts[name].AuthInfo = "other"
+			case "server":
+				updated.Clusters["cluster"].Server = "https://changed.example.test"
+			case "missing":
+				delete(updated.Contexts, name)
+			}
+
+			require.NoError(t, clientcmd.WriteToFile(*updated, path))
+			before, err := os.ReadFile(path) //nolint:gosec // Test-owned path.
+			require.NoError(t, err)
+
+			published := false
+			err = NewFilePolicy().RemoveContextFromFileIfCurrentAndPublish(name, path, KubeConfig, expected, func() error {
+				published = true
+				return nil
+			})
+			require.ErrorIs(t, err, ErrContextExists)
+			require.False(t, published)
+
+			after, err := os.ReadFile(path) //nolint:gosec // Test-owned path.
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
+}
+
+func TestRemoveContextFromFileIfCurrentPublishesOnlyAfterCommit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://original.example.test", "original"), path))
+	contexts, _, err := LoadContextsFromFile(path, KubeConfig)
+	require.NoError(t, err)
+	require.Len(t, contexts, 1)
+
+	published := false
+	policy := NewFilePolicy()
+	err = policy.RemoveContextFromFileIfCurrentAndPublish("original", path, KubeConfig, &contexts[0], func() error {
+		loaded, err := clientcmd.LoadFromFile(path)
+		require.NoError(t, err)
+		require.NotContains(t, loaded.Contexts, "original")
+
+		published = true
+
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, published)
 }
 
 func TestRemoveContextFromFileAndPublishAllowsNilCallback(t *testing.T) {

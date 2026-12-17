@@ -96,9 +96,18 @@ Headlamp has two primary deployment models with different trust boundaries:
   including `-kubeconfig-dir`, must be writable and on a supported local
   filesystem rather than a single-file bind mount or filesystem lacking atomic
   exchange support. The directory must also be writable to create the Headlamp
-  file lock and, during rollback, a client-go-compatible lock. Managed fallback
-  loading holds the managed read lock through publication, and watcher shutdown
-  waits for in-progress reloads. The policy retains a bounded set of managed file
+  file lock and client-go-compatible locks for edits and imports. Headlamp locks
+  both the configured name and its resolved target when they differ, so concurrent
+  writers using either spelling cannot overwrite an acknowledged edit. A lock
+  named `<kubeconfig>.lock` (for example, `<kubeconfig-dir>/config.lock`) can
+  remain empty: client-go writers and older Headlamp versions can leave it behind
+  even after a successful write. Headlamp waits up to 30 seconds for it and never
+  deletes an existing lock based on its age or contents. After upgrading, if an
+  edit or import still reports a lock conflict, first stop or confirm that no
+  Headlamp, kubectl, or other kubeconfig writer is active; then manually remove
+  the reported lock once and retry. Do not remove a lock while any writer could
+  still be using it. Managed fallback loading holds the managed read lock through
+  publication, and watcher shutdown waits for in-progress reloads. The policy retains a bounded set of managed file
   identities across rotations; if that limit is reached, unrecognized administrator
   origins fail closed rather than risking a historical alias. Restart Headlamp to
   reset that history after investigating repeated rotations.

@@ -78,8 +78,10 @@ func clientGoKubeconfigLockKey(path string) string {
 // together so later symlink changes cannot redirect cleanup to another file.
 func clientGoKubeconfigLockLocation(path string) (string, string) {
 	lockPath := path + ".lock"
-	if parent, err := resolvedKubeConfigLockPath(filepath.Dir(lockPath)); err == nil {
-		lockPath = filepath.Join(parent, filepath.Base(lockPath))
+	if parent, base, err := kubeconfigRawParent(lockPath); err == nil {
+		if parent, err := resolvedKubeConfigLockPath(parent); err == nil {
+			lockPath = filepath.Join(parent, base)
+		}
 	}
 
 	return lockPath, canonicalFilePath(lockPath)
@@ -319,28 +321,46 @@ func withClientGoKubeconfigLock(path string, action func() error) error {
 	return action()
 }
 
+type clientGoKubeconfigLockEntry struct {
+	configPath string
+	path       string
+	key        string
+}
+
 func clientGoKubeconfigLockPaths(path string) ([]string, error) {
-	paths := []string{path}
-	if resolved, err := resolvedKubeConfigLockPath(path); err == nil {
-		paths = append(paths, resolved)
-	} else {
+	entries, err := clientGoKubeconfigLockEntries(path)
+	if err != nil {
 		return nil, err
 	}
 
-	var unique []string
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		paths = append(paths, entry.configPath)
+	}
 
-	seen := make(map[string]bool, len(paths))
-	for _, candidate := range paths {
-		key := clientGoKubeconfigLockKey(candidate)
+	return paths, nil
+}
+
+func clientGoKubeconfigLockEntries(path string) ([]clientGoKubeconfigLockEntry, error) {
+	resolved, err := resolvedKubeConfigLockPath(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var unique []clientGoKubeconfigLockEntry
+
+	seen := make(map[string]bool, 2)
+
+	for _, candidate := range []string{path, resolved} {
+		lockPath, key := clientGoKubeconfigLockLocation(candidate)
 		if !seen[key] {
 			seen[key] = true
-
-			unique = append(unique, candidate)
+			unique = append(unique, clientGoKubeconfigLockEntry{configPath: candidate, path: lockPath, key: key})
 		}
 	}
 
-	slices.SortFunc(unique, func(a, b string) int {
-		return strings.Compare(clientGoKubeconfigLockKey(a), clientGoKubeconfigLockKey(b))
+	slices.SortFunc(unique, func(a, b clientGoKubeconfigLockEntry) int {
+		return strings.Compare(a.key, b.key)
 	})
 
 	return unique, nil
@@ -350,17 +370,12 @@ func clientGoKubeconfigLockPaths(path string) ([]string, error) {
 // client-go and the resolved target used by rollback. Only physical entries we
 // created are marked owned, and failure releases all entries acquired so far.
 func acquireClientGoKubeconfigLocks(path string, wait bool) (func(), error) {
-	paths, err := clientGoKubeconfigLockPaths(path)
+	entries, err := clientGoKubeconfigLockEntries(path)
 	if err != nil {
 		return nil, err
 	}
 
-	type lockEntry struct {
-		path string
-		key  string
-	}
-
-	var held []lockEntry
+	var held []clientGoKubeconfigLockEntry
 
 	unlock := func() {
 		for i := len(held) - 1; i >= 0; i-- {
@@ -374,34 +389,32 @@ func acquireClientGoKubeconfigLocks(path string, wait bool) (func(), error) {
 
 	deadline := time.Now().Add(timeoutForLock)
 
-	for _, entry := range paths {
-		lockPath, key := clientGoKubeconfigLockLocation(entry)
-		if _, owned := clientGoOwnedLocks.Load(key); owned {
+	for _, entry := range entries {
+		if _, owned := clientGoOwnedLocks.Load(entry.key); owned {
 			continue
 		}
 
 		for {
-			//nolint:gosec // Backend-selected kubeconfig lock.
-			file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			file, err := os.OpenFile(entry.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err == nil {
 				closeErr := file.Close()
 				if closeErr != nil {
-					_ = os.Remove(lockPath)
+					_ = os.Remove(entry.path)
 
 					unlock()
 
 					return nil, closeErr
 				}
 
-				clientGoOwnedLocks.Store(key, struct{}{})
-				held = append(held, lockEntry{path: lockPath, key: key})
+				clientGoOwnedLocks.Store(entry.key, struct{}{})
+				held = append(held, entry)
 
 				break
 			}
 
 			if !wait || !errors.Is(err, os.ErrExist) || time.Now().After(deadline) {
 				unlock()
-				return nil, fmt.Errorf("locking kubeconfig rollback at %q: %w", lockPath, err)
+				return nil, clientGoKubeconfigLockError(entry.path, err)
 			}
 
 			time.Sleep(100 * time.Millisecond)
@@ -409,6 +422,18 @@ func acquireClientGoKubeconfigLocks(path string, wait bool) (func(), error) {
 	}
 
 	return unlock, nil
+}
+
+func clientGoKubeconfigLockError(path string, err error) error {
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf(
+			"locking kubeconfig at %q: %w; if this is a stale lock from an earlier Headlamp version, "+
+				"verify that no Headlamp, kubectl, or other kubeconfig writer is active, then manually remove %q and retry",
+			path, err, path,
+		)
+	}
+
+	return fmt.Errorf("locking kubeconfig at %q: %w", path, err)
 }
 
 func lockRollbackKubeconfig(path string) (func(), error) {
@@ -1043,7 +1068,7 @@ func writeToFileAndPublish(
 	publish func(*clientcmdapi.Config) error, check func() error,
 	validateMerge func(existing, incoming *clientcmdapi.Config) error,
 ) error {
-	configFile := filepath.Join(path, "config")
+	configFile := joinPathWithoutCleaning(path, "config")
 
 	if check != nil {
 		if err := check(); err != nil {
@@ -1053,7 +1078,9 @@ func writeToFileAndPublish(
 
 	return withKubeConfigPaths([]string{configFile}, func() error {
 		return withKubeConfigFileLock(configFile, func() error {
-			return writeMergedConfig(config, path, validators, publish, check, validateMerge)
+			return withClientGoKubeconfigLock(configFile, func() error {
+				return writeMergedConfig(config, path, validators, publish, check, validateMerge)
+			})
 		})
 	})
 }
@@ -1085,7 +1112,7 @@ func writeMergedConfigWithOpsAndMerge(
 	ops atomicWriteOps,
 ) error {
 	config = *config.DeepCopy()
-	configFile := filepath.Join(path, "config")
+	configFile := joinPathWithoutCleaning(path, "config")
 
 	if check != nil {
 		if err := check(); err != nil {
@@ -1295,7 +1322,7 @@ func (p *FilePolicy) WriteToFileIfAbsentAndPublish(
 		nil,
 		publish,
 		func() error {
-			return p.CheckPath(filepath.Join(path, "config"), source)
+			return p.CheckPath(joinPathWithoutCleaning(path, "config"), source)
 		},
 		func(existing, incoming *clientcmdapi.Config) error {
 			return namespaceConflictingKubeconfigEntries(incoming, existing)
@@ -1303,13 +1330,27 @@ func (p *FilePolicy) WriteToFileIfAbsentAndPublish(
 	)
 }
 
+func kubeconfigRawParent(path string) (string, string, error) {
+	absolute, err := absolutePathWithoutCleaning(path)
+	if err != nil {
+		return "", "", err
+	}
+
+	parent, base := splitParentPathWithoutCleaning(absolute)
+
+	return parent, base, nil
+}
+
 // resolveFirstImportTarget resolves the existing parent directory for a
 // first-time import so post-install rollback targets the real directory even
 // if a managed-directory symlink is retargeted after installation.
 func resolveFirstImportTarget(configFile string) (string, error) {
-	parentDir := filepath.Dir(configFile)
+	parentDir, base, err := kubeconfigRawParent(configFile)
+	if err != nil {
+		return "", err
+	}
 
-	resolvedDir, err := filepath.EvalSymlinks(parentDir)
+	resolvedDir, err := resolvedKubeConfigLockPath(parentDir)
 	if err != nil {
 		return "", fmt.Errorf(
 			"resolving kubeconfig persistence directory %q: %w",
@@ -1318,20 +1359,25 @@ func resolveFirstImportTarget(configFile string) (string, error) {
 		)
 	}
 
-	return filepath.Join(resolvedDir, filepath.Base(configFile)), nil
+	return filepath.Join(resolvedDir, base), nil
 }
 
 // firstImportBeforeInstall verifies that configFile's parent directory still
 // resolves to targetPath's parent and runs any policy check before installation.
 func firstImportBeforeInstall(configFile, targetPath string, check func() error) func() error {
 	expectedDir := filepath.Dir(targetPath)
+	parentDir, _, err := kubeconfigRawParent(configFile)
 
 	return func() error {
-		resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(configFile))
+		if err != nil {
+			return err
+		}
+
+		resolvedDir, err := resolvedKubeConfigLockPath(parentDir)
 		if err != nil {
 			return fmt.Errorf(
 				"verifying kubeconfig persistence directory %q: %w",
-				filepath.Dir(configFile),
+				parentDir,
 				err,
 			)
 		}
@@ -1339,7 +1385,7 @@ func firstImportBeforeInstall(configFile, targetPath string, check func() error)
 		if !sameFilePath(resolvedDir, expectedDir) {
 			return fmt.Errorf(
 				"kubeconfig persistence directory %q changed during staged import",
-				filepath.Dir(configFile),
+				parentDir,
 			)
 		}
 
@@ -1772,6 +1818,61 @@ func (p *FilePolicy) RemoveContextFromFileAndPublish(
 		},
 		committed,
 	)
+}
+
+// RemoveContextFromFileIfCurrentAndPublish deletes contextName only if its
+// persisted identity still matches expected. Publication runs after commit.
+func (p *FilePolicy) RemoveContextFromFileIfCurrentAndPublish(
+	contextName, path string, source int, expected *Context, publish func() error,
+) error {
+	var committed func(*clientcmdapi.Config, int) error
+	if publish != nil {
+		committed = func(*clientcmdapi.Config, int) error { return publish() }
+	}
+
+	return p.ModifyConfigFile(path, source, func(config *clientcmdapi.Config, _ int) error {
+		if err := currentKubeconfigContextMatches(config, contextName, expected); err != nil {
+			return err
+		}
+
+		return removeContextFromConfig(config, contextName)
+	}, committed)
+}
+
+func currentKubeconfigContextMatches(config *clientcmdapi.Config, contextName string, expected *Context) error {
+	mismatch := func() error {
+		return fmt.Errorf("%w: cluster %q changed in kubeconfig", ErrContextExists, contextName)
+	}
+
+	current := config.Contexts[contextName]
+	if expected == nil || expected.KubeConfigContextName != contextName || expected.KubeContext == nil || current == nil {
+		return mismatch()
+	}
+
+	if expected.KubeContext.Cluster != current.Cluster || expected.KubeContext.AuthInfo != current.AuthInfo {
+		return mismatch()
+	}
+
+	currentName, err := storeName(&Context{Name: MakeDNSFriendly(contextName), KubeContext: current})
+	if err != nil {
+		return fmt.Errorf("%w: %w", mismatch(), err)
+	}
+
+	expectedName, err := storeName(expected)
+	if err != nil {
+		return fmt.Errorf("%w: %w", mismatch(), err)
+	}
+
+	if expectedName != currentName {
+		return mismatch()
+	}
+
+	cluster := config.Clusters[current.Cluster]
+	if cluster == nil || expected.Cluster == nil || cluster.Server != expected.Cluster.Server {
+		return mismatch()
+	}
+
+	return nil
 }
 
 // removeContextFromConfig removes contextName and any cluster/user it orphaned.

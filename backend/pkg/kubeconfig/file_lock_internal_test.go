@@ -231,6 +231,344 @@ func TestClientGoLockCleanupPinsRetargetedDirectory(t *testing.T) {
 	require.Equal(t, "external", string(data))
 }
 
+func TestClientGoLockRawSymlinkParentTraversal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows normalizes parent traversal before symlink resolution")
+	}
+
+	root := t.TempDir()
+	physical := filepath.Join(root, "physical")
+	inside := filepath.Join(physical, "inside")
+	require.NoError(t, os.MkdirAll(inside, 0o700))
+
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(inside, link))
+	path := joinPathWithoutCleaning(link, "../config")
+	correct := filepath.Join(physical, "config.lock")
+	unrelated := filepath.Join(root, "config.lock")
+	require.NoError(t, os.WriteFile(unrelated, []byte("unrelated"), 0o600))
+
+	lockPath, key := clientGoKubeconfigLockLocation(path)
+	resolvedCorrect, err := resolvedKubeConfigLockPath(correct)
+	require.NoError(t, err)
+	require.Equal(t, resolvedCorrect, lockPath)
+	require.Equal(t, canonicalFilePath(resolvedCorrect), key)
+
+	unlock, err := acquireClientGoKubeconfigLocks(path, false)
+	require.NoError(t, err)
+	t.Cleanup(unlock)
+
+	_, err = os.Stat(correct)
+	require.NoError(t, err)
+	data, err := os.ReadFile(unrelated) //nolint:gosec // Test-owned path.
+	require.NoError(t, err)
+	require.Equal(t, "unrelated", string(data))
+
+	unlock()
+
+	_, err = os.Stat(correct)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestClientGoLockAcquisitionOrdersAndOwnership(t *testing.T) {
+	for _, names := range [][2]string{{"a-alias", "z-target"}, {"z-alias", "a-target"}} {
+		t.Run(names[0], func(t *testing.T) {
+			root := t.TempDir()
+			alias, target := filepath.Join(root, names[0]), filepath.Join(root, names[1])
+			require.NoError(t, clientcmd.WriteToFile(*clientcmdapi.NewConfig(), target))
+
+			if err := os.Symlink(target, alias); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+
+			paths, err := clientGoKubeconfigLockPaths(alias)
+			require.NoError(t, err)
+
+			expected := []string{alias, target}
+			if names[0][0] == 'z' {
+				expected = []string{target, alias}
+			}
+
+			for i := range paths {
+				expectedInfo, statErr := os.Stat(expected[i])
+				require.NoError(t, statErr)
+				actualInfo, statErr := os.Stat(paths[i])
+				require.NoError(t, statErr)
+				require.True(t, os.SameFile(expectedInfo, actualInfo), "%q != %q", expected[i], paths[i])
+			}
+
+			require.NoError(t, os.WriteFile(expected[1]+".lock", []byte("external"), 0o600))
+
+			unlock, err := acquireClientGoKubeconfigLocks(alias, false)
+			require.ErrorIs(t, err, os.ErrExist)
+			require.Nil(t, unlock)
+
+			_, err = os.Stat(expected[0] + ".lock")
+			require.ErrorIs(t, err, os.ErrNotExist)
+			data, err := os.ReadFile(expected[1] + ".lock")
+			require.NoError(t, err)
+			require.Equal(t, "external", string(data))
+			require.NoError(t, os.Remove(expected[1]+".lock"))
+
+			unlock, err = acquireClientGoKubeconfigLocks(alias, false)
+			require.NoError(t, err)
+			require.True(t, ownsClientGoKubeconfigLock(alias))
+			require.True(t, ownsClientGoKubeconfigLock(target))
+			unlock()
+		})
+	}
+}
+
+type pausedClientGoConfigAccess struct {
+	clientcmd.ConfigAccess
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (a pausedClientGoConfigAccess) GetStartingConfig() (*clientcmdapi.Config, error) {
+	close(a.entered)
+	<-a.release
+
+	return a.ConfigAccess.GetStartingConfig()
+}
+
+func clientGoTestAccess(path string) clientcmd.ConfigAccess {
+	return &clientcmd.PathOptions{LoadingRules: &clientcmd.ClientConfigLoadingRules{
+		ExplicitPath: path, DoNotResolvePaths: true,
+	}}
+}
+
+func addClientGoTestContext(t *testing.T, access clientcmd.ConfigAccess) *clientcmdapi.Config {
+	t.Helper()
+
+	config, err := access.GetStartingConfig()
+	require.NoError(t, err)
+
+	config.Contexts["client-go"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+
+	return config
+}
+
+func assertClientGoInterleavingResult(t *testing.T, alias, target string) {
+	t.Helper()
+
+	loaded, err := clientcmd.LoadFromFile(target)
+	require.NoError(t, err)
+	require.Contains(t, loaded.Contexts, "headlamp")
+	require.Contains(t, loaded.Contexts, "client-go")
+
+	link, err := os.Readlink(alias)
+	require.NoError(t, err)
+	require.Equal(t, target, link)
+
+	for _, path := range []string{alias, target} {
+		_, err := os.Stat(path + ".lock")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
+//nolint:funlen // Both real client-go acquisition orders share the same setup and assertions.
+func TestHeadlampSymlinkEditInterleavesWithRealClientGoWriter(t *testing.T) {
+	for _, headlampFirst := range []bool{true, false} {
+		name := "client-go-first"
+		if headlampFirst {
+			name = "headlamp-first"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			alias, target := filepath.Join(root, "alias"), filepath.Join(root, "target")
+			require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://example.test", "original"), target))
+
+			if err := os.Symlink(target, alias); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+
+			access := clientGoTestAccess(target)
+			config := addClientGoTestContext(t, access)
+
+			if headlampFirst {
+				callback := false
+				err := ModifyConfigFile(alias, func(config *clientcmdapi.Config) error {
+					for _, path := range []string{alias, target} {
+						_, err := os.Stat(path + ".lock")
+						require.NoError(t, err)
+					}
+
+					callback = true
+					config.Contexts["headlamp"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+
+					require.ErrorIs(t, clientcmd.ModifyConfig(access, *addClientGoTestContext(t, access), false), os.ErrExist)
+
+					return nil
+				})
+				require.NoError(t, err)
+				require.True(t, callback)
+				require.NoError(t, clientcmd.ModifyConfig(access, *addClientGoTestContext(t, access), false))
+			} else {
+				entered, release := make(chan struct{}), make(chan struct{})
+				paused := pausedClientGoConfigAccess{ConfigAccess: access, entered: entered, release: release}
+
+				writer := make(chan error, 1)
+				go func() { writer <- clientcmd.ModifyConfig(paused, *config, false) }()
+
+				<-entered
+
+				headlamp := make(chan error, 1)
+				go func() {
+					headlamp <- ModifyConfigFile(alias, func(config *clientcmdapi.Config) error {
+						config.Contexts["headlamp"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+						return nil
+					})
+				}()
+
+				select {
+				case err := <-headlamp:
+					t.Fatalf("Headlamp bypassed active client-go writer: %v", err)
+				case <-time.After(150 * time.Millisecond):
+				}
+
+				close(release)
+				require.NoError(t, <-writer)
+				require.NoError(t, <-headlamp)
+			}
+
+			assertClientGoInterleavingResult(t, alias, target)
+		})
+	}
+}
+
+func TestLegacyEmptyClientGoLockIsPreservedOnUpgrade(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config")
+	require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://example.test", "original"), path))
+	lockPath := path + ".lock"
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+
+	old := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, os.Chtimes(lockPath, old, old))
+
+	called := false
+	err := ModifyConfigFile(path, func(*clientcmdapi.Config) error { called = true; return nil })
+	require.ErrorIs(t, err, os.ErrExist)
+	require.ErrorContains(t, err, "stale lock")
+	require.ErrorContains(t, err, "no Headlamp, kubectl, or other kubeconfig writer is active")
+	require.ErrorContains(t, err, "manually remove")
+	require.ErrorContains(t, err, "config.lock")
+	require.False(t, called)
+
+	info, err := os.Stat(lockPath)
+	require.NoError(t, err)
+	require.Zero(t, info.Size())
+	require.True(t, info.ModTime().Equal(old) || info.ModTime().Sub(old).Abs() < time.Second)
+
+	unlock, err := acquireClientGoKubeconfigLocks(path, false)
+	require.ErrorIs(t, err, os.ErrExist)
+	require.Nil(t, unlock)
+	require.NoError(t, os.Remove(lockPath))
+	require.NoError(t, ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.CurrentContext = "original"
+		return nil
+	}))
+
+	_, err = os.Stat(lockPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestClientGoLockWaitsForLiveEmptyWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	lockPath := path + ".lock"
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+
+	go func() {
+		close(started)
+
+		done <- withClientGoKubeconfigLock(path, func() error {
+			_, err := os.Stat(lockPath)
+			return err
+		})
+	}()
+
+	<-started
+
+	select {
+	case err := <-done:
+		t.Fatalf("writer removed or bypassed live empty lock: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	_, err := os.Stat(lockPath)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(lockPath))
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("writer did not acquire released live lock")
+	}
+
+	_, err = os.Stat(lockPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestImportHoldsClientGoAliasAndTargetThroughPublication(t *testing.T) {
+	root := t.TempDir()
+	dir, targetDir := filepath.Join(root, "managed"), filepath.Join(root, "target")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.Mkdir(targetDir, 0o700))
+	alias, target := filepath.Join(dir, "config"), filepath.Join(targetDir, "config")
+	require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://example.test", "original"), target))
+
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	incoming := clientcmdapi.NewConfig()
+	incoming.Contexts["headlamp"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	assertLocks := func() error {
+		for _, path := range []string{alias, target} {
+			if _, err := os.Stat(path + ".lock"); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+	access := clientGoTestAccess(target)
+	validated, published := false, false
+	err := WriteToFileAndPublish(*incoming, dir, []func(*clientcmdapi.Config) error{
+		func(config *clientcmdapi.Config) error {
+			validated = true
+
+			require.NoError(t, assertLocks())
+			require.Contains(t, config.Contexts, "original")
+			require.ErrorIs(t, clientcmd.ModifyConfig(access, *addClientGoTestContext(t, access), false), os.ErrExist)
+
+			return nil
+		},
+	}, func(config *clientcmdapi.Config) error {
+		published = true
+
+		require.NoError(t, assertLocks())
+		require.Contains(t, config.Contexts, "headlamp")
+
+		stored, err := clientcmd.LoadFromFile(target)
+		require.NoError(t, err)
+		require.Contains(t, stored.Contexts, "headlamp")
+
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, validated)
+	require.True(t, published)
+	require.NoError(t, clientcmd.ModifyConfig(access, *addClientGoTestContext(t, access), false))
+	assertClientGoInterleavingResult(t, alias, target)
+}
+
 func TestKubeConfigLockIdentityUnifiesDirectoryAlias(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink privilege varies on Windows")
