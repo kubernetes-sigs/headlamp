@@ -62,8 +62,13 @@ GOFLAGS="-trimpath=false -ldflags= '-gcflags=all=-N -l'" make backend
 
 These variables are inherited by desktop packaging hooks and embedded
 cross-compilation targets. `CC`, `CXX`, `CGO_CFLAGS`, `CGO_CXXFLAGS`, and
-`CGO_LDFLAGS` are passed through to Go unchanged when cgo is enabled; embedded
-cross-compilation targets continue to disable cgo.
+`CGO_LDFLAGS` are passed through to Go unchanged when cgo is enabled. Embedded
+Linux and Windows targets disable cgo; Darwin artifacts explicitly set
+`CGO_ENABLED=1` to preserve Darwin ACLs and use the native macOS DNS resolver. Darwin builds require
+macOS, or `ALLOW_DARWIN_CGO_CROSS_COMPILE=1` with a Darwin SDK and a compatible
+cross-compiler. The aggregate `backend-embed-all` and `backend-embed-all-compressed`
+targets check this requirement before cleaning `backend/dist` or building Windows
+artifacts; standalone Linux and Windows targets do not require the Darwin SDK.
 Generic C/C++ `CFLAGS` and `LDFLAGS` are not reinterpreted as Go options; use the
 Go and cgo variables above.
 The container build accepts `--build-arg GOFLAGS=...` and continues to use Go's
