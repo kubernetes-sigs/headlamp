@@ -359,6 +359,27 @@ ownership or npm provenance for `@kinvolk/headlamp-plugin`. Mirrored registries
 may omit signature or attestation metadata; canonical verification requires
 access to `https://registry.npmjs.org`.
 
+### Staging signed GitHub Releases for `headlamp-plugin` and `pluginctl`
+
+Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
+After merging the version bump to `main`:
+
+1. Create and push a GitHub-verified signed annotated tag pointing to the `main`
+   commit:
+
+   ```bash
+   git fetch upstream main
+   git tag -s headlamp-plugin-<version> upstream/main -m "headlamp-plugin <version>"
+   git push upstream refs/tags/headlamp-plugin-<version>
+   ```
+
+   (For `pluginctl`, use `pluginctl-<version>`.)
+2. Dispatch the **Prepare signed package release** workflow
+   (`.github/workflows/prepare-package-release.yml`) on `main` and choose
+   `headlamp-plugin` or `pluginctl`.
+3. Review the staged draft GitHub Release (containing the `.tgz`,
+   `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments) and publish it.
+
 ## Relationship with @headlamp-k8s/pluginctl
 
 `headlamp-plugin` is built on top of `pluginctl` and provides a superset of its functionality. While `pluginctl` focuses solely on plugin management operations, `headlamp-plugin` adds comprehensive development tooling:

@@ -543,6 +543,13 @@ test('workflow enforces main-only builds, minimal privileges, no run interpolati
     }
   }
 
+  const docs = await fsp.readFile(
+    path.join(__dirname, '../../docs/installation/verify-releases.md'),
+    'utf8'
+  );
+  assert.match(docs, /prepare-package-release\.yml@refs\/heads\/main/);
+  assert.match(docs, /cosign v3\.0\.6/i);
+
   const repoRoot = path.resolve(__dirname, '../..');
   for (const key of Object.keys(PACKAGES)) {
     const info = await releaseInfo(repoRoot, key);
