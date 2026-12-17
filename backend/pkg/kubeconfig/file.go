@@ -1009,15 +1009,250 @@ func withKubeConfigFileLock(path string, action func() error) error {
 
 // WriteToFile writes the given config to the kubeconfig file.
 // If the config file already exists, the new config is merged into it.
+// Use WriteToFileAndPublish to supply validators or a post-commit publisher.
 func WriteToFile(config clientcmdapi.Config, path string) error {
-	return writeToFile(config, path, false)
+	return WriteToFileAndPublish(config, path, nil, nil)
 }
 
+// WriteToFileAndPublish merges config below path, runs validators against the
+// merged result, and atomically commits before calling publish. A nil publish
+// performs no external publication. It returns any validation, I/O, durability,
+// rollback, or publication error.
+func WriteToFileAndPublish(
+	config clientcmdapi.Config, path string, validators []func(*clientcmdapi.Config) error,
+	publish func(*clientcmdapi.Config) error,
+) error {
+	return writeToFileAndPublish(config, path, validators, publish, nil, nil)
+}
+
+// writeToFileAndPublish holds in-process and cross-process locks while merging,
+// validating, committing, and optionally publishing a kubeconfig.
+func writeToFileAndPublish(
+	config clientcmdapi.Config, path string, validators []func(*clientcmdapi.Config) error,
+	publish func(*clientcmdapi.Config) error, check func() error,
+	validateMerge func(existing, incoming *clientcmdapi.Config) error,
+) error {
+	configFile := filepath.Join(path, "config")
+
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+
+	return withKubeConfigPaths([]string{configFile}, func() error {
+		return withKubeConfigFileLock(configFile, func() error {
+			return writeMergedConfig(config, path, validators, publish, check, validateMerge)
+		})
+	})
+}
+
+// writeMergedConfig merges config with the production atomic-write operations.
+func writeMergedConfig(
+	config clientcmdapi.Config, path string, validators []func(*clientcmdapi.Config) error,
+	publish func(*clientcmdapi.Config) error, check func() error,
+	validateMerge func(existing, incoming *clientcmdapi.Config) error,
+) error {
+	return writeMergedConfigWithOpsAndMerge(
+		config, path, validators, publish, check, validateMerge, defaultAtomicWriteOps(),
+	)
+}
+
+// writeMergedConfigWithOps runs a merge with injectable operations for tests.
+func writeMergedConfigWithOps(
+	config clientcmdapi.Config, path string,
+	publish func(*clientcmdapi.Config) error, ops atomicWriteOps,
+) error {
+	return writeMergedConfigWithOpsAndMerge(config, path, nil, publish, nil, nil, ops)
+}
+
+//nolint:funlen // Validation, atomic publication, and rollback form one transaction.
+func writeMergedConfigWithOpsAndMerge(
+	config clientcmdapi.Config, path string, validators []func(*clientcmdapi.Config) error,
+	publish func(*clientcmdapi.Config) error, check func() error,
+	validateMerge func(existing, incoming *clientcmdapi.Config) error,
+	ops atomicWriteOps,
+) error {
+	config = *config.DeepCopy()
+	configFile := filepath.Join(path, "config")
+
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+
+	originalData, metadata, originalInfo, existed, err := loadExistingForMerge(configFile)
+	if err != nil {
+		return err
+	}
+
+	var targetPath string
+	if existed {
+		config, targetPath, err = prepareExistingMerge(
+			originalData, config, configFile, validateMerge,
+		)
+		if err != nil {
+			return err
+		}
+	} else {
+		targetPath, err = resolveFirstImportTarget(configFile)
+		if err != nil {
+			return err
+		}
+
+		if err := resolveIncomingReferences(&config); err != nil {
+			return err
+		}
+	}
+
+	for _, validate := range validators {
+		if err := validate(&config); err != nil {
+			return err
+		}
+	}
+
+	data, err := clientcmd.Write(config)
+	if err != nil {
+		return err
+	}
+
+	beforeRename := firstImportBeforeInstall(configFile, targetPath, check)
+	if existed {
+		beforeRename = existingMergeBeforeRename(
+			configFile, targetPath, originalInfo, originalData, metadata, check,
+		)
+	}
+
+	committedInfo, err := writeFileAtomicallyWithIdentity(
+		targetPath, data, metadata, ops, beforeRename, !existed,
+	)
+	postCommitErr := err
+
+	if err != nil && (!errors.Is(err, ErrKubeconfigCommitted) || errors.Is(err, ErrKubeconfigPublicationFailed)) {
+		if !existed && errors.Is(err, os.ErrExist) {
+			return fmt.Errorf(
+				"%w: kubeconfig persistence target appeared during staged import",
+				ErrKubeconfigEntryExists,
+			)
+		}
+
+		return err
+	}
+
+	committedSnapshot, err := validateCommittedMergePublication(
+		configFile, targetPath, committedInfo, data, metadata, existed, check,
+	)
+	if err != nil {
+		publicationErr := committedPublicationError(errors.Join(postCommitErr, err))
+		if committedSnapshot.info == nil {
+			return errors.Join(publicationErr, ErrKubeconfigRollbackFailed)
+		}
+
+		if restoreErr := rollbackMergedConfig(
+			targetPath, committedSnapshot, originalData, metadata, existed, ops,
+		); restoreErr != nil {
+			return errors.Join(publicationErr, fmt.Errorf("%w: %w", ErrKubeconfigRollbackFailed, restoreErr))
+		}
+
+		return publicationErr
+	}
+
+	if publish == nil {
+		return postCommitErr
+	}
+
+	if err := publish(&config); err != nil {
+		publicationErr := errors.Join(postCommitErr,
+			fmt.Errorf("%w: %w", ErrKubeconfigPublicationFailed, err))
+		if restoreErr := rollbackMergedConfig(
+			targetPath, committedSnapshot, originalData, metadata, existed, ops,
+		); restoreErr != nil {
+			return errors.Join(publicationErr, fmt.Errorf("%w: %w", ErrKubeconfigRollbackFailed, restoreErr))
+		}
+
+		return publicationErr
+	}
+
+	return postCommitErr
+}
+
+// validateCommittedMergePublication captures and validates the committed
+// snapshot. On a post-capture failure it returns that snapshot so rollback can
+// restore the resolved target without following a retargeted configured path.
+func validateCommittedMergePublication(
+	configFile, targetPath string, committedInfo os.FileInfo, data []byte,
+	metadata fileMetadata, existed bool, check func() error,
+) (replacementSnapshot, error) {
+	committedSnapshot, err := captureCommittedReplacementSnapshot(
+		targetPath, committedInfo, data,
+	)
+	if err != nil {
+		if identityErr := validateFileIdentity(targetPath, committedInfo); identityErr != nil {
+			return replacementSnapshot{}, identityErr
+		}
+
+		return replacementSnapshot{}, err
+	}
+
+	if err := validateFileIdentity(targetPath, committedInfo); err != nil {
+		return committedSnapshot, err
+	}
+
+	if existed {
+		if err := validateFileMetadata(targetPath, metadata); err != nil {
+			return committedSnapshot, err
+		}
+	}
+
+	if err := validateFileIdentity(configFile, committedInfo); err != nil {
+		return committedSnapshot, err
+	}
+
+	if check != nil {
+		if err := check(); err != nil {
+			return committedSnapshot, err
+		}
+	}
+
+	if err := validateReplacementSnapshot(targetPath, committedSnapshot); err != nil {
+		return committedSnapshot, err
+	}
+
+	return committedSnapshot, nil
+}
+
+// committedPublicationError marks err as a committed write that failed before
+// durable external publication completed.
 func committedPublicationError(err error) error {
+	if errors.Is(err, ErrKubeconfigPublicationFailed) {
+		return errors.Join(ErrKubeconfigCommitted, err)
+	}
+
 	return errors.Join(
 		ErrKubeconfigCommitted,
 		fmt.Errorf("%w: %w", ErrKubeconfigPublicationFailed, err),
 	)
+}
+
+// prepareExistingMerge validates and merges config with originalData, returning
+// the merged config and resolved target path.
+func prepareExistingMerge(
+	originalData []byte, config clientcmdapi.Config, configFile string,
+	validateMerge func(existing, incoming *clientcmdapi.Config) error,
+) (clientcmdapi.Config, string, error) {
+	existing, err := clientcmd.Load(originalData)
+	if err != nil {
+		return clientcmdapi.Config{}, "", err
+	}
+
+	if validateMerge != nil {
+		if err := validateMerge(existing, &config); err != nil {
+			return clientcmdapi.Config{}, "", err
+		}
+	}
+
+	return prepareMergedConfig(config, configFile, originalData)
 }
 
 // ErrKubeconfigEntryExists reports that a non-replacing import would overwrite
@@ -1026,14 +1261,194 @@ var ErrKubeconfigEntryExists = errors.New("kubeconfig entry already exists")
 
 // WriteToFileIfAbsent merges only entries that do not already exist.
 func WriteToFileIfAbsent(config clientcmdapi.Config, path string) error {
-	return writeToFile(config, path, true)
+	return writeToFileAndPublish(
+		config, path, nil, nil, nil,
+		func(existing, incoming *clientcmdapi.Config) error {
+			return namespaceConflictingKubeconfigEntries(incoming, existing)
+		},
+	)
 }
 
+// WriteToFileIfAbsentAndPublish checks source ownership while merging entries
+// without replacing existing names. publish runs only after commit and receives
+// the merged config; either publish or the returned error can be nil.
+func (p *FilePolicy) WriteToFileIfAbsentAndPublish(
+	config clientcmdapi.Config,
+	path string,
+	source int,
+	publish func(*clientcmdapi.Config) error,
+) error {
+	return writeToFileAndPublish(
+		config,
+		path,
+		nil,
+		publish,
+		func() error {
+			return p.CheckPath(filepath.Join(path, "config"), source)
+		},
+		func(existing, incoming *clientcmdapi.Config) error {
+			return namespaceConflictingKubeconfigEntries(incoming, existing)
+		},
+	)
+}
+
+// resolveFirstImportTarget resolves the existing parent directory for a
+// first-time import so post-install rollback targets the real directory even
+// if a managed-directory symlink is retargeted after installation.
+func resolveFirstImportTarget(configFile string) (string, error) {
+	parentDir := filepath.Dir(configFile)
+
+	resolvedDir, err := filepath.EvalSymlinks(parentDir)
+	if err != nil {
+		return "", fmt.Errorf(
+			"resolving kubeconfig persistence directory %q: %w",
+			parentDir,
+			err,
+		)
+	}
+
+	return filepath.Join(resolvedDir, filepath.Base(configFile)), nil
+}
+
+// firstImportBeforeInstall verifies that configFile's parent directory still
+// resolves to targetPath's parent and runs any policy check before installation.
+func firstImportBeforeInstall(configFile, targetPath string, check func() error) func() error {
+	expectedDir := filepath.Dir(targetPath)
+
+	return func() error {
+		resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(configFile))
+		if err != nil {
+			return fmt.Errorf(
+				"verifying kubeconfig persistence directory %q: %w",
+				filepath.Dir(configFile),
+				err,
+			)
+		}
+
+		if !sameFilePath(resolvedDir, expectedDir) {
+			return fmt.Errorf(
+				"kubeconfig persistence directory %q changed during staged import",
+				filepath.Dir(configFile),
+			)
+		}
+
+		if check != nil {
+			return check()
+		}
+
+		return nil
+	}
+}
+
+// prepareMergedConfig merges incoming config with originalData and resolves the
+// existing config file's target path for the atomic transaction.
+func prepareMergedConfig(
+	config clientcmdapi.Config, configFile string, originalData []byte,
+) (clientcmdapi.Config, string, error) {
+	targetPath, err := filepath.EvalSymlinks(configFile)
+	if err != nil {
+		return clientcmdapi.Config{}, "", fmt.Errorf(
+			"resolving kubeconfig persistence target %q: %w",
+			configFile,
+			err,
+		)
+	}
+
+	merged, err := mergeWithExisting(config, originalData, configFile)
+	if err != nil {
+		return clientcmdapi.Config{}, "", err
+	}
+
+	return *merged, targetPath, nil
+}
+
+// existingMergeBeforeRename builds the pre-rename callback that verifies the
+// original alias and target snapshots, hard-link count, metadata, and policy.
+func existingMergeBeforeRename(
+	configFile, targetPath string, originalInfo os.FileInfo, originalData []byte,
+	metadata fileMetadata, check func() error,
+) func() error {
+	original := replacementSnapshot{
+		info: originalInfo, data: originalData, metadata: metadata,
+	}
+
+	return func() error {
+		if err := validateReplacementSnapshot(configFile, original); err != nil {
+			return err
+		}
+
+		if err := validateReplacementSnapshot(targetPath, original); err != nil {
+			return err
+		}
+
+		current, err := os.Stat(targetPath)
+		if err != nil {
+			return err
+		}
+
+		if err := rejectHardLinkedFile(targetPath, current); err != nil {
+			return err
+		}
+
+		if err := validateFileMetadata(targetPath, metadata); err != nil {
+			return err
+		}
+
+		if check != nil {
+			return check()
+		}
+
+		return nil
+	}
+}
+
+// loadExistingForMerge returns the original bytes, metadata, identity, and
+// existence flag for configFile. A missing file is represented by existed=false.
+func loadExistingForMerge(configFile string) ([]byte, fileMetadata, os.FileInfo, bool, error) {
+	file, err := os.OpenFile(configFile, os.O_RDWR, 0) //nolint:gosec // Backend-selected persistence path.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, defaultFileMetadata(0o600), nil, false, nil
+	}
+
+	if err != nil {
+		return nil, fileMetadata{}, nil, false, err
+	}
+
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fileMetadata{}, nil, false, err
+	}
+
+	if err := rejectHardLinkedFile(configFile, info); err != nil {
+		return nil, fileMetadata{}, nil, false, err
+	}
+
+	metadata, err := captureFileMetadata(file, info)
+	if err != nil {
+		return nil, fileMetadata{}, nil, false, fmt.Errorf("capturing kubeconfig metadata: %w", err)
+	}
+
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fileMetadata{}, nil, false, err
+	}
+
+	return data, metadata, info, true, nil
+}
+
+// rollbackMergedConfig restores originalData for an existing target or removes
+// a newly created target, but only while committed still matches targetPath.
 func rollbackMergedConfig(
 	targetPath string, committed replacementSnapshot,
 	originalData []byte, metadata fileMetadata, existed bool,
 	ops atomicWriteOps,
 ) error {
+	if committed.info == nil {
+		return errors.New("committed kubeconfig snapshot unavailable for rollback")
+	}
+
 	if err := validateReplacementSnapshot(targetPath, committed); err != nil {
 		return err
 	}
@@ -1052,14 +1467,19 @@ func rollbackMergedConfig(
 		})
 	}
 
+	return rollbackFirstImport(targetPath, committed, ops)
+}
+
+func rollbackFirstImport(targetPath string, committed replacementSnapshot, ops atomicWriteOps) error {
 	retainedPath, err := retainedKubeconfigPath(filepath.Dir(targetPath))
 	if err != nil {
 		return err
 	}
 
-	if err := ops.install(targetPath, retainedPath, nil); err != nil {
-		_ = ops.remove(retainedPath)
-
+	if err := ops.install(targetPath, retainedPath, func() error {
+		return validateReplacementSnapshot(targetPath, committed)
+	}); err != nil {
+		// The retained path was absent and never ours to remove on a failed install.
 		return err
 	}
 
@@ -1392,61 +1812,4 @@ func removeOrphanedClusterAndUser(config *clientcmdapi.Config, clusterToRemove, 
 	if !userUsed {
 		delete(config.AuthInfos, userToRemove)
 	}
-}
-
-// writeToFile merges config into the kubeconfig file named "config" in the
-// directory path, creating it if needed, while holding the file lock. When
-// rejectExisting is true, incoming clusters and users whose names exist on
-// disk are renamed, and an existing context name returns
-// ErrKubeconfigEntryExists instead of being replaced.
-func writeToFile(config clientcmdapi.Config, path string, rejectExisting bool) error {
-	configFile := filepath.Join(path, "config")
-
-	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
-	defer cancel()
-
-	locked, fileLock, err := lockKubeConfigFile(lockCtx, configFile)
-	if err == nil && locked {
-		defer func() {
-			if unlockErr := fileLock.Unlock(); unlockErr != nil {
-				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
-			}
-		}()
-	}
-
-	if err != nil || !locked {
-		if err == nil {
-			err = fmt.Errorf("failed to acquire file lock for %q within %s", configFile, timeoutForLock)
-		}
-
-		return fmt.Errorf("locking kubeconfig file %q: %w", configFile, err)
-	}
-
-	// If a config file already exists, merge the new config into it.
-	//nolint:nestif // Locking and non-replacing validation must share this atomic merge boundary.
-	if _, err := os.Stat(configFile); err == nil {
-		if rejectExisting {
-			existing, loadErr := clientcmd.LoadFromFile(configFile)
-			if loadErr != nil {
-				return loadErr
-			}
-
-			if err := namespaceConflictingKubeconfigEntries(&config, existing); err != nil {
-				return err
-			}
-		}
-
-		data, mergeErr := os.ReadFile(configFile) //nolint:gosec // Backend-selected kubeconfig path.
-		if mergeErr != nil {
-			return mergeErr
-		}
-		merged, mergeErr := mergeWithExisting(config, data, configFile)
-		if mergeErr != nil {
-			return mergeErr
-		}
-
-		config = *merged
-	}
-
-	return clientcmd.WriteToFile(config, configFile)
 }
