@@ -61,7 +61,9 @@ interface ReplicatedJob {
 
 /** Props for {@link CreateJobSetForm}. */
 export interface CreateJobSetFormProps {
+  /** The JobSet draft being edited. */
   resource?: JobSetDraft;
+  /** Called with the updated draft after every edit. */
   onChange: (resource: JobSetDraft) => void;
   /** Called when required-field validity changes. */
   onValidChange?: (valid: boolean) => void;
@@ -71,6 +73,9 @@ export interface CreateJobSetFormProps {
 const RESTART_POLICIES = ['Never', 'OnFailure'];
 
 const POD_SPEC_PATH = 'template.spec.template.spec';
+
+/** Replicated job names end up in Job and pod names, so they must be DNS labels. */
+const REPLICATED_JOB_NAME = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 let replicatedJobIdCounter = 0;
 const nextReplicatedJobId = () => `rj-${++replicatedJobIdCounter}`;
@@ -86,9 +91,9 @@ function newReplicatedJob(): ReplicatedJob {
   return { ..._.cloneDeep(JobSet.getBaseObject().spec.replicatedJobs[0]), name: '' };
 }
 
-/** Check that every replicated job has a unique name, valid containers and a
- *  Job restart policy. Names must be unique because the API keys the list by
- *  name. */
+/** Check that every replicated job has a unique DNS label name, valid
+ *  containers and a Job restart policy. Names must be unique because the API
+ *  keys the list by name. */
 export function areReplicatedJobsValid(value: unknown): boolean {
   if (!Array.isArray(value) || value.length === 0) {
     return false;
@@ -97,7 +102,11 @@ export function areReplicatedJobsValid(value: unknown): boolean {
   return value.every(raw => {
     const job = toReplicatedJob(raw);
     const podSpec = job.template?.spec?.template?.spec;
-    if (typeof job.name !== 'string' || job.name.trim() === '' || names.has(job.name)) {
+    if (
+      typeof job.name !== 'string' ||
+      !REPLICATED_JOB_NAME.test(job.name) ||
+      names.has(job.name)
+    ) {
       return false;
     }
     names.add(job.name);
@@ -191,6 +200,7 @@ function ReplicatedJobsEditor(props: {
         const jobLabel = t('translation|Replicated Job {{ index }}', { index: index + 1 });
         const podSpec = job.template?.spec?.template?.spec;
         const isDuplicateName = !!job.name && nameCounts[job.name] > 1;
+        const isNameMalformed = !!job.name && !REPLICATED_JOB_NAME.test(job.name);
         const restartPolicy = podSpec?.restartPolicy;
         const isRestartPolicyInvalid =
           restartPolicy !== undefined && !RESTART_POLICIES.includes(restartPolicy);
@@ -233,9 +243,13 @@ function ReplicatedJobsEditor(props: {
                 value={job.name ?? ''}
                 onChange={e => setJobPath(index, 'name', e.target.value)}
                 required
-                error={isDuplicateName}
+                error={isDuplicateName || isNameMalformed}
                 helperText={
-                  isDuplicateName
+                  isNameMalformed
+                    ? t(
+                        'translation|Use up to 63 lowercase letters, numbers and hyphens, starting and ending with a letter or number.'
+                      )
+                    : isDuplicateName
                     ? t('translation|Replicated job names must be unique.')
                     : undefined
                 }

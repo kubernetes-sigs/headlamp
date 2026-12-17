@@ -62,11 +62,21 @@ describe('areReplicatedJobsValid', () => {
     expect(areReplicatedJobsValid([replicatedJob('leader'), replicatedJob('workers')])).toBe(true);
   });
 
+  it('accepts DNS label names up to 63 characters', () => {
+    expect(
+      areReplicatedJobsValid([replicatedJob('0-worker-1'), replicatedJob('a'.repeat(63))])
+    ).toBe(true);
+  });
+
   it.each([
     ['no replicated jobs', []],
     ['a non-list value', 'workers'],
     ['a null entry', [null]],
     ['an unnamed job', [replicatedJob('  ')]],
+    ['an uppercase name', [replicatedJob('Workers')]],
+    ['a name with an underscore', [replicatedJob('my_workers')]],
+    ['a name ending in a hyphen', [replicatedJob('workers-')]],
+    ['a name over 63 characters', [replicatedJob('a'.repeat(64))]],
     ['duplicate job names', [replicatedJob('workers'), replicatedJob('workers')]],
     ['a container without an image', [replicatedJob('workers', '')]],
     ['an Always restart policy', [replicatedJob('workers', 'busybox:1.36', 'Always')]],
@@ -157,6 +167,38 @@ describe('CreateJobSetForm', () => {
       expect(name).toHaveAttribute('aria-invalid', 'true');
       expect(name).toHaveAccessibleDescription('Replicated job names must be unique.');
     }
+  });
+
+  it('explains a replicated job name that is not a DNS label', () => {
+    const { getByRole } = renderForm(jobSet([replicatedJob('Workers')]));
+    const name = getByRole('textbox', { name: 'Replicated Job 1 Name' });
+
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription(
+      'Use up to 63 lowercase letters, numbers and hyphens, starting and ending with a letter or number.'
+    );
+  });
+
+  it('keeps each command with its job when YAML removes an earlier job', () => {
+    const withCommand = (name: string, command: string[]) => {
+      const job = replicatedJob(name);
+      (job.template.spec.template.spec.containers[0] as any).command = command;
+      return job;
+    };
+    const commands = () =>
+      getAllByRole('textbox', { name: 'Container command' }).map(
+        el => (el as HTMLInputElement).value
+      );
+    const { getAllByRole, rerender } = renderForm(
+      jobSet([withCommand('leader', ['lead']), withCommand('workers', ['work'])])
+    );
+    expect(commands()).toEqual(['["lead"]', '["work"]']);
+
+    rerender(
+      <CreateJobSetForm resource={jobSet([withCommand('workers', ['work'])])} onChange={vi.fn()} />
+    );
+
+    expect(commands()).toEqual(['["work"]']);
   });
 
   it('explains a restart policy that Job pods cannot use', () => {

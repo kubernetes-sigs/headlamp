@@ -1019,6 +1019,7 @@
   "Replicated Job {{ index }}": "",
   "Remove replicated job {{ name }}": "",
   "Replicated job names must be unique.": "",
+  "Use up to 63 lowercase letters, numbers and hyphens, starting and ending with a letter or number.": "",
   "New Replicated Job": "",
   "Replicated Jobs": "",
   "Group Size": "Taille du groupe",
