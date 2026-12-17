@@ -22,14 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync/atomic"
-	"testing"
-
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/config"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -39,6 +31,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
 )
 
 func TestLoadDynamicContextsDoesNotReplaceTrustedContext(t *testing.T) {
@@ -1351,6 +1351,21 @@ func TestContextAuthType(t *testing.T) {
 			assert.Equal(t, tt.expected, tt.context.AuthType())
 		})
 	}
+}
+
+// writeRelativePKIFixture creates a kubeconfig with relative certificate paths
+// under dir/pki/, matching the layout reported in issue #2413.
+func fixtureKubeconfigParent(t *testing.T, path string) string {
+	t.Helper()
+
+	if runtime.GOOS == "darwin" {
+		resolved, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+
+		return resolved
+	}
+
+	return path
 }
 
 // writeRelativePKIFixture creates a kubeconfig with relative certificate paths

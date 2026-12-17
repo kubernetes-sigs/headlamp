@@ -1518,15 +1518,52 @@ func LoadContextsFromBase64String(kubeConfig string, source int) ([]Context, []C
 	return loadContextsFromData(kubeConfigByte, source, skipProxySetup, "")
 }
 
-// LoadContextsFromMultipleFiles loads contexts from the given kubeconfig files.
-func LoadContextsFromMultipleFiles(kubeConfigs string, source int) ([]Context, []ContextLoadError, error) {
+// LoadContextsFromMultipleFiles loads contexts from kubeconfig files.
+// Use FilePolicy.LoadContextsFromMultipleFiles to reject administrator paths
+// that overlap Headlamp-managed persistence.
+func LoadContextsFromMultipleFiles(
+	kubeConfigs string, source int,
+) ([]Context, []ContextLoadError, error) {
+	return NewFilePolicy().LoadContextsFromMultipleFiles(kubeConfigs, source)
+}
+
+// LoadContextsFromMultipleFiles reads each configured path through p and
+// returns valid contexts plus per-path overlap/load errors. Fatal read or parse
+// errors stop loading and are returned separately.
+func (p *FilePolicy) LoadContextsFromMultipleFiles(
+	kubeConfigs string, source int,
+) ([]Context, []ContextLoadError, error) {
+	return p.loadContextsFromPaths(splitKubeConfigPath(kubeConfigs), source)
+}
+
+// LoadContextsFromFile loads one literal path through p, without path-list parsing.
+func (p *FilePolicy) LoadContextsFromFile(path string, source int) ([]Context, []ContextLoadError, error) {
+	return p.loadContextsFromPaths([]string{path}, source)
+}
+
+func (p *FilePolicy) loadContextsFromPaths(
+	paths []string, source int,
+) ([]Context, []ContextLoadError, error) {
 	var contexts []Context
 
 	var contextErrors []ContextLoadError
 
-	kubeConfigPaths := splitKubeConfigPath(kubeConfigs)
-	for _, kubeConfigPath := range kubeConfigPaths {
-		kubeConfigContexts, errs, err := LoadContextsFromFile(kubeConfigPath, source)
+	for _, kubeConfigPath := range paths {
+		data, fileSource, err := p.ReadFile(kubeConfigPath, source)
+		if err != nil {
+			if errors.Is(err, ErrPersistenceOverlap) {
+				contextErrors = append(contextErrors, ContextLoadError{
+					ContextName: kubeConfigPath,
+					Error:       err,
+				})
+
+				continue
+			}
+
+			return nil, nil, err
+		}
+
+		kubeConfigContexts, errs, err := loadContextsFromFileData(data, kubeConfigPath, fileSource)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1695,6 +1732,8 @@ func processContext(
 	if err != nil {
 		errs = append(errs, err)
 		context = failedContextDefinition(contextName, singleConfig, source, kubeConfigPath)
+	} else if kubeConfigPath != "" {
+		context.KubeConfigPath = kubeConfigPath
 	}
 
 	return context, errors.Join(errs...)
@@ -1793,15 +1832,43 @@ func resolveKubeconfigPaths(config *api.Config, kubeConfigPath string) error {
 		return nil
 	}
 
-	absPath, err := filepath.Abs(kubeConfigPath)
+	absPath, err := absolutePathWithoutCleaning(kubeConfigPath)
 	if err != nil {
 		return fmt.Errorf("could not determine absolute path of kubeconfig %q: %w", kubeConfigPath, err)
 	}
 
-	// ResolveLocalPaths resolves each relative path against filepath.Dir of
-	// that stanza's LocationOfOrigin and skips stanzas where it is empty.
-	// clientcmd.Load (used above) never sets LocationOfOrigin, so assign the
-	// source kubeconfig path here first — matching LoadFromFile.
+	parent, base := splitParentPathWithoutCleaning(absPath)
+	if parent, err = resolvedKubeconfigParent(parent); err != nil {
+		return fmt.Errorf("could not resolve directory of kubeconfig %q: %w", kubeConfigPath, err)
+	}
+
+	// ResolveLocalPaths cleans LocationOfOrigin's directory. Give it the
+	// resolved parent, but restore the raw absolute origin after resolving paths.
+	origin := joinPathWithoutCleaning(parent, base)
+	for _, cluster := range config.Clusters {
+		cluster.LocationOfOrigin = origin
+		if err := resolveSymlinkParentReference(parent, &cluster.CertificateAuthority); err != nil {
+			return err
+		}
+	}
+
+	for _, authInfo := range config.AuthInfos {
+		authInfo.LocationOfOrigin = origin
+		for _, path := range clientcmd.GetAuthInfoFileReferences(authInfo) {
+			if err := resolveSymlinkParentReference(parent, path); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, ctx := range config.Contexts {
+		ctx.LocationOfOrigin = origin
+	}
+
+	if err := clientcmd.ResolveLocalPaths(config); err != nil {
+		return fmt.Errorf("resolving relative paths in kubeconfig %q: %w", absPath, err)
+	}
+
 	for _, cluster := range config.Clusters {
 		cluster.LocationOfOrigin = absPath
 	}
@@ -1814,8 +1881,36 @@ func resolveKubeconfigPaths(config *api.Config, kubeConfigPath string) error {
 		ctx.LocationOfOrigin = absPath
 	}
 
-	if err := clientcmd.ResolveLocalPaths(config); err != nil {
-		return fmt.Errorf("resolving relative paths in kubeconfig %q: %w", absPath, err)
+	return nil
+}
+
+// resolvedKubeconfigParent resolves symlinked parents without canonicalizing
+// ordinary paths, whose original spelling is part of the configured origin.
+func resolvedKubeconfigParent(parent string) (string, error) {
+	if hasSymlinkParentTraversal(parent) || hasSymlinkComponent(parent) {
+		return resolveExistingAncestor(parent)
+	}
+
+	return filepath.Clean(parent), nil
+}
+
+// resolveSymlinkParentReference avoids cleaning symlink-sensitive components
+// in a relative reference before client-go resolves the remaining paths.
+func resolveSymlinkParentReference(parent string, path *string) error {
+	if *path == "" || filepath.IsAbs(*path) {
+		return nil
+	}
+
+	raw := joinPathWithoutCleaning(parent, *path)
+	if !hasSymlinkParentTraversal(raw) {
+		return nil
+	}
+
+	referenceParent, base := splitParentPathWithoutCleaning(raw)
+	if resolved, err := resolveExistingAncestor(referenceParent); err != nil {
+		return fmt.Errorf("resolving relative kubeconfig reference %q: %w", *path, err)
+	} else {
+		*path = joinPathWithoutCleaning(resolved, base)
 	}
 
 	return nil
@@ -2450,17 +2545,84 @@ func SkipKubeContextInCommaSeparatedString(blackKubeContextNameStr string) shoul
 	}
 }
 
-// LoadAndStoreKubeConfigs loads contexts from the given kubeconfig files and
-// stores them in the given context store.
-// It stores the valid contexts and returns the errors if any.
+// LoadAndStoreKubeConfigs loads contexts from kubeconfig files and stores
+// the valid contexts, returning any errors encountered.
+// Use FilePolicy.LoadAndStoreKubeConfigs to reject administrator paths
+// overlapping Headlamp-managed persistence.
 // Note: No need to remove contexts from the store, since
 // adding a context with the same name will overwrite the old one.
 func LoadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) error {
+	return NewFilePolicy().LoadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
+}
+
+// LoadAndStoreKubeConfigs loads kubeconfigs through this policy under the
+// shared locks and stores valid, non-ignored contexts. It returns joined load,
+// parse, and store errors.
+func (p *FilePolicy) LoadAndStoreKubeConfigs(
+	kubeConfigStore ContextStore, kubeConfigs string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
 	return withKubeConfigLocks(kubeConfigs, func() error {
-		return loadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
+		return withManagedKubeConfigReadLocks(kubeConfigs, source, func() error {
+			return p.loadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
+		})
 	})
+}
+
+// loadAndStoreKubeConfigs implements policy-aware loading after locks are held.
+func (p *FilePolicy) loadAndStoreKubeConfigs(
+	kubeConfigStore ContextStore, kubeConfigs string, source int,
+	ignoreFunc shouldBeSkippedFunc,
+) error {
+	var errs []error
+
+	kubeConfigContexts, contextErrors, err := p.LoadContextsFromMultipleFiles(kubeConfigs, source)
+	if err != nil {
+		return fmt.Errorf("error loading kubeconfig files: %w", err)
+	}
+
+	// if pass the shouldBeSkippedFunc=nil, it works like before
+	_ignoreFunc := ignoreFunc
+	if _ignoreFunc == nil {
+		_ignoreFunc = AllowAllKubeContext
+	}
+
+	dynamicContexts := []*Context{}
+
+	for _, kubeConfigContext := range kubeConfigContexts {
+		if _ignoreFunc(kubeConfigContext) {
+			continue
+		}
+
+		kubeConfigContext := kubeConfigContext
+
+		if source == DynamicCluster {
+			dynamicContexts = append(dynamicContexts, &kubeConfigContext)
+			continue
+		}
+
+		err := kubeConfigStore.AddContext(&kubeConfigContext)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if source == DynamicCluster {
+		for _, dynamicContext := range dynamicContexts {
+			if err := kubeConfigStore.AddContextsIfAbsent(
+				[]*Context{dynamicContext},
+			); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+
+	for _, contextError := range contextErrors {
+		errs = append(errs, fmt.Errorf("error in context %s: %w", contextError.ContextName, contextError.Error))
+	}
+
+	return errors.Join(errs...)
 }
 
 // MakeDNSFriendly converts a string to a DNS-friendly format.
