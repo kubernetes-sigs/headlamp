@@ -45,19 +45,7 @@ export interface PortForwardRequest {
 }
 
 /**
- * Starts a portforward with the given details.
- *
- * @param cluster - The cluster to portforward for.
- * @param namespace - The namespace to portforward for.
- * @param podname - The pod to portforward for.
- * @param containerPort - The container port to portforward for.
- * @param service - The service to portforward for.
- * @param serviceNamespace - The service namespace to portforward for.
- * @param port - The port to portforward for.
- * @param id - The id to portforward for.
- *
- * @returns The response from the API.
- * @throws {Error} if the request fails.
+ * Parses a port-forward API response, rejecting non-OK JSON or text error responses.
  */
 async function parsePortForwardResponse<T>(response: Response, fallbackError: string): Promise<T> {
   const contentType = response.headers.get('content-type');
@@ -85,6 +73,21 @@ async function parsePortForwardResponse<T>(response: Response, fallbackError: st
   }
 }
 
+/**
+ * Starts a portforward with the given details.
+ *
+ * @param cluster - The cluster to portforward for.
+ * @param namespace - The namespace to portforward for.
+ * @param podname - The pod to portforward for.
+ * @param containerPort - The container port to portforward for.
+ * @param service - The service to portforward for.
+ * @param serviceNamespace - The service namespace to portforward for.
+ * @param port - The port to portforward for.
+ * @param id - The id to portforward for.
+ *
+ * @returns The response from the API.
+ * @throws {Error} if the request fails.
+ */
 export async function startPortForward(
   cluster: string,
   namespace: string,
