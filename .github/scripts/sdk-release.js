@@ -20,7 +20,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const packageName = '@kinvolk/headlamp-plugin';
+const canonicalRegistryOrigin = 'https://registry.npmjs.org';
 const repository = 'https://github.com/kubernetes-sigs/headlamp.git';
+const sha512IntegrityPattern = /^sha512-[A-Za-z0-9+/]{86}==$/;
 
 function validateAvailability(metadata, version, tag, semver) {
   assert.ok(semver.valid(version), 'SDK version must be valid semver');
@@ -77,6 +79,74 @@ function inspectPackage(manifest, version, tag, records, directory) {
     );
   }
   return { version, filename: record.filename, integrity };
+}
+
+function prepareVerification(metadata, version, integrity, directory) {
+  assert.ok(
+    typeof version === 'string' && version.length > 0 && !/[\s/\\?#%]/.test(version),
+    'An exact SDK version is required'
+  );
+  assert.ok(
+    typeof integrity === 'string' && sha512IntegrityPattern.test(integrity),
+    'Expected SHA-512 SDK integrity digest'
+  );
+  assert.ok(
+    typeof directory === 'string' && directory.length > 0,
+    'Verification directory is required'
+  );
+  const dist = metadata?.dist;
+  assert.ok(dist && typeof dist === 'object', 'Published SDK dist metadata is required');
+  assert.equal(dist.integrity, integrity, 'Published SDK integrity mismatch');
+  assert.equal(typeof dist.tarball, 'string', 'Published SDK tarball URL is required');
+  const tarballUrl = new URL(dist.tarball);
+  assert.equal(
+    tarballUrl.origin,
+    canonicalRegistryOrigin,
+    'Published SDK tarball must come from the canonical npm registry'
+  );
+  assert.equal(tarballUrl.username, '', 'Published SDK tarball URL must not include credentials');
+  assert.equal(tarballUrl.password, '', 'Published SDK tarball URL must not include credentials');
+  const expectedPathname = `/${packageName}/-/headlamp-plugin-${version}.tgz`;
+  assert.equal(
+    tarballUrl.pathname,
+    expectedPathname,
+    'Published SDK tarball path does not match expected package and version'
+  );
+  assert.equal(tarballUrl.search, '', 'Published SDK tarball URL must not include query parameters');
+  assert.equal(tarballUrl.hash, '', 'Published SDK tarball URL must not include a fragment');
+  assert.equal(
+    tarballUrl.href,
+    `${canonicalRegistryOrigin}${expectedPathname}`,
+    'Published SDK tarball URL must match canonical registry path'
+  );
+
+  const dependencies = { [packageName]: version };
+  const pkg = {
+    name: 'sdk-verify',
+    version: '1.0.0',
+    private: true,
+    dependencies,
+  };
+  const lock = {
+    name: 'sdk-verify',
+    version: '1.0.0',
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': {
+        name: 'sdk-verify',
+        version: '1.0.0',
+        dependencies,
+      },
+      [`node_modules/${packageName}`]: {
+        version,
+        resolved: tarballUrl.href,
+        integrity,
+      },
+    },
+  };
+  fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+  fs.writeFileSync(path.join(directory, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
 }
 
 function verifyProvenance(report, version, commit) {
@@ -149,6 +219,13 @@ async function main() {
           '\n```\n'
       );
     }
+  } else if (mode === 'prepare-verify') {
+    prepareVerification(
+      JSON.parse(fs.readFileSync(process.argv[3], 'utf8')),
+      version,
+      process.env.SDK_INTEGRITY,
+      process.argv[4]
+    );
   } else if (mode === 'verify') {
     verifyProvenance(
       JSON.parse(fs.readFileSync(process.argv[3], 'utf8')),
@@ -157,7 +234,7 @@ async function main() {
     );
   } else {
     throw new Error(
-      'Usage: sdk-release.js validate | preflight | package PACK_JSON DIRECTORY | verify AUDIT_JSON'
+      'Usage: sdk-release.js validate | preflight | package PACK_JSON DIRECTORY | prepare-verify DIST_JSON DIRECTORY | verify AUDIT_JSON'
     );
   }
 }
@@ -167,4 +244,10 @@ if (require.main === module)
     console.error(error);
     process.exitCode = 1;
   });
-module.exports = { validate, validateAvailability, inspectPackage, verifyProvenance };
+module.exports = {
+  validate,
+  validateAvailability,
+  inspectPackage,
+  prepareVerification,
+  verifyProvenance,
+};

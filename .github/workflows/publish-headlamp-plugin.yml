@@ -166,14 +166,14 @@ jobs:
       - name: Verify registry signatures and npm provenance
         env:
           SDK_VERSION: ${{ needs.build.outputs.version }}
+          SDK_INTEGRITY: ${{ needs.build.outputs.integrity }}
         run: |
           verification_dir=$(mktemp -d)
           trap 'rm -rf "$verification_dir"' EXIT
+          node .github/scripts/sdk-release.js prepare-verify published-dist.json "$verification_dir"
           (
             cd "$verification_dir"
-            npm init --yes
-            npm install "@kinvolk/headlamp-plugin@$SDK_VERSION" --ignore-scripts \
-              --no-audit --no-fund --registry=https://registry.npmjs.org
+            npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
             npm audit signatures --json --include-attestations \
               --registry=https://registry.npmjs.org > verified-signatures.json
           )
