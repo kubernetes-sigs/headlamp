@@ -15,9 +15,14 @@
  */
 
 import { useTheme } from '@mui/material/styles';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as XTerminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
+import type { Terminal as XTerminal } from '@xterm/xterm';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  getLoadedXtermCore,
+  loadXtermCore,
+  XtermCoreModules,
+} from '../../components/common/loadXterm';
 import { getXtermTheme } from '../../components/common/xtermTheme';
 
 const encoder = new TextEncoder();
@@ -298,90 +303,109 @@ export function useTerminalStream(options: TerminalStreamOptions) {
       streamRef.current?.cancel();
     }
 
-    const { detectOS, xtermOptions, xtermTheme } = creationOptionsRef.current;
-    const isWindows =
-      detectOS && ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
-
-    // A new connection starts with new decoders, so nothing carries over from the last one.
-    decodersRef.current = {};
-
-    const defaultOptions = {
-      cursorBlink: true,
-      cursorStyle: 'underline' as const,
-      scrollback: 10000,
-      rows: 30,
-      windowsMode: isWindows,
-      allowProposedApi: true,
-      theme: xtermTheme,
-    };
-
-    const xtermc: XTerminalConnected = {
-      xterm: new XTerminal({
-        ...defaultOptions,
-        ...xtermOptions,
-      }),
-      connected: false,
-      reconnectOnEnter: false,
-    };
-    xtermRef.current = xtermc;
     // Set once this terminal is closed or replaced. Its stream can still call back after that,
     // for example from a retry it had already scheduled, and those calls must not reach the
     // terminal and decoders that replaced it.
     let retired = false;
-
-    fitAddonRef.current = new FitAddon();
-    xtermc.xterm.loadAddon(fitAddonRef.current);
-
-    // Open the terminal before connecting, so what connectStream writes while it works, like
-    // the debug container being created, shows up then and not only once it has connected.
-    setupTerminal(containerRef, xtermc.xterm, fitAddonRef.current);
-
-    (async function () {
-      const { stream, initialMessage } = await callbacksRef.current.connectStream(
-        (items: ArrayBuffer) => {
-          if (!retired) {
-            onData(xtermc, items);
-          }
-        },
-        // The stream can reconnect by itself, so each of its connections ends the output of the
-        // last one and starts new decoders.
-        () => {
-          if (!retired) {
-            flushDecoders(decodersRef.current, xtermc.xterm);
-            decodersRef.current = {};
-          }
-        }
-      );
-
-      if (retired) {
-        // The terminal was closed while this connected, so nothing else will cancel the stream.
-        stream?.cancel();
-        return;
-      }
-
-      if (initialMessage) {
-        xtermc.xterm.writeln(initialMessage);
-      }
-
-      streamRef.current = stream;
-    })();
+    let resizeAttached = false;
+    let resizeObserver: ResizeObserver | null = null;
 
     const resizeHandler = () => {
       fitAddonRef.current?.fit();
     };
 
-    window.addEventListener('resize', resizeHandler);
-    // The terminal's element can change size while the browser window doesn't, for example
-    // when the sidebar shrinks, so fit the terminal to it then too.
-    const resizeObserver =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeHandler);
-    resizeObserver?.observe(containerRef);
+    const startTerminal = ({ Terminal: XTerminal, FitAddon }: XtermCoreModules) => {
+      if (retired) {
+        return;
+      }
+
+      const { detectOS, xtermOptions, xtermTheme } = creationOptionsRef.current;
+      const isWindows =
+        detectOS && ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
+
+      // A new connection starts with new decoders, so nothing carries over from the last one.
+      decodersRef.current = {};
+
+      const defaultOptions = {
+        cursorBlink: true,
+        cursorStyle: 'underline' as const,
+        scrollback: 10000,
+        rows: 30,
+        windowsMode: isWindows,
+        allowProposedApi: true,
+        theme: xtermTheme,
+      };
+
+      const xtermc: XTerminalConnected = {
+        xterm: new XTerminal({
+          ...defaultOptions,
+          ...xtermOptions,
+        }),
+        connected: false,
+        reconnectOnEnter: false,
+      };
+      xtermRef.current = xtermc;
+
+      fitAddonRef.current = new FitAddon();
+      xtermc.xterm.loadAddon(fitAddonRef.current);
+
+      // Open the terminal before connecting, so what connectStream writes while it works, like
+      // the debug container being created, shows up then and not only once it has connected.
+      setupTerminal(containerRef, xtermc.xterm, fitAddonRef.current);
+
+      window.addEventListener('resize', resizeHandler);
+      resizeAttached = true;
+      // The terminal's element can change size while the browser window doesn't, for example
+      // when the sidebar shrinks, so fit the terminal to it then too.
+      resizeObserver =
+        typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeHandler);
+      resizeObserver?.observe(containerRef);
+
+      (async function () {
+        const { stream, initialMessage } = await callbacksRef.current.connectStream(
+          (items: ArrayBuffer) => {
+            if (!retired) {
+              onData(xtermc, items);
+            }
+          },
+          // The stream can reconnect by itself, so each of its connections ends the output of the
+          // last one and starts new decoders.
+          () => {
+            if (!retired) {
+              flushDecoders(decodersRef.current, xtermc.xterm);
+              decodersRef.current = {};
+            }
+          }
+        );
+
+        if (retired) {
+          // The terminal was closed while this connected, so nothing else will cancel the stream.
+          stream?.cancel();
+          return;
+        }
+
+        if (initialMessage) {
+          xtermc.xterm.writeln(initialMessage);
+        }
+
+        streamRef.current = stream;
+      })();
+    };
+
+    const loaded = getLoadedXtermCore();
+    if (loaded) {
+      startTerminal(loaded);
+    } else {
+      loadXtermCore().then(startTerminal);
+    }
 
     return function cleanup() {
       retired = true;
       xtermRef.current?.xterm.dispose();
       streamRef.current?.cancel();
-      window.removeEventListener('resize', resizeHandler);
+      if (resizeAttached) {
+        window.removeEventListener('resize', resizeHandler);
+      }
       resizeObserver?.disconnect();
     };
   }, [containerRef, enabled, send, onData, setupTerminal]);

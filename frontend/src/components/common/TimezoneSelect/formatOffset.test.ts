@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import spacetime from 'spacetime';
 import { describe, expect, it } from 'vitest';
-import { formatOffset } from './formatOffset';
+import { formatOffset, getTimezoneOffsetHours } from './formatOffset';
 
 describe('formatOffset', () => {
   it.each([
@@ -35,11 +34,12 @@ describe('formatOffset', () => {
 
   // None of these zones has daylight saving time, so their offset is the same all year.
   it.each([
+    ['UTC', '+0'],
     ['Asia/Tokyo', '+9'],
     ['Asia/Kolkata', '+5:30'],
     ['Asia/Kathmandu', '+5:45'],
     ['Pacific/Marquesas', '-9:30'],
-  ])('formats the offset spacetime gives for %s as %s', (name, label) => {
-    expect(formatOffset(spacetime.now(name).timezone().current.offset)).toBe(label);
+  ])('formats the Intl offset for %s as %s', (name, label) => {
+    expect(formatOffset(getTimezoneOffsetHours(name))).toBe(label);
   });
 });

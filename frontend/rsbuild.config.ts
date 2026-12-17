@@ -18,6 +18,11 @@ import { defineConfig, type RsbuildPlugin } from '@rsbuild/core';
 import { pluginNodePolyfill } from '@rsbuild/plugin-node-polyfill';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
+import { fileURLToPath } from 'url';
+
+const lazyDatePickersPath = fileURLToPath(
+  new URL('./src/components/common/Table/lazyDatePickers.tsx', import.meta.url)
+);
 
 // Dynamically inject REACT_APP_ environment variables
 const reactAppEnvVars = Object.entries(process.env)
@@ -160,6 +165,13 @@ export default defineConfig({
   },
   tools: {
     rspack: {
+      resolve: {
+        alias: {
+          '@mui/x-date-pickers/DatePicker$': lazyDatePickersPath,
+          '@mui/x-date-pickers/DateTimePicker$': lazyDatePickersPath,
+          '@mui/x-date-pickers/TimePicker$': lazyDatePickersPath,
+        },
+      },
       module: {
         rules: [
           {
@@ -183,9 +195,9 @@ export default defineConfig({
               chunks: 'all',
             },
             vendorXterm: {
-              test: /[\\/]node_modules[\\/]xterm[\\/]/,
+              test: /[\\/]node_modules[\\/]@xterm[\\/]/,
               name: 'vendor-xterm',
-              chunks: 'all',
+              chunks: 'async',
             },
             vendorRecharts: {
               test: /[\\/]node_modules[\\/]recharts[\\/]/,

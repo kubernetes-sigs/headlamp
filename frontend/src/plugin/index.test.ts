@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
+import { loader } from '@monaco-editor/react';
 import {
   applyPluginPriority,
   beforePluginStartupDeadline,
   fetchAndExecutePlugins,
   initializePlugins,
   loadMonacoEditorForPlugins,
+  loadMuiLabForPlugins,
   permissionSecretsFromApp,
 } from './index';
 import { PluginInfo } from './pluginsSlice';
@@ -310,16 +312,19 @@ describe('monaco-editor for plugins', () => {
   const originalPlugins = window.plugins;
   const originalMonacoEditor = window.pluginLib.MonacoEditor;
   const monacoEditor = { editor: { create: () => {} } };
+  let loaderConfigSpy: ReturnType<typeof vi.spyOn>;
+  let loaderInitSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    // Importing the real module can take longer than the test timeout in CI.
-    vi.doMock('monaco-editor', () => monacoEditor);
+    loaderConfigSpy = vi.spyOn(loader, 'config').mockImplementation(() => {});
+    loaderInitSpy = vi
+      .spyOn(loader, 'init')
+      .mockResolvedValue(monacoEditor as unknown as Awaited<ReturnType<typeof loader.init>>);
   });
 
   afterEach(() => {
     window.pluginLib.MonacoEditor = originalMonacoEditor;
     window.plugins = originalPlugins;
-    vi.doUnmock('monaco-editor');
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -360,12 +365,20 @@ describe('monaco-editor for plugins', () => {
     return report;
   }
 
-  it('loads it before running a plugin that uses it', async () => {
+  it('loads it via local assets/vs before running a plugin that uses it', async () => {
     const report = stubPlugins('report(typeof pluginLib.MonacoEditor.editor.create);');
 
     await fetchAndExecutePlugins([], vi.fn(), vi.fn());
 
     expect(report).toHaveBeenCalledWith('function');
+    expect(loaderConfigSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paths: { vs: expect.stringMatching(/\/assets\/vs$/) },
+      })
+    );
+    expect(loaderConfigSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      loaderInitSpy.mock.invocationCallOrder[0]
+    );
   });
 
   it.each([
@@ -388,11 +401,14 @@ describe('monaco-editor for plugins', () => {
     await loadMonacoEditorForPlugins([source], Date.now() + 30000);
 
     expect(window.pluginLib.MonacoEditor).toBeUndefined();
+    expect(loaderInitSpy).not.toHaveBeenCalled();
   });
 
   it('leaves time to initialize other plugins when it stalls', async () => {
     vi.useFakeTimers();
-    vi.doMock('monaco-editor', () => new Promise(() => {}));
+    loaderInitSpy.mockReturnValue(
+      new Promise(() => {}) as unknown as ReturnType<typeof loader.init>
+    );
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const report = stubPlugins(
       'report(typeof pluginLib.MonacoEditor);',
@@ -404,6 +420,56 @@ describe('monaco-editor for plugins', () => {
 
     await expect(loading).resolves.toBeUndefined();
     expect(report).toHaveBeenCalledWith('initialized');
+  });
+});
+
+describe('@mui/lab for plugins', () => {
+  const originalMuiLab = window.pluginLib.MuiLab;
+  const muiLab = { LoadingButton: () => null };
+
+  beforeEach(() => {
+    window.pluginLib.MuiLab = undefined;
+    vi.doMock('@mui/lab', () => muiLab);
+  });
+
+  afterEach(() => {
+    window.pluginLib.MuiLab = originalMuiLab;
+    vi.doUnmock('@mui/lab');
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { access: 'dot notation', source: 'pluginLib.MuiLab' },
+    { access: 'optional chaining', source: 'pluginLib?.MuiLab' },
+    { access: 'bracket notation', source: "pluginLib['MuiLab']" },
+    { access: 'an alias of pluginLib', source: 'const lib = window.pluginLib; lib.MuiLab' },
+  ])('loads it for a plugin that reads it with $access', async ({ source }) => {
+    await loadMuiLabForPlugins([source], Date.now() + 30000);
+
+    expect(window.pluginLib.MuiLab?.LoadingButton).toBe(muiLab.LoadingButton);
+  });
+
+  it('does not load it for a plugin that does not read MuiLab', async () => {
+    await loadMuiLabForPlugins(['const MuiLab = pluginLib.MuiMaterial;'], Date.now() + 30000);
+
+    expect(window.pluginLib.MuiLab).toBeUndefined();
+  });
+
+  it('logs and resolves when loading @mui/lab stalls past half the deadline', async () => {
+    vi.useFakeTimers();
+    vi.doMock('@mui/lab', () => new Promise(() => {}));
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const loading = loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 10000);
+    await vi.advanceTimersByTimeAsync(10000);
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(window.pluginLib.MuiLab).toBeUndefined();
+    expect(logError).toHaveBeenCalledWith(
+      'Failed to load @mui/lab for plugins:',
+      expect.any(Error)
+    );
   });
 });
 

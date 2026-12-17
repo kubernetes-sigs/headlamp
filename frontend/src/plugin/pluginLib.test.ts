@@ -14,15 +14,24 @@
  * limitations under the License.
  */
 
-// Imported up front so loading it below doesn't count against the test timeout.
-import 'monaco-editor';
-import { describe, expect, it } from 'vitest';
-import { loadMonacoEditorForPlugins } from './index'; // this import will init window.pluginLib
+import { loader } from '@monaco-editor/react';
+import { describe, expect, it, vi } from 'vitest';
+import { loadMonacoEditorForPlugins, loadMuiLabForPlugins } from './index'; // this import will init window.pluginLib
 
 describe('pluginLib variable', () => {
   it('should stay the same for plugin compatibility', async () => {
-    // Plugins that use MonacoEditor get it loaded before they run.
-    await loadMonacoEditorForPlugins(['pluginLib.MonacoEditor'], Date.now() + 30000);
+    // Plugins that use MonacoEditor or MuiLab get them loaded before they run.
+    const initSpy = vi
+      .spyOn(loader, 'init')
+      .mockResolvedValue({ editor: {} } as unknown as Awaited<ReturnType<typeof loader.init>>);
+    try {
+      await Promise.all([
+        loadMonacoEditorForPlugins(['pluginLib.MonacoEditor'], Date.now() + 30000),
+        loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 30000),
+      ]);
+    } finally {
+      initSpy.mockRestore();
+    }
 
     const externalLibs = [
       'Iconify',

@@ -15,10 +15,15 @@
  */
 
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import svgr from 'vite-plugin-svgr';
+
+const lazyDatePickersPath = fileURLToPath(
+  new URL('./src/components/common/Table/lazyDatePickers.tsx', import.meta.url)
+);
 
 // Use environment variable for backend port, defaulting to 4466
 const backendPort = process.env.HEADLAMP_PORT || '4466';
@@ -33,6 +38,14 @@ const encodedClusterPrefix = `${serverBase}/encoded-clusters/`.replace(
 );
 
 export default defineConfig({
+  resolve: {
+    alias: [
+      {
+        find: /^@mui\/x-date-pickers\/(DatePicker|DateTimePicker|TimePicker)$/,
+        replacement: lazyDatePickersPath,
+      },
+    ],
+  },
   define: {
     global: 'globalThis',
     'import.meta.env.UNDER_TEST': JSON.stringify(underTest),
