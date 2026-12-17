@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"io"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"os"
@@ -105,7 +106,7 @@ func withKubeConfigPathsContext(ctx context.Context, configPaths []string, actio
 			return err
 		}
 
-		configPaths[index] = absolute
+		configPaths[index] = canonicalFilePath(absolute)
 	}
 
 	slices.Sort(configPaths)
@@ -488,6 +489,213 @@ func modifyConfigFile(
 	return nil
 }
 
+func runFileCheck(check func(*os.File) error, file *os.File) error {
+	if check == nil {
+		return nil
+	}
+
+	return check(file)
+}
+
+func checkPathWithOpenedFile(path string, check func(*os.File) error) error {
+	if check == nil {
+		return nil
+	}
+
+	file, err := os.Open(path) //nolint:gosec // Backend-selected kubeconfig path.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	return check(file)
+}
+
+func writeFileAtomically(
+	targetPath string, data []byte, metadata fileMetadata, ops atomicWriteOps, beforeRename func() error,
+) error {
+	_, err := writeFileAtomicallyWithIdentity(
+		targetPath, data, metadata, ops, beforeRename, false,
+	)
+
+	return err
+}
+
+func writeFileAtomicallyWithIdentity(
+	targetPath string, data []byte, metadata fileMetadata, ops atomicWriteOps,
+	beforeRename func() error, noReplace bool,
+) (os.FileInfo, error) {
+	tmpFile, err := ops.createTemp(
+		filepath.Dir(targetPath), ".headlamp-kubeconfig-*.tmp", metadata,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("creating staged kubeconfig: %w", err)
+	}
+
+	tmpPath := tmpFile.Name()
+	closed := false
+	committed := false
+
+	defer func() {
+		if !closed {
+			_ = ops.close(tmpFile)
+		}
+
+		if !committed {
+			_ = ops.remove(tmpPath)
+		}
+
+		_ = ops.cleanupTemp(tmpPath)
+	}()
+
+	if err := ops.secureStaging(tmpFile, tmpPath, metadata); err != nil {
+		return nil, fmt.Errorf("securing staged kubeconfig: %w", err)
+	}
+
+	if err := writeAndSyncTempFile(tmpFile, data, ops); err != nil {
+		return nil, err
+	}
+
+	if err := ops.applyMetadata(tmpFile, metadata); err != nil {
+		return nil, fmt.Errorf("preserving staged kubeconfig metadata: %w", err)
+	}
+
+	if err := syncStagedMetadata(tmpFile, ops); err != nil {
+		return nil, err
+	}
+
+	stagedInfo, err := tmpFile.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("capturing staged kubeconfig identity: %w", err)
+	}
+
+	identityProbe, err := tmpFile.Stat()
+	if err != nil || !os.SameFile(stagedInfo, identityProbe) {
+		return nil, fmt.Errorf("freezing staged kubeconfig identity: %w", err)
+	}
+
+	closed = true
+
+	if err := ops.close(tmpFile); err != nil {
+		return nil, fmt.Errorf("closing staged kubeconfig: %w", err)
+	}
+
+	beforeNamespaceChange := func() error {
+		if err := validateStagingEntry(tmpPath, stagedInfo); err != nil {
+			return err
+		}
+
+		if beforeRename != nil {
+			return beforeRename()
+		}
+
+		return nil
+	}
+
+	if noReplace {
+		if err := ops.install(tmpPath, targetPath, beforeNamespaceChange); err != nil {
+			return nil, fmt.Errorf("installing kubeconfig %q without replacement: %w", targetPath, err)
+		}
+		committed = true
+
+		if err := ops.syncDirectory(filepath.Dir(targetPath)); err != nil {
+			return stagedInfo, errors.Join(
+				ErrKubeconfigCommitted,
+				fmt.Errorf("syncing kubeconfig directory after installation: %w", err),
+			)
+		}
+
+		return stagedInfo, nil
+	}
+
+	var replacementErr error
+	if err := ops.rename(tmpPath, targetPath, beforeNamespaceChange); err != nil {
+		replacementErr = fmt.Errorf("replacing kubeconfig %q: %w", targetPath, err)
+
+		if !confirmedReplacement(targetPath, stagedInfo, err) {
+			if errors.Is(err, ErrKubeconfigCommitted) {
+				committed = true
+
+				return stagedInfo, replacementErr
+			}
+
+			return nil, replacementErr
+		}
+	}
+
+	if err := finalizeFileReplacement(targetPath, stagedInfo, metadata, ops); err != nil {
+		return stagedInfo, errors.Join(
+			replacementErr, ErrKubeconfigCommitted,
+			fmt.Errorf("finalizing kubeconfig replacement: %w", err),
+		)
+	}
+
+	if err := ops.syncDirectory(filepath.Dir(targetPath)); err != nil {
+		return stagedInfo, errors.Join(
+			replacementErr, ErrKubeconfigCommitted,
+			fmt.Errorf("syncing kubeconfig directory after replacement: %w", err),
+		)
+	}
+
+	committed = true
+
+	return stagedInfo, replacementErr
+}
+
+func confirmedReplacement(path string, staged os.FileInfo, err error) bool {
+	if !errors.Is(err, ErrKubeconfigCommitted) || errors.Is(err, ErrKubeconfigPublicationFailed) {
+		return false
+	}
+
+	current, statErr := os.Stat(path)
+
+	return statErr == nil && os.SameFile(current, staged)
+}
+
+func syncStagedMetadata(file *os.File, ops atomicWriteOps) error {
+	if err := ops.sync(file); err != nil {
+		return fmt.Errorf("syncing staged kubeconfig metadata: %w", err)
+	}
+
+	return nil
+}
+
+func validateStagingEntry(path string, expected os.FileInfo) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("checking staged kubeconfig entry: %w", err)
+	}
+
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("staged kubeconfig entry %q became a symlink", path)
+	}
+
+	if !os.SameFile(info, expected) ||
+		info.Size() != expected.Size() ||
+		!info.ModTime().Equal(expected.ModTime()) {
+		return fmt.Errorf("staged kubeconfig entry %q changed during modification", path)
+	}
+
+	return nil
+}
+
+func writeAndSyncTempFile(tmpFile *os.File, data []byte, ops atomicWriteOps) error {
+	n, err := ops.write(tmpFile, data)
+	if err != nil {
+		return fmt.Errorf("writing staged kubeconfig: %w", err)
+	}
+
+	if n != len(data) {
+		return fmt.Errorf("short write to staged kubeconfig: wrote %d of %d bytes: %w", n, len(data), io.ErrShortWrite)
+	}
+
+	if err := ops.sync(tmpFile); err != nil {
+		return fmt.Errorf("syncing staged kubeconfig: %w", err)
+	}
+
+	return nil
+}
+
 func validateFileIdentity(path string, expected os.FileInfo) error {
 	current, err := os.Stat(path)
 	if err != nil {
@@ -498,6 +706,30 @@ func validateFileIdentity(path string, expected os.FileInfo) error {
 		current.Size() != expected.Size() ||
 		!current.ModTime().Equal(expected.ModTime()) {
 		return fmt.Errorf("kubeconfig path %q changed during modification", path)
+	}
+
+	return nil
+}
+
+func validateFileMetadata(path string, expected fileMetadata) error {
+	file, err := os.Open(path) //nolint:gosec // Backend-selected persistence path.
+	if err != nil {
+		return fmt.Errorf("checking kubeconfig access metadata: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("checking kubeconfig access metadata: %w", err)
+	}
+
+	current, err := captureFileMetadata(file, info)
+	if err != nil {
+		return fmt.Errorf("checking kubeconfig access metadata: %w", err)
+	}
+
+	if !equalFileMetadata(current, expected) {
+		return fmt.Errorf("kubeconfig path %q access metadata changed during modification", path)
 	}
 
 	return nil
