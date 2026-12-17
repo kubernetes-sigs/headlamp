@@ -102,6 +102,7 @@ spec:
             # Check if externalSecret is disabled
             - --enable-helm
             - --oidc-client-id-file=
+            - -enable-service-proxy
             - -oidc-client-id-file
             - /etc/oidc/client-id
             - --oidc-client-secret-file=

@@ -5348,6 +5348,120 @@ func TestCacheMiddleware_CacheInvalidation_RealK8s(t *testing.T) {
 		"GET after DELETE should return 404 (cache invalidated)")
 }
 
+func TestServiceProxyConfiguration(t *testing.T) {
+	for _, key := range []string{"HEADLAMP_CONFIG_ENABLE_HELM", "HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+
+	tests := []struct {
+		name     string
+		args     []string
+		helmEnv  string
+		proxyEnv *string
+		enabled  bool
+	}{
+		{name: "off by default"},
+		{name: "follows Helm flag", args: []string{"--enable-helm"}, enabled: true},
+		{name: "follows desktop Helm environment", helmEnv: "true", enabled: true},
+		{name: "enabled independently", args: []string{"--enable-service-proxy"}, enabled: true},
+		{name: "enabled by environment", proxyEnv: new("true"), enabled: true},
+		{name: "disabled independently", args: []string{"--enable-helm", "--enable-service-proxy=false"}},
+		{name: "environment overrides Helm", helmEnv: "true", proxyEnv: new("false")},
+		{name: "flag overrides environment", args: []string{"--enable-service-proxy=false"}, proxyEnv: new("true")},
+		{
+			name: "flag enables over environment", args: []string{"--enable-service-proxy=true"},
+			proxyEnv: new("false"), enabled: true,
+		},
+		{name: "follows effective Helm setting", args: []string{"--enable-helm=false"}, helmEnv: "true"},
+		{name: "empty override inherits Helm", args: []string{"--enable-helm"}, proxyEnv: new(""), enabled: true},
+		{name: "empty override inherits desktop Helm", helmEnv: "true", proxyEnv: new(""), enabled: true},
+		{name: "proxy env wins over Helm flag", args: []string{"--enable-helm=false"}, proxyEnv: new("true"), enabled: true},
+		{name: "proxy flag wins over Helm env", args: []string{"--enable-service-proxy=false"}, helmEnv: "true"},
+		{name: "chart enables proxy", args: []string{"-enable-service-proxy=true"}, enabled: true},
+		{name: "chart disables proxy", args: []string{"-enable-helm", "-enable-service-proxy=false"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.helmEnv != "" {
+				t.Setenv("HEADLAMP_CONFIG_ENABLE_HELM", tt.helmEnv)
+			}
+
+			if tt.proxyEnv != nil {
+				t.Setenv("HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY", *tt.proxyEnv)
+			}
+
+			conf, err := config.Parse(append([]string{"headlamp-server"}, tt.args...))
+			require.NoError(t, err)
+			assertServiceProxyRoute(t, conf, tt.enabled)
+		})
+	}
+}
+
+func assertServiceProxyRoute(t *testing.T, conf *config.Config, enabled bool) {
+	t.Helper()
+
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: buildHeadlampCFG(conf, kubeconfig.NewContextStore()),
+	}}
+	router := mux.NewRouter()
+	cfg.handleClusterRequests(router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/clusters/main/serviceproxy/default/web?request=/", nil)
+	match := &mux.RouteMatch{}
+	require.True(t, router.Match(req, match))
+	require.NotContains(t, match.Vars, "api", "service proxy requests must not be forwarded to Kubernetes")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	want := http.StatusNotFound
+	if enabled {
+		want = http.StatusForbidden // The enabled route enforces the desktop backend token.
+	}
+
+	assert.Equal(t, want, rr.Code)
+}
+
+func TestDisabledServiceProxyPaths(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+
+	for _, prefix := range []string{"", "/headlamp"} {
+		cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "main"})
+		cfg.UseInCluster = false
+		cfg.BaseURL = prefix
+		cfg.KubeConfigDir = t.TempDir()
+		handler := createHeadlampHandler(newTestHandlerCtx(t), cfg)
+
+		for _, tc := range []struct {
+			method string
+			path   string
+			want   int
+		}{
+			{http.MethodGet, "serviceproxy", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy?request=/", http.StatusNotFound},
+			{http.MethodPost, "serviceproxy", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy/", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy/default/web", http.StatusNotFound},
+			{http.MethodPost, "serviceproxy/default/web?request=/", http.StatusNotFound},
+			// Sibling names must still reach the Kubernetes API's authentication middleware.
+			{http.MethodGet, "serviceproxyfoo", http.StatusForbidden},
+		} {
+			path := prefix + "/clusters/main/" + tc.path
+			t.Run(tc.method+" "+path, func(t *testing.T) {
+				req := httptest.NewRequestWithContext(t.Context(), tc.method, path, nil)
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+				assert.Equal(t, tc.want, rr.Code)
+			})
+		}
+	}
+}
+
 //nolint:funlen // Test exercises cluster service proxy request workflow
 func TestHandleClusterServiceProxy(t *testing.T) {
 	const backendToken = "test-backend-token"

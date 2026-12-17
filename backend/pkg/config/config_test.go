@@ -159,6 +159,54 @@ func TestParseOidcAutoLogin(t *testing.T) {
 	assert.True(t, conf.OidcAutoLogin)
 }
 
+func TestParseEnableServiceProxy(t *testing.T) {
+	const key = "HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY"
+
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+
+	for _, tc := range []struct {
+		name string
+		flag string
+		env  *string
+		want *bool
+	}{
+		{name: "unset"},
+		{name: "empty environment", env: new("")},
+		{name: "bare flag", flag: "--enable-service-proxy", want: new(true)},
+		{name: "explicit true", flag: "--enable-service-proxy=true", want: new(true)},
+		{name: "explicit false", flag: "--enable-service-proxy=false", want: new(false)},
+		{name: "single dash true", flag: "-enable-service-proxy=true", want: new(true)},
+		{name: "single dash false", flag: "-enable-service-proxy=false", want: new(false)},
+		{name: "environment true", env: new("true"), want: new(true)},
+		{name: "environment false", env: new("false"), want: new(false)},
+		{name: "flag enables", flag: "--enable-service-proxy=true", env: new("false"), want: new(true)},
+		{name: "flag disables", flag: "--enable-service-proxy=false", env: new("true"), want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != nil {
+				t.Setenv(key, *tc.env)
+			}
+
+			args := []string{"headlamp-server"}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+
+			conf, err := config.Parse(args)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, conf.EnableServiceProxy)
+		})
+	}
+
+	for _, value := range []string{" ", "notabool"} {
+		t.Setenv(key, value)
+
+		_, err := config.Parse(nil)
+		require.ErrorContains(t, err, "enable-service-proxy")
+	}
+}
+
 func TestParseCacheMaxClientsets(t *testing.T) {
 	tests := []struct {
 		name   string

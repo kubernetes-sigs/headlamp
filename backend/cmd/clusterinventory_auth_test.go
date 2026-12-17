@@ -88,10 +88,11 @@ func TestInventoryRoutesRequireUserAuthentication(t *testing.T) {
 		ctx.Source = kubeconfig.ClusterInventory
 		c.UnsafeUseServiceAccountToken = true
 		c.CacheEnabled = true
+		c.EnableServiceProxy = new(true)
 	})
 
 	for _, path := range []string{
-		"api/v1/pods", "version", "helm/releases/list", "serviceproxy/default/api",
+		"api/v1/pods", "version", "helm/releases/list", "serviceproxy/default/api?request=/",
 		"portforward/list", "drain-node-status",
 	} {
 		t.Run(path, func(t *testing.T) {

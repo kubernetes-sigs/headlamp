@@ -124,6 +124,12 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 ## External proxies, Helm, and iframe embedding
 
+- **Kubernetes service proxy (`-enable-service-proxy`):** The proxy is off by
+  default unless Helm operations are enabled. When upgrading, explicitly set
+  `-enable-service-proxy=true` (chart: `config.enableServiceProxy: true`) if
+  you rely on this proxy without Helm. To keep Helm operations enabled but
+  disable the proxy, set `-enable-service-proxy=false`. Some App Catalog
+  configurations use the proxy to retrieve chart details and values.
 - **External proxy allowlist (`-proxy-urls`):** Keep `-proxy-urls` unset or
   restricted to narrow, explicitly trusted external URL patterns (such as
   `https://artifacthub.io/*` if needed). Because this setting controls
