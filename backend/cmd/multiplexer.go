@@ -130,6 +130,9 @@ type Connection struct {
 	// resourceVersion is the last resource version forwarded to the client; a reconnect
 	// resumes the watch from it. Guarded by forwardMu.
 	resourceVersion string
+	// initialEventsComplete records whether the streaming-list end bookmark was forwarded.
+	// Guarded by forwardMu and carried across reconnects.
+	initialEventsComplete bool
 	// superseded is set once a reconnect takes over the stream; this connection then stops
 	// forwarding, so a message it already read cannot reach the client after newer ones.
 	// Guarded by forwardMu.
@@ -1053,21 +1056,36 @@ func (m *Multiplexer) monitorConnectionTicks(conn *Connection, heartbeat <-chan 
 }
 
 // resumeWatchQuery returns the query a reconnecting watch dials with, so it resumes from the
-// last resource version forwarded to the client. Explicitly empty cursors advance after
-// the first event; watches that omit resourceVersion retain their original semantics.
-func resumeWatchQuery(query, resourceVersion string) string {
-	if resourceVersion == "" {
-		return query
+// last resource version forwarded to the client. Ordinary watches that omit resourceVersion
+// retain their original semantics. A streaming list interrupted before its end bookmark
+// must rebuild its initial snapshot.
+func resumeWatchQuery(query, resourceVersion string, initialEventsComplete bool) (string, error) {
+	values, err := url.ParseQuery(query)
+	if err != nil || values.Get("watch") == "" {
+		return query, nil
 	}
 
-	values, err := url.ParseQuery(query)
-	if err != nil || values.Get("watch") == "" || !values.Has("resourceVersion") {
-		return query
+	initialEvents, _ := strconv.ParseBool(values.Get("sendInitialEvents"))
+	if initialEvents {
+		if !initialEventsComplete {
+			// Synthetic ADDED event versions are not consistent snapshot cursors.
+			return "", errWatchExpired
+		}
+
+		// Resume incremental history instead of requesting another initial snapshot.
+		values.Del("sendInitialEvents")
+		values.Del("resourceVersionMatch")
+	} else if !values.Has("resourceVersion") {
+		return query, nil
+	}
+
+	if resourceVersion == "" {
+		return query, nil
 	}
 
 	values.Set("resourceVersion", resourceVersion)
 
-	return values.Encode()
+	return values.Encode(), nil
 }
 
 func isWatchQuery(query string) bool {
@@ -1194,6 +1212,7 @@ func (m *Multiplexer) reconnectContext(
 	conn.forwardMu.Lock()
 	conn.superseded = true
 	resourceVersion := conn.resourceVersion
+	initialEventsComplete := conn.initialEventsComplete
 	conn.forwardMu.Unlock()
 
 	if heartbeatErr != nil {
@@ -1202,32 +1221,24 @@ func (m *Multiplexer) reconnectContext(
 
 	dialQuery := query
 	if watch {
-		dialQuery = resumeWatchQuery(query, resourceVersion)
+		dialQuery, err = resumeWatchQuery(query, resourceVersion, initialEventsComplete)
+		if err != nil {
+			if heartbeatErr == nil {
+				m.removeRegisteredConnection(conn)
+			}
+
+			return nil, err
+		}
 	}
 
-	conn.mu.RLock()
-	token := conn.RequestToken
-	conn.mu.RUnlock()
-
-	newConn, err := m.establishClusterConnectionContext(
-		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
-	)
+	newConn, err := m.dialReconnect(ctx, key, conn, query, dialQuery)
 	if err != nil {
-		m.mutex.RLock()
-		active := m.connections[key] == conn
-		m.mutex.RUnlock()
-
-		if ctx.Err() != nil || !active {
-			conn.detachAndClose()
-
-			return nil, fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
-		}
-
 		return nil, err
 	}
 
 	if watch {
 		newConn.resourceVersion = resourceVersion
+		newConn.initialEventsComplete = initialEventsComplete
 	}
 
 	if err := m.startConnectionContext(ctx, key, newConn, conn); err != nil {
@@ -1237,6 +1248,34 @@ func (m *Multiplexer) reconnectContext(
 	}
 
 	return newConn, nil
+}
+
+// dialReconnect establishes the replacement transport and checks ownership after a failed dial.
+func (m *Multiplexer) dialReconnect(
+	ctx context.Context, key connectionKey, conn *Connection, query, dialQuery string,
+) (*Connection, error) {
+	conn.mu.RLock()
+	token := conn.RequestToken
+	conn.mu.RUnlock()
+
+	newConn, err := m.establishClusterConnectionContext(
+		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
+	)
+	if err == nil {
+		return newConn, nil
+	}
+
+	m.mutex.RLock()
+	active := m.connections[key] == conn
+	m.mutex.RUnlock()
+
+	if ctx.Err() != nil || !active {
+		conn.detachAndClose()
+
+		return nil, fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
+	}
+
+	return nil, err
 }
 
 // reserveReconnect atomically excludes payload writes and claims an owned
@@ -2478,7 +2517,8 @@ func (m *Multiplexer) processClusterMessage(
 		return errConnectionSuperseded
 	}
 
-	expired := errors.Is(m.sendIfNewResourceVersion(message, conn, clientConn, lastResourceVersion), errWatchExpired)
+	initialEventsEnd, versionErr := m.sendIfNewResourceVersion(message, conn, clientConn, lastResourceVersion)
+	expired := errors.Is(versionErr, errWatchExpired)
 
 	if err := m.sendDataMessage(conn, clientConn, messageType, message); err != nil {
 		return err
@@ -2494,6 +2534,10 @@ func (m *Multiplexer) processClusterMessage(
 	}
 
 	// Advance the resume cursor only once the client has the message.
+	if initialEventsEnd {
+		conn.initialEventsComplete = true
+	}
+
 	if *lastResourceVersion != "" {
 		conn.resourceVersion = *lastResourceVersion
 	}
@@ -2547,6 +2591,9 @@ type resourceVersionExtractor struct {
 		Code     int `json:"code"`
 		Metadata struct {
 			ResourceVersion string `json:"resourceVersion"`
+			Annotations     struct {
+				InitialEventsEnd string `json:"k8s.io/initial-events-end"`
+			} `json:"annotations"`
 		} `json:"metadata"`
 	} `json:"object"`
 }
@@ -2565,25 +2612,24 @@ type resourceVersionExtractor struct {
 //   - clientConn: The client WebSocket connection to notify.
 //   - lastResourceVersion: Pointer to the last known resource version for comparison.
 //
-// Returns:
-//   - errWatchExpired if the message reports the watch's resource version as expired,
-//     otherwise nil.
+// Returns whether this is the streaming-list end bookmark and errWatchExpired if
+// the watch's resource version expired.
 func (m *Multiplexer) sendIfNewResourceVersion(
 	message []byte,
 	conn *Connection,
 	clientConn *WSConnLock,
 	lastResourceVersion *string,
-) error {
+) (bool, error) {
 	var ext resourceVersionExtractor
 	if err := json.Unmarshal(message, &ext); err != nil {
 		// If we can't unmarshal as JSON, it might be binary data (e.g. from a terminal)
-		// We just return nil here to indicate no new resource version was found,
+		// We just return false, nil here to indicate no new resource version was found,
 		// but we don't want to stop processing messages.
-		return nil
+		return false, nil
 	}
 
 	if ext.Type == "ERROR" && ext.Object.Code == http.StatusGone {
-		return errWatchExpired
+		return false, errWatchExpired
 	}
 
 	// Try to find resourceVersion directly in metadata, then fall back to object.metadata
@@ -2594,17 +2640,20 @@ func (m *Multiplexer) sendIfNewResourceVersion(
 
 	if rv == "" {
 		// No resourceVersion field, nothing to do
-		return nil
+		return false, nil
 	}
+
+	initialEventsEnd := ext.Type == "BOOKMARK" && ext.Object.Metadata.ResourceVersion != "" &&
+		ext.Object.Metadata.Annotations.InitialEventsEnd == "true"
 
 	// Update version and send complete message if version is different
 	if rv != *lastResourceVersion {
 		*lastResourceVersion = rv
 
-		return m.sendCompleteMessage(conn, clientConn)
+		return initialEventsEnd, m.sendCompleteMessage(conn, clientConn)
 	}
 
-	return nil
+	return initialEventsEnd, nil
 }
 
 // sendCompleteMessage sends a COMPLETE message to the client.
