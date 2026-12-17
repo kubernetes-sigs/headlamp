@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -1123,4 +1124,16 @@ func TestClusterRequestHandlerMapsDynamicOwnerFailures(t *testing.T) {
 	unavailable.Close()
 
 	assert.Equal(t, http.StatusServiceUnavailable, serve(dynamicOwnerConfig(t, unavailableURL), "alice-token").Code)
+}
+
+func TestCommittedKubeconfigDurabilityErrorIsSuccessful(t *testing.T) {
+	durability := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		errors.New("directory sync failed"),
+	)
+	require.True(t, isCommittedKubeconfigDurabilityError(durability))
+	require.False(t, isCommittedKubeconfigDurabilityError(errors.Join(
+		durability,
+		kubeconfig.ErrKubeconfigPublicationFailed,
+	)))
 }
