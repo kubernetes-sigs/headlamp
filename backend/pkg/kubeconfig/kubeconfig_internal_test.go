@@ -19,13 +19,7 @@ package kubeconfig
 import (
 	"context"
 	"encoding/json"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"io"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/tools/clientcmd/api"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +29,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestSingleKubeconfigPathPreservesDelimiter(t *testing.T) {

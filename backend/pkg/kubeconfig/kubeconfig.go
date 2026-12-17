@@ -1481,6 +1481,19 @@ func LoadContextsFromFile(kubeConfigPath string, source int) ([]Context, []Conte
 	return loadContextsFromFileData(data, kubeConfigPath, source)
 }
 
+// LoadContextsFromCommittedConfig parses the exact committed config snapshot
+// and assigns the same origin and stable IDs as loading from path.
+func LoadContextsFromCommittedConfig(
+	config *api.Config, path string, source int,
+) ([]Context, []ContextLoadError, error) {
+	data, err := clientcmd.Write(*config)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return loadContextsFromFileData(data, path, source)
+}
+
 // loadContextsFromFileData loads the contexts of the kubeconfig file at
 // kubeConfigPath from its contents, data, as LoadContextsFromFile does.
 func loadContextsFromFileData(data []byte, kubeConfigPath string, source int) ([]Context, []ContextLoadError, error) {

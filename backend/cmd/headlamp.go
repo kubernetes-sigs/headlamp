@@ -102,6 +102,8 @@ type HeadlampConfig struct {
 	filePolicy *kubeconfig.FilePolicy
 	// filePolicyErr retains initialization errors for all later policy consumers.
 	filePolicyErr error
+	// kubeConfigPersistenceDir pins the directory selected by backend policy setup.
+	kubeConfigPersistenceDir string
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -640,6 +642,11 @@ func (c *HeadlampConfig) kubeConfigFilePolicy() (*kubeconfig.FilePolicy, error) 
 			return
 		}
 
+		c.kubeConfigPersistenceDir = dir
+		// Keep callers that still derive a path from the embedded config on the
+		// same selection, including startup loading.
+		c.KubeConfigDir = dir
+
 		c.filePolicy = kubeconfig.NewFilePolicy(filepath.Join(dir, "config"))
 		if err := c.filePolicy.SetAdministratorPaths(c.KubeConfigPath); err != nil {
 			c.filePolicyErr = err
@@ -648,6 +655,14 @@ func (c *HeadlampConfig) kubeConfigFilePolicy() (*kubeconfig.FilePolicy, error) 
 	})
 
 	return c.filePolicy, c.filePolicyErr
+}
+
+func (c *HeadlampConfig) kubeConfigPersistenceFile() (string, error) {
+	if _, err := c.kubeConfigFilePolicy(); err != nil {
+		return "", err
+	}
+
+	return filepath.Join(c.kubeConfigPersistenceDir, "config"), nil
 }
 
 // addPluginRoutes adds plugin routes to a router.
@@ -956,6 +971,34 @@ func inClusterDiscoveryKey(hub *kubeconfig.Context) string {
 	return clusterdiscovery.ManagementConnectionKey(hub)
 }
 
+// startupContextStore keeps the first accepted effective name. Watcher reconciliation
+// preserves that winner while its definition still exists; imports and mutations use
+// the underlying store so their conflicts remain errors.
+type startupContextStore struct{ kubeconfig.ContextStore }
+
+func (s startupContextStore) AddContext(context *kubeconfig.Context) error {
+	return s.AddContextsIfAbsent([]*kubeconfig.Context{context})
+}
+
+func (s startupContextStore) AddContextsIfAbsent(contexts []*kubeconfig.Context) error {
+	for _, context := range contexts {
+		if current, err := s.GetContext(context.Name); err == nil && current.Source == kubeconfig.InCluster {
+			if _, err := s.ReplaceContext(context.Name, current, context); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if err := s.ContextStore.AddContextsIfAbsent([]*kubeconfig.Context{context}); err != nil &&
+			!errors.Is(err, kubeconfig.ErrContextExists) {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // loadKubeConfigClusters loads clusters from the user-configured kubeconfig file.
 // In-cluster Headlamp builds its context from the pod, so having no kubeconfig
 // is expected behavior, not an error.
@@ -985,7 +1028,7 @@ func loadKubeConfigClusters(config *HeadlampConfig, path string, skipFunc func(k
 		}
 
 		loadErr := policy.LoadAndStoreKubeConfigs(
-			config.KubeConfigStore, path, kubeconfig.KubeConfig, skipFunc,
+			startupContextStore{config.KubeConfigStore}, path, kubeconfig.KubeConfig, skipFunc,
 		)
 		if err != nil && !errors.Is(loadErr, kubeconfig.ErrPersistenceOverlap) {
 			err = errors.Join(err, loadErr)
@@ -1040,8 +1083,8 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 
 	policy, err := config.kubeConfigFilePolicy()
 	if err == nil {
-		err = policy.LoadAndStoreKubeConfigs(
-			config.KubeConfigStore, path, kubeconfig.DynamicCluster, skipFunc,
+		err = policy.LoadAndStoreKubeConfig(
+			startupContextStore{config.KubeConfigStore}, path, kubeconfig.DynamicCluster, skipFunc,
 		)
 	}
 
@@ -3204,28 +3247,14 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setupErrors = nil
-
-	setupErrors = c.addContextsToStore(contexts, setupErrors)
-	if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
+	if clusterReq.KubeConfig != nil &&
+		c.handleImportedClusterPersistence(w, span, *clusterReq.KubeConfig, contexts) {
 		return
 	}
 
-	if clusterReq.KubeConfig != nil {
-		if _, err := c.writeKubeConfig(*clusterReq.KubeConfig); err != nil {
-			for i := range contexts {
-				_, _ = c.KubeConfigStore.ReplaceContext(contexts[i].Name, &contexts[i], nil)
-			}
-
-			c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
-
-			status := http.StatusInternalServerError
-			if errors.Is(err, kubeconfig.ErrKubeconfigEntryExists) {
-				status = http.StatusConflict
-			}
-
-			http.Error(w, "setting up contexts from kubeconfig", status)
-
+	if clusterReq.KubeConfig == nil {
+		setupErrors = c.addContextsToStore(contexts, nil)
+		if err := c.handleSetupErrors(setupErrors, ctx, w, span); err != nil {
 			return
 		}
 	}
@@ -3239,6 +3268,270 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	c.getConfig(w, r)
+}
+
+// handleImportedClusterPersistence persists an imported kubeconfig, publishes
+// its contexts to the store, and returns true after writing an error response.
+func (c *HeadlampConfig) handleImportedClusterPersistence(
+	w http.ResponseWriter,
+	span trace.Span,
+	encoded string,
+	contexts []kubeconfig.Context,
+) bool {
+	if err := c.preflightImportedContexts(contexts); err != nil {
+		c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
+
+		return c.handleKubeconfigPersistenceError(w, err)
+	}
+
+	if !c.hasAcceptedImportedContext(contexts) {
+		return false
+	}
+
+	_, err := c.writeKubeConfigAndPublish(
+		encoded,
+		func(committed *api.Config) error {
+			return c.publishImportedContexts(committed, contexts)
+		},
+	)
+	if err == nil {
+		return false
+	}
+
+	c.TelemetryHandler.RecordError(span, err, "persisting dynamic kubeconfig")
+
+	return c.handleKubeconfigPersistenceError(w, err)
+}
+
+var errInvalidImportedCustomName = errors.New("invalid imported customName")
+
+func (c *HeadlampConfig) skipImportedContext(context kubeconfig.Context) bool {
+	return c.SkippedKubeContexts != "" &&
+		kubeconfig.SkipKubeContextInCommaSeparatedString(c.SkippedKubeContexts)(context)
+}
+
+func (c *HeadlampConfig) hasAcceptedImportedContext(contexts []kubeconfig.Context) bool {
+	for _, context := range contexts {
+		if !c.skipImportedContext(context) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// preflightImportedContexts rejects known collisions before installing a file.
+// The store's atomic batch check remains authoritative for concurrent requests.
+func (c *HeadlampConfig) preflightImportedContexts(contexts []kubeconfig.Context) error {
+	seen := make(map[string]bool, len(contexts))
+
+	seenRaw := make(map[string]bool, len(contexts))
+	for _, context := range contexts {
+		if c.skipImportedContext(context) {
+			continue
+		}
+
+		name := context.Name
+
+		rawName := context.KubeConfigContextName
+		if rawName == "" {
+			rawName = name
+		}
+
+		if seenRaw[rawName] {
+			return fmt.Errorf("%w: context %q", kubeconfig.ErrContextExists, rawName)
+		}
+
+		seenRaw[rawName] = true
+
+		if context.KubeContext != nil && context.KubeContext.Extensions["headlamp_info"] != nil {
+			custom, err := importedCustomName(context)
+			if err != nil {
+				return err
+			}
+
+			if custom != "" {
+				name = custom
+			}
+		}
+
+		if seen[name] {
+			return fmt.Errorf("%w: %s", kubeconfig.ErrContextExists, name)
+		}
+
+		seen[name] = true
+	}
+
+	for name := range seen {
+		_, err := c.KubeConfigStore.GetContext(name)
+		switch {
+		case err == nil:
+			return fmt.Errorf("%w: %s", kubeconfig.ErrContextExists, name)
+		case !errors.Is(err, cache.ErrNotFound):
+			return err
+		}
+	}
+
+	return nil
+}
+
+func importedCustomName(context kubeconfig.Context) (string, error) {
+	info := context.KubeContext.Extensions["headlamp_info"]
+
+	data, err := json.Marshal(info)
+	if err != nil {
+		return "", fmt.Errorf("%w: context %q: %w", errInvalidImportedCustomName, context.KubeConfigContextName, err)
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return "", fmt.Errorf("%w: context %q: %w", errInvalidImportedCustomName, context.KubeConfigContextName, err)
+	}
+
+	if raw, exists := fields["customName"]; exists && string(raw) == "null" {
+		return "", fmt.Errorf("%w: context %q: customName is null",
+			errInvalidImportedCustomName, context.KubeConfigContextName)
+	}
+
+	custom, err := MarshalCustomObject(info, context.KubeConfigContextName)
+	if err != nil {
+		return "", fmt.Errorf("%w: context %q: %w", errInvalidImportedCustomName, context.KubeConfigContextName, err)
+	}
+
+	if custom.CustomName != "" && strings.TrimSpace(custom.CustomName) == "" {
+		return "", fmt.Errorf("%w: context %q: customName is blank",
+			errInvalidImportedCustomName, context.KubeConfigContextName)
+	}
+
+	return custom.CustomName, nil
+}
+
+// publishImportedContexts reloads only the requested context identities from
+// the committed file, including namespaced cluster/user references and stable IDs.
+func (c *HeadlampConfig) publishImportedContexts(committed *api.Config, requested []kubeconfig.Context) error {
+	path, err := c.kubeConfigPersistenceFile()
+	if err != nil {
+		return err
+	}
+
+	wanted := make(map[string]bool, len(requested))
+	for _, context := range requested {
+		if c.skipImportedContext(context) {
+			continue
+		}
+
+		name := context.KubeConfigContextName
+		if name == "" {
+			name = context.Name
+		}
+
+		if committed.Contexts[name] == nil {
+			return fmt.Errorf("imported context %q not found in committed kubeconfig", name)
+		}
+
+		wanted[name] = true
+	}
+
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	loaded, contextErrors, err := kubeconfig.LoadContextsFromCommittedConfig(
+		committedContextSubset(committed, wanted), path, kubeconfig.DynamicCluster,
+	)
+	if err != nil {
+		return err
+	}
+
+	var imported []kubeconfig.Context
+
+	for _, context := range loaded {
+		if wanted[context.KubeConfigContextName] {
+			imported = append(imported, context)
+			delete(wanted, context.KubeConfigContextName)
+		}
+	}
+
+	for _, contextError := range contextErrors {
+		name := contextError.ContextName
+		if contextError.Context != nil && contextError.Context.KubeConfigContextName != "" {
+			name = contextError.Context.KubeConfigContextName
+		}
+
+		if wanted[name] {
+			return contextError.Error
+		}
+	}
+
+	for name := range wanted {
+		return fmt.Errorf("imported context %q could not be loaded from committed kubeconfig", name)
+	}
+
+	return errors.Join(c.addContextsToStore(imported, nil)...)
+}
+
+// committedContextSubset retains exactly the requested contexts and their
+// references. Loading unrelated broken definitions must not affect an import.
+func committedContextSubset(committed *api.Config, wanted map[string]bool) *api.Config {
+	subset := *committed
+	subset.Contexts = make(map[string]*api.Context, len(wanted))
+	subset.Clusters = make(map[string]*api.Cluster)
+	subset.AuthInfos = make(map[string]*api.AuthInfo)
+
+	subset.Extensions = nil
+	if !wanted[subset.CurrentContext] {
+		subset.CurrentContext = ""
+	}
+
+	for name := range wanted {
+		context := committed.Contexts[name]
+		if context == nil {
+			continue
+		}
+
+		subset.Contexts[name] = context
+		if cluster := committed.Clusters[context.Cluster]; cluster != nil {
+			subset.Clusters[context.Cluster] = cluster
+		}
+
+		if authInfo := committed.AuthInfos[context.AuthInfo]; authInfo != nil {
+			subset.AuthInfos[context.AuthInfo] = authInfo
+		}
+	}
+
+	return &subset
+}
+
+// handleKubeconfigPersistenceError writes the appropriate import response and
+// returns true when err must stop request processing. A committed durability
+// failure is logged and treated as success so completed imports are not retried.
+func (c *HeadlampConfig) handleKubeconfigPersistenceError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, kubeconfig.ErrKubeconfigRollbackFailed) {
+		logger.Log(logger.LevelError, nil, err, "kubeconfig import rollback failed; disk state unresolved")
+		http.Error(w, "setting up contexts from kubeconfig: rollback failed; disk state unresolved",
+			http.StatusInternalServerError)
+
+		return true
+	}
+
+	if isCommittedKubeconfigDurabilityError(err) {
+		logger.Log(logger.LevelError, nil, err, "kubeconfig import committed before durability failure")
+
+		return false
+	}
+
+	status := http.StatusInternalServerError
+
+	switch {
+	case errors.Is(err, errInvalidImportedCustomName):
+		status = http.StatusBadRequest
+	case errors.Is(err, kubeconfig.ErrKubeconfigEntryExists), errors.Is(err, kubeconfig.ErrContextExists):
+		status = http.StatusConflict
+	}
+
+	http.Error(w, "setting up contexts from kubeconfig", status)
+
+	return true
 }
 
 // isCommittedKubeconfigDurabilityError reports whether the file committed but
@@ -3345,15 +3638,29 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 		*clusterReq.KubeConfig,
 		kubeconfig.DynamicCluster,
 	)
-	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
-	if len(contextLoadErrors) == 0 {
-		configDir, err := cfg.KubeConfigsDir(c.KubeConfigDir)
+	var acceptedErrors []kubeconfig.ContextLoadError
+
+	for _, contextError := range contextLoadErrors {
+		context := kubeconfig.Context{Name: contextError.ContextName}
+		if contextError.Context != nil {
+			context = *contextError.Context
+		}
+
+		if !c.skipImportedContext(context) {
+			acceptedErrors = append(acceptedErrors, contextError)
+		}
+	}
+
+	setupErrors := c.handleLoadErrors(err, acceptedErrors)
+
+	if len(acceptedErrors) == 0 && err == nil {
+		path, err := c.kubeConfigPersistenceFile()
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 		} else {
 			for i := range contexts {
-				contexts[i].KubeConfigPath = filepath.Join(configDir, "config")
+				contexts[i].KubeConfigPath = path
 			}
 		}
 	}
@@ -3410,6 +3717,83 @@ func (c *HeadlampConfig) handleLoadErrors(err error, contextLoadErrors []kubecon
 
 // writeKubeConfig persists the kubeconfig and returns its server-selected file path.
 func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error) {
+	return c.writeKubeConfigAndPublish(kubeConfigBase64, nil)
+}
+
+func (c *HeadlampConfig) filterSkippedImport(config *api.Config) {
+	if c.SkippedKubeContexts == "" {
+		return
+	}
+
+	skippedClusters, skippedUsers := map[string]bool{}, map[string]bool{}
+
+	for name, context := range config.Contexts {
+		if c.skipImportedContext(kubeconfig.Context{Name: kubeconfig.MakeDNSFriendly(name), KubeConfigContextName: name}) {
+			delete(config.Contexts, name)
+
+			if context != nil {
+				skippedClusters[context.Cluster] = true
+				skippedUsers[context.AuthInfo] = true
+
+				if config.CurrentContext == name {
+					config.CurrentContext = ""
+				}
+			}
+		}
+	}
+
+	clusters, users := map[string]bool{}, map[string]bool{}
+
+	for _, context := range config.Contexts {
+		if context != nil {
+			clusters[context.Cluster] = true
+			users[context.AuthInfo] = true
+		}
+	}
+
+	for name := range skippedClusters {
+		if !clusters[name] {
+			delete(config.Clusters, name)
+		}
+	}
+
+	for name := range skippedUsers {
+		if !users[name] {
+			delete(config.AuthInfos, name)
+		}
+	}
+}
+
+func setImportedReferenceOrigin(config *api.Config) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+
+	origin := filepath.Join(cwd, "kubeconfig")
+
+	for _, cluster := range config.Clusters {
+		if cluster != nil {
+			cluster.LocationOfOrigin = origin
+		}
+	}
+
+	for _, authInfo := range config.AuthInfos {
+		if authInfo != nil {
+			authInfo.LocationOfOrigin = origin
+		}
+	}
+
+	return nil
+}
+
+// writeKubeConfigAndPublish decodes and validates kubeConfigBase64, creates the
+// persistence directory after policy approval, and returns its persisted path.
+// publish runs after the file replacement has committed.
+func (c *HeadlampConfig) writeKubeConfigAndPublish(
+	kubeConfigBase64 string,
+	publish func(*api.Config) error,
+) (string, error) {
 	kubeConfigByte, err := base64.StdEncoding.DecodeString(kubeConfigBase64)
 	if err != nil {
 		return "", fmt.Errorf("decoding kubeconfig: %w", err)
@@ -3420,16 +3804,37 @@ func (c *HeadlampConfig) writeKubeConfig(kubeConfigBase64 string) (string, error
 		return "", fmt.Errorf("loading kubeconfig: %w", err)
 	}
 
-	kubeConfigPersistenceDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
-	if err != nil {
-		return "", fmt.Errorf("getting default kubeconfig persistence dir: %w", err)
-	}
+	c.filterSkippedImport(config)
 
-	if err := kubeconfig.WriteToFileIfAbsent(*config, kubeConfigPersistenceDir); err != nil {
+	if err := setImportedReferenceOrigin(config); err != nil {
 		return "", err
 	}
 
-	return filepath.Join(kubeConfigPersistenceDir, "config"), nil
+	policy, err := c.kubeConfigFilePolicy()
+	if err != nil {
+		return "", err
+	}
+
+	kubeConfigPersistenceFile := filepath.Join(c.kubeConfigPersistenceDir, "config")
+	if err := policy.CheckPath(kubeConfigPersistenceFile, kubeconfig.DynamicCluster); err != nil {
+		return "", err
+	}
+
+	kubeConfigPersistenceDir, err := cfg.MakeKubeConfigsDir(c.kubeConfigPersistenceDir)
+	if err != nil {
+		return "", fmt.Errorf("creating kubeconfig persistence dir: %w", err)
+	}
+
+	if err := policy.WriteToFileIfAbsentAndPublish(
+		*config,
+		kubeConfigPersistenceDir,
+		kubeconfig.DynamicCluster,
+		publish,
+	); err != nil {
+		return "", err
+	}
+
+	return kubeConfigPersistenceFile, nil
 }
 
 // addContextsToStore adds the contexts to the store.
