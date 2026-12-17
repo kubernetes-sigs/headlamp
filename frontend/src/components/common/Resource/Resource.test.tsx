@@ -621,6 +621,22 @@ describe('DataField', () => {
     expect(screen.queryByText('settings.conf')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
+
+  it('updates editor content when value prop changes', () => {
+    const { rerender } = render(
+      <TestContext>
+        <DataField label="key" disableLabel value="one" />
+      </TestContext>
+    );
+    expect(screen.getByRole('textbox')).toHaveValue('one');
+
+    rerender(
+      <TestContext>
+        <DataField label="key" disableLabel value="two" />
+      </TestContext>
+    );
+    expect(screen.getByRole('textbox')).toHaveValue('two');
+  });
 });
 
 describe('DetailsGrid', () => {
