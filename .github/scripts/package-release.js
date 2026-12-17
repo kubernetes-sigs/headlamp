@@ -55,6 +55,47 @@ function isValidReleaseVersion(version) {
     .some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'));
 }
 
+function parseReleaseInfo(pkgKey, manifest, lock) {
+  if (!Object.hasOwn(PACKAGES, pkgKey)) {
+    throw new Error(
+      `Unsupported package "${pkgKey}"; expected one of: ${Object.keys(PACKAGES).join(', ')}`
+    );
+  }
+  const spec = PACKAGES[pkgKey];
+  if (manifest?.name !== spec.packageName) {
+    throw new Error(`Expected package name ${spec.packageName}, found ${manifest?.name}`);
+  }
+  if (!isValidReleaseVersion(manifest.version)) {
+    throw new Error(`Invalid release version "${manifest.version}" without build metadata`);
+  }
+  const repo = manifest.repository;
+  if (
+    !repo ||
+    repo.type !== 'git' ||
+    repo.url !== CANONICAL_REPOSITORY_URL ||
+    repo.directory !== spec.directory
+  ) {
+    throw new Error(
+      `Package repository metadata must identify ${CANONICAL_REPOSITORY_URL} (${spec.directory})`
+    );
+  }
+  if (
+    lock?.packages?.['']?.name !== manifest.name ||
+    lock?.packages?.['']?.version !== manifest.version
+  ) {
+    throw new Error('package.json and package-lock.json name/version disagree');
+  }
+  return {
+    pkg: pkgKey,
+    directory: spec.directory,
+    packageName: manifest.name,
+    version: manifest.version,
+    tag: `${spec.tagPrefix}-${manifest.version}`,
+    archive: `${spec.archivePrefix}-${manifest.version}.tgz`,
+    requiredFiles: spec.requiredFiles,
+  };
+}
+
 async function releaseInfo(root, pkgKey) {
   if (!Object.hasOwn(PACKAGES, pkgKey)) {
     throw new Error(
@@ -74,39 +115,25 @@ async function releaseInfo(root, pkgKey) {
     }
   }
   const manifest = JSON.parse(await fsp.readFile(path.join(cursor, 'package.json'), 'utf8'));
-  if (manifest.name !== spec.packageName) {
-    throw new Error(`Expected package name ${spec.packageName}, found ${manifest.name}`);
+  const lock = JSON.parse(await fsp.readFile(path.join(cursor, 'package-lock.json'), 'utf8'));
+  return parseReleaseInfo(pkgKey, manifest, lock);
+}
+
+function assertExpectedSource(source, expectedSource = '') {
+  if (!expectedSource) {
+    return;
   }
-  if (!isValidReleaseVersion(manifest.version)) {
-    throw new Error(`Invalid release version "${manifest.version}" without build metadata`);
+  if (!/^[a-f0-9]{40}$/.test(source)) {
+    throw new Error('Expected the 40-character workflow source commit SHA');
   }
-  const repo = manifest.repository;
-  if (
-    !repo ||
-    repo.type !== 'git' ||
-    repo.url !== CANONICAL_REPOSITORY_URL ||
-    repo.directory !== spec.directory
-  ) {
+  if (!/^[a-f0-9]{40}$/.test(expectedSource)) {
+    throw new Error('Expected expected_source to be a 40-character lowercase hex commit SHA');
+  }
+  if (expectedSource !== source) {
     throw new Error(
-      `Package repository metadata must identify ${CANONICAL_REPOSITORY_URL} (${spec.directory})`
+      `Workflow source commit ${source} does not match expected_source ${expectedSource}`
     );
   }
-  const lock = JSON.parse(await fsp.readFile(path.join(cursor, 'package-lock.json'), 'utf8'));
-  if (
-    lock.packages?.['']?.name !== manifest.name ||
-    lock.packages?.['']?.version !== manifest.version
-  ) {
-    throw new Error('package.json and package-lock.json name/version disagree');
-  }
-  return {
-    pkg: pkgKey,
-    directory: spec.directory,
-    packageName: manifest.name,
-    version: manifest.version,
-    tag: `${spec.tagPrefix}-${manifest.version}`,
-    archive: `${spec.archivePrefix}-${manifest.version}.tgz`,
-    requiredFiles: spec.requiredFiles,
-  };
 }
 
 async function stageRelease(root, pkgKey, source, packJsonPath, outputDir) {
@@ -166,10 +193,14 @@ function command(program, args) {
   return execFileSync(program, args, { maxBuffer: 128 * 1024 * 1024, timeout: 300_000 });
 }
 
-async function publishRelease({ root, directory, pkgKey, repository, source }, run = command) {
+async function publishRelease(
+  { root, directory, pkgKey, repository, source, expectedSource = '' },
+  run = command
+) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(source)) {
     throw new Error('Expected GITHUB_REPOSITORY and the workflow source SHA');
   }
+  assertExpectedSource(source, expectedSource);
   const info = await releaseInfo(root, pkgKey);
   const recorded = JSON.parse(await fsp.readFile(path.join(directory, 'release.json'), 'utf8'));
   const archivePath = path.join(directory, info.archive);
@@ -271,8 +302,13 @@ async function publishRelease({ root, directory, pkgKey, repository, source }, r
 
   const tagSha = verifySignedTag();
 
+  const isPrerelease = info.version.includes('-');
   if (!release) {
-    const isPrerelease = info.version.includes('-');
+    if (expectedSource) {
+      throw new Error(
+        `Expected pre-existing draft release ${info.tag} for expected_source ${expectedSource}`
+      );
+    }
     release = api(
       '--method',
       'POST',
@@ -293,7 +329,12 @@ async function publishRelease({ root, directory, pkgKey, repository, source }, r
       `body=Prepared from ${source}.\n\nPackage: ${info.packageName}@${info.version}\nArchive: ${info.archive}\nSHA256: ${sha256}\nIntegrity: ${integrity}\n\nReview release notes before publishing.`
     );
   }
-  if (!Number.isSafeInteger(release.id) || !release.draft || release.tag_name !== info.tag) {
+  if (
+    !Number.isSafeInteger(release.id) ||
+    !release.draft ||
+    release.tag_name !== info.tag ||
+    release.prerelease !== isPrerelease
+  ) {
     throw new Error('Unexpected release response');
   }
 
@@ -429,7 +470,8 @@ async function publishRelease({ root, directory, pkgKey, repository, source }, r
 async function main() {
   const mode = process.argv[2];
   if (mode === 'validate') {
-    const [, , , pkgKey, outputDir] = process.argv;
+    const [, , , pkgKey, outputDir, source] = process.argv;
+    assertExpectedSource(source ?? process.env.GITHUB_SHA, process.env.EXPECTED_SOURCE);
     const info = await releaseInfo(process.cwd(), pkgKey);
     await fsp.mkdir(outputDir, { recursive: false });
     if (process.env.GITHUB_OUTPUT) {
@@ -441,6 +483,7 @@ async function main() {
     console.log(JSON.stringify(info));
   } else if (mode === 'stage') {
     const [, , , pkgKey, source, packJsonPath, outputDir] = process.argv;
+    assertExpectedSource(source, process.env.EXPECTED_SOURCE);
     const metadata = await stageRelease(process.cwd(), pkgKey, source, packJsonPath, outputDir);
     if (process.env.GITHUB_OUTPUT) {
       fs.appendFileSync(
@@ -456,10 +499,11 @@ async function main() {
       pkgKey: process.env.PACKAGE,
       repository: process.env.GITHUB_REPOSITORY,
       source: process.env.GITHUB_SHA,
+      expectedSource: process.env.EXPECTED_SOURCE ?? '',
     });
   } else {
     throw new Error(
-      'Usage: package-release.js validate <package> <outputDir> | stage <package> <sourceSha> <packJson> <outputDir> | publish <artifactDir>'
+      'Usage: package-release.js validate <package> <outputDir> [sourceSha] | stage <package> <sourceSha> <packJson> <outputDir> | publish <artifactDir>'
     );
   }
 }
@@ -475,6 +519,8 @@ module.exports = {
   PACKAGES,
   WORKFLOW_PATH,
   isValidReleaseVersion,
+  parseReleaseInfo,
+  assertExpectedSource,
   releaseInfo,
   stageRelease,
   publishRelease,

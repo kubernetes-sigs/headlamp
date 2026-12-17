@@ -10,6 +10,11 @@ on:
         options:
           - headlamp-plugin
           - pluginctl
+      expected_source:
+        description: Optional 40-character main commit SHA; rejects if main moved or the pre-created draft is missing
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -29,6 +34,7 @@ jobs:
       attestations: write
     env:
       PACKAGE: ${{ inputs.package }}
+      EXPECTED_SOURCE: ${{ inputs.expected_source }}
     steps:
       - name: Require the trusted workflow source
         if: github.ref != 'refs/heads/main'
@@ -53,7 +59,7 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node .github/scripts/package-release.js validate "$PACKAGE" "$RUNNER_TEMP/package-release"
+          node .github/scripts/package-release.js validate "$PACKAGE" "$RUNNER_TEMP/package-release" "$GITHUB_SHA"
 
       - name: Build, test, and pack headlamp-plugin
         if: inputs.package == 'headlamp-plugin'
@@ -157,6 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ inputs.package }}
+          EXPECTED_SOURCE: ${{ inputs.expected_source }}
         run: |
           node .github/scripts/package-release.js publish "$RUNNER_TEMP/package-release" | tee "$RUNNER_TEMP/release-summary.txt"
           cat "$RUNNER_TEMP/release-summary.txt" >> "$GITHUB_STEP_SUMMARY"

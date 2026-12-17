@@ -362,20 +362,21 @@ access to `https://registry.npmjs.org`.
 Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
 After merging the version bump to `main`:
 
-1. Create and push a GitHub-verified signed annotated tag pointing to the `main`
-   commit:
+1. Run the launcher script from the repository root (pass `upstream` if your
+   `origin` is a fork):
 
    ```bash
-   git fetch upstream main
-   git tag -s headlamp-plugin-<version> upstream/main -m "headlamp-plugin <version>"
-   git push upstream refs/tags/headlamp-plugin-<version>
+   node .github/scripts/start-package-release.js headlamp-plugin [remote]
+   # or for pluginctl:
+   node .github/scripts/start-package-release.js pluginctl [remote]
    ```
 
-   (For `pluginctl`, use `pluginctl-<version>`.)
-2. Dispatch the **Prepare signed package release** workflow
-   (`.github/workflows/prepare-package-release.yml`) on `main` and choose
-   `headlamp-plugin` or `pluginctl`.
-3. Review the staged draft GitHub Release (containing the `.tgz`,
+   This fetches `main`, creates and pushes the signed annotated tag, confirms
+   GitHub signature verification, creates a user-authored draft GitHub Release,
+   and dispatches **Prepare signed package release**
+   (`.github/workflows/prepare-package-release.yml`) pinned with
+   `expected_source`.
+2. Review the staged draft GitHub Release (containing the `.tgz`,
    `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments) and publish it.
 
 ## Relationship with @headlamp-k8s/pluginctl

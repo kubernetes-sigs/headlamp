@@ -213,24 +213,23 @@ Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
 After merging the version bump (`package.json` and `package-lock.json`) to
 `main`:
 
-1. Create, verify, and push a GitHub-verified signed annotated Git tag at the
-   merged `main` commit:
+1. Run the launcher script from the repository root (pass `upstream` if your
+   `origin` is a fork):
 
    ```bash
-   git fetch upstream main
-   git tag -s pluginctl-<version> upstream/main -m "pluginctl <version>"
-   git tag -v pluginctl-<version>
-   git push upstream refs/tags/pluginctl-<version>
+   node .github/scripts/start-package-release.js pluginctl [remote]
    ```
 
-2. Dispatch **Prepare signed package release**
-   (`.github/workflows/prepare-package-release.yml`) from `main` with
-   `package: pluginctl`.
-3. Review and publish the staged draft GitHub Release (containing the `.tgz`,
+   This fetches `main`, creates and pushes a GitHub-verified signed annotated
+   `pluginctl-<version>` tag, pre-creates the draft GitHub Release, and
+   dispatches **Prepare signed package release**
+   (`.github/workflows/prepare-package-release.yml`) pinned with
+   `expected_source`.
+2. Review and publish the staged draft GitHub Release (containing the `.tgz`,
    `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments).
 
 See the [Release Guide](../../docs/development/release-guide.md#releasing-headlamp-k8spluginctl)
-for the full release workflow and
+for the full release workflow (including manual steps) and
 [Verifying Releases](../../docs/installation/verify-releases.md#plugin-sdk-and-pluginctl)
 for consumer verification instructions.
 

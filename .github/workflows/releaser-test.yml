@@ -7,6 +7,7 @@ on:
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
       - '.github/scripts/package-release*.js'
+      - '.github/scripts/start-package-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
       - '.github/workflows/prepare-package-release.yml'
       - 'plugins/headlamp-plugin/package.json'
@@ -24,6 +25,7 @@ on:
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
       - '.github/scripts/package-release*.js'
+      - '.github/scripts/start-package-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
       - '.github/workflows/prepare-package-release.yml'
       - 'plugins/headlamp-plugin/package.json'
@@ -70,3 +72,7 @@ jobs:
       - name: Test signed package release helpers
         working-directory: .
         run: node --test .github/scripts/package-release.test.js
+
+      - name: Test signed package release launcher
+        working-directory: .
+        run: node --test .github/scripts/start-package-release.test.js
