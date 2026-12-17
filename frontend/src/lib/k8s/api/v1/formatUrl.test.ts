@@ -81,6 +81,14 @@ describe('asQuery', () => {
     expect(asQuery({ limit: '10' })).toBe('?limit=10');
   });
 
+  it('keeps a limit of zero', () => {
+    expect(asQuery({ limit: 0 })).toBe('?limit=0');
+  });
+
+  it('keeps a string limit of zero', () => {
+    expect(asQuery({ limit: '0' })).toBe('?limit=0');
+  });
+
   it('omits an undefined limit', () => {
     expect(asQuery({ limit: undefined })).toBe('');
   });
