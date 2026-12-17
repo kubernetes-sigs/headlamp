@@ -6,8 +6,12 @@ on:
       - 'tools/releaser/**'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
+      - '.github/scripts/package-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
+      - '.github/workflows/prepare-package-release.yml'
       - 'plugins/headlamp-plugin/package.json'
+      - 'plugins/pluginctl/package.json'
+      - 'docs/installation/verify-releases.md'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
@@ -19,8 +23,12 @@ on:
       - 'tools/releaser/**'
       - '.github/scripts/test-release-provenance.py'
       - '.github/scripts/sdk-release*.js'
+      - '.github/scripts/package-release*.js'
       - '.github/workflows/publish-headlamp-plugin.yml'
+      - '.github/workflows/prepare-package-release.yml'
       - 'plugins/headlamp-plugin/package.json'
+      - 'plugins/pluginctl/package.json'
+      - 'docs/installation/verify-releases.md'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
@@ -58,3 +66,7 @@ jobs:
       - name: Test SDK publication guards
         working-directory: .
         run: node --test .github/scripts/sdk-release.test.js
+
+      - name: Test signed package release helpers
+        working-directory: .
+        run: node --test .github/scripts/package-release.test.js
