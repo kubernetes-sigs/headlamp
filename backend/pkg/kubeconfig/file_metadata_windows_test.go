@@ -26,6 +26,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestWindowsStagingFileIsRestrictedBeforeWrite(t *testing.T) {
@@ -89,6 +91,20 @@ func mustOpenFile(t *testing.T, path string) *os.File {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, file.Close()) })
 	return file
+}
+
+func TestAtomicKubeconfigWritePreservesSecurityDescriptor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://original.example.test", "original"), path))
+
+	before := namedSecurityDescriptorForTest(t, path)
+	require.NoError(t, ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.Clusters["cluster"].Server = "https://updated.example.test"
+		return nil
+	}))
+
+	after := namedSecurityDescriptorForTest(t, path)
+	require.Equal(t, normalizeSecurityDescriptor(before.String()), normalizeSecurityDescriptor(after.String()))
 }
 
 func namedSecurityDescriptorForTest(t *testing.T, path string) *windows.SECURITY_DESCRIPTOR {

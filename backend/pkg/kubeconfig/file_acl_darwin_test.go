@@ -25,7 +25,33 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestAtomicKubeconfigWritePreservesDarwinACL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, clientcmd.WriteToFile(
+		testAtomicConfig("https://original.example.test", "original"), path,
+	))
+
+	if err := exec.Command("/bin/chmod", "+a", "everyone deny execute", path).Run(); err != nil {
+		t.Skipf("Darwin ACL fixture is unavailable: %v", err)
+	}
+
+	before, err := captureDarwinACLFromFile(mustOpenForTest(t, path))
+	require.NoError(t, err)
+	require.NotEmpty(t, before)
+
+	require.NoError(t, ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.Clusters["cluster"].Server = "https://updated.example.test"
+		return nil
+	}))
+
+	after, err := captureDarwinACLFromFile(mustOpenForTest(t, path))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
 
 func TestDarwinACLRestoredBeforeModeBroadening(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source")

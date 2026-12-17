@@ -23,11 +23,42 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestAtomicKubeconfigWritePreservesAccessAttributes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config")
+	require.NoError(t, clientcmd.WriteToFile(testAtomicConfig("https://original.example.test", "original"), path))
+
+	const attribute = "user.headlamp-test-access"
+
+	value := []byte("restricted")
+	file, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+	err = unix.Fsetxattr(int(file.Fd()), attribute, value, 0)
+	require.NoError(t, file.Close())
+
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+		t.Skip("test filesystem does not support extended attributes")
+	}
+
+	require.NoError(t, err)
+	require.NoError(t, ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.Clusters["cluster"].Server = "https://updated.example.test"
+		return nil
+	}))
+
+	attributes, err := captureFileAttributes(mustOpenForTest(t, path))
+	require.NoError(t, err)
+	require.Equal(t, value, attributes[attribute])
+}
 
 func TestCaptureFileAttributesOmitsVanishedAttribute(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
@@ -97,6 +128,52 @@ func TestReplaceFileAttributesRemovesStaleAndUpdatesAttributes(t *testing.T) {
 		require.NotContains(t, actual, stale)
 		require.Equal(t, attributes, actual)
 	}
+}
+
+func TestAtomicKubeconfigWritePreservesLinuxAccessACL(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("POSIX ACL inheritance is Linux-specific")
+	}
+
+	dir := t.TempDir()
+	directory, err := os.Open(dir) //nolint:gosec // Test-owned temporary directory.
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+	err = unix.Fsetxattr(
+		int(directory.Fd()), "system.posix_acl_default", linuxDefaultACLForTest(), 0,
+	)
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+		t.Skip("test filesystem does not support POSIX ACLs")
+	}
+
+	require.NoError(t, err)
+
+	path := filepath.Join(dir, "config")
+	require.NoError(t, clientcmd.WriteToFile(
+		testAtomicConfig("https://original.example.test", "original"), path,
+	))
+
+	file, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+	accessACLSize, err := unix.Fgetxattr(int(file.Fd()), posixAccessACLAttribute, nil)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	require.Positive(t, accessACLSize)
+
+	before, err := captureFileAttributes(mustOpenForTest(t, path))
+	require.NoError(t, err)
+	require.NotEmpty(t, before[posixAccessACLAttribute])
+
+	require.NoError(t, ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		config.Clusters["cluster"].Server = "https://updated.example.test"
+
+		return nil
+	}))
+
+	after, err := captureFileAttributes(mustOpenForTest(t, path))
+	require.NoError(t, err)
+	require.Equal(t, before[posixAccessACLAttribute], after[posixAccessACLAttribute])
 }
 
 func linuxDefaultACLForTest() []byte {

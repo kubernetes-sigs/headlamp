@@ -43,10 +43,10 @@ var ErrKubeconfigHardLink = errors.New("kubeconfig has multiple hard links and c
 
 var ErrKubeconfigCommitted = errors.New("kubeconfig change committed before durability failure")
 
-// ErrKubeconfigPublicationFailed reports that a committed file change could
-// not be published to the caller's in-memory state. Restoration may itself
-// have encountered a durability error, but the publication did not succeed.
 var ErrKubeconfigPublicationFailed = errors.New("kubeconfig publication failed")
+
+// ErrKubeconfigRollbackFailed reports that the disk state could not be safely restored.
+var ErrKubeconfigRollbackFailed = errors.New("kubeconfig rollback failed; disk state unresolved")
 
 var (
 	kubeConfigOperationLocks sync.Map
@@ -278,13 +278,27 @@ func lockKubeConfigFile(ctx context.Context, configPath string) (bool, *flock.Fl
 	return locked, fileLock, err
 }
 
-// ModifyConfigFile holds the shared file lock across loading, modifying, writing
-// and publishing the committed kubeconfig to optional callbacks.
+// ModifyConfigFile holds the shared path lock across loading, modifying,
+// writing, and publication. modify receives the parsed config; committed
+// callbacks run only after durable replacement and receive that same config.
 func ModifyConfigFile(
 	path string, modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
 ) error {
+	return modifyConfigFileLocked(path, nil, modify, committed...)
+}
+
+// modifyConfigFileLocked serializes path before loading, mutating, committing,
+// and publishing it. The callbacks run in that order while the file lock is held.
+func modifyConfigFileLocked(
+	path string, check func(*os.File) error, modify func(*clientcmdapi.Config) error,
+	committed ...func(*clientcmdapi.Config) error,
+) error {
 	return withKubeConfigPaths([]string{path}, func() error {
-		return modifyConfigFile(path, modify, committed...)
+		return withKubeConfigFileLock(path, func() error {
+			return withClientGoKubeconfigLock(path, func() error {
+				return modifyConfigFile(path, check, modify, committed...)
+			})
+		})
 	})
 }
 
@@ -394,6 +408,32 @@ func lockRollbackKubeconfig(path string) (func(), error) {
 	return acquireClientGoKubeconfigLocks(path, false)
 }
 
+// ModifyConfigFile rejects persistence aliases before modification and
+// publication. It passes source to both callbacks and returns any validation,
+// commit, rollback, or publication error.
+func (p *FilePolicy) ModifyConfigFile(
+	path string, source int, modify func(*clientcmdapi.Config, int) error,
+	publish func(*clientcmdapi.Config, int) error,
+) error {
+	check, err := p.fileCheck(path, source, source != KubeConfig)
+	if err != nil {
+		return err
+	}
+
+	return modifyConfigFileLocked(path, check, func(config *clientcmdapi.Config) error {
+		return modify(config, source)
+	}, func(config *clientcmdapi.Config) error {
+		if publish != nil {
+			return publish(config, source)
+		}
+
+		return nil
+	})
+}
+
+// atomicWriteOps supplies injectable filesystem operations for atomic writes
+// and fault-path tests. Each operation must preserve the identity and callback
+// contracts used by writeFileAtomicallyWithIdentity.
 type atomicWriteOps struct {
 	// createTemp creates an initially restricted staging file in dir.
 	createTemp func(dir, pattern string, metadata fileMetadata) (*os.File, error)
@@ -435,60 +475,228 @@ func defaultAtomicWriteOps() atomicWriteOps {
 	}
 }
 
-// modifyConfigFile is ModifyConfigFile for callers already holding the
-// in-process lock for path. It takes the cross-process file lock itself.
 func modifyConfigFile(
-	path string, modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
+	path string, check func(*os.File) error,
+	modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
 ) error {
-	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
-	defer cancel()
+	return modifyConfigFileWithOps(path, check, defaultAtomicWriteOps(), modify, committed...)
+}
 
-	locked, fileLock, err := lockKubeConfigFile(lockCtx, path)
-	if err == nil && locked {
-		defer func() {
-			if unlockErr := fileLock.Unlock(); unlockErr != nil {
-				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
-			}
-		}()
-	}
-
-	if err != nil || !locked {
-		if err == nil {
-			err = fmt.Errorf("failed to acquire file lock for %q within %s", path, timeoutForLock)
-		}
-
-		return fmt.Errorf("locking kubeconfig file %q: %w", path, err)
-	}
-
-	config, err := clientcmd.LoadFromFile(path)
+// modifyConfigFileWithOps implements the mutation transaction with injectable
+// filesystem operations. It returns before publication if any pre-commit check fails.
+func modifyConfigFileWithOps(
+	path string, check func(*os.File) error, ops atomicWriteOps,
+	modify func(*clientcmdapi.Config) error, committed ...func(*clientcmdapi.Config) error,
+) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // Backend-selected kubeconfig path.
 	if err != nil {
 		return err
 	}
 
-	original := config.DeepCopy()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = file.Close()
+		}
+	}()
+
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+
+	if err := runFileCheck(check, file); err != nil {
+		return err
+	}
+
+	if err := rejectHardLinkedFile(path, info); err != nil {
+		return err
+	}
+
+	metadata, err := captureFileMetadata(file, info)
+	if err != nil {
+		return fmt.Errorf("capturing kubeconfig metadata: %w", err)
+	}
+
+	config, originalData, err := loadOpenedConfig(file, path)
+	if err != nil {
+		return err
+	}
 
 	if err := modify(config); err != nil {
 		return err
 	}
 
-	if err := clientcmd.WriteToFile(*config, path); err != nil {
+	data, targetPath, err := prepareMutationCommit(file, path, info, config, check)
+	if err != nil {
 		return err
+	}
+
+	// Close before atomic rename so Windows allows replacing the target file.
+	closed = true
+
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	return commitStagedMutation(path, targetPath, info, metadata, originalData, data, config, check, ops, committed...)
+}
+
+// prepareMutationCommit serializes config, revalidates the opened path, and
+// resolves its target. The returned bytes and path describe the commit input.
+func prepareMutationCommit(
+	file *os.File, path string, info os.FileInfo, config *clientcmdapi.Config, check func(*os.File) error,
+) ([]byte, string, error) {
+	data, err := clientcmd.Write(*config)
+	if err != nil {
+		return nil, "", err
+	}
+
+	if err := validateFileIdentity(path, info); err != nil {
+		return nil, "", err
+	}
+
+	if err := runFileCheck(check, file); err != nil {
+		return nil, "", err
+	}
+
+	targetPath, err := resolveMutationTarget(path, info)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return data, targetPath, nil
+}
+
+// resolveMutationTarget resolves path through symlinks and verifies that the
+// result still identifies expected. It returns the resolved target path.
+func resolveMutationTarget(path string, expected os.FileInfo) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("resolving kubeconfig path %q: %w", path, err)
+	}
+
+	if err := validateFileIdentity(resolved, expected); err != nil {
+		return "", err
+	}
+
+	return resolved, nil
+}
+
+// commitStagedMutation atomically installs data, validates the committed
+// identity, runs callbacks, and restores originalData if publication fails.
+//
+//nolint:funlen // Identity validation, publication, and rollback form one transaction.
+func commitStagedMutation(
+	path, targetPath string, info os.FileInfo, metadata fileMetadata,
+	originalData, data []byte, config *clientcmdapi.Config,
+	check func(*os.File) error, ops atomicWriteOps, committed ...func(*clientcmdapi.Config) error,
+) error {
+	original := replacementSnapshot{info: info, data: originalData, metadata: metadata}
+
+	beforeRename := func() error {
+		if err := validateReplacementSnapshot(path, original); err != nil {
+			return err
+		}
+
+		if err := validateReplacementSnapshot(targetPath, original); err != nil {
+			return err
+		}
+
+		current, err := os.Stat(targetPath)
+		if err != nil {
+			return err
+		}
+
+		if err := rejectHardLinkedFile(targetPath, current); err != nil {
+			return err
+		}
+
+		if err := validateFileMetadata(targetPath, metadata); err != nil {
+			return err
+		}
+
+		return checkPathWithOpenedFile(path, check)
+	}
+
+	committedInfo, err := writeFileAtomicallyWithIdentity(
+		targetPath, data, metadata, ops, beforeRename, false,
+	)
+	postCommitErr := err
+
+	if err != nil && (!errors.Is(err, ErrKubeconfigCommitted) || errors.Is(err, ErrKubeconfigPublicationFailed)) {
+		return err
+	}
+
+	committedSnapshot, err := validateCommittedMutation(
+		path, targetPath, committedInfo, data, metadata, check,
+	)
+	if err != nil {
+		return rollbackCommittedMutation(
+			targetPath, committedSnapshot, originalData, metadata, ops,
+			errors.Join(postCommitErr, err),
+		)
 	}
 
 	for _, publish := range committed {
 		if err := publish(config); err != nil {
-			rollbackErr := clientcmd.WriteToFile(*original, path)
-			if rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("rolling back kubeconfig: %w", rollbackErr))
-			}
+			publicationErr := errors.Join(postCommitErr,
+				fmt.Errorf("%w: %w", ErrKubeconfigPublicationFailed, err))
 
-			return err
+			return rollbackCommittedMutation(
+				targetPath, committedSnapshot, originalData, metadata, ops, publicationErr,
+			)
 		}
 	}
 
-	return nil
+	return postCommitErr
 }
 
+// validateCommittedMutation captures the committed target snapshot and
+// verifies both path and target identities, metadata, policy, and content.
+func validateCommittedMutation(
+	path, targetPath string, committedInfo os.FileInfo, data []byte,
+	metadata fileMetadata, check func(*os.File) error,
+) (replacementSnapshot, error) {
+	committed, err := captureCommittedReplacementSnapshot(targetPath, committedInfo, data)
+	if err != nil {
+		return replacementSnapshot{}, err
+	}
+
+	for _, candidate := range []string{path, targetPath} {
+		if err := validateFileIdentity(candidate, committedInfo); err != nil {
+			return committed, err
+		}
+	}
+
+	if err := validateFileMetadata(targetPath, metadata); err != nil {
+		return committed, err
+	}
+
+	if err := checkPathWithOpenedFile(path, check); err != nil {
+		return committed, err
+	}
+
+	return committed, validateReplacementSnapshot(targetPath, committed)
+}
+
+// rollbackCommittedMutation classifies cause as committed publication failure
+// and restores originalData only while the committed snapshot still matches.
+func rollbackCommittedMutation(
+	targetPath string, committed replacementSnapshot, originalData []byte,
+	metadata fileMetadata, ops atomicWriteOps, cause error,
+) error {
+	publicationErr := committedPublicationError(cause)
+	if err := rollbackMergedConfig(
+		targetPath, committed, originalData, metadata, true, ops,
+	); err != nil {
+		return errors.Join(publicationErr, fmt.Errorf("%w: %w", ErrKubeconfigRollbackFailed, err))
+	}
+
+	return publicationErr
+}
+
+// runFileCheck runs check against file when a policy callback is configured.
 func runFileCheck(check func(*os.File) error, file *os.File) error {
 	if check == nil {
 		return nil
@@ -497,6 +705,7 @@ func runFileCheck(check func(*os.File) error, file *os.File) error {
 	return check(file)
 }
 
+// checkPathWithOpenedFile opens path and validates its descriptor with check.
 func checkPathWithOpenedFile(path string, check func(*os.File) error) error {
 	if check == nil {
 		return nil
@@ -511,6 +720,34 @@ func checkPathWithOpenedFile(path string, check func(*os.File) error) error {
 	return check(file)
 }
 
+// loadOpenedConfig reads and parses one open kubeconfig, returning the config
+// and original bytes used for rollback.
+func loadOpenedConfig(file *os.File, path string) (*clientcmdapi.Config, []byte, error) {
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	config, err := clientcmd.Load(data)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for _, cluster := range config.Clusters {
+		cluster.LocationOfOrigin = path
+	}
+
+	for _, authInfo := range config.AuthInfos {
+		authInfo.LocationOfOrigin = path
+	}
+
+	for _, context := range config.Contexts {
+		context.LocationOfOrigin = path
+	}
+
+	return config, data, nil
+}
+
 func writeFileAtomically(
 	targetPath string, data []byte, metadata fileMetadata, ops atomicWriteOps, beforeRename func() error,
 ) error {
@@ -521,6 +758,7 @@ func writeFileAtomically(
 	return err
 }
 
+//nolint:funlen // Staging, metadata, identity, and publication form one transaction.
 func writeFileAtomicallyWithIdentity(
 	targetPath string, data []byte, metadata fileMetadata, ops atomicWriteOps,
 	beforeRename func() error, noReplace bool,
@@ -596,6 +834,7 @@ func writeFileAtomicallyWithIdentity(
 		if err := ops.install(tmpPath, targetPath, beforeNamespaceChange); err != nil {
 			return nil, fmt.Errorf("installing kubeconfig %q without replacement: %w", targetPath, err)
 		}
+
 		committed = true
 
 		if err := ops.syncDirectory(filepath.Dir(targetPath)); err != nil {
@@ -652,6 +891,7 @@ func confirmedReplacement(path string, staged os.FileInfo, err error) bool {
 	return statErr == nil && os.SameFile(current, staged)
 }
 
+// syncStagedMetadata flushes the staged file after metadata has been applied.
 func syncStagedMetadata(file *os.File, ops atomicWriteOps) error {
 	if err := ops.sync(file); err != nil {
 		return fmt.Errorf("syncing staged kubeconfig metadata: %w", err)
@@ -660,6 +900,8 @@ func syncStagedMetadata(file *os.File, ops atomicWriteOps) error {
 	return nil
 }
 
+// validateStagingEntry verifies that path still names the staged inode and has
+// the size and modification time captured after the final sync.
 func validateStagingEntry(path string, expected os.FileInfo) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -679,6 +921,8 @@ func validateStagingEntry(path string, expected os.FileInfo) error {
 	return nil
 }
 
+// writeAndSyncTempFile writes all data to tmpFile and syncs it, returning an
+// error for partial writes or sync failures.
 func writeAndSyncTempFile(tmpFile *os.File, data []byte, ops atomicWriteOps) error {
 	n, err := ops.write(tmpFile, data)
 	if err != nil {
@@ -696,6 +940,8 @@ func writeAndSyncTempFile(tmpFile *os.File, data []byte, ops atomicWriteOps) err
 	return nil
 }
 
+// validateFileIdentity verifies inode, size, and modification time at path
+// against expected without reopening the path during comparison.
 func validateFileIdentity(path string, expected os.FileInfo) error {
 	current, err := os.Stat(path)
 	if err != nil {
@@ -711,6 +957,7 @@ func validateFileIdentity(path string, expected os.FileInfo) error {
 	return nil
 }
 
+// validateFileMetadata compares access metadata currently at path with expected.
 func validateFileMetadata(path string, expected fileMetadata) error {
 	file, err := os.Open(path) //nolint:gosec // Backend-selected persistence path.
 	if err != nil {
@@ -766,6 +1013,13 @@ func WriteToFile(config clientcmdapi.Config, path string) error {
 	return writeToFile(config, path, false)
 }
 
+func committedPublicationError(err error) error {
+	return errors.Join(
+		ErrKubeconfigCommitted,
+		fmt.Errorf("%w: %w", ErrKubeconfigPublicationFailed, err),
+	)
+}
+
 // ErrKubeconfigEntryExists reports that a non-replacing import would overwrite
 // an existing cluster, user, or context definition.
 var ErrKubeconfigEntryExists = errors.New("kubeconfig entry already exists")
@@ -773,6 +1027,66 @@ var ErrKubeconfigEntryExists = errors.New("kubeconfig entry already exists")
 // WriteToFileIfAbsent merges only entries that do not already exist.
 func WriteToFileIfAbsent(config clientcmdapi.Config, path string) error {
 	return writeToFile(config, path, true)
+}
+
+func rollbackMergedConfig(
+	targetPath string, committed replacementSnapshot,
+	originalData []byte, metadata fileMetadata, existed bool,
+	ops atomicWriteOps,
+) error {
+	if err := validateReplacementSnapshot(targetPath, committed); err != nil {
+		return err
+	}
+
+	if existed {
+		return writeFileAtomically(targetPath, originalData, metadata, ops, func() error {
+			if err := validateReplacementSnapshot(targetPath, committed); err != nil {
+				return err
+			}
+
+			if err := validateFileMetadata(targetPath, metadata); err != nil {
+				return err
+			}
+
+			return nil
+		})
+	}
+
+	retainedPath, err := retainedKubeconfigPath(filepath.Dir(targetPath))
+	if err != nil {
+		return err
+	}
+
+	if err := ops.install(targetPath, retainedPath, nil); err != nil {
+		_ = ops.remove(retainedPath)
+
+		return err
+	}
+
+	if err := validateReplacementSnapshot(retainedPath, committed); err != nil {
+		if restoreErr := ops.install(retainedPath, targetPath, nil); restoreErr != nil {
+			return errors.Join(
+				ErrKubeconfigCommitted,
+				err,
+				fmt.Errorf("retained unexpected kubeconfig at %q: %w", retainedPath, restoreErr),
+			)
+		}
+
+		return err
+	}
+
+	if err := ops.remove(retainedPath); err != nil {
+		return errors.Join(
+			ErrKubeconfigCommitted,
+			fmt.Errorf("removing retained rollback candidate %q: %w", retainedPath, err),
+		)
+	}
+
+	if err := ops.syncDirectory(filepath.Dir(targetPath)); err != nil {
+		return fmt.Errorf("syncing kubeconfig directory after rollback removal: %w", err)
+	}
+
+	return nil
 }
 
 // namespaceConflictingKubeconfigEntries renames incoming clusters and users
@@ -900,40 +1214,36 @@ func mergeWithExisting(config clientcmdapi.Config, dir, configFile string) (*cli
 // RemoveContextFromFile removes the given context and its related
 // cluster and user from the kubeconfig file.
 func RemoveContextFromFile(contextName string, path string) error {
-	lockCtx, cancel := context.WithTimeout(context.Background(), timeoutForLock)
-	defer cancel()
+	return ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
+		return removeContextFromConfig(config, contextName)
+	})
+}
 
-	locked, fileLock, err := lockKubeConfigFile(lockCtx, path)
-	if err == nil && locked {
-		defer func() {
-			if unlockErr := fileLock.Unlock(); unlockErr != nil {
-				logger.Log(logger.LevelError, nil, unlockErr, "unlocking kubeconfig file")
-			}
-		}()
-	}
-
-	if err != nil || !locked {
-		if err == nil {
-			err = fmt.Errorf("failed to acquire file lock for %q within %s", path, timeoutForLock)
+// RemoveContextFromFileAndPublish removes contextName from path after checking
+// source ownership. A non-nil publish runs only after the replacement commits;
+// publication failure rolls the file back and returns the callback error.
+func (p *FilePolicy) RemoveContextFromFileAndPublish(
+	contextName, path string, source int, publish func() error,
+) error {
+	var committed func(*clientcmdapi.Config, int) error
+	if publish != nil {
+		committed = func(*clientcmdapi.Config, int) error {
+			return publish()
 		}
-
-		return fmt.Errorf("locking kubeconfig file %q: %w", path, err)
 	}
 
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("kubeconfig file %q does not exist: %w", path, err)
-		}
+	return p.ModifyConfigFile(
+		path,
+		source,
+		func(config *clientcmdapi.Config, _ int) error {
+			return removeContextFromConfig(config, contextName)
+		},
+		committed,
+	)
+}
 
-		return fmt.Errorf("stat kubeconfig file %q: %w", path, err)
-	}
-
-	config, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		return fmt.Errorf("failed to load kubeconfig file: %w", err)
-	}
-
-	// remove the context from the config
+// removeContextFromConfig removes contextName and any cluster/user it orphaned.
+func removeContextFromConfig(config *clientcmdapi.Config, contextName string) error {
 	contextConfig, ok := config.Contexts[contextName]
 	if !ok {
 		return errors.New("context not found in kubeconfig")
@@ -946,7 +1256,7 @@ func RemoveContextFromFile(contextName string, path string) error {
 
 	removeOrphanedClusterAndUser(config, clusterToRemove, userToRemove)
 
-	return clientcmd.WriteToFile(*config, path)
+	return nil
 }
 
 // removeOrphanedClusterAndUser deletes the named cluster and user entries
