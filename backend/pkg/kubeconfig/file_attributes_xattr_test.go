@@ -88,6 +88,34 @@ func TestCaptureFileAttributesOmitsVanishedAttribute(t *testing.T) {
 	require.NotContains(t, attributes, attribute)
 }
 
+func TestKernelManagedFileAttributesAreNotCopiedOrRemoved(t *testing.T) {
+	for _, name := range []string{
+		"security.selinux", "security.ima", "security.evm", "com.apple.provenance",
+		"trusted.headlamp", "system.posix_acl_default",
+	} {
+		require.False(t, isPreservedFileAttribute(name), name)
+	}
+
+	for _, name := range []string{
+		"user.headlamp-test", "system.posix_acl_access", "system.nfs4_acl",
+		"com.apple.quarantine", "com.apple.metadata:_kMDItemUserTags",
+	} {
+		require.True(t, isPreservedFileAttribute(name), name)
+	}
+
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte("config"), 0o600))
+	file := mustOpenForTest(t, path)
+	attributes := map[string][]byte{
+		"security.selinux": []byte("not writable"), "com.apple.provenance": []byte("not writable"),
+	}
+	require.NoError(t, replaceFileAttributes(file, attributes))
+	actual, err := captureFileAttributes(file)
+	require.NoError(t, err)
+	require.NotContains(t, actual, "security.selinux")
+	require.NotContains(t, actual, "com.apple.provenance")
+}
+
 func TestReplaceFileAttributesRemovesStaleAndUpdatesAttributes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
 	require.NoError(t, os.WriteFile(path, []byte("config"), 0o600))

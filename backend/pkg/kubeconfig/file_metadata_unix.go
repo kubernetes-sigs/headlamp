@@ -19,6 +19,8 @@ limitations under the License.
 package kubeconfig
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -195,6 +197,11 @@ func preserveUnixOwnership(file *os.File, metadata fileMetadata) error {
 		return err
 	}
 
+	return preserveUnixOwnershipWithChown(info, metadata, file.Chown)
+}
+
+// preserveUnixOwnershipWithChown keeps a nonmember group only when it cannot grant access.
+func preserveUnixOwnershipWithChown(info os.FileInfo, metadata fileMetadata, chown func(int, int) error) error {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fmt.Errorf("unexpected staged kubeconfig stat type %T", info.Sys())
@@ -213,11 +220,57 @@ func preserveUnixOwnership(file *os.File, metadata fileMetadata) error {
 		return nil
 	}
 
-	if err := file.Chown(uid, gid); err != nil {
+	if err := chown(uid, gid); err != nil {
+		if uid == -1 && errors.Is(err, syscall.EPERM) && unixGroupHasNoAccess(metadata) {
+			return nil
+		}
+
 		return fmt.Errorf("preserving kubeconfig owner and group: %w", err)
 	}
 
 	return nil
+}
+
+// unixGroupHasNoAccess reports whether changing the owning group cannot grant group access.
+func unixGroupHasNoAccess(metadata fileMetadata) bool {
+	if metadata.mode.Perm()&0o070 != 0 {
+		return false
+	}
+
+	if acl := metadata.attributes["system.posix_acl_access"]; len(acl) != 0 {
+		const (
+			groupObject = 0x04
+			groupNamed  = 0x08
+		)
+
+		if len(acl) < 4 || (len(acl)-4)%8 != 0 || binary.LittleEndian.Uint32(acl) != 2 {
+			return false
+		}
+
+		for offset := 4; offset < len(acl); offset += 8 {
+			tag := binary.LittleEndian.Uint16(acl[offset:])
+
+			permissions := binary.LittleEndian.Uint16(acl[offset+2:])
+			if (tag == groupObject || tag == groupNamed) && permissions != 0 {
+				return false
+			}
+		}
+	}
+
+	for line := range strings.SplitSeq(string(metadata.acl), "\n") {
+		fields := strings.Split(line, ":")
+		if len(fields) < 3 || fields[0] != "group" {
+			continue
+		}
+
+		for i := 1; i < len(fields)-1; i++ {
+			if fields[i] == "allow" && fields[i+1] != "" {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 // rejectHardLinkedFile returns ErrKubeconfigHardLink when path's file has multiple links.
@@ -234,13 +287,18 @@ func rejectHardLinkedFile(path string, info os.FileInfo) error {
 	return nil
 }
 
-// equalFileMetadata reports whether left and right describe the same access metadata.
+// equalFileMetadata compares access metadata, allowing an inaccessible group change.
 func equalFileMetadata(left, right fileMetadata) bool {
 	if left.mode != right.mode ||
 		left.uid != right.uid ||
-		left.gid != right.gid ||
 		len(left.attributes) != len(right.attributes) ||
 		string(left.acl) != string(right.acl) {
+		return false
+	}
+
+	if left.gid != right.gid &&
+		(!left.preserveSystemData || !right.preserveSystemData ||
+			!unixGroupHasNoAccess(left) || !unixGroupHasNoAccess(right)) {
 		return false
 	}
 

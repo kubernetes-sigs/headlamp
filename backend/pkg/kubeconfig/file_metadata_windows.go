@@ -79,6 +79,7 @@ func createStagingFile(dir, pattern string, metadata fileMetadata) (*os.File, er
 			Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
 			SecurityDescriptor: descriptor,
 		}
+
 		handle, err := windows.CreateFile(
 			encoded,
 			windows.GENERIC_READ|windows.GENERIC_WRITE|
@@ -124,8 +125,8 @@ func stagingSecurityDescriptor(metadata fileMetadata) (*windows.SECURITY_DESCRIP
 		return metadata.descriptor, nil
 	}
 
-	token, err := windows.OpenCurrentProcessToken()
-	if err != nil {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token); err != nil {
 		return nil, fmt.Errorf("opening staging-file token: %w", err)
 	}
 	defer func() { _ = token.Close() }()
@@ -136,6 +137,7 @@ func stagingSecurityDescriptor(metadata fileMetadata) (*windows.SECURITY_DESCRIP
 	}
 
 	sid := user.User.Sid.String()
+
 	descriptor, err := windows.SecurityDescriptorFromString(
 		"O:" + sid + "G:" + sid + "D:P(A;;FA;;;" + sid + ")",
 	)
@@ -187,12 +189,15 @@ func equalFileMetadata(left, right fileMetadata) bool {
 		return left.descriptor == nil && right.descriptor == nil
 	}
 
-	return normalizeSecurityDescriptor(left.descriptor.String()) ==
-		normalizeSecurityDescriptor(right.descriptor.String())
+	return equalWindowsSecurityDescriptors(left.descriptor.String(), right.descriptor.String())
 }
 
 // setWindowsSecurityDescriptor applies descriptor to file and verifies the result.
 func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DESCRIPTOR) error {
+	if _, err := file.Stat(); err != nil {
+		return fmt.Errorf("checking kubeconfig security handle: %w", err)
+	}
+
 	current, err := windows.GetSecurityInfo(
 		windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, copiedSecurityInformation,
 	)
@@ -200,22 +205,12 @@ func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DE
 		return fmt.Errorf("reading kubeconfig security descriptor: %w", err)
 	}
 
-	owner, err := windowsDescriptorOwner(descriptor)
+	owner, group, err := windowsDescriptorIdentity(descriptor)
 	if err != nil {
 		return err
 	}
 
-	currentOwner, err := windowsDescriptorOwner(current)
-	if err != nil {
-		return err
-	}
-
-	group, err := windowsDescriptorGroup(descriptor)
-	if err != nil {
-		return err
-	}
-
-	currentGroup, err := windowsDescriptorGroup(current)
+	currentOwner, currentGroup, err := windowsDescriptorIdentity(current)
 	if err != nil {
 		return err
 	}
@@ -233,16 +228,31 @@ func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DE
 		securityInformation |= windows.GROUP_SECURITY_INFORMATION
 	}
 
-	if normalizeSecurityDescriptor(current.String()) ==
-		normalizeSecurityDescriptor(descriptor.String()) {
+	if equalWindowsSecurityDescriptors(current.String(), descriptor.String()) {
 		return nil
 	}
 
+	securityHandle, closeHandle, err := applyWindowsSecurityDescriptor(file, securityInformation, owner, group, dacl)
+	if err != nil {
+		return err
+	}
+
+	if closeHandle {
+		defer func() { _ = windows.CloseHandle(securityHandle) }()
+	}
+
+	return verifyWindowsSecurityDescriptor(securityHandle, descriptor)
+}
+
+// applyWindowsSecurityDescriptor retries with a security-only handle when needed.
+func applyWindowsSecurityDescriptor(
+	file *os.File, information windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl *windows.ACL,
+) (windows.Handle, bool, error) {
 	apply := func(handle windows.Handle) error {
 		return windows.SetSecurityInfo(
 			handle,
 			windows.SE_FILE_OBJECT,
-			securityInformation,
+			information,
 			owner,
 			group,
 			dacl,
@@ -250,31 +260,37 @@ func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DE
 		)
 	}
 
-	securityHandle := windows.Handle(file.Fd())
-	closeHandle := false
-	err = apply(securityHandle)
+	handle := windows.Handle(file.Fd())
+
+	err := apply(handle)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		securityHandle, err = openWindowsSecurityHandleFor(
-			file, windowsSecurityAccess(securityInformation),
+		handle, err = openWindowsSecurityHandleFor(
+			file, windowsSecurityAccess(information),
 		)
 		if err != nil {
-			return err
+			return 0, false, err
 		}
 
-		closeHandle = true
-		err = apply(securityHandle)
-	}
+		if err = apply(handle); err != nil {
+			_ = windows.CloseHandle(handle)
 
-	if closeHandle {
-		defer func() { _ = windows.CloseHandle(securityHandle) }()
+			return 0, false, fmt.Errorf("preserving kubeconfig security descriptor: %w", err)
+		}
+
+		return handle, true, nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("preserving kubeconfig security descriptor: %w", err)
+		return 0, false, fmt.Errorf("preserving kubeconfig security descriptor: %w", err)
 	}
 
+	return handle, false, nil
+}
+
+// verifyWindowsSecurityDescriptor checks that the applied owner, group, and DACL match descriptor.
+func verifyWindowsSecurityDescriptor(handle windows.Handle, descriptor *windows.SECURITY_DESCRIPTOR) error {
 	applied, err := windows.GetSecurityInfo(
-		securityHandle,
+		handle,
 		windows.SE_FILE_OBJECT,
 		copiedSecurityInformation,
 	)
@@ -286,7 +302,7 @@ func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DE
 		return fmt.Errorf("staged kubeconfig security descriptor is missing")
 	}
 
-	if normalizeSecurityDescriptor(applied.String()) != normalizeSecurityDescriptor(descriptor.String()) {
+	if !equalWindowsSecurityDescriptors(applied.String(), descriptor.String()) {
 		return fmt.Errorf(
 			"staged kubeconfig security descriptor changed while being preserved: got %q, want %q",
 			applied.String(),
@@ -295,6 +311,21 @@ func setWindowsSecurityDescriptor(file *os.File, descriptor *windows.SECURITY_DE
 	}
 
 	return nil
+}
+
+// windowsDescriptorIdentity returns descriptor's owner and group or an error reading either.
+func windowsDescriptorIdentity(descriptor *windows.SECURITY_DESCRIPTOR) (*windows.SID, *windows.SID, error) {
+	owner, err := windowsDescriptorOwner(descriptor)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	group, err := windowsDescriptorGroup(descriptor)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return owner, group, nil
 }
 
 // openWindowsSecurityHandle opens file with the access needed to replace all copied security fields.
@@ -450,38 +481,41 @@ func windowsDescriptorGroup(descriptor *windows.SECURITY_DESCRIPTOR) (*windows.S
 	return group, nil
 }
 
-// filterInheritedSecurityDescriptor removes inherited ACEs from the DACL in value.
+// filterInheritedSecurityDescriptor removes inherited ACEs from an unprotected DACL in value.
 func filterInheritedSecurityDescriptor(value string) string {
 	start := strings.Index(value, "D:")
 	if start == -1 {
 		return value
 	}
 
-	acesStart := strings.IndexByte(value[start+2:], '(')
-	if acesStart == -1 {
+	acesStart, end := windowsDACLBounds(value, start+2)
+
+	flags := value[start+2 : acesStart]
+	if strings.Contains(flags, "P") {
 		return value
 	}
 
-	acesStart += start + 2
-	aces := strings.Split(value[acesStart:], ")(")
-	filtered := aces[:0]
+	var filtered strings.Builder
 
-	for _, ace := range aces {
-		trimmed := strings.TrimPrefix(ace, "(")
-		trimmed = strings.TrimSuffix(trimmed, ")")
-		fields := strings.Split(trimmed, ";")
-		if len(fields) == 6 && strings.Contains(fields[1], "ID") {
+	for _, ace := range windowsDACLACEs(value[acesStart:end]) {
+		fields := strings.SplitN(ace[1:len(ace)-1], ";", 3)
+		if len(fields) >= 2 && strings.Contains(fields[1], "ID") {
 			continue
 		}
 
-		filtered = append(filtered, "("+trimmed+")")
+		filtered.WriteString(ace)
 	}
 
-	return value[:acesStart] + strings.Join(filtered, "")
+	return value[:acesStart] + filtered.String() + value[end:]
 }
 
-// normalizeSecurityDescriptor removes inherited and duplicate details for descriptor comparison.
+// normalizeSecurityDescriptor ignores parent-derived ACEs in unprotected DACLs and auto-inheritance bookkeeping.
 func normalizeSecurityDescriptor(value string) string {
+	return normalizeWindowsExplicitSecurityDescriptor(filterWindowsDuplicateInheritedACEs(value))
+}
+
+// normalizeWindowsExplicitSecurityDescriptor keeps explicit entries, including copies of inherited entries.
+func normalizeWindowsExplicitSecurityDescriptor(value string) string {
 	const daclPrefix = "D:"
 
 	start := strings.Index(value, daclPrefix)
@@ -490,42 +524,129 @@ func normalizeSecurityDescriptor(value string) string {
 	}
 
 	flagsStart := start + len(daclPrefix)
-	flagsEnd := strings.IndexByte(value[flagsStart:], '(')
-
-	if flagsEnd == -1 {
-		return value
-	}
-
-	flagsEnd += flagsStart
+	flagsEnd, _ := windowsDACLBounds(value, flagsStart)
 	flags := value[flagsStart:flagsEnd]
 	flags = strings.ReplaceAll(flags, "AI", "")
 	flags = strings.ReplaceAll(flags, "AR", "")
 
-	aces := strings.Split(value[flagsEnd:], ")(")
-	for i := range aces {
-		ace := strings.TrimPrefix(aces[i], "(")
-		ace = strings.TrimSuffix(ace, ")")
-		fields := strings.Split(ace, ";")
-		if len(fields) != 6 {
-			return value
-		}
+	value = value[:flagsStart] + flags + value[flagsEnd:]
 
-		fields[1] = strings.ReplaceAll(fields[1], "ID", "")
-		aces[i] = "(" + strings.Join(fields, ";") + ")"
+	if strings.Contains(flags, "P") {
+		return value
 	}
 
-	unique := aces[:0]
-	seen := make(map[string]struct{}, len(aces))
+	return filterInheritedSecurityDescriptor(value)
+}
+
+// equalWindowsSecurityDescriptors tolerates explicit copies of an inherited ACE that ReplaceFileW can add.
+func equalWindowsSecurityDescriptors(left, right string) bool {
+	normalizedLeft, normalizedRight := normalizeSecurityDescriptor(left), normalizeSecurityDescriptor(right)
+	if normalizedLeft == normalizedRight ||
+		normalizeWindowsExplicitSecurityDescriptor(left) == normalizeWindowsExplicitSecurityDescriptor(right) {
+		return true
+	}
+
+	start := strings.Index(normalizedLeft, "D:")
+
+	rightStart := strings.Index(normalizedRight, "D:")
+	if start == -1 || rightStart == -1 {
+		return false
+	}
+
+	leftFlags, _ := windowsDACLBounds(normalizedLeft, start+2)
+
+	rightFlags, _ := windowsDACLBounds(normalizedRight, rightStart+2)
+	if strings.Contains(normalizedLeft[start+2:leftFlags], "P") ||
+		strings.Contains(normalizedRight[rightStart+2:rightFlags], "P") {
+		return false
+	}
+
+	// A duplicate explicit ACE is indistinguishable from ReplaceFileW's copy
+	// when it matches an inherited ACE in that same descriptor.
+	// Keep explicit-only ACEs (including changes to their order) significant.
+	leftWithoutCopies := normalizeSecurityDescriptor(filterWindowsDuplicateInheritedACEs(left))
+	rightWithoutCopies := normalizeSecurityDescriptor(filterWindowsDuplicateInheritedACEs(right))
+
+	return leftWithoutCopies == normalizedRight || normalizedLeft == rightWithoutCopies ||
+		leftWithoutCopies == rightWithoutCopies
+}
+
+// filterWindowsDuplicateInheritedACEs removes explicit ACEs duplicated by an inherited ACE.
+func filterWindowsDuplicateInheritedACEs(value string) string {
+	start := strings.Index(value, "D:")
+	if start == -1 {
+		return value
+	}
+
+	acesStart, end := windowsDACLBounds(value, start+2)
+	if strings.Contains(value[start+2:acesStart], "P") {
+		return value
+	}
+
+	aces := windowsDACLACEs(value[acesStart:end])
+	inherited := make(map[string]bool, len(aces))
+
 	for _, ace := range aces {
-		if _, found := seen[ace]; found {
+		fields := strings.SplitN(ace[1:len(ace)-1], ";", 3)
+		if len(fields) >= 2 && strings.Contains(fields[1], "ID") {
+			fields[1] = strings.ReplaceAll(fields[1], "ID", "")
+			inherited["("+strings.Join(fields, ";")+")"] = true
+		}
+	}
+
+	var filtered strings.Builder
+
+	for _, ace := range aces {
+		fields := strings.SplitN(ace[1:len(ace)-1], ";", 3)
+		if len(fields) >= 2 && !strings.Contains(fields[1], "ID") && inherited[ace] {
 			continue
 		}
 
-		seen[ace] = struct{}{}
-		unique = append(unique, ace)
+		filtered.WriteString(ace)
 	}
 
-	return value[:flagsStart] + flags + strings.Join(unique, "")
+	return value[:acesStart] + filtered.String() + value[end:]
+}
+
+// windowsDACLBounds locates the ACEs and the end of the DACL, excluding any SACL.
+func windowsDACLBounds(value string, start int) (int, int) {
+	end := len(value)
+	if sacl := strings.Index(value[start:], "S:"); sacl != -1 {
+		end = start + sacl
+	}
+
+	if ace := strings.IndexByte(value[start:end], '('); ace != -1 {
+		return start + ace, end
+	}
+
+	return end, end
+}
+
+// windowsDACLACEs splits ACEs without dropping their order or nested condition parentheses.
+func windowsDACLACEs(value string) []string {
+	var aces []string
+
+	depth, start := 0, 0
+
+	for i, char := range value {
+		switch char {
+		case '(':
+			if depth == 0 {
+				start = i
+			}
+
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					aces = append(aces, value[start:i+1])
+				}
+			}
+		}
+	}
+
+	return aces
 }
 
 // rejectHardLinkedFile reopens path and returns ErrKubeconfigHardLink when it has multiple links.

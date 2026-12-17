@@ -23,13 +23,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 const maxAttributeCaptureAttempts = 4
 
-// captureFileAttributes returns all file extended attributes by name and any capture error.
+// captureFileAttributes returns user and access ACL attributes and any capture error.
 func captureFileAttributes(file *os.File) (map[string][]byte, error) {
 	names, err := listFileAttributes(file)
 	if err != nil {
@@ -39,6 +40,10 @@ func captureFileAttributes(file *os.File) (map[string][]byte, error) {
 	attributes := make(map[string][]byte, len(names))
 
 	for _, name := range names {
+		if !isPreservedFileAttribute(name) {
+			continue
+		}
+
 		value, found, err := readFileAttribute(file, name)
 		if err != nil {
 			return nil, err
@@ -53,6 +58,19 @@ func captureFileAttributes(file *os.File) (map[string][]byte, error) {
 }
 
 const posixAccessACLAttribute = "system.posix_acl_access"
+
+// isPreservedFileAttribute excludes kernel-managed metadata that an unprivileged file owner cannot copy.
+func isPreservedFileAttribute(name string) bool {
+	switch {
+	case name == posixAccessACLAttribute, name == "system.nfs4_acl":
+		return true
+	case strings.HasPrefix(name, "security."), strings.HasPrefix(name, "trusted."),
+		strings.HasPrefix(name, "system."), name == "com.apple.provenance":
+		return false
+	default:
+		return true
+	}
+}
 
 // replaceFileAttributes makes file extended attributes match attributes, removing omitted names.
 func replaceFileAttributes(file *os.File, attributes map[string][]byte) error {
@@ -72,6 +90,10 @@ func replaceFileAttributes(file *os.File, attributes map[string][]byte) error {
 	}
 
 	for name, value := range attributes {
+		if !isPreservedFileAttribute(name) {
+			continue
+		}
+
 		if existing, ok := current[name]; ok && bytes.Equal(existing, value) {
 			continue
 		}
