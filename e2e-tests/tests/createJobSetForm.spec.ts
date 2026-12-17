@@ -43,8 +43,8 @@ test.describe('CreateResourceForm – JobSet', () => {
   test.beforeAll(async () => {
     tempDirectory = await mkdtemp(join(tmpdir(), 'headlamp-e2e-'));
     kubeconfig = join(tempDirectory, 'kubeconfig');
-    // JobSet is an add-on API that the CI clusters don't install. Any failure
-    // here (no kind cluster, no kubectl, no CRD) skips the suite.
+    // JobSet is an add-on API that the setup script installs. Any failure here
+    // (no kind cluster, no kubectl, no CRD) skips only the apply test.
     try {
       const { stdout } = await execFileAsync('kind', ['get', 'kubeconfig', '--name', 'test']);
       await writeFile(kubeconfig, stdout);
@@ -60,13 +60,30 @@ test.describe('CreateResourceForm – JobSet', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!jobSetCrdInstalled, 'The JobSet CRD is not installed on the test cluster');
-
     const headlampPage = new HeadlampPage(page);
     await headlampPage.navigateToCluster('test', process.env.HEADLAMP_TEST_TOKEN);
   });
 
+  test('offers JobSet in the resource picker and keeps Apply disabled until valid', async ({
+    page,
+  }) => {
+    const formPage = new CreateResourceFormPage(page, 'Create / Apply');
+    await formPage.openCreateFormFor('JobSet');
+
+    const workers = page.getByRole('group', { name: 'Replicated Job 1', exact: true });
+    await expect(workers.getByRole('textbox', { name: 'Replicated Job 1 Name' })).toHaveValue(
+      'workers'
+    );
+    await expect(formPage.applyButton()).toBeDisabled();
+
+    const name = workers.getByRole('textbox', { name: 'Replicated Job 1 Name' });
+    await name.fill('Workers');
+    await expect(name).toHaveAttribute('aria-invalid', 'true');
+    await formPage.a11y();
+  });
+
   test('creates a JobSet with two replicated jobs via the form', async ({ page }) => {
+    test.skip(!jobSetCrdInstalled, 'The JobSet CRD is not installed on the test cluster');
     test.setTimeout(60000);
     // Run-unique name so a JobSet left over from an earlier run can't make Apply an update.
     const name = `e2e-form-jobset-${Date.now()}`;
