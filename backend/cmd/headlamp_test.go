@@ -7750,6 +7750,8 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 					"X-Headlamp-Dynamic-Owner-Retry")
 				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
 					"X-Headlamp-Auth-Changed")
+				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
+					"X-Headlamp-Connection-Capability")
 			}
 		})
 	}

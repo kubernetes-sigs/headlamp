@@ -561,17 +561,19 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('collects only supported executable directories', () => {
-    expect(pluginManagement.getPluginBinDirectories(path.join(root, 'missing'))).toEqual([]);
+    expect(
+      pluginManagement.getPluginBinDirectories(path.join(root, 'missing'), 'bundled')
+    ).toEqual([]);
     const supported = path.join(root, 'headlamp_minikube', 'bin');
     const ignored = path.join(root, 'unrecognized', 'bin');
     fs.mkdirSync(supported, { recursive: true });
     fs.mkdirSync(ignored, { recursive: true });
     fs.writeFileSync(path.join(supported, 'directory-child'), '');
-    expect(pluginManagement.getPluginBinDirectories(root)).toEqual([supported]);
+    expect(pluginManagement.getPluginBinDirectories(root, 'bundled')).toEqual([supported]);
   });
 
   test('normalizes supported executable permissions on POSIX', () => {
-    const bin = path.join(root, 'azure-aks', 'bin');
+    const bin = path.join(root, 'aks-desktop', 'bin');
     fs.mkdirSync(bin, { recursive: true });
     const tool = path.join(bin, 'tool');
     fs.writeFileSync(tool, 'tool');
@@ -580,7 +582,7 @@ describe('metadata and filesystem validation', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
     const chmod = jest.spyOn(fs, 'chmodSync');
 
-    expect(pluginManagement.getPluginBinDirectories(root)).toEqual([bin]);
+    expect(pluginManagement.getPluginBinDirectories(root, 'bundled')).toEqual([bin]);
     expect(chmod).toHaveBeenCalledWith(tool, 0o755);
   });
 
@@ -595,7 +597,7 @@ describe('metadata and filesystem validation', () => {
     });
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    expect(pluginManagement.getPluginBinDirectories(root)).toEqual([]);
+    expect(pluginManagement.getPluginBinDirectories(root, 'user')).toEqual([]);
     expect(error).toHaveBeenCalled();
   });
 

@@ -194,7 +194,8 @@ func (s *ownerSessionSigner) issueWithGeneration(
 ) string {
 	// Identity fields are dot-delimited. Emitting a separator here can turn a
 	// legacy session into a generation-bound session with a different owner.
-	if strings.Contains(ownerID, ".") || strings.Contains(generation, ".") {
+	if !strings.HasPrefix(ownerID, "auth-") || len(ownerID) == len("auth-") ||
+		strings.Contains(ownerID, ".") || strings.Contains(generation, ".") {
 		return ""
 	}
 
@@ -237,7 +238,7 @@ func (s *ownerSessionSigner) sessionIdentity(
 	parts := strings.Split(value, ".")
 	if (len(parts) != 4 && len(parts) != 5) || parts[0] != dynamicOwnerSessionVersion ||
 		!strings.HasPrefix(parts[1], "auth-") ||
-		(len(parts) == 5 && len(parts[1]) == len("auth-")) {
+		len(parts[1]) == len("auth-") {
 		return "", "", time.Time{}, false
 	}
 

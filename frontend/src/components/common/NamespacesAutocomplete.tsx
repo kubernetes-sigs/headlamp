@@ -36,49 +36,9 @@ import {
 import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
+import { addQuery } from '../../lib/router/addQuery';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import { useTypedSelector } from '../../redux/hooks';
-
-/**
- * addQuery will add a query parameter to the URL using history API.
- *
- * It will also remove the parameter if the value is the same as the default value.
- * If the tableName is provided, it will be added to the query string.
- * @param queryObj The query object to add to the URL.
- * @param queryParamDefaultObj The default query object to compare with.
- * @param history The history object from react-router.
- * @param location The location object from react-router.
- * @param tableName The table name to add to the query string.
- * @returns void
- */
-function addQuery(
-  queryObj: { [key: string]: string },
-  queryParamDefaultObj: { [key: string]: string } = {},
-  history: any,
-  location: any,
-  tableName = ''
-) {
-  const pathname = location.pathname;
-  const searchParams = new URLSearchParams(location.search);
-
-  if (!!tableName) {
-    searchParams.set('tableName', tableName);
-  }
-  // Ensure that default values will not show up in the URL
-  for (const key in queryObj) {
-    const value = queryObj[key];
-    if (value !== queryParamDefaultObj[key]) {
-      searchParams.set(key, value);
-    } else {
-      searchParams.delete(key);
-    }
-  }
-
-  history.push({
-    pathname: pathname,
-    search: searchParams.toString(),
-  });
-}
 
 export interface PureNamespacesAutocompleteProps {
   namespaceNames: string[];
