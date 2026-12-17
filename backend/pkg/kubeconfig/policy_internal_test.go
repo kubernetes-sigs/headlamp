@@ -25,6 +25,45 @@ import (
 	"testing"
 )
 
+func TestFilePolicyBoundsIdentityHandlesAndFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	managed, alias := filepath.Join(root, "managed"), filepath.Join(root, "alias")
+	administrator := filepath.Join(root, "administrator")
+
+	require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+	require.NoError(t, os.Link(managed, alias))
+	policy := NewFilePolicy(managed)
+	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+
+	for i := range maxManagedSnapshotHistory + 2 {
+		require.NoError(t, os.Remove(managed))
+		require.NoError(t, os.WriteFile(managed, []byte{byte(i)}, 0o600))
+		require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+	}
+
+	value, ok := policy.managedHistory.Load(rejectedPathKey(managed))
+	require.True(t, ok)
+
+	history := value.(*managedSnapshotHistory)
+	history.mu.Lock()
+	require.Len(t, history.snapshot, maxManagedSnapshotHistory)
+	require.True(t, history.saturated)
+
+	for _, snapshot := range history.snapshot {
+		if snapshot.info != nil {
+			require.NotNil(t, snapshot.reference)
+		}
+	}
+	history.mu.Unlock()
+
+	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+	_, _, err := policy.ReadFile(alias, KubeConfig)
+	require.ErrorIs(t, err, ErrPersistenceOverlap)
+	require.NoError(t, os.WriteFile(administrator, []byte("unrecognized"), 0o600))
+	_, _, err = policy.ReadFile(administrator, KubeConfig)
+	require.ErrorIs(t, err, ErrPersistenceHistoryLimit)
+}
+
 func TestFilePolicyRejectsAliasesAcrossRotation(t *testing.T) {
 	dir := t.TempDir()
 	shared, alias := filepath.Join(dir, "shared"), filepath.Join(dir, "alias")
@@ -39,6 +78,46 @@ func TestFilePolicyRejectsAliasesAcrossRotation(t *testing.T) {
 	_, _, err = policy.ReadFile(alias, KubeConfig)
 	require.ErrorIs(t, err, ErrPersistenceOverlap)
 	require.NoError(t, os.Remove(alias))
+}
+
+func TestFilePolicyRetainsManagedIdentityAcrossUnlinkedRotations(t *testing.T) {
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed")
+	administrator := filepath.Join(dir, "administrator")
+
+	require.NoError(t, os.WriteFile(managed, []byte("managed"), 0o600))
+
+	policy := NewFilePolicy(managed)
+	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+	initial, err := os.Stat(managed)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(initial, initial))
+
+	value, ok := policy.managedHistory.Load(rejectedPathKey(managed))
+	require.True(t, ok)
+
+	history := value.(*managedSnapshotHistory)
+	history.mu.Lock()
+	reference := history.snapshot[0].reference
+	history.mu.Unlock()
+
+	require.NotNil(t, reference)
+	defer func() { require.NoError(t, reference.Close()) }()
+
+	for range 8 {
+		require.NoError(t, os.Remove(managed))
+		require.NoError(t, os.WriteFile(administrator, []byte("administrator"), 0o600))
+		data, _, err := policy.ReadFile(administrator, KubeConfig)
+		require.NoError(t, err)
+		require.Equal(t, []byte("administrator"), data)
+		require.NoError(t, os.Remove(administrator))
+		require.NoError(t, os.WriteFile(managed, []byte("replacement"), 0o600))
+		require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+	}
+
+	retained, err := reference.Stat()
+	require.NoError(t, err)
+	require.True(t, os.SameFile(initial, retained))
 }
 
 func TestFilePolicyRejectsFirstReadRotation(t *testing.T) {
@@ -58,6 +137,41 @@ func TestFilePolicyRejectsFirstReadRotation(t *testing.T) {
 	defer func() { require.NoError(t, file.Close()) }()
 
 	require.ErrorIs(t, check(file), ErrPersistenceOverlap)
+}
+
+func TestFilePolicyRejectsIntermediateManagedDescriptorAfterRotation(t *testing.T) {
+	dir := t.TempDir()
+	managed, middle, alias := filepath.Join(dir, "managed"), filepath.Join(dir, "middle"), filepath.Join(dir, "alias")
+	require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+	require.NoError(t, os.WriteFile(middle, []byte("middle"), 0o600))
+	require.NoError(t, os.Link(middle, alias))
+
+	policy := NewFilePolicy(managed)
+	check, err := policy.fileCheck(alias, KubeConfig, false)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(managed))
+	require.NoError(t, os.Rename(middle, managed))
+	// Another check observes B while it is managed; B must not become trusted
+	// just because C replaces it before the open descriptor is checked.
+	observer, err := policy.fileCheck(filepath.Join(dir, "other"), KubeConfig, false)
+	require.NoError(t, err)
+	other, err := os.Create(filepath.Join(dir, "other")) //nolint:gosec // Test-owned path.
+
+	require.NoError(t, err)
+	defer func() { require.NoError(t, other.Close()) }()
+
+	require.NoError(t, observer(other))
+
+	file, err := os.Open(alias) //nolint:gosec // Test-owned alias.
+
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+
+	require.NoError(t, os.Remove(managed))
+	require.NoError(t, os.WriteFile(managed, []byte("final"), 0o600))
+	require.ErrorIs(t, check(file), ErrPersistenceOverlap)
+	require.True(t, policy.Rejected(alias))
 }
 
 func TestFilePolicyRejectsConsecutiveManagedRotations(t *testing.T) {

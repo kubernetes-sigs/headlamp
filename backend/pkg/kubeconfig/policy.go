@@ -30,6 +30,14 @@ import (
 // ErrPersistenceOverlap indicates an unsupported alias of managed persistence.
 var ErrPersistenceOverlap = errors.New("kubeconfig overlaps managed persistence; use a separate administrator file")
 
+// ErrPersistenceHistoryLimit reports that unrecognized administrator origins can
+// no longer be safely distinguished from historical managed aliases.
+var ErrPersistenceHistoryLimit = fmt.Errorf(
+	"managed kubeconfig identity history limit reached: %w", ErrPersistenceOverlap,
+)
+
+const maxManagedSnapshotHistory = 64
+
 var errManagedPathChanged = errors.New("managed kubeconfig changed during file check")
 
 // FilePolicy keeps administrator files separate from Headlamp-managed
@@ -41,6 +49,8 @@ type FilePolicy struct {
 	administratorPaths []string
 	// rejected remembers administrator origins rejected during this process.
 	rejected sync.Map
+	// managedHistory retains identities seen across rotations during this process.
+	managedHistory sync.Map
 }
 
 // NewFilePolicy reserves paths in ownership order and returns an independent
@@ -160,9 +170,10 @@ func windowsKubeConfigPathEntry(raw string) kubeConfigPathEntry {
 
 // managedFileSnapshot captures both identity and resolved origin before open.
 type managedFileSnapshot struct {
-	info     os.FileInfo
-	origin   string
-	resolved bool
+	info      os.FileInfo
+	origin    string
+	resolved  bool
+	reference *os.File
 }
 
 func snapshotManagedFile(path string) (managedFileSnapshot, error) {
@@ -192,6 +203,130 @@ func snapshotManagedFile(path string) (managedFileSnapshot, error) {
 	return managedFileSnapshot{info: info, origin: origin, resolved: resolved}, nil
 }
 
+type managedSnapshotHistory struct {
+	mu        sync.Mutex
+	snapshot  []managedFileSnapshot
+	saturated bool
+}
+
+func (p *FilePolicy) rememberManagedSnapshot(path string, current managedFileSnapshot) ([]managedFileSnapshot, error) {
+	value, _ := p.managedHistory.LoadOrStore(rejectedPathKey(path), &managedSnapshotHistory{})
+	history := value.(*managedSnapshotHistory)
+	history.mu.Lock()
+	defer history.mu.Unlock()
+
+	if !containsManagedSnapshot(history.snapshot, current) && len(history.snapshot) >= maxManagedSnapshotHistory {
+		history.saturated = true
+		return append([]managedFileSnapshot(nil), history.snapshot...), nil
+	}
+
+	if current.info != nil {
+		var err error
+
+		current, err = history.retainIdentity(path, current)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	history.snapshot = appendManagedSnapshot(history.snapshot, current)
+
+	return append([]managedFileSnapshot(nil), history.snapshot...), nil
+}
+
+func (history *managedSnapshotHistory) retainIdentity(
+	path string, current managedFileSnapshot,
+) (managedFileSnapshot, error) {
+	if reference := matchingManagedReference(history.snapshot, current.info); reference != nil {
+		current.reference = reference
+		return current, nil
+	}
+
+	file, err := openManagedIdentity(path, current)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return current, fmt.Errorf("%w: %q", errManagedPathChanged, path)
+		}
+
+		return current, err
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return current, err
+	}
+
+	if os.SameFile(current.info, current.info) && !os.SameFile(current.info, info) {
+		_ = file.Close()
+		return current, fmt.Errorf("%w: %q", errManagedPathChanged, path)
+	}
+
+	// A path-based Windows stat can fail to resolve its identity while another
+	// handle restricts sharing. The opened descriptor is stable.
+	if reference := matchingManagedReference(history.snapshot, info); reference != nil {
+		_ = file.Close()
+		current.reference = reference
+	} else {
+		current.reference = file
+	}
+
+	current.info = info
+
+	return current, nil
+}
+
+func matchingManagedReference(history []managedFileSnapshot, info os.FileInfo) *os.File {
+	for _, seen := range history {
+		if seen.info != nil && os.SameFile(seen.info, info) {
+			return seen.reference
+		}
+	}
+
+	return nil
+}
+
+// openManagedIdentity keeps an observed inode alive across path rotation. OpenInRoot
+// uses delete-sharing on Windows and the resolved origin avoids following a final
+// managed symlink again while opening it. The policy history owns the descriptor.
+func openManagedIdentity(path string, current managedFileSnapshot) (*os.File, error) {
+	if current.resolved {
+		path = current.origin
+	}
+
+	if !current.info.Mode().IsRegular() && !current.info.IsDir() {
+		return openNonBlockingFile(path)
+	}
+
+	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+}
+
+func (p *FilePolicy) captureManagedSnapshots() ([]managedFileSnapshot, [][]managedFileSnapshot, error) {
+	before := make([]managedFileSnapshot, len(p.paths))
+	history := make([][]managedFileSnapshot, len(p.paths))
+
+	for range 3 {
+		var err error
+
+		for i, managed := range p.paths {
+			before[i], err = snapshotManagedFile(managed)
+			if err == nil {
+				history[i], err = p.rememberManagedSnapshot(managed, before[i])
+			}
+
+			if err != nil {
+				break
+			}
+		}
+
+		if !errors.Is(err, errManagedPathChanged) {
+			return before, history, err
+		}
+	}
+
+	return nil, nil, errManagedPathChanged
+}
+
 // fileCheck captures managed identities before opening a potentially trusted file.
 func (p *FilePolicy) fileCheck(path string, source int, rejectOwnSymlink bool) (func(*os.File) error, error) {
 	path, err := absolutePathWithoutCleaning(path)
@@ -207,12 +342,9 @@ func (p *FilePolicy) fileCheck(path string, source int, rejectOwnSymlink bool) (
 		return nil, err
 	}
 
-	before := make([]managedFileSnapshot, len(p.paths))
-	for i, managed := range p.paths {
-		before[i], err = snapshotManagedFile(managed)
-		if err != nil {
-			return nil, err
-		}
+	before, history, err := p.captureManagedSnapshots()
+	if err != nil {
+		return nil, err
 	}
 
 	var failed error
@@ -223,16 +355,14 @@ func (p *FilePolicy) fileCheck(path string, source int, rejectOwnSymlink bool) (
 		}
 
 		for range 3 {
-			failed = p.checkOpenedFile(file, path, source, rejectOwnSymlink, before)
+			failed = p.checkOpenedFile(file, path, source, rejectOwnSymlink, before, history)
 			if !errors.Is(failed, errManagedPathChanged) {
 				return failed
 			}
 
-			for i, managed := range p.paths {
-				before[i], err = snapshotManagedFile(managed)
-				if err != nil {
-					return err
-				}
+			before, history, err = p.captureManagedSnapshots()
+			if err != nil {
+				return err
 			}
 		}
 
@@ -242,8 +372,11 @@ func (p *FilePolicy) fileCheck(path string, source int, rejectOwnSymlink bool) (
 
 // checkOpenedFile validates the opened file identity against ownership policy
 // snapshots and current managed destinations.
+//
+//nolint:funlen // One policy boundary compares raw, resolved, and historical managed identities.
 func (p *FilePolicy) checkOpenedFile(
-	file *os.File, path string, source int, rejectOwnSymlink bool, before []managedFileSnapshot,
+	file *os.File, path string, source int, rejectOwnSymlink bool,
+	before []managedFileSnapshot, history [][]managedFileSnapshot,
 ) error {
 	if p.Rejected(path) {
 		return p.reject(path, source)
@@ -281,24 +414,76 @@ func (p *FilePolicy) checkOpenedFile(
 			continue
 		}
 
-		if err := p.checkOpenedManagedFile(path, source, managed, info, before[i], origin, resolved); err != nil {
+		current, err := snapshotManagedFile(managed)
+		if err != nil {
 			return err
+		}
+
+		if err := p.checkOpenedManagedFile(path, source, managed, info, before[i], current, origin, resolved); err != nil {
+			return err
+		}
+
+		history[i], err = p.rememberManagedSnapshot(managed, current)
+		if err != nil {
+			return err
+		}
+
+		if matchesManagedHistory(history[i], info, origin, resolved) {
+			return p.reject(path, source, managed)
+		}
+
+		if p.managedHistorySaturated(managed) {
+			return fmt.Errorf("%w: %q", ErrPersistenceHistoryLimit, path)
+		}
+
+		if before[i].changed(current) {
+			return fmt.Errorf("%w: %q", errManagedPathChanged, managed)
 		}
 	}
 
 	return nil
 }
 
+func containsManagedSnapshot(history []managedFileSnapshot, current managedFileSnapshot) bool {
+	for _, seen := range history {
+		if !seen.changed(current) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// appendManagedSnapshot retains each distinct managed identity seen while this
+// descriptor is checked. A later rotation must not make an earlier managed
+// descriptor acceptable again.
+func appendManagedSnapshot(history []managedFileSnapshot, current managedFileSnapshot) []managedFileSnapshot {
+	if containsManagedSnapshot(history, current) {
+		return history
+	}
+
+	return append(history, current)
+}
+
+func (p *FilePolicy) managedHistorySaturated(path string) bool {
+	value, ok := p.managedHistory.Load(rejectedPathKey(path))
+	if !ok {
+		return false
+	}
+
+	history := value.(*managedSnapshotHistory)
+	history.mu.Lock()
+	defer history.mu.Unlock()
+
+	return history.saturated
+}
+
 // checkOpenedManagedFile compares an unowned managed path's snapshots to the
 // opened descriptor and resolved origin, failing closed if the managed file changed.
 func (p *FilePolicy) checkOpenedManagedFile(
-	path string, source int, managed string, info os.FileInfo, before managedFileSnapshot, origin string, resolved bool,
+	path string, source int, managed string, info os.FileInfo, before, current managedFileSnapshot,
+	origin string, resolved bool,
 ) error {
-	current, err := snapshotManagedFile(managed)
-	if err != nil {
-		return err
-	}
-
 	if sameFilePath(path, managed) ||
 		(resolved && before.resolved && sameFilePath(origin, before.origin)) ||
 		(resolved && current.resolved && sameFilePath(origin, current.origin)) ||
@@ -307,11 +492,18 @@ func (p *FilePolicy) checkOpenedManagedFile(
 		return p.reject(path, source, managed)
 	}
 
-	if before.changed(current) {
-		return fmt.Errorf("%w: %q", errManagedPathChanged, managed)
+	return nil
+}
+
+func matchesManagedHistory(history []managedFileSnapshot, info os.FileInfo, origin string, resolved bool) bool {
+	for _, seen := range history {
+		if (resolved && seen.resolved && sameFilePath(origin, seen.origin)) ||
+			(seen.info != nil && os.SameFile(info, seen.info)) {
+			return true
+		}
 	}
 
-	return nil
+	return false
 }
 
 // changed reports an identity or resolved-origin change between snapshots.
@@ -841,10 +1033,14 @@ func (p *FilePolicy) CheckPath(path string, source int) error {
 // CheckPaths validates every path-list entry for source without short-circuiting,
 // and returns all validation errors joined together.
 func (p *FilePolicy) CheckPaths(paths string, source int) error {
+	return p.checkPathEntries(kubeConfigPathEntries(paths), source)
+}
+
+func (p *FilePolicy) checkPathEntries(paths []kubeConfigPathEntry, source int) error {
 	var errs []error
 
-	for _, path := range splitKubeConfigPath(paths) {
-		if err := p.CheckPath(path, source); err != nil {
+	for _, entry := range paths {
+		if err := p.CheckPath(entry.path, source); err != nil {
 			errs = append(errs, err)
 		}
 	}
