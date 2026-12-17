@@ -1080,3 +1080,32 @@ describe('Service port names', () => {
     expect(screen.queryByText('Port names must be unique')).toBeNull();
   });
 });
+
+describe('Required text field validation', () => {
+  const sections: FormSection[] = [
+    {
+      title: 'Metadata',
+      fields: [{ key: 'name', path: 'metadata.name', label: 'Name', required: true }],
+    },
+  ];
+
+  it.each([
+    { name: 'empty', value: '', valid: false },
+    { name: 'spaces only', value: '   ', valid: false },
+    { name: 'tabs and newlines only', value: '\t\n', valid: false },
+    { name: 'a name', value: 'my-name', valid: true },
+    { name: 'a name with surrounding spaces', value: ' my-name ', valid: true },
+  ])('reports $name as valid=$valid', ({ value, valid }) => {
+    const onValidChange = vi.fn();
+    render(
+      <CreateResourceForm
+        sections={sections}
+        resource={{ metadata: { name: value } }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+
+    expect(onValidChange).toHaveBeenLastCalledWith(valid);
+  });
+});

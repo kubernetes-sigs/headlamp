@@ -200,7 +200,11 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
       if (Array.isArray(value)) {
         return value.length > 0;
       }
-      return value !== undefined && value !== null && value !== '';
+      // Whitespace-only text is as empty as '' and would be rejected by the API server.
+      if (typeof value === 'string') {
+        return value.trim() !== '';
+      }
+      return value !== undefined && value !== null;
   }
 }
 
