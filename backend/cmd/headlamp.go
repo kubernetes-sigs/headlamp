@@ -38,6 +38,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -106,6 +107,9 @@ type HeadlampConfig struct {
 	filePolicyErr error
 	// kubeConfigPersistenceDir pins the directory selected by backend policy setup.
 	kubeConfigPersistenceDir string
+	// deleteMu serializes retries and protects their in-process identities.
+	deleteMu        sync.Mutex
+	deletedClusters map[string][]clusterDeleteIdentity
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -3960,30 +3964,14 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	}
 
 	removeKubeConfig := r.URL.Query().Get("removeKubeConfig") == "true"
-	managed := false
 
-	var snapshot *kubeconfig.Context
+	c.deleteMu.Lock()
+	if !c.deleteSelectedCluster(w, r, span, name, removeKubeConfig) {
+		c.deleteMu.Unlock()
 
-	if stored, err := c.KubeConfigStore.GetContext(name); err == nil && managedClusterContext(stored) {
-		// The UI deletes imported clusters without the administrator-file flag.
-		// Persist that deletion so the managed watcher cannot resurrect them.
-		removeKubeConfig = true
-		managed = true
-		snapshot = stored
+		return
 	}
-
-	if removeKubeConfig {
-		if !c.handleRemoveKubeConfig(w, ctx, span, name, managed, snapshot) {
-			return
-		}
-	} else {
-		err := c.KubeConfigStore.RemoveContext(name)
-		if err != nil {
-			c.handleError(w, ctx, span, err, "failed to delete cluster", http.StatusInternalServerError)
-
-			return
-		}
-	}
+	c.deleteMu.Unlock()
 
 	logger.Log(logger.LevelInfo, map[string]string{logFieldCluster: name, "proxy": name},
 		nil, "removed cluster successfully")
@@ -3991,9 +3979,299 @@ func (c *HeadlampConfig) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	c.getConfig(w, r)
 }
 
+type clusterDeleteIdentity struct {
+	ClusterID    string `json:"clusterID,omitempty"`
+	ConfigPath   string `json:"configPath,omitempty"`
+	OriginalName string `json:"originalName,omitempty"`
+	Source       int    `json:"source"`
+}
+
+func clusterDeleteOrigin(context *kubeconfig.Context) clusterDeleteIdentity {
+	if context == nil {
+		return clusterDeleteIdentity{}
+	}
+
+	original := context.KubeConfigContextName
+	if original == "" {
+		original = context.Name
+	}
+
+	id := context.ClusterID
+	if id == "" && context.KubeConfigPath != "" && original != "" {
+		id = context.KubeConfigPath + "+" + kubeconfig.MakeDNSFriendly(original)
+	}
+
+	return clusterDeleteIdentity{
+		ClusterID: id, ConfigPath: context.KubeConfigPath, OriginalName: original, Source: context.Source,
+	}
+}
+
+func (target clusterDeleteIdentity) provided() bool {
+	return target.ClusterID != "" || target.ConfigPath != "" || target.OriginalName != ""
+}
+
+func (target clusterDeleteIdentity) matches(origin clusterDeleteIdentity) bool {
+	return (!target.provided() || origin != (clusterDeleteIdentity{})) &&
+		(target.ClusterID == "" || target.ClusterID == origin.ClusterID) &&
+		(target.ConfigPath == "" || target.ConfigPath == origin.ConfigPath) &&
+		(target.OriginalName == "" || target.OriginalName == origin.OriginalName)
+}
+
+func (target clusterDeleteIdentity) matchesAny(origins []clusterDeleteIdentity) bool {
+	for _, origin := range origins {
+		if target.matches(origin) {
+			return true
+		}
+	}
+
+	return false
+}
+
+//nolint:funlen // Selection validation, publication and retry persistence share one transaction.
+func (c *HeadlampConfig) deleteSelectedCluster(
+	w http.ResponseWriter, r *http.Request, span trace.Span, name string, removeKubeConfig bool,
+) bool {
+	ctx := r.Context()
+	query := r.URL.Query()
+	target := clusterDeleteIdentity{
+		ClusterID: query.Get("clusterID"), ConfigPath: query.Get("configPath"), OriginalName: query.Get("originalName"),
+	}
+
+	stored, getErr := c.KubeConfigStore.GetContext(name)
+	managed := getErr == nil && managedClusterContext(stored)
+
+	statePath, err := c.clusterDeleteTombstonePath(stored)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "getting cluster deletion state", http.StatusInternalServerError)
+
+		return false
+	}
+
+	if err := c.loadClusterDeleteTombstones(statePath); err != nil {
+		c.handleError(w, ctx, span, err, "reading cluster deletion state", http.StatusInternalServerError)
+
+		return false
+	}
+
+	deleted := c.deletedClusters[name]
+	switch {
+	case target.provided():
+		if (getErr == nil && !target.matches(clusterDeleteOrigin(stored))) || getErr != nil {
+			if target.matchesAny(deleted) {
+				return true
+			}
+
+			return c.rejectDeleteTarget(w, ctx, span, target, removeKubeConfig, managed)
+		}
+	case len(deleted) != 0:
+		// A legacy retry cannot select a newly exposed connection under the same
+		// name. An explicit target can still select and delete that connection.
+		return true
+	case getErr != nil:
+		if removeKubeConfig && !c.AllowKubeconfigChanges {
+			c.handleError(w, ctx, span, errors.New("kubeconfig changes are disabled"),
+				"removing cluster from kubeconfig is forbidden", http.StatusForbidden)
+
+			return false
+		}
+
+		c.handleError(w, ctx, span, getErr, "failed to find cluster", http.StatusNotFound)
+
+		return false
+	}
+
+	if managed {
+		// The UI deletes imported clusters without the administrator-file flag.
+		// Persist that deletion so the managed watcher cannot resurrect them.
+		removeKubeConfig = true
+	}
+
+	if removeKubeConfig {
+		if !c.handleRemoveKubeConfig(w, ctx, span, name, managed, stored) {
+			return false
+		}
+	} else if getErr == nil {
+		replaced, err := c.KubeConfigStore.ReplaceContext(name, stored, nil)
+		if err != nil {
+			c.handleError(w, ctx, span, err, "failed to delete cluster", http.StatusInternalServerError)
+
+			return false
+		}
+
+		if !replaced {
+			c.handleError(w, ctx, span, kubeconfig.ErrContextExists,
+				"cluster changed during deletion", http.StatusConflict)
+
+			return false
+		}
+	}
+
+	if getErr == nil {
+		origin := clusterDeleteOrigin(stored)
+		c.rememberClusterDelete(name, origin)
+
+		if managed && statePath != "" {
+			if err := c.writeClusterDeleteTombstones(statePath); err != nil {
+				c.handleError(w, ctx, span, err, "recording cluster deletion", http.StatusInternalServerError)
+
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func (c *HeadlampConfig) rememberClusterDelete(name string, origin clusterDeleteIdentity) {
+	if !slices.Contains(c.deletedClusters[name], origin) {
+		c.deletedClusters[name] = append(c.deletedClusters[name], origin)
+	}
+}
+
+func (c *HeadlampConfig) rejectDeleteTarget(
+	w http.ResponseWriter, ctx context.Context, span trace.Span,
+	target clusterDeleteIdentity, removeKubeConfig, managed bool,
+) bool {
+	// The current source never authorizes a different explicit administrator target.
+	if !c.AllowKubeconfigChanges && (removeKubeConfig || managed || c.administratorDeleteTarget(target)) {
+		c.handleError(w, ctx, span, errors.New("kubeconfig changes are disabled"),
+			"removing cluster from kubeconfig is forbidden", http.StatusForbidden)
+
+		return false
+	}
+
+	c.handleError(w, ctx, span, errors.New("cluster target not found"), "failed to find cluster", http.StatusNotFound)
+
+	return false
+}
+
+func (c *HeadlampConfig) administratorDeleteTarget(target clusterDeleteIdentity) bool {
+	for _, path := range filepath.SplitList(c.KubeConfigPath) {
+		if path != "" && (target.ConfigPath == path || (target.ClusterID != "" &&
+			strings.HasPrefix(target.ClusterID, path+"+"))) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// clusterDeleteTombstonePath keeps retry state alongside only the managed file.
+// Administrator deletions never write to this directory.
+func (c *HeadlampConfig) clusterDeleteTombstonePath(stored *kubeconfig.Context) (string, error) {
+	if !managedClusterContext(stored) && (stored != nil || c.KubeConfigDir == "") {
+		return "", nil
+	}
+
+	path, err := c.kubeConfigPersistenceFile()
+	if err != nil || (stored != nil && filepath.Clean(path) != filepath.Clean(stored.KubeConfigPath)) {
+		return "", err
+	}
+
+	return filepath.Join(filepath.Dir(path), "deleted-clusters.json"), nil
+}
+
+func (c *HeadlampConfig) loadClusterDeleteTombstones(path string) error {
+	if c.deletedClusters == nil {
+		c.deletedClusters = make(map[string][]clusterDeleteIdentity)
+	}
+
+	if path == "" {
+		return nil
+	}
+
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return errors.New("cluster deletion state is not a regular file")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	data, err := kubeconfig.ReadBoundedRegularFile(path, 1024*1024, "cluster deletion state")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	var persisted map[string][]clusterDeleteIdentity
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		return err
+	}
+
+	for name, origins := range persisted {
+		for _, origin := range origins {
+			if !slices.Contains(c.deletedClusters[name], origin) {
+				c.deletedClusters[name] = append(c.deletedClusters[name], origin)
+			}
+		}
+	}
+
+	return nil
+}
+
+func (c *HeadlampConfig) writeClusterDeleteTombstones(path string) error {
+	persisted := make(map[string][]clusterDeleteIdentity)
+
+	for name, origins := range c.deletedClusters {
+		for _, origin := range origins {
+			if origin.Source == kubeconfig.DynamicCluster {
+				persisted[name] = append(persisted[name], origin)
+			}
+		}
+	}
+
+	data, err := json.Marshal(persisted)
+	if err != nil {
+		return err
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(path), ".deleted-clusters-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+
+		return err
+	}
+
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+
+		return err
+	}
+
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(file.Name(), path)
+}
+
 func managedClusterContext(context *kubeconfig.Context) bool {
 	return context != nil && context.Source == kubeconfig.DynamicCluster && !context.Internal &&
 		context.KubeConfigPath != "" && context.KubeConfigContextName != ""
+}
+
+func sameClusterDeleteSnapshot(first, current *kubeconfig.Context) bool {
+	return first == current || (first != nil && current != nil &&
+		clusterDeleteOrigin(first) == clusterDeleteOrigin(current) &&
+		reflect.DeepEqual(first.Cluster, current.Cluster) &&
+		reflect.DeepEqual(first.AuthInfo, current.AuthInfo) &&
+		sameDeleteKubeContext(first.KubeContext, current.KubeContext) &&
+		first.Internal == current.Internal && first.Error == current.Error)
+}
+
+func sameDeleteKubeContext(first, current *api.Context) bool {
+	if first == nil || current == nil {
+		return first == current
+	}
+
+	return first.Cluster == current.Cluster && first.AuthInfo == current.AuthInfo && first.Namespace == current.Namespace
 }
 
 // handleRemoveKubeConfig removes the cluster from the kubeconfig file.
@@ -4033,7 +4311,21 @@ func (c *HeadlampConfig) handleRemoveKubeConfig(
 		return false
 	}
 
-	if managed && len(snapshot) > 0 && snapshot[0] != nil && snapshot[0] != clusterContext {
+	if !managed && len(snapshot) > 0 && snapshot[0] != nil &&
+		clusterDeleteOrigin(snapshot[0]) != clusterDeleteOrigin(clusterContext) {
+		status := http.StatusNotFound
+		if !c.AllowKubeconfigChanges {
+			status = http.StatusForbidden
+		}
+
+		c.handleError(w, ctx, span, errors.New("cluster target changed during deletion"),
+			"failed to find cluster", status)
+
+		return false
+	}
+
+	if managed && len(snapshot) > 0 && snapshot[0] != nil &&
+		!sameClusterDeleteSnapshot(snapshot[0], clusterContext) {
 		c.handleError(w, ctx, span, kubeconfig.ErrContextExists,
 			"cluster changed during deletion", http.StatusConflict)
 
@@ -4108,18 +4400,26 @@ func (c *HeadlampConfig) removePersistentContextAndReconcile(
 	published := false
 
 	err := removeFile(func() error {
-		replaced, err := c.KubeConfigStore.ReplaceContext(name, expected, nil)
-		if err != nil {
-			return err
+		current := expected
+		for attempt := 0; attempt < 5; attempt++ {
+			replaced, err := c.KubeConfigStore.ReplaceContext(name, current, nil)
+			if err != nil {
+				return err
+			}
+
+			if replaced {
+				published = true
+
+				return nil
+			}
+
+			current, err = c.KubeConfigStore.GetContext(name)
+			if err != nil || !sameClusterDeleteSnapshot(expected, current) {
+				return fmt.Errorf("%w: cluster %q changed during deletion", kubeconfig.ErrContextExists, name)
+			}
 		}
 
-		if !replaced {
-			return fmt.Errorf("%w: cluster %q changed during deletion", kubeconfig.ErrContextExists, name)
-		}
-
-		published = true
-
-		return nil
+		return fmt.Errorf("%w: cluster %q changed during deletion", kubeconfig.ErrContextExists, name)
 	})
 	if errors.Is(err, kubeconfig.ErrKubeconfigCommitted) && !published {
 		return errors.Join(
@@ -4523,7 +4823,7 @@ func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 	r.HandleFunc("/cluster", c.addCluster).Methods("POST")
 
 	// Delete a cluster
-	r.HandleFunc("/cluster/{name}", c.deleteCluster).Methods("DELETE")
+	r.HandleFunc("/cluster/{name:.+}", c.deleteCluster).Methods("DELETE")
 
 	// Rename a cluster
 	r.Handle("/cluster/{name}",
@@ -5434,7 +5734,7 @@ func clusterMetadata(context *kubeconfig.Context, managementClusters map[string]
 		"origin": map[string]interface{}{
 			"kubeconfig": context.KubeConfigPath,
 		},
-		"originalName":    context.Name,
+		"originalName":    clusterDeleteOrigin(context).OriginalName,
 		logFieldClusterID: context.ClusterID,
 	}
 

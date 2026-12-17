@@ -23,7 +23,7 @@ import { storeStatelessClusterKubeconfig } from '../../../../stateless';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
-import { renameCluster, setCluster, updateClusterTags } from './clusterApi';
+import { deleteCluster, renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
 vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
@@ -229,6 +229,56 @@ describe('renameCluster', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(request).mockResolvedValue({ clusters: [] });
+  });
+
+  describe('deleteCluster', () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      vi.mocked(request).mockResolvedValue({ clusters: [] });
+    });
+
+    it.each(['prod?replica=2', 'alpha#2', 'team/cluster + dev'])(
+      'encodes the route name %s without targeting a different cluster',
+      async name => {
+        await deleteCluster(name);
+
+        expect(request).toHaveBeenCalledWith(
+          `/cluster/${encodeURIComponent(name)}`,
+          expect.objectContaining({ method: 'DELETE' }),
+          false,
+          false
+        );
+      }
+    );
+
+    it('sends encoded identity independently of administrator file deletion', async () => {
+      const name = 'prod?replica=2';
+      const clusterID = '/kube config+prod?replica=2';
+      const origin = '/kube config#1';
+      const original = 'prod?replica=2';
+
+      await deleteCluster(name, false, clusterID, origin, original);
+
+      const [url] = vi.mocked(request).mock.calls[0];
+      const parsed = new URL(url, 'http://localhost');
+      expect(parsed.pathname).toBe(`/cluster/${encodeURIComponent(name)}`);
+      expect(parsed.hash).toBe('');
+      expect(Object.fromEntries(parsed.searchParams)).toEqual({
+        clusterID,
+        configPath: origin,
+        originalName: original,
+      });
+      expect(url).toContain(`clusterID=${encodeURIComponent(clusterID)}`);
+      expect(url).toContain(`configPath=${encodeURIComponent(origin)}`);
+      expect(url).toContain(`originalName=${encodeURIComponent(original)}`);
+    });
+
+    it('includes administrator deletion even without identity fields', async () => {
+      await deleteCluster('selected', true);
+
+      expect(vi.mocked(request).mock.calls[0][0]).toBe('/cluster/selected?removeKubeConfig=true');
+    });
   });
 
   it('renames browser-owned stateless clusters without a global mutation request', async () => {

@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
@@ -240,6 +241,182 @@ func TestStartupAndWatcherUseEffectiveInClusterName(t *testing.T) {
 	}
 }
 
+func TestAdministratorDeleteConfirmationDoesNotDeleteManagedFallback(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "forbidden", true: "not found"}[allow], func(t *testing.T) {
+			t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = t.TempDir()
+			cfg.AllowKubeconfigChanges = allow
+			cfg.EnableDynamicClusters = true
+			administrator := filepath.Join(t.TempDir(), "administrator")
+			cfg.KubeConfigPath = administrator
+			collisionConfig(t, administrator, map[string]string{"admin": "display"})
+
+			managed := filepath.Join(cfg.KubeConfigDir, "config")
+			collisionConfig(t, managed, map[string]string{"managed": "display"})
+			loadKubeConfigClusters(cfg, administrator, nil)
+			loadDynamicClusters(cfg, managed, nil)
+			admin, err := cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, kubeconfig.KubeConfig, admin.Source)
+
+			collisionConfig(t, administrator, map[string]string{"other": ""})
+
+			policy, err := cfg.kubeConfigFilePolicy()
+			require.NoError(t, err)
+			policy.LoadAndWatchFiles(t.Context(), cfg.KubeConfigStore, administrator, kubeconfig.KubeConfig, nil)
+			current, err := cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "managed", current.KubeConfigContextName)
+			before := readClusterDeletionConfig(t, managed)
+
+			for _, query := range []url.Values{
+				{"removeKubeConfig": {"true"}, "clusterID": {admin.ClusterID}},
+				{"removeKubeConfig": {"true"}, "configPath": {administrator}},
+				{"removeKubeConfig": {"true"}, "originalName": {"admin"}},
+				{
+					"removeKubeConfig": {"true"}, "clusterID": {admin.ClusterID},
+					"configPath": {administrator}, "originalName": {"admin"},
+				},
+			} {
+				response := deleteClusterTestRequest(cfg, "display", query)
+
+				expected := http.StatusNotFound
+				if !allow {
+					expected = http.StatusForbidden
+				}
+
+				require.Equal(t, expected, response.Code, response.Body.String())
+				require.Equal(t, before, readClusterDeletionConfig(t, managed))
+			}
+
+			current, err = cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "managed", current.KubeConfigContextName)
+		})
+	}
+}
+
+//nolint:funlen // The retry is verified against live watcher changes and a fresh store.
+func TestDeleteClusterRetryDoesNotEraseWatcherCollision(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "explicit"}[explicit], func(t *testing.T) {
+			t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = t.TempDir()
+			cfg.EnableDynamicClusters = true
+			path := filepath.Join(cfg.KubeConfigDir, "config")
+
+			config := collisionConfig(t, "", map[string]string{"first": "display", "second": "display", "other": ""})
+			for _, key := range []string{"first", "second"} {
+				config.AuthInfos[key] = &api.AuthInfo{Token: key + "-token"}
+				config.Contexts[key].AuthInfo = key
+			}
+
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+			loadDynamicClusters(cfg, path, nil)
+			first, err := cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "first", first.KubeConfigContextName)
+
+			query := url.Values{}
+			if explicit {
+				query = url.Values{"clusterID": {first.ClusterID}, "configPath": {path}, "originalName": {"first"}}
+			}
+
+			response := deleteClusterTestRequest(cfg, "display", query)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+			policy, err := cfg.kubeConfigFilePolicy()
+			require.NoError(t, err)
+			policy.LoadAndWatchFiles(t.Context(), cfg.KubeConfigStore, path, kubeconfig.DynamicCluster, nil)
+			second, err := cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "second", second.KubeConfigContextName)
+			before := readClusterDeletionConfig(t, path)
+
+			response = deleteClusterTestRequest(cfg, "display", query)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Equal(t, before, readClusterDeletionConfig(t, path))
+
+			second, err = cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "second-token", second.AuthInfo.Token)
+
+			// A new process sees the persisted tombstone, not a new selection.
+			restarted := newCmdTestConfig(t)
+			restarted.KubeConfigDir = cfg.KubeConfigDir
+			restarted.EnableDynamicClusters = true
+			loadDynamicClusters(restarted, path, nil)
+			response = deleteClusterTestRequest(restarted, "display", query)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Equal(t, before, readClusterDeletionConfig(t, path))
+
+			second, err = restarted.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "second-token", second.AuthInfo.Token)
+
+			response = deleteClusterTestRequest(restarted, "other", nil)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+			_, err = restarted.KubeConfigStore.GetContext("other")
+			require.Error(t, err)
+
+			response = deleteClusterTestRequest(restarted, "display", url.Values{
+				"clusterID": {second.ClusterID}, "configPath": {path}, "originalName": {"second"},
+			})
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+			persisted, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			require.NotContains(t, persisted.Contexts, "first")
+			require.NotContains(t, persisted.Contexts, "second")
+		})
+	}
+}
+
+func TestDeleteClusterRouterKeepsReservedRouteNames(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	cfg.EnableDynamicClusters = true
+	path := filepath.Join(cfg.KubeConfigDir, "config")
+	config := collisionConfig(t, "", map[string]string{
+		"prod": "", "prod?replica=2": "", "alpha": "", "alpha#2": "",
+		"slash": "team/cluster + dev",
+	})
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+	loadDynamicClusters(cfg, path, nil)
+
+	router := mux.NewRouter()
+	cfg.addClusterSetupRoute(router)
+
+	for _, name := range []string{"prod?replica=2", "alpha#2", "team/cluster + dev"} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodDelete,
+			"/cluster/"+url.PathEscape(name), nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+		_, err := cfg.KubeConfigStore.GetContext(name)
+		require.Error(t, err)
+	}
+
+	for _, name := range []string{"prod", "alpha"} {
+		_, err := cfg.KubeConfigStore.GetContext(name)
+		require.NoError(t, err)
+	}
+
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.Contains(t, persisted.Contexts, "prod")
+	require.Contains(t, persisted.Contexts, "alpha")
+	require.NotContains(t, persisted.Contexts, "prod?replica=2")
+	require.NotContains(t, persisted.Contexts, "alpha#2")
+	require.NotContains(t, persisted.Contexts, "slash")
+}
+
 func TestMixedImportSkipsConfiguredCollisionAndPersistsOnlyAccepted(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
 	cfg := newCmdTestConfig(t)
@@ -378,9 +555,10 @@ func TestCommittedImportSubsetOnlyLoadsRequestedReferences(t *testing.T) {
 
 type snapshotDeleteStore struct {
 	kubeconfig.ContextStore
-	reads int
-	first *kubeconfig.Context
-	next  *kubeconfig.Context
+	reads      int
+	first      *kubeconfig.Context
+	next       *kubeconfig.Context
+	beforeNext func()
 }
 
 func (s *snapshotDeleteStore) GetContext(name string) (*kubeconfig.Context, error) {
@@ -390,6 +568,10 @@ func (s *snapshotDeleteStore) GetContext(name string) (*kubeconfig.Context, erro
 	}
 
 	if s.reads == 2 {
+		if s.beforeNext != nil {
+			s.beforeNext()
+		}
+
 		return s.next, nil
 	}
 
@@ -410,6 +592,35 @@ func TestManagedDeletionRevalidatesExemptionSnapshot(t *testing.T) {
 	response := deleteClusterTestRequest(c, name, url.Values{})
 	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 	require.Equal(t, original, readClusterDeletionConfig(t, path))
+}
+
+func TestManagedDeletionAllowsUnchangedWatcherSnapshot(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	path := filepath.Join(cfg.KubeConfigDir, "config")
+	collisionConfig(t, path, map[string]string{"selected": ""})
+	loadDynamicClusters(cfg, path, nil)
+	stored, err := cfg.KubeConfigStore.GetContext("selected")
+	require.NoError(t, err)
+
+	refreshed := stored.Copy()
+	store := &snapshotDeleteStore{ContextStore: cfg.KubeConfigStore, first: stored, next: refreshed}
+	store.beforeNext = func() {
+		replaced, err := store.ReplaceContext("selected", stored, refreshed)
+		require.NoError(t, err)
+		require.True(t, replaced)
+	}
+	cfg.KubeConfigStore = store
+
+	response := deleteClusterTestRequest(cfg, "selected", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+	_, err = store.GetContext("selected")
+	require.Error(t, err)
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, persisted.Contexts, "selected")
 }
 
 func TestRollbackFailureTakesPrecedenceOverConflict(t *testing.T) {

@@ -244,18 +244,20 @@ func TestDeleteClusterUsesPersistentOrigin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, tt.contextName, tt.customName, tt.symlink)
 			outsideBefore := readClusterDeletionConfig(t, outsidePath)
+			stored, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
 
 			w := deleteClusterTestRequest(c, name, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Equal(t, "application/json", w.Result().Header.Get("Content-Type"))
 
-			_, err := c.KubeConfigStore.GetContext(name)
+			_, err = c.KubeConfigStore.GetContext(name)
 			require.Error(t, err)
 
 			config, err := clientcmd.LoadFromFile(configPath)
@@ -358,9 +360,9 @@ func TestDeleteClusterRejectsUnauthorizedFileMutation(t *testing.T) {
 
 			w := deleteClusterTestRequest(c, route, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			assert.Equal(t, tt.status, w.Code, w.Body.String())
@@ -459,9 +461,9 @@ func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 
 			w := deleteClusterTestRequest(c, name, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -474,6 +476,39 @@ func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 			assert.NotContains(t, persisted.Contexts, originalName)
 			assert.Len(t, persisted.Contexts, 1)
 			assert.Equal(t, outsideBefore, readClusterDeletionConfig(t, outsidePath))
+		})
+	}
+}
+
+func TestDeleteClusterRejectsMismatchedTargetFields(t *testing.T) {
+	for _, field := range []string{"clusterID", "configPath", "originalName"} {
+		t.Run(field, func(t *testing.T) {
+			c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, "selected", "display", false)
+			stored, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
+			before := readClusterDeletionConfig(t, configPath)
+			outside := readClusterDeletionConfig(t, outsidePath)
+
+			query := url.Values{
+				"removeKubeConfig": {"true"},
+				"clusterID":        {stored.ClusterID},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+			}
+			if field == "configPath" {
+				query.Set(field, outsidePath)
+			} else {
+				query.Set(field, "victim")
+			}
+
+			response := deleteClusterTestRequest(c, name, query)
+			require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
+
+			current, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
+			require.Same(t, stored, current)
+			require.Equal(t, before, readClusterDeletionConfig(t, configPath))
+			require.Equal(t, outside, readClusterDeletionConfig(t, outsidePath))
 		})
 	}
 }
