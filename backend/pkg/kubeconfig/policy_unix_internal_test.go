@@ -81,6 +81,81 @@ func TestFilePolicyRejectsNamedPipeWithoutBlocking(t *testing.T) {
 	}
 }
 
+func TestFilePolicyManagedIdentityRejectsNamedPipeRotationWithoutBlocking(t *testing.T) {
+	for _, kind := range []string{"regular", "directory"} {
+		t.Run(kind, func(t *testing.T) {
+			managed := filepath.Join(t.TempDir(), "managed")
+			if kind == "directory" {
+				require.NoError(t, os.Mkdir(managed, 0o700))
+			} else {
+				require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+			}
+
+			policy := NewFilePolicy(managed)
+			snapshot, err := snapshotManagedFile(managed)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(managed))
+			require.NoError(t, syscall.Mkfifo(managed, 0o600))
+
+			result := make(chan error, 1)
+
+			go func() {
+				_, err := policy.rememberManagedSnapshot(managed, snapshot)
+				result <- err
+			}()
+
+			select {
+			case err := <-result:
+				require.ErrorIs(t, err, errManagedPathChanged)
+			case <-time.After(time.Second):
+				fd, err := syscall.Open(managed, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
+				if err == nil {
+					_ = syscall.Close(fd)
+				}
+
+				t.Fatal("managed identity opened a replacement named pipe without a writer")
+			}
+
+			value, ok := policy.managedHistory.Load(rejectedPathKey(managed))
+			require.True(t, ok)
+
+			history := value.(*managedSnapshotHistory)
+			history.mu.Lock()
+			require.Empty(t, history.snapshot)
+			history.mu.Unlock()
+
+			result = make(chan error, 1)
+			go func() { result <- policy.CheckPath(managed, DynamicCluster) }()
+
+			requireManagedPipeRejected(t, managed, result)
+
+			history.mu.Lock()
+			for _, seen := range history.snapshot {
+				if seen.reference != nil {
+					_ = seen.reference.Close()
+				}
+			}
+			history.mu.Unlock()
+		})
+	}
+}
+
+func requireManagedPipeRejected(t *testing.T, managed string, result <-chan error) {
+	t.Helper()
+
+	select {
+	case err := <-result:
+		require.ErrorContains(t, err, "not a regular file")
+	case <-time.After(time.Second):
+		fd, err := syscall.Open(managed, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			_ = syscall.Close(fd)
+		}
+
+		t.Fatal("managed path check opened a named pipe without a writer")
+	}
+}
+
 func TestWatcherStartupDoesNotBlockOnNamedPipeAfterCancellation(t *testing.T) {
 	pipe := filepath.Join(t.TempDir(), "config.fifo")
 	require.NoError(t, syscall.Mkfifo(pipe, 0o600))

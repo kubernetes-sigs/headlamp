@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -257,21 +258,32 @@ func (history *managedSnapshotHistory) retainIdentity(
 		return current, err
 	}
 
-	if os.SameFile(current.info, current.info) && !os.SameFile(current.info, info) {
+	// An unlinked inode can be reused for a different file type before open.
+	if info.Mode().Type() != current.info.Mode().Type() ||
+		(os.SameFile(current.info, current.info) && !os.SameFile(current.info, info)) {
 		_ = file.Close()
 		return current, fmt.Errorf("%w: %q", errManagedPathChanged, path)
 	}
 
-	// A path-based Windows stat can fail to resolve its identity while another
-	// handle restricts sharing. The opened descriptor is stable.
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		_ = file.Close()
+		return current, fmt.Errorf("kubeconfig path %q is not a regular file", path)
+	}
+
+	current.info = info
+
+	// File.Stat freezes the Windows volume and file index. Keeping even a
+	// metadata-only handle open prevents MoveFileEx from replacing the entry.
+	if runtime.GOOS == "windows" {
+		return current, file.Close()
+	}
+
 	if reference := matchingManagedReference(history.snapshot, info); reference != nil {
 		_ = file.Close()
 		current.reference = reference
 	} else {
 		current.reference = file
 	}
-
-	current.info = info
 
 	return current, nil
 }
@@ -286,19 +298,18 @@ func matchingManagedReference(history []managedFileSnapshot, info os.FileInfo) *
 	return nil
 }
 
-// openManagedIdentity keeps an observed inode alive across path rotation. OpenInRoot
-// uses delete-sharing on Windows and the resolved origin avoids following a final
-// managed symlink again while opening it. The policy history owns the descriptor.
+// Windows overrides this with a metadata-only handle; Unix opens are always
+// nonblocking, including when a regular snapshot has become a FIFO.
+var openManagedIdentityHandle = openNonBlockingFile
+
+// openManagedIdentity opens the resolved origin for identity verification.
+// Unix history retains the descriptor to prevent reuse of an unlinked inode.
 func openManagedIdentity(path string, current managedFileSnapshot) (*os.File, error) {
 	if current.resolved {
 		path = current.origin
 	}
 
-	if !current.info.Mode().IsRegular() && !current.info.IsDir() {
-		return openNonBlockingFile(path)
-	}
-
-	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	return openManagedIdentityHandle(path)
 }
 
 func (p *FilePolicy) captureManagedSnapshots() ([]managedFileSnapshot, [][]managedFileSnapshot, error) {

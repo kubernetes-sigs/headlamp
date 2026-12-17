@@ -46,16 +46,11 @@ func TestFilePolicyBoundsIdentityHandlesAndFailsClosed(t *testing.T) {
 	require.True(t, ok)
 
 	history := value.(*managedSnapshotHistory)
-	history.mu.Lock()
+
+	t.Cleanup(func() { closeManagedHistory(history) })
 	require.Len(t, history.snapshot, maxManagedSnapshotHistory)
 	require.True(t, history.saturated)
-
-	for _, snapshot := range history.snapshot {
-		if snapshot.info != nil {
-			require.NotNil(t, snapshot.reference)
-		}
-	}
-	history.mu.Unlock()
+	assertManagedHistoryHandles(t, history.snapshot)
 
 	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
 	_, _, err := policy.ReadFile(alias, KubeConfig)
@@ -63,6 +58,91 @@ func TestFilePolicyBoundsIdentityHandlesAndFailsClosed(t *testing.T) {
 	require.NoError(t, os.WriteFile(administrator, []byte("unrecognized"), 0o600))
 	_, _, err = policy.ReadFile(administrator, KubeConfig)
 	require.ErrorIs(t, err, ErrPersistenceHistoryLimit)
+}
+
+func TestFilePolicyBoundsIdentityHandlesAcrossNormalEditsAndRotations(t *testing.T) {
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed")
+	require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+	policy := NewFilePolicy(managed)
+	require.NoError(t, policy.CheckPath(managed, DynamicCluster))
+
+	value, ok := policy.managedHistory.Load(rejectedPathKey(managed))
+	require.True(t, ok)
+
+	history := value.(*managedSnapshotHistory)
+
+	t.Cleanup(func() { closeManagedHistory(history) })
+
+	repeatManagedRead(t, policy, managed)
+
+	require.Len(t, history.snapshot, 1)
+	first := history.snapshot[0]
+
+	for i := range maxManagedSnapshotHistory + 8 {
+		staged := filepath.Join(dir, "staged")
+		require.NoError(t, os.WriteFile(staged, []byte{byte(i)}, 0o600))
+		require.NoError(t, os.Rename(staged, managed))
+
+		data, _, err := policy.ReadFile(managed, DynamicCluster)
+		require.NoError(t, err)
+		require.Equal(t, []byte{byte(i)}, data)
+	}
+
+	require.Len(t, history.snapshot, maxManagedSnapshotHistory)
+	require.True(t, history.saturated)
+	require.True(t, os.SameFile(first.info, history.snapshot[0].info))
+	require.Same(t, first.reference, history.snapshot[0].reference)
+	assertManagedHistoryHandles(t, history.snapshot)
+}
+
+func closeManagedHistory(history *managedSnapshotHistory) {
+	for _, snapshot := range history.snapshot {
+		if snapshot.reference != nil {
+			_ = snapshot.reference.Close()
+		}
+	}
+}
+
+func assertManagedHistoryHandles(t *testing.T, snapshots []managedFileSnapshot) {
+	t.Helper()
+
+	opened := make(map[*os.File]struct{})
+
+	for _, snapshot := range snapshots {
+		require.NotNil(t, snapshot.info)
+
+		if runtime.GOOS == "windows" {
+			require.Nil(t, snapshot.reference)
+			require.True(t, os.SameFile(snapshot.info, snapshot.info))
+
+			continue
+		}
+
+		require.NotNil(t, snapshot.reference)
+		_, duplicate := opened[snapshot.reference]
+		require.False(t, duplicate)
+
+		opened[snapshot.reference] = struct{}{}
+		info, err := snapshot.reference.Stat()
+		require.NoError(t, err)
+		require.True(t, os.SameFile(snapshot.info, info))
+	}
+
+	if runtime.GOOS != "windows" {
+		require.Len(t, opened, len(snapshots))
+	}
+}
+
+func repeatManagedRead(t *testing.T, policy *FilePolicy, managed string) {
+	t.Helper()
+
+	for range 20 {
+		require.NoError(t, os.WriteFile(managed, []byte("normal in-place edit"), 0o600))
+		data, _, err := policy.ReadFile(managed, DynamicCluster)
+		require.NoError(t, err)
+		require.Equal(t, []byte("normal in-place edit"), data)
+	}
 }
 
 func TestFilePolicyRejectsAliasesAcrossRotation(t *testing.T) {
@@ -98,12 +178,8 @@ func TestFilePolicyRetainsManagedIdentityAcrossUnlinkedRotations(t *testing.T) {
 	require.True(t, ok)
 
 	history := value.(*managedSnapshotHistory)
-	history.mu.Lock()
-	reference := history.snapshot[0].reference
-	history.mu.Unlock()
 
-	require.NotNil(t, reference)
-	defer func() { require.NoError(t, reference.Close()) }()
+	t.Cleanup(func() { closeManagedHistory(history) })
 
 	for range 8 {
 		require.NoError(t, os.Remove(managed))
@@ -116,9 +192,9 @@ func TestFilePolicyRetainsManagedIdentityAcrossUnlinkedRotations(t *testing.T) {
 		require.NoError(t, policy.CheckPath(managed, DynamicCluster))
 	}
 
-	retained, err := reference.Stat()
-	require.NoError(t, err)
-	require.True(t, os.SameFile(initial, retained))
+	require.True(t, os.SameFile(initial, history.snapshot[0].info))
+	// The intervening missing-path snapshots have no file to retain.
+	assertManagedHistoryHandles(t, history.snapshot[:1])
 }
 
 func TestFilePolicyRejectsFirstReadRotation(t *testing.T) {

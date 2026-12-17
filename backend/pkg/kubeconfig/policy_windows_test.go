@@ -19,12 +19,18 @@ limitations under the License.
 package kubeconfig
 
 import (
+	"bufio"
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -75,6 +81,132 @@ func TestWindowsQuotedKubeConfigPathList(t *testing.T) {
 	stored, err := store.GetContexts()
 	require.NoError(t, err)
 	require.Len(t, stored, 2)
+}
+
+func TestWindowsManagedLoadAllowsExternalAtomicReplacement(t *testing.T) {
+	const readerEnv = "HEADLAMP_POLICY_READER"
+
+	if managed := os.Getenv(readerEnv); managed != "" {
+		policy := NewFilePolicy(managed)
+		contexts, contextErrors, err := policy.LoadContextsFromFile(managed, DynamicCluster)
+		require.NoError(t, err)
+		require.Empty(t, contextErrors)
+		require.Len(t, contexts, 1)
+		require.Equal(t, "original", contexts[0].Name)
+		initial, err := os.Stat(managed)
+		require.NoError(t, err)
+		require.True(t, os.SameFile(initial, initial))
+		fmt.Fprintln(os.Stdout, "ready")
+
+		input := bufio.NewScanner(os.Stdin)
+		require.True(t, input.Scan())
+		require.Equal(t, "reload", input.Text())
+		contexts, contextErrors, err = policy.LoadContextsFromFile(managed, DynamicCluster)
+		require.NoError(t, err)
+		require.Empty(t, contextErrors)
+		require.Len(t, contexts, 1)
+		require.Equal(t, "replacement", contexts[0].Name)
+		current, err := os.Stat(managed)
+		require.NoError(t, err)
+		require.False(t, os.SameFile(initial, current))
+		fmt.Fprintln(os.Stdout, "reloaded")
+
+		require.True(t, input.Scan())
+		require.Equal(t, "stop", input.Text())
+		require.NoError(t, input.Err())
+
+		return
+	}
+
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed")
+	staged := filepath.Join(dir, "staged")
+	require.NoError(t, clientcmd.WriteToFile(quotedPathTestConfig("https://original.example.test", "original"), managed))
+	require.NoError(t, clientcmd.WriteToFile(quotedPathTestConfig("https://replacement.example.test", "replacement"), staged))
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestWindowsManagedLoadAllowsExternalAtomicReplacement$")
+	cmd.Env = append(os.Environ(), readerEnv+"="+managed)
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	output, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+
+	waited := false
+	t.Cleanup(func() {
+		cancel()
+		_ = input.Close()
+		if !waited {
+			_ = cmd.Wait()
+		}
+	})
+
+	reader := bufio.NewReader(output)
+	line, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
+	require.FileExists(t, managed)
+	require.NoError(t, os.Rename(staged, managed))
+	config, err := clientcmd.LoadFromFile(managed)
+	require.NoError(t, err)
+	require.Contains(t, config.Contexts, "replacement")
+	_, err = fmt.Fprintln(input, "reload")
+	require.NoError(t, err)
+	line, err = reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "reloaded\n", line)
+
+	require.NoError(t, clientcmd.WriteToFile(quotedPathTestConfig("https://next.example.test", "next"), staged))
+	require.NoError(t, replaceWindowsTestFile(staged, managed))
+	config, err = clientcmd.LoadFromFile(managed)
+	require.NoError(t, err)
+	require.Contains(t, config.Contexts, "next")
+
+	_, err = fmt.Fprintln(input, "stop")
+	require.NoError(t, err)
+	err = cmd.Wait()
+	waited = true
+	require.NoError(t, err)
+}
+
+func TestWindowsPolicyDataHandleAllowsReplaceFileWithBackup(t *testing.T) {
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed")
+	staged := filepath.Join(dir, "staged")
+	require.NoError(t, os.WriteFile(managed, []byte("initial"), 0o600))
+	require.NoError(t, os.WriteFile(staged, []byte("replacement"), 0o600))
+	file, err := openPolicyFile(managed)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+
+	// Unlike MoveFileEx, ReplaceFile can move an open destination to a backup.
+	require.NoError(t, replaceFileWindows(managed, staged, filepath.Join(dir, "backup")))
+	original := make([]byte, len("initial"))
+	_, err = file.ReadAt(original, 0)
+	require.NoError(t, err)
+	require.Equal(t, "initial", string(original))
+
+	data, err := os.ReadFile(managed) //nolint:gosec // Test-owned path.
+	require.NoError(t, err)
+	require.Equal(t, []byte("replacement"), data)
+}
+
+func replaceWindowsTestFile(staged, managed string) error {
+	from, err := windows.UTF16PtrFromString(staged)
+	if err != nil {
+		return err
+	}
+
+	to, err := windows.UTF16PtrFromString(managed)
+	if err != nil {
+		return err
+	}
+
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 
 func TestWindowsManagedSnapshotPinsIdentityBeforeReplacement(t *testing.T) {
