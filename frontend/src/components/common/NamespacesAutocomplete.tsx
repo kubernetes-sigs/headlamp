@@ -36,6 +36,7 @@ import {
 import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
+import { getSavedNamespaces } from '../../lib/storage';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import { useTypedSelector } from '../../redux/hooks';
 
@@ -246,6 +247,8 @@ export function NamespacesAutocomplete() {
     dispatch(setNamespaceFilter(newValue));
   };
 
+  useRemoveUnavailableNamespaces(allowedNames, everyClusterLimited);
+
   // A cluster without allowed namespaces still needs its namespaces listed. The allowed
   // ones of the other clusters are added, as their users may not be able to list them.
   return everyClusterLimited ? (
@@ -259,6 +262,37 @@ export function NamespacesAutocomplete() {
       hasRestrictedCluster={unrestrictedClusters.length < clusters.length}
     />
   );
+}
+
+/**
+ * Removes the selected namespaces that are not among the given ones, such as namespaces
+ * restored from local storage that were deleted or are no longer allowed.
+ *
+ * @param availableNames The namespaces that can be selected.
+ * @param ready Whether availableNames is complete, e.g. the namespace list has loaded.
+ */
+function useRemoveUnavailableNamespaces(availableNames: string[], ready: boolean) {
+  const selectedNamespaces = useTypedSelector(state => state.filter.namespaces);
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    if (!ready || selectedNamespaces.size === 0) {
+      return;
+    }
+
+    // Setting the filter saves it for the cluster in the URL. Right after switching
+    // clusters, the selection is still the previous cluster's one, so leave it alone until
+    // the current cluster's saved selection is restored, or it would be overwritten.
+    const saved = getSavedNamespaces();
+    if (saved.length !== selectedNamespaces.size || saved.some(ns => !selectedNamespaces.has(ns))) {
+      return;
+    }
+
+    const available = saved.filter(ns => availableNames.includes(ns));
+    if (available.length !== saved.length) {
+      dispatch(setNamespaceFilter(available));
+    }
+  }, [availableNames, ready, selectedNamespaces, dispatch]);
 }
 
 /**
@@ -350,6 +384,13 @@ function NamespacesFromClusterAutocomplete(
   useDefaultNamespaceFallback(
     namespacesList,
     Boolean(error) && offeredNames.length === 0 && !hasRestrictedCluster
+  );
+
+  // Only when every selected cluster listed its namespaces, as one that failed may have
+  // namespaces that are missing from the list.
+  useRemoveUnavailableNamespaces(
+    namespaceNames,
+    !listResult.isLoading && !!namespacesList && !error && !listResult.errors?.length
   );
 
   return <PureNamespacesAutocomplete namespaceNames={namespaceNames} {...autocompleteProps} />;
