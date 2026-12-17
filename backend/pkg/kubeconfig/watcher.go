@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -449,7 +450,32 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 // removed if it can't load, so the change applies and its files get watched.
 func keepStoredContext(stored, definition *Context) bool {
 	return stored.usesPersistedFileTransport() && definition != nil &&
-		sameConfig(stored, definition) && credentialFileUnavailable(definition)
+		sameConfig(stored, definition) &&
+		(credentialFileUnavailable(definition) || certificateAuthorityFileUnavailable(definition))
+}
+
+// certificateAuthorityFileUnavailable reports whether the CA file of the
+// context's cluster can't be used: it is missing or can't be read, which fails
+// loading the context, or it holds no certificate, as while it is being
+// rewritten, which fails setting up its transport. A cluster with inline CA
+// data doesn't use the file, and a context with an API proxy uses the proxy's
+// CA instead, so only reading the file matters for it.
+func certificateAuthorityFileUnavailable(ctx *Context) bool {
+	caPath, ok := certificateAuthorityPath(ctx)
+	if !ok {
+		return false
+	}
+
+	data, err := os.ReadFile(filepath.Clean(caPath))
+	if err != nil {
+		return true
+	}
+
+	if apiProxy, apiProxyErr := ctx.APIProxy(); apiProxyErr == nil && apiProxy != nil {
+		return false
+	}
+
+	return !x509.NewCertPool().AppendCertsFromPEM(data)
 }
 
 // sameConfig reports whether the kubeconfig contexts stored and reloaded are
@@ -492,6 +518,28 @@ func credentialPaths(ctx *Context) []string {
 		if absPath, ok := credentialPath(ctx, relPath); ok {
 			paths = append(paths, absPath)
 		}
+	}
+
+	return paths
+}
+
+// certificateAuthorityPath returns the absolute path of the CA file of the
+// context's cluster. Like client-go, it leaves the file out when the cluster
+// also has inline CA data, which is used instead.
+func certificateAuthorityPath(ctx *Context) (string, bool) {
+	if ctx.Cluster == nil || len(ctx.Cluster.CertificateAuthorityData) > 0 {
+		return "", false
+	}
+
+	return credentialPath(ctx, ctx.Cluster.CertificateAuthority)
+}
+
+// referencedFilePaths returns the absolute paths of the files the context
+// reads its credentials and CA from, so a change to any of them reloads it.
+func referencedFilePaths(ctx *Context) []string {
+	paths := credentialPaths(ctx)
+	if caPath, ok := certificateAuthorityPath(ctx); ok {
+		paths = append(paths, caPath)
 	}
 
 	return paths
@@ -599,8 +647,8 @@ func clientKeyPairMismatched(ctx *Context) bool {
 	return err != nil
 }
 
-// getReferencedCredentialPaths retrieves absolute paths of all external credential/certificate files
-// referenced in KubeConfig type contexts in the store.
+// getReferencedCredentialPaths retrieves absolute paths of all external credential/certificate files,
+// including CA files, referenced in KubeConfig type contexts in the store.
 func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
 	contexts, err := kubeConfigStore.GetContexts()
 	if err != nil {
@@ -615,7 +663,7 @@ func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
 			continue
 		}
 
-		for _, absPath := range credentialPaths(ctx) {
+		for _, absPath := range referencedFilePaths(ctx) {
 			if !slices.Contains(paths, absPath) {
 				paths = append(paths, absPath)
 			}
@@ -657,8 +705,8 @@ func normalizePaths(desiredPaths []string) []string {
 	return normalizedDesired
 }
 
-// watchedPaths returns the kubeconfig files plus the credential files their
-// contexts reference. Those of the contexts defined in the files are included,
+// watchedPaths returns the kubeconfig files plus the credential and CA files
+// their contexts reference. Those of the contexts defined in the files are included,
 // as a context whose proxy can't be set up, as one with an API proxy while its
 // token file is missing, is not stored, but loads once the file exists.
 func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
@@ -666,7 +714,7 @@ func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
 
 	defined := parseKubeConfigs(ExistingKubeConfigPaths(paths), KubeConfig)
 	for i := range defined {
-		watched = append(watched, credentialPaths(&defined[i])...)
+		watched = append(watched, referencedFilePaths(&defined[i])...)
 	}
 
 	return watched
