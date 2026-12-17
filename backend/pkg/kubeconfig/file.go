@@ -418,6 +418,22 @@ type atomicWriteOps struct {
 	cleanupTemp func(path string) error
 }
 
+func defaultAtomicWriteOps() atomicWriteOps {
+	return atomicWriteOps{
+		createTemp:    createStagingFile,
+		write:         func(file *os.File, data []byte) (int, error) { return file.Write(data) },
+		applyMetadata: applyFileMetadata,
+		secureStaging: secureStagingFile,
+		sync:          func(file *os.File) error { return file.Sync() },
+		close:         func(file *os.File) error { return file.Close() },
+		install:       installFileWithoutReplacement,
+		rename:        replaceFileAtomically,
+		remove:        os.Remove,
+		syncDirectory: syncKubeconfigDirectory,
+		cleanupTemp:   cleanupStagingFile,
+	}
+}
+
 // modifyConfigFile is ModifyConfigFile for callers already holding the
 // in-process lock for path. It takes the cross-process file lock itself.
 func modifyConfigFile(
@@ -467,6 +483,21 @@ func modifyConfigFile(
 
 			return err
 		}
+	}
+
+	return nil
+}
+
+func validateFileIdentity(path string, expected os.FileInfo) error {
+	current, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("kubeconfig path changed during modification: %w", err)
+	}
+
+	if !os.SameFile(current, expected) ||
+		current.Size() != expected.Size() ||
+		!current.ModTime().Equal(expected.ModTime()) {
+		return fmt.Errorf("kubeconfig path %q changed during modification", path)
 	}
 
 	return nil
