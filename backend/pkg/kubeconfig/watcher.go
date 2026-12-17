@@ -739,7 +739,11 @@ func syncLoadedContextsContext(
 
 	defined := preferredDefinitions(definitions, loaded, stored, source, ignoreFunc)
 
-	wanted := managedFallbackWanted(policy, source, stored, defined)
+	var wanted map[string]bool
+	if !managedFallbackDisabled(kubeConfigStore) {
+		wanted = managedFallbackWanted(policy, source, stored, defined)
+	}
+
 	if len(wanted) != 0 {
 		return withManagedKubeConfigPathReadLocksContext(ctx, []string{policy.paths[0]}, DynamicCluster, func() error {
 			return reconcileLoadedContexts(ctx, kubeConfigStore, source, ignoreFunc, loaded, contextErrors,
@@ -761,7 +765,11 @@ func reconcileLoadedContexts(
 		return err
 	}
 
-	fallback := managedFallbackContexts(policy, source, stored, defined, ignoreFunc)
+	var fallback map[string]*Context
+	if !managedFallbackDisabled(kubeConfigStore) {
+		fallback = managedFallbackContexts(policy, source, stored, defined, ignoreFunc)
+	}
+
 	for _, candidate := range fallback {
 		loaded = append(loaded, *candidate)
 		name, _ := storeName(candidate)
@@ -791,7 +799,8 @@ func reconcileLoadedContexts(
 		}
 
 		s := storedByName[name]
-		if s != nil && ((s.Source != source && fallback[name] == nil) ||
+		if s != nil && ((s.Source != source && fallback[name] == nil &&
+			(source != KubeConfig || !persistedManagedFallback(policy, s))) ||
 			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
 			keepStoredContext(s, defined[name])) {
 			continue
@@ -819,6 +828,20 @@ func reconcileLoadedContexts(
 	}
 
 	return nil
+}
+
+// managedFallbackDisabled allows shared deployments to reject persisted fallback
+// without disabling overlap protection for administrator paths.
+func managedFallbackDisabled(store ContextStore) bool {
+	settings, ok := store.(interface{ ManagedFallbackEnabled() bool })
+	return ok && !settings.ManagedFallbackEnabled()
+}
+
+// persistedManagedFallback identifies a stored managed context that an administrator
+// definition may reclaim when it returns; unrelated transient state remains protected.
+func persistedManagedFallback(policy *FilePolicy, stored *Context) bool {
+	return stored != nil && stored.Source == DynamicCluster && !stored.Internal && stored.KubeConfigPath != "" &&
+		len(policy.paths) > 0 && sameFilePath(stored.KubeConfigPath, policy.paths[0])
 }
 
 // nonOverlapPolicyErrors retains other CheckPaths failures when one entry also overlaps.
@@ -1079,9 +1102,9 @@ func parseKubeConfigEntries(paths []kubeConfigPathEntry, source int, policy *Fil
 }
 
 // preferredDefinitions preserves the origin already accepted under a name.
-// For an unowned name, the first definition that loads wins; a failed definition
-// still reserves the name if no candidate loads. This prevents a new duplicate
-// from displacing an accepted origin on every watcher reconciliation.
+// This includes the last administrator file selected at startup, even if
+// its credentials are temporarily missing. For an unowned name the first
+// loadable definition wins, or the first failed one if none load.
 func preferredDefinitions(
 	definitions, loaded []Context, stored []*Context, source int, ignoreFunc shouldBeSkippedFunc,
 ) map[string]*Context {

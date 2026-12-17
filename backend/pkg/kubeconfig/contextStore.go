@@ -253,6 +253,12 @@ func storeName(headlampContext *Context) (string, error) {
 	return name, nil
 }
 
+// EffectiveContextName returns the public store name, including a configured
+// headlamp_info.customName, without modifying the context.
+func EffectiveContextName(context *Context) (string, error) {
+	return storeName(context)
+}
+
 // UpdateContextIfCurrent cannot recreate an entry removed or replaced during a save.
 func (c *contextStore) UpdateContextIfCurrent(expected, updated *Context) error {
 	c.writeMu.Lock()

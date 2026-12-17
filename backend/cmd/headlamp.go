@@ -990,19 +990,35 @@ func inClusterDiscoveryKey(hub *kubeconfig.Context) string {
 	return clusterdiscovery.ManagementConnectionKey(hub)
 }
 
-// startupContextStore keeps the first accepted effective name. Watcher reconciliation
-// preserves that winner while its definition still exists; imports and mutations use
-// the underlying store so their conflicts remain errors.
+// startupContextStore preserves administrator file-list precedence while keeping
+// the first effective name in each file. Imports and mutations use the underlying store.
 type startupContextStore struct{ kubeconfig.ContextStore }
 
 func (s startupContextStore) AddContext(context *kubeconfig.Context) error {
+	name, err := kubeconfig.EffectiveContextName(context)
+	if err != nil {
+		return err
+	}
+
+	if current, err := s.GetContext(name); err == nil &&
+		((current.Source == kubeconfig.KubeConfig && current.KubeConfigPath != context.KubeConfigPath) ||
+			(current.Source == kubeconfig.DynamicCluster && !current.Internal && current.KubeConfigPath != "")) {
+		_, err = s.ReplaceContext(name, current, context)
+		return err
+	}
+
 	return s.AddContextsIfAbsent([]*kubeconfig.Context{context})
 }
 
 func (s startupContextStore) AddContextsIfAbsent(contexts []*kubeconfig.Context) error {
 	for _, context := range contexts {
-		if current, err := s.GetContext(context.Name); err == nil && current.Source == kubeconfig.InCluster {
-			if _, err := s.ReplaceContext(context.Name, current, context); err != nil {
+		name, err := kubeconfig.EffectiveContextName(context)
+		if err != nil {
+			return err
+		}
+
+		if current, err := s.GetContext(name); err == nil && current.Source == kubeconfig.InCluster {
+			if _, err := s.ReplaceContext(name, current, context); err != nil {
 				return err
 			}
 
@@ -1016,6 +1032,19 @@ func (s startupContextStore) AddContextsIfAbsent(contexts []*kubeconfig.Context)
 	}
 
 	return nil
+}
+
+// administratorWatcherStore disables managed fallback in shared in-cluster mode.
+type administratorWatcherStore struct{ kubeconfig.ContextStore }
+
+func (administratorWatcherStore) ManagedFallbackEnabled() bool { return false }
+
+func watcherContextStore(config *HeadlampConfig) kubeconfig.ContextStore {
+	if config.UseInCluster {
+		return administratorWatcherStore{config.KubeConfigStore}
+	}
+
+	return config.KubeConfigStore
 }
 
 // loadKubeConfigClusters loads clusters from the user-configured kubeconfig file.
@@ -1263,7 +1292,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			logger.Log(logger.LevelError, nil, err, "getting kubeconfig file policy")
 		} else {
 			policy.LoadAndWatchFiles(
-				ctx, config.KubeConfigStore, kubeConfigPath, kubeconfig.KubeConfig, skipFunc,
+				ctx, watcherContextStore(config), kubeConfigPath, kubeconfig.KubeConfig, skipFunc,
 			)
 		}
 	}
@@ -3293,7 +3322,15 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if c.Telemetry != nil {
-		span.SetAttributes(attribute.Int("contexts.added", len(contexts)))
+		accepted := 0
+
+		for _, context := range contexts {
+			if clusterReq.KubeConfig == nil || !c.skipImportedContext(context) {
+				accepted++
+			}
+		}
+
+		span.SetAttributes(attribute.Int("contexts.added", accepted))
 		span.SetStatus(codes.Ok, "Cluster added successfully")
 	}
 
@@ -3318,7 +3355,9 @@ func (c *HeadlampConfig) handleImportedClusterPersistence(
 	}
 
 	if !c.hasAcceptedImportedContext(contexts) {
-		return false
+		http.Error(w, "no kubeconfig contexts were accepted by the skip filter", http.StatusBadRequest)
+
+		return true
 	}
 
 	_, err := c.writeKubeConfigAndPublish(
@@ -4019,6 +4058,13 @@ func (c *HeadlampConfig) handleRemoveKubeConfig(
 	err = c.removePersistentContextAndReconcile(
 		name, clusterContext,
 		func(publish func() error) error {
+			if managed {
+				return policy.RemoveContextFromFileIfCurrentAndPublish(
+					clusterContext.KubeConfigContextName, clusterContext.KubeConfigPath, clusterContext.Source,
+					clusterContext, publish,
+				)
+			}
+
 			return policy.RemoveContextFromFileAndPublish(
 				clusterContext.KubeConfigContextName,
 				clusterContext.KubeConfigPath,

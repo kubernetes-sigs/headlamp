@@ -19,12 +19,15 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
@@ -111,6 +114,130 @@ func TestAdministratorRemovalFallsBackToManagedSameEffectiveName(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, kubeconfig.DynamicCluster, stored.Source)
 	require.Equal(t, "managed", stored.KubeConfigContextName)
+
+	collisionConfig(t, administrator, map[string]string{"admin": "display"})
+	policy.LoadAndWatchFiles(t.Context(), cfg.KubeConfigStore, administrator, kubeconfig.KubeConfig, nil)
+	stored, err = cfg.KubeConfigStore.GetContext("display")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.KubeConfig, stored.Source)
+	require.Equal(t, "https://admin.example.test", stored.Cluster.Server)
+
+	fresh := newCmdTestConfig(t)
+	fresh.KubeConfigDir = cfg.KubeConfigDir
+	fresh.KubeConfigPath = administrator
+	loadKubeConfigClusters(fresh, administrator, nil)
+	loadDynamicClusters(fresh, managed, nil)
+	startup, err := fresh.KubeConfigStore.GetContext("display")
+	require.NoError(t, err)
+	require.Equal(t, startup.Source, stored.Source)
+	require.Equal(t, startup.Cluster.Server, stored.Cluster.Server)
+}
+
+func TestSharedAdministratorRemovalDoesNotLoadManagedFallback(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.UseInCluster = true
+	cfg.KubeConfigDir = t.TempDir()
+	administrator := filepath.Join(t.TempDir(), "administrator")
+	cfg.KubeConfigPath = administrator
+	collisionConfig(t, administrator, map[string]string{"admin": "display"})
+
+	managed := filepath.Join(cfg.KubeConfigDir, "config")
+	collisionConfig(t, managed, map[string]string{"managed": "display"})
+
+	loadKubeConfigClusters(cfg, administrator, nil)
+	policy, err := cfg.kubeConfigFilePolicy()
+	require.NoError(t, err)
+
+	store := watcherContextStore(cfg)
+
+	collisionConfig(t, administrator, map[string]string{"other": ""})
+	policy.LoadAndWatchFiles(t.Context(), store, administrator, kubeconfig.KubeConfig, nil)
+
+	_, err = cfg.KubeConfigStore.GetContext("display")
+	require.Error(t, err)
+
+	collisionConfig(t, administrator, map[string]string{"admin": "display"})
+	policy.LoadAndWatchFiles(t.Context(), store, administrator, kubeconfig.KubeConfig, nil)
+
+	stored, err := cfg.KubeConfigStore.GetContext("display")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.KubeConfig, stored.Source)
+	require.Equal(t, "https://admin.example.test", stored.Cluster.Server)
+}
+
+func TestAdministratorListPrecedenceAcrossStartupAndReload(t *testing.T) {
+	for _, order := range []string{"first,last", "last,first"} {
+		t.Run(order, func(t *testing.T) {
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = t.TempDir()
+			first, last := filepath.Join(t.TempDir(), "first"), filepath.Join(t.TempDir(), "last")
+			collisionConfig(t, first, map[string]string{"first": "display"})
+			collisionConfig(t, last, map[string]string{"last": "display"})
+
+			paths := []string{first, last}
+			if order == "last,first" {
+				paths = []string{last, first}
+			}
+
+			list := paths[0] + string(os.PathListSeparator) + paths[1]
+			cfg.KubeConfigPath = list
+			loadKubeConfigClusters(cfg, list, nil)
+			stored, err := cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+
+			want := filepath.Base(paths[1])
+			require.Equal(t, "https://"+want+".example.test", stored.Cluster.Server)
+
+			policy, err := cfg.kubeConfigFilePolicy()
+			require.NoError(t, err)
+			policy.LoadAndWatchFiles(t.Context(), cfg.KubeConfigStore, list, kubeconfig.KubeConfig, nil)
+			stored, err = cfg.KubeConfigStore.GetContext("display")
+			require.NoError(t, err)
+			require.Equal(t, "https://"+want+".example.test", stored.Cluster.Server)
+		})
+	}
+}
+
+func TestStartupAndWatcherUseEffectiveInClusterName(t *testing.T) {
+	for _, mounted := range []string{"main", "renamed"} {
+		t.Run(mounted, func(t *testing.T) {
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = t.TempDir()
+			administrator := filepath.Join(t.TempDir(), "administrator")
+			cfg.KubeConfigPath = administrator
+
+			display := "main"
+			if mounted == "main" {
+				display = "east"
+			}
+
+			collisionConfig(t, administrator, map[string]string{mounted: display})
+
+			local := &kubeconfig.Context{
+				Name: "main", Source: kubeconfig.InCluster,
+				Cluster: &api.Cluster{Server: "https://local.example.test"},
+			}
+			require.NoError(t, cfg.KubeConfigStore.AddContext(local))
+			loadKubeConfigClusters(cfg, administrator, nil)
+
+			policy, err := cfg.kubeConfigFilePolicy()
+			require.NoError(t, err)
+			policy.LoadAndWatchFiles(t.Context(), cfg.KubeConfigStore, administrator, kubeconfig.KubeConfig, nil)
+			stored, err := cfg.KubeConfigStore.GetContext("main")
+			require.NoError(t, err)
+
+			if mounted == "main" {
+				require.Equal(t, kubeconfig.InCluster, stored.Source)
+				require.Equal(t, "https://local.example.test", stored.Cluster.Server)
+				stored, err = cfg.KubeConfigStore.GetContext("east")
+				require.NoError(t, err)
+				require.Equal(t, "https://main.example.test", stored.Cluster.Server)
+			} else {
+				require.Equal(t, kubeconfig.KubeConfig, stored.Source)
+				require.Equal(t, "https://renamed.example.test", stored.Cluster.Server)
+			}
+		})
+	}
 }
 
 func TestMixedImportSkipsConfiguredCollisionAndPersistsOnlyAccepted(t *testing.T) {
@@ -146,6 +273,94 @@ func TestMixedImportSkipsConfiguredCollisionAndPersistsOnlyAccepted(t *testing.T
 	require.Contains(t, persisted.Contexts, "fresh")
 	require.Contains(t, persisted.Contexts, "ignored")
 	require.Equal(t, "https://ignored.example.test", persisted.Clusters["ignored"].Server)
+}
+
+func TestManagedDeleteRejectsStaleRawKey(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+
+	for _, query := range []url.Values{{}, {"removeKubeConfig": {"false"}}} {
+		t.Run(query.Encode(), func(t *testing.T) {
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = t.TempDir()
+			path := filepath.Join(cfg.KubeConfigDir, "config")
+			config := collisionConfig(t, path, map[string]string{"raw": "old"})
+			loadDynamicClusters(cfg, path, nil)
+
+			config.Clusters["raw"].Server = "https://replacement.example.test"
+			require.NoError(t, updateHeadlampInfo(config.Contexts["raw"], map[string]interface{}{"customName": "new"}))
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			response := deleteClusterTestRequest(cfg, "old", query)
+			require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+
+			persisted, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			require.Contains(t, persisted.Contexts, "raw")
+			require.Equal(t, "https://replacement.example.test", persisted.Clusters["raw"].Server)
+		})
+	}
+}
+
+func TestAllSkippedImportReportsNoAcceptedContexts(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	cfg.SkippedKubeContexts = "ignored"
+	path := filepath.Join(cfg.KubeConfigDir, "config")
+	incoming := collisionConfig(t, "", map[string]string{"ignored": ""})
+	data, err := clientcmd.Write(*incoming)
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(response, request)
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "no kubeconfig contexts were accepted")
+
+	contexts, err := cfg.KubeConfigStore.GetContexts()
+	require.NoError(t, err)
+	require.Empty(t, contexts)
+	require.NoFileExists(t, path)
+}
+
+func BenchmarkPublishImportedContextsUnrelatedEntries(b *testing.B) {
+	for _, size := range []int{0, 50, 250} {
+		b.Run(fmt.Sprintf("unrelated-%d", size), func(b *testing.B) {
+			cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					KubeConfigDir: b.TempDir(), KubeConfigStore: kubeconfig.NewContextStore(),
+				},
+			}}
+			config := api.NewConfig()
+
+			for i := 0; i < size; i++ {
+				key := fmt.Sprintf("unrelated-%d", i)
+				config.Contexts[key] = &api.Context{Cluster: key}
+				config.Clusters[key] = &api.Cluster{Server: "https://" + key + ".example.test"}
+			}
+
+			config.Contexts["accepted"] = &api.Context{Cluster: "accepted"}
+			config.Clusters["accepted"] = &api.Cluster{Server: "https://accepted.example.test"}
+			requested := []kubeconfig.Context{{KubeConfigContextName: "accepted"}}
+
+			b.ResetTimer()
+
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+
+				_ = cfg.KubeConfigStore.RemoveContext("accepted")
+
+				b.StartTimer()
+
+				if err := cfg.publishImportedContexts(config, requested); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestCommittedImportSubsetOnlyLoadsRequestedReferences(t *testing.T) {
