@@ -166,6 +166,48 @@ func storePod(t *testing.T, read *CacheRead) {
 	require.NoError(t, read.Store(response))
 }
 
+func TestScopeForKeySelectors(t *testing.T) {
+	for _, tt := range []struct {
+		name, path, labels, fields string
+	}{
+		{"named", "/api/v1/namespaces/team/pods/web", "", "metadata.name=web"},
+		{
+			"named with label selector", "/api/v1/namespaces/team/pods/web?labelSelector=app%3Dother",
+			"", "metadata.name=web",
+		},
+		{
+			"named with field selector", "/api/v1/namespaces/team/pods/web?fieldSelector=metadata.name%3Dother",
+			"", "metadata.name=web",
+		},
+		{
+			"named with both selectors",
+			"/api/v1/namespaces/team/pods/web?labelSelector=app%3Dother&fieldSelector=metadata.name%3Dother",
+			"", "metadata.name=web",
+		},
+		{
+			"named with invalid field selector", "/api/v1/namespaces/team/pods/web?fieldSelector=a%3D%3Db%3D%3Dc",
+			"", "metadata.name=web",
+		},
+		{"cluster scoped named", "/api/v1/nodes/node1?labelSelector=app%3Dother", "", "metadata.name=node1"},
+		{
+			"collection with selectors",
+			"/api/v1/namespaces/team/pods?labelSelector=app%3Dweb&fieldSelector=metadata.name%3Dweb",
+			"app=web", "metadata.name=web",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil)
+			key, err := GenerateRequestKey(request, "connection")
+			require.NoError(t, err)
+
+			scope, ok := scopeForKey(key)
+			require.True(t, ok)
+			require.Equal(t, tt.labels, scope.Labels)
+			require.Equal(t, tt.fields, scope.Fields)
+		})
+	}
+}
+
 func TestBeginCacheReadDoesNotWaitOnUnrelatedClientsetShard(t *testing.T) {
 	a, c, _, key := newWatchFixture(t, "/api/v1/pods")
 	authCache := NewClientsetCache()

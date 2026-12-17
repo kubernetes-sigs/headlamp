@@ -99,20 +99,28 @@ func scopeForKey(key string) (resourceScope, bool) {
 		return resourceScope{}, false
 	}
 
+	scope := resourceScope{
+		Context:   parsed.Context,
+		Resource:  schema.GroupVersionResource{Group: request.group, Version: request.version, Resource: request.resource},
+		Namespace: request.namespace,
+	}
+
+	// Kubernetes ignores label and field selectors on named GETs. Watch the
+	// requested object by name so every change to it invalidates the response.
+	if request.name != "" {
+		scope.Fields = fields.OneTermEqualSelector("metadata.name", request.name).String()
+		return scope, true
+	}
+
 	selector, err := fields.ParseSelector(query.Get("fieldSelector"))
 	if err != nil {
 		return resourceScope{}, false
 	}
 
-	if request.name != "" {
-		selector = fields.AndSelectors(selector, fields.OneTermEqualSelector("metadata.name", request.name))
-	}
+	scope.Labels = query.Get("labelSelector")
+	scope.Fields = selector.String()
 
-	return resourceScope{
-		Context:   parsed.Context,
-		Resource:  schema.GroupVersionResource{Group: request.group, Version: request.version, Resource: request.resource},
-		Namespace: request.namespace, Labels: query.Get("labelSelector"), Fields: selector.String(),
-	}, true
+	return scope, true
 }
 
 // BeginCacheRead shares a watch by resource scope, never by requesting user.
