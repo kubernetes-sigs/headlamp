@@ -315,6 +315,14 @@ the frontend. Ordinary logs/terminal streams use their direct cluster endpoints.
 
 ## Service proxy content isolation
 
+The Kubernetes service proxy follows `--enable-helm` by default. This keeps it
+off on a default server and on in the desktop app, which enables Helm. Use
+`--enable-service-proxy=true` or `--enable-service-proxy=false` to override
+that default. The flag takes precedence over `HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY`.
+An empty environment variable is treated as unset, so the proxy follows Helm.
+When disabled, service proxy requests return `404` instead of being forwarded
+to the Kubernetes API. The external proxy is configured separately.
+
 Service proxy responses set `Content-Security-Policy: sandbox` and
 `X-Content-Type-Options: nosniff` to isolate service content from Headlamp's
 origin. JSON and streaming are unchanged; interactive applications need a

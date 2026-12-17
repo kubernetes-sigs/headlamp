@@ -131,6 +131,15 @@ $ helm upgrade my-headlamp headlamp/headlamp \
   --set securityContext.readOnlyRootFilesystem=true
 ```
 
+### Service proxy upgrades
+
+The Kubernetes service proxy was previously always available. It now follows
+the backend's Helm setting by default, so both features are off on a default
+chart installation. If a plugin uses the service proxy without Helm operations,
+set `config.enableServiceProxy: true` when upgrading. Set it to `false` to
+disable the proxy even when Helm operations are enabled. Leave it unset or
+`null` to follow Helm.
+
 ### ServiceAccount permissions and migration
 
 New installations do not create a `ClusterRoleBinding` by default. Normal
@@ -346,6 +355,7 @@ known aliases.
 | config.pluginsDir  | string | `"/headlamp/plugins"` | Directory to load Headlamp plugins from                                   |
 | config.staticPlugins.enabled | bool | `true` | Serve the bundled static plugins shipped in the image (e.g. the Prometheus "Show Prometheus metrics" plugin). Set to false to disable them |
 | config.enableHelm  | bool   | `false`               | Enable Helm operations like install, upgrade and uninstall of Helm charts |
+| config.enableServiceProxy | bool or null | `null` | Enable the Kubernetes service proxy. By default it follows the effective Helm setting. |
 | config.podDebugImage | string | `""`                | Default image to use when creating pod debug containers                    |
 | config.nodeShellImage | string | `""`               | Default image to use when creating node shell pods                         |
 | config.nodeShellNamespace | string | `""`            | Default namespace to use when creating node shell pods                      |

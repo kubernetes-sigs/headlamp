@@ -1209,6 +1209,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	logger.Log(logger.LevelInfo, nil, nil, "Plugins dir: "+config.PluginDir)
 	logger.Log(logger.LevelInfo, nil, nil, "Dynamic clusters support: "+fmt.Sprint(config.EnableDynamicClusters))
 	logger.Log(logger.LevelInfo, nil, nil, "Helm support: "+fmt.Sprint(config.EnableHelm))
+	logger.Log(logger.LevelInfo, nil, nil, "Service proxy support: "+fmt.Sprint(config.serviceProxyEnabled()))
 	logger.Log(logger.LevelInfo, nil, nil, "Proxy URLs: "+fmt.Sprint(config.ProxyURLs))
 	logger.Log(logger.LevelInfo, nil, nil, "TLS certificate path: "+config.TLSCertPath)
 	logger.Log(logger.LevelInfo, nil, nil, "TLS key path: "+config.TLSKeyPath)
@@ -3045,12 +3046,29 @@ func processTokenProtocol(r *http.Request, protocol, tokenPrefix string) {
 	r.Header.Set("Authorization", "Bearer "+token)
 }
 
+func (c *HeadlampConfig) serviceProxyEnabled() bool {
+	if c.EnableServiceProxy != nil {
+		return *c.EnableServiceProxy
+	}
+
+	return c.EnableHelm
+}
+
 func (c *HeadlampConfig) handleClusterRequests(router *mux.Router) {
 	if c.EnableHelm {
 		handleClusterHelm(c, router)
 	}
 
-	handleClusterServiceProxy(c, router)
+	if c.serviceProxyEnabled() {
+		handleClusterServiceProxy(c, router)
+	} else {
+		// Keep disabled service proxy requests out of the catch-all Kubernetes API route.
+		const path = "/clusters/{clusterName}/serviceproxy"
+
+		router.Handle(path, http.NotFoundHandler())
+		router.PathPrefix(path + "/").Handler(http.NotFoundHandler())
+	}
+
 	handleClusterAPI(c, router)
 }
 

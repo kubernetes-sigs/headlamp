@@ -106,6 +106,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		PluginDir:                     conf.PluginsDir,
 		UserPluginDir:                 conf.UserPluginsDir,
 		EnableHelm:                    conf.EnableHelm,
+		EnableServiceProxy:            conf.EnableServiceProxy,
 		EnableDynamicClusters:         conf.EnableDynamicClusters,
 		DynamicClusterAllowedNetworks: conf.DynamicClusterAllowedNetworks,
 		DynamicClusterAllowedPorts:    conf.DynamicClusterAllowedPorts,

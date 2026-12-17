@@ -80,6 +80,7 @@ type Config struct {
 	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
 	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
 	EnableHelm                    bool   `koanf:"enable-helm"`
+	EnableServiceProxy            *bool  `koanf:"enable-service-proxy"`
 	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
 	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"` // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string `koanf:"dynamic-cluster-allowed-ports"`    // Ports allowed beyond 443/6443.
@@ -527,6 +528,9 @@ func loadDefaultsFromFlags(k *koanf.Koanf, f *flag.FlagSet) error {
 		return fmt.Errorf("error loading default config from flags: %w", err)
 	}
 
+	// Only an explicit override should replace the effective Helm setting.
+	k.Delete("enable-service-proxy")
+
 	return nil
 }
 
@@ -563,8 +567,14 @@ func isCacheMaxClientsetsExplicit(explicitFlags map[string]bool) bool {
 
 // loadConfigFromEnv loads config values from environment variables into koanf.
 func loadConfigFromEnv(k *koanf.Koanf) error {
-	err := k.Load(env.Provider("HEADLAMP_CONFIG_", ".", func(s string) string {
-		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(s, "HEADLAMP_CONFIG_")), "_", "-")
+	err := k.Load(env.ProviderWithValue("HEADLAMP_CONFIG_", ".", func(key, value string) (string, interface{}) {
+		key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "HEADLAMP_CONFIG_")), "_", "-")
+		if key == "enable-service-proxy" && value == "" {
+			// Preserve Helm inheritance instead of decoding an empty override as false.
+			return "", nil
+		}
+
+		return key, value
 	}), nil)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "loading config from env")
@@ -917,6 +927,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.String("backstage-origin", "",
 		"Comma-separated list of trusted Backstage origins for postMessage integration")
 	f.Bool("enable-helm", false, "Enable Helm operations")
+	f.Bool("enable-service-proxy", false, "Enable the Kubernetes service proxy (defaults to the enable-helm setting)")
 	addClusterDiscoveryFlags(f)
 	f.String("default-light-theme", "", "Default theme to use when user prefers light mode")
 	f.String("default-dark-theme", "", "Default theme to use when user prefers dark mode")
