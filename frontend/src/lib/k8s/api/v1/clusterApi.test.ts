@@ -232,7 +232,13 @@ describe('setCluster', () => {
 
     await setCluster({ kubeconfig });
 
-    expect(storeStatelessClusterKubeconfig).toHaveBeenCalled();
+    expect(storeStatelessClusterKubeconfig).toHaveBeenCalledWith(
+      kubeconfig,
+      undefined,
+      false,
+      undefined,
+      false
+    );
     expect(addBackstageAuthHeaders).toHaveBeenCalled();
     expect(getHeadlampAPIHeaders).toHaveBeenCalled();
     expect(requestMock).toHaveBeenCalledWith(
@@ -275,7 +281,13 @@ describe('setCluster', () => {
           );
           expect(isPreparationOwnedKubeconfig('target', kubeconfig, run.id)).toBe(true);
         } else {
-          expect(storeStatelessClusterKubeconfig).toHaveBeenCalled();
+          expect(storeStatelessClusterKubeconfig).toHaveBeenCalledWith(
+            kubeconfig,
+            undefined,
+            false,
+            undefined,
+            false
+          );
           expect(isPreparationOwnedKubeconfig('target', kubeconfig, run.id)).toBe(false);
         }
       } finally {
