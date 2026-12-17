@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/fsnotify/fsnotify"
+	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -45,9 +46,63 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestSyncContextsEvictsRejectedOriginAfterLockResolutionFailure(t *testing.T) {
+	dir := t.TempDir()
+	trusted, managed, alias := filepath.Join(dir, "trusted"), filepath.Join(dir, "managed"), filepath.Join(dir, "alias")
+	blockedParent := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(blockedParent, []byte("not a directory"), 0o600))
+	bad := filepath.Join(blockedParent, "config")
+
+	writeTokenFileKubeConfig(t, trusted, "", "rejected")
+	writeTokenFileKubeConfig(t, managed, "", "rejected")
+
+	if err := os.Symlink(trusted, alias); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, alias, kubeconfig.KubeConfig, nil))
+	require.NoError(t, os.Remove(alias))
+	require.NoError(t, os.Symlink(managed, alias))
+	paths := strings.Join([]string{bad, alias}, string(os.PathListSeparator))
+	err := kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil, managed)
+	require.Error(t, err)
+	require.ErrorIs(t, err, kubeconfig.ErrPersistenceOverlap)
+	_, err = store.GetContext("rejected")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestManagedSinglePathDoesNotSplitDelimiters(t *testing.T) {
+	dir := t.TempDir()
+	name := "managed" + string(os.PathListSeparator) + "config"
+	path := filepath.Join(dir, name)
+	writeTokenFileKubeConfig(t, path, "", "single")
+
+	store := kubeconfig.NewContextStore()
+	policy := kubeconfig.NewFilePolicy(path)
+	require.NoError(t, policy.LoadAndStoreKubeConfig(store, path, kubeconfig.DynamicCluster, nil))
+	stored, err := store.GetContext("single")
+	require.NoError(t, err)
+	require.Equal(t, path, stored.KubeConfigPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	policy.LoadAndWatchFile(ctx, store, path, kubeconfig.DynamicCluster, nil)
+	writeTokenFileKubeConfig(t, path, "", "replacement")
+	require.Eventually(t, func() bool {
+		_, err := store.GetContext("replacement")
+		return err == nil
+	}, 3*time.Second, 25*time.Millisecond)
+
+	_, err = store.GetContext("single")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
 
 func TestSyncContextsRemovesRetargetedExcludedPath(t *testing.T) {
 	dir := t.TempDir()
@@ -201,6 +256,68 @@ func TestReAddMissingFilesTracksRejectedRawSymlinkOrigin(t *testing.T) {
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
+func TestSyncContextsPreservesFirstAcceptedEffectiveName(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	writeTokenFileKubeConfig(t, first, "", "shared")
+	writeTokenFileKubeConfig(t, second, "", "shared")
+	paths := strings.Join([]string{first, second}, string(os.PathListSeparator))
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+	firstAccepted, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Equal(t, first, firstAccepted.KubeConfigPath)
+	require.NoError(t, store.RemoveContext("shared"))
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, first, kubeconfig.KubeConfig, nil))
+	initial, err := store.GetContext("shared")
+	require.NoError(t, err)
+
+	for range 2 {
+		require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+		current, err := store.GetContext("shared")
+		require.NoError(t, err)
+		require.Equal(t, first, current.KubeConfigPath)
+	}
+
+	require.NoError(t, os.Remove(first))
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+	current, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.NotSame(t, initial, current)
+	require.Equal(t, second, current.KubeConfigPath)
+}
+
+func TestSyncContextsFallsBackToManagedAfterAdministratorRemoval(t *testing.T) {
+	dir := t.TempDir()
+	administrator, managed := filepath.Join(dir, "administrator"), filepath.Join(dir, "managed")
+	writeTokenFileKubeConfig(t, administrator, "", "shared")
+	writeTokenFileKubeConfig(t, managed, "", "shared")
+	policy := kubeconfig.NewFilePolicy(managed)
+	require.NoError(t, policy.SetAdministratorPaths(administrator))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, policy.LoadAndStoreKubeConfig(store, administrator, kubeconfig.KubeConfig, nil))
+
+	require.NoError(t, os.Remove(administrator))
+	require.ErrorIs(t, policy.LoadAndStoreKubeConfig(store, managed, kubeconfig.DynamicCluster, nil),
+		kubeconfig.ErrContextExists)
+	// The administrator watcher must publish fallback even if the managed
+	// watcher has not seen an event; startup insertion cannot overwrite it.
+	_, err := store.GetContext("shared")
+	require.NoError(t, err)
+	fsWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fsWatcher.Close()) })
+
+	watcher := kubeconfig.NewFileWatcher(fsWatcher)
+	kubeconfig.SetWatcherPolicy(watcher, policy)
+	kubeconfig.ReAddMissingFiles(watcher, store, administrator, kubeconfig.KubeConfig, nil)
+	current, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Equal(t, managed, current.KubeConfigPath)
+	require.Equal(t, kubeconfig.DynamicCluster, current.Source)
+}
+
 func TestSyncContextsReplacesRejectedOriginDirectlyWithFallback(t *testing.T) {
 	dir := t.TempDir()
 	fallback := filepath.Join(dir, "fallback")
@@ -323,7 +440,7 @@ func TestReAddMissingFilesExcludesRejectedRawOriginsIndividually(t *testing.T) {
 }
 
 func TestReAddMissingFilesWatchesPersistedDynamicReferences(t *testing.T) {
-	dir := t.TempDir()
+	dir := fixtureKubeconfigParent(t, t.TempDir())
 	configPath := filepath.Join(dir, "config")
 	token := filepath.Join(dir, "token")
 	internalToken := filepath.Join(dir, "internal-token")
@@ -407,13 +524,15 @@ func TestWatcherKubeconfigRelativePKIUsesSymlinkAwareDirectory(t *testing.T) {
 
 	require.Equal(t, raw, ctx.KubeContext.LocationOfOrigin)
 
-	require.Equal(t, filepath.Join(trusted, "pki", "ca.pem"), ctx.Cluster.CertificateAuthority)
+	canonicalTrusted, err := filepath.EvalSymlinks(trusted)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(canonicalTrusted, "pki", "ca.pem"), ctx.Cluster.CertificateAuthority)
 
-	require.Equal(t, filepath.Join(trusted, "pki", "admin.pem"), ctx.AuthInfo.ClientCertificate)
+	require.Equal(t, filepath.Join(canonicalTrusted, "pki", "admin.pem"), ctx.AuthInfo.ClientCertificate)
 
-	require.Equal(t, filepath.Join(trusted, "pki", "admin.key"), ctx.AuthInfo.ClientKey)
+	require.Equal(t, filepath.Join(canonicalTrusted, "pki", "admin.key"), ctx.AuthInfo.ClientKey)
 
-	require.Equal(t, filepath.Join(trusted, "pki", "token"), ctx.AuthInfo.TokenFile)
+	require.Equal(t, filepath.Join(canonicalTrusted, "pki", "token"), ctx.AuthInfo.TokenFile)
 
 	store := kubeconfig.NewContextStore()
 
@@ -427,7 +546,48 @@ func TestWatcherKubeconfigRelativePKIUsesSymlinkAwareDirectory(t *testing.T) {
 	watcher := kubeconfig.NewFileWatcher(fsWatcher)
 	kubeconfig.ReAddMissingFiles(watcher, store, raw, kubeconfig.KubeConfig, nil)
 
-	require.Contains(t, fsWatcher.WatchList(), filepath.Join(trusted, "pki", "token"))
+	require.Contains(t, fsWatcher.WatchList(), filepath.Join(canonicalTrusted, "pki", "token"))
+}
+
+func TestResolveKubeconfigExecUsesClientGoReferences(t *testing.T) {
+	root := fixtureKubeconfigParent(t, t.TempDir())
+	config := clientcmdapi.NewConfig()
+	config.AuthInfos["path"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		Command: "." + string(os.PathSeparator) + "plugin",
+	}}
+	config.AuthInfos["bare"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: "plugin"}}
+	require.NoError(t, kubeconfig.ResolveKubeconfigPaths(config, filepath.Join(root, "config")))
+	require.Equal(t, filepath.Join(root, "plugin"), config.AuthInfos["path"].Exec.Command)
+	require.Equal(t, "plugin", config.AuthInfos["bare"].Exec.Command)
+}
+
+func TestResolveKubeconfigPathBasedExecReferences(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path traversal does not preserve symlink/parent semantics")
+	}
+
+	root := fixtureKubeconfigParent(t, t.TempDir())
+	trusted := filepath.Join(root, "trusted")
+	nested := filepath.Join(trusted, "nested")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(nested, link); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	config := clientcmdapi.NewConfig()
+	config.AuthInfos["path"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		Command: "link" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "plugin",
+	}}
+	config.AuthInfos["bare"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: "plugin"}}
+	config.AuthInfos["absolute"] = &clientcmdapi.AuthInfo{
+		Exec: &clientcmdapi.ExecConfig{Command: filepath.Join(root, "plugin")},
+	}
+	require.NoError(t, kubeconfig.ResolveKubeconfigPaths(config, filepath.Join(root, "config")))
+	require.Equal(t, filepath.Join(trusted, "plugin"), config.AuthInfos["path"].Exec.Command)
+	require.Equal(t, "plugin", config.AuthInfos["bare"].Exec.Command)
+	require.Equal(t, filepath.Join(root, "plugin"), config.AuthInfos["absolute"].Exec.Command)
 }
 
 func writeSymlinkAwarePKIFixture(t *testing.T, trusted string) {
@@ -453,10 +613,18 @@ func writeSymlinkAwarePKIFixture(t *testing.T, trusted string) {
 }
 
 func TestWatcherSymlinkDepthAllowsFortyLinks(t *testing.T) {
-	for _, tc := range []struct {
+	type depthCase struct {
 		depth int
 		allow bool
-	}{{39, true}, {40, true}, {41, false}} {
+	}
+
+	tests := []depthCase{{39, true}, {40, true}, {41, false}}
+	if runtime.GOOS == "darwin" {
+		// Darwin's kernel follows fewer links than the policy's 40-link limit.
+		tests = []depthCase{{31, true}, {32, true}, {33, false}, {40, false}, {41, false}}
+	}
+
+	for _, tc := range tests {
 		for _, ancestor := range []bool{false, true} {
 			name := "file"
 			if ancestor {
@@ -464,7 +632,9 @@ func TestWatcherSymlinkDepthAllowsFortyLinks(t *testing.T) {
 			}
 
 			t.Run(name+"-"+fmt.Sprint(tc.depth), func(t *testing.T) {
-				dir := t.TempDir()
+				dir, err := filepath.EvalSymlinks(t.TempDir())
+				require.NoError(t, err)
+
 				target := filepath.Join(dir, "target")
 
 				if ancestor {
@@ -489,16 +659,271 @@ func TestWatcherSymlinkDepthAllowsFortyLinks(t *testing.T) {
 				}
 
 				policy := kubeconfig.NewFilePolicy()
-				err := policy.CheckPath(target, kubeconfig.KubeConfig)
+				err = policy.CheckPath(target, kubeconfig.KubeConfig)
 
-				if tc.allow {
+				switch {
+				case tc.allow:
 					require.NoError(t, err)
-				} else {
+				case runtime.GOOS == "darwin" && tc.depth <= 40:
+					require.ErrorIs(t, err, syscall.ELOOP)
+				default:
 					require.ErrorContains(t, err, "too many symlink levels")
 				}
 			})
 		}
 	}
+}
+
+func TestWatcherSymlinkLoopDoesNotBlockRejectedOrigins(t *testing.T) {
+	for _, loopFirst := range []bool{true, false} {
+		t.Run(fmt.Sprint(loopFirst), func(t *testing.T) {
+			dir := t.TempDir()
+			trusted, managed := filepath.Join(dir, "trusted"), filepath.Join(dir, "managed")
+			alias, loop := filepath.Join(dir, "alias"), filepath.Join(dir, "loop")
+			other := filepath.Join(dir, "other")
+
+			writeTokenFileKubeConfig(t, trusted, "", "rejected")
+			writeTokenFileKubeConfig(t, managed, "", "rejected")
+			writeTokenFileKubeConfig(t, other, "", "other")
+
+			if err := os.Symlink(trusted, alias); err != nil {
+				t.Skipf("symlinks are not supported here: %v", err)
+			}
+
+			if err := os.Symlink(loop, loop); err != nil {
+				t.Skipf("symlinks are not supported here: %v", err)
+			}
+
+			store := kubeconfig.NewContextStore()
+
+			paths := []string{alias, other}
+			if loopFirst {
+				paths = append([]string{loop}, paths...)
+			} else {
+				paths = append(paths, loop)
+			}
+
+			pathList := strings.Join(paths, string(os.PathListSeparator))
+
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, alias, kubeconfig.KubeConfig, nil))
+			_, err := store.GetContext("rejected")
+			require.NoError(t, err)
+
+			require.NoError(t, os.Remove(alias))
+			require.NoError(t, os.Symlink(managed, alias))
+
+			watcher, err := fsnotify.NewWatcher()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+			watched := kubeconfig.NewFileWatcher(watcher)
+			kubeconfig.SetWatcherPolicy(watched, kubeconfig.NewFilePolicy(managed))
+			kubeconfig.ReAddMissingFiles(watched, store, pathList, kubeconfig.KubeConfig, nil)
+
+			_, err = store.GetContext("rejected")
+			require.ErrorIs(t, err, cache.ErrNotFound)
+			_, err = store.GetContext("other")
+			require.NoError(t, err)
+			require.Contains(t, watcher.WatchList(), other)
+		})
+	}
+}
+
+func TestManagedWatcherStartsMissingAndWatchesCredentials(t *testing.T) {
+	dir := fixtureKubeconfigParent(t, t.TempDir())
+	config, token := filepath.Join(dir, "config"), filepath.Join(dir, "token")
+	administratorToken := filepath.Join(dir, "administrator-token")
+
+	require.NoError(t, os.WriteFile(token, []byte("initial"), 0o600))
+	require.NoError(t, os.WriteFile(administratorToken, []byte("administrator"), 0o600))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name: "administrator", Source: kubeconfig.KubeConfig,
+		AuthInfo: &clientcmdapi.AuthInfo{TokenFile: administratorToken},
+	}))
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+	watched := kubeconfig.NewFileWatcher(watcher)
+	policy := kubeconfig.NewFilePolicy(config)
+	kubeconfig.SetWatcherPolicy(watched, policy)
+	kubeconfig.ReAddMissingFiles(watched, store, config, kubeconfig.DynamicCluster, nil)
+	require.Empty(t, watcher.WatchList())
+	writeTokenFileKubeConfig(t, config, token, "")
+	kubeconfig.ReAddMissingFiles(watched, store, config, kubeconfig.DynamicCluster, nil)
+	stored, err := store.GetContext("test-context")
+	require.NoError(t, err)
+	require.Equal(t, kubeconfig.DynamicCluster, stored.Source)
+	require.Contains(t, watcher.WatchList(), token)
+	require.NotContains(t, watcher.WatchList(), administratorToken)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	policy.LoadAndWatchFiles(ctx, store, config, kubeconfig.DynamicCluster, nil)
+	reloads := reloadCounter(store)
+
+	require.NoError(t, os.WriteFile(token, []byte("updated"), 0o600))
+	require.Eventually(t, func() bool { return reloads() > 0 }, 3*time.Second, 25*time.Millisecond)
+}
+
+func TestWatcherReloadsOriginRetargetToAlreadyWatchedTarget(t *testing.T) {
+	dir := fixtureKubeconfigParent(t, t.TempDir())
+
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	for _, path := range []string{first, second} {
+		require.NoError(t, os.WriteFile(path, []byte("token"), 0o600))
+	}
+
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://cluster.example.test"}
+	config.AuthInfos["alias"] = &clientcmdapi.AuthInfo{TokenFile: alias}
+	config.AuthInfos["target"] = &clientcmdapi.AuthInfo{TokenFile: second}
+	config.Contexts["alias"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "alias"}
+	config.Contexts["target"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "target"}
+	path := filepath.Join(dir, "config")
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	store := kubeconfig.NewContextStore()
+	fsWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fsWatcher.Close()) })
+
+	watcher := kubeconfig.NewFileWatcher(fsWatcher)
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	reloads := reloadCounter(store)
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	require.Zero(t, reloads())
+
+	old, err := store.GetContext("alias")
+	require.NoError(t, err)
+
+	tmp := filepath.Join(dir, "replacement")
+	require.NoError(t, os.Symlink(second, tmp))
+	require.NoError(t, os.Rename(tmp, alias))
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	current, err := store.GetContext("alias")
+	require.NoError(t, err)
+	require.NotSame(t, old, current)
+	require.Positive(t, reloads())
+
+	before := reloads()
+
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	require.Equal(t, before, reloads())
+}
+
+func TestWatcherCancellationInterruptsManagedReadLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	writeTokenFileKubeConfig(t, path, "", "context")
+	lock := flock.New(path + ".headlamp-lock")
+	locked, err := lock.TryLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
+
+	store := kubeconfig.NewContextStore()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		kubeconfig.NewFilePolicy(path).LoadAndWatchFile(ctx, store, path, kubeconfig.DynamicCluster, nil)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("watcher bypassed the managed read lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watcher did not stop waiting for the managed read lock")
+	}
+
+	_, err = store.GetContext("context")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestWatcherRetriesTransientSyncWithUnchangedIdentity(t *testing.T) {
+	dir := fixtureKubeconfigParent(t, t.TempDir())
+	path := filepath.Join(dir, "config")
+	writeTokenFileKubeConfig(t, path, "", "initial")
+
+	store := kubeconfig.NewContextStore()
+	fsWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fsWatcher.Close()) })
+
+	watcher := kubeconfig.NewFileWatcher(fsWatcher)
+
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, path, kubeconfig.KubeConfig, nil))
+	_, err = store.GetContext("initial")
+	require.NoError(t, err)
+
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("clusters: ["), 0o600))
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	_, err = store.GetContext("initial")
+	require.NoError(t, err)
+
+	writeTokenFileKubeConfig(t, path, "", "recovered")
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after))
+	kubeconfig.ReAddMissingFiles(watcher, store, path, kubeconfig.KubeConfig, nil)
+	_, err = store.GetContext("recovered")
+	require.NoError(t, err)
+	_, err = store.GetContext("initial")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+}
+
+func TestWatcherFollowsDeepSymlinkTarget(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, []byte("token"), 0o600))
+	link := target
+
+	for i := range 10 {
+		alias := filepath.Join(dir, fmt.Sprint(i))
+		if err := os.Symlink(link, alias); err != nil {
+			t.Skipf("symlinks are not supported here: %v", err)
+		}
+
+		link = alias
+	}
+
+	config := filepath.Join(dir, "config")
+	writeTokenFileKubeConfig(t, config, link, "")
+
+	store := kubeconfig.NewContextStore()
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+
+	watched := kubeconfig.NewFileWatcher(watcher)
+	kubeconfig.ReAddMissingFiles(watched, store, config, kubeconfig.KubeConfig, nil)
+	_, err = store.GetContext("test-context")
+	require.NoError(t, err)
+	require.Contains(t, watcher.WatchList(), target)
+	require.NotContains(t, watcher.WatchList(), link)
 }
 
 func TestWatchRejectsRetargetedPersistenceAlias(t *testing.T) {
@@ -762,7 +1187,14 @@ func TestWatchAndLoadFiles(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	paths := []string{"./test_data/kubeconfig1", "./test_data/kubeconfig2"}
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "kubeconfig1"), filepath.Join(dir, "kubeconfig2")}
+
+	for i, fixture := range []string{"./test_data/kubeconfig1", "./test_data/kubeconfig2"} {
+		data, err := os.ReadFile(fixture) //nolint:gosec // Tracked test fixture copied into t.TempDir.
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(paths[i], data, 0o600)) //nolint:gosec // Test-owned temporary copy.
+	}
 
 	var path string
 	if runtime.GOOS == "windows" {
@@ -785,7 +1217,7 @@ func TestWatchAndLoadFiles(t *testing.T) {
 	// Test adding a context
 	t.Run("Add context", func(t *testing.T) {
 		// Read existing config
-		config, err := clientcmd.LoadFromFile("./test_data/kubeconfig1")
+		config, err := clientcmd.LoadFromFile(paths[0])
 		require.NoError(t, err)
 
 		// Add new context
@@ -798,7 +1230,7 @@ func TestWatchAndLoadFiles(t *testing.T) {
 		found := false
 
 		for i := 0; i < 30; i++ {
-			err = clientcmd.WriteToFile(*config, "./test_data/kubeconfig1")
+			err = clientcmd.WriteToFile(*config, paths[0])
 			require.NoError(t, err)
 
 			context, err := kubeConfigStore.GetContext("random-cluster-4")
@@ -822,14 +1254,14 @@ func TestWatchAndLoadFiles(t *testing.T) {
 		require.NotNil(t, context)
 
 		// Read existing config
-		config, err := clientcmd.LoadFromFile("./test_data/kubeconfig1")
+		config, err := clientcmd.LoadFromFile(paths[0])
 		require.NoError(t, err)
 
 		// Remove context
 		delete(config.Contexts, "random-cluster-4")
 
 		// Write back to file
-		err = clientcmd.WriteToFile(*config, "./test_data/kubeconfig1")
+		err = clientcmd.WriteToFile(*config, paths[0])
 		require.NoError(t, err)
 
 		// Wait for context to be removed
@@ -850,11 +1282,11 @@ func TestWatchAndLoadFiles(t *testing.T) {
 
 	// Cleanup in case test fails
 	defer func() {
-		config, err := clientcmd.LoadFromFile("./test_data/kubeconfig1")
+		config, err := clientcmd.LoadFromFile(paths[0])
 		if err == nil {
 			delete(config.Contexts, "random-cluster-4")
 
-			err = clientcmd.WriteToFile(*config, "./test_data/kubeconfig1")
+			err = clientcmd.WriteToFile(*config, paths[0])
 			require.NoError(t, err)
 		}
 	}()
@@ -2361,8 +2793,9 @@ func TestSyncContextsEarlyValidationFailurePreservesStoreNames(t *testing.T) {
 
 			_ = kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil)
 
-			_, err = store.GetContext(test.firstName)
-			require.Error(t, err, "the early failed definition must shadow the earlier stored name")
+			current, err := store.GetContext(test.firstName)
+			require.NoError(t, err, "a failed later definition must not displace the first accepted name")
+			require.Equal(t, firstPath, current.KubeConfigPath)
 		})
 	}
 }
@@ -2871,8 +3304,9 @@ func TestSyncContextsKeepsLastDefinitionWhoseProxySetupFails(t *testing.T) {
 // TestSyncContextsDoesNotReplaceLastDefinitionThatCantBeProcessed checks that
 // when the last context of a name can't even be processed, here because its
 // api-proxy URL is invalid, the context of an earlier kubeconfig, for another
-// cluster or user, doesn't replace it. It is removed until it loads. The name
-// isn't DNS friendly, so the context is stored under another name.
+// cluster or user, doesn't replace it while it is invalid. Once evicted, the
+// first loadable origin wins. The name isn't DNS friendly, so the context is
+// stored under another name.
 func TestSyncContextsDoesNotReplaceLastDefinitionThatCantBeProcessed(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -2917,7 +3351,7 @@ func TestSyncContextsDoesNotReplaceLastDefinitionThatCantBeProcessed(t *testing.
 
 	reloaded, err := store.GetContext("team--prod")
 	require.NoError(t, err)
-	require.Equal(t, lastPath, reloaded.KubeConfigPath)
+	require.Equal(t, firstPath, reloaded.KubeConfigPath, "after eviction the first loadable origin wins")
 }
 
 // renameKubeConfigContext renames test-context, the context of the kubeconfig

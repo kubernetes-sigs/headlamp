@@ -2557,6 +2557,13 @@ func LoadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 	return NewFilePolicy().LoadAndStoreKubeConfigs(kubeConfigStore, kubeConfigs, source, ignoreFunc)
 }
 
+// LoadAndStoreKubeConfig loads and stores one literal kubeconfig path.
+func LoadAndStoreKubeConfig(
+	kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
+	return NewFilePolicy().LoadAndStoreKubeConfig(kubeConfigStore, path, source, ignoreFunc)
+}
+
 // LoadAndStoreKubeConfigs loads kubeconfigs through this policy under the
 // shared locks and stores valid, non-ignored contexts. It returns joined load,
 // parse, and store errors.
@@ -2570,14 +2577,32 @@ func (p *FilePolicy) LoadAndStoreKubeConfigs(
 	})
 }
 
+// LoadAndStoreKubeConfig loads one literal path through p and stores its
+// contexts. It does not interpret path-list delimiters or quotes.
+func (p *FilePolicy) LoadAndStoreKubeConfig(
+	kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
+	return withKubeConfigPaths([]string{path}, func() error {
+		return withManagedKubeConfigPathReadLocks([]string{path}, source, func() error {
+			return p.loadAndStoreKubeConfigPaths(kubeConfigStore, []string{path}, source, ignoreFunc)
+		})
+	})
+}
+
 // loadAndStoreKubeConfigs implements policy-aware loading after locks are held.
 func (p *FilePolicy) loadAndStoreKubeConfigs(
 	kubeConfigStore ContextStore, kubeConfigs string, source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) error {
+	return p.loadAndStoreKubeConfigPaths(kubeConfigStore, splitKubeConfigPath(kubeConfigs), source, ignoreFunc)
+}
+
+func (p *FilePolicy) loadAndStoreKubeConfigPaths(
+	kubeConfigStore ContextStore, paths []string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
 	var errs []error
 
-	kubeConfigContexts, contextErrors, err := p.LoadContextsFromMultipleFiles(kubeConfigs, source)
+	kubeConfigContexts, contextErrors, err := p.loadContextsFromPaths(paths, source)
 	if err != nil {
 		return fmt.Errorf("error loading kubeconfig files: %w", err)
 	}

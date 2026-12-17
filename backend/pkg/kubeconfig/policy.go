@@ -1017,7 +1017,7 @@ func (p *FilePolicy) CheckPath(path string, source int) error {
 		return p.reject(path, source)
 	}
 
-	file, err := os.Open(path) //nolint:gosec // Backend-selected persistence path.
+	file, err := openPolicyFile(path)
 	if err != nil {
 		if source == KubeConfig && errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -1068,6 +1068,27 @@ func rejectedPathKey(path string) string {
 	return canonicalFilePath(path)
 }
 
+// openPolicyFile opens without blocking on special files, then checks the
+// descriptor itself before callers can read it or validate its identity.
+func openPolicyFile(path string) (*os.File, error) {
+	file, err := openNonBlockingFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("kubeconfig path %q is not a regular file", path)
+	}
+
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+
+	return file, nil
+}
+
 // ReadFile validates path for source and reads the checked descriptor. It
 // returns data, the effective source, and any open/read/post-read identity
 // error; callers must not publish non-nil data when the error is non-nil.
@@ -1077,7 +1098,7 @@ func (p *FilePolicy) ReadFile(path string, source int) ([]byte, int, error) {
 		return nil, source, err
 	}
 
-	file, err := os.Open(path) //nolint:gosec // Backend-selected kubeconfig path.
+	file, err := openPolicyFile(path)
 	if err != nil {
 		return nil, source, err
 	}
