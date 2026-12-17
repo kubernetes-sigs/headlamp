@@ -29,6 +29,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKubeConfigsDirDoesNotCreateDirectories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "persistence")
+	resolved, err := config.KubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, path, resolved)
+	require.NoDirExists(t, filepath.Dir(path))
+	created, err := config.MakeKubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, resolved, created)
+	require.DirExists(t, path)
+}
+
 func TestMain(m *testing.M) {
 	clusterInventoryEnv := []string{
 		"HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY",
@@ -1738,7 +1750,13 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 
 		dir, err := config.MakeKubeConfigsDir("")
 		require.NoError(t, err)
-		assert.Contains(t, dir, filepath.Join("Headlamp", "kubeconfigs"))
+
+		expected := filepath.Join("Headlamp", "kubeconfigs")
+		if runtime.GOOS == "windows" {
+			expected = filepath.Join("Headlamp", "Config", "kubeconfigs")
+		}
+
+		assert.Contains(t, dir, expected)
 	})
 
 	t.Run("falls back to the executable directory", func(t *testing.T) {
@@ -1764,6 +1782,39 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 		_, err := config.MakeKubeConfigsDir(filepath.Join(parentFile, "kubeconfigs"))
 		require.Error(t, err)
 	})
+}
+
+func TestKubeConfigsDirFallsBackWhenDefaultCannotBeCreated(t *testing.T) {
+	root := t.TempDir()
+	setUserConfigDir(t, root)
+
+	userConfigDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+
+	blocker := filepath.Join(userConfigDir, "Headlamp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o700))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	fallback := filepath.Dir(executable)
+
+	selected, err := config.KubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, fallback, selected)
+
+	created, err := config.MakeKubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, selected, created)
+
+	path, err := config.DefaultKubeConfigFile("")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(selected, "config"), path)
+
+	defaultPath, err := config.DefaultHeadlampKubeConfigFile()
+	require.NoError(t, err)
+	require.Equal(t, path, defaultPath)
 }
 
 func TestDefaultHeadlampKubeConfigFile(t *testing.T) {

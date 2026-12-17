@@ -230,7 +230,7 @@ spec:
         - "-dynamic-cluster-allowed-networks=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
         - "-in-cluster"
         - "-in-cluster-context-name=main"
-        - "-kubeconfig=/home/headlamp/.config/Headlamp/kubeconfigs/config"
+        - "-kubeconfig=/home/headlamp/.config/Headlamp/administrator/config"
         - "-enable-cluster-inventory"
         - "-enable-cluster-api"
         - "-oidc-client-id=headlamp-e2e"
@@ -244,7 +244,7 @@ spec:
         - "-plugins-dir=/build/plugins"
         env:
         - name: KUBECONFIG
-          value: "/home/headlamp/.config/Headlamp/kubeconfigs/config"
+          value: "/home/headlamp/.config/Headlamp/administrator/config"
         ports:
         - name: http
           containerPort: 4466
@@ -252,7 +252,7 @@ spec:
         volumeMounts:
         - mountPath: /build/plugins
           name: headlamp-plugins
-        - mountPath: "/home/headlamp/.config/Headlamp/kubeconfigs"
+        - mountPath: "/home/headlamp/.config/Headlamp/administrator"
           name: kubeconfig
         - mountPath: /etc/inventory-oidc
           name: inventory-oidc

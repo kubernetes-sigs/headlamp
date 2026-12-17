@@ -98,6 +98,12 @@ type HeadlampConfig struct {
 	helmHandler       *helm.Handler
 	// discoveryHubClusterKey identifies the in-cluster connection before mounted contexts are loaded.
 	discoveryHubClusterKey string
+	// filePolicyOnce constructs filePolicy once after the server's paths are known.
+	filePolicyOnce sync.Once
+	// filePolicy enforces separation of administrator and managed kubeconfig paths.
+	filePolicy *kubeconfig.FilePolicy
+	// filePolicyErr retains initialization errors for all later policy consumers.
+	filePolicyErr error
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -619,7 +625,31 @@ func serveWithNoCacheHeader(fs http.Handler) http.HandlerFunc {
 }
 
 func defaultHeadlampKubeConfigFile(kubeConfigDir string) (string, error) {
-	return cfg.DefaultKubeConfigFile(kubeConfigDir)
+	dir, err := cfg.KubeConfigsDir(kubeConfigDir)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(dir, "config"), nil
+}
+
+func (c *HeadlampConfig) kubeConfigFilePolicy() (*kubeconfig.FilePolicy, error) {
+	c.filePolicyOnce.Do(func() {
+		dir, err := cfg.KubeConfigsDir(c.KubeConfigDir)
+		if err != nil {
+			c.filePolicyErr = err
+
+			return
+		}
+
+		c.filePolicy = kubeconfig.NewFilePolicy(filepath.Join(dir, "config"))
+		if err := c.filePolicy.SetAdministratorPaths(c.KubeConfigPath); err != nil {
+			c.filePolicyErr = err
+			c.filePolicy = nil
+		}
+	})
+
+	return c.filePolicy, c.filePolicyErr
 }
 
 // addPluginRoutes adds plugin routes to a router.
@@ -943,14 +973,29 @@ func loadKubeConfigClusters(config *HeadlampConfig, path string, skipFunc func(k
 		return
 	}
 
-	// Like kubectl, load the files in a path list that exist and skip the
-	// missing ones. When none of them exist, the load below still reports
-	// the kubeconfig as not found.
-	if existing := kubeconfig.ExistingKubeConfigPaths(path); existing != "" {
-		path = existing
+	policy, err := config.kubeConfigFilePolicy()
+	if err == nil {
+		err = policy.CheckPaths(path, kubeconfig.KubeConfig)
 	}
 
-	err := kubeconfig.LoadAndStoreKubeConfigs(config.KubeConfigStore, path, kubeconfig.KubeConfig, skipFunc)
+	if err == nil || errors.Is(err, kubeconfig.ErrPersistenceOverlap) {
+		// Like kubectl, skip missing files in a path list. A path list without
+		// any existing files is still reported below as not found. Overlap is
+		// isolated per entry by the loader so unrelated administrator files load.
+		if existing := kubeconfig.ExistingKubeConfigPaths(path); existing != "" {
+			path = existing
+		}
+
+		loadErr := policy.LoadAndStoreKubeConfigs(
+			config.KubeConfigStore, path, kubeconfig.KubeConfig, skipFunc,
+		)
+		if err != nil && !errors.Is(loadErr, kubeconfig.ErrPersistenceOverlap) {
+			err = errors.Join(err, loadErr)
+		} else {
+			err = loadErr
+		}
+	}
+
 	if err == nil {
 		return
 	}
@@ -977,7 +1022,8 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 		if ignoredPath := ignoredDynamicKubeconfigPath(config.KubeConfigPath, path); ignoredPath != "" {
 			logger.Log(logger.LevelWarn, map[string]string{"path": ignoredPath}, nil,
 				"ignoring the dynamic cluster kubeconfig in in-cluster mode; "+
-					"pass it with -kubeconfig to load it as a trusted kubeconfig")
+					"move it to a separate path and pass that path with -kubeconfig "+
+					"to load it as a trusted kubeconfig")
 		}
 
 		return
@@ -994,7 +1040,13 @@ func loadDynamicClusters(config *HeadlampConfig, path string, skipFunc func(kube
 		return
 	}
 
-	err := kubeconfig.LoadAndStoreKubeConfigs(config.KubeConfigStore, path, kubeconfig.DynamicCluster, skipFunc)
+	policy, err := config.kubeConfigFilePolicy()
+	if err == nil {
+		err = policy.LoadAndStoreKubeConfigs(
+			config.KubeConfigStore, path, kubeconfig.DynamicCluster, skipFunc,
+		)
+	}
+
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"kubeconfig": path}, err,
 			"loading the kubeconfig of dynamically added clusters")
@@ -1146,7 +1198,14 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	// It reloads once before returning, so dynamic clusters loaded below still
 	// replace contexts of the same name.
 	if !config.UseInCluster || kubeConfigPath != "" {
-		kubeconfig.LoadAndWatchFiles(ctx, config.KubeConfigStore, kubeConfigPath, kubeconfig.KubeConfig, skipFunc)
+		policy, err := config.kubeConfigFilePolicy()
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "getting kubeconfig file policy")
+		} else {
+			policy.LoadAndWatchFiles(
+				ctx, config.KubeConfigStore, kubeConfigPath, kubeconfig.KubeConfig, skipFunc,
+			)
+		}
 	}
 
 	// Prometheus metrics endpoint
@@ -3262,7 +3321,7 @@ func (c *HeadlampConfig) processKubeConfig(clusterReq ClusterReq) ([]kubeconfig.
 	setupErrors := c.handleLoadErrors(err, contextLoadErrors)
 
 	if len(contextLoadErrors) == 0 {
-		configDir, err := cfg.MakeKubeConfigsDir(c.KubeConfigDir)
+		configDir, err := cfg.KubeConfigsDir(c.KubeConfigDir)
 		if err != nil {
 			setupErrors = append(setupErrors, err)
 		} else {
