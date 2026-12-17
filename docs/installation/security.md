@@ -70,6 +70,47 @@ Headlamp has two primary deployment models with different trust boundaries:
   Operator-loaded trusted kubeconfigs and desktop kubeconfigs, including those
   loaded through the desktop UI, retain file-backed and plugin-based
   credential support.
+- **Persistence paths:** Keep operator- and administrator-selected kubeconfig
+  files separate from the directory configured with `-kubeconfig-dir` (Headlamp
+  persists desktop imports in `<kubeconfig-dir>/config`). This applies to
+  shared in-cluster deployments as well as desktop mode. A configured kubeconfig
+  path is rejected if it is, resolves to, or is a hard link of the managed file,
+  including when the file is missing and is created later. Upgrades that used
+  `<kubeconfig-dir>/config` as an operator-trusted file must move it to a
+  separate path and update `-kubeconfig`. Administrator kubeconfig files can
+  themselves be hard-linked or single-file bind mounted for read-only loading,
+  but Headlamp cannot edit them: atomic replacement would detach a hard link
+  or cannot replace a single-file mount. Every kubeconfig that Headlamp must
+  edit, not only the managed file, requires a writable parent directory and a
+  regular, single-linked file; writable file contents alone are not sufficient.
+  A symlink at the
+  managed `<kubeconfig-dir>/config` path is hidden from loading and rejected
+  for mutations, even if its target is readable; replace it with a regular file
+  to restore managed loading and editing. Headlamp mutations reject hard-linked
+  managed files and commit validated kubeconfigs by atomic replacement while
+  preserving file metadata (including ownership and access permissions). Because
+  atomic replacement stages files beside the destination and uses platform
+  atomic-exchange and no-replace rename primitives (Linux `renameat2`
+  `RENAME_EXCHANGE`/`RENAME_NOREPLACE`, macOS `renamex_np` `RENAME_SWAP`/`RENAME_EXCL`,
+  and Windows `ReplaceFileW`/`MoveFileExW`), each editable kubeconfig parent,
+  including `-kubeconfig-dir`, must be writable and on a supported local
+  filesystem rather than a single-file bind mount or filesystem lacking atomic
+  exchange support. The directory must also be writable to create the Headlamp
+  file lock and client-go-compatible locks for edits and imports. Headlamp locks
+  both the configured name and its resolved target when they differ, so concurrent
+  writers using either spelling cannot overwrite an acknowledged edit. A lock
+  named `<kubeconfig>.lock` (for example, `<kubeconfig-dir>/config.lock`) can
+  remain empty: client-go writers and older Headlamp versions can leave it behind
+  even after a successful write. Headlamp waits up to 30 seconds for it and never
+  deletes an existing lock based on its age or contents. After upgrading, if an
+  edit or import still reports a lock conflict, first stop or confirm that no
+  Headlamp, kubectl, or other kubeconfig writer is active; then manually remove
+  the reported lock once and retry. Do not remove a lock while any writer could
+  still be using it. Managed fallback loading holds the managed read lock through
+  publication, and watcher shutdown waits for in-progress reloads. The policy retains a bounded set of managed file
+  identities across rotations; if that limit is reached, unrecognized administrator
+  origins fail closed rather than risking a historical alias. Restart Headlamp to
+  reset that history after investigating repeated rotations.
 - **Shared stateless ownership:** Stateless kubeconfig requests in shared mode
   always require a Headlamp login that the trusted cluster validates; a
   kubeconfig alone is never accepted as proof of ownership, so deployments

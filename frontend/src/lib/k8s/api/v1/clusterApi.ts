@@ -222,11 +222,11 @@ export async function setCluster(clusterReq: ClusterRequest) {
 /**
  * deleteCluster sends call to backend remove a cluster from the config.
  *
- * Note: Currently, the use for the optional clusterID is only for the clusterID for non-dynamic clusters.
- * It is not needed or used for dynamic clusters.
- * @param cluster
- * @param source
- * @param clusterID
+ * @param cluster The displayed cluster name.
+ * @param removeKubeConfig Whether to remove an administrator kubeconfig entry.
+ * @param clusterID The selected connection's stable ID.
+ * @param kubeconfigOrigin The selected connection's kubeconfig path.
+ * @param originalName The selected connection's original kubeconfig context name.
  */
 export async function deleteCluster(
   /** The name of the cluster to delete */
@@ -240,18 +240,22 @@ export async function deleteCluster(
   // /** The original name of the cluster, used for kubeconfig clusters */
   originalName?: string
 ): Promise<{ clusters: ConfigState['clusters'] }> {
-  let deleteURL;
-  const removeFromKubeConfig = `${!!removeKubeConfig}`; // Convert boolean to string for URL parameter
-
-  // If the clusterID exists and the originalName is provided, and removeKubeConfig is true,
-  // the cluster is non dynamic and we need to construct the URL differently to ensure the correct parameters are passed.
-  if (clusterID && originalName && removeKubeConfig) {
-    // for non dynamic clusters, we need to use the original name as a query parameter to find the actual context in the kubeconfig
-    // and remove it from the kubeconfig file.
-    deleteURL = `/cluster/${cluster}?removeKubeConfig=${removeFromKubeConfig}&clusterID=${clusterID}&configPath=${kubeconfigOrigin}&originalName=${originalName}`;
-  } else {
-    // for other clusters we can use the standard delete URL.
-    deleteURL = `/cluster/${cluster}`;
+  let deleteURL = `/cluster/${encodeURIComponent(cluster)}`;
+  const query = [];
+  if (removeKubeConfig) {
+    query.push('removeKubeConfig=true');
+  }
+  if (clusterID) {
+    query.push(`clusterID=${encodeURIComponent(clusterID)}`);
+  }
+  if (kubeconfigOrigin) {
+    query.push(`configPath=${encodeURIComponent(kubeconfigOrigin)}`);
+  }
+  if (originalName) {
+    query.push(`originalName=${encodeURIComponent(originalName)}`);
+  }
+  if (query.length) {
+    deleteURL += `?${query.join('&')}`;
   }
 
   if (cluster) {

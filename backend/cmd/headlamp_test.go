@@ -394,6 +394,71 @@ func TestLoadDynamicClustersLogging(t *testing.T) {
 	}
 }
 
+func TestManagedDeletionPersistsWithoutAdministratorFlag(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+	dir := filepath.Join(t.TempDir(), "state"+string(os.PathListSeparator)+"dir")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	path := filepath.Join(dir, "config")
+	writeClusterDeletionConfig(t, path, "selected", "")
+
+	store := kubeconfig.NewContextStore()
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigDir: dir, KubeConfigStore: store, EnableDynamicClusters: true,
+		},
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	loadDynamicClusters(c, path, nil)
+
+	stored, err := store.GetContext("selected")
+	require.NoError(t, err)
+	require.Equal(t, path, stored.KubeConfigPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	watchManagedKubeconfig(ctx, c, path, nil)
+	response := deleteClusterTestRequest(c, "selected", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+	_, err = store.GetContext("selected")
+	require.Error(t, err)
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, persisted.Contexts, "selected")
+	require.Contains(t, persisted.Contexts, "kept")
+
+	_, err = store.GetContext("kept")
+	require.NoError(t, err)
+	require.Never(t, func() bool {
+		_, err := store.GetContext("selected")
+		return err == nil
+	}, 250*time.Millisecond, 25*time.Millisecond)
+}
+
+func TestLoadDynamicClustersInClusterWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "managed-kubeconfig")
+	require.NoError(t, os.WriteFile(path, []byte("config"), 0o600))
+	logs := captureLogs(t)
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: kubeconfig.NewContextStore(),
+				UseInCluster:    true,
+			},
+		},
+	}
+
+	loadDynamicClusters(config, path, nil)
+
+	entries := logs()
+	require.Len(t, entries, 1)
+	assert.Equal(t, uint(logger.LevelWarn), entries[0].level)
+	assert.Contains(t, entries[0].msg, "move it to a separate path")
+	assert.Contains(t, entries[0].msg, "pass that path with -kubeconfig")
+}
+
 func TestCreateHeadlampHandlerLoadsDynamicClustersFromKubeConfigDir(t *testing.T) {
 	kubeConfigDir := t.TempDir()
 	kubeConfigFile := filepath.Join(kubeConfigDir, "config")
@@ -3720,11 +3785,15 @@ func TestRenameCluster(t *testing.T) {
 // handleClusterRename. It must return a non-nil error so the caller does not
 // record a failed rename as a success (it previously returned nil).
 func TestHandleClusterRename_NameCollision(t *testing.T) {
+	fixture, err := os.ReadFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(path, fixture, 0o600)) //nolint:gosec // Test-owned temporary fixture.
 	c := HeadlampConfig{
 		HeadlampConfig: &headlampconfig.HeadlampConfig{
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster:           false,
-				KubeConfigPath:         "./headlamp_testdata/kubeconfig",
+				KubeConfigPath:         path,
 				EnableDynamicClusters:  true,
 				AllowKubeconfigChanges: true,
 				KubeConfigStore:        kubeconfig.NewContextStore(),
@@ -3734,9 +3803,7 @@ func TestHandleClusterRename_NameCollision(t *testing.T) {
 			TelemetryHandler: &telemetry.RequestHandler{},
 		},
 	}
-	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(
-		"./headlamp_testdata/kubeconfig", kubeconfig.KubeConfig,
-	)
+	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(path, kubeconfig.KubeConfig)
 	require.NoError(t, err)
 	require.Empty(t, contextErrors)
 

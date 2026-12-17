@@ -65,10 +65,10 @@ requires that scope. Enabling Inventory without an OIDC client ID and issuer is
 an error. Inventory remains an experimental/alpha feature and is disabled by
 default.
 
-| Connection | Credential used | Required permission |
-| --- | --- | --- |
-| Headlamp reads ClusterProfiles on the inventory root | Pod service account | Get, list, and watch ClusterProfiles in the watched namespaces |
-| A user opens a discovered cluster | That user's OIDC token | RBAC granted to that user on the discovered cluster |
+| Connection                                           | Credential used        | Required permission                                            |
+| ---------------------------------------------------- | ---------------------- | -------------------------------------------------------------- |
+| Headlamp reads ClusterProfiles on the inventory root | Pod service account    | Get, list, and watch ClusterProfiles in the watched namespaces |
+| A user opens a discovered cluster                    | That user's OIDC token | RBAC granted to that user on the discovered cluster            |
 
 Without an explicit namespace list, Headlamp watches its pod namespace. Set
 `namespaces: ["*"]` to watch all namespaces with equivalent cluster-wide
@@ -244,10 +244,11 @@ Earlier versions loaded a kubeconfig mounted at
 That is where desktop Headlamp saves the clusters users add, so in-cluster mode
 no longer loads it: its clusters would be shared with every user. A deployment
 that still mounts a kubeconfig there starts without those clusters and logs a
-warning. Keep the mount and add
-`-kubeconfig=/home/headlamp/.config/Headlamp/kubeconfigs/config` to
-`config.extraArgs`, or mount it elsewhere as shown below. The clusters are then
-listed with the origin _Kubeconfig_ instead of _Plugin_.
+warning. Do not reuse that managed persistence path as an administrator
+kubeconfig: Headlamp now rejects the overlap. Move the administrator kubeconfig
+to a separate path and pass that path with `-kubeconfig` in `config.extraArgs`,
+as shown below. The clusters are then listed with the origin _Kubeconfig_
+instead of _Plugin_.
 :::
 
 First, store the kubeconfig for the extra cluster(s) in a Secret. The examples
@@ -320,9 +321,9 @@ spec:
         - name: headlamp
           image: ghcr.io/headlamp-k8s/headlamp:latest
           args:
-            - "-in-cluster"
-            - "-plugins-dir=/headlamp/plugins"
-            - "-kubeconfig=/headlamp/kubeconfig/config"
+            - '-in-cluster'
+            - '-plugins-dir=/headlamp/plugins'
+            - '-kubeconfig=/headlamp/kubeconfig/config'
           volumeMounts:
             - name: kubeconfig
               mountPath: /headlamp/kubeconfig
@@ -402,6 +403,7 @@ pluginsManager:
 Alternatively, you can maintain a separate `plugin.yml` file:
 
 1. Create a `plugin.yml` file:
+
 ```yaml
 plugins:
   - name: my-plugin
@@ -417,6 +419,7 @@ installOptions:
 ```
 
 2. Install/upgrade Headlamp using the plugin configuration:
+
 ```bash
 helm upgrade --install my-headlamp headlamp/headlamp --namespace kube-system -f values.yaml --set pluginsManager.configContent="$(cat plugin.yml)"
 ```
@@ -440,7 +443,7 @@ Headlamp's plugin manager can automatically watch for changes in the plugin conf
 
 ```yaml
 config:
-  watchPlugins: true  # Set to true to enable automatic plugin updates in main headlamp container
+  watchPlugins: true # Set to true to enable automatic plugin updates in main headlamp container
 ```
 
 When enabled, any plugins' changes (either through Helm upgrades or direct ConfigMap updates) wil update in the main headlamp container by enabling --watch-plugins-changes flag on headlamp server.
