@@ -261,6 +261,21 @@ These are opt-in backend protocol E2E tests; the `e2e` build tag keeps them out
 of cluster-independent unit runs. They do not exercise React shared-observer
 hooks or a browser UI.
 
+### Managed kubeconfig persistence in a real backend
+
+`backend/e2e/kubeconfig_persistence_test.go` starts the actual Headlamp backend
+without a Kubernetes cluster. It verifies accepted imports are persisted and
+exposed without replacing the persisted file on collision.
+
+After building the backend, run from `backend/`:
+
+```bash
+HEADLAMP_E2E_BINARY="$PWD/headlamp-server" \
+  go test -tags=e2e ./e2e \
+  -run '^TestLiveBackend.*ManagedKubeconfig' \
+  -count=1 -v -timeout=90s
+```
+
 ### Additional suites
 
 `tests/logStreaming.spec.ts` creates a temporary namespace and a logging Deployment

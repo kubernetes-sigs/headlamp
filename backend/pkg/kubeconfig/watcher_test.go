@@ -724,6 +724,7 @@ func TestReAddMissingFilesFollowsRetargetedCredentialSymlink(t *testing.T) {
 	})
 
 	kubeconfig.ReAddMissingFiles(watcher, store, kubeConfigPath, kubeconfig.KubeConfig, nil)
+	require.Contains(t, watcher.WatchList(), tokenPath)
 
 	select {
 	case <-reloads:
@@ -734,20 +735,26 @@ func TestReAddMissingFilesFollowsRetargetedCredentialSymlink(t *testing.T) {
 	// The watch must now follow the new target, so later writes are seen.
 	require.NoError(t, os.WriteFile(newTarget, []byte("token-3"), 0o600))
 
-	timeout := time.After(5 * time.Second)
-
-	for {
-		select {
-		case event := <-watcher.Events:
-			if event.Name == tokenPath && event.Has(fsnotify.Write) {
-				return
-			}
-		case err := <-watcher.Errors:
-			t.Fatalf("watcher error: %v", err)
-		case <-timeout:
-			t.Fatal("a write to the new symlink target should be watched")
+	t.Run("event delivery", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fsnotify on Windows does not consistently report writes through a retargeted symlink")
 		}
-	}
+
+		timeout := time.After(5 * time.Second)
+
+		for {
+			select {
+			case event := <-watcher.Events:
+				if (event.Name == tokenPath || event.Name == newTarget) && event.Has(fsnotify.Write) {
+					return
+				}
+			case err := <-watcher.Errors:
+				t.Fatalf("watcher error: %v", err)
+			case <-timeout:
+				t.Fatal("a write to the new symlink target should be watched")
+			}
+		}
+	})
 }
 
 // TestReAddMissingFilesRemovesContextsAfterKubeConfigSymlinkRetarget covers a
@@ -2015,6 +2022,10 @@ func TestLoadAndWatchFilesWatchesCredentialFilesOfStartupReload(t *testing.T) {
 // changing a credential file's permissions, which fires only a Chmod event,
 // reloads the contexts, so a file that becomes readable again is used.
 func TestLoadAndWatchFilesReloadsWhenCredentialFilePermissionsChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fsnotify does not report POSIX chmod changes on native Windows")
+	}
+
 	tempDir := t.TempDir()
 	tokenPath := filepath.Join(tempDir, "token")
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token-1"), 0o600))

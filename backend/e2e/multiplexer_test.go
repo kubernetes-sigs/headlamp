@@ -65,6 +65,14 @@ type liveMultiplexer struct {
 	route     multiplexFrame
 }
 
+// liveBackend contains the loopback endpoints exposed by a test backend process.
+type liveBackend struct {
+	// baseURL is the loopback HTTP endpoint used by REST requests.
+	baseURL string
+	// multiplexer is the loopback WebSocket endpoint.
+	multiplexer string
+}
+
 func startLiveMultiplexer(t *testing.T) *liveMultiplexer {
 	t.Helper()
 
@@ -161,6 +169,21 @@ func startLiveBackend(t *testing.T, binary string, raw *clientcmdapi.Config) str
 	kubeconfig := filepath.Join(directory, "kubeconfig")
 	require.NoError(t, clientcmd.WriteToFile(*raw, kubeconfig))
 
+	return startLiveBackendAtPaths(
+		t,
+		binary,
+		kubeconfig,
+		filepath.Join(directory, "managed"),
+	).multiplexer
+}
+
+// startLiveBackendAtPaths starts an isolated backend with explicit kubeconfig paths.
+func startLiveBackendAtPaths(
+	t *testing.T, binary, kubeconfigPath, kubeconfigDir string, extraArgs ...string,
+) liveBackend {
+	t.Helper()
+
+	directory := t.TempDir()
 	staticDirectory := filepath.Join(directory, "static")
 	require.NoError(t, os.Mkdir(staticDirectory, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(staticDirectory, "index.html"),
@@ -175,10 +198,18 @@ func startLiveBackend(t *testing.T, binary string, raw *clientcmdapi.Config) str
 
 	port := listener.Addr().(*net.TCPAddr).Port
 	require.NoError(t, listener.Close())
+	args := []string{
+		"-listen-addr=127.0.0.1",
+		"-port=" + strconv.Itoa(port),
+		"-kubeconfig=" + kubeconfigPath,
+		"-kubeconfig-dir=" + kubeconfigDir,
+		"-html-static-dir=" + staticDirectory,
+		"-log-level=warn",
+	}
+	args = append(args, extraArgs...)
+
 	//nolint:gosec // The caller explicitly selects the test binary; no shell is used.
-	command := exec.CommandContext(t.Context(), binary, "-listen-addr=127.0.0.1", "-port="+strconv.Itoa(port),
-		"-kubeconfig="+kubeconfig, "-kubeconfig-dir="+filepath.Join(directory, "managed"),
-		"-html-static-dir="+staticDirectory, "-log-level=warn")
+	command := exec.CommandContext(t.Context(), binary, args...)
 	command.Env = append(os.Environ(), "HEADLAMP_BACKEND_TOKEN=", "HOME="+directory,
 		"XDG_CONFIG_HOME="+directory, "TMPDIR="+directory)
 	command.Stderr = output
@@ -230,7 +261,10 @@ func startLiveBackend(t *testing.T, binary string, raw *clientcmdapi.Config) str
 		t.Fatal("Headlamp did not report readiness")
 	}
 
-	return fmt.Sprintf("ws://127.0.0.1:%d/wsMultiplexer", port)
+	return liveBackend{
+		baseURL:     fmt.Sprintf("http://127.0.0.1:%d", port),
+		multiplexer: fmt.Sprintf("ws://127.0.0.1:%d/wsMultiplexer", port),
+	}
 }
 
 type liveSocket struct {
