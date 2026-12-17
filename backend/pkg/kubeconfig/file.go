@@ -40,6 +40,13 @@ const (
 // ErrKubeconfigHardLink indicates that atomic replacement would detach a linked kubeconfig alias.
 var ErrKubeconfigHardLink = errors.New("kubeconfig has multiple hard links and cannot be replaced atomically")
 
+var ErrKubeconfigCommitted = errors.New("kubeconfig change committed before durability failure")
+
+// ErrKubeconfigPublicationFailed reports that a committed file change could
+// not be published to the caller's in-memory state. Restoration may itself
+// have encountered a durability error, but the publication did not succeed.
+var ErrKubeconfigPublicationFailed = errors.New("kubeconfig publication failed")
+
 var (
 	kubeConfigOperationLocks sync.Map
 	kubeConfigOperationMu    sync.Mutex
@@ -384,6 +391,31 @@ func acquireClientGoKubeconfigLocks(path string, wait bool) (func(), error) {
 
 func lockRollbackKubeconfig(path string) (func(), error) {
 	return acquireClientGoKubeconfigLocks(path, false)
+}
+
+type atomicWriteOps struct {
+	// createTemp creates an initially restricted staging file in dir.
+	createTemp func(dir, pattern string, metadata fileMetadata) (*os.File, error)
+	// write writes data to the staged file and reports the byte count.
+	write func(file *os.File, data []byte) (int, error)
+	// applyMetadata applies the captured target metadata to the staged file.
+	applyMetadata func(file *os.File, metadata fileMetadata) error
+	// secureStaging restricts inherited access before data is written.
+	secureStaging func(file *os.File, name string, metadata fileMetadata) error
+	// sync flushes staged file data and metadata.
+	sync func(file *os.File) error
+	// close closes the staged descriptor after it is synced.
+	close func(file *os.File) error
+	// install atomically creates target without replacing an existing entry.
+	install func(oldpath, newpath string, beforeInstall func() error) error
+	// rename atomically replaces target and validates the transaction around it.
+	rename func(oldpath, newpath string, beforeReplace func() error) error
+	// remove deletes a staged or retained path.
+	remove func(name string) error
+	// syncDirectory makes namespace changes durable.
+	syncDirectory func(path string) error
+	// cleanupTemp removes platform staging containers after the file is gone.
+	cleanupTemp func(path string) error
 }
 
 // modifyConfigFile is ModifyConfigFile for callers already holding the
