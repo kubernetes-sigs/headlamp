@@ -26,7 +26,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
+	"gopkg.in/yaml.v2"
 	"io"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/pkg/apis/clientauthentication"
+	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
+	rest "k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/transport"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -36,22 +50,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"gopkg.in/yaml.v2"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8sruntime "k8s.io/apimachinery/pkg/runtime"
-	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
-	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/tools/clientcmd/api"
-
-	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/pkg/apis/clientauthentication"
-	rest "k8s.io/client-go/rest"
-	"k8s.io/client-go/transport"
 )
 
 var (
@@ -2200,14 +2198,16 @@ func LoadContextsFromAPIConfig(config *api.Config, skipProxySetup bool) ([]Conte
 	return contexts, errors
 }
 
-// splitKubeConfigPath splits the kubeconfig path by the delimiter.
+// splitKubeConfigPath splits a platform path list, respecting Windows quotes.
 func splitKubeConfigPath(path string) []string {
-	delimiter := ":"
-	if runtime.GOOS == "windows" {
-		delimiter = ";"
+	entries := kubeConfigPathEntries(path)
+	paths := make([]string, len(entries))
+
+	for index, entry := range entries {
+		paths[index] = entry.path
 	}
 
-	return strings.Split(path, delimiter)
+	return paths
 }
 
 func resolveServiceAccountTokenPath(clusterConfig *rest.Config, serviceAccountTokenPath string) string {
@@ -2463,6 +2463,33 @@ func LoadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 	})
 }
 
+// MakeDNSFriendly converts a string to a DNS-friendly format.
+func MakeDNSFriendly(name string) string {
+	name = strings.ReplaceAll(name, "/", "--")
+	name = strings.ReplaceAll(name, " ", "__")
+
+	return name
+}
+
+// SetDiscoveryMetadata copies public source metadata and retains the legacy Inventory view.
+func (c *Context) SetDiscoveryMetadata(metadata map[string]json.RawMessage) error {
+	c.DiscoveryMetadata = make(map[string]json.RawMessage, len(metadata))
+	for key, value := range metadata {
+		c.DiscoveryMetadata[key] = append(json.RawMessage(nil), value...)
+	}
+
+	if inventory, ok := metadata["clusterInventory"]; ok {
+		value := &inventorymetadata.Metadata{}
+		if err := json.Unmarshal(inventory, value); err != nil {
+			return fmt.Errorf("invalid Inventory metadata: %w", err)
+		}
+
+		c.ClusterInventory = value
+	}
+
+	return nil
+}
+
 // loadAndStoreKubeConfigs is LoadAndStoreKubeConfigs for callers already
 // holding the locks for kubeConfigs.
 func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, source int,
@@ -2516,31 +2543,4 @@ func loadAndStoreKubeConfigs(kubeConfigStore ContextStore, kubeConfigs string, s
 	}
 
 	return errors.Join(errs...)
-}
-
-// MakeDNSFriendly converts a string to a DNS-friendly format.
-func MakeDNSFriendly(name string) string {
-	name = strings.ReplaceAll(name, "/", "--")
-	name = strings.ReplaceAll(name, " ", "__")
-
-	return name
-}
-
-// SetDiscoveryMetadata copies public source metadata and retains the legacy Inventory view.
-func (c *Context) SetDiscoveryMetadata(metadata map[string]json.RawMessage) error {
-	c.DiscoveryMetadata = make(map[string]json.RawMessage, len(metadata))
-	for key, value := range metadata {
-		c.DiscoveryMetadata[key] = append(json.RawMessage(nil), value...)
-	}
-
-	if inventory, ok := metadata["clusterInventory"]; ok {
-		value := &inventorymetadata.Metadata{}
-		if err := json.Unmarshal(inventory, value); err != nil {
-			return fmt.Errorf("invalid Inventory metadata: %w", err)
-		}
-
-		c.ClusterInventory = value
-	}
-
-	return nil
 }
