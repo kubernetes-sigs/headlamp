@@ -271,29 +271,27 @@ npx @kinvolk/headlamp-plugin@alpha upgrade --headlamp-plugin-version=alpha your-
 
 ### Making an alpha release of headlamp-plugin
 
-You can bump the version to do a new alpha release like so:
+Bump the version for a new alpha release without creating an unsigned local Git
+tag (the signed release tag is pushed after the version bump merges to `main`):
 
 ```bash
 cd plugins/headlamp-plugin
-npm version preminor --preid=alpha
-v0.6.0-alpha.0
+npm version preminor --preid=alpha --no-git-tag-version
+# or for subsequent prereleases:
+npm version prerelease --preid=alpha --no-git-tag-version
+npm run copy-package-lock
 ```
 
-Then to do another prerelease do...
+Merge the version bump PR into `main`, then:
 
-```bash
-npm version prerelease --preid=alpha
-v0.6.0-alpha.1
-```
-
-To set the "alpha" tag when publishing do the following.
-
-```bash
-npm run build && npm run copy-package-lock && npm pack
-npm publish kinvolk-headlamp-plugin-0.6.0-alpha.0.tgz --tag alpha
-```
-
-If you don't specify a tag, npm publish uses the "latest" tag.
+- Stage the signed, SLSA-attested GitHub Release draft using
+  [Staging signed GitHub Releases for `headlamp-plugin` and `pluginctl`](#staging-signed-github-releases-for-headlamp-plugin-and-pluginctl)
+  below. Do not manually upload locally packed `.tgz` files to GitHub Releases.
+- Publish to npm using
+  [Preparing trusted SDK publication](#preparing-trusted-sdk-publication) below
+  with `npm_tag: alpha` (or, until trusted publishing is enabled on npm, publish
+  manually with `npm publish <tarball> --tag alpha`). If you omit `--tag`, npm
+  uses the `latest` dist-tag.
 
 ### Preparing trusted SDK publication
 
