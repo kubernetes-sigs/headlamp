@@ -485,3 +485,59 @@ func TestMultiplexerLiveWatchReopenCursor(t *testing.T) {
 		})
 	}
 }
+
+func TestMultiplexerLiveStreamingListReopen(t *testing.T) {
+	live := startLiveMultiplexer(t)
+	query, err := url.ParseQuery(live.route.Query)
+	require.NoError(t, err)
+	query.Set("sendInitialEvents", "true")
+	query.Set("resourceVersionMatch", "NotOlderThan")
+	query.Set("resourceVersion", "")
+	query.Set("allowWatchBookmarks", "true")
+	query.Set("timeoutSeconds", "3")
+	live.route.Query = query.Encode()
+	socket := live.connect(t)
+	require.NoError(t, socket.conn.WriteJSON(live.route))
+	socket.status(t, "connected", "streaming list did not connect")
+
+	readEvent := func(eventType string) corev1.ConfigMap {
+		t.Helper()
+
+		frame := socket.await(t, "expected "+eventType+" watch event", func(frame multiplexFrame) bool {
+			return frame.Type == "DATA"
+		})
+		require.Equal(t, live.route.Query, frame.Query)
+
+		var event struct {
+			Type   string           `json:"type"`
+			Object corev1.ConfigMap `json:"object"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(frame.Data), &event))
+		require.Equal(t, eventType, event.Type)
+
+		return event.Object
+	}
+	require.Equal(t, "observed", readEvent("ADDED").Name)
+	require.Equal(t, "true", readEvent("BOOKMARK").Annotations["k8s.io/initial-events-end"])
+
+	configMaps := live.client.CoreV1().ConfigMaps(live.namespace)
+	reopen := live.route
+	reopen.Reopen = true
+
+	for _, eventType := range []string{"DELETED", "ADDED"} {
+		socket.status(t, "error", "upstream watch did not time out")
+
+		if eventType == "DELETED" {
+			require.NoError(t, configMaps.Delete(t.Context(), "observed", metav1.DeleteOptions{}))
+		} else {
+			_, err := configMaps.Create(t.Context(), &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "observed"},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+
+		require.NoError(t, socket.conn.WriteJSON(reopen))
+		socket.status(t, "connected", "streaming list reopen did not connect")
+		require.Equal(t, "observed", readEvent(eventType).Name)
+	}
+}
