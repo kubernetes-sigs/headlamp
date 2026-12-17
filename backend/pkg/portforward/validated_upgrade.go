@@ -28,6 +28,7 @@ import (
 	"time"
 
 	gwebsocket "github.com/gorilla/websocket"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"k8s.io/apimachinery/pkg/util/httpstream"                     //nolint:staticcheck // client-go portforward still uses this API.
 	httpstreamspdy "k8s.io/apimachinery/pkg/util/httpstream/spdy" //nolint:staticcheck // client-go portforward still returns this connection type.
 	constants "k8s.io/apimachinery/pkg/util/portforward"
@@ -59,7 +60,12 @@ func validatedSPDYRoundTripperForTimeout(
 	config *rest.Config,
 	handshakeTimeout time.Duration,
 ) (http.RoundTripper, spdy.Upgrader, error) {
-	tlsConfig, err := rest.TLSConfigFor(config)
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	tlsConfig, err := clienttransport.TLSConfigFor(transportConfig)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,7 +84,7 @@ func validatedSPDYRoundTripperForTimeout(
 		return nil, nil, err
 	}
 
-	wrapper, err := rest.HTTPWrappersForConfig(config, upgradeRoundTripper)
+	wrapper, err := clienttransport.HTTPWrappersForConfig(transportConfig, upgradeRoundTripper)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -249,7 +255,7 @@ func validatedWebSocketRoundTripperForTimeout(
 	config *rest.Config,
 	handshakeTimeout time.Duration,
 ) (http.RoundTripper, clientwebsocket.ConnectionHolder, error) {
-	transportConfig, err := config.TransportConfig()
+	transportConfig, err := kubeconfig.TransportConfigFor(config)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -309,4 +309,15 @@ describe('clusterFetch', () => {
       store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
     }
   });
+
+  it('marks thrown ApiError with isExecAuthError when X-Headlamp-Exec-Auth-Error header is set', async () => {
+    nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, { message: 'exec plugin failed' }, { 'X-Headlamp-Exec-Auth-Error': 'true' });
+
+    await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toMatchObject({
+      status: 401,
+      isExecAuthError: true,
+    });
+  });
 });

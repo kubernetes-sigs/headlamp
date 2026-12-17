@@ -31,12 +31,15 @@ const RETRY_TIMEOUT = 3 * 1000;
  * unreachable request says nothing about whether the cluster needs a token, and failing
  * on the first one interrupts a session that is otherwise working.
  */
-export async function testAuthWithRetry(clusterName: string) {
+export async function testAuthWithRetry(clusterName: string, options?: { retryExec?: boolean }) {
   try {
-    return await testAuth(clusterName);
+    return await (options
+      ? testAuth(clusterName, undefined, undefined, options)
+      : testAuth(clusterName));
   } catch (err) {
-    const status = (err as ApiError).status;
-    if (status === undefined || !TRANSIENT_STATUSES.includes(status)) {
+    const apiErr = err as ApiError;
+    const status = apiErr.status;
+    if (apiErr.isExecAuthError || status === undefined || !TRANSIENT_STATUSES.includes(status)) {
       throw err;
     }
 
