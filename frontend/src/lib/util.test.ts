@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import store from '../redux/stores/store';
 import {
   combineClusterListErrors,
@@ -30,6 +31,7 @@ import {
   normalizeUnit,
   timeAgo,
   useFilterFunc,
+  useURLState,
 } from './util';
 
 const SECOND = 1000;
@@ -548,5 +550,52 @@ describe('useFilterFunc', () => {
     rerender({ criteria: ['b'] });
 
     expect(result.current).not.toBe(first);
+  });
+});
+
+describe('useURLState', () => {
+  function createRouterWrapper(initialEntry: string) {
+    return ({ children }: { children: React.ReactNode }) =>
+      React.createElement(MemoryRouter, { initialEntries: [initialEntry] }, children);
+  }
+
+  it.each(['', '   ', 'Infinity', '-Infinity', 'NaN', 'abc'])(
+    'ignores blank or non-finite numeric query value (%j) and restores defaultValue',
+    async rawValue => {
+      const { result } = renderHook(
+        () => ({
+          state: useURLState('perPage', { defaultValue: 15 }),
+          location: useLocation(),
+        }),
+        { wrapper: createRouterWrapper(`/?perPage=${encodeURIComponent(rawValue)}&keep=1`) }
+      );
+
+      expect(result.current.state[0]).toBe(15);
+      await waitFor(() => expect(result.current.location.search).toBe('?keep=1'));
+    }
+  );
+
+  it('rejects values that fail validate and supports prefixed keys', async () => {
+    const isPositiveInt = (value: number) => Number.isSafeInteger(value) && value > 0;
+    const { result } = renderHook(
+      () => ({
+        state: useURLState('perPage', {
+          defaultValue: 10,
+          prefix: 'values',
+          validate: isPositiveInt,
+        }),
+        location: useLocation(),
+      }),
+      { wrapper: createRouterWrapper('/?values.perPage=0') }
+    );
+
+    expect(result.current.state[0]).toBe(10);
+    await waitFor(() => expect(result.current.location.search).toBe(''));
+
+    act(() => {
+      result.current.state[1](25);
+    });
+    expect(result.current.state[0]).toBe(25);
+    await waitFor(() => expect(result.current.location.search).toBe('?values.perPage=25'));
   });
 });

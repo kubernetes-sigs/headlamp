@@ -47,6 +47,11 @@ import {
 } from 'material-react-table';
 import { memo, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  DEFAULT_TABLE_PAGE_SIZE,
+  isPositiveSafeInteger,
+  sanitizePageSize,
+} from '../../../helpers/tablePagination';
 import { getTablesRowsPerPage, setTablesRowsPerPage } from '../../../helpers/tablesRowsPerPage';
 import { useShortcut } from '../../../lib/useShortcut';
 import { useURLState } from '../../../lib/util';
@@ -150,7 +155,11 @@ function usePageURLState(
   prefix: string,
   initialPage: number
 ): ReturnType<typeof useURLState> {
-  const [page, setPage] = useURLState(key, { defaultValue: initialPage + 1, prefix });
+  const [page, setPage] = useURLState(key, {
+    defaultValue: initialPage + 1,
+    prefix,
+    validate: isPositiveSafeInteger,
+  });
   const [zeroIndexPage, setZeroIndexPage] = useState(page - 1);
 
   useEffect(() => {
@@ -511,12 +520,15 @@ export default function Table<RowItem extends Record<string, any>>({
 
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const rowsPerPageOptions = rowsPerPage || storeRowsPerPageOptions;
+  const fallbackRowsPerPage = sanitizePageSize(rowsPerPageOptions[0], DEFAULT_TABLE_PAGE_SIZE);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const defaultRowsPerPage = getTablesRowsPerPage(rowsPerPageOptions[0]);
-  const [pageSize, setPageSize] = useURLState(shouldReflectInURL ? 'perPage' : '', {
+  const defaultRowsPerPage = getTablesRowsPerPage(fallbackRowsPerPage);
+  const [urlPageSize, setPageSize] = useURLState(shouldReflectInURL ? 'perPage' : '', {
     defaultValue: defaultRowsPerPage,
     prefix,
+    validate: isPositiveSafeInteger,
   });
+  const pageSize = sanitizePageSize(urlPageSize, defaultRowsPerPage);
 
   const { t, i18n } = useTranslation();
   const theme = useTheme();
@@ -804,10 +816,11 @@ export default function Table<RowItem extends Record<string, any>>({
     onPaginationChange: (updater: any) => {
       if (!tableProps.data?.length) return;
       const pagination = updater({ pageIndex: Number(page) - 1, pageSize: Number(pageSize) });
+      const nextPageSize = sanitizePageSize(pagination.pageSize, defaultRowsPerPage);
       setPage(pagination.pageIndex + 1);
-      setPageSize(pagination.pageSize);
-      if (pagination.pageSize !== Number(pageSize)) {
-        setTablesRowsPerPage(pagination.pageSize);
+      setPageSize(nextPageSize);
+      if (nextPageSize !== Number(pageSize)) {
+        setTablesRowsPerPage(nextPageSize);
       }
     },
     onGlobalFilterChange: setGlobalFilter,

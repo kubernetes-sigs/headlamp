@@ -32,6 +32,11 @@ import { SxProps } from '@mui/system';
 import { visuallyHidden } from '@mui/utils';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  DEFAULT_TABLE_PAGE_SIZE,
+  isPositiveSafeInteger,
+  sanitizePageSize,
+} from '../../helpers/tablePagination';
 import { getTablesRowsPerPage, setTablesRowsPerPage } from '../../helpers/tablesRowsPerPage';
 import { useURLState } from '../../lib/util';
 import { useSettings } from '../App/Settings/hook';
@@ -131,7 +136,11 @@ function usePageURLState(
   prefix: string,
   initialPage: number
 ): ReturnType<typeof useURLState> {
-  const [page, setPage] = useURLState(key, { defaultValue: initialPage + 1, prefix });
+  const [page, setPage] = useURLState(key, {
+    defaultValue: initialPage + 1,
+    prefix,
+    validate: isPositiveSafeInteger,
+  });
   const [zeroIndexPage, setZeroIndexPage] = React.useState(page - 1);
 
   React.useEffect(() => {
@@ -175,12 +184,15 @@ export default function SimpleTable(props: SimpleTableProps) {
   const [displayData, setDisplayData] = React.useState(data);
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const rowsPerPageOptions = props.rowsPerPage || storeRowsPerPageOptions;
+  const fallbackRowsPerPage = sanitizePageSize(rowsPerPageOptions[0], DEFAULT_TABLE_PAGE_SIZE);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const defaultRowsPerPage = React.useMemo(() => getTablesRowsPerPage(rowsPerPageOptions[0]), []);
-  const [rowsPerPage, setRowsPerPage] = useURLState(shouldReflectInURL ? 'perPage' : '', {
+  const defaultRowsPerPage = React.useMemo(() => getTablesRowsPerPage(fallbackRowsPerPage), []);
+  const [urlRowsPerPage, setRowsPerPage] = useURLState(shouldReflectInURL ? 'perPage' : '', {
     defaultValue: defaultRowsPerPage,
     prefix,
+    validate: isPositiveSafeInteger,
   });
+  const rowsPerPage = sanitizePageSize(urlRowsPerPage, defaultRowsPerPage);
   const gridTemplateColumns = React.useMemo(() => {
     const columnsTemplates = columns.map(column => column.gridTemplate || 1);
     const templates: string[] = [];
@@ -223,7 +235,7 @@ export default function SimpleTable(props: SimpleTableProps) {
   function handleChangeRowsPerPage(
     event: React.ChangeEvent<HTMLTextAreaElement> | React.ChangeEvent<HTMLInputElement>
   ) {
-    const numRows = +event.target.value;
+    const numRows = sanitizePageSize(+event.target.value, defaultRowsPerPage);
     setTablesRowsPerPage(numRows);
     setRowsPerPage(numRows);
     setPage(0);

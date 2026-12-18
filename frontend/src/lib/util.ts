@@ -422,6 +422,8 @@ type URLStateParams<T> = {
   hideDefault?: boolean;
   /** The prefix of the URL key to use for this state (a prefix 'my' with a key name 'key' will be used in the URL as 'my.key'). */
   prefix?: string;
+  /** Optional validator for parsed URL values; returning false falls back to defaultValue. */
+  validate?: (value: T) => boolean;
 };
 export function useURLState(
   key: string,
@@ -444,7 +446,7 @@ export function useURLState<T extends string | number | undefined = string>(
 ): [T, React.Dispatch<React.SetStateAction<T>>] {
   const params: URLStateParams<T> =
     typeof paramsOrDefault === 'object' ? paramsOrDefault : { defaultValue: paramsOrDefault };
-  const { defaultValue, hideDefault = true, prefix = '' } = params;
+  const { defaultValue, hideDefault = true, prefix = '', validate } = params;
   const history = useHistory();
   // Don't even use the prefix if the key is empty
   const fullKey = !key ? '' : !!prefix ? prefix + '.' + key : key;
@@ -462,10 +464,18 @@ export function useURLState<T extends string | number | undefined = string>(
     }
     let newValue: string | number = urlValue;
     if (typeof defaultValue === 'number') {
-      newValue = Number(urlValue);
-      if (Number.isNaN(newValue)) {
+      // Blank query values (?perPage=) coerce to 0 via Number(""), and Infinity is non-finite.
+      if (urlValue.trim() === '') {
         return null;
       }
+      newValue = Number(urlValue);
+      if (!Number.isFinite(newValue)) {
+        return null;
+      }
+    }
+
+    if (validate && !validate(newValue as T)) {
+      return null;
     }
 
     return newValue;

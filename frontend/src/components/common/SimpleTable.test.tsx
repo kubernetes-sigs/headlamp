@@ -16,6 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext, TestContextProps } from '../../test';
@@ -248,6 +249,129 @@ describe('SimpleTable', () => {
 
     const table = screen.getByRole('table');
     expect(within(table).getByRole('cell')).toHaveTextContent('second');
+  });
+
+  describe('URL-backed page size and page validation (regression tests)', () => {
+    const paginatedRows = Array.from({ length: 6 }, (_, index) => ({
+      value: `row-${index + 1}`,
+    }));
+
+    function LocationSearchObserver() {
+      const location = useLocation();
+      return <span data-testid="location-search">{location.search}</span>;
+    }
+
+    it.each([
+      { label: 'zero', value: '0' },
+      { label: 'empty', value: '' },
+      { label: 'whitespace', value: '   ' },
+      { label: 'negative', value: '-5' },
+      { label: 'fractional below one', value: '0.5' },
+      { label: 'fractional above one', value: '2.5' },
+      { label: 'non-numeric', value: 'abc' },
+      { label: 'positive infinity', value: 'Infinity' },
+      { label: 'negative infinity', value: '-Infinity' },
+    ])('falls back to configured default for $label perPage ($value)', async ({ value }) => {
+      render(
+        <TestContext urlSearchParams={{ perPage: value, tab: 'overview' }}>
+          <ThemeProvider theme={theme}>
+            <LocationSearchObserver />
+            <SimpleTable
+              columns={columns}
+              data={paginatedRows}
+              reflectInURL
+              rowsPerPage={[2, 4]}
+              showPagination
+            />
+          </ThemeProvider>
+        </TestContext>
+      );
+
+      expect(getBodyCellText()).toEqual(['row-1', 'row-2']);
+      await waitFor(() =>
+        expect(screen.getByTestId('location-search')).toHaveTextContent('?tab=overview')
+      );
+    });
+
+    it.each(['0', '', '-5', '2.5', 'abc', 'Infinity'])(
+      'falls back to configured default for prefixed invalid perPage (%s)',
+      async value => {
+        render(
+          <TestContext urlSearchParams={{ 'values.perPage': value }}>
+            <ThemeProvider theme={theme}>
+              <LocationSearchObserver />
+              <SimpleTable
+                columns={columns}
+                data={paginatedRows}
+                reflectInURL="values"
+                rowsPerPage={[2, 4]}
+                showPagination
+              />
+            </ThemeProvider>
+          </TestContext>
+        );
+
+        expect(getBodyCellText()).toEqual(['row-1', 'row-2']);
+        await waitFor(() => expect(screen.getByTestId('location-search')).toBeEmptyDOMElement());
+      }
+    );
+
+    it.each(['0', '', '-2', '1.5', 'Infinity', 'abc'])(
+      'falls back to first page for invalid URL page parameter (%s)',
+      async value => {
+        render(
+          <TestContext urlSearchParams={{ 'values.p': value, 'values.perPage': '4' }}>
+            <ThemeProvider theme={theme}>
+              <LocationSearchObserver />
+              <SimpleTable
+                columns={columns}
+                data={paginatedRows}
+                reflectInURL="values"
+                rowsPerPage={[2, 4]}
+                showPagination
+              />
+            </ThemeProvider>
+          </TestContext>
+        );
+
+        expect(getBodyCellText()).toEqual(['row-1', 'row-2', 'row-3', 'row-4']);
+        await waitFor(() =>
+          expect(screen.getByTestId('location-search')).toHaveTextContent('?values.perPage=4')
+        );
+      }
+    );
+
+    it('falls back to stored tables_rows_per_page preference when URL perPage is invalid', () => {
+      localStorage.setItem('tables_rows_per_page', '5');
+
+      renderTable(
+        {
+          columns,
+          data: paginatedRows,
+          reflectInURL: true,
+          rowsPerPage: [2, 5],
+          showPagination: true,
+        },
+        { urlSearchParams: { perPage: '0' } }
+      );
+
+      expect(getBodyCellText()).toEqual(['row-1', 'row-2', 'row-3', 'row-4', 'row-5']);
+    });
+
+    it('keeps valid positive integer URL perPage values', () => {
+      renderTable(
+        {
+          columns,
+          data: paginatedRows,
+          reflectInURL: 'values',
+          rowsPerPage: [2, 4],
+          showPagination: true,
+        },
+        { urlSearchParams: { 'values.perPage': '4' } }
+      );
+
+      expect(getBodyCellText()).toEqual(['row-1', 'row-2', 'row-3', 'row-4']);
+    });
   });
 
   describe('default sorting with nullish values (regression tests)', () => {
