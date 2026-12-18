@@ -1614,6 +1614,86 @@ func TestLoadContextsFromMultipleFilesResolvesRelativeToEachFile(t *testing.T) {
 	assert.Equal(t, filepath.Join(resolvedB, "pki", "token"), byName["cluster-b"].AuthInfo.TokenFile)
 }
 
+func TestLoadContextsFromMultipleFilesResolvesSplitReferences(t *testing.T) {
+	contextPath := filepath.Join(t.TempDir(), "config")
+	clusterDir, userDir := t.TempDir(), t.TempDir()
+	clusterPath := filepath.Join(clusterDir, "config")
+	userPath := filepath.Join(userDir, "config")
+	caPath := filepath.Join(clusterDir, "ca.pem")
+	certPath := filepath.Join(userDir, "admin.pem")
+	keyPath := filepath.Join(userDir, "admin.key")
+	tokenPath := filepath.Join(userDir, "token")
+	writeTestPKIFiles(t, caPath, certPath, keyPath, tokenPath)
+
+	contextConfig := api.NewConfig()
+	contextConfig.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user", Namespace: "team"}
+	require.NoError(t, clientcmd.WriteToFile(*contextConfig, contextPath))
+
+	clusterConfig := api.NewConfig()
+	clusterConfig.Clusters["cluster"] = &api.Cluster{Server: "https://127.0.0.1:6443", CertificateAuthority: "ca.pem"}
+	require.NoError(t, clientcmd.WriteToFile(*clusterConfig, clusterPath))
+
+	userConfig := api.NewConfig()
+	userConfig.AuthInfos["user"] = &api.AuthInfo{
+		ClientCertificate: "admin.pem", ClientKey: "admin.key", TokenFile: "token",
+	}
+	require.NoError(t, clientcmd.WriteToFile(*userConfig, userPath))
+
+	paths := strings.Join([]string{userPath, contextPath, clusterPath}, string(os.PathListSeparator))
+	contexts, contextErrors, err := kubeconfig.LoadContextsFromMultipleFiles(paths, kubeconfig.KubeConfig)
+	require.NoError(t, err)
+	require.Empty(t, contextErrors)
+	require.Len(t, contexts, 1)
+
+	ctx := contexts[0]
+	require.Equal(t, contextPath, ctx.KubeConfigPath)
+	require.Equal(t, contextPath+"+split", ctx.ClusterID)
+	require.Equal(t, "team", ctx.KubeContext.Namespace)
+	require.Equal(t, clusterPath, ctx.Cluster.LocationOfOrigin)
+	require.Equal(t, caPath, ctx.Cluster.CertificateAuthority)
+	require.Equal(t, userPath, ctx.AuthInfo.LocationOfOrigin)
+	require.Equal(t, certPath, ctx.AuthInfo.ClientCertificate)
+	require.Equal(t, keyPath, ctx.AuthInfo.ClientKey)
+	require.Equal(t, tokenPath, ctx.AuthInfo.TokenFile)
+}
+
+func TestLoadContextsFromMultipleFilesPreservesLocalReferences(t *testing.T) {
+	dir := t.TempDir()
+	firstPath := filepath.Join(dir, "first")
+	secondPath := filepath.Join(dir, "second")
+	splitPath := filepath.Join(dir, "split")
+
+	for _, fixture := range []struct{ path, name, server, token string }{
+		{firstPath, "first", "https://first.example.com", "first-token"},
+		{secondPath, "second", "https://second.example.com", "second-token"},
+	} {
+		config := api.NewConfig()
+		config.Clusters["cluster"] = &api.Cluster{Server: fixture.server}
+		config.AuthInfos["user"] = &api.AuthInfo{Token: fixture.token}
+		config.Contexts[fixture.name] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+		require.NoError(t, clientcmd.WriteToFile(*config, fixture.path))
+	}
+
+	splitConfig := api.NewConfig()
+	splitConfig.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*splitConfig, splitPath))
+
+	paths := strings.Join([]string{firstPath, secondPath, splitPath}, string(os.PathListSeparator))
+	contexts, contextErrors, err := kubeconfig.LoadContextsFromMultipleFiles(paths, kubeconfig.KubeConfig)
+	require.NoError(t, err)
+	require.Empty(t, contextErrors)
+	require.Len(t, contexts, 3)
+
+	// Existing self-contained contexts keep their own definitions. A missing
+	// reference uses the first matching definition in the path list.
+	require.Equal(t, "https://first.example.com", contexts[0].Cluster.Server)
+	require.Equal(t, "first-token", contexts[0].AuthInfo.Token)
+	require.Equal(t, "https://second.example.com", contexts[1].Cluster.Server)
+	require.Equal(t, "second-token", contexts[1].AuthInfo.Token)
+	require.Equal(t, "https://first.example.com", contexts[2].Cluster.Server)
+	require.Equal(t, "first-token", contexts[2].AuthInfo.Token)
+}
+
 func TestLoadContextsFromBase64StringLeavesRelativePKIPathsUnresolved(t *testing.T) {
 	t.Parallel()
 

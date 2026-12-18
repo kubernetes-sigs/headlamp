@@ -1004,13 +1004,14 @@ func loadKubeConfigEntries(
 func loadKubeConfigEntriesContext(
 	ctx context.Context, paths []kubeConfigPathEntry, source int, policy *FilePolicy,
 ) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
+	var files []kubeconfigFile
+
 	for _, entry := range paths {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, err
 		}
 
 		path := entry.path
-
 		data, fileSource, err := policy.ReadFile(path, source)
 
 		if ctx.Err() != nil {
@@ -1026,12 +1027,25 @@ func loadKubeConfigEntriesContext(
 			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
 		}
 
-		contexts, errs, err := loadContextsFromFileData(data, path, fileSource)
+		file, err := parseKubeconfigFileData(data, path, fileSource)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 
-		parsed, err := parseKubeConfig(data, path, fileSource)
+		files = append(files, file)
+	}
+
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+
+		contexts, errs, err := loadFileContexts(file, files)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+
+		parsed, err := parseKubeConfig(file, files)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -1044,13 +1058,13 @@ func loadKubeConfigEntriesContext(
 	return loaded, defined, contextErrors, nil
 }
 
-// parseKubeConfig returns the contexts the kubeconfig file at path, with the
-// contents data, defines, without setting up their proxies, so those whose
+// parseKubeConfig returns the contexts the kubeconfig file defines, resolving
+// cross-file references without setting up their proxies, so those whose
 // proxy setup fails are included. A context that can't be processed, such as
 // one with an invalid api-proxy URL, is included with just its name, so an
 // earlier kubeconfig's context of that name doesn't take its place.
-func parseKubeConfig(data []byte, path string, source int) ([]Context, error) {
-	contexts, contextErrors, err := loadContextsFromData(data, source, true, path)
+func parseKubeConfig(file kubeconfigFile, files []kubeconfigFile) ([]Context, error) {
+	contexts, contextErrors, err := loadContextsFromKubeconfig(file, files, file.source, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1070,7 +1084,7 @@ func parseKubeConfig(data []byte, path string, source int) ([]Context, error) {
 	}
 
 	for i := range contexts {
-		contexts[i].KubeConfigPath = path
+		contexts[i].KubeConfigPath = file.path
 	}
 
 	return contexts, nil
@@ -1085,15 +1099,22 @@ func parseKubeConfigs(paths string, source int, policy *FilePolicy) []Context {
 func parseKubeConfigEntries(paths []kubeConfigPathEntry, source int, policy *FilePolicy) []Context {
 	var contexts []Context
 
-	for _, entry := range paths {
-		path := entry.path
+	var files []kubeconfigFile
 
-		data, fileSource, err := policy.ReadFile(path, source)
+	for _, entry := range paths {
+		data, fileSource, err := policy.ReadFile(entry.path, source)
 		if err != nil {
 			continue
 		}
 
-		if parsed, err := parseKubeConfig(data, path, fileSource); err == nil {
+		file, err := parseKubeconfigFileData(data, entry.path, fileSource)
+		if err == nil {
+			files = append(files, file)
+		}
+	}
+
+	for _, file := range files {
+		if parsed, err := parseKubeConfig(file, files); err == nil {
 			contexts = append(contexts, parsed...)
 		}
 	}

@@ -1475,12 +1475,12 @@ type ContextLoadError struct {
 // It returns an error if the file cannot be read.
 // It will return valid (contexts, ContextLoadErrors,nil) and errors if there are any errors in the file.
 func LoadContextsFromFile(kubeConfigPath string, source int) ([]Context, []ContextLoadError, error) {
-	data, err := os.ReadFile(kubeConfigPath) //nolint:gosec // Kubeconfig file path is provided via configuration
+	file, err := readKubeconfigFile(kubeConfigPath, source)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
+		return nil, nil, err
 	}
 
-	return loadContextsFromFileData(data, kubeConfigPath, source)
+	return loadFileContexts(file, nil)
 }
 
 // LoadContextsFromCommittedConfig parses the exact committed config snapshot
@@ -1496,21 +1496,56 @@ func LoadContextsFromCommittedConfig(
 	return loadContextsFromFileData(data, path, source)
 }
 
-// loadContextsFromFileData loads the contexts of the kubeconfig file at
-// kubeConfigPath from its contents, data, as LoadContextsFromFile does.
-func loadContextsFromFileData(data []byte, kubeConfigPath string, source int) ([]Context, []ContextLoadError, error) {
-	skipProxySetup := source != KubeConfig
+// kubeconfigFile retains the origin and trust source of the entries in one
+// file, including paths to credentials or certificates in that file's directory.
+type kubeconfigFile struct {
+	path   string
+	data   map[string]interface{}
+	source int
+}
 
-	contexts, contextErrors, err := loadContextsFromData(data, source, skipProxySetup, kubeConfigPath)
+func readKubeconfigFile(path string, source int) (kubeconfigFile, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // Kubeconfig file path is provided via configuration
+	if err != nil {
+		return kubeconfigFile{}, fmt.Errorf("error reading kubeconfig file: %w", err)
+	}
+
+	return parseKubeconfigFileData(data, path, source)
+}
+
+func parseKubeconfigFileData(data []byte, path string, source int) (kubeconfigFile, error) {
+	parsed, err := UnmarshalKubeconfig(data)
+	if err == nil {
+		_, err = GetContextsFromKubeconfig(parsed)
+	}
+
+	if err != nil {
+		return kubeconfigFile{}, fmt.Errorf("error loading contexts from file: %w", err)
+	}
+
+	return kubeconfigFile{path: path, data: parsed, source: source}, nil
+}
+
+func loadContextsFromFileData(data []byte, path string, source int) ([]Context, []ContextLoadError, error) {
+	file, err := parseKubeconfigFileData(data, path, source)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return loadFileContexts(file, nil)
+}
+
+func loadFileContexts(file kubeconfigFile, files []kubeconfigFile) ([]Context, []ContextLoadError, error) {
+	contexts, contextErrors, err := loadContextsFromKubeconfig(file, files, file.source, file.source != KubeConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error loading contexts from file: %w", err)
 	}
 
 	// add the KubeConfigPath to each context
 	for i := range contexts {
-		contexts[i].KubeConfigPath = kubeConfigPath
+		contexts[i].KubeConfigPath = file.path
 		// create the clusterID from the path and context name
-		contexts[i].ClusterID = fmt.Sprintf("%s+%s", kubeConfigPath, contexts[i].Name)
+		contexts[i].ClusterID = fmt.Sprintf("%s+%s", file.path, contexts[i].Name)
 	}
 
 	return contexts, contextErrors, nil
@@ -1563,22 +1598,29 @@ func (p *FilePolicy) loadContextsFromPaths(
 
 	var contextErrors []ContextLoadError
 
-	for _, kubeConfigPath := range paths {
-		data, fileSource, err := p.ReadFile(kubeConfigPath, source)
+	var files []kubeconfigFile
+
+	for _, path := range paths {
+		data, fileSource, err := p.ReadFile(path, source)
+		if errors.Is(err, ErrPersistenceOverlap) {
+			contextErrors = append(contextErrors, ContextLoadError{ContextName: path, Error: err})
+			continue
+		}
+
 		if err != nil {
-			if errors.Is(err, ErrPersistenceOverlap) {
-				contextErrors = append(contextErrors, ContextLoadError{
-					ContextName: kubeConfigPath,
-					Error:       err,
-				})
-
-				continue
-			}
-
 			return nil, nil, err
 		}
 
-		kubeConfigContexts, errs, err := loadContextsFromFileData(data, kubeConfigPath, fileSource)
+		file, err := parseKubeconfigFileData(data, path, fileSource)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		files = append(files, file)
+	}
+
+	for _, file := range files {
+		kubeConfigContexts, errs, err := loadFileContexts(file, files)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1601,25 +1643,31 @@ func loadContextsFromData(
 	skipProxySetup bool,
 	kubeConfigPath string,
 ) ([]Context, []ContextLoadError, error) {
-	var contexts []Context
-
-	var contextErrors []ContextLoadError
-
 	// Unmarshal the kubeconfig data
 	kubeconfig, err := UnmarshalKubeconfig(data)
 	if err != nil {
 		return nil, nil, err
 	}
 
+	return loadContextsFromKubeconfig(kubeconfigFile{path: kubeConfigPath, data: kubeconfig}, nil, source, skipProxySetup)
+}
+
+func loadContextsFromKubeconfig(
+	file kubeconfigFile, files []kubeconfigFile, source int, skipProxySetup bool,
+) ([]Context, []ContextLoadError, error) {
+	var contexts []Context
+
+	var contextErrors []ContextLoadError
+
 	// Get the contexts from the kubeconfig
-	rawContexts, err := GetContextsFromKubeconfig(kubeconfig)
+	rawContexts, err := GetContextsFromKubeconfig(file.data)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	// Process each context
 	for _, rawContext := range rawContexts {
-		context, err := processContext(rawContext, kubeconfig, source, skipProxySetup, kubeConfigPath)
+		context, err := processContext(rawContext, file, files, source, skipProxySetup)
 		if err != nil {
 			failedContext := context.Copy()
 			contextErrors = append(contextErrors, ContextLoadError{
@@ -1683,20 +1731,18 @@ func ProcessContext(
 	source int,
 	skipProxySetup bool,
 ) (Context, error) {
-	return processContext(rawContext, kubeconfig, source, skipProxySetup, "")
+	return processContext(rawContext, kubeconfigFile{data: kubeconfig}, nil, source, skipProxySetup)
 }
 
 // processContext processes a context from the kubeconfig.
-// kubeConfigPath is the source kubeconfig file path when known. Relative PKI
-// paths (certificate-authority, client-certificate, client-key, tokenFile, and
-// path-based exec commands) are resolved against that file's directory, matching
-// kubectl / client-go LoadFromFile behavior. See issue #2413.
+// Relative PKI paths and path-based exec commands are resolved against the
+// file defining the referenced cluster or user, matching client-go behavior.
 func processContext(
 	rawContext interface{},
-	kubeconfig map[string]interface{},
+	file kubeconfigFile,
+	files []kubeconfigFile,
 	source int,
 	skipProxySetup bool,
-	kubeConfigPath string,
 ) (Context, error) {
 	var errs []error
 
@@ -1709,7 +1755,7 @@ func processContext(
 
 	// Preserve naming metadata before validation, because client-go rejects
 	// invalid encoded credentials before it can produce an api.Context.
-	context = rawContextDefinition(contextName, contextMap, source, kubeConfigPath)
+	context = rawContextDefinition(contextName, contextMap, source, file.path)
 
 	// Extract cluster and user names
 	clusterName, userName, err := extractClusterAndUserNames(contextMap, contextName)
@@ -1718,13 +1764,13 @@ func processContext(
 	}
 
 	// Get the cluster and user details
-	cluster, user, err := getClusterAndUser(kubeconfig, clusterName, userName)
+	cluster, user, err := getClusterAndUser(file, files, clusterName, userName)
 	if err != nil {
 		errs = append(errs, err)
 	}
 
 	// Create and validate the config
-	singleConfig, err := createAndValidateConfig(contextName, contextMap, cluster, user, kubeconfig)
+	singleConfig, err := createAndValidateConfig(contextName, contextMap, cluster.data, user.data)
 	if err != nil {
 		errs = append(errs, err)
 		context.Error = err.Error()
@@ -1732,7 +1778,7 @@ func processContext(
 		return context, errors.Join(errs...)
 	}
 
-	if err := resolveKubeconfigPaths(singleConfig, kubeConfigPath); err != nil {
+	if err := resolveKubeconfigEntryPaths(singleConfig, file.path, cluster.path, user.path); err != nil {
 		errs = append(errs, ContextError{
 			ContextName: contextName,
 			Reason:      err.Error(),
@@ -1746,9 +1792,9 @@ func processContext(
 	context, err = convertToContext(contextName, singleConfig, source, skipProxySetup)
 	if err != nil {
 		errs = append(errs, err)
-		context = failedContextDefinition(contextName, singleConfig, source, kubeConfigPath)
-	} else if kubeConfigPath != "" {
-		context.KubeConfigPath = kubeConfigPath
+		context = failedContextDefinition(contextName, singleConfig, source, file.path)
+	} else if file.path != "" {
+		context.KubeConfigPath = file.path
 	}
 
 	return context, errors.Join(errs...)
@@ -1899,6 +1945,30 @@ func resolveKubeconfigPaths(config *api.Config, kubeConfigPath string) error {
 	return nil
 }
 
+// resolveKubeconfigEntryPaths resolves each selected stanza with the same
+// symlink-aware logic as a standalone file, but against its defining origin.
+func resolveKubeconfigEntryPaths(config *api.Config, contextPath, clusterPath, userPath string) error {
+	if config == nil || contextPath == "" {
+		return nil
+	}
+
+	if contextPath == clusterPath && contextPath == userPath {
+		return resolveKubeconfigPaths(config, contextPath)
+	}
+
+	clusterConfig := &api.Config{Clusters: config.Clusters}
+	if err := resolveKubeconfigPaths(clusterConfig, clusterPath); err != nil {
+		return err
+	}
+
+	userConfig := &api.Config{AuthInfos: config.AuthInfos}
+	if err := resolveKubeconfigPaths(userConfig, userPath); err != nil {
+		return err
+	}
+
+	return resolveKubeconfigPaths(&api.Config{Contexts: config.Contexts}, contextPath)
+}
+
 // resolvedKubeconfigParent resolves symlinked parents without canonicalizing
 // ordinary paths, whose original spelling is part of the configured origin.
 func resolvedKubeconfigParent(parent string) (string, error) {
@@ -1983,24 +2053,65 @@ func extractClusterAndUserNames(contextMap map[interface{}]interface{}, contextN
 	return clusterName, userName, nil
 }
 
-// getClusterAndUser gets the cluster and user details from the kubeconfig.
+type kubeconfigEntry struct {
+	data map[interface{}]interface{}
+	path string
+}
+
+// findKubeconfigEntry uses the context's own file first, preserving existing
+// independent kubeconfig behavior. If the reference is absent, it searches
+// the other files in path-list order, retaining the selected entry's origin.
+func findKubeconfigEntry(
+	file kubeconfigFile, files []kubeconfigFile, name, section string,
+	lookup func(map[string]interface{}, string) (map[interface{}]interface{}, error),
+) (kubeconfigEntry, error) {
+	data, err := lookup(file.data, name)
+	if err == nil {
+		return kubeconfigEntry{data: data, path: file.path}, nil
+	}
+
+	// A malformed collection is an error in the context's own file, rather
+	// than an absent reference to resolve from another file.
+	if value := file.data[section]; value != nil {
+		if _, ok := value.([]interface{}); !ok {
+			return kubeconfigEntry{path: file.path}, err
+		}
+	}
+
+	for _, candidate := range files {
+		// Do not supply credentials or endpoints across managed and
+		// administrator kubeconfig sources.
+		if file.source != KubeConfig || candidate.source != KubeConfig || candidate.path == file.path {
+			continue
+		}
+
+		if entry, lookupErr := lookup(candidate.data, name); lookupErr == nil {
+			return kubeconfigEntry{data: entry, path: candidate.path}, nil
+		}
+	}
+
+	return kubeconfigEntry{path: file.path}, err
+}
+
+// getClusterAndUser resolves the referenced entries and their file origins.
 func getClusterAndUser(
-	kubeconfig map[string]interface{},
+	file kubeconfigFile,
+	files []kubeconfigFile,
 	clusterName,
 	userName string,
-) (map[interface{}]interface{}, map[interface{}]interface{}, error) {
+) (kubeconfigEntry, kubeconfigEntry, error) {
 	var errs []error
 
-	cluster, err := getCluster(kubeconfig, clusterName)
+	cluster, err := findKubeconfigEntry(file, files, clusterName, "clusters", getCluster)
 	if err != nil {
 		errs = append(errs, err)
 	}
 
 	// A context without a user has no credentials to look up.
-	var user map[interface{}]interface{}
+	user := kubeconfigEntry{path: file.path}
 
 	if userName != "" {
-		user, err = getUser(kubeconfig, userName)
+		user, err = findKubeconfigEntry(file, files, userName, "users", getUser)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -2015,7 +2126,6 @@ func createAndValidateConfig(
 	contextMap,
 	cluster,
 	user map[interface{}]interface{},
-	kubeconfig map[string]interface{},
 ) (*api.Config, error) {
 	singleConfig := createKubeConfig(contextName,
 		toStringKeyMap(contextMap),
@@ -2035,7 +2145,7 @@ func createAndValidateConfig(
 		clusterName := getNameOrUnknown(cluster, "name")
 		userName := getNameOrUnknown(user, "name")
 
-		return nil, HandleConfigLoadError(err, contextName, clusterName, userName, kubeconfig)
+		return nil, HandleConfigLoadError(err, contextName, clusterName, userName, singleConfig)
 	}
 
 	return clientConfig, nil

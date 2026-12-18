@@ -2599,6 +2599,58 @@ func TestSyncContextsKeepsContextOfLastKubeConfigWhileCredentialFileIsMissing(t 
 	require.Same(t, stored, kept, "the last kubeconfig's context should be kept while its token file is missing")
 }
 
+func TestSyncContextsReloadsSplitReferences(t *testing.T) {
+	dir := t.TempDir()
+	contextPath := filepath.Join(dir, "context")
+	clusterPath := filepath.Join(dir, "cluster")
+	userPath := filepath.Join(dir, "user")
+	paths := strings.Join([]string{contextPath, clusterPath, userPath}, string(os.PathListSeparator))
+
+	contextConfig := clientcmdapi.NewConfig()
+	contextConfig.Contexts["split"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*contextConfig, contextPath))
+
+	clusterConfig := clientcmdapi.NewConfig()
+	clusterConfig.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://first.example.com"}
+	require.NoError(t, clientcmd.WriteToFile(*clusterConfig, clusterPath))
+
+	userConfig := clientcmdapi.NewConfig()
+	userConfig.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "first"}
+	require.NoError(t, clientcmd.WriteToFile(*userConfig, userPath))
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+	initial, err := store.GetContext("split")
+	require.NoError(t, err)
+	require.Equal(t, "first", initial.AuthInfo.Token)
+	require.Equal(t, "https://first.example.com", initial.Cluster.Server)
+
+	userConfig.AuthInfos["user"].Token = "second"
+	clusterConfig.Clusters["cluster"].Server = "https://second.example.com"
+
+	require.NoError(t, clientcmd.WriteToFile(*userConfig, userPath))
+	require.NoError(t, clientcmd.WriteToFile(*clusterConfig, clusterPath))
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+
+	reloaded, err := store.GetContext("split")
+	require.NoError(t, err)
+	require.Equal(t, "second", reloaded.AuthInfo.Token)
+	require.Equal(t, "https://second.example.com", reloaded.Cluster.Server)
+	require.Equal(t, initial.ClusterID, reloaded.ClusterID)
+
+	require.NoError(t, os.Remove(userPath))
+	require.Error(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+	_, err = store.GetContext("split")
+	require.Error(t, err)
+
+	require.NoError(t, clientcmd.WriteToFile(*userConfig, userPath))
+	require.NoError(t, kubeconfig.SyncContexts(store, paths, kubeconfig.KubeConfig, nil))
+	reloaded, err = store.GetContext("split")
+	require.NoError(t, err)
+	require.Equal(t, initial.ClusterID, reloaded.ClusterID)
+	require.Equal(t, "second", reloaded.AuthInfo.Token)
+}
+
 // TestSyncContextsRemovesContextWithNewMissingCredentialFile checks that a
 // context changed to use a credential file that does not exist yet, so it
 // can't load, is not kept on its old one, and loads once the file exists.
@@ -3449,6 +3501,42 @@ func TestReAddMissingFilesLoadsContextOnceItsCredentialFileExists(t *testing.T) 
 
 	_, err = store.GetContext("test-context")
 	require.NoError(t, err, "the context should load once its token file exists")
+}
+
+func TestReAddMissingFilesLoadsSplitContextOnceItsCredentialFileExists(t *testing.T) {
+	contextPath := filepath.Join(t.TempDir(), "kubeconfig")
+	userDir := t.TempDir()
+	userPath := filepath.Join(userDir, "kubeconfig")
+	tokenPath := filepath.Join(userDir, "token")
+
+	writeAPIProxyKubeConfig(t, contextPath, "token")
+
+	config, err := clientcmd.LoadFromFile(contextPath)
+	require.NoError(t, err)
+
+	userConfig := clientcmdapi.NewConfig()
+	userConfig.AuthInfos = config.AuthInfos
+	config.AuthInfos = nil
+	require.NoError(t, clientcmd.WriteToFile(*config, contextPath))
+	require.NoError(t, clientcmd.WriteToFile(*userConfig, userPath))
+
+	paths := strings.Join([]string{contextPath, userPath}, string(os.PathListSeparator))
+	fsWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+
+	defer func() { _ = fsWatcher.Close() }()
+
+	watcher := kubeconfig.NewFileWatcher(fsWatcher)
+	store := kubeconfig.NewContextStore()
+	kubeconfig.ReAddMissingFiles(watcher, store, paths, kubeconfig.KubeConfig, nil)
+	_, err = store.GetContext("test-context")
+	require.Error(t, err)
+
+	require.NoError(t, os.WriteFile(tokenPath, []byte("token"), 0o600))
+	kubeconfig.ReAddMissingFiles(watcher, store, paths, kubeconfig.KubeConfig, nil)
+	loaded, err := store.GetContext("test-context")
+	require.NoError(t, err)
+	require.Equal(t, tokenPath, loaded.AuthInfo.TokenFile)
 }
 
 // kubeConfigRewrittenDuringSync starts rewriting the kubeconfig at path right
