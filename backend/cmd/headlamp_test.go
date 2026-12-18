@@ -7240,6 +7240,7 @@ func TestImpersonationFailureHidesVerificationDetail(t *testing.T) {
 
 			issuer := testutil.NewFakeOIDCIssuer(t)
 			cfg := newImpersonationTestConfig(kubeConfigStore, issuer.URL)
+			cfg.EnableServiceProxy = new(true)
 
 			handler := createHeadlampHandler(newTestHandlerCtx(t), cfg)
 

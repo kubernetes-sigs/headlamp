@@ -1183,7 +1183,7 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test successful connection establishment
 	conn, err := m.establishClusterConnectionContext(
-t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
 		"test-user", "watch=true", "watch=true", "", nil, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
@@ -1194,7 +1194,7 @@ t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", 
 
 	// Test with invalid cluster
 	conn, err = m.establishClusterConnectionContext(
-t.Context(), m.createConnectionKey("non-existent", "/api/v1/pods", "test-user", clientConn),
+		t.Context(), m.createConnectionKey("non-existent", "/api/v1/pods", "test-user", clientConn),
 		"test-user", "watch=true", "watch=true", "", nil, nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
@@ -1232,7 +1232,7 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 	defer clientServer.Close()
 
 	connection, err := m.establishClusterConnectionContext(
-t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", clientConn),
+		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", clientConn),
 		"owner", "", "", "", nil, nil)
 	require.ErrorContains(t, err, "exec authentication")
 	assert.Nil(t, connection)
@@ -1289,7 +1289,7 @@ func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	connection, err := m.establishClusterConnectionContext(
-t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", client),
+		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", client),
 		"owner", "", "", "", nil, nil)
 	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
 	assert.Nil(t, connection)
