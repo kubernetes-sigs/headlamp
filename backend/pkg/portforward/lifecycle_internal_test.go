@@ -121,11 +121,14 @@ func TestHandlePodCheckServiceReconnect(t *testing.T) {
 			Service:          "my-svc",
 			ServiceNamespace: "default",
 			cacheKey:         "c1",
+			Status:           RUNNING,
 			closeChan:        make(chan struct{}),
 		}
 
 		origCh := pf.closeChan
 		c := cache.New[interface{}]()
+		portforwardstore(c, *pf)
+
 		done := make(chan bool, 1)
 
 		go func() {
@@ -175,7 +178,7 @@ func TestMonitorPodAndManagePortForwardCloseChan(t *testing.T) {
 	done := make(chan struct{})
 
 	go func() {
-		monitorPodAndManagePortForward(cs, cache.New[interface{}](), pf)
+		monitorPodAndManagePortForward(cs, cache.New[interface{}](), pf, nil)
 		close(done)
 	}()
 

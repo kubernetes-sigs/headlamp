@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -33,6 +34,11 @@ const (
 	// with the same text (e.g. "prod" and "prod-eu").
 	storeKeySeparator = "\x00"
 )
+
+// stopChanMu keeps a stop or delete apart from the writes of the monitor and of
+// a reconnect, including the replacement of the stop channel. Without it, a stop
+// or delete could land between their check and their write, and be undone.
+var stopChanMu sync.Mutex
 
 // storeKeyClusterPrefix returns the store key prefix for a cluster key.
 // The cluster key is escaped so it never contains storeKeySeparator: stateless
@@ -82,6 +88,9 @@ func portforwardstore(cache cache.Cache[interface{}], p portForward) {
 // isStopRequest is a boolean value indicating whether to stop or delete the port forward.
 // It returns an error value indicating whether the operation is successful or not.
 func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id string, isStopRequest bool) error {
+	stopChanMu.Lock()
+	defer stopChanMu.Unlock()
+
 	portforward, err := getPortForwardByID(cache, cluster, id)
 	if err != nil {
 		//nolint:goconst // Repeated log message keys are clearer inline than as package constants
@@ -94,6 +103,7 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 	// Always signal the portforward to stop, whether it's a stop or delete request.
 	// This prevents orphaned goroutines and leaked ports.
 	safeCloseChan(portforward.closeChan)
+	safeCloseChan(portforward.cancelChan)
 
 	if isStopRequest {
 		portforward.Status = STOPPED
