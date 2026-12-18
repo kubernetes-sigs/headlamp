@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     
@@ -52,6 +53,8 @@ jobs:
           install_only: true
 
       - name: Test RBAC upgrades on a real cluster
+        env:
+          E2E_HELM_SET_ARGS: --set image.tag=latest --set image.pullPolicy=IfNotPresent
         run: charts/headlamp/tests/e2e-rbac.sh
 
       - name: Setup Minikube
