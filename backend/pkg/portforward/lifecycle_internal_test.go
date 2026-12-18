@@ -26,10 +26,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -37,6 +39,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -95,6 +98,12 @@ func TestIsTransientPodCheckError(t *testing.T) {
 		{name: "connection reset", err: syscall.ECONNRESET, transient: true},
 		{name: "deadline exceeded", err: context.DeadlineExceeded, transient: true},
 		{name: "unexpected EOF", err: io.ErrUnexpectedEOF, transient: true},
+		{name: "wrapped EOF", err: fmt.Errorf("reading pod status: %w", io.EOF), transient: true},
+		{
+			name: "wrapped HTTP/2 protocol error",
+			err:  fmt.Errorf("reading pod status: %w", http2.StreamError{Code: http2.ErrCodeProtocol}),
+		},
+		{name: "canceled context", err: context.Canceled},
 		{name: "not found", err: apierrors.NewNotFound(pods, "p1")},
 		{name: "unauthorized", err: apierrors.NewUnauthorized("invalid token")},
 		{name: "forbidden", err: apierrors.NewForbidden(pods, "p1", errors.New("access denied"))},
@@ -166,6 +175,69 @@ func TestHandlePodCheckTransientAPIFailures(t *testing.T) {
 			}
 
 			require.EqualValues(t, 3, requests.Load())
+		})
+	}
+}
+
+func TestHandlePodCheckTransientResponseBodyFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "truncated response", err: io.ErrUnexpectedEOF},
+		{name: "HTTP/2 stream reset", err: http2.StreamError{Code: http2.ErrCodeInternal}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const runningPod = `{"kind":"Pod","apiVersion":"v1","status":{"phase":"Running"}}`
+
+			var requests int
+
+			cs, err := kubernetes.NewForConfig(&rest.Config{
+				Host: "http://example.test",
+				Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+					var body io.Reader = strings.NewReader(runningPod)
+
+					requests++
+					if requests == 1 {
+						// Return headers normally and fail only when client-go reads the body.
+						body = iotest.ErrReader(tc.err)
+					}
+
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(body),
+					}, nil
+				}),
+			})
+			require.NoError(t, err)
+
+			stop := make(chan struct{})
+			pf := &portForward{
+				mu: &sync.Mutex{}, ID: "pf1", Pod: "p1", Namespace: "default",
+				cacheKey: "c1", Status: RUNNING, closeChan: stop,
+			}
+			c := cache.New[interface{}]()
+
+			t.Cleanup(func() { require.NoError(t, c.Close()) })
+			portforwardstore(c, *pf)
+
+			for i := 0; i < 2; i++ {
+				require.False(t, handlePodCheck(cs, c, pf, nil), "check %d must keep monitoring", i+1)
+			}
+
+			stored, err := getPortForwardByID(c, "c1", pf.ID)
+			require.NoError(t, err)
+			require.Equal(t, RUNNING, stored.Status)
+			require.Empty(t, stored.Error)
+			require.Equal(t, stop, pf.closeChan)
+			require.Equal(t, 2, requests)
+
+			select {
+			case <-stop:
+				t.Fatal("response-body error closed an active port-forward")
+			default:
+			}
 		})
 	}
 }

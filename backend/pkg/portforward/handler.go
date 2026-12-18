@@ -36,6 +36,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"golang.org/x/net/http2"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -633,6 +634,22 @@ func isTransientPodCheckError(err error) bool {
 
 		return code == http.StatusTooManyRequests || code == http.StatusRequestTimeout ||
 			(code >= http.StatusInternalServerError && code < 600) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err)
+	}
+
+	// client-go wraps response-body read errors after the HTTP round trip.
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+
+	var streamErr http2.StreamError
+
+	if errors.As(err, &streamErr) {
+		// Retry interrupted streams without treating protocol or security failures
+		// as transient.
+		code := streamErr.Code
+
+		return code == http2.ErrCodeNo || code == http2.ErrCodeInternal ||
+			code == http2.ErrCodeRefusedStream || code == http2.ErrCodeCancel
 	}
 
 	return utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err) ||
