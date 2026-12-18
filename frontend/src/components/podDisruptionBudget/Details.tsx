@@ -18,8 +18,55 @@ import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import PDB from '../../lib/k8s/podDisruptionBudget';
-import { StatusLabel } from '../common/Label';
-import { DetailsGrid } from '../common/Resource';
+import { DateLabel, StatusLabel } from '../common/Label';
+import Link from '../common/Link';
+import { ConditionsTable, DetailsGrid } from '../common/Resource';
+import SectionBox from '../common/SectionBox';
+import SimpleTable from '../common/SimpleTable';
+
+/**
+ * Pods whose eviction the API server accepted but that the disruption controller has not
+ * seen deleted yet. They already count against the budget, which is why Allowed
+ * disruptions can drop right after an eviction. The controller drops an entry after about
+ * two minutes if the pod is still not gone.
+ */
+export function PDBDisruptedPods(props: { pdb: PDB }) {
+  const { pdb } = props;
+  const { t } = useTranslation(['translation', 'glossary']);
+  const disruptedPods = Object.entries(pdb.status?.disruptedPods ?? {}).map(
+    ([podName, evictionTime]) => ({ podName, evictionTime })
+  );
+
+  if (disruptedPods.length === 0) {
+    return null;
+  }
+
+  return (
+    <SectionBox title={t('translation|Disrupted Pods')}>
+      <SimpleTable
+        data={disruptedPods}
+        columns={[
+          {
+            label: t('glossary|Pod'),
+            getter: ({ podName }) => (
+              <Link
+                routeName="pod"
+                params={{ namespace: pdb.getNamespace(), name: podName }}
+                activeCluster={pdb.cluster}
+              >
+                {podName}
+              </Link>
+            ),
+          },
+          {
+            label: t('translation|Eviction Time'),
+            getter: ({ evictionTime }) => <DateLabel date={evictionTime} />,
+          },
+        ]}
+      />
+    </SectionBox>
+  );
+}
 
 export default function PDBDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
@@ -95,6 +142,22 @@ export default function PDBDetails(props: { name?: string; namespace?: string; c
                 <br />
               </>
             ),
+          },
+        ]
+      }
+      extraSections={item =>
+        item && [
+          {
+            id: 'headlamp.pdb-conditions',
+            section: item.status?.conditions?.length ? (
+              <SectionBox title={t('translation|Conditions')}>
+                <ConditionsTable resource={item.jsonData} showLastUpdate={false} />
+              </SectionBox>
+            ) : null,
+          },
+          {
+            id: 'headlamp.pdb-disrupted-pods',
+            section: <PDBDisruptedPods pdb={item} />,
           },
         ]
       }

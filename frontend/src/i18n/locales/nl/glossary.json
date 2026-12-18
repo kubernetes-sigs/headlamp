@@ -234,6 +234,7 @@
   "Request": "Aanvraag",
   "Limit": "Limiet",
   "Readiness Gates": "Gereedheidspoorten",
+  "Pod": "",
   "Pod Disruption Budget": "Podonderbrekingsbudget",
   "Port Forwarding": "Doorsturen van poort",
   "PriorityClass": "PriorityClass",
