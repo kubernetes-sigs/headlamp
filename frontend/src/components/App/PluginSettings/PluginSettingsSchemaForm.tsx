@@ -558,7 +558,11 @@ export default function PluginSettingsSchemaForm(props: PluginSettingsSchemaForm
                   label={label}
                 />
                 {!isRequired && (
-                  <Button disabled={disabled} onClick={() => update(name, undefined)}>
+                  <Button
+                    aria-label={`${tApp('translation|Reset to default')}: ${label}`}
+                    disabled={disabled}
+                    onClick={() => reset(name)}
+                  >
                     {tApp('translation|Default')}
                   </Button>
                 )}
