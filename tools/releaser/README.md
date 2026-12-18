@@ -80,7 +80,12 @@ For published releases, this also checks extended assets such as container image
 
 ### `start` — Start a new release
 
-Update `app/package.json` and `charts/headlamp/Chart.yaml` with the new version, run `npm install` in the app directory, regenerate Helm expected templates via `make helm-update-template-version` (requires `make`, `bash`, and `helm` on PATH), and commit the changes. By default, a release branch named `hl-rc-<version>` is created. If that branch already exists, preparation continues only when it is checked out; otherwise the command stops before editing files. Check out the existing release branch to resume, or explicitly use `--no-branch` to prepare the release on your current branch.
+Update `app/package.json` and `charts/headlamp/Chart.yaml` with the new version, run `npm install --package-lock=true` in the app directory, regenerate Helm expected templates via `make helm-update-template-version` (requires `make`, `bash`, and `helm` on PATH), and commit the changes. Before creating a branch or editing files, `releaser start` requires an empty git index (no staged changes) and no existing modifications or untracked files under release-managed paths (`app/package.json`, `app/package-lock.json`, `charts/headlamp/Chart.yaml`, and `charts/headlamp/tests/expected_templates`). By default, a release branch named `hl-rc-<version>` is created. If that branch already exists, preparation continues only when it is checked out; otherwise the command stops before editing files. Check out the existing release branch to resume, or explicitly use `--no-branch` to prepare the release on your current branch.
+
+Helm rendering inputs must also be clean, including values, templates, test-case values, dependencies, and rendering configuration. These inputs are checked separately and are not added to the release commit. Untracked chart files excluded by Helm’s default template-dotfile rule or simple `.helmignore` globs are allowed; complex ignore rules remain conservatively blocked. Release outputs and directly read test-case values are always protected. The explicit npm flag overrides local `package-lock=false` settings.
+
+If preparation fails after editing or staging files, checking out the release branch alone does not resume it. Save any changes you need, resolve staged work, and restore the release-managed paths and Helm inputs to a clean starting state before retrying. Review and remove only generated untracked files that block preparation. Alternatively, finish preparation manually.
+
 
 ```bash
 releaser start <release-version> [options]
