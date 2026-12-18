@@ -3435,3 +3435,306 @@ describe('extraction pipeline', () => {
     );
   }
 });
+
+describe('archive download and extraction security limits', () => {
+  const crypto = require('crypto');
+  const tar = require('tar');
+  const zlib = require('zlib');
+  const archiveURL =
+    'https://github.com/example/security-plugin/releases/download/v1.0.0/security-plugin-1.0.0.tar.gz';
+  const pluginURL = 'https://artifacthub.io/packages/headlamp/example/security-plugin';
+  const apiURL = 'https://artifacthub.io/api/v1/packages/headlamp/example/security-plugin';
+  const originalFetch = global.fetch;
+
+  function mockPkgFetch(handler: (url: string, init?: RequestInit) => Promise<Response>) {
+    global.fetch = jest.fn(async (input, init) => {
+      const url = String(input);
+      if (url === apiURL) {
+        return new Response(
+          JSON.stringify({
+            name: 'security-plugin',
+            display_name: 'Security Plugin',
+            version: '1.0.0',
+            repository: { name: 'example' },
+            data: {
+              'headlamp/plugin/archive-url': archiveURL,
+              'headlamp/plugin/archive-checksum': '0'.repeat(64),
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return handler(url, init);
+    }) as typeof fetch;
+  }
+
+  function buildTarHeader(name: string, size: number): Buffer {
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, Math.min(name.length, 100), 'utf8');
+    header.write('0000644\0', 100, 8, 'ascii');
+    header.write('0000000\0', 108, 8, 'ascii');
+    header.write('0000000\0', 116, 8, 'ascii');
+    header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+    header.write('00000000000\0', 136, 12, 'ascii');
+    header.fill(0x20, 148, 156); // checksum field spaces during calculation
+    header.write('0', 156, 1, 'ascii');
+    header.write('ustar\0', 257, 6, 'ascii');
+    header.write('00', 263, 2, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) {
+      sum += header[i];
+    }
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+    return header;
+  }
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    pluginManagement.setArchiveLimitsForTesting();
+    jest.restoreAllMocks();
+  });
+
+  test('follows safe HTTPS redirects across CDN domains', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const srcDir = path.join(work.name, 'package');
+      fs.mkdirSync(srcDir);
+      fs.writeFileSync(path.join(srcDir, 'main.js'), 'console.log("redirected");\n');
+      fs.writeFileSync(
+        path.join(srcDir, 'package.json'),
+        JSON.stringify({ name: 'security-plugin', version: '1.0.0' })
+      );
+      const tgzPath = path.join(work.name, 'plugin.tar.gz');
+      await tar.c({ gzip: true, file: tgzPath, cwd: work.name }, ['package']);
+      const bytes = fs.readFileSync(tgzPath);
+      const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
+      const cdnURL = 'https://objects.githubusercontent.com/assets/security-plugin-1.0.0.tar.gz';
+
+      global.fetch = jest.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(null, { status: 302, headers: { Location: cdnURL } });
+        }
+        if (url === cdnURL) {
+          return new Response(bytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const destDir = path.join(work.name, 'installed');
+      await PluginManager.install(pluginURL, destDir, '', null);
+      expect(fs.existsSync(path.join(destDir, 'security-plugin', 'main.js'))).toBe(true);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test.each([
+    ['HTTP downgrade', 'http://objects.githubusercontent.com/plugin.tar.gz'],
+    ['loopback host', 'https://127.0.0.1:8443/plugin.tar.gz'],
+    ['link-local metadata IP', 'https://169.254.169.254/latest/meta-data/'],
+    ['non-HTTP scheme', 'file:///etc/passwd'],
+  ])('rejects archive redirect to %s (%s)', async (_label, targetURL) => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return new Response(null, { status: 302, headers: { Location: targetURL } });
+        }
+        throw new Error(`Should not have followed disallowed redirect to ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Disallowed archive redirect|Unsupported archive redirect/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects archive redirect loops exceeding the hop limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      mockPkgFetch(async () => {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://objects.githubusercontent.com/loop.tar.gz' },
+        });
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Too many redirects/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects archive downloads whose Content-Length exceeds the size limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const bodyPulled = jest.fn();
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          const hugeLength = 256 * 1024 * 1024 + 1;
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'Content-Length': String(hugeLength) }),
+            body: {
+              async *[Symbol.asyncIterator]() {
+                bodyPulled();
+                yield new Uint8Array(16);
+              },
+              cancel: async () => {},
+            },
+          } as unknown as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds download size limit/i);
+      expect(bodyPulled).not.toHaveBeenCalled();
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects chunked archive downloads exceeding the streaming size limit without Content-Length', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const chunk = new Uint8Array(1024 * 1024);
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            body: {
+              async *[Symbol.asyncIterator]() {
+                for (let i = 0; i < 257; i++) {
+                  yield chunk;
+                }
+              },
+              cancel: async () => {},
+            },
+          } as unknown as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds download size limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects tar archives exceeding the maximum entry count limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const chunks: Buffer[] = [];
+      for (let i = 0; i < 10_001; i++) {
+        chunks.push(buildTarHeader(`package/f-${i}`, 0));
+      }
+      chunks.push(Buffer.alloc(1024, 0));
+      const gzBytes = zlib.gzipSync(Buffer.concat(chunks));
+      const checksum = crypto.createHash('sha256').update(gzBytes).digest('hex');
+
+      global.fetch = jest.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(gzBytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds entry limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects tar archives exceeding the maximum extracted bytes limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      pluginManagement.setArchiveLimitsForTesting({ maxExtractedBytes: 1024 });
+      const payload = Buffer.alloc(2048, 0x41);
+      const srcDir = path.join(work.name, 'package');
+      fs.mkdirSync(srcDir);
+      fs.writeFileSync(path.join(srcDir, 'main.js'), payload);
+      fs.writeFileSync(
+        path.join(srcDir, 'package.json'),
+        JSON.stringify({ name: 'security-plugin', version: '1.0.0' })
+      );
+      const tgzPath = path.join(work.name, 'bomb.tar.gz');
+      await tar.c({ gzip: true, file: tgzPath, cwd: work.name }, ['package']);
+      const gzBytes = fs.readFileSync(tgzPath);
+      const checksum = crypto.createHash('sha256').update(gzBytes).digest('hex');
+
+      global.fetch = jest.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(gzBytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds extraction size limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+});
