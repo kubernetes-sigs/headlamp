@@ -56,7 +56,7 @@ Install these tools before proceeding:
 | Tool | Version | Installation |
 |------|---------|--------------|
 | **Git** | Latest | [git-scm.com](https://git-scm.com/downloads) |
-| **Node.js** | ≥22.0.0 LTS  | [nodejs.org](https://nodejs.org/en/download) or use [nvm](https://github.com/nvm-sh/nvm) |
+| **Node.js** | ≥22.12.0 LTS | [nodejs.org](https://nodejs.org/en/download) or use [nvm](https://github.com/nvm-sh/nvm) |
 | **npm**     | ≥11.0.0      | Included with Node.js |
 | **Go**      | ≥1.26.0      | [go.dev/doc/install](https://go.dev/doc/install) |
 
@@ -71,7 +71,7 @@ Install these tools before proceeding:
 
 ```bash
 # Check versions
-node --version    # Should be v22.0.0 or higher
+node --version    # Should be v22.12.0 or higher
 npm --version     # Should be 11.0.0 or higher
 go version        # Should be go1.26.0 or higher
 git --version     # Any recent version
@@ -289,6 +289,7 @@ netstat -ano | findstr :3000  # Windows
 
 # Find and kill process on port 4466 (backend)
 lsof -i :4466  # macOS/Linux
+netstat -ano | findstr :4466  # Windows
 ```
 
 ### Backend Won't Start
@@ -310,7 +311,7 @@ npm run backend:build
 
 ```bash
 # Check versions match requirements
-node --version  # Need ≥22.0.0
+node --version  # Need ≥22.12.0
 npm --version   # Need ≥11.0.0
 go version      # Need ≥1.26.0
 ```
@@ -333,6 +334,8 @@ npm run clean
 npm run install:all
 npm run build
 ```
+
+> **Note**: `npm run clean` uses `rm -rf`, so on Windows it should be run in Git Bash or WSL (or remove those directories manually in PowerShell).
 
 ---
 
