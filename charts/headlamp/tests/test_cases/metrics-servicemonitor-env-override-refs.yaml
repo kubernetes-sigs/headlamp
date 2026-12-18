@@ -1,0 +1,13 @@
+# Test case: .Values.env overrides take precedence over Deployment-injected HEADLAMP_CONFIG_METRICS_ENABLED
+config:
+  extraArgs:
+    - "-metrics-enabled=$(HEADLAMP_CONFIG_METRICS_ENABLED)"
+
+env:
+  - name: HEADLAMP_CONFIG_METRICS_ENABLED
+    value: "false"
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true

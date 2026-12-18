@@ -270,6 +270,23 @@ as unknown and escaped dollars as literals. Return JSON state.
 {{- end -}}
 
 {{/*
+List boolean CLI flags accepted by the backend, used when scanning config.extraArgs.
+Keep in sync with backend/pkg/config.
+*/}}
+{{- define "headlamp.booleanFlags" -}}
+{{- dict "flags" (list
+    "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
+    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
+    "enable-namespace-discovery"
+    "enable-helm" "enable-service-proxy" "unsafe-use-service-account-token" "oidc-auto-login"
+    "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
+    "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
+    "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
+    "use-otlp-http" "stdout-trace-enabled" "enable-cluster-inventory" "enable-cluster-api")
+    | toJson -}}
+{{- end -}}
+
+{{/*
 Resolve a discovery boolean using literal environment values.
 Return JSON with known/enabled/valid fields; pod-only values stay unknown.
 */}}

@@ -1,0 +1,12 @@
+# Test case: non-literal HEADLAMP_CONFIG_BASE_URL fails when ServiceMonitor is enabled
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+env:
+  - name: HEADLAMP_CONFIG_BASE_URL
+    valueFrom:
+      configMapKeyRef:
+        name: headlamp-config
+        key: baseURL

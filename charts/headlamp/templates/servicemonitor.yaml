@@ -1,0 +1,172 @@
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $sm := $metrics.serviceMonitor | default dict -}}
+{{- if and $metrics.enabled $sm.enabled }}
+{{- $declaredEnv := dict }}
+{{- range .Values.env }}
+  {{- $_ := set $declaredEnv .name true }}
+{{- end }}
+{{- $readOnlyRootFs := eq (include "headlamp.readOnlyRootFilesystem" .Values) "true" }}
+{{- $writablePathDefaults := dict
+      "XDG_CONFIG_HOME" "/tmp/.config"
+      "XDG_CACHE_HOME" "/tmp/.cache"
+      "XDG_DATA_HOME" "/tmp/.local/share" }}
+{{- $environment := dict }}
+{{- if $readOnlyRootFs }}
+  {{- range $name, $defaultValue := $writablePathDefaults }}
+    {{- if not (hasKey $declaredEnv $name) }}
+      {{- $_ := set $environment $name (dict "known" true "value" $defaultValue "expanded" true) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range .Values.env }}
+  {{- $value := "" }}
+  {{- if hasKey . "value" }}
+    {{- $value = .value | toString }}
+  {{- end }}
+  {{- $entry := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey . "valueFrom")) "value" $value) "environment" $environment) | fromJson }}
+  {{- if and $readOnlyRootFs (hasKey $writablePathDefaults .name) (not (hasKey . "valueFrom")) $entry.known (eq $entry.value "") }}
+    {{- $entry = dict "known" true "value" (get $writablePathDefaults .name) "expanded" true }}
+  {{- end }}
+  {{- $_ := set $environment .name $entry }}
+{{- end }}
+{{- if not (hasKey $declaredEnv "HEADLAMP_CONFIG_METRICS_ENABLED") }}
+  {{- $_ := set $environment "HEADLAMP_CONFIG_METRICS_ENABLED" (dict "known" true "value" "true" "expanded" true) }}
+{{- end }}
+{{- $metricsState := dict "known" true "enabled" true "valid" true }}
+{{- if hasKey $environment "HEADLAMP_CONFIG_METRICS_ENABLED" }}
+  {{- $metricsState = include "headlamp.discoveryFlagState" (dict "state" (get $environment "HEADLAMP_CONFIG_METRICS_ENABLED") "environment" $environment) | fromJson }}
+{{- end }}
+{{- $baseURLState := dict "known" true "value" "" }}
+{{- if .Values.config.baseURL }}
+  {{- $baseURLState = include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" (.Values.config.baseURL | toString)) "environment" $environment) | fromJson }}
+{{- else if hasKey $environment "HEADLAMP_CONFIG_BASE_URL" }}
+  {{- $baseURLState = get $environment "HEADLAMP_CONFIG_BASE_URL" }}
+{{- end }}
+{{- $tlsCertState := dict "known" true "value" "" }}
+{{- if .Values.config.tlsCertPath }}
+  {{- $tlsCertState = include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" (.Values.config.tlsCertPath | toString)) "environment" $environment) | fromJson }}
+{{- else if hasKey $environment "HEADLAMP_CONFIG_TLS_CERT_PATH" }}
+  {{- $tlsCertState = get $environment "HEADLAMP_CONFIG_TLS_CERT_PATH" }}
+{{- end }}
+{{- $tlsKeyState := dict "known" true "value" "" }}
+{{- if .Values.config.tlsKeyPath }}
+  {{- $tlsKeyState = include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" (.Values.config.tlsKeyPath | toString)) "environment" $environment) | fromJson }}
+{{- else if hasKey $environment "HEADLAMP_CONFIG_TLS_KEY_PATH" }}
+  {{- $tlsKeyState = get $environment "HEADLAMP_CONFIG_TLS_KEY_PATH" }}
+{{- end }}
+{{- $booleanFlags := (include "headlamp.booleanFlags" . | fromJson).flags }}
+{{- $argumentStates := list }}
+{{- range .Values.config.extraArgs }}
+  {{- $argumentStates = append $argumentStates (include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" (. | toString)) "environment" $environment) | fromJson) }}
+{{- end }}
+{{- $skipNext := false }}
+{{- $parseArgs := true }}
+{{- $argumentScanKnown := true }}
+{{- range $index, $argument := $argumentStates }}
+  {{- if $parseArgs }}
+    {{- $arg := $argument.value }}
+    {{- if $skipNext }}
+      {{- $skipNext = false }}
+    {{- else if and (not $argument.known) (or (not (hasPrefix "-" $arg)) (contains "$(" (first (splitList "=" $arg)))) }}
+      {{- $argumentScanKnown = false }}
+      {{- $parseArgs = false }}
+    {{- else if or (eq $arg "--") (eq $arg "-") (not (hasPrefix "-" $arg)) }}
+      {{- $parseArgs = false }}
+    {{- else }}
+      {{- $flagToken := first (splitList "=" $arg) }}
+      {{- $flagName := trimPrefix "-" (trimPrefix "-" $flagToken) }}
+      {{- if eq $flagName "metrics-enabled" }}
+        {{- $value := "true" }}
+        {{- if contains "=" $arg }}
+          {{- $value = trimPrefix (printf "%s=" $flagToken) $arg }}
+        {{- end }}
+        {{- $state := include "headlamp.discoveryFlagState" (dict "state" (dict "known" $argument.known "value" $value "expanded" true) "environment" $environment) | fromJson }}
+        {{- if and $state.known (not $state.valid) }}
+          {{- fail "metrics-enabled has an invalid boolean value in config.extraArgs" }}
+        {{- end }}
+        {{- $metricsState = $state }}
+      {{- else if has $flagName (list "base-url" "tls-cert-path" "tls-key-path") }}
+        {{- $state := dict "known" $argument.known "value" "" "expanded" true }}
+        {{- if contains "=" $arg }}
+          {{- $state = dict "known" $argument.known "value" (trimPrefix (printf "%s=" $flagToken) $arg) "expanded" true }}
+        {{- else if lt (add1 $index) (len $argumentStates) }}
+          {{- $state = deepCopy (index $argumentStates (add1 $index)) }}
+        {{- end }}
+        {{- if eq $flagName "base-url" }}
+          {{- $baseURLState = $state }}
+        {{- else if eq $flagName "tls-cert-path" }}
+          {{- $tlsCertState = $state }}
+        {{- else if eq $flagName "tls-key-path" }}
+          {{- $tlsKeyState = $state }}
+        {{- end }}
+      {{- end }}
+      {{- $skipNext = and (not (contains "=" $arg)) (not (has $flagName $booleanFlags)) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- if not $argumentScanKnown }}
+  {{- fail "Cannot resolve config.extraArgs overrides for ServiceMonitor because an argument contains a non-literal value before flag parsing finishes" }}
+{{- end }}
+{{- if not $metricsState.known }}
+  {{- fail "Cannot determine whether metrics are enabled for ServiceMonitor when HEADLAMP_CONFIG_METRICS_ENABLED or -metrics-enabled is not a literal value" }}
+{{- end }}
+{{- if $metricsState.enabled }}
+{{- if not $baseURLState.known }}
+  {{- fail "Cannot determine ServiceMonitor scrape path when HEADLAMP_CONFIG_BASE_URL or -base-url is not a literal value" }}
+{{- end }}
+{{- if and (not $sm.scheme) (or (not $tlsCertState.known) (not $tlsKeyState.known)) }}
+  {{- fail "Cannot infer ServiceMonitor scheme when HEADLAMP_CONFIG_TLS_CERT_PATH/KEY_PATH or TLS flags are not literal values; set metrics.serviceMonitor.scheme explicitly" }}
+{{- end }}
+{{- $basePath := trimSuffix "/" $baseURLState.value }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "headlamp.fullname" . }}
+  namespace: {{ $sm.namespace | default (include "headlamp.namespace" .) }}
+  labels:
+    {{- include "headlamp.labels" . | nindent 4 }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $sm.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "headlamp.selectorLabels" . | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ include "headlamp.namespace" . }}
+  endpoints:
+    - port: http
+      path: {{ printf "%s/metrics" $basePath }}
+      {{- if $sm.scheme }}
+      scheme: {{ $sm.scheme }}
+      {{- else if and $tlsCertState.value $tlsKeyState.value }}
+      scheme: https
+      {{- end }}
+      {{- with $sm.tlsConfig }}
+      tlsConfig:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $sm.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with $sm.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+      {{- if $sm.honorLabels }}
+      honorLabels: true
+      {{- end }}
+      {{- with $sm.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $sm.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,12 @@
+# Test case: non-literal TLS env fails when ServiceMonitor scheme is not set explicitly
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+env:
+  - name: HEADLAMP_CONFIG_TLS_CERT_PATH
+    valueFrom:
+      configMapKeyRef:
+        name: headlamp-config
+        key: tlsCertPath
