@@ -29,6 +29,7 @@ import {
   setPluginDataPath,
 } from '@headlamp-k8s/pluginctl/plugin-management';
 import { ChildProcessWithoutNullStreams, execFileSync, spawn } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
 import dotenv from 'dotenv';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import { IpcMainEvent, MenuItemConstructorOptions } from 'electron/main';
@@ -149,11 +150,6 @@ if (isDev) {
   frontendPath = path.join(process.resourcesPath, 'frontend', 'index.html');
 }
 const useExternalServer = isDev && process.env.EXTERNAL_SERVER === 'true';
-const backendToken = resolveBackendToken(
-  isDev,
-  useExternalServer,
-  process.env.HEADLAMP_BACKEND_TOKEN
-);
 
 const startUrl = (
   process.env.ELECTRON_START_URL ||
@@ -255,6 +251,12 @@ if ('remote-debugging-port' in args) {
 }
 
 const isHeadlessMode = args.headless === true;
+const backendToken = resolveBackendToken(
+  isDev,
+  useExternalServer && !isHeadlessMode,
+  process.env.HEADLAMP_BACKEND_TOKEN
+);
+const headlessPairingCode = isHeadlessMode ? randomBytes(16).toString('hex') : undefined;
 const disableGPU = args['disable-gpu'];
 const windowsVMDetection = startWindowsVMDetection(disableGPU);
 if (disableGPU === true) {
@@ -508,9 +510,6 @@ async function startServer(
   // the same single-user security context.
   process.env.HEADLAMP_CONFIG_ALLOW_KUBECONFIG_CHANGES = 'true';
 
-  // Pass a token to the backend that can be used for auth on some routes
-  process.env.HEADLAMP_BACKEND_TOKEN = backendToken;
-
   // Set the bundled plugins in addition to the user's plugins.
   try {
     const stat = await fsPromises.stat(bundledPlugins);
@@ -552,13 +551,20 @@ async function startServer(
   ]);
 
   serverArgs = serverArgs.concat(flags);
+  const backendEnv: NodeJS.ProcessEnv = { ...extendedEnv, HEADLAMP_BACKEND_TOKEN: backendToken };
+  delete backendEnv.HEADLAMP_HEADLESS_PAIRING_DIGEST;
+  if (headlessPairingCode) {
+    backendEnv.HEADLAMP_HEADLESS_PAIRING_DIGEST = createHash('sha256')
+      .update(headlessPairingCode)
+      .digest('hex');
+  }
   const launch = spawnBackendWithManagedPolicy(
     spawn,
     serverFilePath,
     serverArgs,
     args as BackendPolicyCommandLine,
     managedPolicy,
-    extendedEnv
+    backendEnv
   );
   console.log('arguments passed to backend server', launch.commandLine);
   logPolicyDiagnostics(launch.diagnostics);
@@ -1055,6 +1061,83 @@ ipcMain.on('route-changed', () => {
   scheduleApplyZoom(true);
 });
 
+/**
+ * Starts the bundled backend and waits for its trusted post-bind output marker.
+ *
+ * Renderer readiness is released only after the spawned child reports a successful
+ * socket bind. If the child loses the port-allocation race, startup is retried
+ * with a newly selected port without sending the token to the port owner.
+ *
+ * @param startPort - First port to consider for this startup attempt.
+ * @param flags - Additional options for this launch.
+ * @returns The backend child process that owns the selected listening socket.
+ * @throws When the backend exits before binding its selected port.
+ */
+async function startInternalBackend(
+  startPort = defaultPort,
+  flags: string[] = []
+): Promise<ChildProcessWithoutNullStreams> {
+  const startedServerProcess = await startServer(flags, startPort);
+  serverProcess = startedServerProcess;
+  serverProcessQuit = false;
+  attachServerEventHandlers(startedServerProcess);
+  let stopObservingReadiness = () => {};
+  /** Reports when this spawned child confirms that it owns the listening socket. */
+  const readyOutcome = new Promise<InternalBackendReadyOutcome>(resolve => {
+    stopObservingReadiness = observeInternalBackendReady(startedServerProcess.stdout, () => {
+      resolve({ type: 'ready' });
+    });
+  });
+  /** Reports an exit that occurs before trusted post-bind readiness. */
+  const exitOutcome = new Promise<InternalBackendExitOutcome | InternalBackendErrorOutcome>(
+    resolve => {
+      startedServerProcess.once('exit', exitCode => {
+        stopObservingReadiness();
+        resolve({ type: 'exit', exitCode });
+      });
+      startedServerProcess.once('error', error => {
+        stopObservingReadiness();
+        resolve({ type: 'error', error });
+      });
+    }
+  );
+  /** Prevents malformed or missing child output from blocking desktop startup forever. */
+  let readinessTimeout: NodeJS.Timeout | undefined;
+  const timeoutOutcome = new Promise<InternalBackendTimeoutOutcome>(resolve => {
+    readinessTimeout = setTimeout(
+      () => resolve({ type: 'timeout' }),
+      INTERNAL_BACKEND_READY_TIMEOUT_MS
+    );
+  });
+  /** First terminal startup outcome for this child process. */
+  const outcome = await Promise.race([readyOutcome, exitOutcome, timeoutOutcome]);
+  clearTimeout(readinessTimeout);
+  stopObservingReadiness();
+
+  if (outcome.type === 'timeout') {
+    startedServerProcess.kill();
+    throw new Error(`Backend did not become ready within ${INTERNAL_BACKEND_READY_TIMEOUT_MS} ms`);
+  }
+
+  if (outcome.type === 'error') {
+    throw new Error(`Backend failed to start: ${outcome.error.message}`, {
+      cause: outcome.error,
+    });
+  }
+  if (outcome.type === 'exit') {
+    if (outcome.exitCode === SERVER_ADDRESS_IN_USE_EXIT_CODE) {
+      console.warn('Server failed to start because its selected port became occupied; retrying');
+      return startInternalBackend(actualPort + 1, flags);
+    }
+    throw new Error(`Backend exited before becoming ready with code ${outcome.exitCode}`);
+  }
+
+  readyServerProcesses.add(startedServerProcess);
+  backendCredentialsAvailable = true;
+  resolveBackendReady();
+  return startedServerProcess;
+}
+
 function startElectron() {
   console.info('App starting...');
 
@@ -1120,83 +1203,6 @@ function startElectron() {
   }
 
   console.log('Check for updates: ', shouldCheckForUpdates);
-
-  /**
-   * Starts the bundled backend and waits for its trusted post-bind output marker.
-   *
-   * Renderer readiness is released only after the spawned child reports a successful
-   * socket bind. If the child loses the port-allocation race, startup is retried
-   * with a newly selected port without sending the token to the port owner.
-   *
-   * @param startPort - First port to consider for this startup attempt.
-   * @returns The backend child process that owns the selected listening socket.
-   * @throws When the backend exits before binding its selected port.
-   */
-  async function startInternalBackend(
-    startPort = defaultPort
-  ): Promise<ChildProcessWithoutNullStreams> {
-    const startedServerProcess = await startServer([], startPort);
-    serverProcess = startedServerProcess;
-    serverProcessQuit = false;
-    attachServerEventHandlers(startedServerProcess);
-    let stopObservingReadiness = () => {};
-    /** Reports when this spawned child confirms that it owns the listening socket. */
-    const readyOutcome = new Promise<InternalBackendReadyOutcome>(resolve => {
-      stopObservingReadiness = observeInternalBackendReady(startedServerProcess.stdout, () => {
-        resolve({ type: 'ready' });
-      });
-    });
-    /** Reports an exit that occurs before trusted post-bind readiness. */
-    const exitOutcome = new Promise<InternalBackendExitOutcome | InternalBackendErrorOutcome>(
-      resolve => {
-        startedServerProcess.once('exit', exitCode => {
-          stopObservingReadiness();
-          resolve({ type: 'exit', exitCode });
-        });
-        startedServerProcess.once('error', error => {
-          stopObservingReadiness();
-          resolve({ type: 'error', error });
-        });
-      }
-    );
-    /** Prevents malformed or missing child output from blocking desktop startup forever. */
-    let readinessTimeout: NodeJS.Timeout | undefined;
-    const timeoutOutcome = new Promise<InternalBackendTimeoutOutcome>(resolve => {
-      readinessTimeout = setTimeout(
-        () => resolve({ type: 'timeout' }),
-        INTERNAL_BACKEND_READY_TIMEOUT_MS
-      );
-    });
-    /** First terminal startup outcome for this child process. */
-    const outcome = await Promise.race([readyOutcome, exitOutcome, timeoutOutcome]);
-    clearTimeout(readinessTimeout);
-    stopObservingReadiness();
-
-    if (outcome.type === 'timeout') {
-      startedServerProcess.kill();
-      throw new Error(
-        `Backend did not become ready within ${INTERNAL_BACKEND_READY_TIMEOUT_MS} ms`
-      );
-    }
-
-    if (outcome.type === 'error') {
-      throw new Error(`Backend failed to start: ${outcome.error.message}`, {
-        cause: outcome.error,
-      });
-    }
-    if (outcome.type === 'exit') {
-      if (outcome.exitCode === SERVER_ADDRESS_IN_USE_EXIT_CODE) {
-        console.warn('Server failed to start because its selected port became occupied; retrying');
-        return startInternalBackend(actualPort + 1);
-      }
-      throw new Error(`Backend exited before becoming ready with code ${outcome.exitCode}`);
-    }
-
-    readyServerProcesses.add(startedServerProcess);
-    backendCredentialsAvailable = true;
-    resolveBackendReady();
-    return startedServerProcess;
-  }
 
   async function startServerIfNeeded() {
     if (useExternalServer) {
@@ -1817,20 +1823,33 @@ function attachServerEventHandlers(startedServerProcess: ChildProcessWithoutNull
   });
 }
 
-if (isHeadlessMode) {
-  startServer(['-html-static-dir', path.join(process.resourcesPath, './frontend')])
-    .then(serverProcess => {
-      attachServerEventHandlers(serverProcess);
-
-      // Give 1s for backend to start
-      setTimeout(() => shell.openExternal(`http://localhost:${actualPort}`), 1000);
-    })
-    .catch(error => {
-      console.error('Failed to start headless server:', error);
-      app.exit(1);
-    });
-} else {
-  if (!isRunningScript) {
-    startElectron();
+async function startHeadlessBrowser(pairingCode: string) {
+  if (!process.stderr.isTTY) {
+    throw new Error('Run Headlamp --headless in an interactive terminal to pair a browser');
   }
+
+  const headlessStaticDir = isDev
+    ? path.dirname(frontendPath)
+    : path.join(process.resourcesPath, 'frontend');
+  await startInternalBackend(defaultPort, ['-html-static-dir', headlessStaticDir]);
+  const headlessUrl = `http://${INTERNAL_BACKEND_HOST}:${actualPort}/`;
+  process.stderr.write(
+    `Open ${headlessUrl} and enter this one-time pairing code: ${pairingCode}\n`
+  );
+  try {
+    await app.whenReady();
+    await shell.openExternal(headlessUrl);
+  } catch {
+    console.warn(`Open ${headlessUrl} manually to pair the browser.`);
+  }
+}
+
+if (headlessPairingCode) {
+  app.on('before-quit', () => serverProcess?.kill());
+  startHeadlessBrowser(headlessPairingCode).catch(error => {
+    console.error('Failed to start headless server:', error);
+    app.exit(1);
+  });
+} else if (!isRunningScript) {
+  startElectron();
 }

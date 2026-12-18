@@ -30,6 +30,7 @@ import ReleaseNotes from '../common/ReleaseNotes/ReleaseNotes';
 import Welcome from '../common/Welcome/Welcome';
 import { MonacoEditorLoaderInitializer } from '../monaco/MonacoEditorLoaderInitializer';
 import ClusterRouter from './ClusterRouter';
+import HeadlessBrowserGate from './HeadlessBrowserGate';
 import Layout from './Layout';
 import { PreviousRouteProvider } from './RouteSwitcher';
 
@@ -167,7 +168,7 @@ const Router = ({ children }: React.PropsWithChildren<{}>) => {
   return <ClusterRouter history={history}>{children}</ClusterRouter>;
 };
 
-export default function AppContainer() {
+function AppContainer() {
   // Desktop rendering waits until both authenticated backend connection details arrive.
   const [desktopBackendReady, setDesktopBackendReady] = React.useState(!window.desktopApi);
   const arePluginsLoaded = useTypedSelector(state => state.plugins.loaded);
@@ -224,4 +225,19 @@ export default function AppContainer() {
       {arePluginsLoaded && isThemeConfigReady && <ReleaseNotes />}
     </SnackbarProvider>
   );
+}
+
+export default function App() {
+  if (
+    !window.desktopApi &&
+    window.location.protocol === 'http:' &&
+    window.location.hostname === '127.0.0.1'
+  ) {
+    return (
+      <HeadlessBrowserGate>
+        <AppContainer />
+      </HeadlessBrowserGate>
+    );
+  }
+  return <AppContainer />;
 }
