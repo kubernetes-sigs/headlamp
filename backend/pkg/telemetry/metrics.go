@@ -53,6 +53,12 @@ type Metrics struct {
 	// DynamicOwnerAuthFailures counts shared stateless requests whose owner
 	// could not be authenticated, by reason.
 	DynamicOwnerAuthFailures metric.Int64Counter
+
+	cacheHits          metric.Int64Counter
+	cacheMisses        metric.Int64Counter
+	cacheStores        metric.Int64Counter
+	cacheEvictions     metric.Int64Counter
+	cacheInvalidations metric.Int64Counter
 }
 
 // NewMetrics creates and registers a set of common application metrics.
@@ -69,6 +75,10 @@ func NewMetrics() (*Metrics, error) {
 	}
 
 	if err := initApplicationMetrics(meter, metrics); err != nil {
+		return nil, err
+	}
+
+	if err := initCacheMetrics(meter, metrics); err != nil {
 		return nil, err
 	}
 
@@ -157,6 +167,29 @@ func initApplicationMetrics(meter metric.Meter, metrics *Metrics) error {
 	)
 	if err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// initCacheMetrics registers counters for Kubernetes API responses only.
+func initCacheMetrics(meter metric.Meter, metrics *Metrics) error {
+	for _, counter := range []struct {
+		target            *metric.Int64Counter
+		name, description string
+	}{
+		{&metrics.cacheHits, "headlamp.cache.hit_count", "Cached Kubernetes responses served successfully"},
+		{&metrics.cacheMisses, "headlamp.cache.miss_count", "Cache lookups forwarded to the Kubernetes API"},
+		{&metrics.cacheStores, "headlamp.cache.store_count", "Kubernetes responses stored in the cache"},
+		{&metrics.cacheEvictions, "headlamp.cache.eviction_count", "Kubernetes responses removed by TTL cleanup"},
+		{&metrics.cacheInvalidations, "headlamp.cache.invalidation_count", "Watch events matching live cache entries"},
+	} {
+		instrument, err := meter.Int64Counter(counter.name, metric.WithDescription(counter.description))
+		if err != nil {
+			return err
+		}
+
+		*counter.target = instrument
 	}
 
 	return nil
