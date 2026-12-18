@@ -199,6 +199,7 @@ describe('tray icon creation', () => {
     getMainWindow: () => null,
     isBackendAvailable: () => true,
     isDev: false,
+    openedClusters: new Set<string>(),
     quit: vi.fn(),
   };
 
@@ -241,37 +242,66 @@ describe('tray icon creation', () => {
 });
 
 describe('tray cluster status requests', () => {
+  const options = {
+    backendToken: 'desktop-token',
+    createWindow: vi.fn(),
+    getBackendPort: () => 4466,
+    getMainWindow: () => null,
+    isBackendAvailable: () => true,
+    isDev: true,
+    openedClusters: new Set<string>(),
+    quit: vi.fn(),
+  };
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('uses the backend token header for config and cluster health requests', async () => {
+  it('lists unopened clusters without issuing health checks on startup', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        clusters: [{ name: 'unopened' }, { name: 'invalid', error: 'Invalid configuration' }],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await getClusterStatuses(options)).toEqual([
+      { name: 'unopened', status: 'unknown' },
+      { name: 'invalid', status: 'error', error: 'Invalid configuration' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:4466/config', {
+      headers: { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' },
+    });
+  });
+
+  it('only checks opened clusters and still uses the backend token for both requests', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ clusters: [{ name: 'test-cluster' }] }),
+        json: async () => ({ clusters: [{ name: 'test+cluster' }, { name: 'unopened' }] }),
       })
       .mockResolvedValueOnce({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
 
-    await getClusterStatuses({
-      backendToken: 'desktop-token',
-      createWindow: vi.fn(),
-      getBackendPort: () => 4466,
-      getMainWindow: () => null,
-      isBackendAvailable: () => true,
-      isDev: true,
-      quit: vi.fn(),
+    const statuses = await getClusterStatuses({
+      ...options,
+      openedClusters: new Set(['test+cluster']),
     });
 
+    expect(statuses).toEqual([
+      { name: 'test+cluster', status: 'ok' },
+      { name: 'unopened', status: 'unknown' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     const expectedHeaders = { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' };
     expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:4466/config', {
       headers: expectedHeaders,
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      'http://127.0.0.1:4466/clusters/test-cluster/healthz',
+      'http://127.0.0.1:4466/clusters/test%2Bcluster/healthz',
       { headers: expectedHeaders }
     );
   });
@@ -281,13 +311,8 @@ describe('tray cluster status requests', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await getClusterStatuses({
-      backendToken: 'desktop-token',
-      createWindow: vi.fn(),
-      getBackendPort: () => 4466,
-      getMainWindow: () => null,
+      ...options,
       isBackendAvailable: () => false,
-      isDev: true,
-      quit: vi.fn(),
     });
 
     expect(fetchMock).not.toHaveBeenCalled();
@@ -305,13 +330,9 @@ describe('tray cluster status requests', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const statuses = await getClusterStatuses({
-      backendToken: 'desktop-token',
-      createWindow: vi.fn(),
-      getBackendPort: () => 4466,
-      getMainWindow: () => null,
+      ...options,
       isBackendAvailable: () => backendAvailable,
-      isDev: true,
-      quit: vi.fn(),
+      openedClusters: new Set(['test-cluster']),
     });
 
     expect(fetchMock).toHaveBeenCalledOnce();
