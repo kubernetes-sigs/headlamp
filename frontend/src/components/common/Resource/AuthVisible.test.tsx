@@ -73,6 +73,40 @@ describe('AuthVisible', () => {
     expect(screen.getByText('Authorized Content')).toBeInTheDocument();
   });
 
+  it('reports an unchanged result again after a refetch', async () => {
+    const mockItem = {
+      _class: () => ({
+        apiName: 'pods',
+        apiVersion: 'v1',
+      }),
+      getName: () => 'test-pod',
+      // Each request returns a new but identical response, as the API does.
+      getAuthorization: vi.fn(async () => ({
+        status: {
+          allowed: true,
+          reason: 'Allowed',
+        },
+      })),
+    };
+
+    const onAuthResult = vi.fn();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthVisible item={mockItem as any} authVerb="get" onAuthResult={onAuthResult}>
+          <div>Authorized Content</div>
+        </AuthVisible>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(onAuthResult).toHaveBeenCalledTimes(1));
+
+    await queryClient.refetchQueries({ queryKey: ['authVisible'] });
+
+    await waitFor(() => expect(onAuthResult).toHaveBeenCalledTimes(2));
+    expect(onAuthResult).toHaveBeenLastCalledWith({ allowed: true, reason: 'Allowed' });
+  });
+
   it('does not render children if not authorized', async () => {
     const mockItem = {
       _class: () => ({
