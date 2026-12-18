@@ -394,11 +394,8 @@ describe('PortForwardingList', () => {
     consoleErrorSpy.mockRestore();
   });
 
-  it('opens running port forward with noopener,noreferrer in window.open', async () => {
-    const pf = makePortForward({ status: PORT_FORWARD_RUNNING_STATUS, port: '8080' });
+  async function renderLocalPortCell(pf: ReturnType<typeof makePortForward>) {
     mockListPortForward.mockResolvedValue([pf]);
-    const windowOpenSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
-
     renderList();
 
     await waitFor(() => {
@@ -407,17 +404,34 @@ describe('PortForwardingList', () => {
 
     const columns = mockTable.mock.calls[0][0].columns;
     const localPortColumn = columns.find((col: any) => col.id === 'localPort');
-    expect(localPortColumn).toBeDefined();
 
-    const { getByText } = render(localPortColumn.Cell({ row: { original: pf } }));
-    const portLink = getByText('8080');
-    fireEvent.click(portLink);
+    return render(localPortColumn.Cell({ row: { original: pf } }));
+  }
 
-    expect(windowOpenSpy).toHaveBeenCalledWith(
-      'http://localhost:8080',
-      '_blank',
-      'noopener,noreferrer'
+  it('links a running port forward to its local port so the keyboard can reach it', async () => {
+    const { getByRole } = await renderLocalPortCell(
+      makePortForward({ status: PORT_FORWARD_RUNNING_STATUS, port: '8080' })
     );
+
+    const portLink = getByRole('link', { name: /8080/ });
+    expect(portLink).toHaveAttribute('href', 'http://localhost:8080');
+    expect(portLink).toHaveAttribute('target', '_blank');
+    expect(portLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+    portLink.focus();
+    expect(portLink).toHaveFocus();
+  });
+
+  it('does not link a stopped port forward', async () => {
+    const { getByText, queryByRole } = await renderLocalPortCell(
+      makePortForward({ status: PORT_FORWARD_STOP_STATUS, port: '8080' })
+    );
+
+    expect(queryByRole('link')).not.toBeInTheDocument();
+
+    const port = getByText('8080');
+    port.focus();
+    expect(port).not.toHaveFocus();
   });
 
   it('deletes a stored forward so a refresh does not resurrect it', async () => {
