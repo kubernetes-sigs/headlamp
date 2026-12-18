@@ -28,6 +28,7 @@ import { buildArtifacts } from './commands/build.js';
 import { getAppRuns } from './commands/get-app-runs.js';
 import { securityCheck } from './commands/security-check.js';
 import { verifyAssets } from './commands/verify-assets.js';
+import { registerReleaseWorkflows } from './commands/release-workflows.js';
 import { repository, selectRepository } from './utils/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -67,6 +68,8 @@ program.command('start')
   .argument('<release-version>', 'New version number (e.g., 0.30.0)')
   .option('--no-branch', 'Do not create a release branch (stay on current branch)')
   .action(startRelease);
+
+registerReleaseWorkflows(program);
 
 program.command('tag')
   .description('Create a signed git tag for the release (uses your git signing configuration)')

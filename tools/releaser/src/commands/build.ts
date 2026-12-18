@@ -67,6 +67,7 @@ export async function buildArtifacts(gitRef: string, options: BuildOptions): Pro
       runs.forEach(run => {
         console.log(chalk.cyan(`  • ${run.name}: ${run.url}`));
       });
+      console.log(`After testing these builds, use --run-ids ${runs.map(run => run.runId).join(',')} with releaser upload.`);
     }
 
     console.log(chalk.blue('\nYou can monitor all workflows at:'));

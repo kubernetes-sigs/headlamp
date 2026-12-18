@@ -482,6 +482,41 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
+    def test_cli_scopes_drafts_and_refuses_ambiguous_or_unready_targets(self):
+        fixture = Path(__file__).resolve().parent / "fixtures/release-api.mjs"
+        cli = ROOT / "tools/releaser/dist/index.js"
+        changes = self.root / "changes"
+        env = {**os.environ, "GITHUB_TOKEN": "test", "EXPECTED_REPOSITORY": "illume/headlamp"}
+        for key in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY"):
+            env.pop(key, None)
+
+        def draft(*options, **context):
+            return subprocess.run(["node", "--import", fixture.as_uri(), cli, *options,
+                                   "draft", "1.2.3-rc.1", "--force"], cwd=self.root,
+                                  capture_output=True, text=True, env={**env, **context})
+
+        for invalid in ("illume", "illume/..", "illume/headlamp/other", "https://github.com/illume/headlamp"):
+            self.assertIn("Invalid release repository", draft("--repo", invalid).stderr)
+        self.assertIn("only once", draft("--repo", "illume/headlamp", "--repo", "kubernetes-sigs/headlamp").stderr)
+        self.assertIn("conflicts", draft("--repo", "kubernetes-sigs/headlamp",
+                                        GITHUB_REPOSITORY="illume/headlamp").stderr)
+        self.assertIn("Missing GITHUB_REPOSITORY", draft(GITHUB_ACTIONS="true").stderr)
+        missing = draft("--repo", "illume/headlamp", MISSING_PUBLISHER="1")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Install and enable publish-release.yml", missing.stderr)
+        self.assertFalse(changes.exists())
+        result = draft("--repo", "illume/headlamp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("https://github.com/illume/headlamp/actions/runs/321", result.stdout)
+        self.assertEqual(changes.read_text(), "dispatch /repos/illume/headlamp/actions/workflows/draft-release.yml/dispatches\n")
+        build = subprocess.run(
+            ["node", "--import", fixture.as_uri(), cli, "ci", "app", "--build", "hl-rc-1.2.3",
+             "--platform", "mac", "--repo", "illume/headlamp", "--force"],
+            cwd=self.root, capture_output=True, text=True, env=env)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        self.assertIn("https://github.com/illume/headlamp/actions/runs/322", build.stdout)
+        self.assertNotIn("kubernetes-sigs", build.stdout)
+
     def test_builds_to_signed_draft_round_trip(self):
         self.signed_draft("kubernetes-sigs/headlamp")
 
