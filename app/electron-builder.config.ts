@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import {
   applyBuildResources,
   applyBuildTargets,
+  applyNativeBuildVersion,
   applyPlatformMetadata,
   applyProductMetadata,
   DEFAULT_MANIFEST_FILE,
@@ -159,30 +160,39 @@ export function createBuildTimingHooks({
 
 const timingHooks = createBuildTimingHooks({ existingBeforeBuild, existingAfterPack });
 
-const config: Configuration = applyBuildResources(
-  applyBuildTargets(
-    applyPlatformMetadata(
-      applyProductMetadata(
-        {
-          ...packageBuild,
-          ...timingHooks,
-          extraResources: packageBuild.extraResources.map(resource => {
-            // Preserve every resource except the default manifest entry.
-            if (
-              typeof resource === 'string' ||
-              path.resolve(configDirectory, resource.from) !== defaultManifest
-            ) {
-              return resource;
-            }
-            return { ...resource, from: manifestFile, to: 'app-build-manifest.json' };
-          }),
-        },
-        manifest
-      ),
+const platformConfig = applyBuildTargets(
+  applyPlatformMetadata(
+    applyProductMetadata(
+      {
+        ...packageBuild,
+        ...timingHooks,
+        extraResources: packageBuild.extraResources.map(resource => {
+          // Preserve every resource except the default manifest entry.
+          if (
+            typeof resource === 'string' ||
+            path.resolve(configDirectory, resource.from) !== defaultManifest
+          ) {
+            return resource;
+          }
+          return { ...resource, from: manifestFile, to: 'app-build-manifest.json' };
+        }),
+      },
       manifest
     ),
     manifest
   ),
+  manifest
+);
+const extraMetadata = (
+  platformConfig as {
+    extraMetadata?: { version?: unknown };
+  }
+).extraMetadata;
+const applicationVersion =
+  typeof extraMetadata?.version === 'string' ? extraMetadata.version : packageJson.version;
+
+const config: Configuration = applyBuildResources(
+  applyNativeBuildVersion(platformConfig, applicationVersion),
   manifest,
   manifestFile
 );

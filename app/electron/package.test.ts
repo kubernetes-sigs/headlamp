@@ -55,6 +55,9 @@ const require = createRequire(import.meta.url);
 const { expandMsiArtifactName } = require('../windows/msi/artifact-name.js') as {
   expandMsiArtifactName: (pattern: string, options: Record<string, string>) => string;
 };
+const { getWindowsCompliantVersion } = require('electron-wix-msi/lib/utils/version-util') as {
+  getWindowsCompliantVersion: (version: string) => string;
+};
 
 describe('desktop package configuration', () => {
   it('configures Electron lazy installation', () => {
@@ -150,6 +153,28 @@ describe('desktop package configuration', () => {
       })
     ).toBe(`${packageJson.productName}-${packageJson.version}-win-x64.msi`);
   });
+
+  it.each(['0.47.0-alpha.1', '0.47.0-beta.1', '0.47.0-rc.1'])(
+    'preserves %s in Windows installer artifact names',
+    version => {
+      expect(
+        expandMsiArtifactName(packageJson.build.artifactName, {
+          name: packageJson.name,
+          productName: packageJson.productName,
+          version,
+          os: 'win',
+          arch: 'x64',
+        })
+      ).toBe(`${packageJson.productName}-${version}-win-x64.msi`);
+    }
+  );
+
+  it.each(['0.47.0-alpha.1', '0.47.0-beta.1', '0.47.0-rc.1'])(
+    'converts %s to a numeric Windows MSI version',
+    version => {
+      expect(getWindowsCompliantVersion(version)).toBe('0.47.0.0');
+    }
+  );
 
   it('derives the Linux executable name from package metadata', () => {
     expect(packageJson.build.linux.executableName).toBeUndefined();
