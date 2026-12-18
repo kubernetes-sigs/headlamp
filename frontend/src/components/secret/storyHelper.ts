@@ -47,3 +47,8 @@ export const BASE_EMPTY_SECRET: KubeSecret = {
   data: {},
   type: 'bla',
 };
+
+export const BASE_IMMUTABLE_SECRET: KubeSecret = {
+  ...BASE_SECRET,
+  immutable: true,
+};

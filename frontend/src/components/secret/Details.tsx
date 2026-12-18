@@ -38,6 +38,8 @@ interface SecretDataSectionProps {
 function SecretDataSection({ item }: SecretDataSectionProps) {
   const { t } = useTranslation();
   const dispatch: AppDispatch = useDispatch();
+  // The API server rejects any change to the data of an immutable Secret.
+  const isImmutable = item.immutable;
 
   const [data, setData] = React.useState<Record<string, string>>(() =>
     _.cloneDeep(item.data || {})
@@ -90,6 +92,8 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
       <SecretField
         value={val}
         nameID={key}
+        // Only set readOnly when immutable: SecretField already keeps the masked value read-only.
+        {...(isImmutable && { readOnly: true })}
         onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
           handleFieldChange(key, e.target.value)
         }
@@ -104,11 +108,13 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
       ) : (
         <>
           <NameValueTable rows={mainRows} />
-          <Box mt={2} display="flex" justifyContent="flex-end">
-            <Button variant="contained" color="primary" onClick={handleSave}>
-              {t('translation|Save')}
-            </Button>
-          </Box>
+          {!isImmutable && (
+            <Box mt={2} display="flex" justifyContent="flex-end">
+              <Button variant="contained" color="primary" onClick={handleSave}>
+                {t('translation|Save')}
+              </Button>
+            </Box>
+          )}
         </>
       )}
     </SectionBox>
@@ -136,6 +142,11 @@ export default function SecretDetails(props: {
           {
             name: t('translation|Type'),
             value: item.type,
+          },
+          {
+            name: t('translation|Immutable'),
+            value: t('translation|Yes'),
+            hide: !item.immutable,
           },
         ]
       }

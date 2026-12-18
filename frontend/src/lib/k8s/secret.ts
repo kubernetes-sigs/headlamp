@@ -21,6 +21,8 @@ export interface KubeSecret extends KubeObjectInterface {
   data: Record<string, string>;
   /** Number of data keys in a compact Table list row, without the Secret values. */
   dataCount?: number;
+  /** When true, data and stringData can't be changed, only the whole Secret deleted. */
+  immutable?: boolean;
   type: string;
 }
 
@@ -42,6 +44,11 @@ class Secret extends KubeObject<KubeSecret> {
 
   get type() {
     return this.jsonData.type;
+  }
+
+  /** Whether the data can't be changed (only the whole Secret can be deleted). */
+  get immutable() {
+    return !!this.jsonData.immutable;
   }
 }
 
