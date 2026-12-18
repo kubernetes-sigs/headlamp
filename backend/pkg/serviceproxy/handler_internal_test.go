@@ -18,8 +18,10 @@ package serviceproxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/gorilla/mux"
@@ -39,6 +41,25 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 			KubeContext: &api.Context{Cluster: "c1"},
 			Cluster:     &api.Cluster{Server: "https://10.0.0.1"},
 			AuthInfo:    &api.AuthInfo{TokenFile: "/tmp/sa-tok"}, //nolint:gosec // Test fixture path.
+		}))
+
+		req := mux.SetURLVars(
+			httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/serviceproxy/default/svc?request=/", nil),
+			map[string]string{"clusterName": "c1", "namespace": "default", "name": "svc"},
+		)
+		rec := httptest.NewRecorder()
+		RequestHandler(store, false, rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("missing auth token for OIDC context returns 401", func(t *testing.T) {
+		store := kubeconfig.NewContextStore()
+		require.NoError(t, store.AddContext(&kubeconfig.Context{
+			Name:        "c1",
+			Source:      kubeconfig.KubeConfig,
+			KubeContext: &api.Context{Cluster: "c1"},
+			Cluster:     &api.Cluster{Server: "https://10.0.0.1"},
+			OidcConf:    &kubeconfig.OidcConfig{ClientID: "headlamp"},
 		}))
 
 		req := mux.SetURLVars(
@@ -96,4 +117,51 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 		RequestHandlerWithContext(store, resolved, false, rec, req)
 		assert.Equal(t, http.StatusForbidden, rec.Code)
 	})
+}
+
+// A kubeconfig context with credentials of its own, such as a client
+// certificate or an exec plugin, needs no token in the request, as for the
+// cluster API proxy.
+func TestServiceProxyRequestHandlerUsesKubeconfigCredentials(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("hello"))
+	}))
+	defer upstream.Close()
+
+	upstreamURL, err := url.Parse(upstream.URL)
+	require.NoError(t, err)
+
+	var apiAuthorization string
+
+	// client-go sends bearer tokens only over TLS.
+	fakeK8s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiAuthorization = r.Header.Get("Authorization")
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"kind": "Service", "apiVersion": "v1",
+			"metadata": {"name": "svc", "namespace": "default"},
+			"spec": {"type": "ExternalName", "externalName": "127.0.0.1",
+				"ports": [{"name": "http", "port": %s}]}}`, upstreamURL.Port())
+	}))
+	defer fakeK8s.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "c1",
+		Source:      kubeconfig.KubeConfig,
+		KubeContext: &api.Context{Cluster: "c1", AuthInfo: "u1"},
+		Cluster:     &api.Cluster{Server: fakeK8s.URL, InsecureSkipTLSVerify: true},
+		AuthInfo:    &api.AuthInfo{Token: "kubeconfig-token"}, //nolint:gosec // Test fixture token.
+	}))
+
+	req := mux.SetURLVars(
+		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/serviceproxy/default/svc?request=/", nil),
+		map[string]string{"clusterName": "c1", "namespace": "default", "name": "svc"},
+	)
+	rec := httptest.NewRecorder()
+	RequestHandler(store, false, rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "hello", rec.Body.String())
+	assert.Equal(t, "Bearer kubeconfig-token", apiAuthorization)
 }
