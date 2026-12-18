@@ -15,8 +15,40 @@
  */
 
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import timers from 'node:timers/promises';
 import { describe, it } from 'node:test';
-import { compareAsset, evaluateReleaseTag } from './github.js';
+import {
+  compareAsset,
+  dispatchWorkflow,
+  evaluateReleaseTag,
+  expectedReleaseName,
+  getRelease,
+  checkArtifactsForRelease,
+  triggerBuildWorkflows,
+  waitForWorkflows,
+  optionalReleaseAssetNames,
+  checkContainerImage,
+  releaseWorkflowConfigs,
+  releaseAssetIsReady,
+  releaseVersionFromRelease,
+  requiredReleaseAssetNames,
+} from './github.js';
+
+it('verifies a pinned release by ID without falling back to a different release', async t => {
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'test';
+  t.after(() => {
+    if (token === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = token;
+  });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.ok(new URL(url).pathname.endsWith('/releases/42'));
+    return Response.json({ id: 42, tag_name: 'v1.2.3-rc.1' });
+  });
+  assert.equal((await getRelease('1.2.3-rc.1', '42'))?.id, 42);
+  assert.equal(await getRelease('1.2.3-rc.2', '42'), null);
+});
 
 describe('evaluateReleaseTag', () => {
   it('accepts a verified tag', () => {
@@ -85,5 +117,226 @@ describe('compareAsset', () => {
 
   it('rejects an attached copy that differs from the local file', () => {
     assert.equal(compareAsset(Buffer.from('signature'), Buffer.from('tampered')), 'mismatch');
+  });
+});
+
+describe('prerelease assets', () => {
+  for (const version of [
+    '0.47.0-alpha.1',
+    '0.47.0-beta.1',
+    '0.47.0-rc.1',
+  ]) {
+    it(`keeps ${version} in required desktop, signature, and provenance assets`, () => {
+      assert.deepEqual(requiredReleaseAssetNames(version), [
+        `Headlamp-${version}-mac-x64.dmg`,
+        `Headlamp-${version}-mac-arm64.dmg`,
+        `Headlamp-${version}-linux-arm64.AppImage`,
+        `Headlamp-${version}-linux-armv7l.AppImage`,
+        `Headlamp-${version}-linux-x64.AppImage`,
+        `Headlamp-${version}-linux-arm64.tar.gz`,
+        `Headlamp-${version}-linux-armv7l.tar.gz`,
+        `Headlamp-${version}-linux-x64.tar.gz`,
+        `Headlamp-${version}-win-x64.exe`,
+        `Headlamp-${version}-win-arm64.exe`,
+        `headlamp_${version}-1_amd64.deb`,
+        'checksums.txt',
+        'checksums.txt.sigstore.json',
+        `headlamp-${version}.intoto.jsonl`,
+      ]);
+      assert.deepEqual(optionalReleaseAssetNames(version), []);
+    });
+  }
+});
+
+describe('container image tags', () => {
+  it('requires a signature for the canonical tag and its commit, not just a registry alias', async t => {
+    const version = '0.47.0-rc.1';
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test';
+    t.after(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      assert.ok(decodeURIComponent(url).endsWith(`/commits/refs/tags/v${version}`));
+      return Response.json({ sha: 'release-commit' });
+    });
+    let signedCommit = 'older-build';
+    t.mock.method(childProcess, 'spawnSync', (cmd: string, args: string[]) => {
+      assert.equal(cmd, 'cosign');
+      assert.deepEqual(args.slice(0, 2), ['verify', `ghcr.io/headlamp-k8s/headlamp:v${version}`]);
+      assert.ok(args[args.indexOf('--certificate-identity') + 1].endsWith(`/container-publish.yml@refs/tags/v${version}`));
+      return { status: args[args.indexOf('--certificate-github-workflow-sha') + 1] === signedCommit ? 0 : 1 };
+    });
+    assert.equal(await checkContainerImage(version), false);
+    signedCommit = 'release-commit';
+    assert.equal(await checkContainerImage(version), true);
+  });
+});
+
+describe('release asset readiness', () => {
+  it('rejects an otherwise complete prerelease with a retained MSI', async t => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    const version = '0.47.0-rc.1';
+    const release = {
+      id: 1, tag_name: `v${version}`, name: `headlamp-${version}`, draft: true,
+      prerelease: true, created_at: '', published_at: null,
+      assets: [...requiredReleaseAssetNames(version), `Headlamp-${version}-win-x64.msi`]
+        .map((name, id) => ({ id, name, size: 1, state: 'uploaded', browser_download_url: '', content_type: '' }))
+    };
+    assert.equal(await checkArtifactsForRelease(release), false);
+    release.assets.pop();
+    assert.equal(await checkArtifactsForRelease(release), true);
+  });
+
+  it('requires an uploaded, nonempty payload', () => {
+    const asset = {
+      id: 1,
+      name: 'Headlamp-0.47.0-rc.1-linux-x64.AppImage',
+      size: 10,
+      browser_download_url: 'https://example.com',
+      state: 'uploaded',
+      content_type: 'application/octet-stream',
+    };
+    assert.equal(releaseAssetIsReady(asset), true);
+    assert.equal(releaseAssetIsReady({ ...asset, state: 'starter' }), false);
+    assert.equal(releaseAssetIsReady({ ...asset, size: 0 }), false);
+  });
+
+  it('normalizes a prefixed prerelease display name', () => {
+    assert.equal(
+      releaseVersionFromRelease({
+        id: 1,
+        name: 'headlamp-0.47.0-rc.1',
+        tag_name: '',
+        draft: true,
+        prerelease: true,
+        created_at: '',
+        published_at: null,
+        assets: [],
+      }),
+      '0.47.0-rc.1'
+    );
+  });
+
+  it('uses a legacy-client-safe display name for prereleases', () => {
+    assert.equal(expectedReleaseName('0.47.0-alpha.1'), 'headlamp-0.47.0-alpha.1');
+    assert.equal(expectedReleaseName('0.47.0-beta.1'), 'headlamp-0.47.0-beta.1');
+    assert.equal(expectedReleaseName('0.47.0-rc.1'), 'headlamp-0.47.0-rc.1');
+    assert.equal(expectedReleaseName('0.47.0'), '0.47.0');
+  });
+});
+
+describe('workflow dispatch correlation', () => {
+  it('honors short server delays on release reads but never retries ambiguous dispatches', async t => {
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test';
+    t.after(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
+    const delay = t.mock.method(timers, 'setTimeout', async () => {});
+    const calls: string[] = [];
+    const signals = new Set<AbortSignal>();
+    const responses = [
+      Response.json({}, { status: 429, headers: { 'Retry-After': '4' } }),
+      Response.json({ id: 42, tag_name: 'v1.2.3' }),
+      Response.json({}, { status: 403, headers: { 'Retry-After': '3600' } }),
+      Response.json({}, { status: 502 })
+    ];
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      calls.push(String(init.method));
+      assert.ok(init.signal);
+      signals.add(init.signal);
+      if (init.method === 'POST') assert.equal(init.redirect, 'error');
+      return responses.shift();
+    });
+    assert.equal((await getRelease('1.2.3', '42'))?.id, 42);
+    await assert.rejects(getRelease('1.2.3', '42'), { status: 403 });
+    await assert.rejects(dispatchWorkflow({
+      name: 'Draft', workflowId: 'draft-release.yml', inputs: { releaseName: '1.2.3' }
+    }, 'main'), /may already have started/);
+    assert.deepEqual(delay.mock.calls.map(call => call.arguments[0]), [4000]);
+    assert.deepEqual(calls, ['GET', 'GET', 'GET', 'POST']);
+    assert.equal(signals.size, calls.length);
+  });
+
+  it('prints the accepted ID before retrying status GETs without replaying the POST', async t => {
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test';
+    t.after(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
+    const log = t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
+    const delay = t.mock.method(timers, 'setTimeout', async () => {});
+    let posts = 0;
+    const statuses = [404, 200, 502, 200, 403, 503, 503, 503, 503];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      if (url.includes('/commits/')) return Response.json({ sha: 'tested' });
+      if (init.method === 'POST') {
+        posts++;
+        return Response.json({ workflow_run_id: 27 });
+      }
+      assert.ok(url.endsWith('/actions/runs/27'));
+      assert.ok(log.mock.calls.some(call => String(call.arguments[0]).includes('/runs/27')));
+      return Response.json({
+        id: 27, head_sha: 'tested', html_url: url, status: 'completed', conclusion: 'success'
+      }, { status: statuses.shift() });
+    });
+    const runs = await triggerBuildWorkflows('hl-rc-1.2.3', 'linux');
+    await waitForWorkflows(runs);
+    await assert.rejects(waitForWorkflows(runs), /runs\/27/);
+    assert.equal(delay.mock.callCount(), 2);
+    await assert.rejects(waitForWorkflows(runs), /may still be active/);
+    assert.equal(delay.mock.callCount(), 5);
+    assert.deepEqual(statuses, []);
+    assert.equal(posts, 1);
+  });
+
+  it('uses only the dispatched run ID and rejects missing details or a moved ref', async t => {
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test';
+    t.after(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    let head = 'requested';
+    let returnDetails = true;
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.includes('/commits/')) return Response.json({ sha: 'requested' });
+      if (path.endsWith('/dispatches')) {
+        assert.equal(JSON.parse(String(init.body)).return_run_details, true);
+        return returnDetails ? Response.json({ workflow_run_id: 27 }) : new Response(null, { status: 204 });
+      }
+      assert.ok(path.endsWith('/actions/runs/27'));
+      return Response.json({ id: 27, head_sha: head, html_url: 'run-url' });
+    });
+    const dispatch = () => triggerBuildWorkflows('hl-rc-1.2.3', 'linux');
+    assert.deepEqual(await dispatch(), [{ name: 'Linux', runId: 27, url: 'run-url' }]);
+    head = 'different';
+    await assert.rejects(dispatch(), /expected requested/);
+    returnDetails = false;
+    await assert.rejects(dispatch(), /did not return the Linux run ID/);
+  });
+
+  it('uses the supported signing policy for release builds', () => {
+    const workflows = releaseWorkflowConfigs('hl-rc-0.47.0-rc.1', 'all');
+    assert.equal(
+      workflows.find(workflow => workflow.name === 'Windows')?.inputs.signBinaries,
+      'false'
+    );
+    assert.equal(
+      workflows.find(workflow => workflow.name === 'Mac')?.inputs.signBinaries,
+      'true'
+    );
   });
 });
