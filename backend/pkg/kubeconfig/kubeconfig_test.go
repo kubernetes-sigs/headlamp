@@ -1645,24 +1645,32 @@ func TestLoadContextsFromMultipleFilesResolvesSplitReferences(t *testing.T) {
 	require.Empty(t, contextErrors)
 	require.Len(t, contexts, 1)
 
-	// The file origins are kept as configured, but local references resolve
-	// through symlinked parents (such as /var on macOS).
-	resolvedClusterDir, err := filepath.EvalSymlinks(clusterDir)
-	require.NoError(t, err)
-
-	resolvedUserDir, err := filepath.EvalSymlinks(userDir)
-	require.NoError(t, err)
-
 	ctx := contexts[0]
 	require.Equal(t, contextPath, ctx.KubeConfigPath)
 	require.Equal(t, contextPath+"+split", ctx.ClusterID)
 	require.Equal(t, "team", ctx.KubeContext.Namespace)
 	require.Equal(t, clusterPath, ctx.Cluster.LocationOfOrigin)
-	require.Equal(t, filepath.Join(resolvedClusterDir, "ca.pem"), ctx.Cluster.CertificateAuthority)
+	requireSameKubeconfigCredentialFile(t, caPath, ctx.Cluster.CertificateAuthority)
 	require.Equal(t, userPath, ctx.AuthInfo.LocationOfOrigin)
-	require.Equal(t, filepath.Join(resolvedUserDir, "admin.pem"), ctx.AuthInfo.ClientCertificate)
-	require.Equal(t, filepath.Join(resolvedUserDir, "admin.key"), ctx.AuthInfo.ClientKey)
-	require.Equal(t, filepath.Join(resolvedUserDir, "token"), ctx.AuthInfo.TokenFile)
+	requireSameKubeconfigCredentialFile(t, certPath, ctx.AuthInfo.ClientCertificate)
+	requireSameKubeconfigCredentialFile(t, keyPath, ctx.AuthInfo.ClientKey)
+	requireSameKubeconfigCredentialFile(t, tokenPath, ctx.AuthInfo.TokenFile)
+}
+
+// requireSameKubeconfigCredentialFile verifies that a resolved absolute
+// credential path still identifies the expected file. A symlinked parent or
+// a Windows short name can give the same file a different path spelling.
+func requireSameKubeconfigCredentialFile(t *testing.T, expectedPath, actualPath string) {
+	t.Helper()
+	require.True(t, filepath.IsAbs(actualPath), "resolved credential path %q must be absolute", actualPath)
+
+	expected, err := os.Stat(expectedPath)
+	require.NoError(t, err)
+
+	actual, err := os.Stat(actualPath)
+	require.NoError(t, err)
+
+	require.True(t, os.SameFile(expected, actual), "expected credential %q, got %q", expectedPath, actualPath)
 }
 
 func TestLoadContextsFromMultipleFilesPreservesLocalReferences(t *testing.T) {

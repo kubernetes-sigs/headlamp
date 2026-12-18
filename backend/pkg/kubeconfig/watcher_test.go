@@ -3536,9 +3536,7 @@ func TestReAddMissingFilesLoadsSplitContextOnceItsCredentialFileExists(t *testin
 	kubeconfig.ReAddMissingFiles(watcher, store, paths, kubeconfig.KubeConfig, nil)
 	loaded, err := store.GetContext("test-context")
 	require.NoError(t, err)
-	resolvedTokenPath, err := filepath.EvalSymlinks(tokenPath)
-	require.NoError(t, err)
-	require.Equal(t, resolvedTokenPath, loaded.AuthInfo.TokenFile)
+	requireSameKubeconfigCredentialFile(t, tokenPath, loaded.AuthInfo.TokenFile)
 }
 
 // kubeConfigRewrittenDuringSync starts rewriting the kubeconfig at path right
