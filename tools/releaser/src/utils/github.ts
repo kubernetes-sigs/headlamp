@@ -58,6 +58,7 @@ interface ReleaseAsset {
 /** Release metadata and the attached assets at the time of verification. */
 export interface GitHubRelease {
   id: number;
+  html_url: string;
   name: string | null;
   tag_name: string;
   draft: boolean;
@@ -1149,6 +1150,7 @@ export interface ReleaseWorkflowRun {
   name: string;
   runId: number;
   url: string;
+  onSuccess?: () => Promise<void>;
 }
 
 /** Include the accepted run URL if all status reads fail. */
@@ -1180,6 +1182,7 @@ export async function waitForWorkflows(runs: ReleaseWorkflowRun[]): Promise<void
       }
       console.log(chalk.green(`${run.name} succeeded: ${run.url}`));
       pending.delete(run);
+      await run.onSuccess?.();
     }
     if (pending.size) {
       console.log(`Waiting for ${[...pending].map(run => run.name).join(', ')}...`);

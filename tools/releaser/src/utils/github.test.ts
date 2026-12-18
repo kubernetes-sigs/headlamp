@@ -182,6 +182,7 @@ describe('release asset readiness', () => {
     const version = '0.47.0-rc.1';
     const release = {
       id: 1, tag_name: `v${version}`, name: `headlamp-${version}`, draft: true,
+      html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-1',
       prerelease: true, created_at: '', published_at: null,
       assets: [...requiredReleaseAssetNames(version), `Headlamp-${version}-win-x64.msi`]
         .map((name, id) => ({ id, name, size: 1, state: 'uploaded', browser_download_url: '', content_type: '' }))
@@ -211,6 +212,7 @@ describe('release asset readiness', () => {
         id: 1,
         name: 'headlamp-0.47.0-rc.1',
         tag_name: '',
+        html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-2',
         draft: true,
         prerelease: true,
         created_at: '',

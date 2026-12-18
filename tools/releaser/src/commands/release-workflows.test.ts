@@ -79,7 +79,7 @@ test('invalid inputs and declined confirmations never dispatch a release workflo
 
 function mockPreparation(t: TestContext, failedRun?: number) {
   mockToken(t);
-  t.mock.method(console, 'log', () => {});
+  const log = t.mock.method(console, 'log', () => {});
   t.mock.method(timers, 'setTimeout', async () => {});
   const dispatched: string[] = [];
   const completed = new Set<number>();
@@ -88,11 +88,16 @@ function mockPreparation(t: TestContext, failedRun?: number) {
   const branch = `hl-rc-${version}`;
   const release = {
     id: 42, name: `headlamp-${version}`, tag_name: `v${version}`, draft: true, prerelease: true,
+    html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-abc123',
     assets: requiredReleaseAssetNames(version).map(name => ({ name, state: 'uploaded', size: 1 }))
   };
+  const initialDraft = { ...release, assets: [] };
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
-    if (path.endsWith('/releases')) return Response.json(completed.has(105) ? [release] : []);
+    if (path.endsWith('/releases')) {
+      if (completed.has(105)) return Response.json([release]);
+      return Response.json(completed.has(104) ? [initialDraft] : []);
+    }
     if (path.endsWith(`/commits/${branch}`)) return Response.json({ sha: 'tested' });
     if (path.endsWith('/dispatches')) {
       const { ref, inputs } = JSON.parse(String(init.body));
@@ -117,7 +122,7 @@ function mockPreparation(t: TestContext, failedRun?: number) {
     const count = (polls.get(id) ?? 0) + 1;
     polls.set(id, count);
     // Builds have an additional source-commit lookup immediately after dispatch.
-    const done = count >= (id <= 103 ? 3 : 2);
+    const done = id === 104 || count >= (id <= 103 ? 3 : 2);
     if (done) completed.add(id);
     return Response.json({
       id, head_sha: 'tested', html_url: `https://example.org/${id}`,
@@ -125,7 +130,7 @@ function mockPreparation(t: TestContext, failedRun?: number) {
       conclusion: done ? (id === failedRun ? 'failure' : 'success') : null
     });
   });
-  return { version, dispatched, completed, release };
+  return { version, dispatched, completed, release, initialDraft, log };
 }
 
 test('prepare waits for all builds and the draft, uploads only build IDs and waits for upload', async t => {
@@ -136,6 +141,32 @@ test('prepare waits for all builds and the draft, uploads only build IDs and wai
     'draft-release.yml', 'push-release-assets.yml'
   ]);
   assert.ok(completed.has(105));
+});
+
+test('prepare prints the GitHub draft URL immediately after draft success while builds are running', async t => {
+  const { version, release, log } = mockPreparation(t);
+  await run('prepare', version, '--force');
+  const messages = log.mock.calls.map(call => String(call.arguments[0]));
+  const success = messages.findIndex(line => line.includes('Create Release Draft succeeded:'));
+  assert.ok(success >= 0);
+  assert.ok(messages[success + 1].includes(`Draft release: ${release.html_url}`));
+  assert.equal(messages.filter(line => line.includes(release.html_url)).length, 1);
+  assert.ok(messages.findIndex(line => line.includes('Windows succeeded:')) > success + 1);
+});
+
+test('prepare waits for the verified link if the initial lookup only matches by name', async t => {
+  const { version, release, initialDraft, log } = mockPreparation(t);
+  initialDraft.name = version;
+  initialDraft.tag_name = 'v0.46.0';
+  initialDraft.html_url = 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-other';
+  const warn = t.mock.method(console, 'warn', () => {});
+  await run('prepare', version, '--force');
+  const messages = log.mock.calls.map(call => String(call.arguments[0]));
+  assert.ok(warn.mock.callCount() > 0);
+  assert.ok(!messages.some(line => line.includes(initialDraft.html_url)));
+  const uploaded = messages.findIndex(line => line.includes('Upload Release Assets succeeded:'));
+  assert.ok(uploaded >= 0);
+  assert.ok(messages.findIndex(line => line.includes(release.html_url)) > uploaded);
 });
 
 test('prepare rejects an incomplete draft even after all five workflows succeed', async t => {
@@ -219,9 +250,9 @@ test('prepare does not dispatch builds for an existing draft', async t => {
   mockToken(t);
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     assert.ok(new URL(url).pathname.endsWith('/releases'));
-    return Response.json([{ tag_name: 'v0.47.0', draft: true }]);
+    return Response.json([{ tag_name: 'v0.47.0', draft: true, html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-abc' }]);
   });
-  await assert.rejects(run('prepare', '0.47.0', '--force'), /Draft release v0\.47\.0 already exists on kubernetes-sigs\/headlamp/);
+  await assert.rejects(run('prepare', '0.47.0', '--force'), /Draft release v0\.47\.0 already exists on kubernetes-sigs\/headlamp: .*untagged-abc/);
 });
 
 test('prepare rejects an owner/name passed as --remote before any GitHub calls', async t => {

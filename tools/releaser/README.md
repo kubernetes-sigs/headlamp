@@ -260,7 +260,10 @@ For a fork, set `GITHUB_REPOSITORY=owner/name` in the command environment
 to select the repository without requesting a push.
 The desktop workflows run on that branch; draft creation and upload run
 from `main`. `--force` skips the confirmation, not the success checks.
-The command polls every 30 seconds and waits up to six hours per stage.
+When **Create Release Draft** succeeds, the CLI prints the Actions run URL
+followed by a direct link to the draft. You can edit the release notes
+while the desktop builds finish. The command polls every 30 seconds and
+waits up to six hours per stage.
 The releaser retries transient GitHub reads up to three times with
 exponential backoff. It respects rate-limit delays of up to one minute
 and stops rather than retrying sooner if GitHub requires a longer wait.

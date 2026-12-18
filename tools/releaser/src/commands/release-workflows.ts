@@ -95,6 +95,22 @@ export function selectReleaseRemote(command: Command): void {
   }
 }
 
+/** GitHub assigns drafts an untagged URL that cannot be derived from the version. */
+async function showDraftLink(version: string): Promise<boolean> {
+  try {
+    const release = await getRelease(version);
+    if (release?.draft && release.tag_name === `v${version}` && release.html_url) {
+      console.log(chalk.cyan(`Draft release: ${release.html_url}`));
+      return true;
+    }
+    console.warn(`GitHub has not returned a draft link for v${version} on ${repository()} yet.`);
+  } catch (error) {
+    // A display-only lookup must not strand builds that GitHub already accepted.
+    console.warn(`Could not read the draft link for v${version}: ${String(error)}. Continuing to monitor builds.`);
+  }
+  return false;
+}
+
 /**
  * Build on hl-rc-<version> and create the draft on main. Wait for all four
  * runs before uploading on main, then wait for upload and check the draft.
@@ -110,13 +126,17 @@ async function prepare(version: string, options: { force: boolean; remote?: stri
   const existing = await getRelease(version);
   if (existing) {
     const status = existing.draft ? 'Draft release' : 'Published release';
-    const recovery = existing.draft ? ' Use the individual build and upload commands for this draft.' : '';
-    throw new Error(`${status} v${version} already exists on ${repository()}.${recovery}`);
+    const recovery = existing.draft ? '\nUse the individual build and upload commands for this draft.' : '';
+    throw new Error(`${status} v${version} already exists on ${repository()}: ${existing.html_url}${recovery}`);
   }
 
   const pushed = options.remote === undefined ? undefined : pushReleaseBranch(version, options.remote);
   const builds = await triggerBuildWorkflows(branch, 'all', pushed);
   const draft = await dispatchMain(draftWorkflow(version));
+  let linkShown = false;
+  draft.onSuccess = async () => {
+    linkShown = await showDraftLink(version);
+  };
   await waitForWorkflows([...builds, draft]);
 
   const runIds = builds.map(run => run.runId).join(',');
@@ -126,6 +146,7 @@ async function prepare(version: string, options: { force: boolean; remote?: stri
   if (!release) throw new Error(`Release v${version} was not found after upload.`);
   const error = releaseDraftError(version, release, await checkArtifactsForRelease(release));
   if (error) throw new Error(error);
+  if (!linkShown) console.log(chalk.cyan(`Draft release: ${release.html_url}`));
   console.log(chalk.green(`Draft v${version} is ready for testing. Review the release notes and test the downloads before tagging.`));
 }
 

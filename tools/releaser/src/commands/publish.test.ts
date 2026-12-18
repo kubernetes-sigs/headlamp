@@ -139,6 +139,7 @@ describe('release draft validation', () => {
       ];
       const release: GitHubRelease = {
         id: 9, name: `headlamp-${version}`, tag_name: `v${version}`, draft: true,
+        html_url: `https://github.com/${repo}/releases/tag/untagged-9`,
         prerelease: true, created_at: '', published_at: null,
         assets: names.map((name, id) => ({
           id, name, size: 100, state: 'uploaded', content_type: 'application/octet-stream',
@@ -271,6 +272,7 @@ describe('release draft validation', () => {
       t.mock.method(console, 'error', () => {});
       const draft = {
         id: 42, name: '1.2.3', tag_name: 'v1.2.3', prerelease: false, draft: true,
+        html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-42',
         created_at: '', published_at: null,
         assets: [{id: 7, name: 'app.dmg', digest: 'sha256:abc', size: 1, state: 'uploaded',
           content_type: '', browser_download_url: ''}]
@@ -310,6 +312,7 @@ describe('release draft validation', () => {
       });
       const stable = (id: number, version: string) => ({
         id, tag_name: `v${version}`, name: version, prerelease: false, draft: true,
+        html_url: `https://github.com/kubernetes-sigs/headlamp/releases/tag/untagged-${id}`,
         assets: [], created_at: '', published_at: null
       });
       const drafts = [stable(1, '0.47.0'), stable(2, '0.46.1')];
