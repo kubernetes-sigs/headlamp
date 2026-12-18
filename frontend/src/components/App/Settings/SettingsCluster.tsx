@@ -42,7 +42,7 @@ import {
   retainPreparedClusterConnection,
 } from '../../../lib/preparedClusterConnection';
 import { setConfig } from '../../../redux/configSlice';
-import { HeadlampEventType, useEventCallback } from '../../../redux/headlampEventSlice';
+import { eventAction, HeadlampEventType } from '../../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../../redux/hooks';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import ConfirmButton from '../../common/ConfirmButton';
@@ -82,13 +82,13 @@ export default function SettingsCluster() {
   const canRename = !!statelessCluster || (metadata?.canRename ?? !!metadata?.origin?.kubeconfig);
 
   const [clusterSettings, setClusterSettings] = useClusterSettings(cluster);
-  const settingsCluster = React.useRef(cluster);
+  const [settingsCluster, setSettingsCluster] = React.useState(cluster);
   React.useLayoutEffect(() => {
-    settingsCluster.current = cluster;
+    setSettingsCluster(cluster);
   }, [cluster]);
   // useClusterSettings refreshes in a layout effect; never pair its old state with a new URL target.
   const allowedNamespacesSelector =
-    (settingsCluster.current === cluster
+    (settingsCluster === cluster
       ? clusterSettings.allowedNamespacesSelector
       : loadClusterSettings(cluster).allowedNamespacesSelector) || '';
 
@@ -103,15 +103,13 @@ export default function SettingsCluster() {
   const history = useHistory();
   const dispatch = useDispatch();
   const { enqueueSnackbar } = useSnackbar();
-  const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.CLUSTER_SETTINGS_VIEW);
 
   React.useEffect(() => {
     if (!cluster) {
       return;
     }
-    dispatchHeadlampEvent({ cluster });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cluster]);
+    dispatch(eventAction({ type: HeadlampEventType.CLUSTER_SETTINGS_VIEW, data: { cluster } }));
+  }, [cluster, dispatch]);
 
   const removeCluster = () => {
     enqueueConfigOperation(async () => {
