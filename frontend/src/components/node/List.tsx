@@ -54,17 +54,17 @@ export function filterNode(node: Node, search: string) {
  * whenever they change.
  */
 const NodeMetricsContext = createContext<{
-  nodeMetrics: KubeMetrics[] | null;
+  metricsByName: ReadonlyMap<string, KubeMetrics[]>;
   noMetrics: boolean;
-}>({ nodeMetrics: null, noMetrics: false });
+}>({ metricsByName: new Map(), noMetrics: false });
 
 function NodeUsageBar({ node, resourceType }: { node: Node; resourceType: 'cpu' | 'memory' }) {
-  const { nodeMetrics, noMetrics } = useContext(NodeMetricsContext);
+  const { metricsByName, noMetrics } = useContext(NodeMetricsContext);
 
   return (
     <UsageBarChart
       node={node}
-      nodeMetrics={nodeMetrics}
+      nodeMetrics={metricsByName.get(node.getName()) ?? null}
       resourceType={resourceType}
       noMetrics={noMetrics}
     />
@@ -77,7 +77,18 @@ export default function NodeList() {
   const { t } = useTranslation(['glossary', 'translation']);
 
   const noMetrics = metricsError?.status === 404;
-  const metricsContext = useMemo(() => ({ nodeMetrics, noMetrics }), [nodeMetrics, noMetrics]);
+  const metricsByName = useMemo(() => {
+    const index = new Map<string, KubeMetrics[]>();
+    for (const sample of nodeMetrics ?? []) {
+      const name = sample.metadata.name;
+      // Preserve the first matching sample, as getResourceMetrics does.
+      if (!index.has(name)) {
+        index.set(name, [sample]);
+      }
+    }
+    return index;
+  }, [nodeMetrics]);
+  const metricsContext = useMemo(() => ({ metricsByName, noMetrics }), [metricsByName, noMetrics]);
 
   const hasNodePools = useMemo(() => {
     if (!items || items.length === 0) return false;
@@ -103,7 +114,11 @@ export default function NodeList() {
             gridTemplate: 'min-content',
             disableFiltering: true,
             getValue: node => {
-              const [used] = getResourceMetrics(node, nodeMetrics || [], 'cpu');
+              const [used] = getResourceMetrics(
+                node,
+                metricsByName.get(node.getName()) ?? [],
+                'cpu'
+              );
               return used;
             },
             render: node => <NodeUsageBar node={node} resourceType="cpu" />,
@@ -113,7 +128,11 @@ export default function NodeList() {
             label: t('Memory'),
             disableFiltering: true,
             getValue: node => {
-              const [used] = getResourceMetrics(node, nodeMetrics || [], 'memory');
+              const [used] = getResourceMetrics(
+                node,
+                metricsByName.get(node.getName()) ?? [],
+                'memory'
+              );
               return used;
             },
             render: node => <NodeUsageBar node={node} resourceType="memory" />,
