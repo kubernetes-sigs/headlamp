@@ -14,7 +14,6 @@ npm start
 ```
 
 The main code for the example plugin is in [src/index.tsx](src/index.tsx).
-The code for the plugin settings is in [src/settings.tsx](src/settings.tsx).
 
 See the documentation:
 
