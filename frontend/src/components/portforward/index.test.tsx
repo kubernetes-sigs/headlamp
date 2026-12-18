@@ -466,6 +466,33 @@ describe('PortForwardingList', () => {
     expect(mockListPortForward).toHaveBeenCalledTimes(2);
   });
 
+  it('auto-assigns a port when Local Port is cleared while restarting a stopped forward', async () => {
+    mockListPortForward.mockResolvedValue([makePortForward({ status: PORT_FORWARD_STOP_STATUS })]);
+    mockStartPortForward.mockResolvedValue(undefined);
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'translation|Start' }));
+    fireEvent.change(screen.getByLabelText('translation|Local Port'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
+
+    await waitFor(() =>
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        '80',
+        '',
+        '',
+        undefined,
+        'localhost',
+        'pf-1'
+      )
+    );
+  });
+
   it('can cancel restarting a forward without making a start request', async () => {
     mockListPortForward.mockResolvedValue([makePortForward({ status: PORT_FORWARD_STOP_STATUS })]);
     renderList();
