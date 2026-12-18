@@ -137,6 +137,9 @@ export default function ErrorComponent(props: ErrorComponentProps) {
     href: window.desktopApi ? '#' : '/',
     underline: 'always' as const,
   };
+  const useHeadingMessage = typeof message === 'string' || typeof message === 'number';
+  const hasMessage =
+    message !== null && message !== undefined && message !== '' && typeof message !== 'boolean';
 
   return (
     <Grid
@@ -157,15 +160,21 @@ export default function ErrorComponent(props: ErrorComponentProps) {
           title
         )}
         {withTypography ? (
-          <Typography variant="h2" sx={{ fontSize: '1.25rem', lineHeight: 3.6, fontWeight: 500 }}>
-            {!!message ? (
-              message
-            ) : (
+          hasMessage ? (
+            <Typography
+              variant="h2"
+              component={useHeadingMessage ? 'h2' : 'div'}
+              sx={{ fontSize: '1.25rem', lineHeight: 3.6, fontWeight: 500 }}
+            >
+              {message}
+            </Typography>
+          ) : (
+            <Typography variant="h2" sx={{ fontSize: '1.25rem', lineHeight: 3.6, fontWeight: 500 }}>
               <Trans t={t}>
                 Head back <Link {...homeLinkProps}>home</Link>.
               </Trans>
-            )}
-          </Typography>
+            </Typography>
+          )
         ) : (
           message
         )}
