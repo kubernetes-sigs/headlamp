@@ -623,7 +623,7 @@ func handlePodCheck(
 }
 
 // resolveServicePod queries the EndpointSlice API for the given service and
-// returns the name and namespace of the first ready pod backing the service.
+// returns the name and namespace of the first ready, non-terminating pod backing the service.
 func resolveServicePod(
 	clientset kubernetes.Interface, serviceNamespace, serviceName string,
 ) (podName string, podNamespace string, err error) {
@@ -640,6 +640,11 @@ func resolveServicePod(
 		for j := range slices.Items[i].Endpoints {
 			ep := &slices.Items[i].Endpoints[j]
 			if ep.Conditions.Ready != nil && !*ep.Conditions.Ready {
+				continue
+			}
+
+			// Services with publishNotReadyAddresses can mark terminating endpoints ready.
+			if ep.Conditions.Terminating != nil && *ep.Conditions.Terminating {
 				continue
 			}
 
