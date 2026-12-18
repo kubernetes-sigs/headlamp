@@ -33,11 +33,26 @@ describe('runListPluginsCommand', () => {
     const exitCode = runListPluginsCommand(resourcesPath, execute, writeOutput, reportError);
 
     expect(exitCode).toBe(0);
-    expect(execute).toHaveBeenCalledWith(path.join(resourcesPath, 'headlamp-server'), [
-      'list-plugins',
-    ]);
+    expect(execute).toHaveBeenCalledWith(
+      path.join(resourcesPath, 'headlamp-server'),
+      ['list-plugins'],
+      expect.anything()
+    );
     expect(writeOutput).toHaveBeenCalledWith(output);
     expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('lists the shipped plugins bundled with the app', () => {
+    const execute = vi.fn(() => Buffer.from(''));
+    const resourcesPath = path.join('resources with spaces');
+
+    runListPluginsCommand(resourcesPath, execute, vi.fn(), vi.fn());
+
+    expect(execute).toHaveBeenCalledWith(expect.any(String), ['list-plugins'], {
+      env: expect.objectContaining({
+        HEADLAMP_STATIC_PLUGINS_DIR: path.join(resourcesPath, '.plugins'),
+      }),
+    });
   });
 
   it('reports execution errors and fails', () => {
@@ -63,9 +78,11 @@ describe('runListPluginsCommand', () => {
     const exitCode = runListPluginsCommand('resources');
 
     expect(exitCode).toBe(0);
-    expect(execFileSync).toHaveBeenCalledWith(path.join('resources', 'headlamp-server'), [
-      'list-plugins',
-    ]);
+    expect(execFileSync).toHaveBeenCalledWith(
+      path.join('resources', 'headlamp-server'),
+      ['list-plugins'],
+      expect.anything()
+    );
     expect(write).toHaveBeenCalledWith(output);
     write.mockRestore();
   });
