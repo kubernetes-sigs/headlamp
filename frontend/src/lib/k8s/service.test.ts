@@ -77,21 +77,21 @@ describe('Service class', () => {
       expect(addresses).toContain('203.0.113.1');
     });
 
-    it('prefers hostname over ip in load balancer ingress', () => {
+    it('prefers ip over hostname in load balancer ingress, like kubectl', () => {
       const data = JSON.parse(JSON.stringify(mockServiceData));
       data.status = {
         loadBalancer: { ingress: [{ hostname: 'example.com', ip: '192.0.2.1' }] },
       };
       const service = new Service(data);
-      expect(service.getExternalAddresses()).toContain('example.com');
-      expect(service.getExternalAddresses()).not.toContain('192.0.2.1');
+      expect(service.getExternalAddresses()).toContain('192.0.2.1');
+      expect(service.getExternalAddresses()).not.toContain('example.com');
     });
 
-    it('falls back to ip when hostname is missing', () => {
+    it('falls back to hostname when ip is missing', () => {
       const data = JSON.parse(JSON.stringify(mockServiceData));
-      data.status = { loadBalancer: { ingress: [{ ip: '192.0.2.1' }] } };
+      data.status = { loadBalancer: { ingress: [{ hostname: 'example.com' }] } };
       const service = new Service(data);
-      expect(service.getExternalAddresses()).toContain('192.0.2.1');
+      expect(service.getExternalAddresses()).toContain('example.com');
     });
 
     it('deduplicates addresses from ingress and externalIPs', () => {
