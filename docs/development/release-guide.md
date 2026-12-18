@@ -63,10 +63,11 @@ push URLs all match. If multiple remotes match, add `--remote <name>`.
 releaser prepare X.Y.Z --repo kubernetes-sigs/headlamp
 ```
 
-This also runs steps 6 and 8, waiting for the draft and all desktop builds
-before uploading the signed assets. Complete the release notes in step 4,
-test the draft downloads in step 7 and proceed to step 9. Do not repeat
-the build or upload unless you need to repair the draft.
+This also runs steps 6 and 8. Once the draft exists, `prepare` uploads
+successful builds as they finish. You can complete the notes in step 4
+and test each platform in step 7 as soon as its upload succeeds. If a
+build fails, the other platforms still upload, but the draft is incomplete.
+Repair missing builds and verify the complete draft before step 9.
 
 To run the steps separately, use `releaser draft X.Y.Z` and follow the printed workflow URL until it
 succeeds. Alternatively, run **Create Release Draft** from `main` in

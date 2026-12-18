@@ -112,8 +112,8 @@ async function showDraftLink(version: string): Promise<boolean> {
 }
 
 /**
- * Build on hl-rc-<version> and create the draft on main. Wait for all four
- * runs before uploading on main, then wait for upload and check the draft.
+ * Upload successful builds as soon as the draft exists. Only one upload
+ * at a time may replace the draft's shared checksums and provenance.
  * --force only skips the prompt; it never replaces an existing release.
  */
 async function prepare(version: string, options: { force: boolean; remote?: string }): Promise<void> {
@@ -133,15 +133,26 @@ async function prepare(version: string, options: { force: boolean; remote?: stri
   const pushed = options.remote === undefined ? undefined : pushReleaseBranch(version, options.remote);
   const builds = await triggerBuildWorkflows(branch, 'all', pushed);
   const draft = await dispatchMain(draftWorkflow(version));
-  let linkShown = false;
-  draft.onSuccess = async () => {
-    linkShown = await showDraftLink(version);
-  };
-  await waitForWorkflows([...builds, draft]);
+  const remaining = new Set(builds.map(build => ({ ...build, deferFailure: true })));
+  let linkShown: boolean | undefined;
+  let upload: ReleaseWorkflowRun | undefined;
+  await waitForWorkflows([...remaining, draft], async succeeded => {
+    if (!succeeded.has(draft.runId)) return;
+    if (linkShown === undefined) linkShown = await showDraftLink(version);
+    if (upload && !succeeded.has(upload.runId)) return;
 
-  const runIds = builds.map(run => run.runId).join(',');
-  const upload = await dispatchMain(uploadWorkflow(version, runIds));
-  await waitForWorkflows([upload]);
+    const ready = [...remaining].filter(build => succeeded.has(build.runId));
+    if (!ready.length) return;
+    const runIds = ready.map(build => build.runId).join(',');
+    const platforms = ready.map(build => build.name).join(', ');
+    upload = await dispatchMain({
+      ...uploadWorkflow(version, runIds),
+      name: `Upload ${platforms} assets`
+    });
+    for (const build of ready) remaining.delete(build);
+    return upload;
+  });
+
   const release = await getRelease(version);
   if (!release) throw new Error(`Release v${version} was not found after upload.`);
   const error = releaseDraftError(version, release, await checkArtifactsForRelease(release));
@@ -153,7 +164,7 @@ async function prepare(version: string, options: { force: boolean; remote?: stri
 /** Register the blocking prepare command and the dispatch-only draft and upload commands. */
 export function registerReleaseWorkflows(program: Command): void {
   program.command('prepare')
-    .description('Build all desktop apps from hl-rc-<version>, create the draft and wait for asset upload')
+    .description('Create the draft and upload desktop builds from hl-rc-<version> as they finish')
     .argument('<release-version>', 'App version (e.g. 0.47.0-rc.1)', parseVersion)
     .option('--remote <name>', 'Push the release branch before building (auto-selected with --repo)')
     .option('--force', 'Skip confirmation prompt', false)

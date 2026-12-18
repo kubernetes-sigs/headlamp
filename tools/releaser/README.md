@@ -44,10 +44,10 @@ command stops. `--force` never bypasses these checks.
 ## Typical Release Workflow
 
 Use `releaser prepare <version> --repo kubernetes-sigs/headlamp` to push
-the release branch and prepare the draft. It builds Windows,
-macOS and Linux, creates the draft, waits for all four workflows to succeed,
-then uploads and signs the assets from those exact build runs. It waits for
-the upload to finish, checks the draft identity and all required files, and
+the release branch and prepare the draft. It starts Windows, macOS and Linux
+builds and creates the draft. Once the draft exists, each successful build
+can be uploaded and tested without waiting for the other platforms.
+The command checks the complete set of files after the last upload and
 **leaves the release as a draft**.
 
 ```bash
@@ -57,9 +57,9 @@ export GITHUB_TOKEN=your-token-here
 releaser start 0.42.0
 
 # 2. Push hl-rc-0.42.0 to upstream, build the Windows, macOS and Linux
-#    apps from that branch and create the GitHub draft. Once all four
-#    workflows succeed, upload those builds, sign the checksums and
-#    check that the draft is complete.
+#    apps from that branch and create the GitHub draft. Upload builds
+#    as they finish, sign each updated checksum manifest and verify
+#    the completed draft.
 releaser prepare 0.42.0 --repo kubernetes-sigs/headlamp
 
 # 3. Review the draft notes, download and test its apps, and check the files.
@@ -264,7 +264,13 @@ from `main`. `--force` skips the confirmation, not the success checks.
 When **Create Release Draft** succeeds, the CLI prints the Actions run URL
 followed by a direct link to the draft. You can edit the release notes
 while the desktop builds finish. The command polls every 30 seconds and
-waits up to six hours per stage.
+allows up to six hours per workflow run.
+
+`prepare` uploads ready platforms together, using only their exact build
+run IDs. While one upload updates the shared checksums, signature and
+provenance, the CLI keeps watching the other builds. The next upload
+includes only newly completed platforms. Wait for the corresponding
+upload to succeed before testing a platform's downloads.
 The releaser retries transient GitHub reads up to three times with
 exponential backoff. It respects rate-limit delays of up to one minute
 and stops rather than retrying sooner if GitHub requires a longer wait.
@@ -272,8 +278,11 @@ Workflow dispatches are never automatically resubmitted.
 If monitoring stops, check the printed run URLs before starting another build.
 It never creates a tag or publishes a release.
 
-If a run fails, is cancelled, or times out, inspect the reported runs in
-Actions. Stopping the CLI does not cancel already dispatched workflows.
+If a platform build fails or is cancelled, the other platforms still
+upload. The command then exits with an error instead of declaring the
+draft ready. Draft creation or upload failures stop further uploads.
+Inspect the reported runs in Actions before retrying. Stopping the CLI
+does not cancel already dispatched workflows.
 `prepare` refuses an existing release. For an existing draft, retry just
 the affected builds with `releaser ci app` and use `releaser upload` with
 the successful IDs. If no draft was created, use `releaser draft` first.
@@ -467,8 +476,9 @@ npm run test:integration
 ```
 
 The suite in `test/` runs the YAML steps against temporary workspaces,
-local Git remotes and simulated external services. The upload scenario
-passes fixture artifacts through staging, checksum generation, the uploader
-and `ci verify-assets` without publishing anything. Node measures the
+local Git remotes and simulated external services. The upload scenarios
+exercise staging, checksum generation, the uploader and `ci verify-assets`,
+including a Windows-only upload followed by macOS and Linux on a clean
+runner, without publishing anything. Node measures the
 compiled workflow helpers separately from unit tests. CI requires at
 least 95% line and function coverage and 90% branch coverage in this suite.

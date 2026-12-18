@@ -555,10 +555,11 @@ class ReleaseProvenanceTests(unittest.TestCase):
     def test_builds_to_signed_draft_round_trip(self):
         self.signed_draft("kubernetes-sigs/headlamp")
 
-    def test_fork_builds_to_signed_draft_without_upstream_access(self):
-        self.signed_draft("example-org/headlamp")
+    def test_fork_uploads_windows_first_then_preserves_it_when_mac_and_linux_finish(self):
+        self.assets.clear()
+        self.signed_draft("example-org/headlamp", ("2", "1,3"))
 
-    def signed_draft(self, repository):
+    def signed_draft(self, repository, batches=("1,2,3",)):
         """Exercise the real uploader and verify-assets CLI, using only local GitHub fixtures."""
         uploader = ROOT / "app/scripts/push-release-assets"
         self.assertTrue((uploader / "node_modules/octokit").exists(), "Install uploader dependencies first")
@@ -593,12 +594,12 @@ class ReleaseProvenanceTests(unittest.TestCase):
 
         github_env = self.root / "env"
         preload = Path(__file__).resolve().parent / "fixtures/release-api.mjs"
-        env = {
+        base_env = {
             **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
             "GITHUB_ENV": str(github_env), "GITHUB_REPOSITORY": repository,
             "EXPECTED_REPOSITORY": repository, "GITHUB_ACTIONS": "true",
             "GITHUB_TOKEN": "test", "NODE_OPTIONS": f"--import={preload.as_uri()}",
-            "RELEASE_NAME": "1.2.3", "RUN_IDS": "1,2,3", "FORCE": "false",
+            "RELEASE_NAME": "1.2.3", "FORCE": "false",
         }
 
         def execute(step, success=True):
@@ -610,36 +611,52 @@ class ReleaseProvenanceTests(unittest.TestCase):
             return result.stdout + result.stderr
 
         if repository == "kubernetes-sigs/headlamp":
+            env = {**base_env, "RUN_IDS": batches[0]}
             jobs = self.root / "successful-jobs"
             jobs.write_text("verify-notarization (x86)\n")
             self.assertIn("notarization", execute("Validate source build runs", success=False))
             self.assertFalse(github_env.exists())
             jobs.write_text("verify-notarization (x86)\nverify-notarization (arm64)\n")
-        for step in (
-            "Validate source build runs", "Download artifacts from workflow runs",
-            "Prepare artifacts for upload", "Collect build provenance", "Verify build provenance",
-            "Upload assets to release", "Download checksums.txt",
-            "Sign checksums.txt with cosign (keyless)", "Upload signature and provenance to release",
-            "Verify signature and provenance were attached",
-        ):
-            diagnostics = execute(step)
-            if step == "Upload assets to release":
-                self.assertIn("Confirmed upload of checksums.txt by SHA-256", diagnostics)
-                (self.root / "delay-manifest").touch()
+        uploaded = {}
+        for index, ids in enumerate(batches):
+            if index:
+                # A new Actions runner sees the previous draft, but no prior build files.
+                for folder in ("artifacts", "flattened-artifacts", "provenance", "temp-checksums"):
+                    (self.root / folder).rename(self.root / f"previous-{index}-{folder}")
+                github_env.unlink()
+            env = {**base_env, "RUN_IDS": ids}
+            for step in (
+                "Validate source build runs", "Download artifacts from workflow runs",
+                "Prepare artifacts for upload", "Collect build provenance", "Verify build provenance",
+                "Upload assets to release", "Download checksums.txt",
+                "Sign checksums.txt with cosign (keyless)", "Upload signature and provenance to release",
+                "Verify signature and provenance were attached",
+            ):
+                diagnostics = execute(step)
+                if step == "Upload assets to release":
+                    self.assertIn("Confirmed upload of checksums.txt by SHA-256", diagnostics)
+                    (self.root / "delay-manifest").touch()
+
+            for run_id in ids.split(","):
+                platform = list(payloads)[int(run_id) - 1]
+                uploaded[payloads[platform]] = platform.encode()
+            attached = {item["name"]: (self.root / "remote" / str(item["id"])).read_bytes()
+                        for item in json.loads((self.root / "assets.json").read_text())}
+            self.assertEqual(set(attached), set(uploaded) | {
+                "checksums.txt", "checksums.txt.sigstore.json", "headlamp-1.2.3.intoto.jsonl"
+            })
+            expected = sorted(f"{digest(data)}  {name}" for name, data in uploaded.items())
+            self.assertEqual(sorted(attached["checksums.txt"].decode().splitlines()), expected)
+            self.assertEqual(attached["checksums.txt.sigstore.json"].decode(), digest(attached["checksums.txt"]))
+            self.assertEqual(len(attached["headlamp-1.2.3.intoto.jsonl"].splitlines()), len(uploaded))
 
         changes = (self.root / "changes").read_text().splitlines()
-        self.assertEqual(changes.count("upload checksums.txt"), 1)
-        self.assertEqual(changes[0], "delete checksums.txt.sigstore.json")
+        self.assertEqual(changes.count("upload checksums.txt"), len(batches))
+        if self.assets:
+            self.assertEqual(changes[0], "delete checksums.txt.sigstore.json")
+        for name in payloads.values():
+            self.assertEqual(changes.count(f"upload {name}"), 1)
         self.assertEqual(changes[-2:], ["upload headlamp-1.2.3.intoto.jsonl", "upload checksums.txt.sigstore.json"])
-        attached = {item["name"]: (self.root / "remote" / str(item["id"])).read_bytes()
-                    for item in json.loads((self.root / "assets.json").read_text())}
-        self.assertEqual(set(attached), set(payloads.values()) | {
-            "checksums.txt", "checksums.txt.sigstore.json", "headlamp-1.2.3.intoto.jsonl"
-        })
-        expected = sorted(f"{digest(data.encode())}  {name}" for data, name in payloads.items())
-        self.assertEqual(sorted(attached["checksums.txt"].decode().splitlines()), expected)
-        self.assertEqual(attached["checksums.txt.sigstore.json"].decode(), digest(attached["checksums.txt"]))
-        self.assertEqual(len(attached["headlamp-1.2.3.intoto.jsonl"].splitlines()), 3)
 
     def test_ambiguous_manifest_is_not_signed(self):
         self.add_asset("checksums.txt", b"another manifest")

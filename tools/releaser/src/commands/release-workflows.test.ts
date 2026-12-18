@@ -77,11 +77,12 @@ test('invalid inputs and declined confirmations never dispatch a release workflo
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-function mockPreparation(t: TestContext, failedRun?: number) {
+function mockPreparation(t: TestContext, failedRun?: number, finishAfter: Record<number, number> = {}) {
   mockToken(t);
   const log = t.mock.method(console, 'log', () => {});
   t.mock.method(timers, 'setTimeout', async () => {});
   const dispatched: string[] = [];
+  const uploads: { ids: string; completed: Set<number> }[] = [];
   const completed = new Set<number>();
   const polls = new Map<number, number>();
   const version = '0.47.0-rc.1';
@@ -112,17 +113,20 @@ function mockPreparation(t: TestContext, failedRun?: number) {
       } else {
         assert.equal(workflow, 'push-release-assets.yml');
         assert.equal(ref, 'main');
-        assert.deepEqual(completed, new Set([101, 102, 103, 104]));
-        assert.deepEqual(inputs, { release_name: version, run_ids: '101,102,103' });
+        assert.equal(inputs.release_name, version);
+        assert.ok(completed.has(104), 'Cannot upload before the draft succeeds');
+        if (uploads.length) assert.ok(completed.has(104 + uploads.length), 'Uploads must not overlap');
+        uploads.push({ ids: inputs.run_ids, completed: new Set(completed) });
       }
       return Response.json({ workflow_run_id: 100 + dispatched.length });
     }
-    assert.match(path, /\/actions\/runs\/10[1-5]$/);
+    assert.match(path, /\/actions\/runs\/10[1-7]$/);
     const id = Number(path.split('/').pop());
     const count = (polls.get(id) ?? 0) + 1;
     polls.set(id, count);
     // Builds have an additional source-commit lookup immediately after dispatch.
-    const done = id === 104 || count >= (id <= 103 ? 3 : 2);
+    const poll = id <= 103 ? count - 1 : count;
+    const done = poll >= (finishAfter[id] ?? (id === 104 ? 1 : 2));
     if (done) completed.add(id);
     return Response.json({
       id, head_sha: 'tested', html_url: `https://example.org/${id}`,
@@ -130,17 +134,50 @@ function mockPreparation(t: TestContext, failedRun?: number) {
       conclusion: done ? (id === failedRun ? 'failure' : 'success') : null
     });
   });
-  return { version, dispatched, completed, release, initialDraft, log };
+  return { version, dispatched, completed, uploads, release, initialDraft, log };
 }
 
-test('prepare waits for all builds and the draft, uploads only build IDs and waits for upload', async t => {
-  const { version, dispatched, completed } = mockPreparation(t);
+test('prepare batches builds that finish in the same poll and waits for upload', async t => {
+  const { version, dispatched, completed, uploads } = mockPreparation(t);
   await run('prepare', version, '--force');
   assert.deepEqual(dispatched, [
     'app-artifacts-win.yml', 'app-artifacts-mac.yml', 'app-artifacts-linux.yml',
     'draft-release.yml', 'push-release-assets.yml'
   ]);
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101,102,103']);
   assert.ok(completed.has(105));
+});
+
+test('prepare uploads each available platform without waiting for slower builds', async t => {
+  const { version, uploads, completed, log } = mockPreparation(t, undefined, {
+    101: 1, 103: 3, 102: 6, 105: 1, 106: 1
+  });
+  await run('prepare', version, '--force');
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101', '103', '102']);
+  assert.deepEqual(uploads[0].completed, new Set([101, 104]));
+  assert.deepEqual(uploads[1].completed, new Set([101, 103, 104, 105]));
+  assert.ok(completed.has(107));
+  const messages = log.mock.calls.map(call => String(call.arguments[0]));
+  const last = messages.findIndex(line => line.includes('Upload Mac assets succeeded:'));
+  assert.ok(last >= 0 && messages.findIndex(line => line.includes('ready for testing')) > last);
+});
+
+test('prepare holds early builds for the draft and groups builds completed during an upload', async t => {
+  const { version, uploads, completed } = mockPreparation(t, undefined, {
+    101: 1, 104: 2, 102: 3, 103: 4, 105: 3
+  });
+  await run('prepare', version, '--force');
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101', '102,103']);
+  assert.deepEqual(uploads[0].completed, new Set([101, 104]));
+  assert.deepEqual(uploads[1].completed, new Set([101, 102, 103, 104, 105]));
+  assert.ok(completed.has(106));
+});
+
+test('prepare never submits another batch after a partial upload fails', async t => {
+  const { version, uploads, log } = mockPreparation(t, 105, { 101: 1, 102: 2, 103: 4 });
+  await assert.rejects(run('prepare', version, '--force'), /Upload Windows assets finished with failure: .*runs\/105/);
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101']);
+  assert.ok(!log.mock.calls.some(call => String(call.arguments[0]).includes('ready for testing')));
 });
 
 test('prepare prints the GitHub draft URL immediately after draft success while builds are running', async t => {
@@ -164,12 +201,12 @@ test('prepare waits for the verified link if the initial lookup only matches by 
   const messages = log.mock.calls.map(call => String(call.arguments[0]));
   assert.ok(warn.mock.callCount() > 0);
   assert.ok(!messages.some(line => line.includes(initialDraft.html_url)));
-  const uploaded = messages.findIndex(line => line.includes('Upload Release Assets succeeded:'));
+  const uploaded = messages.findIndex(line => line.includes('Upload Windows, Mac, Linux assets succeeded:'));
   assert.ok(uploaded >= 0);
   assert.ok(messages.findIndex(line => line.includes(release.html_url)) > uploaded);
 });
 
-test('prepare rejects an incomplete draft even after all five workflows succeed', async t => {
+test('prepare rejects an incomplete draft even after all workflows succeed', async t => {
   const { version, completed, release } = mockPreparation(t);
   const missing = `Headlamp-${version}-linux-arm64.tar.gz`;
   release.assets = release.assets.filter(asset => asset.name !== missing);
@@ -185,7 +222,15 @@ test('prepare rejects a release published during upload', async t => {
   await assert.rejects(run('prepare', version, '--force'), /not a draft/);
 });
 
-for (const [stage, id] of [['build', 102], ['draft', 104], ['upload', 105]] as const) {
+test('a failed Mac build does not block earlier Windows or later Linux uploads, but the draft is incomplete', async t => {
+  const { version, uploads, completed, log } = mockPreparation(t, 102, { 101: 1, 102: 2, 103: 4 });
+  await assert.rejects(run('prepare', version, '--force'), /Mac finished with failure: .*102/);
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101', '103']);
+  assert.ok(completed.has(106));
+  assert.ok(!log.mock.calls.some(call => String(call.arguments[0]).includes('ready for testing')));
+});
+
+for (const [stage, id] of [['draft', 104], ['upload', 105]] as const) {
   test(`prepare stops on ${stage} failure`, async t => {
     const { version, dispatched } = mockPreparation(t, id);
     await assert.rejects(run('prepare', version, '--force'), /finished with failure/);

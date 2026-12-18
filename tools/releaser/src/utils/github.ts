@@ -1150,7 +1150,8 @@ export interface ReleaseWorkflowRun {
   name: string;
   runId: number;
   url: string;
-  onSuccess?: () => Promise<void>;
+  /** Finish independent runs before reporting this failure. */
+  deferFailure?: boolean;
 }
 
 /** Include the accepted run URL if all status reads fail. */
@@ -1165,30 +1166,45 @@ async function readWorkflowRun(octokit: Octokit, runId: number) {
   }
 }
 
-/** Watch only the runs from this invocation; never substitute a newer run on the same ref. */
-export async function waitForWorkflows(runs: ReleaseWorkflowRun[]): Promise<void> {
+/** After each poll with new successes, optionally dispatch and watch one dependent run. */
+export async function waitForWorkflows(
+  runs: ReleaseWorkflowRun[],
+  nextRun?: (succeeded: ReadonlySet<number>) => Promise<ReleaseWorkflowRun | undefined>
+): Promise<void> {
   const octokit = getOctokit();
-  const pending = new Set(runs);
-  const deadline = Date.now() + 6 * 60 * 60 * 1000;
+  const timeout = 6 * 60 * 60 * 1000;
+  const pending = new Map(runs.map(run => [run, Date.now() + timeout]));
+  const succeeded = new Set<number>();
+  const failures: string[] = [];
   while (pending.size) {
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for ${[...pending].map(run => run.url).join(', ')}`);
-    }
-    for (const run of pending) {
+    const previous = succeeded.size;
+    for (const [run, deadline] of pending) {
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for ${[...pending.keys()].map(item => item.url).join(', ')}`);
+      }
       const data = await readWorkflowRun(octokit, run.runId);
       if (data.status !== 'completed') continue;
+      pending.delete(run);
       if (data.conclusion !== 'success') {
-        throw new Error(`${run.name} finished with ${data.conclusion}: ${run.url}`);
+        const failure = `${run.name} finished with ${data.conclusion}: ${run.url}`;
+        if (!run.deferFailure) throw new Error(failure);
+        console.warn(chalk.yellow(`${failure}. Continuing with the other platforms.`));
+        failures.push(failure);
+        continue;
       }
       console.log(chalk.green(`${run.name} succeeded: ${run.url}`));
-      pending.delete(run);
-      await run.onSuccess?.();
+      succeeded.add(run.runId);
+    }
+    if (nextRun && succeeded.size > previous) {
+      const next = await nextRun(succeeded);
+      if (next) pending.set(next, Date.now() + timeout);
     }
     if (pending.size) {
-      console.log(`Waiting for ${[...pending].map(run => run.name).join(', ')}...`);
+      console.log(`Waiting for ${[...pending.keys()].map(run => run.name).join(', ')}...`);
       await timers.setTimeout(30000);
     }
   }
+  if (failures.length) throw new Error(failures.join('\n'));
 }
 
 /**
