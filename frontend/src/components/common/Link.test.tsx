@@ -16,7 +16,7 @@
 
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createBrowserHistory, createHashHistory } from 'history';
+import { createBrowserHistory, createHashHistory, createMemoryHistory } from 'history';
 import React from 'react';
 import { MemoryRouter, Router } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,16 +25,26 @@ import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
 import Secret from '../../lib/k8s/secret';
 import { createClusterHistory } from '../../lib/router/clusterHistory';
+import { Activity } from '../activity/Activity';
 import Link from './Link';
 
+let mockDrawerMode: { isDetailDrawerEnabled: boolean; detailsDrawerLocation?: string } = {
+  isDetailDrawerEnabled: false,
+};
+
 vi.mock('../../redux/hooks', () => ({
-  useTypedSelector: () => false,
+  useTypedSelector: (selector: (state: any) => any) => selector({ drawerMode: mockDrawerMode }),
 }));
 vi.mock('../../lib/router/getRoute', () => ({
-  getRoute: (name: string) =>
-    name === 'settingsCluster' || name === 'settingsClusterHomeContext'
-      ? { path: '/settings/cluster', useClusterURL: false }
-      : undefined,
+  getRoute: (name: string) => {
+    if (name === 'settingsCluster' || name === 'settingsClusterHomeContext') {
+      return { path: '/settings/cluster', useClusterURL: false };
+    }
+    if (name === 'Pod') {
+      return { path: '/pods/:namespace/:name', useClusterURL: true };
+    }
+    return undefined;
+  },
 }));
 vi.mock('../../lib/k8s/api/v2/hooks', async importOriginal => ({
   ...(await importOriginal<typeof import('../../lib/k8s/api/v2/hooks')>()),
@@ -42,7 +52,11 @@ vi.mock('../../lib/k8s/api/v2/hooks', async importOriginal => ({
 }));
 
 const clients: QueryClient[] = [];
-afterEach(() => clients.splice(0).forEach(client => client.clear()));
+afterEach(() => {
+  clients.splice(0).forEach(client => client.clear());
+  mockDrawerMode = { isDetailDrawerEnabled: false };
+  vi.restoreAllMocks();
+});
 
 function renderSecretLink(dataCount?: number, cached = false, missingKind = false, active = false) {
   const client = new QueryClient();
@@ -275,4 +289,85 @@ describe('Secret detail cache when following a resource link', () => {
     expect(client.getQueryData(key)).toBe(full);
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   });
+});
+
+describe('drawer mode with search query parameters', () => {
+  it.each([
+    ['Window mode', true, { view: 'logs', container: 'worker' }],
+    ['Window mode with string search', true, '?view=logs&container=worker'],
+    ['Full page mode', false, { view: 'logs', container: 'worker' }],
+  ] as const)(
+    'navigates with log query parameters in %s instead of intercepting with a generic details drawer',
+    (_label, drawerEnabled, search) => {
+      mockDrawerMode = {
+        isDetailDrawerEnabled: drawerEnabled,
+        detailsDrawerLocation: 'window',
+      };
+      const launchSpy = vi.spyOn(Activity, 'launch').mockImplementation(() => {});
+      const history = createMemoryHistory({
+        initialEntries: ['/c/my-cluster/deployments/default/web'],
+      });
+
+      render(
+        <Router history={history}>
+          <Link
+            routeName="Pod"
+            params={{ namespace: 'default', name: 'web-abc' }}
+            activeCluster="my-cluster"
+            search={search}
+          >
+            web-abc
+          </Link>
+        </Router>
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: 'web-abc' }));
+
+      expect(launchSpy).not.toHaveBeenCalled();
+      expect(history.location.pathname).toBe('/c/my-cluster/pods/default/web-abc');
+      expect(Object.fromEntries(new URLSearchParams(history.location.search))).toEqual({
+        view: 'logs',
+        container: 'worker',
+      });
+    }
+  );
+
+  it.each([undefined, '', '?', {}] as const)(
+    'still opens ordinary Pod links in Window mode when search is %s',
+    search => {
+      mockDrawerMode = {
+        isDetailDrawerEnabled: true,
+        detailsDrawerLocation: 'window',
+      };
+      const launchSpy = vi.spyOn(Activity, 'launch').mockImplementation(() => {});
+      const history = createMemoryHistory({
+        initialEntries: ['/c/my-cluster/deployments/default/web'],
+      });
+
+      render(
+        <Router history={history}>
+          <Link
+            routeName="Pod"
+            params={{ namespace: 'default', name: 'web-abc' }}
+            activeCluster="my-cluster"
+            search={search}
+          >
+            web-abc
+          </Link>
+        </Router>
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: 'web-abc' }));
+
+      expect(launchSpy).toHaveBeenCalledOnce();
+      expect(launchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'details',
+          location: 'window',
+          cluster: 'my-cluster',
+        })
+      );
+      expect(history.location.pathname).toBe('/c/my-cluster/deployments/default/web');
+    }
+  );
 });

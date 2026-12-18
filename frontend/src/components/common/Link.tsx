@@ -225,8 +225,16 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
     props.kubeObject &&
     props.kubeObject._class().detailsRoute !== props.kubeObject._class().kind;
 
+  // Links with query parameters (e.g. ?view=logs&container=...) rely on router
+  // navigation so the destination view can read location.search; skip the drawer
+  // so those query parameters are preserved.
+  const hasSearch =
+    'search' in props &&
+    Boolean(props.search) &&
+    Array.from(new URLSearchParams(props.search).keys()).length > 0;
+
   const openDrawer =
-    drawerEnabled && !hasCustomDetailsRoute && canRenderDetails(kind)
+    drawerEnabled && !hasCustomDetailsRoute && !hasSearch && canRenderDetails(kind)
       ? () => {
           // Object information can be provided throught kubeObject or route parameters
           const name = 'kubeObject' in props ? props.kubeObject?.getName() : props.params?.name;
