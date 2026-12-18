@@ -179,9 +179,7 @@ function isFieldValid(field: FormField, value: any, resource: Record<string, any
           (p: any) =>
             p &&
             typeof p === 'object' &&
-            Number.isInteger(p.port) &&
-            p.port >= 1 &&
-            p.port <= 65535 &&
+            isValidServicePort(p.port) &&
             isValidTargetPort(p.targetPort)
         ) &&
         value.every((_p: unknown, index: number) => !servicePortNameProblem(value, index))
@@ -637,6 +635,11 @@ export interface ServicePortsTextFieldProps {
   showNodePort?: boolean;
 }
 
+/** A Service port must be an integer in Kubernetes's 1-65535 range. */
+function isValidServicePort(port: unknown): boolean {
+  return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 /** A Service targetPort is optional and can be a port name, but a number has to be 1-65535. */
 function isValidTargetPort(targetPort: unknown): boolean {
   return (
@@ -768,6 +771,12 @@ export function ServicePortsTextField(props: ServicePortsTextFieldProps) {
             type="number"
             value={port?.port ?? ''}
             onChange={event => updatePort(index, 'port', event.target.value)}
+            error={!isValidServicePort(port?.port)}
+            helperText={
+              isValidServicePort(port?.port)
+                ? undefined
+                : t('translation|Please enter a valid port number (1-65535).')
+            }
             inputProps={{ min: 1, max: 65535 }}
           />
           <FormTextField
