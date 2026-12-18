@@ -239,6 +239,45 @@ func TestDiscoverReviewErrorIsNotCached(t *testing.T) {
 	assert.Equal(t, []string{"a"}, result.Namespaces)
 }
 
+func TestDiscoverEvaluationErrorIsNotCached(t *testing.T) {
+	d := New()
+
+	var fail atomic.Bool
+	fail.Store(true)
+
+	user := fake.NewClientset()
+	user.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			attrs := review.Spec.ResourceAttributes
+
+			if attrs.Namespace == "" {
+				review.Status.Allowed = false
+
+				return true, review, nil
+			}
+
+			if fail.Load() {
+				review.Status.EvaluationError = "authorizer unavailable"
+
+				return true, review, nil
+			}
+
+			review.Status.Allowed = attrs.Namespace == "team-a" && attrs.Resource == "pods"
+
+			return true, review, nil
+		})
+
+	_, err := d.Discover(context.Background(), "k", namespaceLister("team-a"), user)
+	require.Error(t, err)
+
+	fail.Store(false)
+
+	result, err := d.Discover(context.Background(), "k", namespaceLister("team-a"), user)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"team-a"}, result.Namespaces)
+}
+
 func TestCacheKeyDoesNotContainToken(t *testing.T) {
 	key := CacheKey("cluster", "secret-token")
 
