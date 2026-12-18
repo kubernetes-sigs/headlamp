@@ -154,4 +154,21 @@ describe('ReplicaSetList column definitions and renderers', () => {
     const imagesCol = props.columns.find((c: any) => c.id === 'images');
     expect(imagesCol.getValue(replicaSet)).toBe('nginx:1.25, busybox:latest');
   });
+
+  it('joins multiple selector labels with ", " in getValue', () => {
+    render(<ReplicaSetList />);
+
+    const props = mockResourceListView.mock.calls[0][0];
+    const replicaSet = new ReplicaSet({
+      apiVersion: 'apps/v1',
+      kind: 'ReplicaSet',
+      metadata: { name: 'multi-label-replicaset', namespace: 'default' },
+      spec: {
+        selector: { matchLabels: { app: 'web', tier: 'front' } },
+      },
+    } as any);
+
+    const selectorCol = props.columns.find((c: any) => c.id === 'selector');
+    expect(selectorCol.getValue(replicaSet)).toBe('app=web, tier=front');
+  });
 });
