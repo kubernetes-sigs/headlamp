@@ -19,9 +19,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import ServiceDetails from './Details';
 
-const { mockDetailsGrid, mockPortForward } = vi.hoisted(() => ({
+const { mockDetailsGrid, mockPortForward, mockEndpointSlices } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
   mockPortForward: vi.fn(),
+  mockEndpointSlices: vi.fn((): any[] => []),
 }));
 
 vi.mock('@iconify/react', () => ({
@@ -37,7 +38,7 @@ vi.mock('../../lib/k8s/endpoints', () => ({
 }));
 
 vi.mock('../../lib/k8s/endpointSlices', () => ({
-  default: { useList: () => [[], null] },
+  default: { useList: () => [mockEndpointSlices(), null] },
 }));
 
 vi.mock('../../lib/k8s/pod', () => ({
@@ -57,6 +58,15 @@ vi.mock('../common/Resource/PortForward', () => ({
     mockPortForward(props);
     return null;
   },
+}));
+
+vi.mock('../common/Label', async importOriginal => ({
+  ...(await importOriginal<typeof import('../common/Label')>()),
+  StatusLabel: ({ status, children }: any) => <span data-status={status}>{children}</span>,
+}));
+
+vi.mock('../common/Link', () => ({
+  default: () => null,
 }));
 
 vi.mock('../common/SectionBox', () => ({
@@ -81,6 +91,7 @@ describe('ServiceDetails', () => {
   beforeEach(() => {
     mockDetailsGrid.mockReset();
     mockPortForward.mockReset();
+    mockEndpointSlices.mockReturnValue([]);
   });
 
   it('falls back to port when targetPort is omitted in spec.ports', () => {
@@ -188,5 +199,42 @@ describe('ServiceDetails', () => {
     expect(
       slicesView.container.querySelector('[data-reflect-in-url="endpointSlices"]')
     ).not.toBeNull();
+  });
+
+  it('marks Endpoint Slice addresses that are not ready', () => {
+    mockEndpointSlices.mockReturnValue([
+      {
+        getOwnerServiceName: () => 'my-svc',
+        spec: {
+          endpoints: [
+            { addresses: ['10.0.0.1'], conditions: { ready: true } },
+            { addresses: ['10.0.0.2'], conditions: { ready: false } },
+            // Kubernetes treats a missing ready condition as ready.
+            { addresses: ['10.0.0.3'] },
+          ],
+        },
+      },
+    ]);
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-svc' }}>
+        <ServiceDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const sections = props.extraSections({
+      metadata: { name: 'my-svc', namespace: 'default' },
+      spec: { type: 'ClusterIP', ports: [] },
+      getName: () => 'my-svc',
+      getExternalAddresses: () => '',
+    });
+    const endpointSlicesSection = sections.find(
+      (s: any) => s.id === 'headlamp.service-endpointslices'
+    );
+    render(<TestContext>{endpointSlicesSection.section}</TestContext>);
+
+    expect(screen.getByText('10.0.0.1')).toHaveAttribute('data-status', 'success');
+    expect(screen.getByText('10.0.0.2')).toHaveAttribute('data-status', 'error');
+    expect(screen.getByText('10.0.0.3')).toHaveAttribute('data-status', 'success');
   });
 });
