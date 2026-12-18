@@ -7,3 +7,23 @@ export function checkNotarization(runId: string, successfulJobs: string[]): void
     throw new Error(`Mac run ${runId} did not pass both notarization checks.`);
   }
 }
+
+/** A matching chart archive alone is insufficient: the original provenance must also match. */
+export function checkChartLayers(
+  ref: string,
+  layers: { mediaType: string; digest: string }[],
+  archiveDigest: string,
+  provenanceDigest: string
+): void {
+  for (const [mediaType, hash] of [
+    ['application/vnd.cncf.helm.chart.content.v1.tar+gzip', archiveDigest],
+    ['application/vnd.cncf.helm.chart.provenance.v1.prov', provenanceDigest],
+  ]) {
+    const matching = layers.filter(layer => layer.mediaType === mediaType);
+    if (matching.length !== 1 || matching[0].digest !== `sha256:${hash}`) {
+      throw new Error(
+        `Refusing to overwrite ${ref}: ${mediaType} differs from the published release.`
+      );
+    }
+  }
+}

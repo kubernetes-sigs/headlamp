@@ -43,6 +43,11 @@ def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
+def release_row(tag, draft=False, prerelease=False):
+    return json.dumps({"tag_name": tag, "draft": draft, "prerelease": prerelease,
+                       "published_at": None if draft else "2026-01-01T00:00:00Z"})
+
+
 def bundle(contents, trusted=True, source="source-a", repository="kubernetes-sigs/headlamp"):
     """Build a test attestation with independent payload, source and trust controls."""
     statement = {
@@ -111,6 +116,63 @@ class ReleaseChannelTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.run_step("draft-release", "Select release display name",
                               success=False, RELEASE_NAME=version)
+
+    def test_chart_waits_for_both_image_and_app_publication_in_either_order(self):
+        chart = 'version: 0.47.1\nappVersion: "0.47.0"\n'
+        tag = "v0.47.0"
+        published = release_row(tag)
+        with tempfile.TemporaryDirectory() as tools:
+            gh = Path(tools) / "gh"
+            gh.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                case "$*" in
+                  *branch=v0.47.0*) echo "$RUNS";;
+                  *--paginate*headlamp/releases*) echo "$RELEASES";;
+                  *) exit 1;;
+                esac
+            """))
+            gh.chmod(0o755)
+            self.run_step("helm-chart-release", "Check chart image build", success=False, chart=chart,
+                          PATH=tools + os.pathsep + os.environ["PATH"], RUNS="unknown",
+                          GITHUB_EVENT_NAME="push", RELEASES=published)
+            for event, requested, runs, releases, expected in (
+                ("push", "", "1", "", ""),
+                ("push", "", "1", release_row("v0.46.0"), ""),
+                ("push", "", "1", json.dumps({"tag_name": tag, "draft": False,
+                                              "prerelease": False, "published_at": None}), ""),
+                ("workflow_run", tag, "1", release_row(tag, draft=True), ""),
+                ("workflow_run", tag, "1", release_row(tag, prerelease=True), ""),
+                ("workflow_run", tag, "1", release_row("v0.46.0"), ""),
+                ("workflow_dispatch", tag, "1", published, "ready=true"),
+                ("workflow_dispatch", tag, "0", published, ""),
+                ("workflow_run", tag, "0", published, "ready=true"),
+                ("workflow_run", "v0.46.1", "1", published, ""),
+                ("workflow_dispatch", "v0.46.1", "1", published, ""),
+                ("workflow_dispatch", "", "1", published, "ready=true"),
+            ):
+                with self.subTest(event=event, tag=requested, runs=runs, releases=releases):
+                    self.assertEqual(self.run_step(
+                        "helm-chart-release", "Check chart image build", chart=chart,
+                        PATH=tools + os.pathsep + os.environ["PATH"], RUNS=runs,
+                        GITHUB_EVENT_NAME=event, TRIGGERED_TAG=requested, RELEASES=releases,
+                    ), expected)
+
+    def test_stable_chart_and_app_versions(self):
+        """Check both YAML scalars, including quoted versions and embedded whitespace."""
+        for version, app_version, blocked in (
+            ('"0.47.0"', "'0.47.0'", "false"),
+            ("0.47.0-beta.1", "0.47.0", "true"),
+            ("0.47.0", '"0.47.0-rc.1"', "true"),
+            ("0.47.0", '"0.47.0 candidate"', "true"),
+            ("0.47.0", "", "true"),
+        ):
+            with self.subTest(version=version, app_version=app_version):
+                result = self.run_step(
+                    "helm-chart-release", "Validate stable chart versions",
+                    chart=f"version: {version}\nappVersion: {app_version}\n",
+                )
+                self.assertEqual(result, f"has-unstable-version={blocked}")
+
 
 class ReleaseProvenanceTests(unittest.TestCase):
     def setUp(self):
@@ -694,6 +756,209 @@ class ChartVerificationTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stdout + result.stderr
+
+    def test_image_retry_packages_the_unpublished_chart_after_main_advances(self):
+        def git(*args):
+            return subprocess.check_output([
+                "git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args
+            ], cwd=self.root, text=True).strip()
+
+        chart = self.root / "charts/headlamp/Chart.yaml"
+        chart.parent.mkdir(parents=True)
+        chart.write_text("name: headlamp\nversion: 1.2.3\nappVersion: 1.2.3\n")
+        git("init", "-q", "-b", "main")
+        git("add", "charts")
+        git("commit", "--no-gpg-sign", "-qm", "bump")
+        git("tag", "--no-sign", "v1.2.3")
+        git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "unrelated change")
+        self.assertEqual(git("diff", "--name-only", "v1.2.3", "--", "charts"), "")
+        self.write_tool("gh", """
+            import os
+            print(os.environ["PUBLISHED"])
+        """)
+        self.write_tool("cr", """
+            import os, pathlib, sys
+            assert sys.argv[1:3] == ["package", "charts/headlamp"]
+            for suffix in (".tgz", ".tgz.prov"):
+                data = "" if suffix == os.environ["EMPTY"] else "new"
+                pathlib.Path(".cr-release-packages/headlamp-1.2.3" + suffix).write_text(data)
+        """)
+
+        def package(published, empty="", app=release_row("v1.2.3")):
+            output = self.root / "output"
+            output.write_text("")
+            releases = [app]
+            if published:
+                releases.append(release_row(published))
+            subprocess.run(step_command("Package unpublished charts", self.workflow),
+                           cwd=self.root, check=True, capture_output=True, env={
+                               **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                               "PUBLISHED": "\n".join(releases), "GITHUB_OUTPUT": str(output), "EMPTY": empty,
+                               "GITHUB_SHA": git("rev-parse", "HEAD"),
+                               "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                           })
+            return output.read_text().splitlines()
+
+        archive = self.root / ".cr-release-packages/headlamp-1.2.3.tgz"
+        for app in (release_row("v1.2.2"), release_row("v1.2.3", draft=True),
+                    release_row("v1.2.3", prerelease=True)):
+            with self.assertRaises(subprocess.CalledProcessError) as unpublished:
+                package("", app=app)
+            self.assertIn(b"not a published stable app release", unpublished.exception.stdout)
+            self.assertEqual((self.root / "output").read_text(), "")
+            self.assertFalse(archive.exists())
+        for suffix in (".tgz", ".tgz.prov"):
+            with self.assertRaises(subprocess.CalledProcessError) as interrupted:
+                package("", empty=suffix)
+            self.assertIn(b"Empty chart artifact", interrupted.exception.stdout)
+            self.assertEqual((self.root / "output").read_text(), "")
+        self.assertEqual(package(""), ["pending=charts/headlamp", "verify=charts/headlamp"])
+        self.assertEqual(archive.read_text(), "new")
+        archive.unlink()
+        git("tag", "--no-sign", "headlamp-helm-1.2.3")
+        self.assertEqual(package("headlamp-helm-1.2.3"), ["pending=", "verify=charts/headlamp"])
+        self.assertFalse(archive.exists())
+        git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "later")
+        self.assertEqual(package("headlamp-helm-1.2.3"), ["pending=", "verify="])
+        self.assertFalse(archive.exists())
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            package("")
+        self.assertIn(b"points to another commit", failure.exception.stdout)
+        self.assertFalse(archive.exists())
+
+    def test_chart_tag_verification_precedes_upload_and_retry_skips_existing_tags(self):
+        chart = self.root / "charts/headlamp/Chart.yaml"
+        chart.parent.mkdir(parents=True)
+        chart.write_text("name: headlamp\nversion: 1.2.4\nappVersion: 1.2.3\n")
+        self.write_tool("git", """
+            import pathlib, sys
+            args = sys.argv[1:]
+            if args[0] == "rev-parse":
+                assert args[-1] == "refs/tags/v1.2.3^{commit}"
+                print("source")
+            elif args[:2] == ["tag", "--list"]:
+                if pathlib.Path("pushed").exists():
+                    print("headlamp-helm-1.2.4")
+            elif args[0] == "-c":
+                assert "user.signingkey=ABC123" in args
+                assert args[-5:-2] == ["tag", "-s", "headlamp-helm-1.2.4"]
+                pathlib.Path("signed").touch()
+            elif args[:2] == ["tag", "-v"]:
+                assert pathlib.Path("signed").exists()
+                pathlib.Path("verified-tag").touch()
+            else:
+                assert args == ["push", "origin", "refs/tags/headlamp-helm-1.2.4"]
+                assert pathlib.Path("verified-tag").exists()
+                pathlib.Path("pushed").touch(exist_ok=False)
+        """)
+        self.write_tool("gpg", """
+            import os, sys
+            if '--list-secret-keys' in sys.argv:
+                if os.environ["GPG_SIGNING_KEY_NAME"] == "fixture":
+                    print('fpr:::::::::ABC123:')
+            else:
+                assert '--import' in sys.argv
+        """)
+        self.write_tool("cosign", """
+            import sys
+            assert sys.argv[1:3] == ["verify", "ghcr.io/headlamp-k8s/headlamp:v1.2.3"]
+            assert sys.argv[sys.argv.index("--certificate-github-workflow-sha") + 1] == "source"
+        """)
+        self.write_tool("cr", """
+            import pathlib, sys
+            assert pathlib.Path("pushed").exists()
+            assert sys.argv[1] == "upload" and "--make-release-latest=false" in sys.argv
+            assert sys.argv[sys.argv.index("-c") + 1] == "current"
+            pathlib.Path("uploaded").touch()
+        """)
+        output = self.root / "output"
+        failure = subprocess.run(
+            step_command("Create signed chart tags", self.workflow), cwd=self.root,
+            capture_output=True, text=True, env={
+                **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                "PENDING": "charts/headlamp", "GITHUB_OUTPUT": str(output),
+                "CR_KEYRING": "fixture", "GPG_SIGNING_KEY_NAME": "missing",
+                "GNUPGHOME": str(self.root / "existing-home"),
+            })
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn("Failed to resolve GPG signing key", failure.stdout)
+        self.assertFalse((self.root / "pushed").exists())
+        output.unlink()
+        for step in ("Verify chart image revisions", "Create signed chart tags",
+                     "Publish new chart releases", "Create signed chart tags"):
+            result = subprocess.run(step_command(step, self.workflow), cwd=self.root,
+                                    capture_output=True, text=True, env={
+                                        **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                                        "PENDING": "charts/headlamp", "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                                        "GITHUB_OUTPUT": str(output), "GITHUB_SHA": "current",
+                                        "CR_KEYRING": "fixture", "GPG_SIGNING_KEY_NAME": "fixture",
+                                    })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "uploaded").exists())
+        self.assertEqual(output.read_text().splitlines(), ["created_tags=headlamp-helm-1.2.4", "created_tags="])
+
+    def test_retry_repairs_index_and_oci_independently_from_release_bytes(self):
+        chart = self.root / "charts/headlamp/Chart.yaml"
+        chart.parent.mkdir(parents=True)
+        chart.write_text("name: headlamp\nversion: 1.2.3\nappVersion: 1.2.3\n")
+        self.write_tool("gh", """
+            import json, os, pathlib, sys
+            if sys.argv[1] == "api":
+                print(json.dumps({"entries": {"headlamp": [
+                    {"version": "1.2.3", "digest": os.environ["INDEX"]}
+                ] if os.environ["INDEX"] else []}}))
+            else:
+                assert sys.argv[1:4] == ["release", "download", "headlamp-helm-1.2.3"]
+                for name in ("headlamp-1.2.3.tgz", "headlamp-1.2.3.tgz.prov"):
+                    assert name in sys.argv
+                    (pathlib.Path(sys.argv[-1]) / name).write_text("released:" + name)
+        """)
+        self.write_tool("docker", """
+            import json, os, sys
+            if os.environ["OCI"] == "missing":
+                sys.exit("manifest unknown")
+            if os.environ["OCI"] == "error":
+                sys.exit("unauthorized")
+            print(json.dumps({"layers": [
+                {"mediaType":"application/vnd.cncf.helm.chart.content.v1.tar+gzip",
+                 "digest":"sha256:" + os.environ["OCI"]},
+                {"mediaType":"application/vnd.cncf.helm.chart.provenance.v1.prov",
+                 "digest":"sha256:" + os.environ["PROV"]}
+            ]}))
+        """)
+        for name in ("helm", "cr"):
+            self.write_tool(name, """
+                import pathlib, sys
+                assert sys.argv[1] in ("verify", "push", "index")
+                for name in ("headlamp-1.2.3.tgz", "headlamp-1.2.3.tgz.prov"):
+                    assert (pathlib.Path(".cr-delivery") / name).read_text() == "released:" + name
+                print(sys.argv[1])
+            """)
+        sha = digest(b"released:headlamp-1.2.3.tgz")
+        for index, oci, expected in (
+            ("", "missing", ["verify", "index", "push"]),
+            (sha, "missing", ["verify", "push"]),
+            ("", sha, ["verify", "index"]),
+            (sha, sha, ["verify"]),
+            (sha, "error", None),
+            (sha, "different", None),
+            ("different", sha, None),
+        ):
+            with self.subTest(index=index, oci=oci):
+                result = subprocess.run(
+                    step_command("Deliver released charts to Pages and GHCR", self.workflow),
+                    cwd=self.root, text=True, capture_output=True, env={
+                        **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                        "CHANGED_CHARTS": "charts/headlamp", "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                        "INDEX": index, "OCI": oci, "CR_KEYRING": "fixture",
+                        "PROV": digest(b"released:headlamp-1.2.3.tgz.prov")
+                    })
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("push", result.stdout.splitlines())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_published_assets_are_downloaded_and_both_signatures_checked(self):
         self.verify()
