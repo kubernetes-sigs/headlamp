@@ -79,9 +79,10 @@ ___
 | `template` | { `metadata`: [`KubeMetadata`](lib_k8s_cluster.KubeMetadata.md) ; `spec`: [`KubePodSpec`](lib_k8s_pod.KubePodSpec.md)  } |
 | `template.metadata` | [`KubeMetadata`](lib_k8s_cluster.KubeMetadata.md) |
 | `template.spec` | [`KubePodSpec`](lib_k8s_pod.KubePodSpec.md) |
-| `updateStrategy` | { `rollingUpdate`: { `maxUnavailable`: `number`  } ; `type`: `string`  } |
-| `updateStrategy.rollingUpdate` | { `maxUnavailable`: `number`  } |
-| `updateStrategy.rollingUpdate.maxUnavailable` | `number` |
+| `updateStrategy` | { `rollingUpdate?`: { `maxSurge?`: `number` \| `string`; `maxUnavailable?`: `number` \| `string` }; `type`: `string` } |
+| `updateStrategy.rollingUpdate?` | { `maxSurge?`: `number` \| `string`; `maxUnavailable?`: `number` \| `string` } |
+| `updateStrategy.rollingUpdate.maxSurge?` | `number` \| `string` |
+| `updateStrategy.rollingUpdate.maxUnavailable?` | `number` \| `string` |
 | `updateStrategy.type` | `string` |
 
 #### Defined in
