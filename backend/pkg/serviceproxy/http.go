@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error
 
 			// Check every hop against the original service, not the previous redirect.
 			origin := via[0].URL
-			if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+			if !sameServiceOrigin(origin, req.URL) {
 				return fmt.Errorf("redirect target must use the service origin")
 			}
 
@@ -71,6 +72,27 @@ func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error
 	}
 
 	return nil
+}
+
+func sameServiceOrigin(origin, target *url.URL) bool {
+	return origin.Scheme == target.Scheme &&
+		strings.EqualFold(origin.Hostname(), target.Hostname()) &&
+		effectivePort(origin) == effectivePort(target)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+
+	switch u.Scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
 }
 
 func setResponseSecurityHeaders(w http.ResponseWriter) {
