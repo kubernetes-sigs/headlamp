@@ -260,3 +260,32 @@ describe('WorkloadDetails Deployment replicas', () => {
     });
   });
 });
+
+describe('WorkloadDetails service account', () => {
+  beforeEach(() => {
+    mockDetailsGrid.mockReset();
+  });
+
+  function serviceAccountRow(spec: any) {
+    render(
+      <TestContext>
+        <WorkloadDetails workloadKind={fakeWorkloadKind} name="web" namespace="default" />
+      </TestContext>
+    );
+
+    return mockDetailsGrid.mock.calls[0][0]
+      .extraInfo({ kind: 'Deployment', metadata: { name: 'web', namespace: 'default' }, spec })
+      .find((row: any) => row?.name === 'Service Account');
+  }
+
+  it("shows the pod template's service account", () => {
+    const row = serviceAccountRow({ template: { spec: { serviceAccountName: 'web-sa' } } });
+    expect(row.hide).toBe(false);
+    expect(row.value.props.params.name).toBe('web-sa');
+  });
+
+  it('hides it for a workload that has no pod template of its own', () => {
+    // E.g. a DisaggregatedSet, which keeps a template per role under spec.roles.
+    expect(serviceAccountRow({ roles: [] }).hide).toBe(true);
+  });
+});
