@@ -940,7 +940,7 @@ func removeUnloadedContextsContext(
 
 		if s.Source != source ||
 			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
-			reloaded[s.Name] != nil || hasSymlinkLoopError(contextErrors, s.KubeConfigPath) {
+			reloaded[s.Name] != nil || hasUnloadedFileError(contextErrors, s.KubeConfigPath) {
 			continue
 		}
 
@@ -956,10 +956,19 @@ func removeUnloadedContextsContext(
 	return ctx.Err()
 }
 
-// hasSymlinkLoopError reports whether path could not be read because it loops.
-func hasSymlinkLoopError(contextErrors []ContextLoadError, path string) bool {
+// watcherFileLoadError marks a whole-file failure, not an invalid individual
+// context. A failed file retains its last known good contexts during reload.
+type watcherFileLoadError struct{ error }
+
+func (e watcherFileLoadError) Unwrap() error { return e.error }
+
+func hasUnloadedFileError(contextErrors []ContextLoadError, path string) bool {
 	for _, entry := range contextErrors {
-		if entry.ContextName == path && isSymlinkLoopError(entry.Error) {
+		if entry.ContextName != path {
+			continue
+		}
+
+		if _, failed := errors.AsType[watcherFileLoadError](entry.Error); failed || isSymlinkLoopError(entry.Error) {
 			return true
 		}
 	}
@@ -981,10 +990,9 @@ func isSymlinkLoopError(err error) bool {
 // loadKubeConfigs loads the contexts of the kubeconfig files, and returns them
 // with the contexts the files define, from parseKubeConfig. Both come from one
 // read of each file, so a file rewritten in between can't define other
-// contexts than were loaded. It fails if a file can't be read or parsed, as
-// while it is being rewritten, so a reload then leaves the store unchanged,
-// rather than removing the file's contexts, until the next one. Symlink loops
-// are isolated to their path so other rejected origins can still be evicted.
+// contexts than were loaded. A file that can't be read or parsed is reported
+// independently so valid files can advance without dropping the failed file's
+// last known good contexts. Origins rejected by policy are still evicted.
 func loadKubeConfigs(
 	paths string, source int, policy *FilePolicy,
 ) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
@@ -1023,17 +1031,24 @@ func loadKubeConfigEntriesContext(
 				continue
 			}
 
-			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
+			contextErrors = append(contextErrors, ContextLoadError{
+				ContextName: path,
+				Error:       watcherFileLoadError{fmt.Errorf("error reading kubeconfig file: %w", err)},
+			})
+
+			continue
 		}
 
 		contexts, errs, err := loadContextsFromFileData(data, path, fileSource)
 		if err != nil {
-			return nil, nil, nil, err
+			contextErrors = append(contextErrors, ContextLoadError{ContextName: path, Error: watcherFileLoadError{err}})
+			continue
 		}
 
 		parsed, err := parseKubeConfig(data, path, fileSource)
 		if err != nil {
-			return nil, nil, nil, err
+			contextErrors = append(contextErrors, ContextLoadError{ContextName: path, Error: watcherFileLoadError{err}})
+			continue
 		}
 
 		loaded = append(loaded, contexts...)
