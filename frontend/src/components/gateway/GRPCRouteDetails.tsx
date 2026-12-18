@@ -16,15 +16,16 @@
 
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import type { GatewayBackendReference } from '../../lib/k8s/gateway';
 import GRPCRoute, { GRPCRouteMatch, GRPCRouteRule } from '../../lib/k8s/grpcRoute';
 import EmptyContent from '../common/EmptyContent';
 import InnerTable from '../common/InnerTable';
 import LabelListItem from '../common/LabelListItem';
-import Link from '../common/Link';
 import NameValueTable from '../common/NameValueTable';
 import { DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import {
+  GatewayBackendRefTable,
   GatewayParentRefSection,
   ROUTE_FILTER_CONFIGURATION_WIDTH,
   ROUTE_FILTER_TYPE_WIDTH,
@@ -136,70 +137,21 @@ export function GRPCRuleFilters(props: GRPCRuleFiltersProps) {
   );
 }
 
-interface GRPCBackendRef {
-  group?: string;
-  kind?: string;
-  name: string;
-  namespace?: string;
-  port?: number;
-  weight?: number;
-}
-
 export interface GRPCRuleBackendRefsProps {
   namespace?: string;
   /** Cluster of the route, so backend links open in that cluster. */
   cluster?: string;
-  backendRefs?: GRPCBackendRef[];
+  backendRefs?: GatewayBackendReference[];
 }
 
 export function GRPCRuleBackendRefs(props: GRPCRuleBackendRefsProps) {
   const { backendRefs, namespace, cluster } = props;
-  const { t } = useTranslation();
   if (!backendRefs) {
     return null;
   }
 
   return (
-    <InnerTable
-      columns={[
-        {
-          label: t('translation|Name'),
-          getter: (data: GRPCBackendRef) => {
-            const kind = data.kind ?? 'Service';
-            return (
-              <Link
-                routeName={kind.toLowerCase()}
-                params={{ namespace: data?.namespace ?? namespace, name: data.name }}
-                activeCluster={cluster}
-              >
-                {data.name}
-              </Link>
-            );
-          },
-        },
-        {
-          label: t('translation|Namespace'),
-          getter: (data: GRPCBackendRef) => data.namespace,
-        },
-        {
-          label: t('translation|Kind'),
-          getter: (data: GRPCBackendRef) => data.kind ?? t('translation|Service'),
-        },
-        {
-          label: t('translation|Group'),
-          getter: (data: GRPCBackendRef) => data.group,
-        },
-        {
-          label: t('translation|Port'),
-          getter: (data: GRPCBackendRef) => data.port,
-        },
-        {
-          label: t('translation|Weight'),
-          getter: (data: GRPCBackendRef) => data.weight,
-        },
-      ]}
-      data={backendRefs}
-    />
+    <GatewayBackendRefTable backendRefs={backendRefs} namespace={namespace} cluster={cluster} />
   );
 }
 
