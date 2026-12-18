@@ -22,6 +22,7 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { DesktopBackendApi, initializeDesktopBackend } from '../../helpers/backendTokenFetch';
 import { getBaseUrl } from '../../helpers/getBaseUrl';
 import { isElectron } from '../../helpers/isElectron';
+import { getSelectedClusters } from '../../lib/cluster';
 import Plugins from '../../plugin/Plugins';
 import { useTypedSelector } from '../../redux/hooks';
 import store from '../../redux/stores/store';
@@ -147,7 +148,7 @@ export function RouteZoomSync() {
     let innerFrame = 0;
     const outerFrame = requestAnimationFrame(() => {
       innerFrame = requestAnimationFrame(() => {
-        window.desktopApi?.send('route-changed');
+        window.desktopApi?.send('route-changed', getSelectedClusters([], location.pathname));
       });
     });
 

@@ -1047,12 +1047,24 @@ function adjustZoom(delta: number) {
   setZoom(cachedZoom + delta);
 }
 
-// React Router in the frontend renderer sends 'route-changed' after rendering
-// and painting a new route; re-apply zoom with forceRefresh to ensure the new view
-// is rendered at the correct scale. Registered outside createWindow so it is not
-// re-attached multiple times when the window is reopened (e.g. on macOS activate).
-ipcMain.on('route-changed', () => {
+// Keep the tray's history for the desktop session, including window reopens.
+const openedTrayClusters = new Set<string>();
+
+// React Router sends this after painting a new route so zoom and tray polling
+// follow the rendered view. Register once, outside createWindow.
+ipcMain.on('route-changed', (event: IpcMainEvent, clusters: unknown) => {
+  if (!isFromMainWindowFrame(event)) {
+    return;
+  }
+
   scheduleApplyZoom(true);
+  if (Array.isArray(clusters)) {
+    for (const cluster of clusters) {
+      if (typeof cluster === 'string' && cluster !== '') {
+        openedTrayClusters.add(cluster);
+      }
+    }
+  }
 });
 
 function startElectron() {
@@ -1670,6 +1682,7 @@ function startElectron() {
       getMainWindow: () => mainWindow,
       isBackendAvailable: () => backendCredentialsAvailable,
       isDev,
+      openedClusters: openedTrayClusters,
       trayIcon: productMetadata?.trayIcon,
       quit: () => {
         isQuitting = true;

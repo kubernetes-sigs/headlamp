@@ -36,6 +36,7 @@ interface HeadlampTrayOptions {
   /** Returns whether the backend still owns its confirmed endpoint. */
   isBackendAvailable: () => boolean;
   isDev: boolean;
+  openedClusters: ReadonlySet<string>;
   /** Resource-relative product tray icon used by packaged applications. */
   trayIcon?: string;
   quit: () => void;
@@ -228,12 +229,18 @@ export async function getClusterStatuses(options: HeadlampTrayOptions): Promise<
         return { name: cluster.name, status: 'error' as const, error: cluster.error };
       }
 
+      if (!options.openedClusters.has(cluster.name)) {
+        return { name: cluster.name, status: 'unknown' as const };
+      }
+
       try {
         if (!options.isBackendAvailable()) {
           return { name: cluster.name, status: 'unknown' as const };
         }
         const healthResponse = await fetch(
-          `http://127.0.0.1:${options.getBackendPort()}/clusters/${cluster.name}/healthz`,
+          `http://127.0.0.1:${options.getBackendPort()}/clusters/${encodeURIComponent(
+            cluster.name
+          )}/healthz`,
           {
             headers: { 'X-HEADLAMP_BACKEND-TOKEN': options.backendToken },
           }

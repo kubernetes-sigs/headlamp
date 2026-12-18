@@ -199,10 +199,10 @@ describe('RouteZoomSync', () => {
     // Second frame resolves, sends route-changed
     runNextFrame();
     expect(sendSpy).toHaveBeenCalledTimes(1);
-    expect(sendSpy).toHaveBeenCalledWith('route-changed');
+    expect(sendSpy).toHaveBeenCalledWith('route-changed', []);
   });
 
-  it('should send route-changed after route transitions', () => {
+  it('should send selected clusters after a route transition', () => {
     vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
     const sendSpy = vi.fn();
     window.desktopApi = { send: sendSpy } as any;
@@ -223,13 +223,13 @@ describe('RouteZoomSync', () => {
     expect(sendSpy).toHaveBeenCalledTimes(1);
 
     act(() => {
-      navigate('/namespaces/default/pods');
+      navigate('/c/test%2Bcluster+another/namespaces/default/pods');
     });
     expect(sendSpy).toHaveBeenCalledTimes(1);
 
     flushFrames();
     expect(sendSpy).toHaveBeenCalledTimes(2);
-    expect(sendSpy).toHaveBeenLastCalledWith('route-changed');
+    expect(sendSpy).toHaveBeenLastCalledWith('route-changed', ['test+cluster', 'another']);
   });
 
   it('should cancel outer frame on unmount to suppress stale sends', () => {
@@ -305,6 +305,6 @@ describe('RouteZoomSync', () => {
 
     // Exactly 1 call should have been made (for /route-2 only, initial and /route-1 suppressed)
     expect(sendSpy).toHaveBeenCalledTimes(1);
-    expect(sendSpy).toHaveBeenCalledWith('route-changed');
+    expect(sendSpy).toHaveBeenCalledWith('route-changed', []);
   });
 });
