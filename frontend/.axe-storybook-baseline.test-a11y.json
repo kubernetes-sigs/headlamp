@@ -25,7 +25,6 @@
     "cluster/Chooser/Single Cluster": ["empty-heading"],
     "cluster/Chooser/Many Clusters": ["empty-heading"],
     "cluster/Chooser/No Clusters": ["empty-heading"],
-    "DropZoneBox/Upload Files": ["aria-allowed-role"],
     "common/Loader/With Empty Title": ["aria-progressbar-name"],
     "common/ReleaseNotes/ReleaseNotes/Default": ["heading-order"],
     "GlobalSearch/Basic Example": ["color-contrast"],
@@ -60,9 +59,6 @@
       "nested-interactive"
     ],
     "Resource/ResourceTableColumnChooser/Many Columns": ["label", "list", "nested-interactive"],
-    "CronJobs/CreateCronJobForm/Default": ["label"],
-    "CronJobs/CreateCronJobForm/Filled": ["label"],
-    "CronJobs/CreateCronJobForm/Empty": ["label"],
     "Deployments/CreateDeploymentForm/Default": ["label"],
     "Deployments/CreateDeploymentForm/Filled": ["label"],
     "Deployments/CreateDeploymentForm/Pod Template Extras": ["label"],
