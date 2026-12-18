@@ -162,6 +162,34 @@ describe('desktop package configuration', () => {
 
     expect(privatePackages).toEqual([]);
   });
+
+  it('runs desktop E2E tests through playwright.electron.config.ts without PLAYWRIGHT_TEST_MODE branching', () => {
+    const e2eDirectory = new URL('../e2e-tests/', import.meta.url);
+    const e2ePackage = JSON.parse(
+      fs.readFileSync(new URL('package.json', e2eDirectory), 'utf8')
+    ) as { scripts: Record<string, string> };
+    const electronConfig = fs.readFileSync(
+      new URL('playwright.electron.config.ts', e2eDirectory),
+      'utf8'
+    );
+    const testsDirectory = new URL('tests/', e2eDirectory);
+    const specFiles = fs
+      .readdirSync(testsDirectory)
+      .filter(file => file.endsWith('.spec.ts'))
+      .sort();
+
+    expect(fs.existsSync(new URL('playwright.config.ts', e2eDirectory))).toBe(false);
+    expect(e2ePackage.scripts['test-app']).toBe(
+      'playwright test --config=playwright.electron.config.ts'
+    );
+    expect(e2ePackage.scripts).not.toHaveProperty('test-web');
+    expect(electronConfig).not.toContain('PLAYWRIGHT_TEST_MODE');
+
+    const specsWithModeGuard = specFiles.filter(file =>
+      fs.readFileSync(new URL(file, testsDirectory), 'utf8').includes('PLAYWRIGHT_TEST_MODE')
+    );
+    expect(specsWithModeGuard).toEqual([]);
+  });
 });
 
 describe.runIf(process.platform === 'darwin')('app package', () => {

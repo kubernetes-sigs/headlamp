@@ -29,57 +29,51 @@ let electronApp: ElectronApplication;
 let electronPage: Page;
 let backend: Server;
 
-if (process.env.PLAYWRIGHT_TEST_MODE === 'app') {
-  test.beforeAll(async () => {
-    backend = createServer((request, response) => {
-      if (request.url === '/config') {
-        response.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
-        return;
-      }
-      response.writeHead(404).end();
-    });
-    await new Promise<void>(resolve => backend.listen(0, '127.0.0.1', resolve));
-    const address = backend.address();
-    if (!address || typeof address === 'string') throw new Error('Backend did not acquire a port');
-    electronApp = await _electron.launch({
-      cwd: appPath,
-      executablePath: electronPath,
-      args: ['.', `--port=${address.port}`, `--user-data-dir=${userDataDir}`],
-      env: {
-        ...process.env,
-        HOME: userDataDir,
-        APPDATA: userDataDir,
-        LOCALAPPDATA: userDataDir,
-        XDG_CONFIG_HOME: userDataDir,
-        XDG_DATA_HOME: userDataDir,
-        ELECTRON_DEV: 'true',
-        ELECTRON_START_URL: 'data:text/html,<title>Headlamp zoom test</title>',
-        EXTERNAL_SERVER: 'true',
-        HEADLAMP_CHECK_FOR_UPDATES: 'false',
-        HEADLAMP_MCP_ENABLE: 'false',
-      },
-    });
-
-    electronPage = await electronApp.firstWindow();
-    await electronPage.waitForLoadState('load');
-  });
-
-  test.afterAll(async () => {
-    await electronApp?.close();
-    if (backend?.listening) {
-      await new Promise<void>((resolve, reject) =>
-        backend.close(error => (error ? reject(error) : resolve()))
-      );
+test.beforeAll(async () => {
+  backend = createServer((request, response) => {
+    if (request.url === '/config') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+      return;
     }
-    fs.rmSync(userDataDir, { force: true, recursive: true });
+    response.writeHead(404).end();
   });
-}
+  await new Promise<void>(resolve => backend.listen(0, '127.0.0.1', resolve));
+  const address = backend.address();
+  if (!address || typeof address === 'string') throw new Error('Backend did not acquire a port');
+  electronApp = await _electron.launch({
+    cwd: appPath,
+    executablePath: electronPath,
+    args: ['.', `--port=${address.port}`, `--user-data-dir=${userDataDir}`],
+    env: {
+      ...process.env,
+      HOME: userDataDir,
+      APPDATA: userDataDir,
+      LOCALAPPDATA: userDataDir,
+      XDG_CONFIG_HOME: userDataDir,
+      XDG_DATA_HOME: userDataDir,
+      ELECTRON_DEV: 'true',
+      ELECTRON_START_URL: 'data:text/html,<title>Headlamp zoom test</title>',
+      EXTERNAL_SERVER: 'true',
+      HEADLAMP_CHECK_FOR_UPDATES: 'false',
+      HEADLAMP_MCP_ENABLE: 'false',
+    },
+  });
+
+  electronPage = await electronApp.firstWindow();
+  await electronPage.waitForLoadState('load');
+});
+
+test.afterAll(async () => {
+  await electronApp?.close();
+  if (backend?.listening) {
+    await new Promise<void>((resolve, reject) =>
+      backend.close(error => (error ? reject(error) : resolve()))
+    );
+  }
+  fs.rmSync(userDataDir, { force: true, recursive: true });
+});
 
 test.describe('application menu zoom actions', () => {
-  test.beforeEach(() => {
-    test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'This test only runs in app mode');
-  });
-
   test('changes and resets the window zoom factor', async () => {
     await electronPage.evaluate(() => {
       window.desktopApi.send('setMenu', [

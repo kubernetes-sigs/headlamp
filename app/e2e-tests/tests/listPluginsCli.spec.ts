@@ -30,7 +30,6 @@ const resourcesDir =
     : path.join(appDir, 'node_modules/electron/dist/resources');
 
 test('lists plugins through the desktop CLI', () => {
-  test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'Requires Electron app mode');
   test.skip(process.platform === 'win32', 'The executable fixture requires a POSIX shell.');
 
   expect(fs.existsSync(resourcesDir)).toBe(true);
