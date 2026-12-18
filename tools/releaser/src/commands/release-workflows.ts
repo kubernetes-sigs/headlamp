@@ -133,7 +133,7 @@ async function prepare(version: string, options: { force: boolean; remote?: stri
   const pushed = options.remote === undefined ? undefined : pushReleaseBranch(version, options.remote);
   const builds = await triggerBuildWorkflows(branch, 'all', pushed);
   const draft = await dispatchMain(draftWorkflow(version));
-  const remaining = new Set(builds.map(build => ({ ...build, deferFailure: true })));
+  const remaining = new Set(builds);
   let linkShown: boolean | undefined;
   let upload: ReleaseWorkflowRun | undefined;
   await waitForWorkflows([...remaining, draft], async succeeded => {

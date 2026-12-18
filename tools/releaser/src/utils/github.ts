@@ -1150,8 +1150,8 @@ export interface ReleaseWorkflowRun {
   name: string;
   runId: number;
   url: string;
-  /** Finish independent runs before reporting this failure. */
-  deferFailure?: boolean;
+  /** Only independent desktop builds may be retried or fail without stopping other platforms. */
+  build?: { sha: string; workflowId: string };
 }
 
 /** Include the accepted run URL if all status reads fail. */
@@ -1166,6 +1166,56 @@ async function readWorkflowRun(octokit: Octokit, runId: number) {
   }
 }
 
+const MAX_BUILD_ATTEMPTS = 3;
+
+/** A capacity notice alone is not evidence that GitHub failed to start the job. */
+async function retryUnassignedBuild(
+  octokit: Octokit,
+  run: ReleaseWorkflowRun,
+  data: Awaited<ReturnType<typeof readWorkflowRun>>
+): Promise<number | undefined> {
+  const attempt = data.run_attempt;
+  if (!run.build || data.conclusion !== 'failure' || data.id !== run.runId ||
+      data.event !== 'workflow_dispatch' || data.path !== `.github/workflows/${run.build.workflowId}` ||
+      !attempt || !Number.isSafeInteger(attempt) || attempt < 1 || attempt >= MAX_BUILD_ATTEMPTS) return;
+
+  const repo = { owner: OWNER, repo: REPO };
+  const jobs = await octokit.paginate(octokit.actions.listJobsForWorkflowRunAttempt, {
+    ...repo, run_id: run.runId, attempt_number: attempt, per_page: 100
+  });
+  const failed = jobs.filter(job => job.conclusion !== 'success' && job.conclusion !== 'skipped');
+  if (!failed.length) return;
+
+  for (const job of failed) {
+    if (!Number.isSafeInteger(job.id) || job.id <= 0 || job.run_id !== run.runId ||
+        job.run_attempt !== attempt || job.head_sha !== run.build.sha ||
+        job.status !== 'completed' || (job.conclusion !== 'cancelled' && job.conclusion !== 'failure') ||
+        job.runner_id || job.runner_name || job.steps?.length !== 0) return;
+
+    const checkId = Number(job.check_run_url?.match(/\/check-runs\/(\d+)$/)?.[1]);
+    if (!Number.isSafeInteger(checkId) || checkId <= 0) return;
+    const annotations = await octokit.paginate(octokit.checks.listAnnotations, {
+      ...repo, check_run_id: checkId, per_page: 100
+    });
+    const errors = annotations.filter(annotation => annotation.annotation_level === 'failure');
+    if (!errors.length || !errors.every(annotation =>
+      /^The job was not acquired by Runner of type hosted even after multiple attempts\.?$/i.test(annotation.message?.trim() ?? '')
+    )) return;
+  }
+
+  // Rerun in place so the commit, run ID and successful matrix siblings are preserved.
+  const request = { signal: AbortSignal.timeout(30000) };
+  if (failed.length === 1) {
+    await octokit.actions.reRunJobForWorkflowRun({ ...repo, job_id: failed[0].id, request });
+  } else {
+    await octokit.actions.reRunWorkflowFailedJobs({ ...repo, run_id: run.runId, request });
+  }
+  console.warn(chalk.yellow(
+    `${run.name}: GitHub could not allocate a hosted runner. Requested attempt ${attempt + 1}/${MAX_BUILD_ATTEMPTS}: ${run.url}`
+  ));
+  return attempt;
+}
+
 /** After each poll with new successes, optionally dispatch and watch one dependent run. */
 export async function waitForWorkflows(
   runs: ReleaseWorkflowRun[],
@@ -1175,6 +1225,7 @@ export async function waitForWorkflows(
   const timeout = 6 * 60 * 60 * 1000;
   const pending = new Map(runs.map(run => [run, Date.now() + timeout]));
   const succeeded = new Set<number>();
+  const retried = new Map<number, { attempt: number; stalePolls: number }>();
   const failures: string[] = [];
   while (pending.size) {
     const previous = succeeded.size;
@@ -1183,15 +1234,39 @@ export async function waitForWorkflows(
         throw new Error(`Timed out waiting for ${[...pending.keys()].map(item => item.url).join(', ')}`);
       }
       const data = await readWorkflowRun(octokit, run.runId);
+      if (run.build && data.head_sha !== run.build.sha) {
+        throw new Error(`${run.name} no longer matches commit ${run.build.sha}: ${run.url}`);
+      }
+      // GitHub can keep returning the previous completed attempt after accepting a rerun.
+      const last = retried.get(run.runId);
+      if (last && (!data.run_attempt || data.run_attempt <= last.attempt)) {
+        if (++last.stalePolls <= 4) continue;
+        pending.delete(run);
+        const message = `Could not confirm a new ${run.name} attempt. Check Actions before retrying: ${run.url}`;
+        console.warn(chalk.yellow(message));
+        failures.push(message);
+        continue;
+      }
       if (data.status !== 'completed') continue;
-      pending.delete(run);
       if (data.conclusion !== 'success') {
-        const failure = `${run.name} finished with ${data.conclusion}: ${run.url}`;
-        if (!run.deferFailure) throw new Error(failure);
+        let failure = `${run.name} finished with ${data.conclusion}: ${run.url}`;
+        if (!run.build) throw new Error(failure);
+        try {
+          const attempt = await retryUnassignedBuild(octokit, run, data);
+          if (attempt) {
+            retried.set(run.runId, { attempt, stalePolls: 0 });
+            continue;
+          }
+        } catch (error) {
+          if (!(error instanceof Error && 'status' in error)) throw error;
+          failure += `. Could not confirm a safe retry: ${error.message}. Check Actions before retrying manually`;
+        }
+        pending.delete(run);
         console.warn(chalk.yellow(`${failure}. Continuing with the other platforms.`));
         failures.push(failure);
         continue;
       }
+      pending.delete(run);
       console.log(chalk.green(`${run.name} succeeded: ${run.url}`));
       succeeded.add(run.runId);
     }
@@ -1306,7 +1381,10 @@ export async function triggerBuildWorkflows(
     if (run.head_sha !== expected) {
       throw new Error(`Run ${runId} built ${run.head_sha}; expected ${expected} for ${gitRef}.`);
     }
-    triggeredRuns.push({ name: workflow.name, runId, url: run.html_url });
+    triggeredRuns.push({
+      name: workflow.name, runId, url: run.html_url,
+      build: { sha: expected, workflowId: workflow.workflowId }
+    });
   }
 
   return triggeredRuns;

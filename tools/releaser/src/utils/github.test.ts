@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import timers from 'node:timers/promises';
-import { describe, it } from 'node:test';
+import { describe, it, TestContext } from 'node:test';
 import {
   compareAsset,
   dispatchWorkflow,
@@ -261,6 +261,121 @@ describe('release publication fields', () => {
   });
 });
 
+describe('desktop build runner recovery', () => {
+  const build = {
+    name: 'Mac', runId: 27, url: 'https://github.com/example/app/actions/runs/27',
+    build: { sha: 'tested', workflowId: 'app-artifacts-mac.yml' }
+  };
+  const capacity = {
+    annotation_level: 'failure',
+    message: 'The job was not acquired by Runner of type hosted even after multiple attempts'
+  };
+  const notice = { annotation_level: 'notice', message: 'Due to capacity constraints, jobs may experience longer queue times.' };
+
+  function monitor(t: TestContext, attempts: number[] = []) {
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'test';
+    t.after(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
+    t.mock.method(timers, 'setTimeout', async () => {});
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
+    const posts: string[] = [];
+    const state = {
+      conclusion: 'failure', job: {}, annotations: [capacity, notice], annotationStatus: 200,
+      rerunStatus: 201, secondFailure: false, successAttempt: 0
+    };
+    const reads: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname.replace('/repos/kubernetes-sigs/headlamp/', '');
+      if (init.method === 'POST') {
+        posts.push(path);
+        assert.equal(init.redirect, 'error');
+        return Response.json({}, { status: state.rerunStatus });
+      }
+      reads.push(path);
+      if (path === 'actions/runs/27') {
+        const attempt = attempts.shift() ?? 1;
+        return Response.json({
+          id: 27, run_attempt: attempt, status: 'completed', head_sha: 'tested',
+          conclusion: attempt === state.successAttempt ? 'success' : state.conclusion,
+          event: 'workflow_dispatch', path: '.github/workflows/app-artifacts-mac.yml'
+        });
+      }
+      const jobs = path.match(/^actions\/runs\/27\/attempts\/(\d+)\/jobs$/);
+      if (jobs) {
+        const attempt = Number(jobs[1]);
+        const job = {
+          id: 100 + attempt, run_attempt: attempt, run_id: 27, head_sha: 'tested',
+          status: 'completed', conclusion: 'cancelled', runner_name: '', steps: [],
+          check_run_url: `https://api.github.com/repos/kubernetes-sigs/headlamp/check-runs/${200 + attempt}`,
+          ...state.job
+        };
+        const sibling = state.secondFailure
+          ? { ...job, id: 301, check_run_url: 'https://api.github.com/repos/kubernetes-sigs/headlamp/check-runs/401' }
+          : { conclusion: 'skipped' };
+        const response = Response.json({ total_count: 2, jobs: [job, sibling] });
+        return Object.defineProperty(response, 'url', { value: url });
+      }
+      assert.match(path, /^check-runs\/\d+\/annotations$/);
+      return Response.json(state.annotations, { status: state.annotationStatus });
+    });
+    return { posts, reads, state };
+  }
+
+  it('reruns the unassigned job once, ignores stale status and keeps the original build ID', async t => {
+    const { posts, reads, state } = monitor(t, [1, 1, 2]);
+    state.successAttempt = 2;
+    const ready: number[] = [];
+    await waitForWorkflows([build], async succeeded => {
+      ready.push(...succeeded);
+      return undefined;
+    });
+    assert.deepEqual(posts, ['actions/jobs/101/rerun']);
+    assert.deepEqual(reads.filter(path => path.startsWith('check-runs')), ['check-runs/201/annotations']);
+    assert.deepEqual(ready, [27]);
+  });
+
+  it('stops after two retries and inspects the new attempt, not the old job', async t => {
+    const { posts } = monitor(t, [1, 2, 3]);
+    await assert.rejects(waitForWorkflows([build]), /Mac finished with failure/);
+    assert.deepEqual(posts, ['actions/jobs/101/rerun', 'actions/jobs/102/rerun']);
+  });
+
+  it('does not retry general failures, cancellations, mixed diagnostics or non-build workflows', async t => {
+    const { posts, state } = monitor(t);
+    await assert.rejects(waitForWorkflows([{ ...build, build: undefined }]), /finished with failure/);
+    state.conclusion = 'cancelled';
+    await assert.rejects(waitForWorkflows([build]), /finished with cancelled/);
+    state.conclusion = 'failure';
+    for (const job of [{ steps: [{ name: 'Compile' }] }, { runner_name: 'assigned' }, { head_sha: 'other' }]) {
+      state.job = job;
+      await assert.rejects(waitForWorkflows([build]), /finished with failure/);
+    }
+    state.job = {};
+    for (const annotations of [[notice], [capacity, { ...capacity, message: 'Signing failed' }]]) {
+      state.annotations = annotations;
+      await assert.rejects(waitForWorkflows([build]), /finished with failure/);
+    }
+    state.annotationStatus = 403;
+    await assert.rejects(waitForWorkflows([build]), /Could not confirm a safe retry/);
+    assert.deepEqual(posts, []);
+  });
+
+  it('never replays a rerun request after a lost response or an unconfirmed new attempt', async t => {
+    const { posts, state } = monitor(t);
+    state.rerunStatus = 502;
+    await assert.rejects(waitForWorkflows([build]), /Check Actions before retrying/);
+    assert.deepEqual(posts, ['actions/jobs/101/rerun']);
+    state.rerunStatus = 201;
+    state.secondFailure = true;
+    await assert.rejects(waitForWorkflows([build]), /Could not confirm a new Mac attempt/);
+    assert.deepEqual(posts, ['actions/jobs/101/rerun', 'actions/runs/27/rerun-failed-jobs']);
+  });
+});
+
 describe('workflow dispatch correlation', () => {
   it('honors short server delays on release reads but never retries ambiguous dispatches', async t => {
     const token = process.env.GITHUB_TOKEN;
@@ -354,7 +469,10 @@ describe('workflow dispatch correlation', () => {
       return Response.json({ id: 27, head_sha: head, html_url: 'run-url' });
     });
     const dispatch = () => triggerBuildWorkflows('hl-rc-1.2.3', 'linux');
-    assert.deepEqual(await dispatch(), [{ name: 'Linux', runId: 27, url: 'run-url' }]);
+    assert.deepEqual(await dispatch(), [{
+      name: 'Linux', runId: 27, url: 'run-url',
+      build: { sha: 'requested', workflowId: 'app-artifacts-linux.yml' }
+    }]);
     head = 'different';
     await assert.rejects(dispatch(), /expected requested/);
     returnDetails = false;

@@ -230,6 +230,50 @@ test('a failed Mac build does not block earlier Windows or later Linux uploads, 
   assert.ok(!log.mock.calls.some(call => String(call.arguments[0]).includes('ready for testing')));
 });
 
+test('prepare uploads Windows and Linux while the original Mac run waits for a hosted runner', async t => {
+  const { version, uploads, dispatched } = mockPreparation(t, 102, { 101: 1, 102: 1, 103: 2 });
+  const standardRequest = globalThis.fetch;
+  let reruns = 0;
+  let macPolls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/actions/runs/102/attempts/1/jobs')) {
+      const response = Response.json({ total_count: 1, jobs: [{
+        id: 42, run_id: 102, run_attempt: 1, head_sha: 'tested', status: 'completed',
+        conclusion: 'cancelled', runner_id: 0, runner_name: '', steps: [],
+        check_run_url: 'https://api.github.com/repos/kubernetes-sigs/headlamp/check-runs/42'
+      }] });
+      return Object.defineProperty(response, 'url', { value: url });
+    }
+    if (path.endsWith('/check-runs/42/annotations')) {
+      return Response.json([{
+        annotation_level: 'failure',
+        message: 'The job was not acquired by Runner of type hosted even after multiple attempts'
+      }]);
+    }
+    if (path.endsWith('/actions/jobs/42/rerun')) {
+      assert.equal(init.method, 'POST');
+      reruns++;
+      return Response.json({}, { status: 201 });
+    }
+    if (path.endsWith('/actions/runs/102')) {
+      macPolls++;
+      const complete = macPolls >= 6;
+      return Response.json({
+        id: 102, head_sha: 'tested', html_url: url, run_attempt: reruns + 1,
+        path: '.github/workflows/app-artifacts-mac.yml', event: 'workflow_dispatch',
+        status: complete || !reruns ? 'completed' : 'queued',
+        conclusion: complete ? 'success' : reruns ? null : 'failure'
+      });
+    }
+    return standardRequest(url, init);
+  });
+  await run('prepare', version, '--force');
+  assert.equal(reruns, 1);
+  assert.equal(dispatched.filter(name => name === 'app-artifacts-mac.yml').length, 1);
+  assert.deepEqual(uploads.map(batch => batch.ids), ['101', '103', '102']);
+});
+
 for (const [stage, id] of [['draft', 104], ['upload', 105]] as const) {
   test(`prepare stops on ${stage} failure`, async t => {
     const { version, dispatched } = mockPreparation(t, id);

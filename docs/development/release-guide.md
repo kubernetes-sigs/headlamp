@@ -66,7 +66,9 @@ releaser prepare X.Y.Z --repo kubernetes-sigs/headlamp
 This also runs steps 6 and 8. Once the draft exists, `prepare` uploads
 successful builds as they finish. You can complete the notes in step 4
 and test each platform in step 7 as soon as its upload succeeds. If a
-build fails, the other platforms still upload, but the draft is incomplete.
+hosted runner could not be allocated and GitHub confirms no job steps
+ran, `prepare` retries the affected build jobs up to twice. If a build
+still fails, the other platforms upload, but the draft is incomplete.
 Repair missing builds and verify the complete draft before step 9.
 
 To run the steps separately, use `releaser draft X.Y.Z` and follow the printed workflow URL until it
