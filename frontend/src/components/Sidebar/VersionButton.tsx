@@ -81,7 +81,7 @@ export default function VersionButton() {
     placeholderData: null,
     queryKey: ['version', cluster ?? ''],
     queryFn: () => {
-      return getVersion()
+      return getVersion(cluster || '')
         .then((results: StringDict) => {
           let versionChange = 0;
           if (clusterVersion && results && results.gitVersion) {
@@ -115,6 +115,7 @@ export default function VersionButton() {
           return null;
         });
     },
+    enabled: !!cluster,
     refetchInterval: versionFetchInterval,
   });
 
