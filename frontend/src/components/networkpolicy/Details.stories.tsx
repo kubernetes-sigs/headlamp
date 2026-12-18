@@ -93,6 +93,18 @@ CombinedPeers.parameters = policyParameters({
   },
 });
 
+export const AllPorts = Template.bind({});
+AllPorts.parameters = policyParameters({
+  ...NETWORK_POLICY_DETAIL,
+  spec: {
+    ...NETWORK_POLICY_DETAIL.spec,
+    ingress: [{ ports: [], from: [{ podSelector: { matchLabels: { app: 'backend' } } }] }],
+    egress: [
+      { ports: [{ protocol: 'UDP' }], to: [{ podSelector: { matchLabels: { role: 'dns' } } }] },
+    ],
+  },
+});
+
 export const Loading = Template.bind({});
 Loading.parameters = {
   storyshots: { disable: true },
