@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { groupBy } from 'lodash';
 import Namespace from '../../../lib/k8s/namespace';
 import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
@@ -555,30 +554,52 @@ const groupByProperty = (
     allowSingleMemberGroup?: boolean;
   }
 ) => {
-  const groups = Object.entries(
-    groupBy(nodes, node => {
-      return accessor(node);
-    })
-  ).map(
-    ([property, components]): GraphNode => ({
+  // Group by the accessor's value, keeping a null/undefined result (no grouping value)
+  // distinct from real string values. Relying on lodash's string coercion here would both
+  // collide an actual-undefined result with a real value of "undefined" and, via the old
+  // `id.includes('undefined')` check, scatter any value that merely contains that substring
+  // (e.g. the instance label "my-undefined-release").
+  const grouped = new Map<string, GraphNode[]>();
+  const ungrouped: GraphNode[] = [];
+
+  nodes.forEach(node => {
+    const value = accessor(node);
+    if (value === null || value === undefined) {
+      ungrouped.push(node);
+      return;
+    }
+
+    const existing = grouped.get(value);
+    if (existing) {
+      existing.push(node);
+    } else {
+      grouped.set(value, [node]);
+    }
+  });
+
+  const result: GraphNode[] = [];
+
+  grouped.forEach((components, property) => {
+    // A single-member group is only kept when the caller allows it; otherwise its member
+    // is surfaced directly instead of being wrapped in a group.
+    if (components.length === 1 && !allowSingleMemberGroup) {
+      result.push(...components);
+      return;
+    }
+
+    result.push({
       id: getGroupId(label, property),
       nodes: components,
       edges: [],
       subtitle: label,
       label: property,
-    })
-  );
+    });
+  });
 
-  const result = groups
-    .flatMap(it => {
-      const nonGroup = it.id.includes('undefined');
-      const hasOneMember = it.nodes?.length === 1;
+  // Nodes without a grouping value are never grouped.
+  result.push(...ungrouped);
 
-      return nonGroup || (hasOneMember && !allowSingleMemberGroup) ? it.nodes : [it];
-    })
-    .filter(Boolean) as GraphNode[];
-
-  return result;
+  return result.filter(Boolean);
 };
 
 /**

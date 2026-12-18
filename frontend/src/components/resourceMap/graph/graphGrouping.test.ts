@@ -187,6 +187,87 @@ describe('groupGraph', () => {
     expect(namespaces).toEqual(['Namespace-ns1', 'Namespace-ns2']);
   });
 
+  it('groups by an instance label whose value contains "undefined" (#8870)', () => {
+    // A real grouping value that merely contains the substring "undefined" must still be
+    // grouped, not mistaken for the no-grouping bucket and scattered.
+    const instanceNodes: GraphNode[] = [
+      {
+        id: 'a',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: {
+            namespace: 'ns1',
+            name: 'a',
+            labels: { 'app.kubernetes.io/instance': 'my-undefined-release' },
+          } as any as KubeMetadata,
+        } as KubeObject,
+      },
+      {
+        id: 'b',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: {
+            namespace: 'ns1',
+            name: 'b',
+            labels: { 'app.kubernetes.io/instance': 'my-undefined-release' },
+          } as any as KubeMetadata,
+        } as KubeObject,
+      },
+    ];
+
+    const groupedGraph = groupGraph(instanceNodes, [], {
+      groupBy: 'instance',
+      namespaces: [],
+      k8sNodes: [],
+    });
+
+    const group = groupedGraph.nodes?.find(node => node.id === 'Instance-my-undefined-release');
+    expect(group).toBeDefined();
+    expect(group?.nodes).toHaveLength(2);
+  });
+
+  it('groups a namespace literally named "undefined" (#8870)', () => {
+    const nsNodes: GraphNode[] = [
+      {
+        id: 'x',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: { namespace: 'undefined', name: 'x' } as KubeMetadata,
+        } as KubeObject,
+      },
+      {
+        id: 'y',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: { namespace: 'undefined', name: 'y' } as KubeMetadata,
+        } as KubeObject,
+      },
+      // A resource with no namespace at all: the accessor returns an actual undefined,
+      // which must stay distinct from the real "undefined" namespace value above.
+      {
+        id: 'z',
+        kubeObject: {
+          kind: 'Pod',
+          metadata: { name: 'z' } as KubeMetadata,
+        } as KubeObject,
+      },
+    ];
+
+    const groupedGraph = groupGraph(nsNodes, [], {
+      groupBy: 'namespace',
+      namespaces: [],
+      k8sNodes: [],
+    });
+
+    const group = groupedGraph.nodes?.find(node => node.id === 'Namespace-undefined');
+    expect(group).toBeDefined();
+    // Only x and y (namespace "undefined") are grouped; z is not merged in.
+    expect(group?.nodes).toHaveLength(2);
+    // z has no namespace (actual undefined), so it stays ungrouped at the root.
+    expect(groupedGraph.nodes?.some(node => node.id === 'z')).toBe(true);
+    expect(group?.nodes?.some(node => node.id === 'z')).toBe(false);
+  });
+
   it('associates namespace kubeObjects with namespace groups', () => {
     const namespace = {
       kind: 'Namespace',
