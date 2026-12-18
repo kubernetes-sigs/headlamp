@@ -6196,7 +6196,8 @@ func TestClusterRequestHandlerForwardsRefreshedOIDCToken(t *testing.T) {
 		OidcConf: &kubeconfig.OidcConfig{IdpIssuerURL: issuer, ClientID: "test-client"},
 	})
 	cfg.SessionTTL = 3600
-	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(context.Background(), cfg.Cache, expiredToken,
+		"refresh-user-token", auth.RefreshTokenBinding{IssuerURL: issuer, ClientID: "test-client"}))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
 		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
 	))
@@ -6353,7 +6354,8 @@ func TestServiceProxyForwardsRefreshedOIDCToken(t *testing.T) { //nolint:funlen 
 		OidcConf: &kubeconfig.OidcConfig{IdpIssuerURL: issuer, ClientID: "test-client"},
 	})
 	cfg.SessionTTL = 3600
-	require.NoError(t, cfg.Cache.Set(context.Background(), "oidc-token-"+expiredToken, "refresh-user-token"))
+	require.NoError(t, auth.CacheRefreshTokenWithBinding(context.Background(), cfg.Cache, expiredToken,
+		"refresh-user-token", auth.RefreshTokenBinding{IssuerURL: issuer, ClientID: "test-client"}))
 	require.NoError(t, auth.CacheOIDCRefreshOwner(
 		context.Background(), cfg.Cache, expiredToken, "test-client", issuer,
 	))

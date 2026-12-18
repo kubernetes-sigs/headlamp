@@ -23,12 +23,14 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,4 +356,146 @@ func TestHandleMeValidJWT(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "alice")
+}
+
+type ownerUpdateTrackingCache struct {
+	cache.Cache[interface{}]
+	mu              sync.Mutex
+	ownerTTLUpdates []string
+}
+
+func (c *ownerUpdateTrackingCache) UpdateTTL(ctx context.Context, key string, ttl time.Duration) error {
+	if strings.HasPrefix(key, oidcOwnerKeyPrefix) {
+		c.mu.Lock()
+		c.ownerTTLUpdates = append(c.ownerTTLUpdates, key)
+		c.mu.Unlock()
+	}
+
+	return c.Cache.UpdateTTL(ctx, key, ttl)
+}
+
+func newInternalOIDCTestServer(t *testing.T, responseBody map[string]any) *httptest.Server {
+	t.Helper()
+
+	var srvURL string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"issuer":         srvURL,
+				"token_endpoint": srvURL + "/token",
+			}))
+
+			return
+		}
+
+		require.NoError(t, json.NewEncoder(w).Encode(responseBody))
+	}))
+	t.Cleanup(srv.Close)
+
+	srvURL = srv.URL
+
+	return srv
+}
+
+//nolint:funlen // Covers rotated and same-token owner-update races deterministically.
+func TestRefreshAndCacheNewToken_StaleOwnerUpdateDoesNotOverwriteOrExpireNewerOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		responseBody map[string]any
+	}{
+		{
+			name: "rotated token does not expire newer owner",
+			// #nosec G101 -- test fixture token payload
+			responseBody: map[string]any{
+				"access_token":  "AT_NEW",
+				"token_type":    "Bearer",
+				"expires_in":    3600,
+				"refresh_token": "REFRESH_STALE_ROTATED",
+				"id_token":      "TOK_ROTATED",
+			},
+		},
+		{
+			name: "same token does not overwrite newer owner",
+			// #nosec G101 -- test fixture token payload
+			responseBody: map[string]any{
+				"access_token":  "AT_SAME",
+				"token_type":    "Bearer",
+				"expires_in":    3600,
+				"refresh_token": "REFRESH_STALE_SAME",
+				"id_token":      "TOK_OWNER",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := cache.New[interface{}]()
+
+			t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+			trackedCache := &ownerUpdateTrackingCache{Cache: base}
+			srv := newInternalOIDCTestServer(t, tc.responseBody)
+
+			cfgOld := &kubeconfig.OidcConfig{ClientID: "cid-old", ClientSecret: "secret"}
+			bindingOld := NewRefreshTokenBinding(srv.URL, "", cfgOld)
+			require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+				context.Background(), trackedCache, "TOK_OWNER", "REFRESH_OLD", bindingOld, cfgOld.ClientID, srv.URL, time.Hour))
+
+			pausedBeforeOwner := make(chan struct{})
+			resumeOwner := make(chan struct{})
+
+			var hookOnce sync.Once
+
+			beforeOwnerUpdateTestHook = func() {
+				hookOnce.Do(func() {
+					close(pausedBeforeOwner)
+					<-resumeOwner
+				})
+			}
+
+			t.Cleanup(func() {
+				beforeOwnerUpdateTestHook = nil
+			})
+
+			errCh := make(chan error, 1)
+
+			go func() {
+				_, err := RefreshAndCacheNewToken(
+					context.Background(), cfgOld, trackedCache, "id_token", "TOK_OWNER", srv.URL, "", time.Hour)
+				errCh <- err
+			}()
+
+			<-pausedBeforeOwner
+
+			skipTLS := true
+			cfgNew := &kubeconfig.OidcConfig{ClientID: "cid-new", ClientSecret: "secret", SkipTLSVerify: &skipTLS}
+			bindingNew := NewRefreshTokenBinding(srv.URL, "", cfgNew)
+			require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+				context.Background(), trackedCache, "TOK_OWNER", "REFRESH_NEW", bindingNew, cfgNew.ClientID, srv.URL, time.Hour))
+
+			close(resumeOwner)
+
+			require.ErrorContains(t, <-errCh, "refresh token state changed during refresh")
+
+			gotBinding, gotRefresh, getErr := getRefreshTokenAndBinding(context.Background(), trackedCache, "TOK_OWNER")
+			require.NoError(t, getErr)
+			assert.Equal(t, bindingNew, gotBinding)
+			assert.Equal(t, "REFRESH_NEW", gotRefresh)
+			require.NoError(t, requireOIDCRefreshOwner(
+				context.Background(), trackedCache, "TOK_OWNER", cfgNew.ClientID, srv.URL))
+
+			trackedCache.mu.Lock()
+			assert.Empty(t, trackedCache.ownerTTLUpdates, "stale refresh must not expire newer owner")
+			trackedCache.mu.Unlock()
+
+			// Control: subsequent refresh with newer owner succeeds and rotates normally.
+			beforeOwnerUpdateTestHook = nil
+
+			tok, err := RefreshAndCacheNewToken(
+				context.Background(), cfgNew, trackedCache, "id_token", "TOK_OWNER", srv.URL, "", time.Hour)
+			require.NoError(t, err)
+			require.NotNil(t, tok)
+		})
+	}
 }
