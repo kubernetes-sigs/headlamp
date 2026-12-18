@@ -446,4 +446,4 @@ config:
   watchPlugins: true # Set to true to enable automatic plugin updates in main headlamp container
 ```
 
-When enabled, any plugins' changes (either through Helm upgrades or direct ConfigMap updates) wil update in the main headlamp container by enabling --watch-plugins-changes flag on headlamp server.
+When enabled, any plugins' changes (either through Helm upgrades or direct ConfigMap updates) will update in the main headlamp container by enabling --watch-plugins-changes flag on headlamp server.
