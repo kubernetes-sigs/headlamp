@@ -31,6 +31,7 @@ import {
   checkContainerImage,
   releaseWorkflowConfigs,
   releaseAssetIsReady,
+  releasePublicationFields,
   releaseVersionFromRelease,
   requiredReleaseAssetNames,
 } from './github.js';
@@ -225,6 +226,36 @@ describe('release asset readiness', () => {
     assert.equal(expectedReleaseName('0.47.0-beta.1'), 'headlamp-0.47.0-beta.1');
     assert.equal(expectedReleaseName('0.47.0-rc.1'), 'headlamp-0.47.0-rc.1');
     assert.equal(expectedReleaseName('0.47.0'), '0.47.0');
+  });
+});
+
+describe('release publication fields', () => {
+  it('atomically retains prerelease classification and does not mark it latest', () => {
+    assert.deepEqual(releasePublicationFields('0.47.0-rc.1', []), {
+      name: 'headlamp-0.47.0-rc.1',
+      tag_name: 'v0.47.0-rc.1',
+      draft: false,
+      prerelease: true,
+      make_latest: 'false',
+    });
+    assert.deepEqual(releasePublicationFields('0.47.0', []), {
+      name: '0.47.0',
+      tag_name: 'v0.47.0',
+      draft: false,
+      prerelease: false,
+      make_latest: 'true',
+    });
+  });
+
+  it('keeps a newer published app latest when releasing an older maintenance line', () => {
+    const releases = [
+      { tag_name: 'v0.10.0', draft: false, prerelease: false },
+      { tag_name: 'v0.11.0', draft: true, prerelease: false },
+      { tag_name: 'v0.12.0-beta.1', draft: false, prerelease: true },
+      { tag_name: 'headlamp-helm-1.0.0', draft: false, prerelease: false },
+    ];
+    assert.equal(releasePublicationFields('0.9.1', releases).make_latest, 'false');
+    assert.equal(releasePublicationFields('0.10.1', releases).make_latest, 'true');
   });
 });
 

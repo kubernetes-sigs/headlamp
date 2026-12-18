@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expectedReleaseName, imageVerificationArgs } from '../utils/github.js';
+import { upstream } from '../utils/repository.js';
 import { isPrereleaseVersion, isValidVersion } from '../utils/version.js';
 import { windowsInstallerHash } from './checks.js';
 import { env, githubText, output, read, releaseVersion, run, step } from './common.js';
@@ -101,6 +102,29 @@ function selectStable(image: boolean): void {
   output('tag', tag);
 }
 
+/** Attempt every downstream dispatch, even if an earlier channel failed. */
+function dispatchUpdates(): void {
+  if (env('GITHUB_REPOSITORY') !== upstream) {
+    throw new Error('Distribution updates are disabled for practice releases.');
+  }
+  const tag = env('RELEASE_TAG');
+  if (!releaseTag(tag) || isPrereleaseVersion(tag.slice(1))) throw new Error(`Not a stable app release: ${tag}`);
+  const workflows = ['helm-chart-release'];
+  if (env('LATEST') === 'true') {
+    workflows.push('pr-to-update-choco', 'trigger-flatpak-update', 'docker-extension-release', 'pr-to-update-chart');
+  }
+  const failed: string[] = [];
+  for (const name of workflows) {
+    try {
+      run('gh', 'workflow', 'run', `${name}.yml`, '--repo', upstream, '--ref', 'main', '-f', `release_tag=${tag}`);
+    } catch (error) {
+      console.error(error);
+      failed.push(name);
+    }
+  }
+  if (failed.length) throw new Error(`${tag} was published. Retry these workflows separately: ${failed.join(', ')}`);
+}
+
 /** Check both protected display names and canonical tags across all pages, including drafts. */
 function checkDraft(): void {
   const ids = githubText(`repos/${env('GITHUB_REPOSITORY')}/releases`, '--paginate',
@@ -142,4 +166,5 @@ await step({
   'select-image': () => selectStable(true),
   'choco-checksum': chocolateyChecksum,
   'choco-pr': chocolateyPR,
+  dispatch: dispatchUpdates
 });

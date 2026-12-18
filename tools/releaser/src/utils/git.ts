@@ -18,6 +18,7 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { isValidVersion } from './version.js';
+import { repository } from './repository.js';
 
 export function getRepoRoot(): string {
   try {
@@ -114,19 +115,36 @@ export function isReleaseTagSigned(version: string): boolean {
   }
 }
 
-export function pushTag(version: string): void {
-  if (!isValidVersion(version)) {
-    console.error(`Error: Invalid semantic version format "${version}".`);
-    process.exit(1);
-  }
+/** Pin both the tag object to push and the commit its release binaries must come from. */
+export function releaseTagTarget(version: string): { object: string; commit: string } {
+  /** Resolve one exact Git object or fail rather than substituting the current checkout. */
+  const resolve = (ref: string) =>
+    execFileSync('git', ['rev-parse', '--verify', ref], { encoding: 'utf8' }).trim();
+  const object = resolve(`refs/tags/v${version}`);
+  return { object, commit: resolve(`${object}^{commit}`) };
+}
 
-  try {
-    execFileSync('git', ['push', 'origin', `v${version}`], { stdio: 'inherit' });
-  } catch (error) {
-    console.error(`Error: Failed to push tag v${version} to origin`);
-    console.error(error);
-    process.exit(1);
+/** Require the selected GitHub repository for fetching and every effective push URL. */
+export function validateReleaseRemote(remote: string): void {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(remote)) {
+    throw new Error(`Invalid release remote name "${remote}".`);
   }
+  const github = /^(?:git@github\.com:|(?:https:\/\/|ssh:\/\/git@)github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i;
+  for (const flags of [[], ['--push']]) {
+    const urls = execFileSync('git', ['remote', 'get-url', '--all', ...flags, '--', remote], {
+      encoding: 'utf8'
+    }).trim().split(/\r?\n/);
+    if (urls.some(url => github.exec(url)?.[1].toLowerCase() !== repository().toLowerCase())) {
+      throw new Error(`Remote "${remote}" must fetch and push only ${repository()}. Select the correct remote with --remote (for example, --remote upstream).`);
+    }
+  }
+}
+
+/** Push the exact tag checked before publication even if the local ref moves. */
+export function pushTag(version: string, object: string, remote: string): void {
+  if (!isValidVersion(version)) throw new Error(`Invalid release version "${version}".`);
+  validateReleaseRemote(remote);
+  execFileSync('git', ['push', '--no-follow-tags', '--', remote, `${object}:refs/tags/v${version}`], { stdio: 'inherit' });
 }
 
 export function branchExists(branchName: string): boolean {

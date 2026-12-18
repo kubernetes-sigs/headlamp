@@ -20,7 +20,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createReleaseTag, isReleaseTagSigned } from './git.js';
+import { createReleaseTag, isReleaseTagSigned, releaseTagTarget, validateReleaseRemote } from './git.js';
+import { selectRepository, upstream } from './repository.js';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf-8', stdio: 'pipe' });
 
@@ -62,6 +63,12 @@ describe('release tag signing', () => {
     createReleaseTag('1.0.0');
     assert.equal(isReleaseTagSigned('1.0.0'), true);
     assert.doesNotThrow(() => git('tag', '-v', 'v1.0.0'));
+    const commit = git('rev-parse', 'HEAD').trim();
+    git('commit', '-q', '--allow-empty', '-m', 'after release');
+    assert.deepEqual(releaseTagTarget('1.0.0'), {
+      object: git('rev-parse', 'refs/tags/v1.0.0').trim(),
+      commit,
+    });
   });
 
   it('creates an unsigned annotated tag when signing is turned off', () => {
@@ -83,5 +90,37 @@ describe('release tag signing', () => {
 
   it('does not treat a missing tag as signed', () => {
     assert.equal(isReleaseTagSigned('9.9.9'), false);
+  });
+
+  it('accepts the canonical upstream but refuses a fork or any additional push destination', () => {
+    git('remote', 'add', 'origin', 'https://github.com/example/headlamp.git');
+    git('remote', 'add', 'upstream', 'git@github.com:kubernetes-sigs/headlamp.git');
+    assert.throws(() => validateReleaseRemote('origin'), /--remote upstream/);
+    assert.doesNotThrow(() => validateReleaseRemote('upstream'));
+    git('remote', 'set-url', '--push', 'upstream', 'https://github.com/kubernetes-sigs/headlamp');
+    assert.doesNotThrow(() => validateReleaseRemote('upstream'));
+    git('remote', 'set-url', '--add', '--push', 'upstream', 'git@github.com:example/headlamp.git');
+    assert.throws(() => validateReleaseRemote('upstream'), /must fetch and push only/);
+    assert.throws(() => validateReleaseRemote('--mirror'), /Invalid release remote/);
+  });
+
+  it('accepts only the selected fork, even with several configured push URLs', t => {
+    const context = process.env.GITHUB_REPOSITORY;
+    t.after(() => {
+      process.env.GITHUB_REPOSITORY = upstream;
+      selectRepository();
+      if (context === undefined) delete process.env.GITHUB_REPOSITORY;
+      else process.env.GITHUB_REPOSITORY = context;
+    });
+    process.env.GITHUB_REPOSITORY = 'illume/headlamp';
+    selectRepository();
+    git('remote', 'add', 'practice', 'https://github.com/illume/headlamp.git');
+    git('remote', 'add', 'production', 'git@github.com:kubernetes-sigs/headlamp.git');
+    assert.doesNotThrow(() => validateReleaseRemote('practice'));
+    assert.throws(() => validateReleaseRemote('production'), /only illume\/headlamp/);
+    git('remote', 'set-url', '--push', 'practice', 'ssh://git@github.com/illume/headlamp.git');
+    assert.doesNotThrow(() => validateReleaseRemote('practice'));
+    git('remote', 'set-url', '--add', '--push', 'practice', 'git@github.com:kubernetes-sigs/headlamp.git');
+    assert.throws(() => validateReleaseRemote('practice'), /only illume\/headlamp/);
   });
 });

@@ -485,6 +485,9 @@ class ReleaseProvenanceTests(unittest.TestCase):
     def test_builds_to_signed_draft_round_trip(self):
         self.signed_draft("kubernetes-sigs/headlamp")
 
+    def test_fork_builds_to_signed_draft_without_upstream_access(self):
+        self.signed_draft("illume/headlamp")
+
     def signed_draft(self, repository):
         """Exercise the real uploader and verify-assets CLI, using only local GitHub fixtures."""
         uploader = ROOT / "app/scripts/push-release-assets"
@@ -579,6 +582,20 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertIn("Expected one uploaded checksum manifest", result.stdout)
         self.assertFalse((self.root / "temp-checksums/checksums.txt").exists())
 
+    def test_uploads_and_publication_share_the_same_release_queue(self):
+        queues = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e",
+            'upload, publish = ARGV.map { |file| YAML.safe_load_file(file) }; '
+            'puts JSON.generate([upload.dig("jobs", "publish", "concurrency"), '
+            'publish["concurrency"], publish.dig("jobs", "publish", "concurrency")])',
+            str(WORKFLOWS / "push-release-assets.yml"), str(WORKFLOWS / "publish-release.yml")
+        ], text=True))
+        upload, release, publication = queues
+        self.assertEqual(upload, {"group": "release-assets-${{ inputs.release_name }}", "queue": "max"})
+        self.assertEqual(release, upload)
+        self.assertEqual(publication["queue"], "max")
+        self.assertNotIn("${{", publication["group"])
+
     def test_distribution_workflows_gate_all_entry_jobs_on_upstream(self):
         workflows = ["container-publish", "docker-extension-release", "helm-chart-release",
                      "pr-to-update-chart", "pr-to-update-choco", "push-chocolatey-pkg",
@@ -602,6 +619,74 @@ class ReleaseProvenanceTests(unittest.TestCase):
                     for part in condition.split("||")[:-1]:
                         depth += part.count("(") - part.count(")")
                         self.assertGreater(depth, 0)
+
+    def test_practice_release_cannot_dispatch_distributions(self):
+        self.write_tool("gh", 'import pathlib; pathlib.Path("dispatched").touch()')
+        workflow = (WORKFLOWS / "publish-release.yml").read_text()
+        result = subprocess.run(step_command("Dispatch stable distribution updates", workflow),
+                                cwd=self.root, text=True, capture_output=True, env={
+                                    **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                                    "RELEASE_TAG": "v1.2.3", "GITHUB_REPOSITORY": "illume/headlamp",
+                                })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("disabled for practice releases", result.stdout)
+        self.assertFalse((self.root / "dispatched").exists())
+
+    def test_stable_dispatches_pin_the_promoted_release(self):
+        workflow = (WORKFLOWS / "publish-release.yml").read_text()
+        self.write_tool("gh", """
+            import sys
+            print(" ".join(sys.argv[1:]))
+        """)
+        for latest in ("true", "false"):
+            calls = subprocess.check_output(
+                step_command("Dispatch stable distribution updates", workflow),
+                cwd=self.root, text=True, env={
+                    **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                    "RELEASE_TAG": "v1.2.3", "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                    "LATEST": latest,
+                })
+            workflows = ["helm-chart-release"]
+            if latest == "true":
+                workflows += ["pr-to-update-choco", "trigger-flatpak-update",
+                              "docker-extension-release", "pr-to-update-chart"]
+            self.assertEqual(calls.splitlines(), [
+                f"workflow run {name}.yml --repo kubernetes-sigs/headlamp --ref main -f release_tag=v1.2.3"
+                for name in workflows
+            ])
+
+    def test_invalid_or_prerelease_tag_cannot_dispatch_even_with_latest_set(self):
+        self.write_tool("gh", 'import pathlib; pathlib.Path("dispatched").touch()')
+        workflow = (WORKFLOWS / "publish-release.yml").read_text()
+        for tag in ("1.2.3", "v1.2.3-rc.1"):
+            result = subprocess.run(step_command("Dispatch stable distribution updates", workflow),
+                                    cwd=self.root, text=True, capture_output=True, env={
+                                        **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                                        "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                                        "RELEASE_TAG": tag, "LATEST": "true",
+                                    })
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Not a stable app release", result.stdout)
+            self.assertFalse((self.root / "dispatched").exists())
+
+    def test_failed_dispatch_still_attempts_other_stable_channels(self):
+        self.write_tool("gh", """
+            import sys
+            print(sys.argv[3])
+            sys.exit(1 if sys.argv[3] == "trigger-flatpak-update.yml" else 0)
+        """)
+        workflow = (WORKFLOWS / "publish-release.yml").read_text()
+        result = subprocess.run(
+            step_command("Dispatch stable distribution updates", workflow),
+            cwd=self.root, text=True, capture_output=True, env={
+                **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                "RELEASE_TAG": "v1.2.3", "GITHUB_REPOSITORY": "kubernetes-sigs/headlamp",
+                "LATEST": "true",
+            })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pr-to-update-chart.yml", result.stdout.splitlines())
+        self.assertIn("v1.2.3 was published. Retry these workflows separately: trigger-flatpak-update",
+                      result.stdout)
 
     def test_existing_draft_is_not_overwritten(self):
         workflow = (WORKFLOWS / "draft-release.yml").read_text()
