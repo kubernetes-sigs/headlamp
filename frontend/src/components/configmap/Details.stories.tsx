@@ -23,6 +23,7 @@ import {
   BASE_BINARY_DATA_CONFIG_MAP,
   BASE_DATA_CONFIG_MAP,
   BASE_EMPTY_CONFIG_MAP,
+  IMMUTABLE_CONFIG_MAP,
 } from './storyHelper';
 
 export default {
@@ -134,6 +135,19 @@ Error.parameters = {
       story: [
         http.get(`${API_BASE}/api/v1/configmaps/my-cm`, () =>
           HttpResponse.json({ message: 'User cannot get configmaps' }, { status: 403 })
+        ),
+      ],
+    },
+  },
+};
+
+export const Immutable = Template.bind({});
+Immutable.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/configmaps/my-cm`, () =>
+          HttpResponse.json(IMMUTABLE_CONFIG_MAP)
         ),
       ],
     },
