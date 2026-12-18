@@ -206,6 +206,39 @@ describe('diagnostics helpers', () => {
     );
   });
 
+  it('warns about unavailable replicas when none are ready and the API omits readyReplicas', () => {
+    // A ReplicaSet with no ready pods: the API leaves zero counts out of its status.
+    const replicaSet = {
+      kind: 'ReplicaSet',
+      metadata: { name: 'none-ready', namespace: 'default' },
+      spec: { replicas: 2 },
+      status: { replicas: 2, fullyLabeledReplicas: 2, observedGeneration: 1 },
+    } as any;
+
+    const item = getWorkloadDiagnostics(replicaSet, []).find(
+      diagnostic => diagnostic.id === 'workload-replicas-unavailable'
+    );
+
+    expect(item?.title).toBe('ReplicaSet has unavailable replicas');
+    expect(item?.details).toEqual(['Desired: 2', 'Ready: 0']);
+  });
+
+  it('does not warn when all replicas are ready and the kind has no availableReplicas', () => {
+    // LeaderWorkerSet status reports readyReplicas but has no availableReplicas field.
+    const leaderWorkerSet = {
+      kind: 'LeaderWorkerSet',
+      metadata: { name: 'lws', namespace: 'default' },
+      spec: { replicas: 2 },
+      status: { replicas: 2, readyReplicas: 2, updatedReplicas: 2 },
+    } as any;
+
+    expect(
+      getWorkloadDiagnostics(leaderWorkerSet, []).find(
+        diagnostic => diagnostic.id === 'workload-replicas-unavailable'
+      )
+    ).toBeUndefined();
+  });
+
   it('surfaces ReplicaFailure=True controller condition when ReplicaSet is blocked by quota with no pods', () => {
     const replicaSet = {
       kind: 'ReplicaSet',
