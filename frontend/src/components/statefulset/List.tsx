@@ -60,13 +60,25 @@ export function StatefulSetsListRenderer(props: StatefulSetsListRendererProps) {
   } = props;
   const { t } = useTranslation('glossary');
 
-  function renderPods(statefulSet: StatefulSet) {
+  function getPods(statefulSet: StatefulSet) {
     const { readyReplicas, replicas } = statefulSet.status ?? {};
     // Ready out of desired, as kubectl does. status.replicas only counts the pods created so
     // far, so a StatefulSet stuck on its first pod would look complete.
     const desired = statefulSet.spec?.replicas ?? replicas;
 
-    return `${readyReplicas || 0}/${desired || 0}`;
+    return { ready: readyReplicas || 0, desired: desired || 0 };
+  }
+
+  function renderPods(statefulSet: StatefulSet) {
+    const { ready, desired } = getPods(statefulSet);
+    return `${ready}/${desired}`;
+  }
+
+  // The Pods value is a "ready/desired" string, which would sort as text (0/10 before 0/2).
+  function sortByPods(s1: StatefulSet, s2: StatefulSet) {
+    const pods1 = getPods(s1);
+    const pods2 = getPods(s2);
+    return pods1.ready - pods2.ready || pods1.desired - pods2.desired;
   }
 
   const commonProps: Omit<ResourceListViewProps<StatefulSet>, 'data'> = {
@@ -87,6 +99,7 @@ export function StatefulSetsListRenderer(props: StatefulSetsListRendererProps) {
         label: t('Pods'),
         disableFiltering: true,
         getValue: statefulSet => renderPods(statefulSet),
+        sort: sortByPods,
         gridTemplate: 'min-content',
       },
       {

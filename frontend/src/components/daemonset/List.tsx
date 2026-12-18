@@ -40,6 +40,10 @@ export default function DaemonSetList() {
             `${daemonSet.status?.numberReady || 0}/${
               daemonSet.status?.desiredNumberScheduled || 0
             }`,
+          // Compare the numbers: the "ready/desired" string would sort as text (0/10 before 0/2).
+          sort: (d1, d2) =>
+            (d1.status?.numberReady || 0) - (d2.status?.numberReady || 0) ||
+            (d1.status?.desiredNumberScheduled || 0) - (d2.status?.desiredNumberScheduled || 0),
           gridTemplate: 'min-content',
         },
         {
