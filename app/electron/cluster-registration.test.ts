@@ -105,7 +105,10 @@ describe('cluster registration providers', () => {
     originalKubeconfig = process.env.KUBECONFIG;
     process.env.KUBECONFIG = path.join(directory, 'config');
     mocks.getShellEnvironment.mockReset();
-    mocks.getShellEnvironment.mockResolvedValue({ PATH: '/usr/bin' });
+    mocks.getShellEnvironment.mockImplementation(async () => ({
+      ...process.env,
+      PATH: '/usr/bin',
+    }));
     mocks.spawn.mockReset();
   });
 
@@ -568,6 +571,38 @@ describe('cluster registration providers', () => {
     expect(hardenCredentialDirectory).toHaveBeenCalledWith(temporaryDirectory);
     expect(fs.existsSync(temporaryDirectory)).toBe(false);
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('writes to the login shell KUBECONFIG that the backend reads', async () => {
+    const appDestination = process.env.KUBECONFIG as string;
+    const shellDestination = path.join(path.dirname(appDestination), 'work.yaml');
+    mocks.getShellEnvironment.mockImplementation(async () => ({
+      ...process.env,
+      PATH: '/usr/bin',
+      KUBECONFIG: shellDestination,
+    }));
+    mockCommand(0, {
+      writeConfig(filename) {
+        fs.writeFileSync(filename, kubeconfig('https://shared.example'));
+      },
+    });
+
+    await expect(
+      registerAzureCluster(
+        {
+          subscriptionId: 'subscription',
+          resourceGroup: 'resource-group',
+          clusterName: 'shared',
+          isAzureRBACEnabled: false,
+        },
+        azureRuntime
+      )
+    ).resolves.toMatchObject({ success: true });
+
+    expect(yaml.parse(fs.readFileSync(shellDestination, 'utf8')).contexts).toEqual([
+      expect.objectContaining({ name: 'shared' }),
+    ]);
+    expect(fs.existsSync(appDestination)).toBe(false);
   });
 
   it('keeps a committed registration successful when temporary cleanup fails', async () => {

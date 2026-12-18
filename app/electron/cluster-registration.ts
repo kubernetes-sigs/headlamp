@@ -1013,7 +1013,8 @@ export async function registerAzureCluster(
     // Step 3: Merge into main kubeconfig
     // Use the first non-empty path from $KUBECONFIG if set,
     // otherwise default to ~/.kube/config
-    const kubeconfigPaths = resolveKubeconfigPaths();
+    const { getShellEnvironment } = await import('./main');
+    const kubeconfigPaths = resolveKubeconfigPaths((await getShellEnvironment()).KUBECONFIG);
     const kubeconfigPath = await mergeKubeconfigTransaction(modifiedKubeconfig, kubeconfigPaths);
     persistenceCommitted = true;
     console.log('[AKS] Cluster registered successfully');
