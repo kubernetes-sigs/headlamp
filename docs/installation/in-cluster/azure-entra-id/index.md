@@ -173,3 +173,13 @@ kubectl port-forward svc/headlamp-oidc 8000:80 -n headlamp
 6. Open your web browser and go to <http://localhost:8000>. Click on "sign-in." After completing the login flow successfully, you'll gain access to your Kubernetes cluster using Headlamp.
 
 ![Headlamp Login](./headlamp_auth_screen.png)
+
+## Troubleshoot a token signature failure
+
+If `/oidc-callback` reports `failed to verify id token signature`, Headlamp could not verify the token with the signing keys advertised by the provider. This happens before Headlamp sends the token to Kubernetes.
+
+1. Check which token Headlamp verifies. By default, it verifies the ID token. With `useAccessToken: true` as in this guide, current versions verify the access token if it is a signed JWT and fall back to the ID token for opaque access tokens. The error can mention the ID token in either case.
+2. Open the discovery document at `<issuerURL>/.well-known/openid-configuration` for the configured tenant. Follow its `jwks_uri` and compare the published key IDs with the `kid` in the token header. Inspect the header locally. A matching key ID alone does not prove the signature is valid. Never share tokens, cookies or client secrets.
+3. If the key is missing, check with your Entra administrator whether the application uses a custom signing key for claims mapping. [Microsoft's signing key guidance](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/app-integration/idx10501-token-signature-validation-error) explains when to compare application-specific metadata. The `appid` parameter belongs on the discovery document URL. Do not append it to Headlamp's `issuerURL`.
+
+Headlamp versions before v0.43.0 could also log `failed to append ca cert to pool` when no custom CA was configured. That warning concerns TLS certificate trust. Disabling TLS verification does not resolve a token signature failure.
