@@ -254,6 +254,7 @@ function EditorActivityContent({
       open
       onClose={handleClose}
       onSave={handleSave}
+      singleResource
       allowToHideManagedFields
       errorMessage={errorMessage}
       onEditorChanged={() => setErrorMessage('')}
