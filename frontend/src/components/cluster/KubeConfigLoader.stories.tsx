@@ -66,6 +66,7 @@ export default {
         Step.LoadKubeConfig,
         Step.SelectClusters,
         Step.ValidateKubeConfig,
+        Step.Preview,
         Step.ConfigureClusters,
         Step.Success,
       ],
@@ -73,6 +74,7 @@ export default {
         [Step.LoadKubeConfig]: 'Load KubeConfig',
         [Step.SelectClusters]: 'Select Clusters',
         [Step.ValidateKubeConfig]: 'Validate KubeConfig',
+        [Step.Preview]: 'Preview connection policy',
         [Step.ConfigureClusters]: 'Configure Clusters',
         [Step.Success]: 'Success',
       },
@@ -162,6 +164,22 @@ ValidatingClusters.args = {
   step: Step.ValidateKubeConfig,
   fileContent: mockFileContent,
   selectedClusters: ['production', 'staging'],
+};
+
+export const ConnectionAllowed = Template.bind({});
+ConnectionAllowed.args = {
+  step: Step.Preview,
+  preview: { applicable: true, allowed: true },
+  fileContent: mockFileContent,
+  selectedClusters: ['production'],
+};
+
+export const ConnectionBlocked = Template.bind({});
+ConnectionBlocked.args = {
+  step: Step.Preview,
+  preview: { applicable: true, allowed: false, reason: 'blocked_port' },
+  fileContent: mockFileContent,
+  selectedClusters: ['production'],
 };
 
 /**
