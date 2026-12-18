@@ -68,7 +68,8 @@ func VerifyBackendToken(useInCluster bool, r *http.Request) error {
 		token = protocolToken
 	}
 
-	if subtle.ConstantTimeCompare([]byte(token), []byte(backendTokenEnv)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(token), []byte(backendTokenEnv)) != 1 &&
+		!verifyHeadlessBrowserProof(r.Context(), token) {
 		return errors.New("X-HEADLAMP_BACKEND-TOKEN does not match HEADLAMP_BACKEND_TOKEN")
 	}
 
