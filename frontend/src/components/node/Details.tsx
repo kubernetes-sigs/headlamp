@@ -373,6 +373,10 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
 
           const capacity = pickResources(item.status?.capacity);
           const allocatable = pickResources(item.status?.allocatable);
+          // Dual-stack nodes get one range per IP family in podCIDRs; podCIDR holds only the first.
+          const podCIDRs = item.spec.podCIDRs?.length
+            ? item.spec.podCIDRs
+            : [item.spec.podCIDR].filter(Boolean);
           return [
             {
               name: t('translation|Roles'),
@@ -400,7 +404,8 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
             },
             {
               name: t('Pod CIDR'),
-              value: item.spec.podCIDR,
+              value: podCIDRs.join(', '),
+              hide: podCIDRs.length === 0,
             },
             ...getAddresses(item),
             {
