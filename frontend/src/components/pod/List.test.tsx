@@ -684,6 +684,40 @@ describe('PodListRenderer resource columns', () => {
     expect(() => memory.render(pod)).not.toThrow();
   });
 
+  it('includes native sidecars in CPU and memory requests and limits', () => {
+    const resources = {
+      requests: { cpu: '100m', memory: '100Mi' },
+      limits: { cpu: '200m', memory: '200Mi' },
+    };
+    const pod = {
+      cluster: 'test',
+      getName: () => 'web',
+      getNamespace: () => 'default',
+      spec: {
+        containers: [{ name: 'app', resources }],
+        initContainers: [
+          { name: 'setup', resources: { requests: { cpu: '1', memory: '1Gi' } } },
+          { name: 'sidecar', restartPolicy: 'Always', resources },
+        ],
+      },
+    } as unknown as Pod;
+    const { cpu, memory } = renderColumns(
+      [pod],
+      [makeMetrics('web', ['50m', '50Mi'], ['50m', '50Mi'])]
+    );
+
+    const { container } = render(
+      <>
+        {cpu.render(pod)}
+        {memory.render(pod)}
+      </>
+    );
+    expect(container).toHaveTextContent('Request: 50.0% (100 m/200 m)');
+    expect(container).toHaveTextContent('Limit: 25.0% (100 m/400 m)');
+    expect(container).toHaveTextContent('Request: 50.0% (100 Mi/200 Mi)');
+    expect(container).toHaveTextContent('Limit: 25.0% (100 Mi/400 Mi)');
+  });
+
   it('does not crash when pod.spec.containers is missing', () => {
     const pod = {
       cluster: 'test',
