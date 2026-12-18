@@ -241,14 +241,20 @@ for (const [stage, id] of [['draft', 104], ['upload', 105]] as const) {
 test('prepare pushes the pinned commit and dispatches nothing if the remote advances', async t => {
   const cwd = process.cwd();
   const dir = mkdtempSync(join(tmpdir(), 'prepare-remote-'));
-  const original = process.env;
+  const keys = ['GITHUB_TOKEN', 'GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'PATH', 'REAL_PATH'];
+  const original = new Map(keys.map(key => [key, process.env[key]]));
   t.after(() => {
     process.chdir(cwd);
-    process.env = original;
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   });
   process.chdir(dir);
-  process.env = { ...original, GITHUB_TOKEN: 'test', GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' };
+  Object.assign(process.env, {
+    GITHUB_TOKEN: 'test', GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1'
+  });
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const branch = 'hl-rc-1.2.3';
   const ref = `refs/heads/${branch}`;
@@ -274,8 +280,8 @@ fi
 if [ "$1" = push ]; then git update-ref ${ref} ${advanced}; fi
 exec git "$@"
 `, { mode: 0o755 });
-  process.env.REAL_PATH = original.PATH;
-  process.env.PATH = `${dir}${delimiter}${original.PATH}`;
+  process.env.REAL_PATH = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
   const methods: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     methods.push(String(init.method));
