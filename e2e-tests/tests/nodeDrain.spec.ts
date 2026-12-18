@@ -214,6 +214,8 @@ test.describe.serial('node drain RBAC authorization', () => {
     unsafePod: `drain-rbac-emptydir-${suffix}`,
   };
   const kubeconfig = `.node-drain-rbac-${suffix}.kubeconfig`;
+  const deniedNodeName = `drain-rbac-denied-${suffix}`;
+  const deniedNodeManifest = `.node-drain-rbac-${suffix}.json`;
   let nodeName = '';
   let updateToken = '';
   let deleteToken = '';
@@ -239,8 +241,8 @@ test.describe.serial('node drain RBAC authorization', () => {
     );
   }
 
-  async function nodeIsUnschedulable() {
-    const result = await kubectl('get', 'node', nodeName, '-o', 'jsonpath={.spec.unschedulable}');
+  async function nodeIsUnschedulable(target = nodeName) {
+    const result = await kubectl('get', 'node', target, '-o', 'jsonpath={.spec.unschedulable}');
 
     return result === 'true';
   }
@@ -383,6 +385,9 @@ test.describe.serial('node drain RBAC authorization', () => {
 
   test.afterAll(async () => {
     await Promise.all([
+      kubectl('delete', 'node', deniedNodeName, '--ignore-not-found=true', '--wait=false').catch(
+        () => undefined
+      ),
       kubectl(
         'delete',
         'deployment',
@@ -432,7 +437,10 @@ test.describe.serial('node drain RBAC authorization', () => {
       ).catch(() => undefined),
     ]);
 
-    await rm(kubeconfig, { force: true }).catch(() => undefined);
+    await Promise.all([
+      rm(kubeconfig, { force: true }).catch(() => undefined),
+      rm(deniedNodeManifest, { force: true }).catch(() => undefined),
+    ]);
   });
 
   test('allows update plus pods/eviction and reaches the Drain confirmation flow', async ({
@@ -465,14 +473,28 @@ test.describe.serial('node drain RBAC authorization', () => {
 
     await expect(page.getByRole('button', { name: 'Drain', exact: true })).toHaveCount(0);
 
-    const request = await submitDrain(page, nodeName, rbacCluster);
+    // Use an API-only node so unrelated workloads on the kind node cannot fail
+    // drain safety checks before the backend reaches the node update.
+    await writeFile(
+      deniedNodeManifest,
+      JSON.stringify({
+        apiVersion: 'v1',
+        kind: 'Node',
+        metadata: { name: deniedNodeName },
+        spec: { taints: [{ key: 'headlamp-e2e/drain-rbac', effect: 'NoSchedule' }] },
+      })
+    );
+    await kubectl('create', '-f', deniedNodeManifest);
+
+    expect(await nodeIsUnschedulable(deniedNodeName)).toBe(false);
+    const request = await submitDrain(page, deniedNodeName, rbacCluster);
     expect(request.status).toBe(200);
     expect(request.body).toContain('Drain node request submitted successfully');
-    await waitForDrainError(page, nodeName, rbacCluster);
-    expect(await getDrainStatus(page, nodeName, rbacCluster)).toMatch(
-      /nodes?.*forbidden|forbidden.*nodes?/i
+    await waitForDrainError(page, deniedNodeName, rbacCluster);
+    expect(await getDrainStatus(page, deniedNodeName, rbacCluster)).toMatch(
+      /forbidden:.*cannot update resource "nodes"/i
     );
-    expect(await nodeIsUnschedulable()).toBe(false);
+    expect(await nodeIsUnschedulable(deniedNodeName)).toBe(false);
   });
 
   test('preserves backend unmanaged pod safety before cordoning', async ({ page }) => {
