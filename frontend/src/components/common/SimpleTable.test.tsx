@@ -250,6 +250,21 @@ describe('SimpleTable', () => {
     expect(within(table).getByRole('cell')).toHaveTextContent('second');
   });
 
+  it.each(['0', '', '-1', '0.5', 'Infinity'])('ignores invalid URL page size "%s"', perPage => {
+    renderTable(
+      {
+        columns,
+        data: [{ value: 'first' }, { value: 'second' }, { value: 'third' }, { value: 'fourth' }],
+        reflectInURL: 'values',
+        rowsPerPage: [2],
+        showPagination: false,
+      },
+      { urlSearchParams: { 'values.perPage': perPage } }
+    );
+
+    expect(getBodyCellText()).toEqual(['first', 'second']);
+  });
+
   describe('default sorting with nullish values (regression tests)', () => {
     it('sorts undefined string values to the bottom in both ascending and descending order', async () => {
       renderTable({
