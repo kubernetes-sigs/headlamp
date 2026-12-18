@@ -41,6 +41,7 @@ function Editor({ cluster = 'test' }: { cluster?: string }) {
         cluster={cluster}
         clusterConf={{
           [cluster]: { name: cluster, auth_type: '', meta_data: { source: 'kubeconfig' } },
+          taken: { name: 'taken', auth_type: '', meta_data: { source: 'kubeconfig' } },
         }}
         clusterSettings={settings}
         setClusterSettings={setSettings}
@@ -95,4 +96,26 @@ it('resets the name input when the selected cluster changes', async () => {
     </TestContext>
   );
   expect(name).toHaveValue('second');
+});
+
+it('clears a name conflict when the selected cluster changes', async () => {
+  storeClusterSettings('test', { currentName: 'first' });
+  storeClusterSettings('next', { currentName: 'second' });
+  const { rerender } = render(
+    <TestContext>
+      <Editor />
+    </TestContext>
+  );
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await userEvent.clear(name);
+  await userEvent.type(name, 'taken');
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+
+  rerender(
+    <TestContext>
+      <Editor cluster="next" />
+    </TestContext>
+  );
+  expect(name).toHaveValue('second');
+  expect(name).toHaveAttribute('aria-invalid', 'false');
 });
