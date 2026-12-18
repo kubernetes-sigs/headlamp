@@ -17,6 +17,7 @@
 set -euo pipefail
 
 CLUSTER_INVENTORY_API_VERSION="v0.1.3"
+JOBSET_VERSION="v0.13.1"
 HUB_CLUSTER="test"
 SPOKE_CLUSTER="test2"
 HUB_CONTEXT="test"
@@ -328,6 +329,14 @@ spec:
 CAPI_CRD
 kubectl --context="${HUB_CONTEXT}" wait --for=condition=Established \
   crd/clusters.cluster.x-k8s.io --timeout=120s
+
+log "Install the JobSet API on ${HUB_CLUSTER}"
+# Only the CRD, so the create form e2e test can store a JobSet. Server-side apply
+# because the CRD is too large for the last-applied annotation.
+kubectl --context="${HUB_CONTEXT}" apply --server-side -f \
+  "https://raw.githubusercontent.com/kubernetes-sigs/jobset/${JOBSET_VERSION}/config/components/crd/bases/jobset.x-k8s.io_jobsets.yaml"
+kubectl --context="${HUB_CONTEXT}" wait --for=condition=Established \
+  crd/jobsets.jobset.x-k8s.io --timeout=120s
 
 HUB_NODE_IP="$(node_ip "${HUB_CONTEXT}")"
 TEST_CA_DATA="$(cluster_ca_data "${HUB_CONTEXT}")"

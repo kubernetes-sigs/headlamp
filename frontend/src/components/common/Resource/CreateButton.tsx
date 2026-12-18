@@ -15,6 +15,7 @@
  */
 
 import { Icon, InlineIcon } from '@iconify/react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControl from '@mui/material/FormControl';
@@ -32,6 +33,7 @@ import Deployment from '../../../lib/k8s/deployment';
 import Endpoints from '../../../lib/k8s/endpoints';
 import EndpointSlice from '../../../lib/k8s/endpointSlices';
 import Job from '../../../lib/k8s/job';
+import JobSet from '../../../lib/k8s/jobSet';
 import PersistentVolumeClaim from '../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
@@ -44,6 +46,7 @@ import CreateDeploymentForm from '../../deployments/CreateDeploymentForm';
 import CreateEndpointsForm from '../../endpoints/CreateEndpointsForm';
 import CreateEndpointSliceForm from '../../endpointSlices/CreateEndpointSliceForm';
 import CreateJobForm from '../../job/CreateJobForm';
+import CreateJobSetForm from '../../jobset/CreateJobSetForm';
 import CreatePodForm from '../../pod/CreatePodForm';
 import CreateReplicaSetForm from '../../replicaset/CreateReplicaSetForm';
 import CreateServiceForm from '../../service/CreateServiceForm';
@@ -59,6 +62,7 @@ export const RESOURCE_DEFINITIONS = {
   ReplicaSet: { class: ReplicaSet, form: CreateReplicaSetForm },
   Job: { class: Job, form: CreateJobForm },
   CronJob: { class: CronJob, form: CreateCronJobForm },
+  JobSet: { class: JobSet, form: CreateJobSetForm },
   StatefulSet: { class: StatefulSet, form: CreateStatefulSetForm },
   PersistentVolumeClaim: { class: PersistentVolumeClaim, form: CreatePVCForm },
   Service: { class: Service, form: CreateServiceForm },
@@ -67,6 +71,33 @@ export const RESOURCE_DEFINITIONS = {
 };
 
 export type ResourceType = keyof typeof RESOURCE_DEFINITIONS;
+
+/** Whether `cluster` serves `kind`. Built-in kinds have no `isEnabled` probe
+ *  and always count as served. `undefined` while the probe is running. */
+function useServedOnCluster(kind: ResourceType | undefined, cluster: string) {
+  const [served, setServed] = React.useState<boolean | undefined>(true);
+
+  React.useEffect(() => {
+    const resourceClass = kind && RESOURCE_DEFINITIONS[kind].class;
+    if (!resourceClass || !('isEnabled' in resourceClass) || !cluster) {
+      setServed(true);
+      return;
+    }
+    let cancelled = false;
+    setServed(undefined);
+    resourceClass
+      .isEnabled(cluster)
+      .catch(() => false)
+      .then(isServed => {
+        if (!cancelled) setServed(isServed);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, cluster]);
+
+  return served;
+}
 
 /** Parse a YAML string into a plain object. Returns `null` for non-empty
  *  invalid input so the form state is not overwritten mid-edit. Blank input
@@ -101,6 +132,7 @@ function CreateActivityContent(props: { onClose: () => void }) {
   const [targetCluster, setTargetCluster] = React.useState(clusters[0] || '');
 
   const [formValid, setFormValid] = React.useState(false);
+  const servedOnTarget = useServedOnCluster(selectedResource, targetCluster);
 
   function handleResourceChange(resource: ResourceType | undefined) {
     setSelectedResource(resource);
@@ -176,6 +208,14 @@ function CreateActivityContent(props: { onClose: () => void }) {
             ))}
           </Select>
         </FormControl>
+        {selectedResource && servedOnTarget === false && (
+          <Alert severity="warning" sx={{ alignSelf: 'stretch' }}>
+            {t(
+              'translation|{{ kind }} is not installed on cluster {{ cluster }}, so it cannot be applied there.',
+              { kind: selectedResource, cluster: targetCluster }
+            )}
+          </Alert>
+        )}
         {selectedResource &&
           (() => {
             const FormComponent = RESOURCE_DEFINITIONS[selectedResource].form;
@@ -205,7 +245,7 @@ function CreateActivityContent(props: { onClose: () => void }) {
       title={t('translation|Create / Apply')}
       cluster={targetCluster}
       formContent={renderFormContent()}
-      formInvalid={!formValid}
+      formInvalid={!formValid || servedOnTarget !== true}
       actions={
         clusters.length > 1
           ? [
