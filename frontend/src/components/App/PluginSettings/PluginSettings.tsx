@@ -29,7 +29,7 @@ import Switch from '@mui/material/Switch';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { MRT_Row } from 'material-react-table';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { isElectron } from '../../../helpers/isElectron';
@@ -139,6 +139,69 @@ const EnableSwitch = (props: SwitchProps) => {
   );
 };
 
+type NormalizedPluginInfo = PluginInfo & {
+  displayName: string;
+  origin: string;
+  isEnabled?: boolean;
+};
+
+type PendingPluginEdits = {
+  basePlugins: PluginInfo[];
+  enabledByKey: Record<string, boolean>;
+  deletedKeys: string[];
+};
+
+function pluginKey(plugin: { name: string; type?: string }): string {
+  return `${plugin.name}\0${plugin.type ?? ''}`;
+}
+
+/** Normalizes plugin display fields and disabled state for unloaded plugins. */
+function normalizePlugins(plugins: PluginInfo[], unknownOrigin: string): NormalizedPluginInfo[] {
+  return plugins.map((plugin: PluginInfo) => {
+    const [author, name] = plugin.name.includes('@')
+      ? plugin.name.split(/\/(.+)/)
+      : [null, plugin.name];
+
+    return {
+      ...plugin,
+      displayName: name ?? plugin.name,
+      origin: plugin.origin ?? author?.substring(1) ?? unknownOrigin,
+      // If the plugin is not loaded, ensure it's disabled
+      isEnabled:
+        plugin.isLoaded === false && !plugin.isDevelopmentModeBlocked ? false : plugin.isEnabled,
+    };
+  });
+}
+
+function arePluginListsEqual(a: PluginInfo[], b: PluginInfo[]): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  return a.every((item, index) => {
+    const other = b[index];
+    return (
+      item.name === other.name &&
+      item.type === other.type &&
+      item.source === other.source &&
+      item.folderName === other.folderName &&
+      item.displayName === other.displayName &&
+      item.description === other.description &&
+      item.version === other.version &&
+      item.origin === other.origin &&
+      item.homepage === other.homepage &&
+      item.repository?.url === other.repository?.url &&
+      item.isEnabled === other.isEnabled &&
+      item.isLoaded === other.isLoaded &&
+      item.isCompatible === other.isCompatible &&
+      item.isDevelopmentModeBlocked === other.isDevelopmentModeBlocked &&
+      item.overriddenBy === other.overriddenBy
+    );
+  });
+}
+
 /** PluginSettingsPure is the main component to where we render the plugin data. */
 export function PluginSettingsPure(props: PluginSettingsPureProps) {
   const { t } = useTranslation(['translation']);
@@ -154,68 +217,71 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
   }
 
   /** Plugin arr to be rendered to the page from prop data */
-  const pluginArr: any = props.plugins ? props.plugins : [];
-
-  /** enableSave state enables the save button when changes are made to the plugin list */
-  const [enableSave, setEnableSave] = useState(false);
+  const pluginArr = useMemo(() => props.plugins ?? [], [props.plugins]);
+  const unknownOrigin = t('translation|Unknown');
 
   /**
-   * pluginChanges state is the array of plugin data and any current changes made by the user to a plugin's "Enable" field via toggler.
-   * The name and origin fields are split for consistency.
-   * Plugins that are not loaded (isLoaded === false) are initialized with isEnabled = false.
+   * Tracks local toggle/delete edits against the plugin list snapshot they were made on.
+   * When props.plugins changes, stale overrides automatically reset without an effect.
    */
-  const [pluginChanges, setPluginChanges] = useState(() =>
-    pluginArr.map((plugin: PluginInfo) => {
-      const [author, name] = plugin.name.includes('@')
-        ? plugin.name.split(/\/(.+)/)
-        : [null, plugin.name];
+  const [pendingEdits, setPendingEdits] = useState<PendingPluginEdits>(() => ({
+    basePlugins: pluginArr,
+    enabledByKey: {},
+    deletedKeys: [],
+  }));
 
-      return {
-        ...plugin,
-        displayName: name ?? plugin.name,
-        origin: plugin.origin ?? author?.substring(1) ?? t('translation|Unknown'),
-        // If the plugin is not loaded, ensure it's disabled
-        isEnabled:
-          plugin.isLoaded === false && !plugin.isDevelopmentModeBlocked ? false : plugin.isEnabled,
-      };
-    })
+  const hasCurrentBase = arePluginListsEqual(pendingEdits.basePlugins, pluginArr);
+  const activeEnabledByKey = useMemo(
+    () => (hasCurrentBase ? pendingEdits.enabledByKey : {}),
+    [hasCurrentBase, pendingEdits.enabledByKey]
+  );
+  const activeDeletedKeys = useMemo(
+    () => (hasCurrentBase ? pendingEdits.deletedKeys : []),
+    [hasCurrentBase, pendingEdits.deletedKeys]
+  );
+
+  const normalizedBasePlugins = useMemo(
+    () => normalizePlugins(pluginArr, unknownOrigin),
+    [pluginArr, unknownOrigin]
   );
 
   /**
-   * useEffect to control the rendering of the save button.
-   * By default, the enableSave is set to false.
-   * If props.plugins matches pluginChanges enableSave is set to false, disabling the save button.
+   * pluginChanges merges props.plugins with pending user toggles and optimistic deletions.
+   * The name and origin fields are split for consistency.
+   * Plugins that are not loaded (isLoaded === false) are initialized with isEnabled = false.
    */
-  useEffect(() => {
-    /** This matcher function compares the fields of name, type and isEnabled of each object in props.plugins to each object in pluginChanges */
-    function matcher(objA: PluginInfo, objB: PluginInfo) {
-      return (
-        objA.name === objB.name && objA.type === objB.type && objA.isEnabled === objB.isEnabled
-      );
-    }
+  const pluginChanges = useMemo(() => {
+    const deletedSet = new Set(activeDeletedKeys);
+    return normalizedBasePlugins
+      .filter(plugin => !deletedSet.has(pluginKey(plugin)))
+      .map(plugin => {
+        const key = pluginKey(plugin);
+        return key in activeEnabledByKey
+          ? { ...plugin, isEnabled: activeEnabledByKey[key] }
+          : plugin;
+      });
+  }, [normalizedBasePlugins, activeDeletedKeys, activeEnabledByKey]);
 
-    /**
-     * arrayComp returns true if each object in both arrays are identical by name, type and isEnabled.
-     * If both arrays are identical in this scope, then no changes need to be saved.
-     * If they do not match, there are changes in the pluginChanges array that can be saved and thus enableSave should be enabled.
-     */
-    const arrayComp =
-      props.plugins.length === pluginChanges.length &&
-      props.plugins.every((val, key) => matcher(val, pluginChanges[key]));
-
+  /**
+   * enableSave checks remaining pluginChanges entries against their original props.plugins entries
+   * so deleting a plugin does not treat the shortened list as an unsaved toggle change.
+   */
+  const enableSave = useMemo(() => {
     /** For storybook usage, determines if the save button should be enabled by default */
     if (props.saveAlwaysEnable) {
-      setEnableSave(true);
-    } else {
-      if (arrayComp) {
-        setEnableSave(false);
-      }
-      if (!arrayComp) {
-        setEnableSave(true);
-      }
+      return true;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginChanges]);
+
+    return !pluginChanges.every(changed => {
+      const original = pluginArr.find(p => p.name === changed.name && p.type === changed.type);
+      return (
+        original !== undefined &&
+        original.name === changed.name &&
+        original.type === changed.type &&
+        original.isEnabled === changed.isEnabled
+      );
+    });
+  }, [pluginChanges, pluginArr, props.saveAlwaysEnable]);
 
   /**
    * onSaveButton function to be called once the user clicks the Save button.
@@ -234,10 +300,17 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
 
     // Optimistic update: remove the row immediately so the user gets feedback.
     // Match by both name and type so we don't remove other versions of the same plugin.
-    const previous = pluginChanges;
-    setPluginChanges((current: any[]) =>
-      current.filter((p: any) => !(p.name === plugin.name && p.type === plugin.type))
-    );
+    const key = pluginKey(plugin);
+    setPendingEdits(current => {
+      const baseIsCurrent = arePluginListsEqual(current.basePlugins, pluginArr);
+      const baseDeleted = baseIsCurrent ? current.deletedKeys : [];
+      const baseEnabled = baseIsCurrent ? current.enabledByKey : {};
+      return {
+        basePlugins: pluginArr,
+        enabledByKey: baseEnabled,
+        deletedKeys: baseDeleted.includes(key) ? baseDeleted : [...baseDeleted, key],
+      };
+    });
 
     if (!props.onDelete) return;
 
@@ -245,35 +318,52 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
       await props.onDelete(plugin);
     } catch {
       // Restore the row if deletion fails.
-      setPluginChanges(previous);
+      setPendingEdits(current => {
+        if (!arePluginListsEqual(current.basePlugins, pluginArr)) {
+          return current;
+        }
+        return {
+          ...current,
+          deletedKeys: current.deletedKeys.filter(deletedKey => deletedKey !== key),
+        };
+      });
     }
   }
 
   /**
    * On change function handler to control the enableSave state and update the pluginChanges state.
    * This function is called on every plugin toggle action and recreates the state for pluginChanges.
-   * Once the user clicks a toggle, the Save button is also rendered via setEnableSave.
+   * Once the user clicks a toggle, the Save button is also rendered via enableSave.
    * Now handles plugins by both name and type to support multiple versions of the same plugin.
    * When enabling a plugin, it automatically disables other versions of the same plugin.
    */
   function switchChangeHandler(plug: { name: any; type?: string; isEnabled?: boolean }) {
     const plugName = plug.name;
     const plugType = plug.type;
+    const targetKey = pluginKey({ name: plugName, type: plugType });
     const newEnabledState = !plug.isEnabled;
 
-    setPluginChanges((currentInfo: any[]) =>
-      currentInfo.map((p: { name: any; type?: string; isEnabled: any }) => {
-        // Match by both name and type to handle multiple versions
-        if (p.name === plugName && p.type === plugType) {
-          return { ...p, isEnabled: newEnabledState };
+    setPendingEdits(current => {
+      const baseIsCurrent = arePluginListsEqual(current.basePlugins, pluginArr);
+      const nextEnabled = baseIsCurrent ? { ...current.enabledByKey } : {};
+      const nextDeleted = baseIsCurrent ? current.deletedKeys : [];
+
+      nextEnabled[targetKey] = newEnabledState;
+      // If we're enabling this plugin, disable other versions with the same name
+      if (newEnabledState) {
+        for (const p of normalizedBasePlugins) {
+          if (p.name === plugName && p.type !== plugType) {
+            nextEnabled[pluginKey(p)] = false;
+          }
         }
-        // If we're enabling this plugin, disable other versions with the same name
-        if (newEnabledState && p.name === plugName && p.type !== plugType) {
-          return { ...p, isEnabled: false };
-        }
-        return p;
-      })
-    );
+      }
+
+      return {
+        basePlugins: pluginArr,
+        enabledByKey: nextEnabled,
+        deletedKeys: nextDeleted,
+      };
+    });
   }
 
   return (
@@ -379,7 +469,10 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
                     color: 'default',
                   },
                 };
-                const typeInfo = typeLabels[plugin.type || 'shipped'];
+                const typeInfo = typeLabels[plugin.type || 'shipped'] ?? {
+                  label: plugin.type || t('translation|Unknown'),
+                  color: 'default' as const,
+                };
                 return (
                   <Chip
                     label={typeInfo.label}
@@ -462,7 +555,7 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
                   return (
                     <Tooltip
                       title={t('translation|Overridden by {{type}} version', {
-                        type: overrideLabels[plugin.overriddenBy],
+                        type: overrideLabels[plugin.overriddenBy] ?? plugin.overriddenBy,
                       })}
                     >
                       <Chip
