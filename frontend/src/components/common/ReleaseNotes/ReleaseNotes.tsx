@@ -20,6 +20,7 @@ import UpdatePopup from './UpdatePopup';
 
 // Keep the markdown renderer and its dependency graph out of memory until the modal opens.
 const ReleaseNotesModal = React.lazy(() => import('./ReleaseNotesModal'));
+const githubReleaseURL = 'https://api.github.com/repos/kubernetes-sigs/headlamp/releases';
 
 function getAppVersion() {
   return localStorage.getItem('app_version');
@@ -77,8 +78,6 @@ export default function ReleaseNotes() {
             controllerRef.current = controller;
             const signal = controller.signal;
 
-            const githubReleaseURL = `https://api.github.com/repos/kinvolk/headlamp/releases`;
-
             try {
               // get all the releases -> default decreasing order of releases
               const response = await fetch(githubReleaseURL, {
@@ -94,21 +93,23 @@ export default function ReleaseNotes() {
               }
 
               type GithubRelease = {
-                name: string;
+                tag_name: string;
                 html_url: string;
-                body: string;
               };
 
               const releases: GithubRelease[] = await response.json();
 
-              // Get the latest release that is not headlamp-plugin or headlamp-helm.
+              // The repository also publishes charts and plugin tools. Desktop release tags start with v.
               const latestRelease = releases.find(
-                release => !release.name?.startsWith('headlamp-')
+                release =>
+                  typeof release.tag_name === 'string' &&
+                  release.tag_name.startsWith('v') &&
+                  semver.valid(release.tag_name)
               );
 
               if (
                 latestRelease &&
-                semver.gt(latestRelease.name, currentBuildAppVersion) &&
+                semver.gt(latestRelease.tag_name, currentBuildAppVersion) &&
                 !import.meta.env.FLATPAK_ID
               ) {
                 setReleaseDownloadURL(latestRelease.html_url);
@@ -121,7 +122,7 @@ export default function ReleaseNotes() {
 
               if (storedAppVersion && semver.lt(storedAppVersion, currentBuildAppVersion)) {
                 // get the release notes for the version with which the app was built
-                const tagReleaseURL = `https://api.github.com/repos/kinvolk/headlamp/releases/tags/v${currentBuildAppVersion}`;
+                const tagReleaseURL = `${githubReleaseURL}/tags/v${currentBuildAppVersion}`;
 
                 try {
                   const tagResponse = await fetch(tagReleaseURL, {

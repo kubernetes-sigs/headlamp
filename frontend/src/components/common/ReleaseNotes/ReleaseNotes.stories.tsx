@@ -36,13 +36,13 @@ export default {
   parameters: {
     msw: {
       handlers: [
-        http.get('https://api.github.com/repos/kinvolk/headlamp/releases', () =>
+        http.get('https://api.github.com/repos/kubernetes-sigs/headlamp/releases', () =>
           HttpResponse.json([
-            { name: 'v2.0.0', html_url: 'https://example.com/v2', body: 'big release' },
-            { name: 'headlamp-plugin-example', html_url: '#', body: '' },
+            { tag_name: 'pluginctl-0.2.0', name: 'pluginctl 0.2.0', html_url: '#' },
+            { tag_name: 'v2.0.0', name: 'Headlamp 2.0.0', html_url: 'https://example.com/v2' },
           ])
         ),
-        http.get('https://api.github.com/repos/kinvolk/headlamp/releases/tags/v1.9.9', () =>
+        http.get('https://api.github.com/repos/kubernetes-sigs/headlamp/releases/tags/v1.9.9', () =>
           HttpResponse.json({
             body: '## Hello\n\n### Sub-heading\n\nworld',
           })

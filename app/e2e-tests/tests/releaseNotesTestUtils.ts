@@ -83,20 +83,21 @@ export async function openReleaseNotesWithMockedFetch(
       window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input.toString();
 
-        if (url === 'https://api.github.com/repos/kinvolk/headlamp/releases') {
+        if (url === 'https://api.github.com/repos/kubernetes-sigs/headlamp/releases') {
           return new Response(
             JSON.stringify([
               {
-                name: latest ?? 'v9.9.9',
+                tag_name: latest ?? 'v9.9.9',
                 html_url: 'https://example.com/release',
-                body: '',
               },
             ]),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         }
 
-        if (url.startsWith('https://api.github.com/repos/kinvolk/headlamp/releases/tags/')) {
+        if (
+          url.startsWith('https://api.github.com/repos/kubernetes-sigs/headlamp/releases/tags/')
+        ) {
           return new Response(JSON.stringify({ body: notes }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
@@ -121,7 +122,7 @@ export async function openReleaseNotesWithMockedFetch(
  * without also opening the Release Notes dialog. The two are mutually
  * exclusive by design — ReleaseNotes.tsx suppresses the Snackbar while the
  * dialog is open — so getting the Snackbar alone means NOT seeding a stale
- * app_version, only a release name newer than the running build.
+ * app_version, only a release tag newer than the running build.
  */
 export async function openUpdateToastWithMockedFetch(
   electronApp: ElectronApplication,
@@ -136,9 +137,9 @@ export async function openUpdateToastWithMockedFetch(
       window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input.toString();
 
-        if (url === 'https://api.github.com/repos/kinvolk/headlamp/releases') {
+        if (url === 'https://api.github.com/repos/kubernetes-sigs/headlamp/releases') {
           return new Response(
-            JSON.stringify([{ name: latest, html_url: 'https://example.com/release', body: '' }]),
+            JSON.stringify([{ tag_name: latest, html_url: 'https://example.com/release' }]),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         }

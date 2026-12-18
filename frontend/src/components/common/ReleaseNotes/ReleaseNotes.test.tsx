@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ReleaseNotes from './ReleaseNotes';
 
 function mockDesktopApi(config: { appVersion: string; checkForUpdates: boolean }) {
@@ -65,7 +65,7 @@ describe('ReleaseNotes', () => {
   it('checks for updates when neither is disabled', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: 'notes' }],
+      json: async () => [{ tag_name: 'v1.9.9', html_url: 'https://example.com' }],
     });
     vi.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
@@ -73,6 +73,54 @@ describe('ReleaseNotes', () => {
     render(<ReleaseNotes />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  });
+
+  it('offers the desktop release when pluginctl is listed first', async () => {
+    const desktopReleaseUrl = 'https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.46.0';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          {
+            name: 'pluginctl 0.2.0',
+            tag_name: 'pluginctl-0.2.0',
+            html_url: 'https://github.com/kubernetes-sigs/headlamp/releases/tag/pluginctl-0.2.0',
+          },
+          { name: 'Headlamp 0.46.0', tag_name: 'v0.46.0', html_url: desktopReleaseUrl },
+        ],
+      })
+    );
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    mockDesktopApi({ appVersion: '0.45.0', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    expect(await screen.findByText('An update is available')).toBeInTheDocument();
+    expect(screen.queryByText('Failed to fetch release information')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Read more' }));
+    expect(open).toHaveBeenCalledWith(desktopReleaseUrl, '_blank', 'noopener,noreferrer');
+  });
+
+  it('completes the update check when there is no valid desktop tag', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          { name: 'pluginctl 0.2.0', tag_name: 'pluginctl-0.2.0' },
+          { name: 'Headlamp preview', tag_name: 'vpreview' },
+        ],
+      })
+    );
+    mockDesktopApi({ appVersion: '0.45.0', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() => expect(localStorage.getItem('app_version')).toBe('0.45.0'));
+    expect(screen.queryByText('An update is available')).not.toBeInTheDocument();
+    expect(screen.queryByText('Failed to fetch release information')).not.toBeInTheDocument();
   });
 
   // Complements app/e2e-tests/tests/releaseNotes.spec.ts, which only covers
@@ -88,7 +136,7 @@ describe('ReleaseNotes', () => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
-          json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: '' }],
+          json: async () => [{ tag_name: 'pluginctl-0.2.0', html_url: 'https://example.com' }],
         };
       }
       if (url.endsWith('/releases/tags/v1.9.9')) {
@@ -123,7 +171,7 @@ describe('ReleaseNotes', () => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
-          json: async () => [{ name: 'v2.0.0', html_url: 'https://example.com', body: '' }],
+          json: async () => [{ tag_name: 'v2.0.0', html_url: 'https://example.com' }],
         };
       }
       if (url.endsWith('/releases/tags/v1.9.9')) {
@@ -237,7 +285,7 @@ describe('ReleaseNotes', () => {
         .fn()
         .mockResolvedValueOnce({
           ok: true,
-          json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: '' }],
+          json: async () => [{ tag_name: 'v1.9.9', html_url: 'https://example.com' }],
         })
         .mockImplementationOnce((_url: string, init?: RequestInit) => {
           notesSignal = init?.signal ?? undefined;
@@ -280,7 +328,7 @@ describe('ReleaseNotes', () => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
-          json: async () => [{ name: 'v2.0.0', html_url: 'https://example.com', body: '' }],
+          json: async () => [{ tag_name: 'v2.0.0', html_url: 'https://example.com' }],
         };
       }
       if (url.endsWith('/releases/tags/v1.9.9')) {
