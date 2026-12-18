@@ -285,26 +285,27 @@ func TestContextStoreListeners(t *testing.T) {
 	require.Equal(t, 2, count)
 
 	// Test notification on AddContextWithKeyAndTTL
-	err = store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: "test-listener-2"}, "test-listener-2", 10*time.Second)
-	require.NoError(t, err)
+	const ttlContext = "test-listener-2"
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: ttlContext}, ttlContext, 10*time.Second))
+	t.Cleanup(func() { require.NoError(t, store.RemoveContext(ttlContext)) })
 	require.Equal(t, 3, count)
+}
 
-	// Add a listener that panics
+func TestContextStoreListenerPanicRecovery(t *testing.T) {
+	// Use a fresh store so TTL eviction cannot call the panicking listener later.
+	store := kubeconfig.NewContextStore()
+
 	store.AddListener(func() {
 		panic("simulated listener panic")
 	})
 
-	// Add another listener after the panicking one to verify it still gets called
 	var afterPanicCalled bool
 
 	store.AddListener(func() {
 		afterPanicCalled = true
 	})
 
-	// Trigger listener notifications, it should not crash the test and the subsequent listener should still be called
-	err = store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"})
-	require.NoError(t, err)
-	require.Equal(t, 4, count)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"}))
 	require.True(t, afterPanicCalled)
 }
 
