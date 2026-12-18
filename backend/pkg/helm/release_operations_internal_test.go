@@ -161,16 +161,18 @@ func TestReleaseOperationsDontStartAfterShutdown(t *testing.T) {
 	cfg := &action.Configuration{}
 	common := CommonInstallUpdateRequest{Name: "rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0"}
 
-	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg)
+	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 	requireActionStatus(t, h, "install", "rel", failed, errReleaseOperationCanceled.Error())
 
-	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
+	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 	requireActionStatus(t, h, "upgrade", "rel", failed, errReleaseOperationCanceled.Error())
 
-	h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "rel", Namespace: "default", Revision: 1}, cfg)
+	h.rollbackRelease(
+		opContext(t), RollbackReleaseRequest{Name: "rel", Namespace: "default", Revision: 1}, cfg, time.Time{},
+	)
 	requireActionStatus(t, h, "rollback", "rel", failed, errReleaseOperationCanceled.Error())
 
-	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "rel", Namespace: "default"}, cfg)
+	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "rel", Namespace: "default"}, cfg, time.Time{})
 	requireActionStatus(t, h, "uninstall", "rel", failed, errReleaseOperationCanceled.Error())
 }
 
@@ -274,7 +276,9 @@ func TestReleaseOperationsBoundHookWaits(t *testing.T) {
 		require.NoError(t, releases.Create(newHookRelease(2, release.StatusDeployed, release.HookPreRollback)))
 
 		cfg := &action.Configuration{Releases: releases, KubeClient: recorder, Log: quietLog}
-		h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "hooked-rel", Namespace: "default", Revision: 1}, cfg)
+		h.rollbackRelease(
+			opContext(t), RollbackReleaseRequest{Name: "hooked-rel", Namespace: "default", Revision: 1}, cfg, time.Time{},
+		)
 		requireActionStatus(t, h, "rollback", "hooked-rel", success, "")
 
 		recorder.requireBoundedHookWaits(t)
@@ -286,7 +290,7 @@ func TestReleaseOperationsBoundHookWaits(t *testing.T) {
 		require.NoError(t, releases.Create(newHookRelease(1, release.StatusDeployed, release.HookPreDelete)))
 
 		cfg := &action.Configuration{Releases: releases, KubeClient: recorder, Log: quietLog}
-		h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "hooked-rel", Namespace: "default"}, cfg)
+		h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "hooked-rel", Namespace: "default"}, cfg, time.Time{})
 		requireActionStatus(t, h, "uninstall", "hooked-rel", success, "")
 
 		recorder.requireBoundedHookWaits(t)
@@ -334,7 +338,7 @@ func runInstallAndUpgrade(t *testing.T, h *Handler, delay time.Duration) *hookTi
 	slowServer := newSlowIdentityServer(t, apiServer.URL, delay)
 	recorder := &hookTimeoutRecorder{PrintingKubeClient: kubefake.PrintingKubeClient{Out: io.Discard}}
 
-	cfg, err := NewActionConfig(clientConfigFor(slowServer.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(slowServer.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	cfg.KubeClient = recorder
@@ -344,8 +348,8 @@ func runInstallAndUpgrade(t *testing.T, h *Handler, delay time.Duration) *hookTi
 		Name: "hooked-rel", Namespace: "default", Chart: newHookedChart(t, "pre-install,pre-upgrade"), Version: "1.0.0",
 	}
 
-	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg)
-	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
+	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
+	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 
 	return recorder
 }

@@ -49,7 +49,10 @@ func TestJMESPathHelpers(t *testing.T) {
 	t.Run("compileJMESPaths handles empty, invalid, and valid expressions", func(t *testing.T) {
 		assert.Empty(t, compileJMESPaths("   "))
 
-		paths := compileJMESPaths("user.name, , invalid[expr, email")
+		// invalid[expr] has balanced brackets, so splitTopLevelCommas (unlike a plain
+		// strings.Split) still isolates it as its own top-level entry rather than swallowing
+		// the rest of the list behind an unclosed bracket.
+		paths := compileJMESPaths("user.name, , invalid[expr], email")
 		assert.Len(t, paths, 2)
 	})
 
@@ -154,7 +157,7 @@ func TestCookieAndCacheEdgeCases(t *testing.T) {
 		rec := httptest.NewRecorder()
 		oversized := strings.Repeat("a", 200000)
 
-		err := SetTokenCookie(rec, req, "c1", oversized, "", 600)
+		err := SetTokenCookie(rec, req, "c1", oversized, "", 600, false)
 		require.Error(t, err)
 
 		err = SetIDTokenCookie(rec, req, "c1", oversized, "", 600)

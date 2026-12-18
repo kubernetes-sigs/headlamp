@@ -71,6 +71,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"sort"
@@ -960,8 +961,19 @@ func TestOIDCRefreshMiddlewareUsesUserScopedKubeconfig(t *testing.T) {
 	_, err = config.KubeConfigStore.GetContext(statelessContextKey(cluster, userID))
 	require.NoError(t, err)
 
-	cookieRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	for _, cookie := range response.Result().Cookies() {
+	// A real cookie jar, not a raw copy of every Set-Cookie header: SetTokenCookie's own
+	// internal cleanup (ClearTokenCookie) writes a clearing Set-Cookie for this same cookie
+	// name before the refreshed value, so the first header matching the name is not
+	// necessarily the one a browser would end up holding. jar.SetCookies collapses that to
+	// the real, later value for this name/path, the way a real cookie jar would.
+	requestURL, err := url.Parse("http://example.com/clusters/" + cluster + "/api/v1/pods")
+	require.NoError(t, err)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	jar.SetCookies(requestURL, response.Result().Cookies())
+
+	cookieRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, requestURL.String(), nil)
+	for _, cookie := range jar.Cookies(requestURL) {
 		cookieRequest.AddCookie(cookie)
 	}
 	refreshedCookie, err := auth.GetTokenFromCookie(cookieRequest, cluster)

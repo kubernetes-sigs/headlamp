@@ -46,7 +46,7 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 			map[string]string{"clusterName": "c1", "namespace": "default", "name": "svc"},
 		)
 		rec := httptest.NewRecorder()
-		RequestHandler(store, false, rec, req)
+		RequestHandler(store, false, nil, rec, req)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
 
@@ -65,7 +65,7 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer tok")
 
 		rec := httptest.NewRecorder()
-		RequestHandler(store, false, rec, req)
+		RequestHandler(store, false, nil, rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 
@@ -93,7 +93,7 @@ func TestServiceProxyRequestHandlerErrors(t *testing.T) {
 		)
 
 		rec := httptest.NewRecorder()
-		RequestHandlerWithContext(store, resolved, false, rec, req)
+		RequestHandlerWithContext(store, resolved, false, nil, rec, req)
 		assert.Equal(t, http.StatusForbidden, rec.Code)
 	})
 }

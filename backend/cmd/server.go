@@ -145,6 +145,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		EnableNamespaceDiscovery:     conf.EnableNamespaceDiscovery,
 		NamespaceDiscoveryQPS:        conf.NamespaceDiscoveryQPS,
 		NamespaceDiscoveryTimeout:    conf.NamespaceDiscoveryTimeout,
+		OidcUseImpersonation:         conf.OidcUseImpersonation,
 	}
 }
 
@@ -238,7 +239,6 @@ func splitOIDCScopes(scopes string) []string {
 	return result
 }
 
-//nolint:funlen // Function initializes server dependencies, proxy settings, and cache limits.
 func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	cache := cache.New[interface{}]()
 
@@ -253,6 +253,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 	setupKubeConfigStoreWatcher(kubeConfigStore, authCache)
 
 	multiplexer := NewMultiplexer(kubeConfigStore, conf.InCluster && conf.UnsafeUseServiceAccountToken)
+	multiplexer.oidcUseImpersonationEnabled = conf.OidcUseImpersonation
 
 	cfg := &headlampconfig.HeadlampConfig{
 		HeadlampCFG:               buildHeadlampCFG(conf, kubeConfigStore),
@@ -282,34 +283,33 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 		OidcAPIProxyCACert:        loadOidcCACert(conf.OidcAPIProxyCAFile),
 	}
 
-	cfg.ProxyAuthEnabled = conf.ProxyAuthEnabled
-	cfg.ProxyAuthUsernameHeader = conf.ProxyAuthUsernameHeader
-	cfg.ProxyAuthGroupHeader = conf.ProxyAuthGroupHeader
-	cfg.ProxyAuthEmailHeader = conf.ProxyAuthEmailHeader
-	cfg.ProxyAuthTokenHeader = conf.ProxyAuthTokenHeader
+	applyProxyAuthSettings(cfg, conf)
 
-	compiledProxyURLs, err := compileProxyURLPatterns(cfg.ProxyURLs)
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "failed to compile proxy URL patterns")
-		os.Exit(1)
-	}
+	compiledProxyURLs := compileProxyURLPatternsOrExit(cfg.ProxyURLs)
 
-	cfg.AdminSettings, err = loadAdminSettings(conf.SettingsPath)
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "loading admin settings")
-		os.Exit(1)
-	}
+	cfg.AdminSettings = loadAdminSettingsOrExit(conf.SettingsPath)
 
-	if conf.EnableHelm {
-		if err := configureHelmRepositoryFailureLimits(conf); err != nil {
-			logger.Log(logger.LevelError, nil, err, "configuring Helm repository failure limits")
-			os.Exit(1)
-		}
-	}
+	configureHelmRepositoryFailureLimitsOrExit(conf)
 
-	return &HeadlampConfig{
+	headlampConfig := &HeadlampConfig{
 		HeadlampConfig:    cfg,
 		compiledProxyURLs: compiledProxyURLs,
+	}
+
+	wireMultiplexerImpersonation(headlampConfig, multiplexer)
+
+	return headlampConfig
+}
+
+// wireMultiplexerImpersonation lets the multiplexer resolve a WebSocket message's identity
+// through the same verified-impersonation path cluster API requests use.
+func wireMultiplexerImpersonation(headlampConfig *HeadlampConfig, multiplexer *Multiplexer) {
+	// The multiplexer calls this once per client message with no per-message response of its
+	// own (see impersonationForRequest's doc comment), so w is always nil here.
+	multiplexer.resolveImpersonation = func(
+		r *http.Request, clusterName string, kContext *kubeconfig.Context,
+	) (*kubeconfig.Impersonation, error) {
+		return headlampConfig.impersonationForRequest(nil, r, clusterName, kContext)
 	}
 }
 
@@ -328,6 +328,55 @@ func configureHelmRepositoryFailureLimits(conf *config.Config) error {
 	applyHelmRepositoryFailureLimits(limit, conf.HelmRepositoryFailureBurst, conf.HelmRepositoryFailureDelay)
 
 	return nil
+}
+
+// configureHelmRepositoryFailureLimitsOrExit applies the configured Helm repository failure
+// limits when Helm is enabled, exiting the process on an invalid rate: a malformed
+// -helm-repository-failure-rate is a configuration error the operator must fix before the
+// server can safely know how to bound failed repository index fetches.
+func configureHelmRepositoryFailureLimitsOrExit(conf *config.Config) {
+	if !conf.EnableHelm {
+		return
+	}
+
+	if err := configureHelmRepositoryFailureLimits(conf); err != nil {
+		logger.Log(logger.LevelError, nil, err, "configuring Helm repository failure limits")
+		os.Exit(1)
+	}
+}
+
+// applyProxyAuthSettings copies the trusted-header proxy-auth configuration onto cfg.
+func applyProxyAuthSettings(cfg *headlampconfig.HeadlampConfig, conf *config.Config) {
+	cfg.ProxyAuthEnabled = conf.ProxyAuthEnabled
+	cfg.ProxyAuthUsernameHeader = conf.ProxyAuthUsernameHeader
+	cfg.ProxyAuthGroupHeader = conf.ProxyAuthGroupHeader
+	cfg.ProxyAuthEmailHeader = conf.ProxyAuthEmailHeader
+	cfg.ProxyAuthTokenHeader = conf.ProxyAuthTokenHeader
+}
+
+// compileProxyURLPatternsOrExit compiles the configured --proxy-urls patterns, exiting the
+// process on an invalid pattern: a malformed glob here is a configuration error the operator
+// must fix before the server can safely know which URLs it is allowed to proxy to.
+func compileProxyURLPatternsOrExit(patterns []string) []proxyURLMatcher {
+	compiledProxyURLs, err := compileProxyURLPatterns(patterns)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "failed to compile proxy URL patterns")
+		os.Exit(1)
+	}
+
+	return compiledProxyURLs
+}
+
+// loadAdminSettingsOrExit reads and validates the admin settings JSON file, exiting the
+// process if the configured path cannot be read or does not contain valid JSON.
+func loadAdminSettingsOrExit(path string) json.RawMessage {
+	adminSettings, err := loadAdminSettings(path)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "loading admin settings")
+		os.Exit(1)
+	}
+
+	return adminSettings
 }
 
 // loadAdminSettings reads and validates the admin settings JSON file.
@@ -462,6 +511,20 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 
 	resolved := resolvedClusterContext{key: contextKey, context: kContext}
 	r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
+
+	// Cache entries are keyed by cluster and URL, not by identity. A request that acts as a
+	// verified user must neither read another identity's response nor store its own. Check
+	// this before normalizing credentials: normalizeClusterCredentials destructively promotes
+	// a cookie-sourced token into the Authorization header and deletes the Cookie header,
+	// which would erase the cookie-vs-header distinction the impersonation-aware handler
+	// further down the chain depends on to decide whether to migrate the session's cookie to
+	// the wider, deployment-scoped path (same ordering bug fixed in
+	// clusterinventory_auth.go's requireUserAuthentication).
+	if c.shouldUseImpersonationForContext(kContext) {
+		next.ServeHTTP(w, r)
+		return
+	}
+
 	c.normalizeClusterCredentials(r, mux.Vars(r)["clusterName"], kContext)
 
 	connection, err := k8cache.ContextCacheKey(contextKey, kContext)
@@ -474,24 +537,41 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 		return // The mutation was forwarded exactly once.
 	}
 
+	key, ok := cacheRequestKey(c, next, w, r, cacheReq, contextKey, kContext, connection)
+	if !ok {
+		return
+	}
+
+	serveCachedResource(c, next, w, r, span, key, kContext)
+}
+
+// cacheRequestKey resolves the cache key a cacheable, authorized request should read or write
+// under. r is used for forwarding and reading the caller's credentials; cacheReq (see
+// normalizeCacheRequest) is the baseURL-stripped request the cache key itself is derived from.
+// ok is false whenever the request was already forwarded to next and the caller must not do
+// anything further with it -- for a request this cache does not apply to, or one this caller is
+// not authorized to make, in which case a response has already been written too.
+func cacheRequestKey(c *HeadlampConfig, next http.Handler, w http.ResponseWriter, r, cacheReq *http.Request,
+	contextKey string, kContext *kubeconfig.Context, connection string,
+) (key string, ok bool) {
 	missingUserToken := kContext.UsesInClusterServiceAccountToken() &&
 		!c.shouldUseUnsafeServiceAccountTokenForContext(kContext) &&
 		requestBearerToken(r) == ""
 	if missingUserToken || !k8cache.CacheableRequest(cacheReq) {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	key, err := k8cache.GenerateRequestKey(cacheReq, connection)
 	if err != nil {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	allowed, err := k8cache.IsAllowed(c.ClientsetCache, contextKey, kContext, r)
 	if err != nil {
 		next.ServeHTTP(w, r)
-		return
+		return "", false
 	}
 
 	if !allowed {
@@ -499,10 +579,10 @@ func cacheMiddlewareHandler(c *HeadlampConfig, next http.Handler, w http.Respons
 			logger.Log(logger.LevelError, nil, err, "failed to return authorization response")
 		}
 
-		return
+		return "", false
 	}
 
-	serveCachedResource(c, next, w, r, span, key, kContext)
+	return key, true
 }
 
 // serveCachedResource forwards the request while the shared watch of its resource is not

@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
@@ -84,6 +85,80 @@ func (u *unauthorizedRESTGetter) ToRESTMapper() (meta.RESTMapper, error) {
 
 func (u *unauthorizedRESTGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {
 	return nil
+}
+
+// TestImpersonationExpired_PastDeadlineRecordsFailedStatus locks in the fix for a gap where
+// install/upgrade/uninstall/rollback ran under Headlamp's own service-account-backed,
+// impersonating client indefinitely: Kubernetes has no token there to re-verify or expire that
+// identity on its own, so nothing else would ever stop such an action from completing under a
+// session that had already ended (see impersonationExpired's doc comment).
+func TestImpersonationExpired_PastDeadlineRecordsFailedStatus(t *testing.T) {
+	h := &Handler{Cache: cache.New[interface{}]()}
+
+	expired := h.impersonationExpired(time.Now().Add(-time.Minute), "install", "default", "test-release")
+
+	assert.True(t, expired)
+
+	got, err := h.getReleaseStatusForNamespace("install", "default", "test-release")
+	require.NoError(t, err)
+	assert.Equal(t, "failed", got.Status)
+	require.NotNil(t, got.Err)
+	assert.Contains(t, *got.Err, "authorization expired")
+}
+
+func TestImpersonationExpired_FutureDeadlineIsNoop(t *testing.T) {
+	h := &Handler{Cache: cache.New[interface{}]()}
+
+	expired := h.impersonationExpired(time.Now().Add(time.Hour), "install", "default", "test-release")
+
+	assert.False(t, expired)
+
+	_, err := h.getReleaseStatusForNamespace("install", "default", "test-release")
+	assert.Error(t, err, "no status should be recorded while the deadline has not passed yet")
+}
+
+func TestImpersonationExpired_ZeroTimeIsNoop(t *testing.T) {
+	h := &Handler{Cache: cache.New[interface{}]()}
+
+	expired := h.impersonationExpired(time.Time{}, "install", "default", "test-release")
+
+	assert.False(t, expired, "a zero Time means impersonation does not apply, never a deadline already in the past")
+}
+
+func TestImpersonationExpiryFromRequest(t *testing.T) {
+	plainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
+	require.NoError(t, err)
+	assert.True(t, impersonationExpiryFromRequest(plainReq).IsZero(),
+		"a request with no impersonation on its context must report no expiry")
+
+	expiry := time.Now().Add(time.Hour)
+	impersonatedReq := plainReq.WithContext(
+		kubeconfig.ContextWithImpersonation(plainReq.Context(), kubeconfig.Impersonation{Username: "alice", Expiry: expiry}))
+
+	assert.True(t, impersonationExpiryFromRequest(impersonatedReq).Equal(expiry))
+}
+
+// TestUninstallRelease_RefusesExpiredImpersonation proves the check is actually wired into the
+// action, not only unit-tested in isolation: an already-expired identity must stop uninstallRelease
+// before it ever reaches actionConfig.Releases (here backed by an in-memory driver purely to
+// prove it is never touched, not a real cluster).
+func TestUninstallRelease_RefusesExpiredImpersonation(t *testing.T) {
+	h := &Handler{Cache: cache.New[interface{}]()}
+	actionConfig := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
+
+	h.uninstallRelease(
+		opContext(t),
+		UninstallReleaseRequest{Name: "test-release", Namespace: "default"},
+		actionConfig,
+		time.Now().Add(-time.Minute),
+	)
+
+	got, err := h.getReleaseStatusForNamespace("uninstall", "default", "test-release")
+	require.NoError(t, err)
+
+	assert.Equal(t, "failed", got.Status)
+	require.NotNil(t, got.Err)
+	assert.Contains(t, *got.Err, "authorization expired")
 }
 
 func TestGetActionStatus_NilErr(t *testing.T) {
@@ -822,7 +897,7 @@ func TestVerifyUserTimesOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(done) })
 
-	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	actionConfig, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	start := time.Now()
@@ -1295,15 +1370,16 @@ func TestReleaseWorkerFailures(t *testing.T) {
 
 	h := &Handler{Cache: cache.New[interface{}]()}
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
-	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg)
+	h.uninstallRelease(opContext(t), UninstallReleaseRequest{Name: "missing", Namespace: "default"}, cfg, time.Time{})
 	st, err := h.getReleaseStatusForNamespace("uninstall", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
-	h.rollbackRelease(opContext(t), RollbackReleaseRequest{Name: "missing", Namespace: "default", Revision: 1}, cfg)
+	h.rollbackRelease(
+		opContext(t), RollbackReleaseRequest{Name: "missing", Namespace: "default", Revision: 1}, cfg, time.Time{})
 	st, err = h.getReleaseStatusForNamespace("rollback", "default", "missing")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
@@ -1314,7 +1390,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.True(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1323,7 +1399,7 @@ func TestVerifyUser(t *testing.T) {
 		srv, _ := newFakeHelmSecretsServer(t, nil, "system:anonymous")
 		defer srv.Close()
 
-		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.False(t, VerifyUser(cfg, InstallRequest{}))
 	})
@@ -1352,7 +1428,7 @@ func TestVerifyUser(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 
-		cfg, err := NewActionConfig(clientConfigFor(server.URL), "default")
+		cfg, err := NewActionConfig(clientConfigFor(server.URL), "default", time.Time{})
 		require.NoError(t, err)
 		assert.True(t, VerifyUser(cfg, InstallRequest{}))
 		assert.False(t, VerifyUser(cfg, InstallRequest{}))
@@ -1417,7 +1493,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -1445,7 +1521,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 			require.NoError(t, h.setReleaseStatusForNamespace(
 				"install", common.Namespace, "bad-val", "", nil,
 			))
-			h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg)
+			h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 			st, err := h.getReleaseStatusForNamespace("install", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
@@ -1455,7 +1531,7 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 			require.NoError(t, h.setReleaseStatusForNamespace(
 				"upgrade", common.Namespace, "bad-val", "", nil,
 			))
-			h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg)
+			h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: common}, cfg, time.Time{})
 			st, err = h.getReleaseStatusForNamespace("upgrade", common.Namespace, "bad-val")
 			require.NoError(t, err)
 			assert.Equal(t, failed, st.Status)
@@ -1642,33 +1718,33 @@ func TestInstallAndUpgradeWorkerErrors(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, rel, "alice")
 	defer srv.Close()
 
-	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default")
+	cfg, err := NewActionConfig(clientConfigFor(srv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-chart-rel", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, time.Time{})
 	st, err := h.getReleaseStatusForNamespace("install", "default", "bad-chart-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.installRelease(opContext(t), InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "existing-rel", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, time.Time{})
 	st, err = h.getReleaseStatusForNamespace("install", "default", "existing-rel")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "bad-up-chart", Namespace: "default", Chart: "myrepo/does-not-exist", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, time.Time{})
 	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "bad-up-chart")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
 
 	h.upgradeRelease(opContext(t), UpgradeReleaseRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
 		Name: "not-installed", Namespace: "default", Chart: "myrepo/demo", Version: "1.0.0",
-	}}, cfg)
+	}}, cfg, time.Time{})
 	st, err = h.getReleaseStatusForNamespace("upgrade", "default", "not-installed")
 	require.NoError(t, err)
 	assert.Equal(t, failed, st.Status)
@@ -1683,7 +1759,7 @@ func TestInstallRelease_UnauthorizedUser_RecordsFailure(t *testing.T) {
 	h := newTestChartRepoHandler(t)
 	h.Debug = false
 
-	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default")
+	anonCfg, err := NewActionConfig(clientConfigFor(anonSrv.URL), "default", time.Time{})
 	require.NoError(t, err)
 
 	req := InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
@@ -1692,7 +1768,7 @@ func TestInstallRelease_UnauthorizedUser_RecordsFailure(t *testing.T) {
 	require.NoError(t, h.setReleaseStatusForNamespace(
 		"install", req.Namespace, req.Name, processing, nil,
 	))
-	h.installRelease(opContext(t), req, anonCfg)
+	h.installRelease(opContext(t), req, anonCfg, time.Time{})
 
 	status, err := h.getReleaseStatusForNamespace("install", req.Namespace, req.Name)
 	require.NoError(t, err)
@@ -1737,7 +1813,7 @@ func TestUpgradeRelease_UnauthorizedUser_DoesNotFetchChart(t *testing.T) {
 	require.NoError(t, h.setReleaseStatusForNamespace(
 		"upgrade", req.Namespace, req.Name, processing, nil,
 	))
-	h.upgradeRelease(opContext(t), req, actionConfig)
+	h.upgradeRelease(opContext(t), req, actionConfig, time.Time{})
 
 	status, err := h.getReleaseStatusForNamespace("upgrade", req.Namespace, req.Name)
 	require.NoError(t, err)

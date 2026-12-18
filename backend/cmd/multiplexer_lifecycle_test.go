@@ -175,9 +175,9 @@ func TestMonitorConnectionFailedPingDoesNotReplayFiniteStreams(t *testing.T) {
 			readMultiplexerTestMessage(t, client.conn, "STATUS")
 			msg := Message{ClusterID: conn.ClusterID, Path: conn.Path, UserID: conn.UserID, Query: conn.Query}
 			changed := "different"
-			_, err := m.getOrCreateConnection(msg, client, &changed)
+			_, err := m.getOrCreateConnection(msg, client, &changed, nil)
 			require.ErrorContains(t, err, "credentials changed")
-			reopened, err := m.getOrCreateConnection(msg, client, &token)
+			reopened, err := m.getOrCreateConnection(msg, client, &token, nil)
 			require.NoError(t, err)
 			require.Equal(t, int32(1), dials.Load())
 			readMultiplexerTestMessage(t, client.conn, "STATUS")
@@ -403,7 +403,7 @@ func TestWatchReconnectKeepsItsRegisteredContext(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	request := Message{ClusterID: "shared", UserID: "user", Path: "/pods", Query: "watch=1"}
-	watch, err := m.getOrCreateConnection(request, client, nil)
+	watch, err := m.getOrCreateConnection(request, client, nil, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, registeredDials.Load())
 
@@ -417,13 +417,13 @@ func TestWatchReconnectKeepsItsRegisteredContext(t *testing.T) {
 		},
 		statelessContextKey(request.ClusterID, request.UserID), time.Hour))
 
-	reused, err := m.getOrCreateConnection(request, client, nil)
+	reused, err := m.getOrCreateConnection(request, client, nil, nil)
 	require.NoError(t, err)
 	require.Same(t, watch, reused)
 
 	reopenReq := request
 	reopenReq.Reopen = true
-	watch, err = m.getOrCreateConnection(reopenReq, client, nil)
+	watch, err = m.getOrCreateConnection(reopenReq, client, nil, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, registeredDials.Load())
 
@@ -466,26 +466,26 @@ func TestWatchReopenOnExpiredStatelessContextDoesNotValidateGlobalContext(t *tes
 	t.Cleanup(func() { _ = client.Close() })
 
 	request := Message{ClusterID: "shared", UserID: "user", Path: "/pods", Query: "watch=1"}
-	_, err := m.getOrCreateConnection(request, client, nil)
+	_, err := m.getOrCreateConnection(request, client, nil, nil)
 	require.NoError(t, err)
 
 	authenticated := request
 	authenticated.Path = "/services"
 	token := "user-token"
-	_, err = m.getOrCreateConnection(authenticated, client, &token)
+	_, err = m.getOrCreateConnection(authenticated, client, &token, nil)
 	require.NoError(t, err)
 
 	// Both reuse and reopen must report the missing pinned context even
 	// though the global context with the same name now requires OIDC.
 	require.NoError(t, m.kubeConfigStore.RemoveContext(statelessKey))
-	_, err = m.getOrCreateConnection(request, client, nil)
+	_, err = m.getOrCreateConnection(request, client, nil, nil)
 	require.ErrorIs(t, err, cache.ErrNotFound)
-	_, err = m.getOrCreateConnection(authenticated, client, &token)
+	_, err = m.getOrCreateConnection(authenticated, client, &token, nil)
 	require.ErrorIs(t, err, cache.ErrNotFound)
 
 	reopenReq := request
 	reopenReq.Reopen = true
-	_, err = m.getOrCreateConnection(reopenReq, client, nil)
+	_, err = m.getOrCreateConnection(reopenReq, client, nil, nil)
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
@@ -565,7 +565,7 @@ func TestReconnectExplicitWatchReopenKeepsResumeCursor(t *testing.T) {
 	msg := Message{
 		ClusterID: conn.ClusterID, Path: conn.Path, UserID: conn.UserID, Query: query, Reopen: true,
 	}
-	reopened, err := m.getOrCreateConnection(msg, client, &token)
+	reopened, err := m.getOrCreateConnection(msg, client, &token, nil)
 	require.NoError(t, err)
 	require.Equal(t, "labelSelector=team%3Da&resourceVersion=100&watch=1", <-queries)
 	require.Equal(t, query, reopened.Query, "resume queries must not change subscription routing")
@@ -722,7 +722,7 @@ func TestMultiplexerWatchQueriesStayIndependent(t *testing.T) {
 	require.NotSame(t, connA, connB)
 
 	changed := "changed"
-	_, err = m.getOrCreateConnection(msg, owner, &changed)
+	_, err = m.getOrCreateConnection(msg, owner, &changed, nil)
 	require.ErrorContains(t, err, "credentials changed")
 	_, err = m.reconnect(connA, connB.Query, nil)
 	require.ErrorContains(t, err, "preserve its subscription query")

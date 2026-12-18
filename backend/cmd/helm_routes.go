@@ -247,11 +247,14 @@ func (c *HeadlampConfig) acceptHelmBearerToken(
 }
 
 // resolveHelmContextAndUser resolves and copies the selected connection,
-// applies request credentials, and returns its authoritative username. On
-// failure it writes a sanitized response: 404 for context errors, 401 for
-// malformed/invalid callers, 403 for denial, 503 for identity outages, or 400
-// for unsupported caller-selected credential files or in-cluster dynamic
-// clusters. It returns false after writing, and callers must stop dispatch.
+// applies request credentials, and returns its authoritative username and the
+// request callers must use afterward (impersonation attaches the verified
+// identity's expiry to a new request context; every other path returns r
+// unchanged). On failure it writes a sanitized response: 404 for context
+// errors, 401 for malformed/invalid callers, 403 for denial, 503 for identity
+// outages, or 400 for unsupported caller-selected credential files or
+// in-cluster dynamic clusters. It returns false after writing, and callers
+// must stop dispatch.
 func (c *HeadlampConfig) resolveHelmContextAndUser(
 	ctx context.Context,
 	span trace.Span,
@@ -259,7 +262,7 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 	r *http.Request,
 	clusterName string,
 	requireUserCheck bool,
-) (*kubeconfig.Context, string, bool) {
+) (*kubeconfig.Context, *http.Request, string, bool) {
 	kContext, err := c.helmContextForRequest(r, clusterName)
 	if err != nil {
 		status := http.StatusNotFound
@@ -269,20 +272,42 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 
 		c.handleError(w, ctx, span, err, "failed to get context", status)
 
-		return nil, "", false
+		return nil, r, "", false
 	}
 
 	kContext = kContext.Copy()
 
 	if c.shouldUseUnsafeServiceAccountTokenForContext(kContext) {
 		clearRequestAuthorization(r)
-		return kContext, "", true
+		return kContext, r, "", true
 	}
 
+	kContext, r, impersonation, ok := c.resolveHelmImpersonation(ctx, span, w, r, clusterName, kContext)
+	if !ok {
+		return nil, r, "", false
+	}
+
+	if impersonation != nil {
+		return kContext, r, impersonation.Username, true
+	}
+
+	kContext, username, ok := c.resolveHelmBearerTokenUser(ctx, span, w, r, clusterName, kContext, requireUserCheck)
+	if !ok {
+		return nil, r, "", false
+	}
+
+	return kContext, r, username, true
+}
+
+// resolveHelmBearerTokenUser is resolveHelmContextAndUser's fallback once impersonation does not
+// apply: it applies and validates the caller's own bearer/cookie token, and, when
+// requireUserCheck calls for it, verifies the caller's identity against kContext.
+func (c *HeadlampConfig) resolveHelmBearerTokenUser(
+	ctx context.Context, span trace.Span, w http.ResponseWriter, r *http.Request, clusterName string,
+	kContext *kubeconfig.Context, requireUserCheck bool,
+) (*kubeconfig.Context, string, bool) {
 	requireBearerToken, verifyUser := auth.HelmAuthenticationRequirements(
-		kContext,
-		c.UseInCluster,
-		requireUserCheck,
+		kContext, c.UseInCluster, requireUserCheck,
 	)
 
 	if !c.applyHelmRequestToken(ctx, span, w, r, clusterName, kContext) {
@@ -293,20 +318,60 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 		return nil, "", false
 	}
 
-	if verifyUser {
-		username, err := auth.VerifyHelmRequestUser(ctx, r, kContext, requireBearerToken)
-		if err != nil {
-			status := helmUserVerificationStatus(err)
-			err = safeHelmVerificationError(err, status)
-			c.handleError(w, ctx, span, err, "failed to verify user authentication token", status)
-
-			return nil, "", false
-		}
-
-		return kContext, username, true
+	if !verifyUser {
+		return kContext, "", true
 	}
 
-	return kContext, "", true
+	username, err := auth.VerifyHelmRequestUser(ctx, r, kContext, requireBearerToken)
+	if err != nil {
+		status := helmUserVerificationStatus(err)
+		err = safeHelmVerificationError(err, status)
+		c.handleError(w, ctx, span, err, "failed to verify user authentication token", status)
+
+		return nil, "", false
+	}
+
+	return kContext, username, true
+}
+
+// resolveHelmImpersonation resolves this request's impersonated identity, if
+// --oidc-use-impersonation applies, and propagates it onto both kContext and r. A verified
+// identity is authoritative and takes the same precedence here as it does for the cluster API
+// proxy and accessible-namespaces discovery: the raw caller token is never forwarded, and
+// resolveHelmContextAndUser's own VerifyHelmRequestUser whoami-style check is skipped entirely
+// for it, since that check would fail anyway -- the API server has no OIDC authenticator
+// configured to trust that raw token directly under this mode.
+//
+// It returns ok=false only on a verification failure, after writing the response itself; a nil
+// impersonation with ok=true means impersonation does not apply, and the caller should fall
+// through to its own bearer-token resolution using the returned (unmodified) kContext and r.
+func (c *HeadlampConfig) resolveHelmImpersonation(
+	ctx context.Context, span trace.Span, w http.ResponseWriter, r *http.Request, clusterName string,
+	kContext *kubeconfig.Context,
+) (*kubeconfig.Context, *http.Request, *kubeconfig.Impersonation, bool) {
+	impersonation, err := c.impersonationForRequest(w, r, clusterName, kContext)
+	if err != nil {
+		c.handleError(w, ctx, span, err, "failed to verify identity for impersonation", http.StatusUnauthorized)
+
+		return nil, r, nil, false
+	}
+
+	if impersonation == nil {
+		return kContext, r, nil, true
+	}
+
+	clearRequestAuthorization(r)
+
+	kContext = kContext.WithImpersonation(*impersonation)
+	// WithImpersonation above only sets the outgoing REST client's Impersonate-User/Group
+	// fields; it carries no expiry. install/upgrade/uninstall/rollback run in a background
+	// goroutine past this handler's own return, so they read the verified identity's expiry
+	// from here instead -- the one way that reaches them, since the release callback only
+	// receives (clientcmd.ClientConfig, http.ResponseWriter, *http.Request): see
+	// impersonationExpiryFromRequest in pkg/helm/release.go.
+	r = r.WithContext(kubeconfig.ContextWithImpersonation(r.Context(), *impersonation))
+
+	return kContext, r, impersonation, true
 }
 
 // safeHelmVerificationError replaces verification details with a response-safe
@@ -433,7 +498,7 @@ func (c *HeadlampConfig) helmRouteReleaseHandlerWithHelm(
 
 	logger.Log(logger.LevelInfo, map[string]string{"route": route}, nil, "Dispatching helm operation: "+operation)
 
-	kContext, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, requireUserCheck)
+	kContext, r, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, requireUserCheck)
 	if !ok {
 		return
 	}
@@ -483,7 +548,7 @@ func (c *HeadlampConfig) helmRouteRepositoryHandlerWithHelm(
 		attribute.String("operation", operation))
 	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
-	kContext, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, true)
+	kContext, r, username, ok := c.resolveHelmContextAndUser(ctx, span, w, r, clusterName, true)
 	if !ok {
 		return
 	}

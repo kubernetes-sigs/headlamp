@@ -298,7 +298,7 @@ func TestDynamicDestinationCookieDoesNotAuthenticateOwner(t *testing.T) {
 
 	cookieRecorder := httptest.NewRecorder()
 	require.NoError(t, auth.SetTokenCookie(
-		cookieRecorder, request, "shared", "destination-only-token", "", 60))
+		cookieRecorder, request, "shared", "destination-only-token", "", 60, false))
 
 	for _, cookie := range cookieRecorder.Result().Cookies() {
 		request.AddCookie(cookie)
@@ -912,7 +912,7 @@ func TestStatelessMatchingTrustedDestinationForwardsCookieCredential(t *testing.
 
 	cookieRecorder := httptest.NewRecorder()
 	require.NoError(t, auth.SetTokenCookie(
-		cookieRecorder, req, "shared", "alice-token", "", 60))
+		cookieRecorder, req, "shared", "alice-token", "", 60, false))
 
 	for _, cookie := range cookieRecorder.Result().Cookies() {
 		req.AddCookie(cookie)

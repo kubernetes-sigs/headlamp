@@ -287,7 +287,7 @@ func (live *liveMultiplexer) connectWithToken(t *testing.T, token string) *liveS
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, live.address, nil)
 	recorder := httptest.NewRecorder()
-	require.NoError(t, auth.SetTokenCookie(recorder, request, live.route.ClusterID, token, "", 0))
+	require.NoError(t, auth.SetTokenCookie(recorder, request, live.route.ClusterID, token, "", 0, false))
 
 	authResponse := recorder.Result()
 	for _, cookie := range authResponse.Cookies() {
