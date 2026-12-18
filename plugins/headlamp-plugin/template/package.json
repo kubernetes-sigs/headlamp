@@ -32,6 +32,8 @@
     ]
   },
   "overrides": {
+    "@babel/core@^7.0.0": "7.29.17",
+    "@babel/helpers@^7.0.0": "7.29.17",
     "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",

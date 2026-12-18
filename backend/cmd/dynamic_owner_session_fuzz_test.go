@@ -42,7 +42,7 @@ func FuzzOwnerSessionVerify(f *testing.F) {
 		issued := signer.issue(ownerID, now.Add(time.Minute))
 
 		verified, ok := signer.verify(issued, now)
-		if strings.Contains(owner, ".") {
+		if owner == "" || strings.Contains(owner, ".") {
 			if ok {
 				t.Fatalf("owner %q with a separator verified", ownerID)
 			}

@@ -88,6 +88,8 @@
     "app:verify-build-windows": "cd app && npm run verify-build-windows",
     "tools:install": "cd tools && cd i18n && npm install && cd .. && cd releaser && npm install",
     "plugins:test": "cd plugins/headlamp-plugin && npm install && ./test-headlamp-plugin.js && ./test-plugins-examples.sh && cd ../pluginctl && npm install && npm run build:tests && node ./dist/src/plugin-management.e2e.js && npm run test:unit -- --runInBand && npm run test:desktop-characterization && npm run test:cli && npm run test",
+    "plugins:sync-settings-schemas": "node charts/headlamp/scripts/sync-plugin-settings-schemas.mjs",
+    "plugins:test-settings-schema-sync": "node --test charts/headlamp/scripts/sync-plugin-settings-schemas.test.mjs",
     "image:build": "sh -c 'docker buildx build --pull --platform=local --build-arg HEADLAMP_SOURCE_COMMIT=$(git rev-parse HEAD) -t ghcr.io/headlamp-k8s/headlamp:$(git describe --tags --always --dirty) -f Dockerfile .'",
     "image:verify-image-digests": "node tools/verify-image-digests.js",
     "image:update-image-digests": "node tools/verify-image-digests.js --update"

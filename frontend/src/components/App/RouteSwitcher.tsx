@@ -22,6 +22,7 @@ import { Redirect, Route, RouteProps, Switch, useHistory } from 'react-router-do
 import { getProductName } from '../../helpers/getProductInfo';
 import { getCluster, getSelectedClusters } from '../../lib/cluster';
 import { useCluster, useClustersConf } from '../../lib/k8s';
+import { getClusterAuthQueryState } from '../../lib/k8s/clusterAuthType';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { getRoutePath } from '../../lib/router/getRoutePath';
@@ -178,34 +179,46 @@ export function AuthRoute(props: AuthRouteProps) {
 
   useSidebarItem(sidebar, computedMatch);
   const cluster = useCluster();
+  const config = useTypedSelector(state => state.config);
+  const clusters = useClustersConf();
+  const { clusterConfig: clusterConf, queryKey: authQueryKey } = getClusterAuthQueryState(
+    cluster,
+    config,
+    clusters
+  );
+  const configQuery = useQuery({
+    queryKey: ['cluster-fetch'],
+    queryFn: async () => undefined,
+    enabled: false,
+  });
+  const isConfigPending = configQuery.isPending || configQuery.isFetching;
   const query = useQuery({
-    queryKey: ['auth', cluster],
+    // Public policy and origin only: credential writes reset this cache separately.
+    queryKey: authQueryKey,
     queryFn: () => testAuthWithRetry(cluster!),
-    enabled: !!cluster && requiresAuth,
+    enabled: !!cluster && requiresAuth && (!!clusterConf || !isConfigPending),
     retry: 0,
   });
 
-  const clusters = useClustersConf();
   const currentCluster = getCluster();
-  const clusterConf = currentCluster && clusters ? clusters[currentCluster] : null;
   const authError = query.error as any;
   const isExplicitAuthError = [401, 403].includes(authError?.status);
 
   // Once the cluster successfully accepts the token, clear the flag that marked
   // previous OIDC sign-in as rejected by the API server. See Issue #2848
   React.useEffect(() => {
-    if (cluster && clusters?.[cluster]?.auth_type === 'oidc' && query.isSuccess) {
+    if (cluster && clusterConf?.auth_type === 'oidc' && query.isSuccess) {
       try {
         sessionStorage.removeItem(`oidc-login-attempted.${cluster}`);
       } catch {
         // sessionStorage unavailable (e.g. private browsing with strict settings).
       }
     }
-  }, [cluster, clusters, query.isSuccess]);
+  }, [cluster, clusterConf?.auth_type, query.isSuccess]);
 
   const redirectRoute = getAuthRedirectRoute(
     currentCluster,
-    clusterConf,
+    clusterConf ?? null,
     query.isError,
     isExplicitAuthError
   );

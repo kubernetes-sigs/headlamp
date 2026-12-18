@@ -74,43 +74,20 @@ API for linting, Storybook, and i18n extraction. See the
 [TypeScript setup and limitations](../../docs/development/plugins/getting-started.md#typescript-versions).
 Do not globally override `typescript` to version 7.
 
-## Scaffolding the coding agent harness
+The shared plugin configuration includes ES2022, DOM, and DOM.Iterable type
+libraries, so APIs such as `Array.prototype.at()` and iterable DOM collections
+do not need a plugin-specific `lib` override. The JavaScript emit target remains
+ES2017; these type libraries do not provide runtime polyfills.
 
-`create` accepts an opt-in `--with-agent-skills` flag that adds a harness for
-building the plugin with a coding agent:
+## Test configuration and options
 
-```
-headlamp-plugin create my-plugin --with-agent-skills
-```
+Configure tests in `package.json` under `headlamp.test`, with generic
+headlamp-plugin SDK CLI overrides. The headlamp-plugin SDK always excludes
+`node_modules` and `.git`.
 
-The harness is vendor neutral: a plugin is shared, so it is set up for Claude
-Code, Codex and GitHub Copilot at once, and each contributor can use their own
-agent. It adds:
-
-- `AGENTS.md` — always-on agent rules for a Headlamp plugin (replaces the
-  default `AGENTS.md`). All three agents read it; `CLAUDE.md` imports it for
-  Claude Code.
-- Step-by-step [Agent Skills](https://agentskills.io) for the CNCF/CRD plugin
-  workflow (`create-cncf-plugin`, `plan-plugin`, `define-resource`,
-  `add-list-view`, `add-detail-view`, `add-settings`, `ensure-dependency`,
-  `seed-test-data`, `run-and-verify`, `document-plugin`), in `.claude/skills/`
-  for Claude Code and `.agents/skills/` for Codex. GitHub Copilot reads both.
-- MCP config for the `kubernetes`, `helm` and `chrome-devtools` servers the
-  skills use: `.mcp.json` (Claude Code, GitHub Copilot) and `.codex/config.toml`
-  (Codex, which reads it only in trusted projects).
-
-Without the flag, `create` behaves exactly as before.
-
-To add the harness to an **existing** plugin, pass the same flag to `upgrade`:
-
-```
-headlamp-plugin upgrade --with-agent-skills
-```
-
-Existing skills and agent config are left untouched, so it is safe to re-run;
-it prints which agent config files it kept and what to add to them.
-Like the default `AGENTS.md`, the harness `AGENTS.md` is kept in sync with the
-template by `upgrade`.
+See [Testing Plugins](../../docs/development/plugins/building.md#testing-plugins)
+for the configuration schema, commands, upgrade behavior, and portability
+guidance.
 
 ## Template for installing plugins from a configuration file
 
@@ -206,7 +183,7 @@ matrix (Node 24/npm 11) with:
 ```bash
 npm run build
 npm pack
-npm run test:typescript:compatibility -- ./kinvolk-headlamp-plugin-0.14.0.tgz
+npm run test:typescript:compatibility -- ./kinvolk-headlamp-plugin-0.15.0-alpha.2.tgz
 ```
 
 Use the tarball filename produced by `npm pack` for the current version. The matrix
@@ -283,7 +260,7 @@ custom Storybook configuration and your Node installation are not migrated.
 After publication, upgrade to a specific prerelease with:
 
 ```bash
-npx @kinvolk/headlamp-plugin@0.15.0-alpha.0 upgrade --headlamp-plugin-version=0.15.0-alpha.0 your-plugin-folder
+npx @kinvolk/headlamp-plugin@0.15.0-alpha.2 upgrade --headlamp-plugin-version=0.15.0-alpha.2 your-plugin-folder
 ```
 
 Or explicitly opt in to whichever prerelease is currently tagged `alpha`:
@@ -294,29 +271,27 @@ npx @kinvolk/headlamp-plugin@alpha upgrade --headlamp-plugin-version=alpha your-
 
 ### Making an alpha release of headlamp-plugin
 
-You can bump the version to do a new alpha release like so:
+Bump the version for a new alpha release without creating an unsigned local Git
+tag (the signed release tag is pushed after the version bump merges to `main`):
 
 ```bash
 cd plugins/headlamp-plugin
-npm version preminor --preid=alpha
-v0.6.0-alpha.0
+npm version preminor --preid=alpha --no-git-tag-version
+# or for subsequent prereleases:
+npm version prerelease --preid=alpha --no-git-tag-version
+npm run copy-package-lock
 ```
 
-Then to do another prerelease do...
+Merge the version bump PR into `main`, then:
 
-```bash
-npm version prerelease --preid=alpha
-v0.6.0-alpha.1
-```
-
-To set the "alpha" tag when publishing do the following.
-
-```bash
-npm run build && npm run copy-package-lock && npm pack
-npm publish kinvolk-headlamp-plugin-0.6.0-alpha.0.tgz --tag alpha
-```
-
-If you don't specify a tag, npm publish uses the "latest" tag.
+- Stage the signed, SLSA-attested GitHub Release draft using
+  [Staging signed GitHub Releases for `headlamp-plugin` and `pluginctl`](#staging-signed-github-releases-for-headlamp-plugin-and-pluginctl)
+  below. Do not manually upload locally packed `.tgz` files to GitHub Releases.
+- Publish to npm using
+  [Preparing trusted SDK publication](#preparing-trusted-sdk-publication) below
+  with `npm_tag: alpha` (or, until trusted publishing is enabled on npm, publish
+  manually with `npm publish <tarball> --tag alpha`). If you omit `--tag`, npm
+  uses the `latest` dist-tag.
 
 ### Preparing trusted SDK publication
 
@@ -381,6 +356,28 @@ release. A GitHub-only sandbox signature test cannot establish npm package
 ownership or npm provenance for `@kinvolk/headlamp-plugin`. Mirrored registries
 may omit signature or attestation metadata; canonical verification requires
 access to `https://registry.npmjs.org`.
+
+### Staging signed GitHub Releases for `headlamp-plugin` and `pluginctl`
+
+Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
+After merging the version bump to `main`:
+
+1. Run the launcher script from the repository root (pass `upstream` if your
+   `origin` is a fork):
+
+   ```bash
+   node .github/scripts/start-package-release.js headlamp-plugin [remote]
+   # or for pluginctl:
+   node .github/scripts/start-package-release.js pluginctl [remote]
+   ```
+
+   This fetches `main`, creates and pushes the signed annotated tag, confirms
+   GitHub signature verification, creates a user-authored draft GitHub Release,
+   and dispatches **Prepare signed package release**
+   (`.github/workflows/prepare-package-release.yml`) pinned with
+   `expected_source`.
+2. Review the staged draft GitHub Release (containing the `.tgz`,
+   `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments) and publish it.
 
 ## Relationship with @headlamp-k8s/pluginctl
 

@@ -127,10 +127,19 @@ const pluginConfigSchema = {
             type: 'string',
             format: 'semver',
           },
+          settingsName: {
+            type: 'string',
+            minLength: 1,
+            description: 'Package name used by Headlamp when resolving plugin settings',
+          },
           dependencies: {
             type: 'array',
             items: pluginNameSchema,
             uniqueItems: true,
+          },
+          settings: {
+            type: 'object',
+            description: 'Admin defaults for this plugin, consumed by Headlamp deployments',
           },
         },
       },
@@ -154,7 +163,7 @@ ajv.addFormat(
 );
 const validate = ajv.compile(pluginConfigSchema);
 
-/** One plugin and its optional version and dependency constraints. */
+/** One plugin and its optional version, dependency, and settings configuration. */
 export interface PluginConfig {
   /** Name used to identify this plugin within the configuration. */
   name: string;
@@ -162,8 +171,12 @@ export interface PluginConfig {
   source: string;
   /** Optional Artifact Hub package version. */
   version?: string;
+  /** Package name used by Headlamp when resolving plugin settings. */
+  settingsName?: string;
   /** Plugin configuration names that must install first. */
   dependencies?: string[];
+  /** Admin defaults for this plugin, consumed by Headlamp deployments. */
+  settings?: Record<string, unknown>;
 }
 
 /** Complete bulk plugin installation configuration. */

@@ -130,7 +130,10 @@ func TestWriteClusterTagsLoadsOnlyAfterSharedLock(t *testing.T) {
 	config.Contexts["deleted"] = &api.Context{}
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 
-	lock := flock.New(path + ".lock")
+	resolved, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+
+	lock := flock.New(resolved + ".headlamp-lock")
 	require.NoError(t, lock.Lock())
 	t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
 
@@ -184,10 +187,12 @@ func TestWriteClusterTagsPublishesWhileLocked(t *testing.T) {
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 
 	published := false
+	resolved, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
 
 	require.NoError(t, writeClusterTags(path, "original", map[string]string{"env": "prod"},
 		func(committed *api.Config) error {
-			lock := flock.New(path + ".lock")
+			lock := flock.New(resolved + ".headlamp-lock")
 			locked, err := lock.TryLock()
 			require.NoError(t, err)
 

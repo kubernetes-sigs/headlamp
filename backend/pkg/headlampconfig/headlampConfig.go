@@ -91,6 +91,7 @@ type HeadlampCFG struct {
 	DevMode                       bool
 	Insecure                      bool
 	EnableHelm                    bool
+	EnableServiceProxy            *bool // Nil inherits EnableHelm.
 	EnableDynamicClusters         bool
 	DynamicClusterAllowedNetworks string // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string // Ports allowed beyond 443/6443.

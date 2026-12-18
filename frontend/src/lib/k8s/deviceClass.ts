@@ -38,6 +38,12 @@ export interface DeviceClassConfiguration {
   opaque?: OpaqueDeviceConfiguration;
 }
 
+/** Resource quantities requested from a device's consumable capacities. */
+export interface CapacityRequirements {
+  /** Capacity names and Kubernetes quantity strings. */
+  requests?: Record<string, string>;
+}
+
 export interface DeviceClassSpec {
   /** Every selector must match for a device to belong to the class. None matches all devices. */
   selectors?: DeviceSelector[];
@@ -48,6 +54,10 @@ export interface DeviceClassSpec {
    * `resources.limits`, be satisfied by devices of this class. Beta in 1.36.
    */
   extendedResourceName?: string;
+  /** Fixed capacity requested for each synthesized DRA device allocation. */
+  extendedResourceRequest?: {
+    capacity?: CapacityRequirements;
+  };
 }
 
 export interface KubeDeviceClass extends KubeObjectInterface {
@@ -94,6 +104,11 @@ class DeviceClass extends KubeObject<KubeDeviceClass> {
   /** The extended resource this class can satisfy, when it is mapped to one. */
   get extendedResourceName(): string | undefined {
     return this.spec?.extendedResourceName;
+  }
+
+  /** The fixed consumable-capacity request used for the extended resource mapping. */
+  get extendedResourceCapacity(): Record<string, string> {
+    return this.spec?.extendedResourceRequest?.capacity?.requests ?? {};
   }
 }
 

@@ -28,10 +28,24 @@ spec:
       containers:
         - name: headlamp
           image: ghcr.io/headlamp-k8s/headlamp:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsGroup: 101
+            runAsNonRoot: true
+            runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
           args:
             - "-in-cluster"
             - "-plugins-dir=/headlamp/plugins"
           env:
+            - name: XDG_CONFIG_HOME
+              value: "/tmp/.config"
             - name: HEADLAMP_CONFIG_TRACING_ENABLED
               value: "true"
             - name: HEADLAMP_CONFIG_METRICS_ENABLED
@@ -61,6 +75,12 @@ spec:
               port: 4466
             initialDelaySeconds: 30
             timeoutSeconds: 30
+          volumeMounts:
+            - name: headlamp-tmp
+              mountPath: /tmp
+      volumes:
+        - name: headlamp-tmp
+          emptyDir: {}
       nodeSelector:
         'kubernetes.io/os': linux
 ---

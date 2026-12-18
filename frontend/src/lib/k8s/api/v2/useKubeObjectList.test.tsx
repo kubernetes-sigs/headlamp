@@ -39,6 +39,7 @@ import * as websocket from './webSocket';
 // Mock WebSocket functionality
 const mockUseWebSockets = vi.fn();
 const mockSubscribe = vi.fn().mockImplementation(() => Promise.resolve(() => {}));
+const mockResumeWatchAfterSnapshot = vi.fn();
 const mockClusterFetch = vi.mocked(clusterFetch);
 
 vi.mock('./webSocket', () => ({
@@ -49,6 +50,7 @@ vi.mock('./webSocket', () => ({
 vi.mock('./multiplexer', () => ({
   WebSocketManager: {
     subscribe: (...args: any[]) => mockSubscribe(...args),
+    resumeWatchAfterSnapshot: (...args: any[]) => mockResumeWatchAfterSnapshot(...args),
   },
 }));
 
@@ -3108,6 +3110,32 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     );
   });
 
+  it('aborts pending list subscriptions on unmount and cleans up their late results', async () => {
+    let finish!: (cleanup: () => void) => void;
+    mockSubscribe.mockImplementationOnce(
+      () =>
+        new Promise<() => void>(resolve => {
+          finish = resolve;
+        })
+    );
+    const cleanup = vi.fn();
+    const hook = renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpointByCluster: podsEndpointEverywhere,
+          lists: [{ cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' }],
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+    const signal = mockSubscribe.mock.calls[0][5].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    hook.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(cleanup));
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
   it('should subscribe to multiple clusters', () => {
     const lists = [
       { cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' },
@@ -3321,5 +3349,68 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
         )
       ).toBe(true)
     );
+  });
+
+  it('resumes a suspended watch only on non-manual LIST snapshots matching resourceVersion and cleans up on unmount', async () => {
+    const queryClient = new QueryClient();
+    const endpoint = { version: 'v1', resource: 'pods' };
+    const queryKey = kubeObjectListQuery(mockClass, endpoint, 'a', 'default', {}).queryKey;
+
+    const hook = renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpointByCluster: podsEndpointEverywhere,
+          lists: [{ cluster: 'default', namespace: 'a', resourceVersion: '7' }],
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    // Manual cache writes (such as watch updates via setQueryData) must not trigger resume.
+    queryClient.setQueryData(queryKey, {
+      list: makeListResponse({ items: [], resourceVersion: '7' }),
+      cluster: 'default',
+      watchResourceVersion: '7',
+    });
+    expect(mockResumeWatchAfterSnapshot).not.toHaveBeenCalled();
+
+    // A network fetch returning a newer resourceVersion must not resume the old cursor.
+    await queryClient.fetchQuery({
+      queryKey,
+      queryFn: async () => ({
+        list: makeListResponse({ items: [], resourceVersion: '8' }),
+        cluster: 'default',
+        watchResourceVersion: '8',
+      }),
+    });
+    expect(mockResumeWatchAfterSnapshot).not.toHaveBeenCalled();
+
+    // A network fetch confirming the same opening resourceVersion resumes the watch.
+    await queryClient.fetchQuery({
+      queryKey,
+      queryFn: async () => ({
+        list: makeListResponse({ items: [], resourceVersion: '7' }),
+        cluster: 'default',
+        watchResourceVersion: '7',
+      }),
+    });
+    expect(mockResumeWatchAfterSnapshot).toHaveBeenCalledExactlyOnceWith(
+      'default',
+      '/api/v1/namespaces/a/pods',
+      'watch=1&resourceVersion=7'
+    );
+
+    // After unmount, subsequent network fetches must no longer invoke resume.
+    mockResumeWatchAfterSnapshot.mockClear();
+    hook.unmount();
+    await queryClient.fetchQuery({
+      queryKey,
+      queryFn: async () => ({
+        list: makeListResponse({ items: [], resourceVersion: '7' }),
+        cluster: 'default',
+        watchResourceVersion: '7',
+      }),
+    });
+    expect(mockResumeWatchAfterSnapshot).not.toHaveBeenCalled();
   });
 });

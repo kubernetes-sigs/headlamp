@@ -53,6 +53,11 @@ func main() {
 		return
 	}
 
+	if len(os.Args) == 3 && os.Args[1] == "read-windows-policy" {
+		runReadWindowsPolicy(os.Args[2])
+		return
+	}
+
 	conf, err := config.ParseWithAppNameDefault(os.Args, kubeconfig.AppName)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "fetching config")
@@ -101,6 +106,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		PluginDir:                     conf.PluginsDir,
 		UserPluginDir:                 conf.UserPluginsDir,
 		EnableHelm:                    conf.EnableHelm,
+		EnableServiceProxy:            conf.EnableServiceProxy,
 		EnableDynamicClusters:         conf.EnableDynamicClusters,
 		DynamicClusterAllowedNetworks: conf.DynamicClusterAllowedNetworks,
 		DynamicClusterAllowedPorts:    conf.DynamicClusterAllowedPorts,
@@ -337,6 +343,11 @@ func loadAdminSettings(path string) (json.RawMessage, error) {
 
 	if !json.Valid(data) {
 		return nil, errors.New("settings file is not valid JSON")
+	}
+
+	var settings map[string]any
+	if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
+		return nil, errors.New("settings file must contain a JSON object")
 	}
 
 	return data, nil

@@ -1,0 +1,10 @@
+config:
+  enableHelm: false
+  extraArgs:
+    - "$(HELM_FLAG)"
+env:
+  - name: HELM_FLAG
+    valueFrom:
+      secretKeyRef:
+        name: runtime-flags
+        key: helm

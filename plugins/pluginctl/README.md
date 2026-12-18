@@ -38,6 +38,10 @@ Options:
 
 ## Configuration File Format
 
+> **Experimental / Preview:** Structured plugin `settings` and `settingsName`
+> are preview fields used by Headlamp chart rollout. Their schema and merge
+> behavior may change; validate generated admin settings before production use.
+
 plugins.yaml:
 
 ```yaml
@@ -45,6 +49,9 @@ plugins:
   - name: my-plugin
     source: https://artifacthub.io/packages/headlamp/test-123/my-plugin
     version: 1.0.0
+    settings:
+      endpoint: https://api.example.com
+      retries: 3
   - name: another-plugin
     source: https://artifacthub.io/packages/headlamp/test-123/another-plugin
     dependencies:
@@ -53,6 +60,15 @@ installOptions:
   parallel: true
   maxConcurrent: 3
 ```
+
+`settings` supplies organization defaults for that plugin when this file is used
+through the Headlamp Helm chart's `pluginsManager.config` (preferred) or legacy
+`pluginsManager.configContent`. Set `settingsName` when the package's exact
+`package.json` name (for example `@kinvolk/headlamp-pod-counter`) differs from
+the plugin's installation `name`. Values support the same `$value`, `$display`,
+and `$clusterDefined` wrappers as `config.settings.defaults.plugins`. Explicit
+values under `config.settings.defaults.plugins` take precedence, which allows
+chart administrators to override settings shipped alongside the plugin list.
 
 Dependencies refer to plugin `name` values in the same configuration. Unknown
 names and dependency cycles are rejected before installation starts. Configuration
@@ -190,6 +206,32 @@ To unlink:
 ```bash
 npm unlink @headlamp-k8s/pluginctl
 ```
+
+## Releasing
+
+Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
+After merging the version bump (`package.json` and `package-lock.json`) to
+`main`:
+
+1. Run the launcher script from the repository root (pass `upstream` if your
+   `origin` is a fork):
+
+   ```bash
+   node .github/scripts/start-package-release.js pluginctl [remote]
+   ```
+
+   This fetches `main`, creates and pushes a GitHub-verified signed annotated
+   `pluginctl-<version>` tag, pre-creates the draft GitHub Release, and
+   dispatches **Prepare signed package release**
+   (`.github/workflows/prepare-package-release.yml`) pinned with
+   `expected_source`.
+2. Review and publish the staged draft GitHub Release (containing the `.tgz`,
+   `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments).
+
+See the [Release Guide](../../docs/development/release-guide.md#releasing-headlamp-k8spluginctl)
+for the full release workflow (including manual steps) and
+[Verifying Releases](../../docs/installation/verify-releases.md#plugin-sdk-and-pluginctl)
+for consumer verification instructions.
 
 ## Relationship with @kinvolk/headlamp-plugin
 

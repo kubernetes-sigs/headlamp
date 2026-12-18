@@ -1,0 +1,9 @@
+config:
+  enableHelm: true
+env:
+  - name: XDG_CACHE_HOME
+    value: ""
+  - name: XDG_CONFIG_HOME
+    value: "$(XDG_CACHE_HOME)"
+  - name: XDG_DATA_HOME
+    value: ""

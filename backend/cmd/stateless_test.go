@@ -531,6 +531,27 @@ func TestWebsocketConnContextKey(t *testing.T) { //nolint:funlen // Table covers
 			expectedKey:   statelessContextKey("test-cluster", "user123"),
 			headerDeleted: true,
 		},
+		{
+			name:           "Server context protocol selects registered cluster and strips header",
+			protocols:      "base64.binary.k8s.io, headlamp.server-context.k8s.io",
+			clusterName:    "test-cluster",
+			expectedKey:    "test-cluster",
+			expectedHeader: "base64.binary.k8s.io",
+		},
+		{
+			name:          "Only server context protocol removes the header",
+			protocols:     "headlamp.server-context.k8s.io",
+			clusterName:   "test-cluster",
+			expectedKey:   "test-cluster",
+			headerDeleted: true,
+		},
+		{
+			name:           "Server context protocol takes precedence over authorization protocol",
+			protocols:      "base64url.headlamp.authorization.k8s.io.user123, headlamp.server-context.k8s.io, v4.channel.k8s.io",
+			clusterName:    "test-cluster",
+			expectedKey:    "test-cluster",
+			expectedHeader: "v4.channel.k8s.io",
+		},
 	}
 
 	for _, tc := range testCases {

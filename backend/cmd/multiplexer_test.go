@@ -264,12 +264,12 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Cluster: &api.Cluster{Server: "https://user.example.com"},
 	}))
 
-	context, err := m.getClusterContextWithFallback(cluster, userID)
+	context, err := m.resolveSubscriptionContext(cluster, userID, "")
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://user.example.com", context.Cluster.Server)
 
-	context, err = m.getClusterContextWithFallback(cluster, "other-user")
+	context, err = m.resolveSubscriptionContext(cluster, "other-user", "")
 	require.NoError(t, err)
 	require.NotNil(t, context.Cluster)
 	require.Equal(t, "https://global.example.com", context.Cluster.Server)
@@ -280,7 +280,7 @@ func TestGetClusterContextWithFallbackPrefersUserScopedStatelessContext(t *testi
 		Name:    statelessContextKey(cluster, userID),
 		Cluster: &api.Cluster{Server: "https://only-user.example.com"},
 	}))
-	context, err = userMultiplexer.getClusterContextWithFallback(cluster, userID)
+	context, err = userMultiplexer.resolveSubscriptionContext(cluster, userID, "")
 	require.NoError(t, err)
 	require.Equal(t, "https://only-user.example.com", context.Cluster.Server)
 }
@@ -964,7 +964,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test successful connection establishment
 	conn, err := m.establishClusterConnectionContext(
-		t.Context(), "test-cluster", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"test-user", "watch=true", "watch=true", "", nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 	assert.Equal(t, "test-cluster", conn.ClusterID)
@@ -974,7 +975,8 @@ func TestEstablishClusterConnection(t *testing.T) {
 
 	// Test with invalid cluster
 	conn, err = m.establishClusterConnectionContext(
-		t.Context(), "non-existent", "test-user", "/api/v1/pods", "watch=true", "watch=true", clientConn, nil)
+		t.Context(), m.createConnectionKey("non-existent", "/api/v1/pods", "test-user", clientConn),
+		"test-user", "watch=true", "watch=true", "", nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
 }
@@ -1011,7 +1013,8 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 	defer clientServer.Close()
 
 	connection, err := m.establishClusterConnectionContext(
-		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", clientConn, nil)
+		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", clientConn),
+		"owner", "", "", "", nil)
 	require.ErrorContains(t, err, "exec authentication")
 	assert.Nil(t, connection)
 
@@ -1067,7 +1070,8 @@ func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	connection, err := m.establishClusterConnectionContext(
-		t.Context(), "dynamic", "owner", "/api/v1/pods", "", "", client, nil)
+		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", client),
+		"owner", "", "", "", nil)
 	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
 	assert.Nil(t, connection)
 }
@@ -1082,8 +1086,8 @@ func TestMultiplexerExpiredScopedConnectionDoesNotFallbackToGlobal(t *testing.T)
 	}))
 	m := NewMultiplexer(store, false)
 
-	_, err := m.getClusterContextWithFallback(
-		"shared", "connection-"+strings.Repeat("a", 64))
+	_, err := m.resolveSubscriptionContext(
+		"shared", "connection-"+strings.Repeat("a", 64), "")
 	require.ErrorContains(t, err, "getting scoped cluster context")
 }
 
@@ -1187,11 +1191,8 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	requestToken := "proxy-token"
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
-		"test-cluster",
-		"test-user",
-		"/api/v1/pods",
-		"watch=true", "watch=true",
-		clientConn,
+		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"test-user", "watch=true", "watch=true", "",
 		&requestToken,
 	)
 	require.NoError(t, err)
@@ -1258,11 +1259,8 @@ func TestEstablishClusterConnectionUsesAPIProxy(t *testing.T) {
 	oidcBearer := "user-oidc"
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
-		"test-cluster",
-		"test-user",
-		"/api/v1/pods",
-		"watch=true", "watch=true",
-		clientConn,
+		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
+		"test-user", "watch=true", "watch=true", "",
 		&oidcBearer,
 	)
 	require.NoError(t, err)

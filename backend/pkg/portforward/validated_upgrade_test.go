@@ -17,6 +17,7 @@ limitations under the License.
 package portforward //nolint:testpackage // Exercises unexported upgrade construction.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gwebsocket "github.com/gorilla/websocket"
@@ -312,36 +314,51 @@ func TestValidatedSPDYOverWebSocketUpgradeUsesDialAndAuthorization(t *testing.T)
 }
 
 func TestValidatedSPDYUpgradeHasHandshakeTimeout(t *testing.T) {
-	started := make(chan struct{})
-	server := httptest.NewTLSServer(http.HandlerFunc(func(
-		_ http.ResponseWriter, r *http.Request,
-	) {
-		close(started)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
+	synctest.Test(t, func(t *testing.T) {
+		const handshakeTimeout = 100 * time.Millisecond
 
-	config := validatedUpgradeConfig(server.URL)
-	roundTripper, _, err := validatedSPDYRoundTripperForTimeout(
-		config, 100*time.Millisecond)
-	require.NoError(t, err)
-	request, err := http.NewRequestWithContext(
-		t.Context(), http.MethodPost,
-		server.URL+"/api/v1/namespaces/default/pods/pod/portforward", nil)
-	require.NoError(t, err)
+		// An in-memory connection lets synctest advance time only when the upgrade stalls.
+		client, server := net.Pipe()
+		defer func() { _ = client.Close() }()
+		defer func() { _ = server.Close() }()
 
-	response, err := roundTripper.RoundTrip(request)
-	if response != nil && response.Body != nil {
-		_ = response.Body.Close()
-	}
+		config := validatedUpgradeConfig("http://public.example")
+		config.Dial = func(context.Context, string, string) (net.Conn, error) {
+			return client, nil
+		}
 
-	require.Error(t, err)
+		roundTripper, _, err := validatedSPDYRoundTripperForTimeout(config, handshakeTimeout)
+		require.NoError(t, err)
 
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("stalled SPDY upgrade did not reach the server")
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			config.Host+"/api/v1/namespaces/default/pods/pod/portforward", nil)
+		require.NoError(t, err)
+		require.NoError(t, server.SetReadDeadline(time.Now().Add(time.Second)))
+
+		start := time.Now()
+		result := make(chan error, 1)
+
+		go func() {
+			response, err := roundTripper.RoundTrip(request)
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+
+			result <- err
+		}()
+
+		received, err := http.ReadRequest(bufio.NewReader(server))
+		require.NoError(t, err, "SPDY upgrade must reach the server before it stalls")
+		require.Equal(t, "SPDY/3.1", received.Header.Get("Upgrade"))
+
+		var timeoutErr net.Error
+		require.ErrorAs(t, <-result, &timeoutErr)
+		require.True(t, timeoutErr.Timeout())
+		require.Equal(t, handshakeTimeout, time.Since(start))
+	})
 }
 
 func TestValidatedSPDYUpgradeBoundsDialByHandshakeTimeout(t *testing.T) {

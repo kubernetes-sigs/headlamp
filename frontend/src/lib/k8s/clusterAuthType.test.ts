@@ -32,7 +32,11 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import store from '../../redux/stores/store';
-import { canLogoutFromProvider, getClusterAuthType } from './clusterAuthType';
+import {
+  canLogoutFromProvider,
+  getClusterAuthQueryState,
+  getClusterAuthType,
+} from './clusterAuthType';
 
 describe('getClusterAuthType', () => {
   it.each(['clusters', 'statelessClusters', 'allClusters'] as const)(
@@ -73,5 +77,31 @@ describe('getClusterAuthType', () => {
     });
     expect(canLogoutFromProvider('sample')).toBe(false);
     spy.mockRestore();
+  });
+  it('keeps the auth key aligned with config precedence and fallback state', () => {
+    const state = store.getState().config;
+    const config = {
+      ...state,
+      clusters: { sample: { name: 'sample', auth_type: 'oidc', server: 'server' } },
+      statelessClusters: {
+        sample: { name: 'sample', auth_type: '', server: 'stateless' },
+      },
+      allClusters: { fallback: { name: 'fallback', auth_type: 'oidc', server: 'fallback' } },
+    };
+
+    expect(getClusterAuthQueryState('sample', config).queryKey).toEqual([
+      'auth',
+      'sample',
+      'stateless',
+      '',
+      'stateless',
+    ]);
+    expect(getClusterAuthQueryState('fallback', config, null).queryKey).toEqual([
+      'auth',
+      'fallback',
+      'fallback',
+      'oidc',
+      'fallback',
+    ]);
   });
 });
