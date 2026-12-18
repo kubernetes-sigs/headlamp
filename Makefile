@@ -486,8 +486,8 @@ build-plugins-container:
 	Dockerfile.plugins \
 	.
 
+LATEST_TAG ?= $(shell git tag --list --sort=version:refname 'v*' | grep -v -- '-' | tail -1 | sed 's/^.//')
 docker-ext:
-	$(eval LATEST_TAG=$(shell git tag --list --sort=version:refname 'v*' | tail -1 | sed 's/^.//'))
 	$(DOCKER_CMD) $(DOCKER_BUILDX_CMD) build \
 	--platform=linux/amd64,linux/arm64 \
 	--push \

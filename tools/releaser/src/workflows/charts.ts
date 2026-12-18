@@ -3,9 +3,10 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as semver from 'semver';
 import { imageVerificationArgs } from '../utils/github.js';
 import { isPrereleaseVersion, isValidVersion } from '../utils/version.js';
 import { checkChartLayers } from './checks.js';
@@ -31,6 +32,53 @@ function charts(): Chart[] {
 
 function stable(value: string): boolean {
   return typeof value === 'string' && isValidVersion(value) && !isPrereleaseVersion(value);
+}
+
+/** Skip the automatic bump if either version on main is already ahead. */
+function updateChart(): void {
+  const tag = env('LATEST_HEADLAMP_TAG');
+  const version = tag.slice(1);
+  const chart = charts().find(item => item.name === 'headlamp');
+  if (!chart || !tag.startsWith('v') || !stable(version)) throw new Error(`Invalid chart update for ${tag}`);
+  if ([chart.version, chart.appVersion].some(current => semver.gt(current, version))) {
+    console.log(`Skipping ${tag}; main already has a newer chart or app.`);
+    return;
+  }
+  if (isPrereleaseVersion(chart.version) && chart.version.split('-')[0] !== version) {
+    throw new Error(`Prerelease chart ${chart.version} does not match ${tag}`);
+  }
+  const file = `${chart.directory}/Chart.yaml`;
+  const yaml = readFileSync(file, 'utf8').replace(/^(version|appVersion):[^\n]*$/gm, `$1: ${version}`);
+  writeFileSync(file, yaml);
+  run('make', 'helm-update-template-version');
+  run('git', 'add', chart.directory);
+  if (!read('git', 'diff', '--cached', '--name-only', '--', chart.directory)) return;
+  const branch = `hl-ci-update_chart_headlamp_${tag}`;
+  if (read('gh', 'pr', 'list', '--head', branch, '--base', 'main', '--json', 'number', '--jq', '.[].number')) {
+    console.log(`The chart update PR for ${tag} is already open.`);
+    return;
+  }
+  const actor = env('GITHUB_ACTOR');
+  run('git', 'checkout', '-b', branch);
+  run('git', '-c', `user.name=${actor}`, '-c', `user.email=${actor}@users.noreply.github.com`,
+    'commit', '--signoff', '-m', `charts: Bump Headlamp version to ${tag}`);
+  run('git', 'push', '--force-with-lease', 'origin', branch);
+  const result = spawnSync('gh', ['pr', 'create', '--title', `chart: Bump Headlamp version to ${tag}`,
+    '--base', 'main', '--head', branch, '--assignee', 'joaquimrocha', '--body', 'Automatically opened by CI.'],
+    { encoding: 'utf8', stdio: ['ignore', 'inherit', 'pipe'] });
+  if (result.error) throw result.error;
+  if (result.status === 0) {
+    if (result.stderr) process.stderr.write(result.stderr);
+    return;
+  }
+  if (!result.stderr.includes('GitHub Actions is not permitted to create or approve pull requests')) {
+    const reason = result.stderr.trim() || result.signal || `exit code ${result.status}`;
+    throw new Error(`Could not create chart PR for ${tag}: ${reason}`);
+  }
+  const compare = `https://github.com/${env('GITHUB_REPOSITORY')}/compare/main...${branch}`;
+  const message = `GitHub Actions cannot open pull requests. Open the chart update PR for ${tag} from ${compare}`;
+  console.log(`::warning::${message}`);
+  appendFileSync(env('GITHUB_STEP_SUMMARY'), `${message}\n`);
 }
 
 /** Keep the exact tag and release state; a pushed tag or a draft is not a published app. */
@@ -211,6 +259,7 @@ function deliver(): void {
 }
 
 await step({
+  update: updateChart,
   validate: () => output('has-unstable-version', String(charts().some(c => !stable(c.version) || !stable(c.appVersion)))),
   build: checkBuild,
   'verify-image': verifyImages,
