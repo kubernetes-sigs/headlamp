@@ -45,11 +45,17 @@ function OIDCAuth() {
   // window.opener, which an IdP's Cross-Origin-Opener-Policy can sever.
   const isPopup = params.get('popup') === 'true';
   const storageError = useMemo(() => {
-    if (!cluster || isPopup) {
+    if (!cluster) {
       return null;
     }
     try {
-      sessionStorage.setItem(`oidc-login-attempted.${cluster}`, 'true');
+      if (isPopup) {
+        const probeKey = `oidc-storage-check.${cluster}`;
+        localStorage.setItem(probeKey, 'true');
+        localStorage.removeItem(probeKey);
+      } else {
+        sessionStorage.setItem(`oidc-login-attempted.${cluster}`, 'true');
+      }
       return null;
     } catch {
       return t(
@@ -63,11 +69,16 @@ function OIDCAuth() {
       return;
     }
 
-    handledAuthUrls.add(search);
-
     if (isPopup) {
-      localStorage.setItem(AUTH_STATUS_KEY, 'success');
+      try {
+        localStorage.setItem(AUTH_STATUS_KEY, 'success');
+      } catch (e) {
+        console.error('Failed to persist auth status in localStorage', e);
+        return;
+      }
     }
+
+    handledAuthUrls.add(search);
 
     if (clusters?.[cluster] && clusters[cluster].useToken !== false) {
       const updatedClusters = {

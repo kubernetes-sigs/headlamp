@@ -217,4 +217,35 @@ describe('OIDCAuth component', () => {
     expect(currentPath).toBe('/auth');
     storage.mockRestore();
   });
+
+  it('renders an error instead of throwing when localStorage throws in popup mode', async () => {
+    const storage = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+      length: 0,
+      clear: vi.fn(),
+      getItem: vi.fn(),
+      key: vi.fn(),
+      removeItem: vi.fn(),
+      setItem: vi.fn(() => {
+        throw new Error('QuotaExceededError or SecurityError');
+      }),
+    });
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/auth?cluster=test-cluster&popup=true']}>
+          <OIDCAuth />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Unable to access browser storage to complete authentication. Please enable cookies and storage in your browser settings and try again.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    storage.mockRestore();
+  });
 });
