@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';
-import type { KubeObject } from '../../lib/k8s/KubeObject';
+import { KubeObject } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import Role from '../../lib/k8s/role';
 import RoleBinding from '../../lib/k8s/roleBinding';
@@ -58,14 +58,19 @@ const roleRef = { kind: 'Role', name: 'reader', apiGroup: 'rbac.authorization.k8
 const cases = [
   {
     name: 'roles',
-    View: RoleList,
-    namespacedClass: Role,
-    clusterClass: ClusterRole,
-    namespaced: new Role(
+    View: () => <RoleList defaultTab="roles" />,
+    resourceClass: Role,
+    resource: new Role(
       { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata, rules: [] },
       'test'
     ),
-    clustered: new ClusterRole(
+    expectedName: metadata.name,
+  },
+  {
+    name: 'cluster roles',
+    View: () => <RoleList defaultTab="clusterroles" />,
+    resourceClass: ClusterRole,
+    resource: new ClusterRole(
       {
         apiVersion: 'rbac.authorization.k8s.io/v1',
         kind: 'ClusterRole',
@@ -74,13 +79,13 @@ const cases = [
       },
       'test'
     ),
+    expectedName: 'cluster-resource',
   },
   {
     name: 'role bindings',
-    View: RoleBindingList,
-    namespacedClass: RoleBinding,
-    clusterClass: ClusterRoleBinding,
-    namespaced: new RoleBinding(
+    View: () => <RoleBindingList defaultTab="rolebindings" />,
+    resourceClass: RoleBinding,
+    resource: new RoleBinding(
       {
         apiVersion: 'rbac.authorization.k8s.io/v1',
         kind: 'RoleBinding',
@@ -90,7 +95,13 @@ const cases = [
       },
       'test'
     ),
-    clustered: new ClusterRoleBinding(
+    expectedName: metadata.name,
+  },
+  {
+    name: 'cluster role bindings',
+    View: () => <RoleBindingList defaultTab="clusterrolebindings" />,
+    resourceClass: ClusterRoleBinding,
+    resource: new ClusterRoleBinding(
       {
         kind: 'ClusterRoleBinding',
         apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -100,6 +111,7 @@ const cases = [
       },
       'test'
     ),
+    expectedName: 'cluster-resource',
   },
 ];
 
@@ -110,6 +122,7 @@ beforeEach(() => {
   previousURL = window.location.href;
   window.history.replaceState({}, '', '/c/test/roles');
   vi.spyOn(Namespace, 'useList').mockReturnValue(loadedList<Namespace>([]));
+  vi.spyOn(KubeObject, 'getAuthorization').mockResolvedValue({ status: { allowed: false } });
 });
 
 afterEach(async () => {
@@ -123,49 +136,36 @@ afterEach(async () => {
   window.history.replaceState({}, '', previousURL);
 });
 
-describe.each(cases)(
-  '$name watch warnings',
-  ({ View, namespacedClass, clusterClass, namespaced, clustered }) => {
-    it.each([false, true])(
-      'shows both stopped-watch warnings without hiding loaded results (empty=%s)',
-      empty => {
-        const warning = new ApiError('Namespaced resource updates have stopped', {
-          cluster: 'test',
-        });
-        const clusterWarning = new ApiError('Cluster resource updates have stopped', {
-          cluster: 'test',
-        });
-        const items = empty ? [] : [namespaced];
-        const clusterItems = empty ? [] : [clustered];
-        const namespacedList = vi
-          .spyOn(namespacedClass, 'useList')
-          .mockReturnValue(loadedList(items, [warning]));
-        const clusterList = vi
-          .spyOn(clusterClass, 'useList')
-          .mockReturnValue(loadedList(clusterItems, [clusterWarning]));
-        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        clients.add(client);
-        const content = () => (
-          <QueryClientProvider client={client}>
-            <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
-              <TestContext urlPrefix="/c" routerMap={{ cluster: 'test', resource: 'roles' }}>
-                <View />
-              </TestContext>
-            </ThemeProvider>
-          </QueryClientProvider>
-        );
-        const result = render(content());
-        expect(screen.getByText(warning.message)).toBeInTheDocument();
-        expect(screen.getByText(clusterWarning.message)).toBeInTheDocument();
-        if (!empty) expect(screen.getByRole('link', { name: metadata.name })).toBeInTheDocument();
+describe.each(cases)('$name watch warnings', ({ View, resourceClass, resource, expectedName }) => {
+  it.each([false, true])(
+    'shows stopped-watch warnings without hiding loaded results (empty=%s)',
+    empty => {
+      const warning = new ApiError('Resource updates have stopped', {
+        cluster: 'test',
+      });
+      const items = empty ? [] : [resource];
+      const listSpy = vi
+        .spyOn(resourceClass, 'useList')
+        .mockReturnValue(loadedList(items, [warning]));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      clients.add(client);
+      const content = () => (
+        <QueryClientProvider client={client}>
+          <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+            <TestContext urlPrefix="/c" routerMap={{ cluster: 'test', resource: 'roles' }}>
+              <View />
+            </TestContext>
+          </ThemeProvider>
+        </QueryClientProvider>
+      );
+      const result = render(content());
+      expect(screen.getByText(warning.message)).toBeInTheDocument();
+      if (!empty) expect(screen.getByRole('link', { name: expectedName })).toBeInTheDocument();
 
-        namespacedList.mockReturnValue(loadedList(items));
-        clusterList.mockReturnValue(loadedList(clusterItems));
-        result.rerender(content());
-        expect(screen.queryByText(warning.message)).not.toBeInTheDocument();
-        expect(screen.queryByText(clusterWarning.message)).not.toBeInTheDocument();
-        if (!empty) expect(screen.getByRole('link', { name: metadata.name })).toBeInTheDocument();
-      }
-    );
-  }
-);
+      listSpy.mockReturnValue(loadedList(items));
+      result.rerender(content());
+      expect(screen.queryByText(warning.message)).not.toBeInTheDocument();
+      if (!empty) expect(screen.getByRole('link', { name: expectedName })).toBeInTheDocument();
+    }
+  );
+});

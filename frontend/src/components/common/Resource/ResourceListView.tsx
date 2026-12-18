@@ -41,6 +41,8 @@ export interface ResourceListViewWithResourceClassProps<ItemClass extends KubeOb
   backLink?: BackLinkProps['to'] | boolean;
   headerProps?: Omit<SectionFilterHeaderProps, 'title'>;
   resourceClass: ItemClass;
+  /** Optional namespace override passed to resource listing. */
+  namespaces?: string[];
   /**
    * The clusters to list from. Defaults to every selected cluster; a resource
    * served by only some of them passes the subset that serves it, so the others

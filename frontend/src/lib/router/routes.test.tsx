@@ -36,6 +36,7 @@ describe('clusterRoleBindings route configuration', () => {
     // Verify component renders RoleBindingList and not RoleBindingDetails (#7305)
     const element = (clusterRoleBindings.component as () => React.ReactElement)();
     expect(element.type).toBe(RoleBindingList);
+    expect(element.props.defaultTab).toBe('clusterrolebindings');
   });
 
   it('generates the unshadowed URL for clusterRoleBindings and ClusterRoleBinding.listRoute', () => {
