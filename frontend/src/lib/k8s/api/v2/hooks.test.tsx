@@ -404,6 +404,42 @@ describe('useEndpoints', () => {
       expect(result.current.endpoint).toEqual(endpoints[1]);
     });
   });
+
+  it('prefers earlier endpoints in priority order even when a later endpoint responds faster', async () => {
+    const endpoints: KubeObjectEndpoint[] = [
+      { group: 'networking.k8s.io', version: 'v1', resource: 'ingresses' },
+      { group: 'extensions', version: 'v1beta1', resource: 'ingresses' },
+    ];
+
+    let resolvePreferred!: (value: Response) => void;
+    mockClusterFetch.mockImplementation(url => {
+      if (url === 'apis/networking.k8s.io/v1/namespaces/default/ingresses') {
+        return new Promise<Response>(resolve => {
+          resolvePreferred = resolve;
+        });
+      }
+      if (url === 'apis/extensions/v1beta1/namespaces/default/ingresses') {
+        return Promise.resolve(mockJsonResponse({}));
+      }
+
+      return Promise.reject(new Error(`Unexpected URL: ${String(url)}`));
+    });
+
+    const { result } = renderHook(() => useEndpoints(endpoints, 'cluster-a', 'default'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+    });
+
+    resolvePreferred(mockJsonResponse({}));
+
+    await waitFor(() => {
+      expect(result.current.endpoint).toEqual(endpoints[0]);
+      expect(result.current.error).toBeNull();
+    });
+  });
 });
 
 const MockPod = class {

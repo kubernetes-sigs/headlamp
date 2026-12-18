@@ -666,32 +666,41 @@ const getWorkingEndpoint = async (
   throw firstError;
 };
 
-const probeEndpoints = (
+const probeEndpoints = async (
   endpoints: KubeObjectEndpoint[],
   cluster: string,
   namespace?: string,
   name?: string
 ) => {
-  const promises = endpoints.map(endpoint => {
-    const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
-    // If a name is provided, we probe for that specific resource.
-    // Otherwise we probe for the list of resources.
-    const url = name ? makeUrl([resourceUrl, name]) : resourceUrl;
+  const results = await Promise.allSettled(
+    endpoints.map(endpoint => {
+      const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
+      // If a name is provided, we probe for that specific resource.
+      // Otherwise we probe for the list of resources.
+      const url = name ? makeUrl([resourceUrl, name]) : resourceUrl;
 
-    return clusterFetch(url, {
-      method: 'GET',
-      cluster: cluster ?? getCluster() ?? '',
-    }).then(() => endpoint);
-  });
+      return clusterFetch(url, {
+        method: 'GET',
+        cluster: cluster ?? getCluster() ?? '',
+      }).then(() => endpoint);
+    })
+  );
 
-  return Promise.any(promises).catch((aggregateError: AggregateError) => {
-    // An unauthorized result is not endpoint-version-specific. Prefer it over
-    // a version-not-found error so namespace fallback stops immediately.
-    throw (
-      aggregateError.errors.find(error => (error as ApiError)?.status === 401) ??
-      aggregateError.errors[0]
-    );
-  });
+  // Pick the first endpoint in priority order rather than the fastest response.
+  const firstFulfilled = results.find(
+    (result): result is PromiseFulfilledResult<KubeObjectEndpoint> => result.status === 'fulfilled'
+  );
+  if (firstFulfilled) {
+    return firstFulfilled.value;
+  }
+
+  const errors = results
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map(result => result.reason);
+
+  // An unauthorized result is not endpoint-version-specific. Prefer it over
+  // a version-not-found error so namespace fallback stops immediately.
+  throw errors.find(error => (error as ApiError)?.status === 401) ?? errors[0];
 };
 
 /**
