@@ -67,37 +67,49 @@ function RoleLink(props: { role: string; kind: string; namespace?: string; clust
   );
 }
 
+function getServiceAccounts(binding: RoleBinding) {
+  const bindingNamespace = binding.getNamespace();
+
+  return (binding.subjects ?? [])
+    .filter(subject => subject.kind === 'ServiceAccount')
+    .map(subject => {
+      const namespace = subject.namespace || bindingNamespace;
+      const label =
+        namespace && namespace !== bindingNamespace
+          ? `${subject.name} (${namespace})`
+          : subject.name;
+
+      return { name: subject.name, namespace, label };
+    });
+}
+
 function ServiceAccountList(props: { binding: RoleBinding }) {
   const { binding } = props;
-  const subjects = binding.subjects?.filter(subject => subject.kind === 'ServiceAccount') ?? [];
+  const subjects = getServiceAccounts(binding);
 
   if (subjects.length === 0) {
     return null;
   }
 
   return (
-    <LightTooltip title={subjects.map(subject => subject.name).join('\n')} interactive>
+    <LightTooltip title={subjects.map(subject => subject.label).join('\n')} interactive>
       <span>
-        {subjects.map((subject, index) => {
-          const namespace = subject.namespace || binding.getNamespace();
-
-          return (
-            <React.Fragment key={`${subject.name}__${index}`}>
-              {index > 0 && ', '}
-              {namespace ? (
-                <Link
-                  routeName="serviceAccount"
-                  params={{ name: subject.name, namespace }}
-                  activeCluster={binding.cluster}
-                >
-                  {subject.name}
-                </Link>
-              ) : (
-                subject.name
-              )}
-            </React.Fragment>
-          );
-        })}
+        {subjects.map(({ name, namespace, label }, index) => (
+          <React.Fragment key={`${name}__${index}`}>
+            {index > 0 && ', '}
+            {namespace ? (
+              <Link
+                routeName="serviceAccount"
+                params={{ name, namespace }}
+                activeCluster={binding.cluster}
+              >
+                {label}
+              </Link>
+            ) : (
+              label
+            )}
+          </React.Fragment>
+        ))}
       </span>
     </LightTooltip>
   );
@@ -220,10 +232,9 @@ export default function RoleBindingList() {
           id: 'serviceaccounts',
           label: t('glossary|Service Accounts'),
           getValue: item =>
-            item?.subjects
-              ?.filter(subject => subject.kind === 'ServiceAccount')
-              ?.map(subject => subject.name)
-              ?.join(' '),
+            getServiceAccounts(item)
+              .map(subject => subject.label)
+              .join(' '),
           render: item => <ServiceAccountList binding={item} />,
           sort: sortBindingsByKind('ServiceAccount'),
         },
