@@ -1952,7 +1952,10 @@ func resolveKubeconfigEntryPaths(config *api.Config, contextPath, clusterPath, u
 		return nil
 	}
 
-	if contextPath == clusterPath && contextPath == userPath {
+	sameClusterOrigin := contextPath == clusterPath
+	sameUserOrigin := contextPath == userPath
+
+	if sameClusterOrigin && sameUserOrigin {
 		return resolveKubeconfigPaths(config, contextPath)
 	}
 

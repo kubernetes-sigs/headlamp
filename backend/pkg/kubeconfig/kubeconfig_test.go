@@ -1645,16 +1645,24 @@ func TestLoadContextsFromMultipleFilesResolvesSplitReferences(t *testing.T) {
 	require.Empty(t, contextErrors)
 	require.Len(t, contexts, 1)
 
+	// The file origins are kept as configured, but local references resolve
+	// through symlinked parents (such as /var on macOS).
+	resolvedClusterDir, err := filepath.EvalSymlinks(clusterDir)
+	require.NoError(t, err)
+
+	resolvedUserDir, err := filepath.EvalSymlinks(userDir)
+	require.NoError(t, err)
+
 	ctx := contexts[0]
 	require.Equal(t, contextPath, ctx.KubeConfigPath)
 	require.Equal(t, contextPath+"+split", ctx.ClusterID)
 	require.Equal(t, "team", ctx.KubeContext.Namespace)
 	require.Equal(t, clusterPath, ctx.Cluster.LocationOfOrigin)
-	require.Equal(t, caPath, ctx.Cluster.CertificateAuthority)
+	require.Equal(t, filepath.Join(resolvedClusterDir, "ca.pem"), ctx.Cluster.CertificateAuthority)
 	require.Equal(t, userPath, ctx.AuthInfo.LocationOfOrigin)
-	require.Equal(t, certPath, ctx.AuthInfo.ClientCertificate)
-	require.Equal(t, keyPath, ctx.AuthInfo.ClientKey)
-	require.Equal(t, tokenPath, ctx.AuthInfo.TokenFile)
+	require.Equal(t, filepath.Join(resolvedUserDir, "admin.pem"), ctx.AuthInfo.ClientCertificate)
+	require.Equal(t, filepath.Join(resolvedUserDir, "admin.key"), ctx.AuthInfo.ClientKey)
+	require.Equal(t, filepath.Join(resolvedUserDir, "token"), ctx.AuthInfo.TokenFile)
 }
 
 func TestLoadContextsFromMultipleFilesPreservesLocalReferences(t *testing.T) {
