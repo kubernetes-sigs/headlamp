@@ -26,6 +26,7 @@ const packageJson = JSON.parse(
   version: string;
   build: {
     artifactName: string;
+    files: string[];
     linux: {
       executableName?: string;
     };
@@ -34,6 +35,8 @@ const packageJson = JSON.parse(
   allowScripts?: Record<string, boolean>;
   /** Desktop package scripts keyed by lifecycle or command name. */
   scripts: Record<string, string>;
+  /** Unbundled runtime dependencies (expected to be absent because esbuild bundles Electron code). */
+  dependencies?: Record<string, string>;
   /** Desktop build dependencies keyed by package name. */
   devDependencies: Record<string, string>;
   optionalDependencies: Record<string, string>;
@@ -153,6 +156,11 @@ describe('desktop package configuration', () => {
 
   it('derives the Linux executable name from package metadata', () => {
     expect(packageJson.build.linux.executableName).toBeUndefined();
+  });
+
+  it('does not package redundant node_modules alongside esbuild bundles', () => {
+    expect(packageJson.dependencies).toBeUndefined();
+    expect(packageJson.build.files).toContain('!**/node_modules/**');
   });
 
   it('does not pin dependencies to private Azure registries', () => {
