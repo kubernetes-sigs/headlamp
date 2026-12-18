@@ -130,6 +130,28 @@ export default {
               items: [],
             });
           }),
+          http.get(`${API_BASE}/api/v1/namespaces/default/persistentvolumeclaims`, () =>
+            HttpResponse.json({
+              kind: 'PersistentVolumeClaimList',
+              apiVersion: 'v1',
+              metadata: {},
+              items: [0, 1, 2].map(ordinal => ({
+                apiVersion: 'v1',
+                kind: 'PersistentVolumeClaim',
+                metadata: {
+                  name: `data-mock-statefulset-${ordinal}`,
+                  namespace: 'default',
+                  uid: `pvc-${ordinal}`,
+                  creationTimestamp: '2025-05-31T17:15:53.298Z',
+                },
+                spec: {
+                  accessModes: ['ReadWriteOnce'],
+                  resources: { requests: { storage: '1Gi' } },
+                },
+                status: { phase: 'Bound' },
+              })),
+            })
+          ),
         ],
       },
     },

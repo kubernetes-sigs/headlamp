@@ -28,6 +28,7 @@ import {
   RollbackButton,
 } from '../common/Resource';
 import { statefulSetExtraInfo } from '../workload/extraInfo';
+import { VolumeClaimTemplatesSection } from './VolumeClaimTemplates';
 
 export default function StatefulSetDetails(props: {
   name?: string;
@@ -80,6 +81,10 @@ export default function StatefulSetDetails(props: {
           {
             id: 'headlamp.statefulset-owned-pods',
             section: <OwnedPodsSection resource={item} />,
+          },
+          {
+            id: 'headlamp.statefulset-volume-claim-templates',
+            section: <VolumeClaimTemplatesSection statefulSet={item} />,
           },
           {
             id: 'headlamp.statefulset-containers',
