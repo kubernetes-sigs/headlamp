@@ -45,6 +45,35 @@ export interface PortForwardRequest {
 }
 
 /**
+ * Parses a port-forward API response, rejecting non-OK JSON or text error responses.
+ */
+async function parsePortForwardResponse<T>(response: Response, fallbackError: string): Promise<T> {
+  const contentType = response.headers.get('content-type');
+
+  // Check if the response is JSON
+  if (contentType && contentType.includes('application/json')) {
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.message || fallbackError);
+    }
+    return data as T;
+  }
+
+  // Handle text/plain or other response types because we can get error in text format
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(text || fallbackError);
+  }
+
+  // If successful but not JSON, try to parse it as JSON anyway
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error('Invalid response format from server');
+  }
+}
+
+/**
  * Starts a portforward with the given details.
  *
  * @param cluster - The cluster to portforward for.
@@ -91,36 +120,15 @@ export async function startPortForward(
     address,
     port: normalizedPort,
   };
+
   return clusterFetch('/portforward', {
     method: 'POST',
     headers: headers,
     body: JSON.stringify(request),
     cluster,
-  }).then(async (response: Response) => {
-    const contentType = response.headers.get('content-type');
-
-    // Check if the response is JSON
-    if (contentType && contentType.includes('application/json')) {
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.message || 'Error starting port forward');
-      }
-      return data;
-    } else {
-      // Handle text/plain or other response types because we can get error in text format
-      const text = await response.text();
-      if (!response.ok) {
-        throw new Error(text || 'Error starting port forward');
-      }
-      // If successful but not JSON, try to parse it as JSON anyway
-      try {
-        return JSON.parse(text);
-      } catch {
-        // If it's not JSON, return a basic structure
-        throw new Error('Invalid response format from server');
-      }
-    }
-  });
+  }).then(response =>
+    parsePortForwardResponse<PortForward>(response, 'Error starting port forward')
+  );
 }
 
 // @todo: stopOrDelete true is confusing, rename this param to justStop?
@@ -183,5 +191,9 @@ export async function listPortForward(cluster: string): Promise<PortForward[]> {
   return clusterFetch(`/portforward/list`, {
     headers: headers,
     cluster,
-  }).then(response => response.json());
+  })
+    .then(response =>
+      parsePortForwardResponse<PortForward[] | null>(response, 'Error listing port forwards')
+    )
+    .then(data => (Array.isArray(data) ? data : []));
 }

@@ -120,7 +120,7 @@ func getPortForwardList(cache cache.Cache[interface{}], cluster string) []portFo
 		logger.Log(logger.LevelError, map[string]string{"cluster": cluster},
 			err, "getting portforward list")
 
-		return nil
+		return []portForward{}
 	}
 
 	portForwards := []portForward{}
