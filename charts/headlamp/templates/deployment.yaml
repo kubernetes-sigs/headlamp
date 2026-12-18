@@ -6,6 +6,8 @@
        as empty by `default`, and an unset value defaults to serving them. */}}
 {{- $staticPlugins := .Values.config.staticPlugins | default dict }}
 {{- $staticPluginsDisabled := and (hasKey $staticPlugins "enabled") (not $staticPlugins.enabled) }}
+{{- $metrics := .Values.metrics | default dict }}
+{{- $metricsEnabled := and $metrics $metrics.enabled }}
 
 {{- $clientID := "" }}
 {{- $clientSecret := "" }}
@@ -574,13 +576,14 @@ spec:
             {{- end }}
           image: "{{ .Values.image.registry}}/{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- if or $oidc $renderedEnv $staticPluginsDisabled $writableRootEnv }}
+          {{- $injectMetricsEnv := and $metricsEnabled (not (hasKey $environment "HEADLAMP_CONFIG_METRICS_ENABLED")) }}
+          {{- if or $oidc $renderedEnv $staticPluginsDisabled $writableRootEnv $injectMetricsEnv }}
           {{- if $oidc.externalSecret.enabled }}
           # Check if externalSecret is enabled
           envFrom:
           - secretRef:
               name: {{ $oidc.externalSecret.name }}
-          {{- if or $renderedEnv $staticPluginsDisabled $writableRootEnv }}
+          {{- if or $renderedEnv $staticPluginsDisabled $writableRootEnv $injectMetricsEnv }}
           env:
             {{- with $writableRootEnv }}
             {{- toYaml . | nindent 12 }}
@@ -591,6 +594,10 @@ spec:
             {{- if $staticPluginsDisabled }}
             - name: HEADLAMP_STATIC_PLUGINS_DIR
               value: ""
+            {{- end }}
+            {{- if $injectMetricsEnv }}
+            - name: HEADLAMP_CONFIG_METRICS_ENABLED
+              value: "true"
             {{- end }}
           {{- end }}
           {{- else }}
@@ -725,6 +732,10 @@ spec:
             {{- if $staticPluginsDisabled }}
             - name: HEADLAMP_STATIC_PLUGINS_DIR
               value: ""
+            {{- end }}
+            {{- if $injectMetricsEnv }}
+            - name: HEADLAMP_CONFIG_METRICS_ENABLED
+              value: "true"
             {{- end }}
           {{- end }}
           {{- end }}

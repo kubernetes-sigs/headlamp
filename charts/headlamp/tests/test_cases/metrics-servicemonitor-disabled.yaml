@@ -1,0 +1,7 @@
+# Test case: serviceMonitor.enabled=true does not render ServiceMonitor when metrics.enabled=false
+metrics:
+  enabled: false
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack

@@ -1,0 +1,46 @@
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $sm := $metrics.serviceMonitor | default dict -}}
+{{- if and $metrics.enabled $sm.enabled }}
+{{- $basePath := trimSuffix "/" (.Values.config.baseURL | default "") }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "headlamp.fullname" . }}
+  namespace: {{ $sm.namespace | default (include "headlamp.namespace" .) }}
+  labels:
+    {{- include "headlamp.labels" . | nindent 4 }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $sm.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "headlamp.selectorLabels" . | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ include "headlamp.namespace" . }}
+  endpoints:
+    - port: http
+      path: {{ printf "%s/metrics" $basePath }}
+      {{- with $sm.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with $sm.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+      {{- if $sm.honorLabels }}
+      honorLabels: true
+      {{- end }}
+      {{- with $sm.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $sm.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
