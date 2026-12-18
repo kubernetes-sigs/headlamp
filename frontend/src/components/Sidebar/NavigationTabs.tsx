@@ -92,8 +92,7 @@ export default function NavigationTabs() {
         history.push({ pathname: getFullURLOnRoute(item.name, item.isCR, item.subList ?? []) });
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [level1Tabs]
+    [level1Tabs, history]
   );
 
   const tabSecondLevelChangeHandler = useCallback(
@@ -125,8 +124,7 @@ export default function NavigationTabs() {
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [level2Tabs]
+    [level2Tabs, history]
   );
 
   // Always show the navigation tabs when the sidebar is the small version
