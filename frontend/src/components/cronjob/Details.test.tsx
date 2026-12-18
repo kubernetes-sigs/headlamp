@@ -22,25 +22,37 @@ import CronJobDetails from './Details';
 const OWNER_CLUSTER = 'owner-cluster';
 const OTHER_CLUSTER = 'other-cluster';
 
-const { mockApply, capturedAction, mockUseGet, authVisibleProps } = vi.hoisted(() => ({
-  mockApply: vi.fn().mockResolvedValue({}),
+const { mockPost, mockPut, capturedAction, mockUseGet, authVisibleProps } = vi.hoisted(() => ({
+  mockPost: vi.fn().mockResolvedValue({}),
+  mockPut: vi.fn().mockResolvedValue({}),
   authVisibleProps: [] as Array<{ authVerb: string; item: any; cluster?: string }>,
   capturedAction: { current: null as null | (() => Promise<void>) },
   mockUseGet: vi.fn(),
 }));
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
+vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterRequests')>()),
+  clusterRequest: vi.fn().mockResolvedValue({
+    resources: [{ kind: 'Job', name: 'jobs', namespaced: true }],
+  }),
+  post: mockPost,
+  put: mockPut,
+}));
 
 vi.mock('../../lib/k8s/cronJob', () => ({
   default: { kind: 'CronJob', useGet: mockUseGet },
 }));
 
-vi.mock('../../lib/k8s/job', () => ({
-  default: {
-    kind: 'Job',
-    useList: () => ({ items: [], errors: null, isLoading: false }),
-  },
-}));
+vi.mock('../../lib/k8s/job', async () => {
+  const { apiFactoryWithNamespace } = await import('../../lib/k8s/api/v1/factories');
+  return {
+    default: {
+      kind: 'Job',
+      apiEndpoint: apiFactoryWithNamespace('batch', 'v1', 'jobs'),
+      useList: () => ({ items: [], errors: null, isLoading: false }),
+    },
+  };
+});
 
 vi.mock('../../redux/clusterActionSlice', async importOriginal => ({
   ...(await importOriginal<typeof import('../../redux/clusterActionSlice')>()),
@@ -117,12 +129,13 @@ describe('CronJobDetails: Spawn Job', () => {
   beforeEach(() => {
     capturedAction.current = null;
     authVisibleProps.length = 0;
-    mockApply.mockClear();
+    mockPost.mockClear();
+    mockPut.mockClear();
     mockUseGet.mockClear();
     mockUseGet.mockReturnValue([makeCronJob(), null]);
   });
 
-  it('applies the Job to the cluster owning the CronJob', async () => {
+  it('creates the Job to the cluster owning the CronJob', async () => {
     render(
       <TestContext>
         <CronJobDetails name="test-cronjob" namespace="default" cluster={OWNER_CLUSTER} />
@@ -133,12 +146,12 @@ describe('CronJobDetails: Spawn Job', () => {
     fireEvent.click(screen.getByRole('button', { name: 'translation|Spawn' }));
 
     // clusterAction defers the callback by CLUSTER_ACTION_GRACE_PERIOD, so the
-    // cluster has to be resolved before then rather than inside apply().
+    // cluster has to be resolved before then rather than when the request runs.
     expect(capturedAction.current).not.toBeNull();
     await capturedAction.current!();
 
-    expect(mockApply).toHaveBeenCalledTimes(1);
-    expect(mockApply.mock.calls[0][1]).toBe(OWNER_CLUSTER);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][3]).toEqual({ cluster: OWNER_CLUSTER });
   });
 
   it('prefers the cluster prop over the one on a rebuilt CronJob object', async () => {
@@ -160,8 +173,8 @@ describe('CronJobDetails: Spawn Job', () => {
     expect(capturedAction.current).not.toBeNull();
     await capturedAction.current!();
 
-    expect(mockApply).toHaveBeenCalledTimes(1);
-    expect(mockApply.mock.calls[0][1]).toBe(OWNER_CLUSTER);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][3]).toEqual({ cluster: OWNER_CLUSTER });
   });
 
   it('passes the cluster prop through when fetching the CronJob', () => {
@@ -257,8 +270,24 @@ describe('CronJobDetails: Spawn Job', () => {
     expect(capturedAction.current).not.toBeNull();
     await capturedAction.current!();
 
-    expect(mockApply).toHaveBeenCalledTimes(1);
-    expect(mockApply.mock.calls[0][0].metadata.name).toBe('nightly.report-2');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][1].metadata.name).toBe('nightly.report-2');
+  });
+
+  it.each([
+    [409, 'Job nightly-report already exists'],
+    [403, 'Job creation is forbidden'],
+  ])('surfaces a %i response without issuing an update', async (status, message) => {
+    const error = Object.assign(new Error(message), { status });
+    mockPost.mockRejectedValueOnce(error);
+
+    fireEvent.click(openSpawnDialogWithName('nightly-report'));
+
+    expect(capturedAction.current).not.toBeNull();
+    await expect(capturedAction.current!()).rejects.toBe(error);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][0]).toBe('/apis/batch/v1/namespaces/default/jobs');
+    expect(mockPut).not.toHaveBeenCalled();
   });
 
   it('spawns the Job when pressing Enter with a valid name', async () => {
@@ -269,8 +298,8 @@ describe('CronJobDetails: Spawn Job', () => {
     expect(capturedAction.current).not.toBeNull();
     await capturedAction.current!();
 
-    expect(mockApply).toHaveBeenCalledTimes(1);
-    expect(mockApply.mock.calls[0][0].metadata.name).toBe('nightly.report-2');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][1].metadata.name).toBe('nightly.report-2');
   });
 
   it('does not spawn the Job when pressing Enter with an invalid name', () => {
@@ -279,6 +308,6 @@ describe('CronJobDetails: Spawn Job', () => {
 
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(capturedAction.current).toBeNull();
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 });
