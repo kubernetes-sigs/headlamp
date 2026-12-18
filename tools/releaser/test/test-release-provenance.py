@@ -686,7 +686,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
     def test_distribution_workflows_gate_all_entry_jobs_on_upstream(self):
         workflows = ["container-publish", "docker-extension-release", "helm-chart-release",
                      "pr-to-update-chart", "pr-to-update-choco", "push-chocolatey-pkg",
-                     "trigger-flatpak-update"]
+                     "trigger-flatpak-update", "trigger-website-build"]
         jobs = json.loads(subprocess.check_output([
             "ruby", "-ryaml", "-rjson", "-e",
             'puts JSON.generate(ARGV.map { |file| YAML.safe_load_file(file).fetch("jobs") })',
@@ -706,6 +706,19 @@ class ReleaseProvenanceTests(unittest.TestCase):
                     for part in condition.split("||")[:-1]:
                         depth += part.count("(") - part.count(")")
                         self.assertGreater(depth, 0)
+
+    def test_forks_run_scorecard_without_publishing_external_results(self):
+        job = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e",
+            'puts JSON.generate(YAML.safe_load_file(ARGV[0]).fetch("jobs").fetch("analysis"))',
+            str(WORKFLOWS / "scorecard-analysis.yml")
+        ], text=True))
+        self.assertNotIn("if", job)
+        analysis = next(step for step in job["steps"]
+                        if step.get("uses", "").startswith("ossf/scorecard-action@"))
+        self.assertNotIn("if", analysis)
+        self.assertEqual(analysis["with"]["publish_results"],
+                         "${{ github.repository == 'kubernetes-sigs/headlamp' }}")
 
     def test_practice_release_cannot_dispatch_distributions(self):
         self.write_tool("gh", 'import pathlib; pathlib.Path("dispatched").touch()')
