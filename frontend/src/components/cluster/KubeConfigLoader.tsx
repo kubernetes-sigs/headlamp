@@ -33,8 +33,9 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router-dom';
 import { encodeBase64 } from '../../helpers/base64';
+import { isElectron } from '../../helpers/isElectron';
 import { useClustersConf } from '../../lib/k8s';
-import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
+import { ClusterPreview, previewCluster, setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import {
   getAcceptedStoredKubeconfigs,
   rememberAcceptedStoredKubeconfigs,
@@ -203,6 +204,7 @@ export enum Step {
   LoadKubeConfig,
   SelectClusters,
   ValidateKubeConfig,
+  Preview,
   ConfigureClusters,
   Success,
 }
@@ -244,6 +246,7 @@ export interface PureKubeConfigLoaderProps {
   fileContent: kubeconfig;
   /** List of selected cluster names */
   selectedClusters: string[];
+  preview?: ClusterPreview;
   /** Callback for when a file is dropped or chosen */
   onDrop: (acceptedFiles: File[]) => void;
   /** Callback for checkbox changes in cluster selection */
@@ -266,6 +269,7 @@ export function PureKubeConfigLoader(props: PureKubeConfigLoaderProps) {
     warnings = [],
     fileContent,
     selectedClusters,
+    preview,
     onDrop,
     onCheckboxChange,
     onNext,
@@ -393,6 +397,32 @@ export function PureKubeConfigLoader(props: PureKubeConfigLoaderProps) {
             <Loader title={t('translation|Validating selected clusters')} />
           </Box>
         );
+      case Step.Preview:
+        return (
+          <Box sx={{ textAlign: 'center' }}>
+            <Alert severity={preview?.allowed ? 'success' : 'warning'} sx={{ mb: 2 }}>
+              {preview?.allowed
+                ? t(
+                    'translation|This connection meets the current policy. It will be checked again when used.'
+                  )
+                : preview?.reason === 'unsupported_credentials'
+                ? t('translation|This kubeconfig uses a credential type that is not allowed here.')
+                : preview?.reason === 'blocked_port'
+                ? t('translation|The cluster server uses a port that is not allowed here.')
+                : preview?.reason === 'blocked_destination'
+                ? t('translation|The cluster server destination is not allowed here.')
+                : preview?.reason === 'unresolved_destination'
+                ? t('translation|The cluster server could not be resolved. Please try again.')
+                : t(
+                    'translation|This connection could not be checked. Review the kubeconfig and try again.'
+                  )}
+            </Alert>
+            <WideButton variant="contained" onClick={onNext} disabled={!preview?.allowed}>
+              {t('translation|Add clusters')}
+            </WideButton>
+            <WideButton onClick={onBack}>{t('translation|Back')}</WideButton>
+          </Box>
+        );
       case Step.ConfigureClusters:
         return (
           <Box style={{ textAlign: 'center' }}>
@@ -460,6 +490,7 @@ function KubeConfigLoader() {
     currentContext: '',
   });
   const [selectedClusters, setSelectedClusters] = useState<string[]>([]);
+  const [preview, setPreview] = useState<ClusterPreview>();
   const configuredClusters = useClustersConf(); // Get already configured clusters
   const dispatch = useDispatch();
   const { t } = useTranslation(['translation']);
@@ -489,13 +520,40 @@ function KubeConfigLoader() {
         );
         setState(Step.SelectClusters);
       } else {
-        setState(Step.ConfigureClusters);
+        if (store.getState().config.isDynamicClusterEnabled && !isElectron()) {
+          const selectedConfig = configWithSelectedClusters(fileContent, selectedClusters);
+          previewCluster(encodeBase64(yaml.dump(selectedConfig)))
+            .then(result => {
+              setPreview(result);
+              setState(result.applicable ? Step.Preview : Step.ConfigureClusters);
+            })
+            .catch(() => {
+              setError(t('translation|Could not check the cluster connection. Please try again.'));
+              setState(Step.SelectClusters);
+            });
+        } else {
+          setState(Step.ConfigureClusters);
+        }
       }
     }
     if (state === Step.ConfigureClusters) {
-      function loadClusters() {
+      async function loadClusters() {
         const selectedClusterConfig = configWithSelectedClusters(fileContent, selectedClusters);
         const kubeconfig = encodeBase64(yaml.dump(selectedClusterConfig));
+        if (store.getState().config.isDynamicClusterEnabled && !isElectron()) {
+          try {
+            const latestPreview = await previewCluster(kubeconfig);
+            if (latestPreview.applicable && !latestPreview.allowed) {
+              setPreview(latestPreview);
+              setState(Step.Preview);
+              return;
+            }
+          } catch {
+            setError(t('translation|Could not check the cluster connection. Please try again.'));
+            setState(Step.SelectClusters);
+            return;
+          }
+        }
         const startingConfig = store.getState().config;
         const startingRevision = startingConfig.statelessConfigRevision ?? 0;
         const startingSnapshotRevision = startingConfig.statelessConfigSnapshotRevision ?? 0;
@@ -704,19 +762,20 @@ function KubeConfigLoader() {
       warnings={warnings}
       fileContent={fileContent}
       selectedClusters={selectedClusters}
+      preview={preview}
       onDrop={onDrop}
       onCheckboxChange={handleCheckboxChange}
       onNext={() => {
         setError('');
         setErrorDetails([]);
         setWarnings([]);
-        setState(Step.ValidateKubeConfig);
+        setState(state === Step.Preview ? Step.ConfigureClusters : Step.ValidateKubeConfig);
       }}
       onBack={() => {
         setError('');
         setErrorDetails([]);
         setWarnings([]);
-        setState(Step.LoadKubeConfig);
+        setState(state === Step.Preview ? Step.SelectClusters : Step.LoadKubeConfig);
       }}
       onFinish={() => history.replace('/')}
       onCancel={() => history.goBack()}
