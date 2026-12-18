@@ -29,7 +29,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,8 +39,10 @@ import (
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream" //nolint:staticcheck // SA1019: client-go/tools/portforward still uses this; migrate when upstream does.
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -581,8 +582,8 @@ func handlePodCheck(
 		return false // pod is fine
 	}
 
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		logger.Log(logger.LevelInfo, logParams, err, "checking pod (ECONNREFUSED), continuing")
+	if isTransientPodCheckError(err) {
+		logger.Log(logger.LevelInfo, logParams, err, "transient pod status lookup failure, continuing")
 		return false
 	}
 
@@ -620,6 +621,22 @@ func handlePodCheck(
 	safeCloseChan(pfDetails.closeChan)
 
 	return true
+}
+
+// isTransientPodCheckError identifies lookup failures that provide no evidence
+// that the target Pod has stopped. The monitor retries them on its next tick.
+func isTransientPodCheckError(err error) bool {
+	var status apierrors.APIStatus
+
+	if errors.As(err, &status) {
+		code := status.Status().Code
+
+		return code == http.StatusTooManyRequests || code == http.StatusRequestTimeout ||
+			(code >= http.StatusInternalServerError && code < 600) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err)
+	}
+
+	return utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err) ||
+		utilnet.IsTimeout(err) || utilnet.IsProbableEOF(err) || utilnet.IsHTTP2ConnectionLost(err)
 }
 
 // resolveServicePod queries the EndpointSlice API for the given service and
