@@ -185,6 +185,7 @@ WithScalingBehavior.parameters = {
                   scaleUp: {
                     stabilizationWindowSeconds: 0,
                     selectPolicy: 'Max',
+                    tolerance: '50m',
                     policies: [
                       { type: 'Percent', value: 100, periodSeconds: 15 },
                       { type: 'Pods', value: 4, periodSeconds: 15 },
@@ -192,6 +193,7 @@ WithScalingBehavior.parameters = {
                   },
                   scaleDown: {
                     stabilizationWindowSeconds: 300,
+                    tolerance: '0',
                     policies: [{ type: 'Percent', value: 10, periodSeconds: 60 }],
                   },
                 },
