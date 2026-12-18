@@ -96,9 +96,12 @@ jobs:
           ref: main
       - name: Configure Git
         run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=yolossn
+          user="${GITHUB_ACTOR:-}"
+          if [ -z "$user" ]; then
+            user="yolossn"
+          elif [[ ! "$user" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\[bot\])?$ ]]; then
+            echo "::error::Invalid GitHub actor"
+            exit 1
           fi
           git config --global user.name "$user"
           git config --global user.email "$user@users.noreply.github.com"
@@ -108,6 +111,14 @@ jobs:
           TAG: ${{ needs.build_and_push_docker_extension.outputs.tag }}
           DIGEST: ${{ needs.build_and_push_docker_extension.outputs.digest }}
         run: |
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || [[ "$TAG" == *".."* ]]; then
+            echo "::error::Invalid tag"
+            exit 1
+          fi
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid digest"
+            exit 1
+          fi
           sed -i -E "s|ghcr.io/headlamp-k8s/headlamp:v[^@[:space:]]+(@sha256:[0-9a-f]{64})?|ghcr.io/headlamp-k8s/headlamp:${TAG}@${DIGEST}|g" ./docker-extension/Dockerfile ./docker-extension/docker-compose.yml
           grep -q "ghcr.io/headlamp-k8s/headlamp:${TAG}@${DIGEST}" ./docker-extension/Dockerfile
           grep -q "ghcr.io/headlamp-k8s/headlamp:${TAG}@${DIGEST}" ./docker-extension/docker-compose.yml
@@ -116,12 +127,12 @@ jobs:
             exit 0
           fi
 
-          BRANCH=hl-ci-update_docker_extension_headlamp_$TAG
-          git checkout -b $BRANCH
+          BRANCH="hl-ci-update_docker_extension_headlamp_${TAG}"
+          git checkout -b "$BRANCH"
           git add ./docker-extension/Dockerfile ./docker-extension/docker-compose.yml
           git commit --signoff -m "docker-ext: Bump Headlamp version to $TAG"
           git log -1
-          git push origin $BRANCH -f
+          git push origin "$BRANCH" -f
           # Creating the PR fails while the repository does not allow GitHub
           # Actions to create pull requests. The extension is already published
           # at this point, so leave the pushed branch for a maintainer to open.

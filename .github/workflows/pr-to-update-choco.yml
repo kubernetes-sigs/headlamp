@@ -26,9 +26,12 @@ jobs:
           ref: main
       - name: Configure Git
         run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=vyncent-t
+          user="${GITHUB_ACTOR:-}"
+          if [ -z "$user" ]; then
+            user="vyncent-t"
+          elif [[ ! "$user" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\[bot\])?$ ]]; then
+            echo "::error::Invalid GitHub actor"
+            exit 1
           fi
           git config --global user.name "$user"
           git config --global user.email "$user@users.noreply.github.com"
@@ -51,13 +54,17 @@ jobs:
           latestTag=$(git tag --list --sort=version:refname 'v*' | tail -1)
           # Remove the 'v' from the tag
           latestTag=${latestTag#v}
-          echo "LATEST_HEADLAMP_TAG=$latestTag" >> $GITHUB_ENV
-          echo $latestTag
+          if [[ ! "$latestTag" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || [[ "$latestTag" == *".."* ]]; then
+            echo "::error::Invalid latest Headlamp tag"
+            exit 1
+          fi
+          echo "LATEST_HEADLAMP_TAG=$latestTag" >> "$GITHUB_ENV"
+          echo "$latestTag"
       - name: Download checksum / Set hash and checksum
         run: |
           echo "Downloading checksum"
-          cd $GITHUB_WORKSPACE/app/windows/chocolatey
-          curl -L -O "https://github.com/kubernetes-sigs/headlamp/releases/download/v$LATEST_HEADLAMP_TAG/checksums.txt"
+          cd "$GITHUB_WORKSPACE/app/windows/chocolatey"
+          curl -fL -O "https://github.com/kubernetes-sigs/headlamp/releases/download/v$LATEST_HEADLAMP_TAG/checksums.txt"
           echo "Checksum downloaded"
           if [ -f checksums.txt ]; then
             echo "Checksum file exists"
@@ -73,40 +80,47 @@ jobs:
             exit 1
           fi
           read -r hash win_file_name <<<"${matches[0]}"
+          if [[ ! "$hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Invalid checksum format"
+            exit 1
+          fi
           echo "Hash: $hash"
           echo "Win file name: $win_file_name"
-          echo "WIN_FILE_NAME=$win_file_name" >> $GITHUB_ENV
-          echo "WIN_FILE_HASH=$hash" >> $GITHUB_ENV
+          echo "WIN_FILE_NAME=$win_file_name" >> "$GITHUB_ENV"
+          echo "WIN_FILE_HASH=$hash" >> "$GITHUB_ENV"
           echo "Checksum file still exists"
           echo "Removing checksums.txt"
-          rm $GITHUB_WORKSPACE/app/windows/chocolatey/checksums.txt
+          rm "$GITHUB_WORKSPACE/app/windows/chocolatey/checksums.txt"
           echo "Checksum file removed"
       # Run the choco script
       - name: Create nuget package
         run: |
           echo "Running choco script"
-          echo "Repository: ${{ github.repository }}"
+          echo "Repository: ${GITHUB_REPOSITORY}"
           echo "Workspace: ${GITHUB_WORKSPACE}"
-          echo $GITHUB_WORKSPACE
+          echo "$GITHUB_WORKSPACE"
           pwd
           echo "LATEST_HEADLAMP_TAG=$LATEST_HEADLAMP_TAG"
           echo "WIN_FILE_HASH=$WIN_FILE_HASH"
           echo "creating nuget pkgs"
-          cd $GITHUB_WORKSPACE/app/windows/chocolatey
-          ./choco-bump.sh $LATEST_HEADLAMP_TAG $WIN_FILE_HASH
+          cd "$GITHUB_WORKSPACE/app/windows/chocolatey"
+          ./choco-bump.sh "$LATEST_HEADLAMP_TAG" "$WIN_FILE_HASH"
           echo "Script finished"
       # REFACTOR FOR CUSTOM NUGET REPO LATER IF NEEDED
       - name: Create PR branch and push
         run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=vyncent-t
+          user="${GITHUB_ACTOR:-}"
+          if [ -z "$user" ]; then
+            user="vyncent-t"
+          elif [[ ! "$user" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\[bot\])?$ ]]; then
+            echo "::error::Invalid GitHub actor"
+            exit 1
           fi
           echo "Creating PR branch"
-          echo "Repository: ${{ github.repository }}"
+          echo "Repository: ${GITHUB_REPOSITORY}"
           echo "Workspace: ${GITHUB_WORKSPACE}"
           pwd
-          echo echo "https://github.com/kubernetes-sigs/headlamp/pull/new/hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
+          echo "https://github.com/kubernetes-sigs/headlamp/pull/new/hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
           git checkout -b "hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
           git add .
           git commit -s -m "chocolatey: Bump Headlamp version to $LATEST_HEADLAMP_TAG"
@@ -114,7 +128,7 @@ jobs:
           gh pr create \
             --title "chocolatey: Bump Headlamp version to $LATEST_HEADLAMP_TAG" \
             --base main \
-            --assignee $user \
-            --body "This PR updates the chocolatey package to the latest version of Headlamp" \
+            --assignee "$user" \
+            --body "This PR updates the chocolatey package to the latest version of Headlamp"
         env:
           GITHUB_TOKEN: ${{ secrets.KINVOLK_REPOS_TOKEN }}

@@ -51,9 +51,11 @@ jobs:
         working-directory: backend
         run: go mod download all
       - name: Build and test backend for ${{ matrix.arch }}
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker run --rm --platform linux/${{ matrix.arch }} \
-            -v "${{ github.workspace }}/backend":/backend \
+          docker run --rm --platform "linux/${ARCH}" \
+            -v "${GITHUB_WORKSPACE}/backend":/backend \
             -v "$HOME/go/pkg/mod":/go/pkg/mod \
             -v "$HOME/.cache/go-build":/root/.cache/go-build \
             -e GOPROXY=off \
@@ -74,7 +76,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Verify ${{ matrix.arch }} container image
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          output=$(docker run --rm --platform linux/${{ matrix.arch }} headlamp:${{ matrix.arch }}-test --version)
+          output=$(docker run --rm --platform "linux/${ARCH}" "headlamp:${ARCH}-test" --version)
           echo "Version output: $output"
-          echo "$output" | grep -q "linux/${{ matrix.arch }}" || (echo "ERROR: expected 'linux/${{ matrix.arch }}' in version output" && exit 1)
+          echo "$output" | grep -Fq "linux/${ARCH}" || (echo "ERROR: expected 'linux/${ARCH}' in version output" && exit 1)

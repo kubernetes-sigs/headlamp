@@ -36,42 +36,67 @@ jobs:
     - name: Figure out the tag based on event trigger
       env:
         TRIGGER: ${{ github.event_name }}
+        INPUT_BUILD_TAG: ${{ github.event.inputs.buildTag }}
+        INPUT_CONTAINER_TAGS: ${{ github.event.inputs.containerTags }}
       run: |
-        CONTAINER_TAGS=${{ github.event.inputs.containerTags }}
-        if [ "$TRIGGER" == "workflow_dispatch" ]; then
-          echo "TRIGGERED_BY_WORKFLOW_DISPATCH with build tag ${{ github.event.inputs.buildTag }}"
-          BUILD_TAG=${{ github.event.inputs.buildTag }}
-          if [ -z $CONTAINER_TAGS ]; then
-            CONTAINER_TAGS=$BUILD_TAG
+        CONTAINER_TAGS="$INPUT_CONTAINER_TAGS"
+        if [ "$TRIGGER" = "workflow_dispatch" ]; then
+          echo "TRIGGERED_BY_WORKFLOW_DISPATCH with build tag ${INPUT_BUILD_TAG}"
+          BUILD_TAG="$INPUT_BUILD_TAG"
+          if [ -z "$CONTAINER_TAGS" ]; then
+            CONTAINER_TAGS="$BUILD_TAG"
           fi
         else
           # on push to a tag, build the tag that triggered this run (and tag it latest)
           BUILD_TAG="$GITHUB_REF_NAME"
-          if [ -z $CONTAINER_TAGS ]; then
+          if [ -z "$CONTAINER_TAGS" ]; then
             CONTAINER_TAGS="$BUILD_TAG,latest"
           fi
         fi
 
-        # Join all tags with the image name
-        TAGS=""
-        for TAG in $(echo $CONTAINER_TAGS|tr ',' ' ') ; do \
-          TAGS=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG},${TAGS}
+        if [[ ! "$BUILD_TAG" =~ ^[0-9A-Za-z][0-9A-Za-z._/-]*$ ]] || [[ "$BUILD_TAG" == *".."* ]] || [[ "$BUILD_TAG" == */ ]] || ! git check-ref-format --allow-onelevel "refs/tags/${BUILD_TAG}" >/dev/null 2>&1; then
+          echo "::error::Invalid buildTag"
+          exit 1
+        fi
+
+        # Validate and join all tags with the image name
+        if [[ "$CONTAINER_TAGS" == *$'\n'* ]] || [[ "$CONTAINER_TAGS" == *$'\r'* ]]; then
+          echo "::error::Invalid containerTags input"
+          exit 1
+        fi
+        TAG_LIST=()
+        IFS=',' read -ra RAW_TAGS <<< "$CONTAINER_TAGS"
+        for TAG in "${RAW_TAGS[@]}"; do
+          TAG="${TAG#"${TAG%%[![:space:]]*}"}"
+          TAG="${TAG%"${TAG##*[![:space:]]}"}"
+          if [ -z "$TAG" ]; then
+            continue
+          fi
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "::error::Invalid container tag"
+            exit 1
+          fi
+          TAG_LIST+=("${REGISTRY}/${IMAGE_NAME}:${TAG}")
         done
 
-        # Remove trailing comma
-        TAGS=$(echo $TAGS | sed s/,$//g)
+        if [ "${#TAG_LIST[@]}" -eq 0 ]; then
+          echo "::error::No valid container tags specified"
+          exit 1
+        fi
 
-        echo "BUILD_TAG=$BUILD_TAG" >> $GITHUB_ENV
-        echo "CONTAINER_TAGS=$TAGS" >> $GITHUB_ENV
+        TAGS=$(IFS=','; echo "${TAG_LIST[*]}")
+
+        echo "BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+        echo "CONTAINER_TAGS=$TAGS" >> "$GITHUB_ENV"
     - name: Print finalised tags
       run: |
-        echo "BUILD_TAG=${{ env.BUILD_TAG }}"
-        echo "CONTAINER_TAGS=${{ env.CONTAINER_TAGS }}"
+        echo "BUILD_TAG=${BUILD_TAG}"
+        echo "CONTAINER_TAGS=${CONTAINER_TAGS}"
     - name: checkout to build branch
       run: |
         git fetch --tags --force origin
-        git checkout ${{ env.BUILD_TAG }}
-        echo "HEADLAMP_SOURCE_COMMIT=$(git rev-parse HEAD)" >> $GITHUB_ENV
+        git checkout "$BUILD_TAG"
+        echo "HEADLAMP_SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
     - name: Log in to the Container registry
       uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
       with:
@@ -107,4 +132,4 @@ jobs:
       env:
         DIGEST: ${{ steps.build.outputs.digest }}
       run: |
-        cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}"
+        cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${DIGEST}"

@@ -67,9 +67,11 @@ jobs:
     - name: Fetch certificates
       if: ${{ inputs.signBinaries }}
       shell: pwsh
+      env:
+        AZ_SUBSCRIPTION_ID: ${{ secrets.AZ_SUBSCRIPTION_ID }}
       run: |
-        az keyvault secret download --subscription ${{ secrets.AZ_SUBSCRIPTION_ID }} --vault-name headlamp --name HeadlampAuthCert --file c:\HeadlampAuthCert.pfx --encoding base64
-        az keyvault secret download --subscription ${{ secrets.AZ_SUBSCRIPTION_ID }} --vault-name headlamp --name ESRPHeadlampReqCert --file c:\HeadlampReqCert.pfx --encoding base64
+        az keyvault secret download --subscription $env:AZ_SUBSCRIPTION_ID --vault-name headlamp --name HeadlampAuthCert --file c:\HeadlampAuthCert.pfx --encoding base64
+        az keyvault secret download --subscription $env:AZ_SUBSCRIPTION_ID --vault-name headlamp --name ESRPHeadlampReqCert --file c:\HeadlampReqCert.pfx --encoding base64
     - name: Set up certificates
       if: ${{ inputs.signBinaries }}
       shell: pwsh
@@ -80,9 +82,12 @@ jobs:
     - name: Download and Set up ESRPClient
       if: ${{ inputs.signBinaries }}
       shell: pwsh
+      env:
+        ESRP_NUGET_INDEX_URL: ${{ secrets.ESRP_NUGET_INDEX_URL }}
+        AZ_DEVOPS_TOKEN: ${{ secrets.AZ_DEVOPS_TOKEN }}
       run: |
-        nuget.exe sources add -name esrp -source ${{ secrets.ESRP_NUGET_INDEX_URL }} -username headlamp -password ${{ secrets.AZ_DEVOPS_TOKEN }}
-        nuget.exe install Microsoft.EsrpClient -Version 1.2.80 -source  ${{ secrets.ESRP_NUGET_INDEX_URL }} | out-null
+        nuget.exe sources add -name esrp -source $env:ESRP_NUGET_INDEX_URL -username headlamp -password $env:AZ_DEVOPS_TOKEN
+        nuget.exe install Microsoft.EsrpClient -Version 1.2.80 -source $env:ESRP_NUGET_INDEX_URL | out-null
 
     - name: Build Frontend
       shell: pwsh
@@ -103,16 +108,21 @@ jobs:
     - name: Build Windows ${{ matrix.arch }} App
       shell: pwsh
       working-directory: headlamp
+      env:
+        SIGN_BINARIES: ${{ inputs.signBinaries }}
+        ARCH: ${{ matrix.arch }}
+        WINDOWS_CLIENT_ID: ${{ secrets.WINDOWS_CLIENT_ID }}
+        WINDOWS_SIGN_EMAIL: ${{ secrets.WINDOWS_SIGN_EMAIL }}
       run: |
-        if ("${{ inputs.signBinaries }}" -eq "true") {
-          $env:ESRP_PATH="$(Get-Location)\..\Microsoft.EsrpClient.1.2.80\tools\EsrpClient.exe"
-          $env:HEADLAMP_WINDOWS_CLIENT_ID="${{ secrets.WINDOWS_CLIENT_ID }}"
-          $env:HEADLAMP_WINDOWS_SIGN_EMAIL="${{ secrets.WINDOWS_SIGN_EMAIL }}"
+        if ($env:SIGN_BINARIES -eq "true") {
+          $env:ESRP_PATH = "$(Get-Location)\..\Microsoft.EsrpClient.1.2.80\tools\EsrpClient.exe"
+          $env:HEADLAMP_WINDOWS_CLIENT_ID = $env:WINDOWS_CLIENT_ID
+          $env:HEADLAMP_WINDOWS_SIGN_EMAIL = $env:WINDOWS_SIGN_EMAIL
         } else {
-          echo "Not signing binaries"
+          Write-Output "Not signing binaries"
         }
         cd app
-        npm run package -- --win --${{ matrix.arch }}
+        npm run package -- --win "--$env:ARCH"
 
     - name: Create MSI for ${{ matrix.arch }}
       if: ${{ matrix.arch == 'x64' }}
