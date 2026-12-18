@@ -23,7 +23,7 @@ import {
 } from '../utils/github.js';
 import { isValidVersion, sanitizeVersion } from '../utils/version.js';
 import { releaseDraftError } from './publish.js';
-import { pushReleaseBranch } from '../utils/git.js';
+import { findReleaseRemote, pushReleaseBranch, validateReleaseRemote } from '../utils/git.js';
 import { repository } from '../utils/repository.js';
 
 /** Normalize an optional tag prefix and reject unsupported versions before dispatch. */
@@ -85,6 +85,16 @@ async function dispatch(workflow: ReleaseWorkflowConfig, force: boolean): Promis
   console.log('Wait for the workflow to succeed before continuing.');
 }
 
+/** Only an explicit --repo opts prepare into a push without --remote. */
+export function selectReleaseRemote(command: Command): void {
+  const { remote, repo } = command.optsWithGlobals<{ remote?: string; repo?: string }>();
+  if (remote !== undefined) {
+    validateReleaseRemote(remote);
+  } else if (repo !== undefined) {
+    command.setOptionValue('remote', findReleaseRemote());
+  }
+}
+
 /**
  * Build on hl-rc-<version> and create the draft on main. Wait for all four
  * runs before uploading on main, then wait for upload and check the draft.
@@ -92,13 +102,16 @@ async function dispatch(workflow: ReleaseWorkflowConfig, force: boolean): Promis
  */
 async function prepare(version: string, options: { force: boolean; remote?: string }): Promise<void> {
   const branch = `hl-rc-${version}`;
-  const push = options.remote !== undefined ? `Push ${branch} to ${options.remote}. ` : '';
+  const push = options.remote !== undefined ? `Push ${branch} to ${options.remote} (${repository()}). ` : '';
   if (!options.force && !await confirm(`${push}Build all desktop apps from ${branch}, create the draft and upload its assets?`)) {
     return;
   }
   await requirePracticePublisher();
-  if (await getRelease(version)) {
-    throw new Error(`Release v${version} already exists. Use the individual build and upload commands for an existing draft.`);
+  const existing = await getRelease(version);
+  if (existing) {
+    const status = existing.draft ? 'Draft release' : 'Published release';
+    const recovery = existing.draft ? ' Use the individual build and upload commands for this draft.' : '';
+    throw new Error(`${status} v${version} already exists on ${repository()}.${recovery}`);
   }
 
   const pushed = options.remote === undefined ? undefined : pushReleaseBranch(version, options.remote);
@@ -121,8 +134,9 @@ export function registerReleaseWorkflows(program: Command): void {
   program.command('prepare')
     .description('Build all desktop apps from hl-rc-<version>, create the draft and wait for asset upload')
     .argument('<release-version>', 'App version (e.g. 0.47.0-rc.1)', parseVersion)
-    .option('--remote <name>', 'Push the current release branch to this verified Headlamp remote before building')
+    .option('--remote <name>', 'Push the release branch before building (auto-selected with --repo)')
     .option('--force', 'Skip confirmation prompt', false)
+    .hook('preAction', selectReleaseRemote)
     .action(prepare);
 
   program.command('draft')

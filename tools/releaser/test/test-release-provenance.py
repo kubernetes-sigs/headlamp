@@ -517,6 +517,41 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertIn("https://github.com/illume/headlamp/actions/runs/322", build.stdout)
         self.assertNotIn("kubernetes-sigs", build.stdout)
 
+    def test_repo_only_selects_a_safe_remote_for_prepare_and_publish(self):
+        cli = ROOT / "tools/releaser/dist/index.js"
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_ALLOW_PROTOCOL": "file"}
+        for key in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_TOKEN"):
+            env.pop(key, None)
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, env=env, check=True)
+
+        def run(command, *options):
+            return subprocess.run(
+                ["node", cli, command, "1.2.3", "--repo", "illume/headlamp", *options],
+                cwd=self.root, env=env, input="n\n", text=True, capture_output=True)
+
+        git("init", "-q")
+        git("remote", "add", "origin", "https://github.com/kubernetes-sigs/headlamp.git")
+        git("remote", "add", "practice", "git@github.com:illume/headlamp.git")
+        result = run("prepare")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Push hl-rc-1.2.3 to practice (illume/headlamp)", result.stdout)
+        self.assertIn("Cancelled", result.stdout)
+        git("remote", "add", "alternate", "ssh://git@github.com/Illume/Headlamp.git")
+        for command in ("prepare", "publish"):
+            with self.subTest(command=command):
+                ambiguous = run(command, "--force")
+                self.assertNotEqual(ambiguous.returncode, 0)
+                self.assertIn("Multiple Git remotes match illume/headlamp", ambiguous.stderr)
+                self.assertIn("must fetch and push only illume/headlamp", run(command, "--remote", "origin").stderr)
+        self.assertIn("Cancelled", run("prepare", "--remote", "practice").stdout)
+        git("remote", "remove", "alternate")
+        git("remote", "set-url", "--push", "practice", "https://github.com/kubernetes-sigs/headlamp.git")
+        for command in ("prepare", "publish"):
+            self.assertIn("No Git remote", run(command, "--force").stderr)
+
     def test_builds_to_signed_draft_round_trip(self):
         self.signed_draft("kubernetes-sigs/headlamp")
 

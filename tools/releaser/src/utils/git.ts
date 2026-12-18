@@ -124,19 +124,40 @@ export function releaseTagTarget(version: string): { object: string; commit: str
   return { object, commit: resolve(`${object}^{commit}`) };
 }
 
-/** Require the selected GitHub repository for fetching and every effective push URL. */
-export function validateReleaseRemote(remote: string): void {
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(remote)) {
-    throw new Error(`Invalid release remote name "${remote}".`);
-  }
+const remoteName = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** Check the effective URLs, including Git's push-only URLs and rewrite rules. */
+function matchesReleaseRepository(remote: string): boolean {
   const github = /^(?:git@github\.com:|(?:https:\/\/|ssh:\/\/git@)github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i;
   for (const flags of [[], ['--push']]) {
     const urls = execFileSync('git', ['remote', 'get-url', '--all', ...flags, '--', remote], {
       encoding: 'utf8'
     }).trim().split(/\r?\n/);
-    if (urls.some(url => github.exec(url)?.[1].toLowerCase() !== repository().toLowerCase())) {
-      throw new Error(`Remote "${remote}" must fetch and push only ${repository()}. Select the correct remote with --remote (for example, --remote upstream).`);
-    }
+    if (urls.some(url => github.exec(url)?.[1].toLowerCase() !== repository().toLowerCase())) return false;
+  }
+  return true;
+}
+
+/** Never guess between aliases or fall back to origin when --repo selects a different target. */
+export function findReleaseRemote(): string {
+  const remotes = execFileSync('git', ['remote'], { encoding: 'utf8' }).split(/\r?\n/);
+  const matches = remotes.filter(name => remoteName.test(name) && matchesReleaseRepository(name));
+  if (!matches.length) {
+    throw new Error(`No Git remote fetches and pushes only ${repository()}. Check git remote -v.`);
+  }
+  if (matches.length > 1) {
+    throw new Error(`Multiple Git remotes match ${repository()}: ${matches.join(', ')}. Choose one with --remote <name>.`);
+  }
+  return matches[0];
+}
+
+/** Recheck the selected remote immediately before pushing. */
+export function validateReleaseRemote(remote: string): void {
+  if (!remoteName.test(remote)) {
+    throw new Error(`Invalid release remote name "${remote}". Use --repo owner/name for a GitHub repository, not --remote.`);
+  }
+  if (!matchesReleaseRepository(remote)) {
+    throw new Error(`Remote "${remote}" must fetch and push only ${repository()}. Select the correct remote with --remote (for example, --remote upstream).`);
   }
 }
 

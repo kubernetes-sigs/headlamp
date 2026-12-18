@@ -39,7 +39,7 @@ import { OWNER, REPO, repository } from '../utils/repository.js';
 import { sanitizeVersion, isValidVersion, isPrereleaseVersion } from '../utils/version.js';
 
 interface PublishOptions {
-  remote: string;
+  remote?: string;
   force?: boolean;
   allowUnsigned?: boolean;
 }
@@ -94,6 +94,7 @@ export function releaseDraftError(
  */
 export async function publishRelease(releaseVersion: string, options: PublishOptions): Promise<void> {
   const version = sanitizeVersion(releaseVersion);
+  const remote = options.remote ?? 'origin';
   if (!isValidVersion(version)) {
     console.error(chalk.red(`Error: Invalid semantic version format "${version}".`));
     process.exit(1);
@@ -137,7 +138,7 @@ export async function publishRelease(releaseVersion: string, options: PublishOpt
         {
           type: 'confirm',
           name: 'confirmed',
-          message: chalk.yellow(`Are you sure you want to publish version ${version}? This action cannot be undone.`),
+          message: chalk.yellow(`Push v${version} to ${remote} and publish on ${repository()}? This action cannot be undone.`),
           default: false
         }
       ]);
@@ -149,9 +150,9 @@ export async function publishRelease(releaseVersion: string, options: PublishOpt
     }
 
     // Push the tag
-    console.log(chalk.blue(`Pushing tag v${version} to ${options.remote}...`));
-    pushTag(version, tag.object, options.remote);
-    console.log(chalk.green(`✅ Pushed tag v${version} to ${options.remote}`));
+    console.log(chalk.blue(`Pushing tag v${version} to ${remote}...`));
+    pushTag(version, tag.object, remote);
+    console.log(chalk.green(`✅ Pushed tag v${version} to ${remote}`));
 
     if (!(await checkPushedTag(version, tag.object, Boolean(options.allowUnsigned)))) {
       process.exit(1);

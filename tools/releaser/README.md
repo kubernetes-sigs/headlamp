@@ -31,20 +31,20 @@ releaser [--repo owner/name] <command>
 ```
 
 The default is `kubernetes-sigs/headlamp`. For a [practice release on a
-fork](#practice-release-on-a-fork), select the fork explicitly. `--repo`
-chooses the GitHub repository; `--remote` selects a local Git remote for
-pushes, **not** the API destination. If `GITHUB_REPOSITORY` is set, the
-releaser uses it and rejects a conflicting `--repo`. Actions set it to
-the repository running the workflow.
+fork](#practice-release-on-a-fork), select the fork explicitly. With
+`--repo owner/name`, `prepare` and `publish` automatically use the one
+Git remote whose fetch and push URLs all point to that repository. If
+several match, choose one with `--remote <name>`. If none match, the
+command stops. `--force` never bypasses these checks.
+
+`--remote` alone does **not** change the GitHub repository. If
+`GITHUB_REPOSITORY` is set, the releaser uses it and rejects a conflicting
+`--repo`. Actions set it to the repository running the workflow.
 
 ## Typical Release Workflow
 
-The examples use `upstream` for `kubernetes-sigs/headlamp`. Substitute
-`origin` only if it points to that repository, not a fork. The releaser
-checks the fetch URL and every push URL before pushing the branch or tag.
-
-Use `releaser prepare --remote upstream` to push the release branch and
-prepare the draft. It builds Windows,
+Use `releaser prepare <version> --repo kubernetes-sigs/headlamp` to push
+the release branch and prepare the draft. It builds Windows,
 macOS and Linux, creates the draft, waits for all four workflows to succeed,
 then uploads and signs the assets from those exact build runs. It waits for
 the upload to finish, checks the draft identity and all required files, and
@@ -60,14 +60,14 @@ releaser start 0.42.0
 #    apps from that branch and create the GitHub draft. Once all four
 #    workflows succeed, upload those builds, sign the checksums and
 #    check that the draft is complete.
-releaser prepare 0.42.0 --remote upstream
+releaser prepare 0.42.0 --repo kubernetes-sigs/headlamp
 
 # 3. Review the draft notes, download and test its apps, and check the files.
 releaser check 0.42.0
 
 # 4. Tag the exact commit you tested on hl-rc-0.42.0 and publish the draft.
 releaser tag
-releaser publish 0.42.0 --remote upstream
+releaser publish 0.42.0 --repo kubernetes-sigs/headlamp
 
 # 5. Wait for "Publish container" to succeed, then verify the published release.
 releaser check 0.42.0
@@ -115,14 +115,14 @@ export GITHUB_TOKEN=your-token-here
 releaser start 0.47.0-rc.1
 
 # Push the branch, build the apps and upload to the draft headlamp-0.47.0-rc.1.
-releaser prepare 0.47.0-rc.1 --remote upstream
+releaser prepare 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 
 # Review the notes and test the draft downloads before tagging.
 releaser check 0.47.0-rc.1
 
 # Tag the tested release branch directly. Do not merge it into main.
 releaser tag
-releaser publish 0.47.0-rc.1 --remote upstream
+releaser publish 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 
 # Wait for the "Publish container" workflow triggered by the tag to succeed.
 releaser check 0.47.0-rc.1
@@ -168,28 +168,25 @@ branch. Enable Actions on the fork. The CLI checks for an active
 `publish-release.yml` before requesting a practice build or release.
 
 Use a token restricted to the fork with read/write access to Actions and
-Contents. Check that `origin` fetches and pushes only to the fork. Use a
+Contents. Check that one Git remote fetches and pushes only to the fork. Use a
 fresh practice version and the repository's exact spelling for Cosign.
 From the clone's `main`, with `GITHUB_TOKEN` set:
 
 ```bash
-# Pin the destination for the whole rehearsal, including commands without --repo.
-export GITHUB_REPOSITORY=illume/headlamp
 releaser --repo illume/headlamp ci app --list
 releaser start 0.47.0-rc.99
-releaser prepare 0.47.0-rc.99 --remote origin
-releaser check 0.47.0-rc.99
+releaser prepare 0.47.0-rc.99 --repo illume/headlamp
+releaser check 0.47.0-rc.99 --repo illume/headlamp
 ```
 
 Stop here for a draft-only exercise. This is **not a dry run**: the
 branch, builds and draft are real. To publish a real, public prerelease
-on the fork, review the draft, keep the same repository pin and run:
+on the fork, review the draft and run:
 
 ```bash
 releaser tag
-releaser publish 0.47.0-rc.99 --remote origin
-releaser check 0.47.0-rc.99
-unset GITHUB_REPOSITORY
+releaser publish 0.47.0-rc.99 --repo illume/headlamp
+releaser check 0.47.0-rc.99 --repo illume/headlamp
 ```
 
 Do not merge the practice branch or push its tag upstream. Fork builds
@@ -251,15 +248,16 @@ releaser start 0.42.0 --no-branch
 ### `prepare` — Build and populate a new draft
 
 ```bash
-releaser prepare <release-version> [--remote <name>] [--force]
+releaser prepare <release-version> [--repo <owner/name>] [--remote <name>] [--force]
 ```
 
-With `--remote`, check out `hl-rc-<version>` first. The command pins the
+With `--repo` or `--remote`, check out `hl-rc-<version>` first. The command pins the
 local commit, pushes that SHA without force and checks the remote branch
 before dispatching any builds. Each build must use the same SHA. If the
 branch moves, inspect the change before retrying.
-Omit `--remote` if the branch is already on the selected
-repository. Leave the branch at the commit you intend to tag.
+To build an already-pushed branch without pushing again, omit both flags.
+For a fork, set `GITHUB_REPOSITORY=owner/name` in the command environment
+to select the repository without requesting a push.
 The desktop workflows run on that branch; draft creation and upload run
 from `main`. `--force` skips the confirmation, not the success checks.
 The command polls every 30 seconds and waits up to six hours per stage.
@@ -349,13 +347,14 @@ releaser publish <release-version> [options]
 |---|---|
 | `--force` | Skip the confirmation prompt |
 | `--allow-unsigned` | Publish even if the release tag is not signed or GitHub can't verify its signature |
-| `--remote <name>` | Push the tag to this verified Headlamp remote (default: `origin`) |
+| `--repo <owner/name>` | Select the GitHub repository and its matching Git remote |
+| `--remote <name>` | Choose a verified remote explicitly (default without `--repo`: `origin`) |
 
 **Example:**
 
 ```bash
-releaser publish 0.42.0 --remote upstream
-releaser publish 0.42.0 --remote upstream --force
+releaser publish 0.42.0 --repo kubernetes-sigs/headlamp
+releaser publish 0.42.0 --repo kubernetes-sigs/headlamp --force
 ```
 
 ### `ci app` — Manage CI app build workflows

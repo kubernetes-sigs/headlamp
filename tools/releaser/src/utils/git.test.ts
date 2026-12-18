@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createReleaseTag, isReleaseTagSigned, releaseTagTarget, validateReleaseRemote } from './git.js';
+import { createReleaseTag, findReleaseRemote, isReleaseTagSigned, releaseTagTarget, validateReleaseRemote } from './git.js';
 import { selectRepository, upstream } from './repository.js';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf-8', stdio: 'pipe' });
@@ -116,11 +116,13 @@ describe('release tag signing', () => {
     selectRepository();
     git('remote', 'add', 'practice', 'https://github.com/illume/headlamp.git');
     git('remote', 'add', 'production', 'git@github.com:kubernetes-sigs/headlamp.git');
+    assert.equal(findReleaseRemote(), 'practice');
     assert.doesNotThrow(() => validateReleaseRemote('practice'));
     assert.throws(() => validateReleaseRemote('production'), /only illume\/headlamp/);
     git('remote', 'set-url', '--push', 'practice', 'ssh://git@github.com/illume/headlamp.git');
     assert.doesNotThrow(() => validateReleaseRemote('practice'));
     git('remote', 'set-url', '--add', '--push', 'practice', 'git@github.com:kubernetes-sigs/headlamp.git');
     assert.throws(() => validateReleaseRemote('practice'), /only illume\/headlamp/);
+    assert.throws(() => findReleaseRemote(), /No Git remote.*illume\/headlamp/);
   });
 });

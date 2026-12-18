@@ -27,7 +27,7 @@ import { requiredReleaseAssetNames } from '../utils/github.js';
 import { registerReleaseWorkflows } from './release-workflows.js';
 
 function run(...args: string[]) {
-  const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+  const program = new Command().option('--repo <owner/name>').exitOverride().configureOutput({ writeErr: () => {} });
   registerReleaseWorkflows(program);
   return program.parseAsync(args, { from: 'user' });
 }
@@ -210,7 +210,7 @@ exec git "$@"
     git('push', '-q', 'origin', `${advanced}:${ref}`);
     return Response.json({ sha: git('--git-dir=remote.git', 'rev-parse', ref) });
   });
-  await assert.rejects(run('prepare', '1.2.3', '--force', '--remote', 'origin'),
+  await assert.rejects(run('prepare', '1.2.3', '--force', '--repo', 'kubernetes-sigs/headlamp'),
     new RegExp(`moved after push: GitHub reports ${advanced}, expected ${pinned}`));
   assert.deepEqual(methods, ['GET', 'GET']);
 });
@@ -221,5 +221,11 @@ test('prepare does not dispatch builds for an existing draft', async t => {
     assert.ok(new URL(url).pathname.endsWith('/releases'));
     return Response.json([{ tag_name: 'v0.47.0', draft: true }]);
   });
-  await assert.rejects(run('prepare', '0.47.0', '--force'), /already exists/);
+  await assert.rejects(run('prepare', '0.47.0', '--force'), /Draft release v0\.47\.0 already exists on kubernetes-sigs\/headlamp/);
+});
+
+test('prepare rejects an owner/name passed as --remote before any GitHub calls', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected request'));
+  await assert.rejects(run('prepare', '0.47.0', '--remote', 'illume/headlamp', '--force'), /Use --repo owner\/name/);
+  assert.equal(fetch.mock.callCount(), 0);
 });

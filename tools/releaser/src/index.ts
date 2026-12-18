@@ -28,7 +28,7 @@ import { buildArtifacts } from './commands/build.js';
 import { getAppRuns } from './commands/get-app-runs.js';
 import { securityCheck } from './commands/security-check.js';
 import { verifyAssets } from './commands/verify-assets.js';
-import { registerReleaseWorkflows } from './commands/release-workflows.js';
+import { registerReleaseWorkflows, selectReleaseRemote } from './commands/release-workflows.js';
 import { repository, selectRepository } from './utils/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -43,7 +43,7 @@ const program = new Command();
 
 program.name('releaser')
   .description('Headlamp release management tool')
-  .option('--repo <owner/name>', 'Release repository (defaults to kubernetes-sigs/headlamp locally)',
+  .option('--repo <owner/name>', 'Select a GitHub repository and its matching Git remote for prepare and publish',
     (value: string, previous?: string) => {
       if (previous !== undefined) throw new InvalidArgumentError('Specify --repo only once.');
       return value;
@@ -79,9 +79,10 @@ program.command('tag')
 program.command('publish')
   .description('Push tag, assign to release draft, and publish the release')
   .argument('<release-version>', 'Version to publish (e.g., 0.30.0)')
-  .option('--remote <name>', 'Verified remote for the selected release repository', 'origin')
+  .option('--remote <name>', 'Tag push destination (auto-selected with --repo, otherwise origin)')
   .option('--force', 'Skip confirmation prompt')
   .option('--allow-unsigned', 'Publish even if the release tag is not signed or GitHub can\'t verify its signature')
+  .hook('preAction', selectReleaseRemote)
   .action(publishRelease);
 
 // CI command with subcommands
