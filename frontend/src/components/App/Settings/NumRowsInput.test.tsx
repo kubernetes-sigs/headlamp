@@ -246,4 +246,29 @@ describe('NumRowsInput', () => {
 
     expect(screen.getByPlaceholderText('Custom row value')).toBeInTheDocument();
   });
+
+  it('clears stale errorMessage and customValue when deleting from custom mode', async () => {
+    const user = userEvent.setup();
+    renderNumRowsInput();
+
+    await user.click(screen.getByRole('combobox', { name: 'Rows per page' }));
+    await user.click(screen.getByRole('option', { name: 'Custom value' }));
+
+    const input = screen.getByPlaceholderText('Custom row value');
+    await user.clear(input);
+    await user.type(input, '0');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveTextContent('15');
+
+    await user.click(screen.getByRole('combobox', { name: 'Rows per page' }));
+    await user.click(screen.getByRole('option', { name: 'Custom value' }));
+
+    const resetInput = screen.getByPlaceholderText('Custom row value');
+    expect(resetInput).toHaveValue(15);
+    expect(resetInput).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+  });
 });
