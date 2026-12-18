@@ -257,6 +257,6 @@ test('prepare does not dispatch builds for an existing draft', async t => {
 
 test('prepare rejects an owner/name passed as --remote before any GitHub calls', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected request'));
-  await assert.rejects(run('prepare', '0.47.0', '--remote', 'illume/headlamp', '--force'), /Use --repo owner\/name/);
+  await assert.rejects(run('prepare', '0.47.0', '--remote', 'example-org/headlamp', '--force'), /Use --repo owner\/name/);
   assert.equal(fetch.mock.callCount(), 0);
 });

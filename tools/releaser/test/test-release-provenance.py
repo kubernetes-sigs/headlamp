@@ -486,7 +486,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         fixture = Path(__file__).resolve().parent / "fixtures/release-api.mjs"
         cli = ROOT / "tools/releaser/dist/index.js"
         changes = self.root / "changes"
-        env = {**os.environ, "GITHUB_TOKEN": "test", "EXPECTED_REPOSITORY": "illume/headlamp"}
+        env = {**os.environ, "GITHUB_TOKEN": "test", "EXPECTED_REPOSITORY": "example-org/headlamp"}
         for key in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY"):
             env.pop(key, None)
 
@@ -495,26 +495,26 @@ class ReleaseProvenanceTests(unittest.TestCase):
                                    "draft", "1.2.3-rc.1", "--force"], cwd=self.root,
                                   capture_output=True, text=True, env={**env, **context})
 
-        for invalid in ("illume", "illume/..", "illume/headlamp/other", "https://github.com/illume/headlamp"):
+        for invalid in ("example-org", "example-org/..", "example-org/headlamp/other", "https://github.com/example-org/headlamp"):
             self.assertIn("Invalid release repository", draft("--repo", invalid).stderr)
-        self.assertIn("only once", draft("--repo", "illume/headlamp", "--repo", "kubernetes-sigs/headlamp").stderr)
+        self.assertIn("only once", draft("--repo", "example-org/headlamp", "--repo", "kubernetes-sigs/headlamp").stderr)
         self.assertIn("conflicts", draft("--repo", "kubernetes-sigs/headlamp",
-                                        GITHUB_REPOSITORY="illume/headlamp").stderr)
+                                        GITHUB_REPOSITORY="example-org/headlamp").stderr)
         self.assertIn("Missing GITHUB_REPOSITORY", draft(GITHUB_ACTIONS="true").stderr)
-        missing = draft("--repo", "illume/headlamp", MISSING_PUBLISHER="1")
+        missing = draft("--repo", "example-org/headlamp", MISSING_PUBLISHER="1")
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("Install and enable publish-release.yml", missing.stderr)
         self.assertFalse(changes.exists())
-        result = draft("--repo", "illume/headlamp")
+        result = draft("--repo", "example-org/headlamp")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("https://github.com/illume/headlamp/actions/runs/321", result.stdout)
-        self.assertEqual(changes.read_text(), "dispatch /repos/illume/headlamp/actions/workflows/draft-release.yml/dispatches\n")
+        self.assertIn("https://github.com/example-org/headlamp/actions/runs/321", result.stdout)
+        self.assertEqual(changes.read_text(), "dispatch /repos/example-org/headlamp/actions/workflows/draft-release.yml/dispatches\n")
         build = subprocess.run(
             ["node", "--import", fixture.as_uri(), cli, "ci", "app", "--build", "hl-rc-1.2.3",
-             "--platform", "mac", "--repo", "illume/headlamp", "--force"],
+             "--platform", "mac", "--repo", "example-org/headlamp", "--force"],
             cwd=self.root, capture_output=True, text=True, env=env)
         self.assertEqual(build.returncode, 0, build.stderr)
-        self.assertIn("https://github.com/illume/headlamp/actions/runs/322", build.stdout)
+        self.assertIn("https://github.com/example-org/headlamp/actions/runs/322", build.stdout)
         self.assertNotIn("kubernetes-sigs", build.stdout)
 
     def test_repo_only_selects_a_safe_remote_for_prepare_and_publish(self):
@@ -529,23 +529,23 @@ class ReleaseProvenanceTests(unittest.TestCase):
 
         def run(command, *options):
             return subprocess.run(
-                ["node", cli, command, "1.2.3", "--repo", "illume/headlamp", *options],
+                ["node", cli, command, "1.2.3", "--repo", "example-org/headlamp", *options],
                 cwd=self.root, env=env, input="n\n", text=True, capture_output=True)
 
         git("init", "-q")
         git("remote", "add", "origin", "https://github.com/kubernetes-sigs/headlamp.git")
-        git("remote", "add", "practice", "git@github.com:illume/headlamp.git")
+        git("remote", "add", "practice", "git@github.com:example-org/headlamp.git")
         result = run("prepare")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Push hl-rc-1.2.3 to practice (illume/headlamp)", result.stdout)
+        self.assertIn("Push hl-rc-1.2.3 to practice (example-org/headlamp)", result.stdout)
         self.assertIn("Cancelled", result.stdout)
-        git("remote", "add", "alternate", "ssh://git@github.com/Illume/Headlamp.git")
+        git("remote", "add", "alternate", "ssh://git@github.com/Example-Org/Headlamp.git")
         for command in ("prepare", "publish"):
             with self.subTest(command=command):
                 ambiguous = run(command, "--force")
                 self.assertNotEqual(ambiguous.returncode, 0)
-                self.assertIn("Multiple Git remotes match illume/headlamp", ambiguous.stderr)
-                self.assertIn("must fetch and push only illume/headlamp", run(command, "--remote", "origin").stderr)
+                self.assertIn("Multiple Git remotes match example-org/headlamp", ambiguous.stderr)
+                self.assertIn("must fetch and push only example-org/headlamp", run(command, "--remote", "origin").stderr)
         self.assertIn("Cancelled", run("prepare", "--remote", "practice").stdout)
         git("remote", "remove", "alternate")
         git("remote", "set-url", "--push", "practice", "https://github.com/kubernetes-sigs/headlamp.git")
@@ -556,7 +556,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.signed_draft("kubernetes-sigs/headlamp")
 
     def test_fork_builds_to_signed_draft_without_upstream_access(self):
-        self.signed_draft("illume/headlamp")
+        self.signed_draft("example-org/headlamp")
 
     def signed_draft(self, repository):
         """Exercise the real uploader and verify-assets CLI, using only local GitHub fixtures."""
@@ -696,7 +696,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         result = subprocess.run(step_command("Dispatch stable distribution updates", workflow),
                                 cwd=self.root, text=True, capture_output=True, env={
                                     **os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"],
-                                    "RELEASE_TAG": "v1.2.3", "GITHUB_REPOSITORY": "illume/headlamp",
+                                    "RELEASE_TAG": "v1.2.3", "GITHUB_REPOSITORY": "example-org/headlamp",
                                 })
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("disabled for practice releases", result.stdout)

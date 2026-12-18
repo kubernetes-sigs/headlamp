@@ -170,13 +170,14 @@ branch. Enable Actions on the fork. The CLI checks for an active
 Use a token restricted to the fork with read/write access to Actions and
 Contents. Check that one Git remote fetches and pushes only to the fork. Use a
 fresh practice version and the repository's exact spelling for Cosign.
-From the clone's `main`, with `GITHUB_TOKEN` set:
+Replace `example-org/headlamp` below with your fork's `owner/name`. From
+the clone's `main`, with `GITHUB_TOKEN` set:
 
 ```bash
-releaser --repo illume/headlamp ci app --list
+releaser --repo example-org/headlamp ci app --list
 releaser start 0.47.0-rc.99
-releaser prepare 0.47.0-rc.99 --repo illume/headlamp
-releaser check 0.47.0-rc.99 --repo illume/headlamp
+releaser prepare 0.47.0-rc.99 --repo example-org/headlamp
+releaser check 0.47.0-rc.99 --repo example-org/headlamp
 ```
 
 Stop here for a draft-only exercise. This is **not a dry run**: the
@@ -185,8 +186,8 @@ on the fork, review the draft and run:
 
 ```bash
 releaser tag
-releaser publish 0.47.0-rc.99 --repo illume/headlamp
-releaser check 0.47.0-rc.99 --repo illume/headlamp
+releaser publish 0.47.0-rc.99 --repo example-org/headlamp
+releaser check 0.47.0-rc.99 --repo example-org/headlamp
 ```
 
 Do not merge the practice branch or push its tag upstream. Fork builds
