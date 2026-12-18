@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 
 	inventorymetadata "github.com/kubernetes-sigs/headlamp/backend/pkg/clusterinventory/metadata"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -136,7 +137,7 @@ func (*clusterProfileSource) Build(
 	for i := range cp.Status.AccessProviders {
 		provider := &cp.Status.AccessProviders[i]
 
-		entry, err := clusterProfileConnection(provider, key, metadata)
+		entry, err := clusterProfileConnection(provider, key, cp.Spec.DisplayName, metadata)
 		if err != nil {
 			logger.Log(
 				logger.LevelWarn,
@@ -211,6 +212,7 @@ func profileKeyHashSuffix(profileKey string) string {
 func clusterProfileConnection(
 	provider *apisv1alpha1.AccessProvider,
 	key string,
+	displayName string,
 	metadata json.RawMessage,
 ) (GeneratedKubeconfig, error) {
 	cluster, err := ConnectionCluster(
@@ -230,11 +232,14 @@ func clusterProfileConnection(
 	name := contextNameFromProfileKey(key, provider.Name)
 
 	return GeneratedKubeconfig{
-		Key:          provider.Name,
-		Name:         name,
-		ClusterID:    clusterInventoryIDPrefix + key + "/" + url.PathEscape(provider.Name),
-		Config:       ConfigForCluster(name, cluster, ""),
-		Metadata:     map[string]json.RawMessage{"clusterInventory": metadata},
-		Presentation: &kubeconfig.ConnectionPresentation{Fields: map[string]string{"provider": provider.Name}},
+		Key:       provider.Name,
+		Name:      name,
+		ClusterID: clusterInventoryIDPrefix + key + "/" + url.PathEscape(provider.Name),
+		Config:    ConfigForCluster(name, cluster, ""),
+		Metadata:  map[string]json.RawMessage{"clusterInventory": metadata},
+		Presentation: &kubeconfig.ConnectionPresentation{
+			DisplayName: strings.TrimSpace(displayName),
+			Fields:      map[string]string{"provider": provider.Name},
+		},
 	}, nil
 }
