@@ -21,6 +21,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,4 +169,98 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, ready)
 		assert.NotEmpty(t, notify)
 	})
+}
+
+func requireClosed(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
+	}
+}
+
+func TestWatchWaitsForSubfolderGoroutineOnCancel(t *testing.T) {
+	rootDir := t.TempDir()
+	baseline := runtime.NumGoroutine()
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+
+	var once, releaseOnce sync.Once
+
+	var scanFinished atomic.Bool
+
+	release := func() { releaseOnce.Do(func() { close(releaseScan) }) }
+	ctx, cancel := context.WithCancel(context.Background())
+	notify := make(chan string, 10)
+	done := make(chan struct{})
+
+	watchWalkHook = func() {
+		once.Do(func() { close(scanStarted) })
+		<-releaseScan
+		scanFinished.Store(true)
+	}
+
+	t.Cleanup(func() {
+		defer func() { watchWalkHook = nil }()
+
+		cancel()
+		release()
+		requireClosed(t, done, "timed out waiting for Watch cleanup")
+	})
+
+	go func() {
+		Watch(ctx, rootDir, notify)
+		close(done)
+	}()
+
+	requireClosed(t, scanStarted, "timed out waiting for subfolder scan to start")
+	cancel()
+
+	select {
+	case <-done:
+		t.Fatal("Watch returned before active subfolder scan completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	release()
+	requireClosed(t, done, "timed out waiting for Watch to return after scan unblocked")
+	assert.True(t, scanFinished.Load(), "scanner did not finish before Watch returned")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	assert.LessOrEqual(t, runtime.NumGoroutine(), baseline,
+		"watcher goroutines remained after Watch returned")
+}
+
+func TestDrainWatcherChannels(t *testing.T) {
+	events := make(chan fsnotify.Event)
+	errs := make(chan error)
+	stop := make(chan struct{})
+
+	drainDone := drainWatcherChannels(events, errs, stop)
+
+	select {
+	case events <- fsnotify.Event{Name: "a", Op: fsnotify.Create}:
+	case <-time.After(time.Second):
+		t.Fatal("timed out sending event to drainer")
+	}
+
+	select {
+	case errs <- os.ErrInvalid:
+	case <-time.After(time.Second):
+		t.Fatal("timed out sending error to drainer")
+	}
+
+	close(stop)
+
+	select {
+	case <-drainDone:
+	case <-time.After(time.Second):
+		t.Fatal("drainer did not exit after stop closed")
+	}
 }
