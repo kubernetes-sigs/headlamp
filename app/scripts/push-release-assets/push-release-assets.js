@@ -25,20 +25,55 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
-import { Octokit } from 'octokit';
 import mime from 'mime-types';
+import { Octokit } from 'octokit';
 import path from 'path';
 import process from 'process';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 
-const owner = 'kubernetes-sigs';
-const repo = 'headlamp';
-const client = new Octokit({ auth: process.env.GITHUB_TOKEN });
+// Never infer the upload destination from a fork's parent or a Git remote.
+const repository =
+  process.env.GITHUB_REPOSITORY ??
+  (process.env.GITHUB_ACTIONS === 'true' ? '' : 'kubernetes-sigs/headlamp');
+if (
+  !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}$/i.test(repository) ||
+  /\/\.{1,2}$|\.git$/i.test(repository)
+) {
+  throw new Error('Expected GITHUB_REPOSITORY to be owner/name.');
+}
+const [owner, repo] = repository.split('/');
+const retryRateLimitedRead = (seconds, options, _client, count) =>
+  options.method === 'GET' && count === 0 && seconds <= 60;
+const client = new Octokit({
+  auth: process.env.GITHUB_TOKEN,
+  // Let the throttle plugin alone handle rate limits and their required wait.
+  retry: { doNotRetry: [400, 401, 403, 404, 422, 429, 451] },
+  throttle: {
+    onRateLimit: retryRateLimitedRead,
+    onSecondaryRateLimit: retryRateLimitedRead,
+  },
+});
+
+// Octokit's default retry plugin also replays POST and DELETE after a 5xx.
+// Instead, read back the pinned release to determine whether the write took effect.
+client.hook.before('request', options => {
+  const read = options.method === 'GET';
+  if (!read) {
+    options.request.retries = 0;
+    options.request.redirect = 'error';
+  }
+  options.request.signal = AbortSignal.timeout(read ? 120000 : 10 * 60 * 1000);
+});
 
 const args = yargs(hideBin(process.argv))
   .command('$0 <release-name> <asset1> [asset2...]', '', yargs => {
     yargs
+      .option('release-id', {
+        describe: 'GitHub release ID selected during provenance verification',
+        type: 'number',
+        requiresArg: true,
+      })
       .option('force', {
         describe: 'Pushes even if the release is no longer a draft',
         type: 'boolean',
@@ -60,12 +95,34 @@ const args = yargs(hideBin(process.argv))
   })
   .help().argv;
 
-async function getRelease(releaseName) {
-  const releases = await client.request('GET /repos/{owner}/{repo}/releases', {
+/**
+ * Find the release for a version without a leading `v`. A pinned ID must still
+ * have the exact tag; a mismatch throws and never falls back to a name search.
+ * Without an ID, paginate all releases and reject duplicate matching tags.
+ * @param {string} releaseName
+ * @param {number} [releaseId]
+ * @returns The matching release, or `undefined` if no tag matches an unpinned lookup.
+ */
+async function getRelease(releaseName, releaseId) {
+  const tag = `v${releaseName}`;
+  if (releaseId !== undefined) {
+    const { data } = await client.rest.repos.getRelease({ owner, repo, release_id: releaseId });
+    if (data.tag_name !== tag) {
+      throw new Error(`Release ${releaseId} is tagged ${data.tag_name}; expected ${tag}.`);
+    }
+    return data;
+  }
+
+  const releases = await client.paginate(client.rest.repos.listReleases, {
     owner,
     repo,
+    per_page: 100,
   });
-  return releases.data.find(r => r.name === releaseName) || null;
+  const matches = releases.filter(r => r.tag_name === tag);
+  if (matches.length > 1) {
+    throw new Error(`Multiple releases found for ${tag}.`);
+  }
+  return matches[0];
 }
 
 async function getChecksums(release) {
@@ -76,7 +133,7 @@ async function getChecksums(release) {
 
   const checksums = release.assets?.find(a => a.name === 'checksums.txt');
   if (!!checksums) {
-    let checksumContents = await client.request(
+    const checksumContents = await client.request(
       'GET /repos/{owner}/{repo}/releases/assets/{asset_id}',
       {
         owner,
@@ -107,27 +164,61 @@ async function getChecksums(release) {
   }
 }
 
-async function deleteFileAsset(release, fileName) {
-  if (!release) {
-    console.error(`Release not found`);
-    process.exit(1);
+/** Reconcile ambiguous writes by asset name only on the same release and draft state. */
+async function readAfterWriteFailure(error, release, name) {
+  if (
+    error.status !== 408 &&
+    !(error.status >= 500 && error.status < 600) &&
+    error.name !== 'TimeoutError'
+  ) {
+    throw error;
   }
+  const current = await getRelease(args.releaseName, release.id);
+  if (current.draft !== release.draft) throw new Error('Release status changed during upload.');
+  return current.assets.find(asset => asset.name === name);
+}
 
+/** Replace a file only once the previous copy is known to be gone. */
+async function deleteFileAsset(release, fileName) {
   const fileAsset = release.assets?.find(a => a.name === fileName);
-  if (!!fileAsset) {
+  if (fileAsset) {
     try {
       await client.request('DELETE /repos/{owner}/{repo}/releases/assets/{asset_id}', {
         owner,
         repo,
         asset_id: fileAsset.id,
       });
-    } catch (e) {
-      console.error(`Error deleting asset ${fileName}: ${e}`);
-      return false;
+    } catch (error) {
+      if (await readAfterWriteFailure(error, release, fileName)) throw error;
+      console.warn(`Confirmed deletion of ${fileName} after a lost response.`);
     }
   }
+}
 
-  return true;
+/** A matching name alone cannot distinguish a complete upload from a partial one. */
+async function uploadFileAsset(release, name, data, hash, headers = {}) {
+  try {
+    await client.rest.repos.uploadReleaseAsset({
+      owner,
+      repo,
+      release_id: release.id,
+      name,
+      data,
+      headers,
+    });
+  } catch (error) {
+    const asset = await readAfterWriteFailure(error, release, name);
+    if (
+      asset?.state !== 'uploaded' ||
+      asset.size !== Buffer.byteLength(data) ||
+      asset.digest !== `sha256:${hash}`
+    ) {
+      throw new Error(
+        `Could not confirm upload of ${name} after ${error}. Check the release before retrying.`
+      );
+    }
+    console.warn(`Confirmed upload of ${name} by SHA-256 after a lost response.`);
+  }
 }
 
 function createChecksumsContents(checksums) {
@@ -154,12 +245,23 @@ function getMimeType(extension) {
   return res;
 }
 
+/**
+ * Replace the selected payloads and merge their hashes into checksums.txt.
+ * Invalidate its signature first so an interrupted upload cannot appear
+ * complete. The final metadata upload skips checksum generation to avoid
+ * changing the manifest that was just signed.
+ */
 async function pushFiles(release, files) {
-  let hashes = {};
+  const hashes = {};
 
   const skipUploading = args.onlyChecksums;
   if (!skipUploading) {
     console.log(`Pushing files to release ${release.name}...`);
+  }
+
+  // A partial replacement must not leave the previous signed manifest publishable.
+  if (!args.skipChecksums) {
+    await deleteFileAsset(release, 'checksums.txt.sigstore.json');
   }
 
   for (const filePath of files) {
@@ -167,12 +269,11 @@ async function pushFiles(release, files) {
     try {
       data = fs.readFileSync(filePath);
     } catch (e) {
-      console.error(`Error reading file ${filePath}: ${e}`);
-      continue;
+      throw new Error(`Error reading file ${filePath}: ${e}`);
     }
 
     const baseFileName = path.basename(filePath);
-    const hash = crypto.createHash('sha256').update(data);
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
 
     if (!!hashes[baseFileName]) {
       console.log(`A file named ${baseFileName} (from ${filePath}) has already been processed`);
@@ -180,18 +281,13 @@ async function pushFiles(release, files) {
       continue;
     }
 
-    hashes[baseFileName] = hash.digest('hex');
-
     // Skip uploading if we're only pushing checksums (we're only here for the hash)
     if (skipUploading) {
+      hashes[baseFileName] = hash;
       continue;
     }
 
-    try {
-      await deleteFileAsset(release, baseFileName);
-    } catch (e) {
-      console.error(`Error deleting current asset ${baseFileName}: ${e}`);
-    }
+    await deleteFileAsset(release, baseFileName);
 
     const headers = {
       'Content-Type': getMimeType(filePath.split('.').pop()),
@@ -199,29 +295,11 @@ async function pushFiles(release, files) {
 
     console.log(`Uploading ${baseFileName}, type: ${headers['Content-Type']}...`);
 
-    try {
-      await client.rest.repos.uploadReleaseAsset({
-        owner,
-        repo,
-        release_id: release.id,
-        name: baseFileName,
-        data,
-        headers,
-      });
-    } catch (e) {
-      console.error(
-        `Error uploading asset ${baseFileName}: ${e}; skipping adding it to the checksums.txt`
-      );
-      continue;
-    }
+    await uploadFileAsset(release, baseFileName, data, hash, headers);
 
+    hashes[baseFileName] = hash;
     console.log(`... done`);
   }
-
-  let [currentChecksums, checksums] = await getChecksums(release);
-  Object.entries(hashes).forEach(([fileName, hash]) => {
-    currentChecksums[fileName] = hash;
-  });
 
   // Skip checksums.txt if we were given this file to push or if asked not to push it.
   const skipChecksums = !!hashes['checksums.txt'] || args.skipChecksums;
@@ -229,30 +307,20 @@ async function pushFiles(release, files) {
     return;
   }
 
+  const [currentChecksums, checksums] = await getChecksums(release);
+  Object.assign(currentChecksums, hashes);
+
   if (!!checksums) {
     console.log(`Updating checksums.txt file...`);
 
-    await client.request('DELETE /repos/{owner}/{repo}/releases/assets/{asset_id}', {
-      owner,
-      repo,
-      asset_id: checksums.id,
-    });
+    await deleteFileAsset(release, 'checksums.txt');
   } else {
     console.log(`Pushing first checksums.txt file...`);
   }
 
   const checksumsContents = createChecksumsContents(currentChecksums);
-  try {
-    await client.rest.repos.uploadReleaseAsset({
-      owner,
-      repo,
-      release_id: release.id,
-      name: 'checksums.txt',
-      data: checksumsContents,
-    });
-  } catch (e) {
-    console.error(`Error uploading checksums.txt: ${e}`);
-  }
+  const hash = crypto.createHash('sha256').update(checksumsContents).digest('hex');
+  await uploadFileAsset(release, 'checksums.txt', checksumsContents, hash);
 }
 
 async function main() {
@@ -279,7 +347,7 @@ async function main() {
       : `Authenticated to ${owner}/${repo}`
   );
 
-  const release = await getRelease(args.releaseName);
+  const release = await getRelease(args.releaseName, args.releaseId);
 
   if (!release) {
     if (args.releaseName.startsWith('v')) {
@@ -301,4 +369,4 @@ async function main() {
   console.log('Files pushed successfully.');
 }
 
-main();
+await main();

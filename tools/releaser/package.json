@@ -10,6 +10,7 @@
   "scripts": {
     "build": "tsc",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
+    "test:integration": "tsc && node --test --experimental-test-coverage --test-coverage-include=\"dist/workflows/*.js\" --test-coverage-exclude=\"dist/workflows/*.test.js\" --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=90 test/workflows.integration.test.mjs",
     "start": "tsc && node dist/index.js"
   },
   "dependencies": {

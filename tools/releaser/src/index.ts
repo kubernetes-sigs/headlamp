@@ -76,6 +76,7 @@ const ci = program.command('ci')
 
 ci.command('verify-assets')
   .description('Check that files are attached to a release and match the local copies')
+  .option('--release-id <id>', 'GitHub release ID used for the upload')
   .argument('<release-version>', 'Release to check (e.g., 0.30.0)')
   .argument('<files...>', 'Local files to compare with the release assets')
   .action(verifyAssets);

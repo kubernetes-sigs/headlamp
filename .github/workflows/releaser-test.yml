@@ -4,7 +4,14 @@ on:
   pull_request:
     paths:
       - 'tools/releaser/**'
-      - '.github/scripts/test-release-provenance.py'
+      - '.github/actions/setup-releaser/**'
+      - 'app/scripts/push-release-assets/**'
+      - '.github/workflows/container-publish.yml'
+      - '.github/workflows/draft-release.yml'
+      - '.github/workflows/docker-extension-release.yml'
+      - '.github/workflows/pr-to-update-chart.yml'
+      - '.github/workflows/pr-to-update-choco.yml'
+      - '.github/workflows/trigger-flatpak-update.yml'
       - '.github/scripts/sdk-release*.js'
       - '.github/scripts/package-release*.js'
       - '.github/scripts/start-package-release*.js'
@@ -16,13 +23,21 @@ on:
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
+      - '.github/workflows/publish-release.yml'
       - '.github/workflows/releaser-test.yml'
   push:
     branches:
       - main
     paths:
       - 'tools/releaser/**'
-      - '.github/scripts/test-release-provenance.py'
+      - '.github/actions/setup-releaser/**'
+      - 'app/scripts/push-release-assets/**'
+      - '.github/workflows/container-publish.yml'
+      - '.github/workflows/draft-release.yml'
+      - '.github/workflows/docker-extension-release.yml'
+      - '.github/workflows/pr-to-update-chart.yml'
+      - '.github/workflows/pr-to-update-choco.yml'
+      - '.github/workflows/trigger-flatpak-update.yml'
       - '.github/scripts/sdk-release*.js'
       - '.github/scripts/package-release*.js'
       - '.github/scripts/start-package-release*.js'
@@ -34,6 +49,7 @@ on:
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
+      - '.github/workflows/publish-release.yml'
       - '.github/workflows/releaser-test.yml'
 
 permissions:
@@ -61,9 +77,14 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Test release verification gates
-        working-directory: .
-        run: python3 .github/scripts/test-release-provenance.py
+      - name: Test release asset replacement
+        working-directory: app/scripts/push-release-assets
+        run: |
+          npm ci --ignore-scripts
+          node --test push-release-assets.test.js
+
+      - name: Test release workflows and enforce integration coverage
+        run: npm run test:integration
 
       - name: Test SDK publication guards
         working-directory: .
