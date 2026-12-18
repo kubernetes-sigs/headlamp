@@ -669,6 +669,7 @@ const notNamespacedClasses = [
   'ClusterRoleBinding',
   'CustomResourceDefinition',
   'DeviceClass',
+  'DeviceTaintRule',
   'GatewayClass',
   'IngressClass',
   'MutatingAdmissionPolicy',
