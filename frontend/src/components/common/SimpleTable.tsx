@@ -214,8 +214,10 @@ export default function SimpleTable(props: SimpleTableProps) {
       return;
     }
 
-    if (displayData && page * rowsPerPage > displayData.length) {
-      setPage(Math.floor(displayData.length / rowsPerPage));
+    if (displayData && page > 0 && page * rowsPerPage >= displayData.length) {
+      const lastPage =
+        displayData.length > 0 ? Math.floor((displayData.length - 1) / rowsPerPage) : 0;
+      setPage(lastPage);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, displayData, rowsPerPage]);
@@ -355,7 +357,7 @@ export default function SimpleTable(props: SimpleTableProps) {
     }
 
     if (
-      (filteredData?.length === 0 || (filteredData?.length ?? 0) < page * rowsPerPage) &&
+      (filteredData?.length === 0 || (filteredData?.length ?? 0) <= page * rowsPerPage) &&
       page !== 0
     ) {
       setPage(0);
