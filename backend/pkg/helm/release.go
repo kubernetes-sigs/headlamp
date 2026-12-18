@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp/syntax"
 	"strings"
 	"sync"
 	"time"
@@ -283,6 +284,12 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 
 	releases, err := getReleases(req, actionConfig)
 	if err != nil {
+		if _, ok := errors.AsType[*syntax.Error](err); ok {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+			return
+		}
+
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "list_releases"},
 			err, "fetching releases")
 		http.Error(w, err.Error(), http.StatusInternalServerError)

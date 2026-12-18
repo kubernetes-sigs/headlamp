@@ -1162,6 +1162,15 @@ func TestListRelease(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
 	})
 
+	t.Run("invalid filter returns 400", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+			"/helm/releases/list?filter=%5B", nil)
+		rr := httptest.NewRecorder()
+		h.ListRelease(clientConfigFor(srv.URL), rr, req)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+		assert.Contains(t, rr.Body.String(), "error parsing regexp")
+	})
+
 	t.Run("lists releases on 200", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/helm/releases?namespace=default", nil)
 		rr := httptest.NewRecorder()
