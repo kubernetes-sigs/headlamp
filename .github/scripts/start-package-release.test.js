@@ -255,6 +255,7 @@ test('startPackageRelease sets prerelease=false for stable pluginctl release', a
   const f = createLauncherFixture('pluginctl', '0.3.0');
   const result = await f.launch();
   assert.equal(result.tag, 'pluginctl-0.3.0');
+  assert.equal(f.state.releases[0].name, 'headlamp-pluginctl 0.3.0');
   assert.equal(result.prerelease, false);
   assert.equal(f.state.releases[0].prerelease, false);
   const dispatch = f.state.calls.find(c => c.program === 'gh' && c.args[0] === 'workflow');
