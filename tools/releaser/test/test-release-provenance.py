@@ -935,7 +935,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 self.assertFalse((self.root / "env").exists())
 
     def test_prerelease_staging_excludes_msis_and_hidden_files_and_requires_a_payload(self):
-        folder = self.root / "artifacts/windows"
+        folder = self.root / "artifacts/win"
         folder.mkdir(parents=True)
         (self.root / "flattened-artifacts/new.exe").unlink()
         (folder / "installer.MSI").touch()
@@ -967,9 +967,25 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 self.assertFalse((self.root / "flattened-artifacts" / name).exists())
                 (folder / name).unlink()
 
+    def test_one_platform_cannot_replace_another_platforms_payload(self):
+        for platform, name in (("linux", "Headlamp-1.2.3-mac-arm64.dmg"),
+                               ("win", "headlamp_1.2.3-1_amd64.deb"),
+                               ("mac", "Headlamp-1.2.3-win-x64.msi")):
+            with self.subTest(platform=platform, name=name):
+                folder = self.root / "artifacts" / platform / "bundle"
+                folder.mkdir(parents=True)
+                (folder / name).write_bytes(b"wrong platform")
+                result = subprocess.run(step_command("Prepare artifacts for upload"), cwd=self.root,
+                                        env={**os.environ, "RELEASE_NAME": "1.2.3"},
+                                        text=True, capture_output=True)
+                (folder / name).unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Unexpected {platform} build payload: {name}", result.stdout)
+                self.assertFalse((self.root / "flattened-artifacts" / name).exists())
+
     def test_duplicate_artifact_names_are_not_overwritten(self):
         for run in ("a", "b"):
-            folder = self.root / "artifacts" / run
+            folder = self.root / "artifacts/win" / run
             folder.mkdir(parents=True)
             (folder / "Headlamp-1.2.3-win-x64.exe").write_text(run)
         result = subprocess.run(step_command("Prepare artifacts for upload"), cwd=self.root,

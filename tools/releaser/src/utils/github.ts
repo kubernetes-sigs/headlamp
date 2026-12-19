@@ -182,26 +182,26 @@ export async function getRelease(version: string, releaseId?: string): Promise<G
 }
 
 /** Canonical desktop filenames shared by incoming build validation and draft readiness. */
-export function requiredDesktopAssetNames(releaseVersion: string): string[] {
-  return [
-    `Headlamp-${releaseVersion}-mac-x64.dmg`,
-    `Headlamp-${releaseVersion}-mac-arm64.dmg`,
-    `Headlamp-${releaseVersion}-linux-arm64.AppImage`,
-    `Headlamp-${releaseVersion}-linux-armv7l.AppImage`,
-    `Headlamp-${releaseVersion}-linux-x64.AppImage`,
-    `Headlamp-${releaseVersion}-linux-arm64.tar.gz`,
-    `Headlamp-${releaseVersion}-linux-armv7l.tar.gz`,
-    `Headlamp-${releaseVersion}-linux-x64.tar.gz`,
-    `Headlamp-${releaseVersion}-win-x64.exe`,
-    `Headlamp-${releaseVersion}-win-arm64.exe`,
-    `headlamp_${releaseVersion}-1_amd64.deb`
-  ];
+export function requiredDesktopAssets(releaseVersion: string): Map<string, 'mac' | 'win' | 'linux'> {
+  return new Map([
+    [`Headlamp-${releaseVersion}-mac-x64.dmg`, 'mac'],
+    [`Headlamp-${releaseVersion}-mac-arm64.dmg`, 'mac'],
+    [`Headlamp-${releaseVersion}-linux-arm64.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-armv7l.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-x64.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-arm64.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-armv7l.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-x64.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-win-x64.exe`, 'win'],
+    [`Headlamp-${releaseVersion}-win-arm64.exe`, 'win'],
+    [`headlamp_${releaseVersion}-1_amd64.deb`, 'linux']
+  ]);
 }
 
 /** Lists the release assets required before an app release can be published. */
 export function requiredReleaseAssetNames(releaseVersion: string): string[] {
   return [
-    ...requiredDesktopAssetNames(releaseVersion),
+    ...requiredDesktopAssets(releaseVersion).keys(),
     `checksums.txt`,
     `checksums.txt.sigstore.json`,
     `headlamp-${releaseVersion}.intoto.jsonl`

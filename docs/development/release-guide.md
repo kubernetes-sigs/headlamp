@@ -103,7 +103,10 @@ assets can't be uploaded to the release without it (see step 8).
 
 ### 7. Download and test Artifacts
 
-Download and test the artifacts from step 6. Once verified, proceed to step 8 to upload, checksum, and sign them through the release assets workflow (do not upload them manually in the GitHub UI).
+If you used `releaser prepare`, test the files it uploaded to the draft.
+Skip step 8 unless you need to repair an upload. For standalone builds,
+download and test the artifacts from step 6 before running step 8.
+Do not upload files manually in the GitHub UI.
 
 ### 8. Push Assets
 
@@ -118,8 +121,9 @@ any other branch. Give it the release name (e.g. `0.42.0`) and the comma-separat
 the "Build and upload PLATFORM artifact" workflows from step 6. You can list
 those runs with `releaser ci app --list`. Use the exact IDs returned by the
 dispatch and tested in step 7. Supply at most one run per platform. The
-workflow rejects duplicate filenames and prerelease drafts with attached
-MSIs; remove any retained MSI and its stale checksum before retrying.
+workflow rejects duplicate filenames, payloads for another platform or
+version, and prerelease drafts with attached MSIs. Remove any retained
+MSI and its stale checksum before retrying a prerelease upload.
 
 The workflow uploads the assets, updates `checksums.txt`, and **signs it** with
 cosign keyless signing. It uploads the signature as `checksums.txt.sigstore.json`.

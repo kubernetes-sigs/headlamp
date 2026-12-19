@@ -11,9 +11,9 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import timers from 'node:timers/promises';
-import { optionalReleaseAssetNames, requiredDesktopAssetNames } from '../utils/github.js';
+import { optionalReleaseAssetNames, requiredDesktopAssets } from '../utils/github.js';
 import {
   checkUploadedManifest,
   parseChecksums,
@@ -67,7 +67,7 @@ function validateRuns(): void {
   let commit = remoteCommit(`refs/tags/v${version}`);
   if (env('FORCE') === 'true' && !commit)
     throw new Error(`A repair requires the existing tag v${version}.`);
-  const platforms = new Set<string>();
+  const platforms = new Map<string, string>();
   let branch: string | undefined;
   for (const id of ids) {
     const url = `${endpoint()}/actions/runs/${id}`;
@@ -75,12 +75,14 @@ function validateRuns(): void {
     if (build.conclusion !== 'success' || build.event !== 'workflow_dispatch') {
       throw new Error(`Run ${id} was not a successful workflow dispatch.`);
     }
-    if (!/^\.github\/workflows\/app-artifacts-(linux|mac|win)\.yml$/.test(build.path)) {
+    const platform = /^\.github\/workflows\/app-artifacts-(linux|mac|win)\.yml$/.exec(
+      build.path
+    )?.[1];
+    if (!platform) {
       throw new Error(`Unexpected workflow for run ${id}: ${build.path}`);
     }
-    if (platforms.has(build.path))
-      throw new Error(`Duplicate platform for run ${id}: ${build.path}`);
-    platforms.add(build.path);
+    if (platforms.has(platform)) throw new Error(`Duplicate platform for run ${id}: ${build.path}`);
+    platforms.set(platform, id);
     if (
       ![`hl-rc-${version}`, `rc-${version}`, `v${version}`].includes(build.head_branch) ||
       (branch && branch !== build.head_branch)
@@ -94,7 +96,7 @@ function validateRuns(): void {
         `Run ${id} used ${build.head_sha}; expected ${commit || 'a matching remote release ref'}.`
       );
     }
-    if (!isPractice() && build.path.endsWith('app-artifacts-mac.yml')) {
+    if (!isPractice() && platform === 'mac') {
       const jobs = githubText(
         '--paginate',
         `${url}/jobs?per_page=100`,
@@ -106,17 +108,15 @@ function validateRuns(): void {
   }
   if (!commit) throw new Error('No build source was validated.');
   output('EXPECTED_SOURCE_SHA', commit, 'GITHUB_ENV');
-  output('VALIDATED_RUN_IDS', ids.join(' '), 'GITHUB_ENV');
+  output('VALIDATED_RUNS', JSON.stringify(Object.fromEntries(platforms)), 'GITHUB_ENV');
 }
 
 /** Flatten regular files only. Colliding basenames would hide which build supplied a payload. */
 function prepare(): void {
   const version = releaseVersion();
   const prerelease = isPrereleaseVersion(version);
-  const allowed = new Set([
-    ...requiredDesktopAssetNames(version),
-    ...optionalReleaseAssetNames(version),
-  ]);
+  const allowed = requiredDesktopAssets(version);
+  for (const name of optionalReleaseAssetNames(version)) allowed.set(name, 'win');
   const names = new Set<string>();
   mkdirSync(staging, { recursive: true });
   mkdirSync('provenance', { recursive: true });
@@ -132,8 +132,12 @@ function prepare(): void {
     names.add(name);
     if (name.endsWith('.blockmap') || (prerelease && /\.msi$/i.test(name))) continue;
     const destination = name.endsWith('.intoto.jsonl') ? 'provenance' : staging;
-    if (destination === staging && !allowed.has(name)) {
-      throw new Error(`Unexpected desktop artifact for v${version}: ${name}`);
+    if (destination === staging) {
+      const platform = relative('artifacts', entry.parentPath).split(sep)[0];
+      if (!allowed.has(name))
+        throw new Error(`Unexpected desktop artifact for v${version}: ${name}`);
+      if (allowed.get(name) !== platform)
+        throw new Error(`Unexpected ${platform} build payload: ${name}`);
     }
     copyFileSync(join(entry.parentPath, name), join(destination, name));
   }
@@ -289,7 +293,8 @@ selectRepository();
 await step({
   validate: validateRuns,
   download: () => {
-    for (const id of env('VALIDATED_RUN_IDS').split(' '))
+    const runs: Record<string, string> = JSON.parse(env('VALIDATED_RUNS'));
+    for (const [platform, id] of Object.entries(runs))
       run(
         'gh',
         'run',
@@ -298,7 +303,7 @@ await step({
         '--repo',
         env('GITHUB_REPOSITORY'),
         '--dir',
-        `artifacts/run-${id}`
+        `artifacts/${platform}`
       );
   },
   prepare,

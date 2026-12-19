@@ -307,7 +307,8 @@ Both commands run the existing GitHub Actions workflows from `main` and
 print a run URL. Dispatch is asynchronous: wait for completion at that URL.
 `draft` uses the workflow's protected `headlamp-` name for prereleases so
 older clients ignore them. `upload` takes one tested run ID per platform
-and can also replace a subset of a draft's assets. Neither command publishes
+and can also replace a subset of a draft's assets. Each run can supply
+only its own platform's installers and archives. Neither command publishes
 the release. `--force` skips confirmation only; it does not enable the
 workflow's force-upload option for published releases.
 
