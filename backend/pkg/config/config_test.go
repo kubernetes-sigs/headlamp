@@ -1778,65 +1778,65 @@ func TestValidateTracing(t *testing.T) {
 	}
 }
 
+func strPtr(v string) *string { return &v }
+func boolPtr(v bool) *bool    { return &v }
+
+var validateTracingExportersTests = []struct {
+	name          string
+	jaeger        *string
+	otlp          *string
+	stdout        *bool
+	expectError   bool
+	errorContains string
+}{
+	{
+		name:        "empty_jaeger_empty_otlp_stdout_enabled",
+		jaeger:      strPtr(""),
+		otlp:        strPtr(""),
+		stdout:      boolPtr(true),
+		expectError: false,
+	},
+	{
+		name:          "empty_jaeger_empty_otlp_stdout_disabled",
+		jaeger:        strPtr(""),
+		otlp:          strPtr(""),
+		stdout:        boolPtr(false),
+		expectError:   true,
+		errorContains: "at least one tracing exporter (jaeger, otlp, or stdout) must be configured",
+	},
+	{
+		name:        "configured_jaeger_empty_otlp_stdout_disabled",
+		jaeger:      strPtr("http://localhost:14268/api/traces"),
+		otlp:        strPtr(""),
+		stdout:      boolPtr(false),
+		expectError: false,
+	},
+	{
+		name:        "empty_jaeger_configured_otlp_stdout_disabled",
+		jaeger:      strPtr(""),
+		otlp:        strPtr("localhost:4317"),
+		stdout:      boolPtr(false),
+		expectError: false,
+	},
+	{
+		name:          "nil_jaeger_nil_otlp_stdout_disabled",
+		jaeger:        nil,
+		otlp:          nil,
+		stdout:        boolPtr(false),
+		expectError:   true,
+		errorContains: "at least one tracing exporter (jaeger, otlp, or stdout) must be configured",
+	},
+	{
+		name:        "nil_jaeger_nil_otlp_stdout_enabled",
+		jaeger:      nil,
+		otlp:        nil,
+		stdout:      boolPtr(true),
+		expectError: false,
+	},
+}
+
 func TestValidateTracingExporters(t *testing.T) {
-	boolPtr := func(v bool) *bool { return &v }
-	strPtr := func(v string) *string { return &v }
-
-	tests := []struct {
-		name          string
-		jaeger        *string
-		otlp          *string
-		stdout        *bool
-		expectError   bool
-		errorContains string
-	}{
-		{
-			name:        "empty_jaeger_empty_otlp_stdout_enabled",
-			jaeger:      strPtr(""),
-			otlp:        strPtr(""),
-			stdout:      boolPtr(true),
-			expectError: false,
-		},
-		{
-			name:          "empty_jaeger_empty_otlp_stdout_disabled",
-			jaeger:        strPtr(""),
-			otlp:          strPtr(""),
-			stdout:        boolPtr(false),
-			expectError:   true,
-			errorContains: "at least one tracing exporter (jaeger, otlp, or stdout) must be configured",
-		},
-		{
-			name:        "configured_jaeger_empty_otlp_stdout_disabled",
-			jaeger:      strPtr("http://localhost:14268/api/traces"),
-			otlp:        strPtr(""),
-			stdout:      boolPtr(false),
-			expectError: false,
-		},
-		{
-			name:        "empty_jaeger_configured_otlp_stdout_disabled",
-			jaeger:      strPtr(""),
-			otlp:        strPtr("localhost:4317"),
-			stdout:      boolPtr(false),
-			expectError: false,
-		},
-		{
-			name:          "nil_jaeger_nil_otlp_stdout_disabled",
-			jaeger:        nil,
-			otlp:          nil,
-			stdout:        boolPtr(false),
-			expectError:   true,
-			errorContains: "at least one tracing exporter (jaeger, otlp, or stdout) must be configured",
-		},
-		{
-			name:        "nil_jaeger_nil_otlp_stdout_enabled",
-			jaeger:      nil,
-			otlp:        nil,
-			stdout:      boolPtr(true),
-			expectError: false,
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range validateTracingExportersTests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &config.Config{
 				Port:               4466,
