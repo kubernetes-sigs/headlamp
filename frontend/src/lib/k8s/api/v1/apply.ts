@@ -90,6 +90,13 @@ export async function apply<T extends KubeObjectInterface>(
     // Preserve the resourceVersion if its an update request
     bodyToApply.metadata.resourceVersion = resourceVersion;
     // We had a conflict. Try a PUT
-    return apiEndpoint.put(bodyToApply, queryParams, cluster!) as Promise<T>;
+    try {
+      return (await apiEndpoint.put(bodyToApply, queryParams, cluster!)) as T;
+    } catch (putErr) {
+      // A 403 on create followed by a 404 on update means the resource doesn't
+      // exist and we may not create it: the create error says why, the 404 doesn't.
+      if (errorCode === 403 && (putErr as ApiError).status === 404) throw err;
+      throw putErr;
+    }
   }
 }
