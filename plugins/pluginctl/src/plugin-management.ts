@@ -1301,6 +1301,85 @@ export function listStagedPluginBundleNames(destinationFolder: string): string[]
   return [...bundleNames];
 }
 
+function readPluginPackageName(bundlePath: string): string | undefined {
+  try {
+    const packageJsonPath = path.join(bundlePath, 'package.json');
+    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as { name?: unknown }).name === 'string' &&
+      (parsed as { name: string }).name.trim() !== ''
+    ) {
+      return (parsed as { name: string }).name;
+    }
+  } catch {
+    // Missing or unreadable package.json falls back to folder-name matching.
+  }
+  return undefined;
+}
+
+function hasStagedPluginEntries(destinationFolder: string, bundleName: string): boolean {
+  const operations = ['install', 'update'] as const;
+  return operations.some(operation => {
+    const stagingRoot = path.join(
+      destinationFolder,
+      operation === 'install' ? '.headlamp-plugin-installs' : '.headlamp-plugin-updates'
+    );
+    return readStagingEntries(stagingRoot)
+      .map(parseStagedPluginEntry)
+      .some(entry => entry?.bundleName === bundleName && entry.operation === operation);
+  });
+}
+
+function stagedBundleMatchesPluginName(
+  destinationFolder: string,
+  bundleName: string,
+  pluginName: string
+): boolean {
+  if (bundleName === pluginName) {
+    return true;
+  }
+  if (readPluginPackageName(path.join(destinationFolder, bundleName)) === pluginName) {
+    return true;
+  }
+  const operations = ['install', 'update'] as const;
+  for (const operation of operations) {
+    const stagingRoot = path.join(
+      destinationFolder,
+      operation === 'install' ? '.headlamp-plugin-installs' : '.headlamp-plugin-updates'
+    );
+    const matchingDirectories = readStagingEntries(stagingRoot)
+      .map(parseStagedPluginEntry)
+      .filter(
+        (entry): entry is StagedPluginEntry =>
+          entry?.bundleName === bundleName &&
+          entry.operation === operation &&
+          (entry.kind === 'backup' || entry.kind === 'ready' || entry.kind === 'incoming')
+      );
+    for (const entry of matchingDirectories) {
+      if (readPluginPackageName(path.join(stagingRoot, entry.name)) === pluginName) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function resolveStagedPluginFolder(destinationFolder: string, pluginName: string): string {
+  const matches = listStagedPluginBundleNames(destinationFolder).filter(bundleName =>
+    stagedBundleMatchesPluginName(destinationFolder, bundleName, pluginName)
+  );
+  if (matches.length > 1) {
+    throw new Error(`Multiple staged plugins match ${pluginName}`);
+  }
+  if (matches.length === 0) {
+    throw new Error('Plugin not found');
+  }
+  return matches[0];
+}
+
 function reconcileAndRemovePluginBundle(
   bundlePath: string,
   beforeRemove?: (folderName: string) => void
@@ -2138,18 +2217,32 @@ export class PluginManager {
         throw new Error('InstalledPlugins not found');
       }
       const plugin = installedPlugins.find(p => p.pluginName === name);
-      if (!plugin) {
-        throw new Error('Plugin not found');
-      }
+      const resolvedFromStaging = !plugin;
+      const folderName = plugin ? plugin.folderName : resolveStagedPluginFolder(folder, name);
 
-      const pluginDir = path.join(folder, plugin.folderName);
+      const pluginDir = path.join(folder, folderName);
       if (activePluginLifecycleLocks.has(pluginLifecycleKey(pluginDir))) {
         throw new Error('Plugin lifecycle operation in progress');
       }
       const releaseLifecycleLock = acquireDiskPluginLifecycleLockSync(pluginDir);
       try {
         if (!checkValidPluginFolder(pluginDir)) {
-          throw new Error('Invalid plugin folder');
+          if (!hasStagedPluginEntries(folder, folderName)) {
+            throw new Error('Invalid plugin folder');
+          }
+          recoverPluginStaging(pluginDir, path.join(folder, '.headlamp-plugin-updates'), 'update');
+          recoverPluginStaging(pluginDir, path.join(folder, '.headlamp-plugin-installs'), 'install');
+          if (fs.existsSync(pluginDir)) {
+            if (!checkValidPluginFolder(pluginDir)) {
+              throw new Error('Invalid plugin folder');
+            }
+            if (resolvedFromStaging) {
+              const recoveredName = readPluginPackageName(pluginDir) ?? folderName;
+              if (recoveredName !== name) {
+                throw new Error('Plugin not found');
+              }
+            }
+          }
         }
         reconcileAndRemovePluginBundle(pluginDir, beforeRemove);
       } finally {
