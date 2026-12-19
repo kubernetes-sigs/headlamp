@@ -326,7 +326,7 @@ describe('desktop build runner recovery', () => {
   }
 
   it('reruns the unassigned job once, ignores stale status and keeps the original build ID', async t => {
-    const { posts, reads, state } = monitor(t, [1, 1, 2]);
+    const { posts, reads, state } = monitor(t, [1, 1, 1, 2]);
     state.successAttempt = 2;
     const ready: number[] = [];
     await waitForWorkflows([build], async succeeded => {
@@ -339,9 +339,17 @@ describe('desktop build runner recovery', () => {
   });
 
   it('stops after two retries and inspects the new attempt, not the old job', async t => {
-    const { posts } = monitor(t, [1, 2, 3]);
+    const { posts } = monitor(t, [1, 1, 2, 2, 3]);
     await assert.rejects(waitForWorkflows([build]), /Mac finished with failure/);
     assert.deepEqual(posts, ['actions/jobs/101/rerun', 'actions/jobs/102/rerun']);
+  });
+
+  it('does not rerun a newer attempt that started while reading runner diagnostics', async t => {
+    const { posts, state } = monitor(t, [1, 2, 2]);
+    state.secondFailure = true;
+    state.successAttempt = 2;
+    await waitForWorkflows([build]);
+    assert.deepEqual(posts, []);
   });
 
   it('does not retry general failures, cancellations, mixed diagnostics or non-build workflows', async t => {

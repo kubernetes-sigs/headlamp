@@ -279,7 +279,9 @@ explicitly reports that it could not acquire a hosted runner for a desktop
 build job, `prepare` requests up to **two reruns** (three attempts total)
 under the same run ID and commit. Every failed job must have run zero
 steps and have the matching failure annotation. The token needs read
-access to Checks for this diagnosis. Queue delays, cancelled workflows,
+access to Checks for this diagnosis. If another attempt has started
+while the CLI was checking annotations, it monitors that attempt instead
+of requesting a second rerun. Queue delays, cancelled workflows,
 build or signing failures, and unavailable diagnostics do not qualify.
 Draft creation, uploads and publication are never rerun automatically.
 If monitoring stops, check the printed run URLs before starting another build.

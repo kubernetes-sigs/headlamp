@@ -1203,6 +1203,15 @@ async function retryUnassignedBuild(
     )) return;
   }
 
+  // A maintainer may have started another attempt while we inspected the previous jobs.
+  const { data: current } = await octokit.actions.getWorkflowRun({ ...repo, run_id: run.runId });
+  if (current.id !== run.runId || current.head_sha !== run.build.sha || !current.run_attempt) return;
+  if (current.run_attempt > attempt) {
+    console.log(`${run.name} already has a newer attempt. Monitoring ${run.url}`);
+    return attempt;
+  }
+  if (current.run_attempt !== attempt || current.status !== 'completed' || current.conclusion !== 'failure') return;
+
   // Rerun in place so the commit, run ID and successful matrix siblings are preserved.
   const request = { signal: AbortSignal.timeout(30000) };
   if (failed.length === 1) {
