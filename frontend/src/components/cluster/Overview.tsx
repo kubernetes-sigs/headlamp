@@ -22,12 +22,9 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import Event from '../../lib/k8s/event';
-import Node from '../../lib/k8s/node';
-import Pod from '../../lib/k8s/pod';
 import { useFilterFunc } from '../../lib/util';
 import { useNamespaces } from '../../redux/filterSlice';
 import { useTypedSelector } from '../../redux/hooks';
-import { OverviewChart } from '../../redux/overviewChartsSlice';
 import EventsLifetimeInfo from '../common/EventsLifetimeInfo';
 import { DateLabel } from '../common/Label';
 import { StatusLabel } from '../common/Label';
@@ -37,64 +34,15 @@ import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
 import ShowHideLabel from '../common/ShowHideLabel';
 import { LightTooltip } from '../common/Tooltip';
-import {
-  CpuCircularChart,
-  MemoryCircularChart,
-  NodesStatusCircleChart,
-  PodsStatusCircleChart,
-} from './Charts';
 import { ClusterGroupErrorMessage } from './ClusterGroupErrorMessage';
+import { useClusterCharts } from './useClusterCharts';
 
 const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
 
 export default function Overview() {
   const { t } = useTranslation(['translation']);
-  // The overview only needs periodic snapshots for aggregate charts. Avoid long-lived
-  // watches here because large clusters can stream enough events to exhaust the tab.
-  const podsQuery = Pod.useList({ refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS });
-  const [pods] = podsQuery;
-  const [nodes] = Node.useList({ refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS });
-  const [nodeMetrics, metricsError] = Node.useMetrics();
+  const { defaultCharts, metricsError } = useClusterCharts();
   const chartProcessors = useTypedSelector(state => state.overviewCharts.processors);
-
-  const noPermissions = metricsError?.status === 403;
-  const noMetrics = metricsError !== null && !noPermissions;
-
-  // Process the default charts through any registered processors
-  const defaultCharts: OverviewChart[] = [
-    {
-      id: 'cpu',
-      component: () => (
-        <CpuCircularChart
-          items={nodes}
-          itemsMetrics={nodeMetrics}
-          noMetrics={noMetrics}
-          metricsError={metricsError}
-        />
-      ),
-    },
-    {
-      id: 'memory',
-      component: () => (
-        <MemoryCircularChart
-          items={nodes}
-          itemsMetrics={nodeMetrics}
-          noMetrics={noMetrics}
-          metricsError={metricsError}
-        />
-      ),
-    },
-    {
-      id: 'pods',
-      component: () => <PodsStatusCircleChart items={pods} />,
-    },
-    {
-      id: 'nodes',
-      component: () => (
-        <NodesStatusCircleChart items={nodes} pods={pods} podsLoaded={podsQuery.isSuccess} />
-      ),
-    },
-  ];
   const charts = chartProcessors.reduce(
     (currentCharts, p) => p.processor(currentCharts),
     defaultCharts
@@ -103,7 +51,7 @@ export default function Overview() {
   return (
     <PageGrid>
       <SectionBox title={t('translation|Overview')} py={2} mt={[4, 0, 0]}>
-        {noPermissions ? (
+        {metricsError?.status === 403 ? (
           <ClusterGroupErrorMessage errors={[metricsError]} />
         ) : (
           <Grid container justifyContent="flex-start" alignItems="stretch" spacing={4}>
