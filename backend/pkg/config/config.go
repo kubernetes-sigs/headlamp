@@ -284,15 +284,17 @@ func (c *Config) Validate() error {
 			return errors.New("service-name is required when tracing is enabled")
 		}
 
-		if (c.JaegerEndpoint != nil && *c.JaegerEndpoint == "") &&
-			(c.OTLPEndpoint != nil && *c.OTLPEndpoint == "") &&
-			(c.StdoutTraceEnabled != nil && *c.StdoutTraceEnabled) {
-			return errors.New("at least one tracing exporter (jaeger, otlp, or stdout) must be configured")
-		}
-
 		if (c.UseOTLPHTTP != nil && *c.UseOTLPHTTP) &&
 			(c.OTLPEndpoint == nil || *c.OTLPEndpoint == "") {
 			return errors.New("otlp-endpoint must be configured when use-otlp-http is enabled")
+		}
+
+		hasJaeger := c.JaegerEndpoint != nil && *c.JaegerEndpoint != ""
+		hasOTLP := c.OTLPEndpoint != nil && *c.OTLPEndpoint != ""
+		hasStdout := c.StdoutTraceEnabled != nil && *c.StdoutTraceEnabled
+
+		if !hasJaeger && !hasOTLP && !hasStdout {
+			return errors.New("at least one tracing exporter (jaeger, otlp, or stdout) must be configured")
 		}
 	}
 
