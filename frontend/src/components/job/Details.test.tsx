@@ -198,6 +198,46 @@ describe('JobDetails', () => {
     expect(getDeadlineRow(fakeJob).hide).toBe(true);
   });
 
+  it('shows TTL After Finished when ttlSecondsAfterFinished is 0 and hides it when undefined', () => {
+    const jobWithZeroTTL: any = {
+      ...fakeJob,
+      spec: { ...fakeJob.spec, ttlSecondsAfterFinished: 0 },
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const getTTLRow = (item: any) =>
+      mockDetailsGrid.mock.calls[0][0]
+        .extraInfo(item)
+        .find((f: any) => f.name === 'TTL After Finished');
+
+    expect(getTTLRow(jobWithZeroTTL)).toMatchObject({ value: '0s', hide: false });
+    expect(getTTLRow(fakeJob)).toMatchObject({ value: undefined, hide: true });
+  });
+
+  it('hides Active Deadline and TTL After Finished without throwing when spec is undefined', () => {
+    const jobWithoutSpec: any = {
+      ...fakeJob,
+      spec: undefined,
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const extraInfo = mockDetailsGrid.mock.calls[0][0].extraInfo(jobWithoutSpec);
+    const row = (name: string) => extraInfo.find((f: any) => f.name === name);
+
+    expect(row('Active Deadline')).toMatchObject({ value: undefined, hide: true });
+    expect(row('TTL After Finished')).toMatchObject({ value: undefined, hide: true });
+  });
+
   it('provides onResourceUpdate to DetailsGrid for tracking workload changes', () => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
