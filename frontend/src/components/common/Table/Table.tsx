@@ -1221,6 +1221,21 @@ export default function Table<RowItem extends Record<string, any>>({
                 />
               )
             )}
+            {noSearchResults && (
+              <StyledRow>
+                <TableCell
+                  colSpan={headerGroups[0]?.headers?.length || 1}
+                  sx={{
+                    gridColumn: '1 / -1',
+                    p: 0,
+                    borderBottom: '1px solid',
+                    borderColor: theme.palette.tables.head.borderColor,
+                  }}
+                >
+                  <Empty>{t('No results found')}</Empty>
+                </TableCell>
+              </StyledRow>
+            )}
           </StyledBody>
         </MuiTable>
         {(!hideEmptyBottomToolbar ||

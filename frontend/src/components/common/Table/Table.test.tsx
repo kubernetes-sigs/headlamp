@@ -801,6 +801,38 @@ describe('Table states and options', () => {
     expect(screen.getByRole('status')).toHaveTextContent('No results found');
   });
 
+  it('renders a visible empty-state row when filtering leaves no rows', () => {
+    tableMocks.forceNoRows = true;
+    renderTable();
+
+    const tbody = screen.getByRole('table').querySelector('tbody');
+    expect(tbody).not.toBeNull();
+    const cell = tbody!.querySelector('td');
+    expect(cell).not.toBeNull();
+    expect(cell).toHaveTextContent('No results found');
+    expect(cell).toBeVisible();
+    expect(cell).toHaveAttribute('colspan', '1');
+    expect(getComputedStyle(cell!).gridColumn.replace(/\s+/g, '')).toBe('1/-1');
+    expect(getComputedStyle(cell!).borderBottomWidth).toBe('1px');
+    expect(getComputedStyle(cell!).borderBottomStyle).toBe('solid');
+  });
+
+  it('renders a visible empty-state row when filterFunction excludes all rows', () => {
+    renderTable({ filterFunction: () => false });
+
+    const tbody = screen.getByRole('table').querySelector('tbody');
+    expect(tbody).not.toBeNull();
+    expect(tbody).toHaveTextContent('No results found');
+  });
+
+  it('does not render the empty-state row when rows are present', () => {
+    renderTable();
+
+    const tbody = screen.getByRole('table').querySelector('tbody');
+    expect(tbody).not.toBeNull();
+    expect(tbody).not.toHaveTextContent('No results found');
+  });
+
   it('updates pagination and stores a changed page size', async () => {
     renderTable();
 
