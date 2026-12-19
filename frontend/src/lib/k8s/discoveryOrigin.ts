@@ -72,6 +72,7 @@ export function usesDiscoveryServerContext(clusterName: string) {
 /** Discard the old cluster's cached resources when a visible name changes routes. */
 export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void) {
   let previous = store.getState().config;
+  let stopped = false;
   const pendingLookups = new Map<string, Promise<string | null>>();
 
   function canUseBrowserRoute(name: string, config: ConfigState) {
@@ -93,11 +94,13 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     const lookup = findKubeconfigByClusterName(name, undefined, true);
     pendingLookups.set(name, lookup);
     const finishLookup = (browserRoutePossible: boolean) => {
-      if (pendingLookups.get(name) !== lookup) return;
+      if (stopped || pendingLookups.get(name) !== lookup) return;
       pendingLookups.delete(name);
+      const currentConfig = store.getState().config;
       if (
         browserRoutePossible &&
-        canUseBrowserAfter === canUseBrowserRoute(name, store.getState().config)
+        has(selectVisibleClusters(currentConfig), [name]) &&
+        canUseBrowserAfter === canUseBrowserRoute(name, currentConfig)
       ) {
         onChange(name);
       }
@@ -105,7 +108,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     void lookup.then(
       kubeconfig => finishLookup(kubeconfig !== null),
       error => {
-        if (pendingLookups.get(name) !== lookup) return;
+        if (stopped || pendingLookups.get(name) !== lookup) return;
         console.error('Could not check the browser route for cluster', name, error);
         // A failed read cannot rule out resources cached from a browser connection.
         finishLookup(true);
@@ -125,14 +128,28 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     // Changing dynamic mode can switch ordinary browser connections as well as discovery origins.
     const names = modeChanged ? Object.keys(previousClusters) : new Set([...before, ...after]);
     for (const name of names) {
+      if (stopped) return;
       if (!has(previousClusters, [name])) continue;
       const wasBrowserEligible = canUseBrowserRoute(name, previousConfig);
       const isBrowserEligible = canUseBrowserRoute(name, config);
       if (wasBrowserEligible === isBrowserEligible) continue;
-      checkBrowserRoute(name, wasBrowserEligible ? previousConfig : config, isBrowserEligible);
+      const currentConfig = store.getState().config;
+      if (
+        currentConfig !== config &&
+        (!has(selectVisibleClusters(currentConfig), [name]) ||
+          isBrowserEligible !== canUseBrowserRoute(name, currentConfig))
+      ) {
+        continue;
+      }
+      checkBrowserRoute(
+        name,
+        wasBrowserEligible ? previousConfig : currentConfig,
+        isBrowserEligible
+      );
     }
   });
   return () => {
+    stopped = true;
     unsubscribe();
     pendingLookups.clear();
   };
@@ -140,10 +157,20 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
 
 export const HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL = 'headlamp.server-context.k8s.io';
 
-export function getRequestKubeconfig(clusterName: string): Promise<string | null> {
-  return usesDiscoveryServerContext(clusterName)
-    ? Promise.resolve(null)
-    : findKubeconfigByClusterName(clusterName);
+export async function getRequestKubeconfig(clusterName: string): Promise<string | null> {
+  if (usesDiscoveryServerContext(clusterName)) {
+    return null;
+  }
+  let kubeconfig: string | null;
+  try {
+    kubeconfig = await findKubeconfigByClusterName(clusterName);
+  } catch (error) {
+    if (usesDiscoveryServerContext(clusterName)) {
+      return null;
+    }
+    throw error;
+  }
+  return usesDiscoveryServerContext(clusterName) ? null : kubeconfig;
 }
 
 export async function getClusterWebSocketProtocol(
@@ -153,7 +180,15 @@ export async function getClusterWebSocketProtocol(
   if (usesDiscoveryServerContext(clusterName)) {
     return HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL;
   }
-  const kubeconfig = await findKubeconfigByClusterName(clusterName);
+  let kubeconfig: string | null;
+  try {
+    kubeconfig = await findKubeconfigByClusterName(clusterName);
+  } catch (error) {
+    if (usesDiscoveryServerContext(clusterName)) {
+      return HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL;
+    }
+    throw error;
+  }
   if (usesDiscoveryServerContext(clusterName)) {
     return HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL;
   }
