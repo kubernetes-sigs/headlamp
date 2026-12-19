@@ -51,6 +51,20 @@ it('verifies a pinned release by ID without falling back to a different release'
   assert.equal(await getRelease('1.2.3-rc.2', '42'), null);
 });
 
+it('refuses ambiguous tags even if one release has the expected display name', async t => {
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'test';
+  t.after(() => {
+    if (token === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = token;
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json([
+    { id: 40, name: '1.2.3', tag_name: 'v1.2.3', draft: true },
+    { id: 41, name: 'other', tag_name: 'v1.2.3', draft: true }
+  ]));
+  await assert.rejects(getRelease('1.2.3'), /Multiple releases.*v1\.2\.3/);
+});
+
 describe('evaluateReleaseTag', () => {
   it('accepts a verified tag', () => {
     const result = evaluateReleaseTag('1.0.0', { verified: true, reason: 'valid' }, false);

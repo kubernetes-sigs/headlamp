@@ -669,15 +669,17 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertIn("Expected one uploaded checksum manifest", result.stdout)
         self.assertFalse((self.root / "temp-checksums/checksums.txt").exists())
 
-    def test_uploads_and_publication_share_the_same_release_queue(self):
+    def test_draft_creation_uploads_and_publication_share_the_same_release_queue(self):
         queues = json.loads(subprocess.check_output([
             "ruby", "-ryaml", "-rjson", "-e",
-            'upload, publish = ARGV.map { |file| YAML.safe_load_file(file) }; '
-            'puts JSON.generate([upload.dig("jobs", "publish", "concurrency"), '
+            'draft, upload, publish = ARGV.map { |file| YAML.safe_load_file(file) }; '
+            'puts JSON.generate([draft["concurrency"], upload.dig("jobs", "publish", "concurrency"), '
             'publish["concurrency"], publish.dig("jobs", "publish", "concurrency")])',
-            str(WORKFLOWS / "push-release-assets.yml"), str(WORKFLOWS / "publish-release.yml")
+            str(WORKFLOWS / "draft-release.yml"), str(WORKFLOWS / "push-release-assets.yml"),
+            str(WORKFLOWS / "publish-release.yml")
         ], text=True))
-        upload, release, publication = queues
+        draft, upload, release, publication = queues
+        self.assertEqual(draft, {"group": "release-assets-${{ inputs.releaseName }}", "queue": "max"})
         self.assertEqual(upload, {"group": "release-assets-${{ inputs.release_name }}", "queue": "max"})
         self.assertEqual(release, upload)
         self.assertEqual(publication["queue"], "max")

@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Keep the collision check and creation together with other writes to this version.
+concurrency:
+  group: release-assets-${{ inputs.releaseName }}
+  queue: max
+
 jobs:
   build:
     permissions:

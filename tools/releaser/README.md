@@ -342,9 +342,9 @@ use that tagged commit, even if the release branch has moved or been deleted.
 
 After confirming and pushing the tag, the CLI starts **Publish Headlamp
 release** on `main` and waits for the run. This workflow must be installed
-on `main` before using the command. It shares the upload queue for that
-version and serializes publication across versions. Inside the queue it
-rechecks the draft ID, verified asset metadata, signed contents and tag
+on `main` before using the command. Draft creation, uploads and publication
+share one queue per version. Publication is also serialized across versions.
+The publisher rechecks the draft ID, verified asset metadata, signed contents and tag
 before deciding whether the release should become GitHub's latest.
 
 Stopping the CLI does not cancel a queued publication. Inspect the printed

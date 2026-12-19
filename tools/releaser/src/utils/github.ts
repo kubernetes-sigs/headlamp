@@ -170,22 +170,15 @@ export async function getRelease(version: string, releaseId?: string): Promise<G
     per_page: 100
   });
 
-  // First try to find by tag name (v{version})
   const tagName = `v${version}`;
-  let release = releases.find(rel => rel.tag_name === tagName);
-
-  // If not found by tag, try to find by name
-  if (!release) {
-    release = releases.find(
-      rel =>
-        rel.name === version ||
-        (rel.name === `headlamp-${version}` &&
-          rel.draft &&
-          (!rel.tag_name || rel.tag_name === `v${version}`))
-    );
+  const tagged = releases.filter(rel => rel.tag_name === tagName);
+  const matches = tagged.length ? tagged : releases.filter(rel =>
+    rel.name === version || (rel.name === `headlamp-${version}` && rel.draft && !rel.tag_name)
+  );
+  if (matches.length > 1) {
+    throw new Error(`Multiple releases on ${repository()} match ${tagName}. Refusing to choose one.`);
   }
-
-  return release || null;
+  return matches[0] ?? null;
 }
 
 /** Canonical desktop filenames shared by incoming build validation and draft readiness. */
