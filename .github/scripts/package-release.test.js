@@ -224,6 +224,7 @@ test('creates a stable draft for pluginctl with prerelease=false', async t => {
   const f = await createFixture(t, 'pluginctl', '0.3.0');
   const result = await f.publish();
   assert.equal(result.tag, 'pluginctl-0.3.0');
+  assert.ok(f.state.calls.some(call => call.args.includes('name=headlamp-pluginctl 0.3.0')));
   assert.equal(result.archive, 'headlamp-k8s-pluginctl-0.3.0.tgz');
   assert.equal(f.state.releases[0].draft, true);
   assert.equal(f.state.releases[0].prerelease, false);

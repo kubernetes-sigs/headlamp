@@ -16,6 +16,7 @@
 
 import chalk from 'chalk';
 import { getLatestAppRuns } from '../utils/github.js';
+import { repository } from '../utils/repository.js';
 
 interface GetAppRunsOptions {
   latest?: number;
@@ -115,7 +116,7 @@ export async function getAppRuns(options: GetAppRunsOptions): Promise<void> {
 
     console.log('\n' + chalk.dim('─'.repeat(60)));
     console.log(chalk.blue('\nView all runs at:'));
-    console.log(chalk.cyan('https://github.com/kubernetes-sigs/headlamp/actions'));
+    console.log(chalk.cyan(`https://github.com/${repository()}/actions`));
   } catch (error) {
     if (output === 'json') {
       console.error(JSON.stringify({ error: String(error) }, null, 2));

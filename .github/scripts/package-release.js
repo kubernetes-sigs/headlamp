@@ -87,6 +87,8 @@ function parseReleaseInfo(pkgKey, manifest, lock) {
   }
   return {
     pkg: pkgKey,
+    // Older desktop clients try to parse every other display name as an app version.
+    releaseTitle: `${pkgKey === 'pluginctl' ? 'headlamp-pluginctl' : pkgKey} ${manifest.version}`,
     directory: spec.directory,
     packageName: manifest.name,
     version: manifest.version,
@@ -318,7 +320,7 @@ async function publishRelease(
       '-f',
       `target_commitish=${source}`,
       '-f',
-      `name=${info.pkg} ${info.version}`,
+      `name=${info.releaseTitle}`,
       '-F',
       'draft=true',
       '-F',

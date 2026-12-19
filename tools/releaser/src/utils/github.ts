@@ -15,14 +15,13 @@
  */
 
 import { Octokit } from '@octokit/rest';
+import childProcess from 'node:child_process';
+import timers from 'node:timers/promises';
 import chalk from 'chalk';
 import * as semver from 'semver';
-
-const OWNER = 'kubernetes-sigs';
-const REPO = 'headlamp';
+import { isPractice, OWNER, REPO, repository } from './repository.js';
 
 // Constants
-const MAX_PAGES_TO_CHECK = 5;
 const REQUEST_TIMEOUT_MS = 10000;
 
 /**
@@ -49,14 +48,17 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise
 interface ReleaseAsset {
   id: number;
   name: string;
+  digest?: string | null;
   size: number;
   browser_download_url: string;
   state: string;
   content_type: string;
 }
 
-interface GitHubRelease {
+/** Release metadata and the attached assets at the time of verification. */
+export interface GitHubRelease {
   id: number;
+  html_url: string;
   name: string | null;
   tag_name: string;
   draft: boolean;
@@ -64,6 +66,38 @@ interface GitHubRelease {
   created_at: string;
   published_at: string | null;
   assets: ReleaseAsset[];
+}
+
+function transientFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const status = 'status' in error ? error.status : undefined;
+  return error.name === 'TimeoutError' || status === 408 || status === 429 ||
+    (typeof status === 'number' && status >= 500 && status < 600);
+}
+
+/** Bound the wait, but never retry sooner than the server's rate-limit instructions. */
+function retryDelay(error: unknown, attempt: number, runLookup: boolean): number | undefined {
+  if (attempt >= 3 || !(error instanceof Error)) return;
+  const status = 'status' in error ? error.status : undefined;
+  const response = 'response' in error ? error.response : undefined;
+  const headers = response && typeof response === 'object' && 'headers' in response ? response.headers : undefined;
+  let delay = 1000 * 2 ** attempt;
+  let limited = false;
+  if (headers && typeof headers === 'object') {
+    if ('retry-after' in headers) {
+      const value = String(headers['retry-after']);
+      const wait = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+      delay = Math.max(delay, wait);
+      limited = true;
+    }
+    if ('x-ratelimit-remaining' in headers && headers['x-ratelimit-remaining'] === '0' &&
+        'x-ratelimit-reset' in headers) {
+      delay = Math.max(delay, Number(headers['x-ratelimit-reset']) * 1000 - Date.now() + 1000);
+      limited = true;
+    }
+  }
+  if (!transientFailure(error) && !(status === 404 && runLookup) && !(status === 403 && limited)) return;
+  if (Number.isFinite(delay) && delay <= 60000) return delay;
 }
 
 export function getOctokit(): Octokit {
@@ -74,64 +108,156 @@ export function getOctokit(): Octokit {
     process.exit(1);
   }
 
-  return new Octokit({
-    auth: token
+  const octokit = new Octokit({ auth: token });
+  octokit.hook.wrap('request', async (request, options) => {
+    // Octokit's inner hooks are already bound to this options object.
+    if (options.method !== 'GET') {
+      options.request = { ...options.request, redirect: 'error' };
+      return request(options);
+    }
+    const runLookup = options.url.includes('/actions/runs/');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        options.request = { ...options.request, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
+        return await request(options);
+      } catch (error) {
+        const delay = retryDelay(error, attempt, runLookup);
+        if (delay === undefined) throw error;
+        console.warn(chalk.yellow(`Retrying GitHub GET ${options.url} in ${delay}ms.`));
+        await timers.setTimeout(delay);
+      }
+    }
   });
+  return octokit;
 }
 
-export async function getRelease(version: string): Promise<GitHubRelease | null> {
-  const octokit = getOctokit();
-  const { data: releases } = await octokit.repos.listReleases({
-    owner: OWNER,
-    repo: REPO
-  });
-
-  // First try to find by tag name (v{version})
-  const tagName = `v${version}`;
-  let release = releases.find(rel => rel.tag_name === tagName);
-
-  // If not found by tag, try to find by name
-  if (!release) {
-    release = releases.find(rel => rel.name === version);
+/** Stop before pushing a branch or tag to a fork that cannot run the queued publisher. */
+export async function requirePracticePublisher(): Promise<void> {
+  if (!isPractice()) return;
+  try {
+    const { data } = await getOctokit().actions.getWorkflow({
+      owner: OWNER, repo: REPO, workflow_id: 'publish-release.yml',
+      request: { redirect: 'error' }
+    });
+    if (data.state === 'active' && data.path === '.github/workflows/publish-release.yml') return;
+  } catch (error) {
+    if (!(error instanceof Error && 'status' in error && error.status === 404)) throw error;
   }
-
-  return release || null;
+  throw new Error(`Install and enable publish-release.yml on ${repository()} main and check token access before practicing.`);
 }
 
+/**
+ * Fetch a pinned upload target by ID or search all release pages for `v<version>`, preferring an exact tag
+ * over a display-name match. Also recognize `headlamp-` prerelease drafts
+ * that have not been tagged yet. Return null when no release matches.
+ */
+export async function getRelease(version: string, releaseId?: string): Promise<GitHubRelease | null> {
+  const octokit = getOctokit();
+  if (releaseId !== undefined) {
+    if (!/^[1-9]\d*$/.test(releaseId) || !Number.isSafeInteger(Number(releaseId))) {
+      throw new Error(`Invalid release ID: ${releaseId}`);
+    }
+    const { data } = await octokit.repos.getRelease({
+      owner: OWNER,
+      repo: REPO,
+      release_id: Number(releaseId)
+    });
+    return data.tag_name === `v${version}` ? data : null;
+  }
+  const releases = await octokit.paginate(octokit.repos.listReleases, {
+    owner: OWNER,
+    repo: REPO,
+    per_page: 100
+  });
+
+  const tagName = `v${version}`;
+  const tagged = releases.filter(rel => rel.tag_name === tagName);
+  const matches = tagged.length ? tagged : releases.filter(rel =>
+    rel.name === version || (rel.name === `headlamp-${version}` && rel.draft && !rel.tag_name)
+  );
+  if (matches.length > 1) {
+    throw new Error(`Multiple releases on ${repository()} match ${tagName}. Refusing to choose one.`);
+  }
+  return matches[0] ?? null;
+}
+
+/** Canonical desktop filenames shared by incoming build validation and draft readiness. */
+export function requiredDesktopAssets(releaseVersion: string): Map<string, 'mac' | 'win' | 'linux'> {
+  return new Map([
+    [`Headlamp-${releaseVersion}-mac-x64.dmg`, 'mac'],
+    [`Headlamp-${releaseVersion}-mac-arm64.dmg`, 'mac'],
+    [`Headlamp-${releaseVersion}-linux-arm64.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-armv7l.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-x64.AppImage`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-arm64.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-armv7l.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-linux-x64.tar.gz`, 'linux'],
+    [`Headlamp-${releaseVersion}-win-x64.exe`, 'win'],
+    [`Headlamp-${releaseVersion}-win-arm64.exe`, 'win'],
+    [`headlamp_${releaseVersion}-1_amd64.deb`, 'linux']
+  ]);
+}
+
+/** Lists the release assets required before an app release can be published. */
+export function requiredReleaseAssetNames(releaseVersion: string): string[] {
+  return [
+    ...requiredDesktopAssets(releaseVersion).keys(),
+    `checksums.txt`,
+    `checksums.txt.sigstore.json`,
+    `headlamp-${releaseVersion}.intoto.jsonl`
+  ];
+}
+
+/** Lists known app release assets that are valid but optional. */
+export function optionalReleaseAssetNames(releaseVersion: string): string[] {
+  if (semver.prerelease(releaseVersion)) return [];
+  return [
+    `Headlamp-${releaseVersion}-win-x64.msi`,
+    `Headlamp-${releaseVersion}-win-arm64.msi`
+  ];
+}
+
+/** Extracts the semver version from a release tag or protected draft name. */
+export function releaseVersionFromRelease(release: GitHubRelease): string | null {
+  const version = release.tag_name?.replace(/^v/, '') || release.name?.replace(/^headlamp-/, '');
+  return version || null;
+}
+
+/** Returns a release name that stable legacy desktop clients ignore for prereleases. */
+export function expectedReleaseName(version: string): string {
+  return version.includes('-') ? `headlamp-${version}` : version;
+}
+
+/** Requires release assets to be completely uploaded and nonempty. */
+export function releaseAssetIsReady(asset: ReleaseAsset): boolean {
+  return asset.state === 'uploaded' && asset.size > 0;
+}
+
+/**
+ * Report missing, optional and unexpected release files. Return true only if
+ * every required name has a completed, nonempty upload. This checks metadata;
+ * publication separately verifies the signed manifest and build provenance.
+ */
 export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Promise<boolean> {
   // Check if we have artifacts for all platforms
-  const releaseVersion = releaseDraft.tag_name?.replace('v', '') || releaseDraft.name;
+  const releaseVersion = releaseVersionFromRelease(releaseDraft);
   if (!releaseVersion) {
     console.error(chalk.red('Error: Release draft does not have a version'));
     return false;
   }
 
-  const requiredAssets = [
-    `Headlamp-${releaseVersion}-mac-x64.dmg`,
-    `Headlamp-${releaseVersion}-mac-arm64.dmg`,
-    `Headlamp-${releaseVersion}-linux-arm64.AppImage`,
-    `Headlamp-${releaseVersion}-linux-armv7l.AppImage`,
-    `Headlamp-${releaseVersion}-linux-x64.AppImage`,
-    `Headlamp-${releaseVersion}-linux-arm64.tar.gz`,
-    `Headlamp-${releaseVersion}-linux-armv7l.tar.gz`,
-    `Headlamp-${releaseVersion}-linux-x64.tar.gz`,
-    `Headlamp-${releaseVersion}-win-x64.exe`,
-    `Headlamp-${releaseVersion}-win-arm64.exe`,
-    `headlamp_${releaseVersion}-1_amd64.deb`,
-    `checksums.txt`,
-    `checksums.txt.sigstore.json`,
-    `headlamp-${releaseVersion}.intoto.jsonl`
-  ];
+  const requiredAssets = requiredReleaseAssetNames(releaseVersion);
 
   // Optional assets: known/expected but not required for a release to be considered ready.
   // Currently the MSI installer is built alongside the win-x64/arm64 .exe installers, but we
   // don't yet require it for every release, so it's tracked here instead of requiredAssets.
-  const optionalAssets = [
-    `Headlamp-${releaseVersion}-win-x64.msi`,
-    `Headlamp-${releaseVersion}-win-arm64.msi`
-  ];
+  const optionalAssets = optionalReleaseAssetNames(releaseVersion);
 
   const assets = releaseDraft.assets || [];
+  if (semver.prerelease(releaseVersion) && assets.some(asset => /\.msi$/i.test(asset.name))) {
+    console.error(chalk.red('Error: Prereleases must not include MSI installers.'));
+    return false;
+  }
   const foundAssets: Record<string, boolean> = {};
   requiredAssets.forEach(asset => {
     foundAssets[asset] = false;
@@ -143,6 +269,9 @@ export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Pro
   const unknownAssets: string[] = [];
 
   assets.forEach((asset: ReleaseAsset) => {
+    if (!releaseAssetIsReady(asset)) {
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(foundAssets, asset.name)) {
       foundAssets[asset.name] = true;
     } else if (Object.prototype.hasOwnProperty.call(foundOptionalAssets, asset.name)) {
@@ -180,38 +309,78 @@ export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Pro
   return allFound;
 }
 
-export async function publishDraftRelease(releaseId: number): Promise<void> {
-  const octokit = getOctokit();
-  await octokit.repos.updateRelease({
-    owner: OWNER,
-    repo: REPO,
-    release_id: releaseId,
-    draft: false
-  });
+/** Builds the fields applied when atomically publishing a release draft. */
+export function releasePublicationFields(
+  version: string,
+  releases: Pick<GitHubRelease, 'draft' | 'prerelease' | 'tag_name'>[]
+): {
+  name: string;
+  tag_name: string;
+  draft: false;
+  prerelease: boolean;
+  make_latest: 'true' | 'false';
+} {
+  const prerelease = Boolean(semver.prerelease(version));
+  const newerStable = releases.some(release =>
+    !release.draft && !release.prerelease &&
+    /^v\d+\.\d+\.\d+$/.test(release.tag_name) &&
+    semver.valid(release.tag_name) && semver.gt(release.tag_name, version)
+  );
+  return {
+    name: expectedReleaseName(version),
+    tag_name: `v${version}`,
+    draft: false,
+    prerelease,
+    make_latest: prerelease || newerStable ? 'false' : 'true'
+  };
 }
 
 /**
- * Associates a tag with a release in GitHub.
- *
- * @param releaseId The ID of the release
- * @param version The version to associate (without 'v' prefix)
+ * Refuse to publish if the draft tag or verified assets changed. Set the
+ * display name, tag, prerelease flag and latest policy in the same request
+ * that publishes the draft, so a concurrent rename cannot expose an RC.
+ * Called inside the publication queue. Return whether to update stable channels.
  */
-export async function associateTagWithRelease(releaseId: number, version: string): Promise<void> {
+export async function publishDraftRelease(release: GitHubRelease, version: string): Promise<boolean> {
   const octokit = getOctokit();
-  const tagName = `v${version}`;
-
+  const { data: current }: { data: GitHubRelease } = await octokit.repos.getRelease({
+    owner: OWNER,
+    repo: REPO,
+    release_id: release.id
+  });
+  const assetsMatch = (candidate: GitHubRelease) =>
+    candidate.assets.length === release.assets.length && release.assets.every(asset => {
+      const latest = candidate.assets.find(other => other.id === asset.id);
+      return latest && releaseAssetIsReady(latest) &&
+        latest.name === asset.name && latest.digest === asset.digest;
+    });
+  if (!current.draft || current.tag_name !== release.tag_name || !assetsMatch(current)) {
+    throw new Error('The draft or its assets changed during verification. Recheck the release.');
+  }
+  const releases = semver.prerelease(version) ? [] : await octokit.paginate(octokit.repos.listReleases, {
+    owner: OWNER, repo: REPO, per_page: 100
+  });
+  const fields = releasePublicationFields(version, releases);
   try {
     await octokit.repos.updateRelease({
-      owner: OWNER,
-      repo: REPO,
-      release_id: releaseId,
-      tag_name: tagName
+      owner: OWNER, repo: REPO, release_id: release.id, ...fields,
+      request: { signal: AbortSignal.timeout(30000) }
     });
   } catch (error) {
-    console.error(chalk.red(`Error associating tag ${tagName} with release:`));
-    console.error(error);
-    throw error;
+    if (!transientFailure(error)) throw error;
+    // Reconcile the write under the publication lock. Never issue a second PATCH.
+    const published = await getRelease(version, String(release.id));
+    if (!published || published.draft || published.name !== fields.name ||
+        published.prerelease !== fields.prerelease || !assetsMatch(published)) {
+      throw error;
+    }
+    if (fields.make_latest === 'true') {
+      const { data: latest } = await octokit.repos.getLatestRelease({ owner: OWNER, repo: REPO });
+      if (latest.id !== release.id) throw error;
+    }
+    console.warn(`Publication response lost. Confirmed v${version} on GitHub without resubmitting.`);
   }
+  return fields.make_latest === 'true';
 }
 
 /** The result of comparing a local file with the copy attached to a release. */
@@ -271,8 +440,10 @@ export interface TagVerification {
  * signed, so they are reported as unverified.
  *
  * @param version The version of the tag (without 'v' prefix)
+ * @param expectedObject When publishing, the exact local tag object pushed to origin.
+ * @throws If the remote ref points to a different object or the lookup fails.
  */
-export async function getTagVerification(version: string): Promise<TagVerification | null> {
+export async function getTagVerification(version: string, expectedObject?: string): Promise<TagVerification | null> {
   const octokit = getOctokit();
   let ref;
   try {
@@ -288,6 +459,9 @@ export async function getTagVerification(version: string): Promise<TagVerificati
     throw error;
   }
 
+  if (expectedObject && ref.object.sha !== expectedObject) {
+    throw new Error(`Remote tag v${version} differs from the tag used to verify the release assets.`);
+  }
   if (ref.object.type !== 'tag') {
     return { verified: false, reason: 'lightweight' };
   }
@@ -387,96 +561,27 @@ export function evaluateReleaseTag(
   };
 }
 
-/**
- * Check if container image exists for the version
- */
+/** Bind a canonical container tag to the signing workflow and the exact tagged commit. */
+export function imageVerificationArgs(tag: string, commit: string): string[] {
+  return [
+    'verify', `ghcr.io/headlamp-k8s/headlamp:${tag}`,
+    '--certificate-identity', `https://github.com/${repository()}/.github/workflows/container-publish.yml@refs/tags/${tag}`,
+    '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com',
+    '--certificate-github-workflow-sha', commit
+  ];
+}
+
+/** Verify the image currently at the canonical tag against the exact release commit. */
 export async function checkContainerImage(version: string): Promise<boolean> {
-  const octokit = getOctokit();
-
-  try {
-    // Alternative approach: try to fetch package info and look for version in metadata
-    try {
-      const { data: packageInfo } = await octokit.rest.packages.getPackageForOrganization({
-        package_type: 'container',
-        package_name: 'headlamp',
-        org: 'headlamp-k8s'
-      });
-
-      // If we can get package info, try to list all versions with pagination
-      let page = 1;
-      const perPage = 100;
-      let foundVersion = false;
-
-      while (page <= MAX_PAGES_TO_CHECK && !foundVersion) { // Limit to MAX_PAGES_TO_CHECK pages to avoid infinite loops
-        try {
-          const { data: versions } = await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-            package_type: 'container',
-            package_name: 'headlamp',
-            org: 'headlamp-k8s',
-            page: page,
-            per_page: perPage,
-            state: 'active'
-          });
-
-          console.log(chalk.blue(`   Checking page ${page}: found ${versions.length} package versions`));
-
-          for (const pkg of versions) {
-            const tags = pkg.metadata?.container?.tags || [];
-            if (tags.includes(`v${version}`) || tags.includes(version)) {
-              console.log(chalk.blue(`   Found matching package with tags: ${tags.join(', ')}`));
-              return true;
-            }
-          }
-
-          if (versions.length < perPage) {
-            // Last page
-            break;
-          }
-          page++;
-        } catch (pageError: any) {
-          console.log(chalk.yellow(`   Note: Error fetching page ${page}: ${pageError?.message || pageError}`));
-          break;
-        }
-      }
-    } catch (packageError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch package info: ${packageError?.message || packageError}`));
-    }
-
-    // Final fallback: try a different API endpoint to get specific version
-    try {
-      // Try to list all versions without pagination limits
-      const { data: allVersions } = await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-        package_type: 'container',
-        package_name: 'headlamp',
-        org: 'headlamp-k8s',
-        per_page: 100
-      });
-
-      console.log(chalk.blue(`   Total package versions found: ${allVersions.length}`));
-
-      // Look more thoroughly through all versions
-      for (const pkg of allVersions) {
-        const tags = pkg.metadata?.container?.tags || [];
-        const name = pkg.name || '';
-
-        if (tags.includes(`v${version}`) || tags.includes(version) || name.includes(version)) {
-          console.log(chalk.blue(`   Found package: name="${name}", tags=[${tags.join(', ')}]`));
-          return true;
-        }
-      }
-    } catch (fallbackError: any) {
-      console.log(chalk.yellow(`   Note: Fallback search failed: ${fallbackError?.message || fallbackError}`));
-    }
-
-    // Manual check suggestion
-    console.log(chalk.yellow(`   Note: Container package v${version} not found via API - check manually at:`));
-    console.log(chalk.yellow(`   https://github.com/orgs/headlamp-k8s/packages/container/headlamp`));
-
-    return false;
-  } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify container image: ${error?.message || error}`));
-    return false;
-  }
+  const tag = `v${version}`;
+  const { data: commit } = await getOctokit().repos.getCommit({
+    owner: OWNER, repo: REPO, ref: `refs/tags/${tag}`
+  });
+  const result = childProcess.spawnSync('cosign', imageVerificationArgs(tag, commit.sha), {
+    stdio: ['ignore', 'ignore', 'inherit'], timeout: 60000
+  });
+  if (result.error) throw result.error;
+  return result.status === 0;
 }
 
 /**
@@ -1027,118 +1132,261 @@ function displayExtendedAssetsResults(results: ExtendedAssetsStatus, version: st
   });
 }
 
-/**
- * Trigger build artifact workflows for specified platform(s)
- *
- * @param gitRef The git ref/branch/tag to build from
- * @param platform The platform to build: 'all', 'windows', 'mac', or 'linux'
- * @returns Array of workflow run information
- */
-export async function triggerBuildWorkflows(
-  gitRef: string,
-  platform: string
-): Promise<Array<{ name: string; runId: number; url: string }>> {
-  const octokit = getOctokit();
+/** Inputs for a release workflow dispatch. */
+export interface ReleaseWorkflowConfig {
+  name: string;
+  workflowId: string;
+  inputs: Record<string, string>;
+}
 
-  interface WorkflowConfig {
-    name: string;
-    workflowId: string;
-    inputs: Record<string, string>;
+export interface ReleaseWorkflowRun {
+  name: string;
+  runId: number;
+  url: string;
+  /** Only independent desktop builds may be retried or fail without stopping other platforms. */
+  build?: { sha: string; workflowId: string };
+}
+
+/** Include the accepted run URL if all status reads fail. */
+async function readWorkflowRun(octokit: Octokit, runId: number) {
+  const url = `https://github.com/${OWNER}/${REPO}/actions/runs/${runId}`;
+  try {
+    const { data } = await octokit.actions.getWorkflowRun({ owner: OWNER, repo: REPO, run_id: runId });
+    return data;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Cannot read ${url}: ${message}. The run may still be active. Check Actions before retrying.`);
+  }
+}
+
+const MAX_BUILD_ATTEMPTS = 3;
+
+/** A capacity notice alone is not evidence that GitHub failed to start the job. */
+async function retryUnassignedBuild(
+  octokit: Octokit,
+  run: ReleaseWorkflowRun,
+  data: Awaited<ReturnType<typeof readWorkflowRun>>
+): Promise<number | undefined> {
+  const attempt = data.run_attempt;
+  if (!run.build || data.conclusion !== 'failure' || data.id !== run.runId ||
+      data.event !== 'workflow_dispatch' || data.path !== `.github/workflows/${run.build.workflowId}` ||
+      !attempt || !Number.isSafeInteger(attempt) || attempt < 1 || attempt >= MAX_BUILD_ATTEMPTS) return;
+
+  const repo = { owner: OWNER, repo: REPO };
+  const jobs = await octokit.paginate(octokit.actions.listJobsForWorkflowRunAttempt, {
+    ...repo, run_id: run.runId, attempt_number: attempt, per_page: 100
+  });
+  const failed = jobs.filter(job => job.conclusion !== 'success' && job.conclusion !== 'skipped');
+  if (!failed.length) return;
+
+  for (const job of failed) {
+    if (!Number.isSafeInteger(job.id) || job.id <= 0 || job.run_id !== run.runId ||
+        job.run_attempt !== attempt || job.head_sha !== run.build.sha ||
+        job.status !== 'completed' || (job.conclusion !== 'cancelled' && job.conclusion !== 'failure') ||
+        job.runner_id || job.runner_name || job.steps?.length !== 0) return;
+
+    const checkId = Number(job.check_run_url?.match(/\/check-runs\/(\d+)$/)?.[1]);
+    if (!Number.isSafeInteger(checkId) || checkId <= 0) return;
+    const annotations = await octokit.paginate(octokit.checks.listAnnotations, {
+      ...repo, check_run_id: checkId, per_page: 100
+    });
+    const errors = annotations.filter(annotation => annotation.annotation_level === 'failure');
+    if (!errors.length || !errors.every(annotation =>
+      /^The job was not acquired by Runner of type hosted even after multiple attempts\.?$/i.test(annotation.message?.trim() ?? '')
+    )) return;
   }
 
-  const workflows: WorkflowConfig[] = [];
+  // A maintainer may have started another attempt while we inspected the previous jobs.
+  const { data: current } = await octokit.actions.getWorkflowRun({ ...repo, run_id: run.runId });
+  if (current.id !== run.runId || current.head_sha !== run.build.sha || !current.run_attempt) return;
+  if (current.run_attempt > attempt) {
+    console.log(`${run.name} already has a newer attempt. Monitoring ${run.url}`);
+    return attempt;
+  }
+  if (current.run_attempt !== attempt || current.status !== 'completed' || current.conclusion !== 'failure') return;
+
+  // Rerun in place so the commit, run ID and successful matrix siblings are preserved.
+  const request = { signal: AbortSignal.timeout(30000) };
+  if (failed.length === 1) {
+    await octokit.actions.reRunJobForWorkflowRun({ ...repo, job_id: failed[0].id, request });
+  } else {
+    await octokit.actions.reRunWorkflowFailedJobs({ ...repo, run_id: run.runId, request });
+  }
+  console.warn(chalk.yellow(
+    `${run.name}: GitHub could not allocate a hosted runner. Requested attempt ${attempt + 1}/${MAX_BUILD_ATTEMPTS}: ${run.url}`
+  ));
+  return attempt;
+}
+
+/** After each poll with new successes, optionally dispatch and watch one dependent run. */
+export async function waitForWorkflows(
+  runs: ReleaseWorkflowRun[],
+  nextRun?: (succeeded: ReadonlySet<number>) => Promise<ReleaseWorkflowRun | undefined>
+): Promise<void> {
+  const octokit = getOctokit();
+  const timeout = 6 * 60 * 60 * 1000;
+  const pending = new Map(runs.map(run => [run, Date.now() + timeout]));
+  const succeeded = new Set<number>();
+  const retried = new Map<number, { attempt: number; stalePolls: number }>();
+  const failures: string[] = [];
+  while (pending.size) {
+    const previous = succeeded.size;
+    for (const [run, deadline] of pending) {
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for ${[...pending.keys()].map(item => item.url).join(', ')}`);
+      }
+      const data = await readWorkflowRun(octokit, run.runId);
+      if (run.build && data.head_sha !== run.build.sha) {
+        throw new Error(`${run.name} no longer matches commit ${run.build.sha}: ${run.url}`);
+      }
+      // GitHub can keep returning the previous completed attempt after accepting a rerun.
+      const last = retried.get(run.runId);
+      if (last && (!data.run_attempt || data.run_attempt <= last.attempt)) {
+        if (++last.stalePolls <= 4) continue;
+        pending.delete(run);
+        const message = `Could not confirm a new ${run.name} attempt. Check Actions before retrying: ${run.url}`;
+        console.warn(chalk.yellow(message));
+        failures.push(message);
+        continue;
+      }
+      if (data.status !== 'completed') continue;
+      if (data.conclusion !== 'success') {
+        let failure = `${run.name} finished with ${data.conclusion}: ${run.url}`;
+        if (!run.build) throw new Error(failure);
+        try {
+          const attempt = await retryUnassignedBuild(octokit, run, data);
+          if (attempt) {
+            retried.set(run.runId, { attempt, stalePolls: 0 });
+            continue;
+          }
+        } catch (error) {
+          if (!(error instanceof Error && 'status' in error)) throw error;
+          failure += `. Could not confirm a safe retry: ${error.message}. Check Actions before retrying manually`;
+        }
+        pending.delete(run);
+        console.warn(chalk.yellow(`${failure}. Continuing with the other platforms.`));
+        failures.push(failure);
+        continue;
+      }
+      pending.delete(run);
+      console.log(chalk.green(`${run.name} succeeded: ${run.url}`));
+      succeeded.add(run.runId);
+    }
+    if (nextRun && succeeded.size > previous) {
+      const next = await nextRun(succeeded);
+      if (next) pending.set(next, Date.now() + timeout);
+    }
+    if (pending.size) {
+      console.log(`Waiting for ${[...pending.keys()].map(run => run.name).join(', ')}...`);
+      await timers.setTimeout(30000);
+    }
+  }
+  if (failures.length) throw new Error(failures.join('\n'));
+}
+
+/**
+ * Select platform workflows and build the ref they run from. Request macOS
+ * notarization only upstream and keep Windows Authenticode signing disabled.
+ */
+export function releaseWorkflowConfigs(
+  gitRef: string,
+  platform: string
+): ReleaseWorkflowConfig[] {
+  const workflows: ReleaseWorkflowConfig[] = [];
 
   if (platform === 'all' || platform === 'windows') {
     workflows.push({
       name: 'Windows',
       workflowId: 'app-artifacts-win.yml',
-      inputs: {
-        buildBranch: gitRef,
-        signBinaries: 'false'
-      }
+      inputs: { buildBranch: gitRef, signBinaries: 'false' }
     });
   }
-
   if (platform === 'all' || platform === 'mac') {
     workflows.push({
       name: 'Mac',
       workflowId: 'app-artifacts-mac.yml',
-      inputs: {
-        buildBranch: gitRef,
-        signBinaries: 'true'
-      }
+      inputs: { buildBranch: gitRef, signBinaries: String(!isPractice()) }
     });
   }
-
   if (platform === 'all' || platform === 'linux') {
     workflows.push({
       name: 'Linux',
       workflowId: 'app-artifacts-linux.yml',
-      inputs: {
-        buildBranch: gitRef
-      }
+      inputs: { buildBranch: gitRef }
     });
   }
+  return workflows;
+}
+
+/** Return the exact run created by GitHub, never a guess based on recent runs. */
+export async function dispatchWorkflow(workflow: ReleaseWorkflowConfig, ref: string): Promise<number> {
+  let details: unknown;
+  try {
+    const response = await getOctokit().request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches', {
+      owner: OWNER,
+      repo: REPO,
+      workflow_id: workflow.workflowId,
+      ref,
+      inputs: workflow.inputs,
+      return_run_details: true,
+      request: { signal: AbortSignal.timeout(30000) }
+    });
+    details = response.data;
+  } catch (error) {
+    if (!transientFailure(error)) throw error;
+    throw new Error(`${workflow.name} may already have started: ${String(error)}. Check Actions before retrying.`);
+  }
+  if (!details || typeof details !== 'object' || !('workflow_run_id' in details) ||
+      typeof details.workflow_run_id !== 'number' || !Number.isSafeInteger(details.workflow_run_id) ||
+      details.workflow_run_id <= 0) {
+    throw new Error(`GitHub did not return the ${workflow.name} run ID. Check Actions before retrying.`);
+  }
+  return details.workflow_run_id;
+}
+
+/**
+ * Verify each dispatch's own run against the requested commit. Concurrent
+ * builds of the same commit cannot be distinguished by their timestamps.
+ *
+ * @param gitRef The git ref/branch/tag to build from
+ * @param platform The platform to build: 'all', 'windows', 'mac', or 'linux'
+ * @param pushedCommit Local commit pinned before an optional release branch push
+ * @returns Platform names, run IDs and URLs for the requested builds.
+ * @throws If GitHub omits the run ID or the ref changes during dispatch.
+ */
+export async function triggerBuildWorkflows(
+  gitRef: string,
+  platform: string,
+  pushedCommit?: string
+): Promise<ReleaseWorkflowRun[]> {
+  const octokit = getOctokit();
+  const workflows = releaseWorkflowConfigs(gitRef, platform);
 
   console.log(chalk.blue(`\nTriggering ${workflows.length} workflow(s)...`));
 
-  const triggeredRuns: Array<{ name: string; runId: number; url: string }> = [];
+  const triggeredRuns: ReleaseWorkflowRun[] = [];
+  const { data: requestedCommit } = await octokit.repos.getCommit({
+    owner: OWNER,
+    repo: REPO,
+    ref: pushedCommit ? `refs/heads/${gitRef}` : gitRef
+  });
+  const expected = pushedCommit ?? requestedCommit.sha;
+  if (requestedCommit.sha !== expected) {
+    throw new Error(`${gitRef} moved after push: GitHub reports ${requestedCommit.sha}, expected ${expected}. No builds dispatched.`);
+  }
 
   for (const workflow of workflows) {
-    try {
-      console.log(chalk.blue(`  Triggering ${workflow.name} build workflow...`));
-
-      // Trigger the workflow
-      await octokit.actions.createWorkflowDispatch({
-        owner: OWNER,
-        repo: REPO,
-        workflow_id: workflow.workflowId,
-        ref: gitRef,
-        inputs: workflow.inputs
-      });
-
-      // Poll for the workflow run to be created with retry mechanism
-      let latestRun = null;
-      const maxRetries = 10;
-      const retryDelay = 1000; // Start with 1 second
-
-      for (let attempt = 0; attempt < maxRetries; attempt++) {
-        // Wait before checking (with exponential backoff)
-        const delay = retryDelay * Math.pow(1.5, attempt);
-        await new Promise(resolve => setTimeout(resolve, delay));
-
-        // Get the latest workflow run for this workflow
-        const { data: runs } = await octokit.actions.listWorkflowRuns({
-          owner: OWNER,
-          repo: REPO,
-          workflow_id: workflow.workflowId,
-          per_page: 5
-        });
-
-        // Find the most recent run (should be the one we just triggered)
-        if (runs.workflow_runs.length > 0) {
-          latestRun = runs.workflow_runs[0];
-          break;
-        }
-      }
-
-      if (latestRun) {
-        triggeredRuns.push({
-          name: workflow.name,
-          runId: latestRun.id,
-          url: latestRun.html_url
-        });
-        console.log(chalk.green(`  ✅ ${workflow.name} workflow triggered`));
-        console.log(chalk.dim(`     Run ID: ${latestRun.id}`));
-      } else {
-        console.log(chalk.green(`  ✅ ${workflow.name} workflow triggered`));
-        console.log(chalk.yellow(`     (Run ID not immediately available)`));
-      }
-    } catch (error: any) {
-      console.error(chalk.red(`  ❌ Failed to trigger ${workflow.name} workflow:`));
-      console.error(chalk.red(`     ${error?.message || error}`));
-      throw error;
+    console.log(chalk.blue(`  Triggering ${workflow.name} build workflow...`));
+    const runId = await dispatchWorkflow(workflow, gitRef);
+    console.log(chalk.green(`  ${workflow.name} dispatched: https://github.com/${OWNER}/${REPO}/actions/runs/${runId}`));
+    const run = await readWorkflowRun(octokit, runId);
+    if (run.head_sha !== expected) {
+      throw new Error(`Run ${runId} built ${run.head_sha}; expected ${expected} for ${gitRef}.`);
     }
+    triggeredRuns.push({
+      name: workflow.name, runId, url: run.html_url,
+      build: { sha: expected, workflowId: workflow.workflowId }
+    });
   }
 
   return triggeredRuns;

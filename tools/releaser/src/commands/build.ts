@@ -16,7 +16,8 @@
 
 import chalk from 'chalk';
 import inquirer from 'inquirer';
-import { triggerBuildWorkflows } from '../utils/github.js';
+import { requirePracticePublisher, triggerBuildWorkflows } from '../utils/github.js';
+import { repository } from '../utils/repository.js';
 
 interface BuildOptions {
   platform?: string;
@@ -56,6 +57,7 @@ export async function buildArtifacts(gitRef: string, options: BuildOptions): Pro
     }
 
     // Trigger the workflows
+    await requirePracticePublisher();
     const runs = await triggerBuildWorkflows(gitRef, platform);
 
     console.log(chalk.green(`\n✅ Successfully triggered build workflow(s) for ${platform}`));
@@ -65,10 +67,11 @@ export async function buildArtifacts(gitRef: string, options: BuildOptions): Pro
       runs.forEach(run => {
         console.log(chalk.cyan(`  • ${run.name}: ${run.url}`));
       });
+      console.log(`After testing these builds, use --run-ids ${runs.map(run => run.runId).join(',')} with releaser upload.`);
     }
 
     console.log(chalk.blue('\nYou can monitor all workflows at:'));
-    console.log(chalk.cyan('https://github.com/kubernetes-sigs/headlamp/actions'));
+    console.log(chalk.cyan(`https://github.com/${repository()}/actions`));
   } catch (error) {
     console.error(chalk.red('Error triggering build workflows:'));
     console.error(error);

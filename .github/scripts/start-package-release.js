@@ -339,7 +339,7 @@ async function startPackageRelease(
         input: JSON.stringify({
           tag_name: info.tag,
           target_commitish: source,
-          name: releaseTitle,
+          name: info.releaseTitle,
           body: '',
           draft: true,
           prerelease: isPrerelease,

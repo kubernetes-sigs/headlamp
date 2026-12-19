@@ -29,6 +29,7 @@ function setAppVersion(value: string) {
   localStorage.setItem('app_version', value);
 }
 
+/** Show notes for the installed desktop version and offer only stable app updates. */
 export default function ReleaseNotes() {
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
@@ -59,12 +60,9 @@ export default function ReleaseNotes() {
           }
 
           /**
-           * Fetches latest github release and sets the releaseNotes plus releaseDownloadURL.
-           *
-           * Also sets the following state whilst running:
-           * - fetchingRelease
-           * - releaseFetchFailed
-           * - skipFetch
+           * Find the highest stable application version, ignoring package releases
+           * and prereleases even if GitHub's prerelease flag is missing. Fetch
+           * the installed version's notes separately after an upgrade.
            */
           async function fetchRelease() {
             // attach a timeout which checks after 5 seconds of fetching release
@@ -95,22 +93,35 @@ export default function ReleaseNotes() {
 
               type GithubRelease = {
                 name: string;
+                tag_name?: string;
+                prerelease?: boolean;
                 html_url: string;
                 body: string;
               };
 
               const releases: GithubRelease[] = await response.json();
 
-              // Get the latest release that is not headlamp-plugin or headlamp-helm.
-              const latestRelease = releases.find(
-                release => !release.name?.startsWith('headlamp-')
-              );
+              // Only stable application releases are update targets. The tag
+              // is authoritative; prerelease display names are also hidden
+              // from older clients by a "headlamp-" prefix.
+              let latestRelease: GithubRelease | undefined;
+              let latestVersion = currentBuildAppVersion;
+              for (const release of releases) {
+                if (release.prerelease) {
+                  continue;
+                }
+                const version = (release.tag_name || release.name)?.replace(/^v/, '');
+                if (
+                  semver.valid(version) &&
+                  semver.prerelease(version) === null &&
+                  semver.gt(version, latestVersion)
+                ) {
+                  latestRelease = release;
+                  latestVersion = version;
+                }
+              }
 
-              if (
-                latestRelease &&
-                semver.gt(latestRelease.name, currentBuildAppVersion) &&
-                !import.meta.env.FLATPAK_ID
-              ) {
+              if (latestRelease && !import.meta.env.FLATPAK_ID) {
                 setReleaseDownloadURL(latestRelease.html_url);
               }
 

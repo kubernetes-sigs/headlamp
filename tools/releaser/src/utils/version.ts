@@ -51,3 +51,8 @@ export function isValidVersion(version: string): boolean {
   }
   return semver.valid(version) === version;
 }
+
+/** Returns whether a valid semantic version contains a prerelease component. */
+export function isPrereleaseVersion(version: string): boolean {
+  return semver.prerelease(version) !== null;
+}

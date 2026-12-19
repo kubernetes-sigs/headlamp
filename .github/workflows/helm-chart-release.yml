@@ -9,20 +9,62 @@ on:
     paths:
       - charts/**
       - '!charts/**/README.md'
-  # For manual dispatch
+  # The stable chart can reach main before the release tag is pushed.
+  workflow_run:
+    workflows: ["Publish container"]
+    types: [completed]
+  # Recheck main after app publication, or retry manually without a tag.
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Published app tag to recheck (optional)'
+        required: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  detect-prerelease:
+    if: >-
+      github.repository == 'kubernetes-sigs/headlamp' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      !contains(github.event.workflow_run.head_branch, '-')))
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.images.outputs.ready }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-releaser
+      - name: Validate stable chart versions
+        id: versions
+        run: |
+          node tools/releaser/dist/workflows/charts.js validate
+
+      - name: Check chart image build
+        if: steps.versions.outputs.has-unstable-version == 'false'
+        id: images
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERED_TAG: ${{ github.event.workflow_run.head_branch || inputs.release_tag }}
+        run: |
+          node tools/releaser/dist/workflows/charts.js build
+
   release:
     # Users verify chart signatures and provenance against this workflow on
     # main, so don't release charts from a manual run on another branch.
-    if: github.ref == 'refs/heads/main'
+    needs: detect-prerelease
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.detect-prerelease.outputs.ready == 'true'
     concurrency:
       group: helm-chart-release
-      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write # need to write a commit to the repo
       packages: write # need to push chart to ghcr
@@ -34,6 +76,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - uses: ./.github/actions/setup-releaser
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Verify chart image revisions
+        shell: bash
+        run: |
+          node tools/releaser/dist/workflows/charts.js verify-image
 
       - name: Configure Git
         run: |
@@ -75,64 +126,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install chart-releaser
+        uses: helm/chart-releaser-action@cae68fefc6b5f367a0275617c9f83181ba54714f # v1.7.0
+        with:
+          install_only: true
+
+      # On a container retry main may have advanced past the app tag, so
+      # chart-releaser's default comparison with the tag on HEAD~ misses the bump.
+      - name: Package unpublished charts
+        id: packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CR_KEY: "${{ secrets.GPG_SIGNING_KEY_NAME }}"
+          CR_SIGN: 'true'
+        run: |
+          node tools/releaser/dist/workflows/charts.js package
+
       - name: Create signed chart tags
+        if: steps.packages.outputs.pending != ''
         id: sign_tags
         env:
+          PENDING: ${{ steps.packages.outputs.pending }}
           GPG_SIGNING_KEY_NAME: "${{ secrets.GPG_SIGNING_KEY_NAME }}"
         run: |
-          gnupg_home=$(mktemp -d)
-          gpg_wrapper=$(mktemp)
-          created_tags=""
-          cleanup() {
-            echo "created_tags=$(echo "$created_tags" | xargs)" >> "$GITHUB_OUTPUT"
-            rm -rf "$gnupg_home" "$gpg_wrapper"
-          }
-          trap cleanup EXIT
-          chmod 700 "$gnupg_home"
-          export GNUPGHOME="$gnupg_home"
+          node tools/releaser/dist/workflows/charts.js sign-tags
 
-          gpg --batch --import "$CR_KEYRING"
-          key_fpr=$(gpg --batch --list-secret-keys --with-colons "$GPG_SIGNING_KEY_NAME" | awk -F: '/^fpr:/ { print $10; exit }')
-          if [ -z "$key_fpr" ]; then
-            echo "::error::Failed to resolve GPG signing key for '$GPG_SIGNING_KEY_NAME'"
-            exit 1
-          fi
-
-          cat <<'EOF' > "$gpg_wrapper"
-          #!/usr/bin/env bash
-          exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$CR_PASSPHRASE_FILE" "$@"
-          EOF
-          chmod 700 "$gpg_wrapper"
-
-          for chart in charts/*; do
-            [ -f "$chart/Chart.yaml" ] || continue
-            name=$(helm show chart "$chart" | awk '/^name:/ { print $2; exit }')
-            version=$(helm show chart "$chart" | awk '/^version:/ { print $2; exit }')
-            tag="${name}-helm-${version}"
-
-            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
-              echo "Tag ${tag} already exists, skipping"
-              continue
-            fi
-
-            git -c user.signingkey="$key_fpr" -c gpg.program="$gpg_wrapper" \
-              tag -s "$tag" -m "Release ${tag}"
-            git tag -v "$tag"
-            git push origin "refs/tags/${tag}"
-            created_tags="${created_tags} ${tag}"
-          done
-
-      - name: Run chart-releaser
-        id: cr
-        uses: helm/chart-releaser-action@cae68fefc6b5f367a0275617c9f83181ba54714f # v1.7.0
+      - name: Publish new chart releases
+        if: steps.packages.outputs.pending != ''
+        shell: bash
         env:
           CR_TOKEN: "${{ github.token }}"
-          CR_KEY: "${{ secrets.GPG_SIGNING_KEY_NAME }}" # Name used while creating key
-          CR_SIGN: true # set to true to sign images
-        with:
-          config: .github/cr.yaml
-          mark_as_latest: false # only headlamp is set to latest
-          skip_existing: true # skip package upload if release already exists
+        run: |
+          node tools/releaser/dist/workflows/charts.js upload
 
       - name: Clean up orphaned chart tags on failure
         if: (failure() || cancelled()) && steps.sign_tags.outputs.created_tags != ''
@@ -153,30 +179,25 @@ jobs:
             fi
           done
 
-      - name: Push Charts to GHCR
+      - name: Deliver released charts to Pages and GHCR
+        if: steps.packages.outputs.verify != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CR_TOKEN: ${{ github.token }}
+          CHANGED_CHARTS: ${{ steps.packages.outputs.verify }}
         run: |
-          for pkg in .cr-release-packages/*.tgz; do
-            if [ -z "${pkg:-}" ]; then
-              break
-            fi
-            helm push "${pkg}" oci://ghcr.io/${{ github.repository }}/charts
-          done
+          node tools/releaser/dist/workflows/charts.js deliver
 
-      - name: Install Cosign
-        if: steps.cr.outputs.changed_charts != ''
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-
-      # chart-releaser also reports charts whose release already existed and
-      # was skipped, so only sign releases created from this commit. A re-run
+      # Only sign releases created from this commit. A re-run
       # adds any signature or provenance the previous attempt didn't. The GPG
       # .prov file is kept for `helm verify`.
       - name: Sign chart packages with cosign (keyless)
         id: sign
-        if: steps.cr.outputs.changed_charts != ''
+        if: steps.packages.outputs.verify != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANGED_CHARTS: ${{ steps.cr.outputs.changed_charts }}
+          CHANGED_CHARTS: ${{ steps.packages.outputs.verify }}
         run: |
           IFS=',' read -ra charts <<< "$CHANGED_CHARTS"
           mkdir -p .cr-release-signed .cr-release-attest
@@ -246,11 +267,11 @@ jobs:
           done
 
       - name: Verify published chart signatures and provenance
-        if: steps.cr.outputs.changed_charts != ''
+        if: steps.packages.outputs.verify != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANGED_CHARTS: ${{ steps.cr.outputs.changed_charts }}
+          CHANGED_CHARTS: ${{ steps.packages.outputs.verify }}
         run: |
           verification_dir=$(mktemp -d)
           trap 'rm -rf "$verification_dir"' EXIT
