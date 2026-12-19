@@ -14,12 +14,24 @@
  * limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerminal } from '@xterm/xterm';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
 import React from 'react';
 import { TestContext } from '../../test';
 import Terminal from './Terminal';
+
+/** Terminal checks pods/exec permission for its file transfer buttons with react-query. */
+function TerminalTestContext({ children }: React.PropsWithChildren<{}>) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <TestContext>{children}</TestContext>
+    </QueryClientProvider>
+  );
+}
 
 const encoder = new TextEncoder();
 
@@ -49,6 +61,8 @@ function createMockPod(
     },
     exec,
     attach,
+    // The file transfer buttons ask for this permission.
+    getAuthorization: async () => ({ status: { allowed: false } }),
   };
 }
 
@@ -73,9 +87,9 @@ describe('Terminal', () => {
 
     expect(() => {
       ({ unmount } = render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       ));
     }).not.toThrow();
     unmount?.();
@@ -96,9 +110,9 @@ describe('Terminal', () => {
       });
 
       const { unmount } = render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -143,9 +157,9 @@ describe('Terminal', () => {
       });
 
       const result = render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -219,9 +233,9 @@ describe('Terminal', () => {
       };
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} initialContainer="sidecar" />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -240,9 +254,9 @@ describe('Terminal', () => {
       });
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} initialContainer="nonexistent" />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -261,9 +275,9 @@ describe('Terminal', () => {
       });
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -284,9 +298,9 @@ describe('Terminal', () => {
       const pod = createMockPod(async () => streamReturn);
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(async () => {
@@ -433,9 +447,9 @@ describe('Terminal', () => {
       const pod = createMockPod(execSpy, attachSpy);
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open noDialog isAttach onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(() => new Promise(res => process.nextTick(res)));
@@ -477,9 +491,9 @@ describe('Terminal', () => {
       const pod = createMockPod(execSpy, attachSpy);
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open noDialog isAttach onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(() => new Promise(res => process.nextTick(res)));
@@ -517,9 +531,9 @@ describe('Terminal', () => {
       const written = () => writeSpy.mock.calls.map(call => call[0]).join('');
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={onClose} />
-        </TestContext>
+        </TerminalTestContext>
       );
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -563,9 +577,9 @@ describe('Terminal', () => {
       };
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -602,9 +616,9 @@ describe('Terminal', () => {
       );
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open noDialog isAttach onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
       await act(() => new Promise(res => process.nextTick(res)));
       writeSpy.mockClear();
@@ -643,9 +657,9 @@ describe('Terminal', () => {
       };
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={onClose} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(() => new Promise(res => process.nextTick(res)));
@@ -723,9 +737,9 @@ describe('Terminal', () => {
       };
 
       render(
-        <TestContext>
+        <TerminalTestContext>
           <Terminal item={pod as any} open onClose={() => {}} />
-        </TestContext>
+        </TerminalTestContext>
       );
 
       await act(() => new Promise(res => process.nextTick(res)));
@@ -801,5 +815,198 @@ describe('Terminal', () => {
       expect(execSpy).toHaveBeenCalledWith('sidecar', expect.any(Function), expect.any(Object));
       execSpy.mockRestore();
     });
+  });
+});
+
+describe('Terminal file transfers', () => {
+  const COPY_URL =
+    '*/clusters/test-cluster/namespace/test-ns/pod/mock-pod/container/:container/copy';
+  const server = setupServer();
+  let terminalOutput: string[];
+  let savedFiles: string[];
+
+  beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+  afterAll(() => server.close());
+
+  beforeEach(() => {
+    terminalOutput = [];
+    savedFiles = [];
+    vi.spyOn(XTerminal.prototype, 'writeln').mockImplementation(line => {
+      terminalOutput.push(String(line));
+    });
+    // jsdom has no object URLs and does not download files.
+    URL.createObjectURL = vi.fn(() => 'blob:archive');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      savedFiles.push(this.download);
+    });
+  });
+
+  afterEach(() => {
+    server.resetHandlers();
+    vi.restoreAllMocks();
+  });
+
+  async function renderTerminal({ allowed = true, ...props } = {}) {
+    const pod = {
+      ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
+      cluster: 'test-cluster',
+      metadata: { name: 'mock-pod', namespace: 'test-ns' },
+      getAuthorization: vi.fn(async () => ({ status: { allowed } })),
+    };
+    pod.spec.containers = [{ name: 'main' }, { name: 'sidecar' }];
+
+    render(
+      <TerminalTestContext>
+        <Terminal item={pod as any} open onClose={() => {}} {...props} />
+      </TerminalTestContext>
+    );
+    await waitFor(() => expect(pod.getAuthorization).toHaveBeenCalled());
+
+    return pod;
+  }
+
+  async function openDownload(path: string) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Files from Container' }));
+    fireEvent.change(await screen.findByLabelText('Absolute Remote Path'), {
+      target: { value: path },
+    });
+  }
+
+  async function openUpload(file: File, path: string) {
+    await screen.findByRole('button', { name: 'Upload Files to Container' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    fireEvent.change(await screen.findByLabelText('Destination Directory'), {
+      target: { value: path },
+    });
+  }
+
+  const output = () => terminalOutput.join('\n');
+
+  it('hides the transfer buttons without pods/exec permission', async () => {
+    const pod = await renderTerminal({ allowed: false });
+
+    expect(pod.getAuthorization).toHaveBeenCalledWith(
+      'create',
+      expect.objectContaining({ subresource: 'exec' }),
+      'test-cluster'
+    );
+    expect(screen.queryByRole('button', { name: 'Download Files from Container' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Upload Files to Container' })).toBeNull();
+  });
+
+  it('downloads the path from the selected container under the server filename', async () => {
+    const requests: { container: unknown; path: string | null }[] = [];
+    server.use(
+      http.get(COPY_URL, ({ params, request }) => {
+        requests.push({
+          container: params.container,
+          path: new URL(request.url).searchParams.get('path'),
+        });
+        return new HttpResponse('archive', {
+          headers: { 'Content-Disposition': 'attachment; filename="mock-pod-sidecar-logs.tar"' },
+        });
+      })
+    );
+    await renderTerminal({ initialContainer: 'sidecar' } as any);
+    await openDownload('/var/my logs&more');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    await waitFor(() => expect(savedFiles).toEqual(['mock-pod-sidecar-logs.tar']));
+    expect(requests).toEqual([{ container: 'sidecar', path: '/var/my logs&more' }]);
+  });
+
+  it('uploads the file content to the destination directory', async () => {
+    const uploads: Record<string, unknown>[] = [];
+    server.use(
+      http.post(COPY_URL, async ({ params, request }) => {
+        const query = new URL(request.url).searchParams;
+        uploads.push({
+          container: params.container,
+          path: query.get('path'),
+          filename: query.get('filename'),
+          body: await request.text(),
+        });
+        return new HttpResponse(null, { status: 200 });
+      })
+    );
+    await renderTerminal();
+    await openUpload(new File(['hello pod'], 'notes 1.txt'), '/data');
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+    await waitFor(() => expect(output()).toContain('Upload successful!'));
+    expect(uploads).toEqual([
+      { container: 'main', path: '/data', filename: 'notes 1.txt', body: 'hello pod' },
+    ]);
+  });
+
+  it('asks for a path and shows server errors in the terminal', async () => {
+    server.use(
+      http.get(COPY_URL, () => HttpResponse.json({ message: 'tar not found' }, { status: 500 }))
+    );
+    await renderTerminal();
+    await openDownload('');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(output()).toContain('Please enter a path before starting the transfer.');
+
+    fireEvent.change(screen.getByLabelText('Absolute Remote Path'), { target: { value: '/x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    await waitFor(() => expect(output()).toContain('Error: tar not found'));
+    expect(savedFiles).toEqual([]);
+  });
+
+  it('starts one transfer when the dialog is submitted repeatedly', async () => {
+    const onDownload = vi.fn();
+    server.use(
+      http.get(COPY_URL, () => {
+        onDownload();
+        return new HttpResponse('archive');
+      })
+    );
+    await renderTerminal();
+    await openDownload('/data');
+
+    const submit = screen.getByRole('button', { name: 'Download' });
+    const input = screen.getByLabelText('Absolute Remote Path');
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(savedFiles).toHaveLength(1));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+    expect(terminalOutput.filter(line => line.includes('Initiating download'))).toHaveLength(1);
+  });
+
+  it('keeps a newly opened dialog and its file when an earlier transfer ends', async () => {
+    const uploads: (string | null)[] = [];
+    let finishFirst = () => {};
+    const firstPending = new Promise<void>(resolve => {
+      finishFirst = resolve;
+    });
+    server.use(
+      http.post(COPY_URL, async ({ request }) => {
+        const filename = new URL(request.url).searchParams.get('filename');
+        uploads.push(filename);
+        if (filename === 'first.txt') {
+          await firstPending;
+        }
+        return new HttpResponse(null, { status: 200 });
+      })
+    );
+    await renderTerminal();
+    await openUpload(new File(['1'], 'first.txt'), '/data');
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    await waitFor(() => expect(uploads).toEqual(['first.txt']));
+
+    await openUpload(new File(['2'], 'second.txt'), '/data');
+    finishFirst();
+    await waitFor(() => expect(output()).toContain('Upload successful!'));
+
+    expect(screen.getByText('Upload File: second.txt')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    await waitFor(() => expect(uploads).toEqual(['first.txt', 'second.txt']));
   });
 });
