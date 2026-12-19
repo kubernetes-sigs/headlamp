@@ -422,12 +422,10 @@ export async function renameCluster(
   clusterID?: string
 ) {
   let kubeconfig;
-  let renameURL = `/cluster/${cluster}`;
+  const renameURL = `/cluster/${encodeURIComponent(cluster)}`;
 
   if (cluster) {
     kubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
-
-    renameURL = `/cluster/${cluster}`;
 
     if (kubeconfig !== null) {
       await updateStatelessClusterKubeconfig(kubeconfig, newClusterName, cluster);
