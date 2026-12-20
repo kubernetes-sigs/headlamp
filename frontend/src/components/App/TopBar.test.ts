@@ -87,4 +87,38 @@ describe('handleLogoutPathUpdate', () => {
     );
     expect(historyPush).toHaveBeenCalledWith('/c/cluster1/namespaces/default/pods/my-pod');
   });
+
+  it('redirects to /?logout=true when logging out of a single percent-encoded cluster', () => {
+    handleLogoutPathUpdate('dev#1', '/c/dev%231/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/?logout=true');
+  });
+
+  it('removes a percent-encoded cluster while keeping sibling encodings intact', () => {
+    handleLogoutPathUpdate('dev#1', '/c/dev%231+prod%3Fv1/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/prod%3Fv1/pods');
+  });
+
+  it('removes a cluster containing a literal plus encoded as %2B', () => {
+    handleLogoutPathUpdate('dev+1', '/c/dev%2B1+prod/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/prod/pods');
+  });
+
+  it('distinguishes literal percent-escape names from encoded characters', () => {
+    handleLogoutPathUpdate('dev#1', '/c/dev%25231+prod/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/dev%25231+prod/pods');
+
+    historyPush.mockClear();
+    handleLogoutPathUpdate('dev%231', '/c/dev%25231+prod/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/prod/pods');
+  });
+
+  it('handles malformed percent sequences without throwing', () => {
+    handleLogoutPathUpdate('100%', '/c/100%+prod/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/prod/pods');
+  });
+
+  it('preserves dollar-sign replacement sequences in surviving cluster segments', () => {
+    handleLogoutPathUpdate('cluster1', '/c/cluster1+dev$&/pods', historyPush);
+    expect(historyPush).toHaveBeenCalledWith('/c/dev$&/pods');
+  });
 });
