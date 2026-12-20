@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { createTheme } from '@mui/material/styles';
+import { createTheme, useTheme } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import ThemeProviderNexti18n from './ThemeProviderNexti18n';
@@ -36,6 +36,13 @@ vi.mock('react-i18next', async () => {
     }),
   };
 });
+
+function LocaleProbe() {
+  const theme = useTheme();
+  return (
+    <div>{theme.components?.MuiTablePagination?.defaultProps?.labelRowsPerPage ?? 'none'}</div>
+  );
+}
 
 describe('ThemeProviderNexti18n', () => {
   beforeEach(() => {
@@ -69,6 +76,22 @@ describe('ThemeProviderNexti18n', () => {
     expect(document.documentElement).toHaveAttribute('lang', 'ar');
     expect(document.documentElement).toHaveAttribute('dir', 'rtl');
     expect(document.body).toHaveAttribute('dir', 'rtl');
+  });
+
+  it.each([
+    ['cs', 'Řádků na stránce:'],
+    ['sv', 'Rader per sida:'],
+    ['ta', 'none'],
+  ])('uses the Material UI locale for language %s', (language, expectedLabel) => {
+    mockI18n.language = language;
+
+    render(
+      <ThemeProviderNexti18n theme={createTheme()}>
+        <LocaleProbe />
+      </ThemeProviderNexti18n>
+    );
+
+    expect(screen.getByText(expectedLabel)).toBeInTheDocument();
   });
 
   it('updates the document for language changes and removes its listener', () => {
