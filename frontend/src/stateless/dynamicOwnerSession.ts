@@ -81,6 +81,19 @@ async function serverClusterNames(): Promise<string[]> {
 }
 
 /**
+ * Escapes only the bytes that the backend cookie Path escapes (WHATWG path
+ * percent-encode set plus '%'), so browsers still send Path-scoped login
+ * cookies for characters left unencoded in URL paths such as '+', ':', and '@'.
+ */
+function encodeCookiePathSegment(segment: string): string {
+  return Array.from(new TextEncoder().encode(segment), byte =>
+    byte <= 0x20 || byte >= 0x7f || '"#<>?`{}%'.includes(String.fromCharCode(byte))
+      ? `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+      : String.fromCharCode(byte)
+  ).join('');
+}
+
+/**
  * Tries each server-configured cluster's login in turn until one yields an
  * owner session, then asks open multiplexer sockets to reconnect.
  *
@@ -89,7 +102,7 @@ async function serverClusterNames(): Promise<string[]> {
 async function tryEstablishDynamicOwnerSession(generation: number): Promise<boolean> {
   for (const cluster of await serverClusterNames()) {
     try {
-      const endpoint = appUrl(`clusters/${cluster}/dynamic-owner-session`);
+      const endpoint = appUrl(`clusters/${encodeCookiePathSegment(cluster)}/dynamic-owner-session`);
       let response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'include',

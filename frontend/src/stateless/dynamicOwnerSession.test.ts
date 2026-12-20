@@ -66,6 +66,31 @@ describe('dynamicOwnerSession', () => {
     window.removeEventListener('headlamp-dynamic-owner-changed', ownerChange);
   });
 
+  it.each([
+    ['dev#1', 'dev%231'],
+    ['prod?v1', 'prod%3Fv1'],
+    ['100%', '100%25'],
+    ['dev 1', 'dev%201'],
+    ['café', 'caf%C3%A9'],
+    ['dev+1', 'dev+1'],
+    ['prod:eu(1)!', 'prod:eu(1)!'],
+    ['user@team', 'user@team'],
+  ])(
+    'encodes server cluster name %s to match cookie Path segment %s',
+    async (name, expectedSegment) => {
+      const scope = nock(baseURL)
+        .get('/config')
+        .once()
+        .reply(200, { clusters: [{ name, meta_data: {} }] })
+        .post(`/clusters/${expectedSegment}/dynamic-owner-session`)
+        .once()
+        .reply(204);
+
+      await expect(establishDynamicOwnerSession()).resolves.toBe(true);
+      expect(scope.isDone()).toBe(true);
+    }
+  );
+
   it('reports failure when no server cluster accepts the login', async () => {
     nock(baseURL)
       .get('/config')
