@@ -221,6 +221,12 @@ describe('parseCpu', () => {
     expect(parseCpu('2.5')).toBe(2500000000);
   });
 
+  it('should parse decimal SI and binary suffixes', () => {
+    expect(parseCpu('1k')).toBe(1000 * 1000000000);
+    expect(parseCpu('500m')).toBe(500000000);
+    expect(parseCpu('1Ki')).toBe(1024 * 1000000000);
+  });
+
   it('should scale correctly between units', () => {
     fc.assert(
       fc.property(fc.integer({ min: 1, max: 1000 }), num => {

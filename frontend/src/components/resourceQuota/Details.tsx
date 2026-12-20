@@ -20,7 +20,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import ResourceQuota, { KubeResourceQuota } from '../../lib/k8s/resourceQuota';
-import { parseCpu, parseRam, TO_ONE_CPU } from '../../lib/units';
+import { parseCpu, parseRam } from '../../lib/units';
 import { compareUnits, normalizeUnit } from '../../lib/util';
 import { DetailsGrid } from '../common/Resource';
 import SimpleTable from '../common/SimpleTable';
@@ -39,12 +39,8 @@ export function getUsageRatio(name: string, used: string, hard: string): number 
 
   switch (resourceType) {
     case 'cpu':
-      usedNum = /(n|u|m)$/.test(used.trim())
-        ? parseCpu(used)
-        : parseFloat(used || '0') * TO_ONE_CPU;
-      hardNum = /(n|u|m)$/.test(hard.trim())
-        ? parseCpu(hard)
-        : parseFloat(hard || '0') * TO_ONE_CPU;
+      usedNum = parseCpu(used);
+      hardNum = parseCpu(hard);
       break;
     case 'memory':
     case 'storage':

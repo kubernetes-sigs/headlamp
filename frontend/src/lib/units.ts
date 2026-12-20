@@ -95,13 +95,14 @@ export function unparseRam(value: number) {
 export function parseCpu(value: string) {
   if (!value) return 0;
 
-  // parseFloat (not parseInt) so decimal-core quantities like "0.5" or "1.5"
-  // keep their fractional part. Suffixed forms still parse ("500m" -> 500).
   const number = parseFloat(value);
   if (value.endsWith('n')) return number;
   if (value.endsWith('u')) return number * 1000;
   if (value.endsWith('m')) return number * 1000 * 1000;
-  return number * 1000 * 1000 * 1000;
+  // Plain decimal core quantities, e.g. "0.5" or "1000".
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return number * 1000 * 1000 * 1000;
+  // Other Kubernetes suffixes (k, K, M, G, Ki, Mi, Gi, ...) are parsed as quantities.
+  return parseUnitsOfBytes(value.trim()) * TO_ONE_CPU;
 }
 
 export function unparseCpu(value: string) {

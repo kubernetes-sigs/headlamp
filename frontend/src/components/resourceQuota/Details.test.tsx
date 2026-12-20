@@ -42,6 +42,11 @@ describe('getUsageRatio', () => {
     expect(getUsageRatio('limits.cpu', '900m', '1000m')).toBeCloseTo(0.9);
   });
 
+  it('computes ratio for CPU quotas with a k suffix', () => {
+    expect(getUsageRatio('requests.cpu', '500', '1k')).toBeCloseTo(0.5);
+    expect(getUsageRatio('requests.cpu', '500', '1000')).toBeCloseTo(0.5);
+  });
+
   // Memory
   it('computes ratio for memory', () => {
     expect(getUsageRatio('memory', '512Mi', '1Gi')).toBeCloseTo(0.5);
