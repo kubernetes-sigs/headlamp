@@ -218,7 +218,8 @@ export const toKubernetesName = (name: string): string => {
     .replace(/[^a-z0-9-]/g, '-') // Replace other non-alphanumeric chars with dashes
     .replace(/-+/g, '-') // Replace multiple dashes with single dash
     .replace(/^-+|-+$/g, '') // Remove leading/trailing dashes
-    .substring(0, 63); // Ensure max 63 characters for DNS-1123 compliance
+    .substring(0, 63) // Ensure max 63 characters for DNS-1123 compliance
+    .replace(/-+$/, ''); // Truncating can leave a trailing dash
 
   // Validate using existing Kubernetes validation
   return Namespace.isValidNamespaceFormat(converted) ? converted : '';
