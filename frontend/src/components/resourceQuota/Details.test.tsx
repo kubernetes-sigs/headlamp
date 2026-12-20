@@ -26,6 +26,11 @@ describe('getUsageRatio', () => {
     expect(getUsageRatio('cpu', '1', '2')).toBeCloseTo(0.5);
   });
 
+  it('compares CPU quotas in kilo cores with bare cores', () => {
+    expect(getUsageRatio('requests.cpu', '500', '1k')).toBeCloseTo(0.5);
+    expect(getUsageRatio('limits.cpu', '1k', '1500')).toBeCloseTo(2 / 3);
+  });
+
   it('computes ratio for fractional CPU cores', () => {
     expect(getUsageRatio('cpu', '0.5', '1')).toBeCloseTo(0.5);
   });

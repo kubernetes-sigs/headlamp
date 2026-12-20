@@ -215,6 +215,10 @@ describe('parseCpu', () => {
     expect(parseCpu('1000')).toBe(1000000000000);
   });
 
+  it('reads the decimal k suffix as a thousand cores', () => {
+    expect(parseCpu('1k')).toBe(parseCpu('1000'));
+  });
+
   it('should keep the fractional part of decimal-core quantities', () => {
     expect(parseCpu('0.5')).toBe(500000000);
     expect(parseCpu('1.5')).toBe(1500000000);
