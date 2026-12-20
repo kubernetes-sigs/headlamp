@@ -246,6 +246,25 @@ func (c *HeadlampConfig) acceptHelmBearerToken(
 	return false
 }
 
+// useDesktopKubeconfigCredentials reports whether a Helm request for a cluster
+// loaded in the UI or added through the API keeps the kubeconfig's own inline
+// credentials on a server that is not running in-cluster. The desktop app has
+// no Headlamp login, so these requests carry no bearer, and the API proxy
+// already serves the same clusters with those credentials, as it does for
+// file-based contexts. A request that sends a bearer is still verified, and so
+// are WebSockets and contexts that would read credentials from the host.
+func (c *HeadlampConfig) useDesktopKubeconfigCredentials(
+	r *http.Request,
+	kContext *kubeconfig.Context,
+	requireBearerToken bool,
+) bool {
+	return !c.UseInCluster &&
+		requireBearerToken &&
+		requestBearerToken(r) == "" &&
+		!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+		!kContext.UsesHostCredentials()
+}
+
 // resolveHelmContextAndUser resolves and copies the selected connection,
 // applies request credentials, and returns its authoritative username. On
 // failure it writes a sanitized response: 404 for context errors, 401 for
@@ -287,6 +306,10 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 
 	if !c.applyHelmRequestToken(ctx, span, w, r, clusterName, kContext) {
 		return nil, "", false
+	}
+
+	if c.useDesktopKubeconfigCredentials(r, kContext, requireBearerToken) {
+		return kContext, "", true
 	}
 
 	if !c.acceptHelmBearerToken(ctx, span, w, r, verifyUser, requireBearerToken) {

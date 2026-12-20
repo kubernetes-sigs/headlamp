@@ -878,6 +878,86 @@ users:
 	}
 }
 
+// requestKubeconfigWithUser returns a base64 KUBECONFIG for cluster name at
+// server that authenticates with user.
+func requestKubeconfigWithUser(t *testing.T, name, server string, user *api.AuthInfo) string {
+	t.Helper()
+
+	data, err := clientcmd.Write(api.Config{
+		Clusters:       map[string]*api.Cluster{name: {Server: server, InsecureSkipTLSVerify: true}},
+		AuthInfos:      map[string]*api.AuthInfo{name: user},
+		Contexts:       map[string]*api.Context{name: {Cluster: name, AuthInfo: name}},
+		CurrentContext: name,
+	})
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+// The desktop app has no Headlamp login, so its Helm requests for a cluster
+// loaded with "Load from KubeConfig" carry the kubeconfig and no bearer token.
+func TestHelmHTTPUsesRequestKubeconfigCredentialsOnDesktop(t *testing.T) {
+	k8sServer := newMockSelfSubjectReviewServer(t, map[string]string{
+		"Bearer alice-token": "alice",
+	})
+	store := newHelmTestContextStore(t, &kubeconfig.Context{
+		Name:        "other",
+		KubeContext: &api.Context{Cluster: "other", AuthInfo: "other"},
+		Cluster:     &api.Cluster{Server: "http://127.0.0.1:1"},
+		AuthInfo:    &api.AuthInfo{Token: "other-token"},
+		Source:      kubeconfig.KubeConfig,
+	})
+	hc := newResolvedHelmTestConfig(store)
+	hc.UseInCluster = false
+	hc.EnableDynamicClusters = true
+	setTempHelmHandler(t, hc)
+	h := newRemainingTestHandler(t, hc)
+	inline := &api.AuthInfo{Token: "embedded-token"}
+	execPlugin := &api.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: "plugin"}
+
+	tests := []struct {
+		name          string
+		user          *api.AuthInfo
+		authorization string
+		upgrade       string
+		wantStatus    int
+	}{
+		{name: "inline credentials without a bearer", user: inline, wantStatus: http.StatusOK},
+		{
+			name: "a sent bearer is still verified", user: inline,
+			authorization: "Bearer forged-token", wantStatus: http.StatusUnauthorized,
+		},
+		{name: "websocket without a bearer", user: inline, upgrade: "websocket", wantStatus: http.StatusUnauthorized},
+		{
+			name: "token file without a bearer", user: &api.AuthInfo{TokenFile: writeTestTokenFile(t)},
+			wantStatus: http.StatusUnauthorized,
+		},
+		{name: "exec plugin without a bearer", user: &api.AuthInfo{Exec: execPlugin}, wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(
+				context.Background(), http.MethodGet, "/clusters/supplied/helm/repositories", nil,
+			)
+			req.Header.Set("KUBECONFIG", requestKubeconfigWithUser(t, "supplied", k8sServer.URL, tc.user))
+			req.Header.Set("X-HEADLAMP-USER-ID", "desktop-user")
+
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+
+			if tc.upgrade != "" {
+				req.Header.Set("Upgrade", tc.upgrade)
+			}
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assert.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
+		})
+	}
+}
+
 // newCountingHelmKubeconfig returns a base64 KUBECONFIG for cluster "main"
 // whose server would verify tokenToUser, and that server's request count.
 func newCountingHelmKubeconfig(t *testing.T, tokenToUser map[string]string) (string, *atomic.Int32) {
@@ -1386,6 +1466,87 @@ func TestResolveManualDynamicHelmContextRequiresCallerVerification(t *testing.T)
 	span.End()
 	require.True(t, ok)
 	assert.Equal(t, "alice", username)
+}
+
+func TestResolveManualDynamicHelmContextWithoutBearerOnDesktop(t *testing.T) {
+	tests := []struct {
+		name       string
+		authInfo   *api.AuthInfo
+		wantStatus int
+	}{
+		{
+			name:       "stored credentials are used",
+			authInfo:   &api.AuthInfo{Token: "stored-token"},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "OIDC without stored credentials still needs a token",
+			authInfo: &api.AuthInfo{
+				AuthProvider: &api.AuthProviderConfig{Name: "oidc"},
+			},
+			wantStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kContext := &kubeconfig.Context{
+				Name:        "manual",
+				KubeContext: &api.Context{Cluster: "manual", AuthInfo: "manual"},
+				Cluster:     &api.Cluster{Server: "https://cluster.example.test"},
+				AuthInfo:    tc.authInfo,
+				Source:      kubeconfig.DynamicCluster,
+			}
+			hc := newResolvedHelmTestConfig(newHelmTestContextStore(t, kContext))
+			hc.UseInCluster = false
+
+			req := httptest.NewRequestWithContext(
+				context.Background(), http.MethodGet, "/clusters/manual/helm/repositories", nil,
+			)
+			rec := httptest.NewRecorder()
+
+			_, span := otel.Tracer("helm-test").Start(req.Context(), "manual-dynamic-desktop")
+			got, username, ok := hc.resolveHelmContextAndUser(
+				req.Context(), span, rec, req, "manual", true,
+			)
+			span.End()
+
+			if tc.wantStatus != http.StatusOK {
+				assert.False(t, ok)
+				assert.Equal(t, tc.wantStatus, rec.Code)
+
+				return
+			}
+
+			require.True(t, ok)
+			assert.Empty(t, username)
+			assert.Equal(t, "stored-token", got.AuthInfo.Token)
+		})
+	}
+}
+
+func TestResolveHelmContextInClusterInlineCredentialsNeedBearer(t *testing.T) {
+	kContext := &kubeconfig.Context{
+		Name:        "inline",
+		KubeContext: &api.Context{Cluster: "inline", AuthInfo: "inline"},
+		Cluster:     &api.Cluster{Server: "https://cluster.example.test"},
+		AuthInfo:    &api.AuthInfo{Token: "stored-token"},
+		Source:      kubeconfig.KubeConfig,
+	}
+	hc := newResolvedHelmTestConfig(newHelmTestContextStore(t, kContext))
+	hc.UseInCluster = true
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/inline/helm/repositories", nil,
+	)
+	rec := httptest.NewRecorder()
+
+	_, span := otel.Tracer("helm-test").Start(req.Context(), "in-cluster-inline")
+	_, _, ok := hc.resolveHelmContextAndUser(req.Context(), span, rec, req, "inline", true)
+	span.End()
+
+	assert.False(t, ok)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 //nolint:funlen // Exercises both ambient token-file and client-certificate cleanup.

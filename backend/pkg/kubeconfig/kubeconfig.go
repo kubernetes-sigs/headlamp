@@ -655,6 +655,22 @@ func (c *Context) validateDynamicCredentials() error {
 	return sources.validate()
 }
 
+// UsesHostCredentials reports whether the context gets credentials from the
+// host: certificate-authority, token or client-certificate files, an exec
+// plugin, an auth provider, or Headlamp OIDC settings. These are the
+// kubeconfig credential sources shared deployments reject. A context that
+// returns false carries all of its credentials inline.
+func (c *Context) UsesHostCredentials() bool {
+	if c == nil {
+		return false
+	}
+
+	sources := kubeconfigCredentialSources(c.Cluster, c.AuthInfo)
+	sources.serverOIDC = c.OidcConf != nil
+
+	return sources.validate() != nil
+}
+
 // ConfigureSharedDynamic restricts a caller-supplied context at the shared
 // deployment boundary and validates all credential sources before it is cached.
 func (c *Context) ConfigureSharedDynamic(allowances networkpolicy.Allowances) error {
