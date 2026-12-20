@@ -33,6 +33,7 @@
   "No resources selected": "Nincsenek kiválasztva erőforrások",
   "Loaded {{0}} items": "{{0}} elem betöltve",
   "Some resources failed to load": "Néhány erőforrást nem sikerült betölteni",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} találat. Az első {{1}} megjelenítése",
   "Name": "Név",
   "Cluster": "Fürt",

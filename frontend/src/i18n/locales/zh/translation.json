@@ -33,6 +33,7 @@
   "No resources selected": "没有资源被选中",
   "Loaded {{0}} items": "加载 {{0}} 项",
   "Some resources failed to load": "一些资源加载失败",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "找到 {{0}} 个结果。显示前 {{1}} 个",
   "Name": "名称",
   "Cluster": "集群",

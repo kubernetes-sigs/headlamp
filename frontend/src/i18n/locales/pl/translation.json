@@ -33,6 +33,7 @@
   "No resources selected": "Nie zaznaczono żadnych zasobów",
   "Loaded {{0}} items": "Załadowano następującą liczbę elementów: {{0}}",
   "Some resources failed to load": "Nie można załadować niektórych zasobów",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "Znaleziono wyniki: {{0}} Wyświetlanie pierwszych {{1}}",
   "Name": "Nazwa",
   "Cluster": "Klaster",

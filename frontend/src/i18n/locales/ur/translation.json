@@ -33,6 +33,7 @@
   "No resources selected": "کوئی وسائل منتخب نہیں کیے گئے",
   "Loaded {{0}} items": "{{0}} آئٹمز لوڈ ہو گئے",
   "Some resources failed to load": "کچھ وسائل لوڈ نہیں ہو سکے",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} نتائج ملے، پہلے {{1}} دکھائے جا رہے ہیں",
   "Name": "نام",
   "Cluster": "کلسٹر",

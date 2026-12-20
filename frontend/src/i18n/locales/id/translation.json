@@ -33,6 +33,7 @@
   "No resources selected": "Tidak ada sumber daya yang dipilih",
   "Loaded {{0}} items": "{{0}} item dimuat",
   "Some resources failed to load": "Beberapa sumber daya gagal dimuat",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "Ditemukan {{0}} hasil. Menampilkan {{1}} pertama",
   "Name": "Nama",
   "Cluster": "Kluster",

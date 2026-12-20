@@ -33,6 +33,7 @@
   "No resources selected": "Inga resurser har valts",
   "Loaded {{0}} items": "{{0}} objekt har lästs in",
   "Some resources failed to load": "Vissa resurser kunde inte läsas in",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "Hittade {{0}} resultat. Visar först {{1}}",
   "Name": "Namn",
   "Cluster": "Kluster",

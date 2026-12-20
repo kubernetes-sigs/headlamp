@@ -33,6 +33,7 @@
   "No resources selected": "لم يتم تحديد أي موارد",
   "Loaded {{0}} items": "تم تحميل {{0}} عنصر",
   "Some resources failed to load": "فشل تحميل بعض الموارد",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "تم العثور على {{0}} نتيجة. يتم عرض أول {{1}}",
   "Name": "الاسم",
   "Cluster": "الكتلة",
