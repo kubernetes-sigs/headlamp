@@ -48,6 +48,8 @@ export interface ResourceListViewWithResourceClassProps<ItemClass extends KubeOb
    * The create action targets the first of them, and is left out when there is none.
    */
   clusters?: string[];
+  /** How often to refetch the list, in milliseconds. Disables watching when set. */
+  refetchInterval?: number;
 }
 
 export default function ResourceListView<ItemClass extends KubeObjectClass>(

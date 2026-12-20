@@ -18,7 +18,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { getResourceClass } from '../../../lib/k8s';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { ApiResource } from '../../../lib/k8s/api/v2/ApiResource';
-import { KubeObject, KubeObjectClass } from '../../../lib/k8s/cluster';
+import { KubeObjectClass } from '../../../lib/k8s/cluster';
+import { resolveResourceClass } from '../../../lib/k8s/genericResource';
 import { useNamespaces } from '../../../redux/filterSlice';
 
 /**
@@ -46,13 +47,9 @@ export const useKubeLists = (
       resources
         .map(
           it =>
-            getResourceClass(it.kind, it.apiVersion) ??
-            class extends KubeObject {
-              static kind = it.kind;
-              static apiVersion = it.apiVersion;
-              static apiName = it.pluralName;
-              static isNamespaced = it.isNamespaced;
-            }
+            // Share the class the generic resource pages use, so objects cached by
+            // one view carry the details links and behaviour the other expects.
+            getResourceClass(it.kind, it.apiVersion) ?? resolveResourceClass(it)
         )
         .filter(Boolean) as KubeObjectClass[],
     [resources]

@@ -57,10 +57,11 @@ vi.mock('../../../lib/k8s', () => ({
   },
 }));
 
-vi.mock('../../../lib/k8s/cluster', () => ({
-  KubeObject: class {
-    static useList = mockFallbackUseList;
-  },
+vi.mock('../../../lib/k8s/genericResource', () => ({
+  resolveResourceClass: () =>
+    class {
+      static useList = mockFallbackUseList;
+    },
 }));
 
 function makeResource(overrides: Partial<ApiResource>): ApiResource {
@@ -91,7 +92,7 @@ describe('useKubeLists', () => {
     expect(result.current.items).toEqual([{ marker: 'builtin' }]);
   });
 
-  it('falls back to the ad-hoc class when the kind matches a built-in but the group differs', () => {
+  it('falls back to the generic resource class when the kind matches a built-in but the group differs', () => {
     // Reproduces issue #7321: a CRD sharing a kind name with a built-in resource
     // (e.g. Kueue's kueue.x-k8s.io/v1beta1 Workload) must not resolve to the
     // built-in class from a different group.

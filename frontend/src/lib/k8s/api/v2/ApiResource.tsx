@@ -25,6 +25,10 @@ export interface ApiResource {
   singularName: string;
   kind: string;
   isNamespaced: boolean;
+  /** The verbs the API supports for this resource, such as list and watch. */
+  verbs?: string[];
+  /** The clusters that serve this resource, when discovered across clusters. */
+  clusters?: string[];
 }
 
 /** Unique identifier for an API Resource */

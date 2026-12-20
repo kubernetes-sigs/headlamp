@@ -1922,6 +1922,41 @@ describe('useKubeObject watch wiring', () => {
     expect(wsLastCall.enabled).toBe(false);
   });
 
+  it.each([true, false])(
+    'polls instead of watching when a refetch interval is given (multiplexer=%s)',
+    async multiplexer => {
+      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      mockClusterFetch.mockResolvedValue(
+        mockJsonResponse({
+          apiVersion: 'v1',
+          kind: 'Pod',
+          metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion: '1' },
+        })
+      );
+
+      const hook = renderHook(
+        () =>
+          useKubeObject({
+            kubeObjectClass: MockPod,
+            name: 'my-pod',
+            namespace: 'my-ns',
+            cluster: 'test',
+            refetchInterval: 20,
+          }),
+        { wrapper: createWrapper() }
+      );
+
+      await waitFor(() => expect(hook.result.current.data).not.toBeNull());
+      const fetchesAfterLoad = mockClusterFetch.mock.calls.length;
+      await waitFor(() =>
+        expect(mockClusterFetch.mock.calls.length).toBeGreaterThan(fetchesAfterLoad)
+      );
+
+      const sockets = multiplexer ? mockUseWebSocket : mockUseWebSockets;
+      expect(sockets.mock.calls.every(([args]) => args.enabled === false)).toBe(true);
+    }
+  );
+
   it('includes namespace in multiplexer watch URL when data is loaded', async () => {
     vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(

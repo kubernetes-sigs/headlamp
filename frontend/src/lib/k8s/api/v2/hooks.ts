@@ -150,6 +150,7 @@ export function useKubeObject<K extends KubeObject>({
   cluster = getCluster() ?? '',
   queryParams,
   initialData,
+  refetchInterval,
 }: {
   /** Class to instantiate the object with */
   kubeObjectClass: (new (...args: any) => K) & typeof KubeObject<any>;
@@ -166,6 +167,11 @@ export function useKubeObject<K extends KubeObject>({
    * will cause repeated re-renders.
    */
   initialData?: K;
+  /**
+   * How often to refetch the object, in milliseconds. Disables watching, for
+   * resources that do not support the watch verb.
+   */
+  refetchInterval?: number;
 }): [K | null, ApiError | null] & QueryResponse<K, ApiError> {
   type Instance = K;
   const { endpoint, error: endpointError } = useEndpoints(
@@ -242,6 +248,7 @@ export function useKubeObject<K extends KubeObject>({
     enabled: !!endpoint,
     placeholderData: null,
     staleTime: 5000,
+    refetchInterval,
     retry: kubeRequestRetry,
     queryKey,
     queryFn: async ({ signal }) => {
@@ -422,7 +429,8 @@ export function useKubeObject<K extends KubeObject>({
     watchState.resourceVersion,
     setWatchSnapshot,
   ]);
-  const watchReady = watchState.resourceVersion !== null && !watchState.expired && !query.error;
+  const watchReady =
+    !refetchInterval && watchState.resourceVersion !== null && !watchState.expired && !query.error;
   const multiplexerEnabled = getWebsocketMultiplexerEnabled();
   const watchResourceVersion = watchState.resourceVersion ?? '';
 
