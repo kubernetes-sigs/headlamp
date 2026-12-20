@@ -71,6 +71,30 @@ func newTestExternalProxyServer() *httptest.Server {
 		case "/bad-gzip":
 			w.Header().Set("Content-Encoding", "gzip")
 			_, _ = w.Write([]byte("not-gzip"))
+		case "/negotiated":
+			// Like most real servers: prefer brotli when the caller allows it,
+			// then gzip, and send plain JSON otherwise.
+			w.Header().Set("Content-Type", "application/json")
+
+			accepted := r.Header.Get("Accept-Encoding")
+
+			switch {
+			case strings.Contains(accepted, "br"):
+				w.Header().Set("Content-Encoding", "br")
+				_, _ = w.Write([]byte("brotli-compressed-bytes"))
+			case strings.Contains(accepted, "gzip"):
+				w.Header().Set("Content-Encoding", "gzip")
+
+				var buf bytes.Buffer
+
+				gz := gzip.NewWriter(&buf)
+				_, _ = gz.Write([]byte(`{"ok":true}`))
+				_ = gz.Close()
+
+				_, _ = w.Write(buf.Bytes())
+			default:
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}
 		case "/redirect-disallowed":
 			http.Redirect(w, r, "http://127.0.0.1:1/forbidden", http.StatusFound)
 		default:
@@ -178,6 +202,48 @@ func TestExternalProxyHandlerResponses(t *testing.T) {
 
 		handler.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusBadGateway, rec.Code)
+	})
+}
+
+func TestExternalProxyHandlerAcceptEncoding(t *testing.T) {
+	upstream := newTestExternalProxyServer()
+	defer upstream.Close()
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: kubeconfig.NewContextStore(),
+				ProxyURLs:       []string{upstream.URL + "/*"},
+			},
+			Cache: cache.New[interface{}](),
+		},
+	}
+
+	handler := newRemainingTestHandler(t, c)
+
+	t.Run("an encoding the proxy cannot decode is not asked for", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/externalproxy", nil)
+		req.Header.Set("proxy-to", upstream.URL+"/negotiated")
+		// What a browser sends. Only gzip is decoded by the proxy.
+		req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Empty(t, rec.Header().Get("Content-Encoding"))
+		assert.JSONEq(t, `{"ok":true}`, rec.Body.String())
+	})
+
+	t.Run("no Accept-Encoding from the caller still gives the plain body", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/externalproxy", nil)
+		req.Header.Set("proxy-to", upstream.URL+"/negotiated")
+
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.JSONEq(t, `{"ok":true}`, rec.Body.String())
 	})
 }
 

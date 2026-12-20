@@ -1497,6 +1497,11 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		proxyReq.Header.Del("proxy-to")
 		proxyReq.Header.Del("Forward-to")
 
+		// The response is only decoded below when it is gzip, and Content-Encoding
+		// is not passed on, so any other encoding the caller allows (a browser
+		// sends br and zstd too) would reach it as unreadable bytes.
+		proxyReq.Header.Set("Accept-Encoding", "gzip")
+
 		// Disable caching
 		w.Header().Set("Cache-Control", "no-cache, private, max-age=0")
 		w.Header().Set("Expires", time.Unix(0, 0).Format(http.TimeFormat))
