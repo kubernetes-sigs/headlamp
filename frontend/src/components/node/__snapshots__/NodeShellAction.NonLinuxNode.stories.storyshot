@@ -1,0 +1,22 @@
+<body>
+  <div>
+    <span
+      aria-disabled="true"
+      aria-label="Debug node is not supported in this OS: windows"
+      class=""
+      data-mui-internal-clone-element="true"
+      role="button"
+      style="display: inline-flex;"
+      tabindex="0"
+    >
+      <button
+        aria-hidden="true"
+        aria-label="Debug node is not supported in this OS: windows"
+        class="MuiButtonBase-root Mui-disabled MuiIconButton-root Mui-disabled MuiIconButton-sizeMedium css-whz9ym-MuiButtonBase-root-MuiIconButton-root"
+        disabled=""
+        tabindex="-1"
+        type="button"
+      />
+    </span>
+  </div>
+</body>
