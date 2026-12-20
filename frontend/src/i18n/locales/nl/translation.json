@@ -1094,6 +1094,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "Tijdstempels in de logboeken weergeven.",
   "Showing documentation for: {{ docsType }}": "Documentatie weergeven voor: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "Zijbalk verkleinen",

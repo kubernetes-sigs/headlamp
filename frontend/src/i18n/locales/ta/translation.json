@@ -1094,6 +1094,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "",
   "Showing documentation for: {{ docsType }}": "இதற்கான ஆவணப்படுத்தல்: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "சைட்பாரை சுருக்கு",

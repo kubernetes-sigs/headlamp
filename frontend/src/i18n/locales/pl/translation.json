@@ -1104,6 +1104,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "Pokaż sygnatury czasowe w dziennikach.",
   "Showing documentation for: {{ docsType }}": "Wyświetlanie dokumentacji dla: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "Zmniejsz pasek boczny",
