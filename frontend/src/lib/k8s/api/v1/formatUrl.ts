@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright 2025 The Kubernetes Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import omit from 'lodash/omit';
 import type { QueryParameters } from './queryParameters';
 
 export function buildUrl(urlOrParts: string | string[], queryParams?: QueryParameters): string {
@@ -53,18 +52,18 @@ export function asQuery(queryParams?: QueryParameters): string {
     return '';
   }
 
-  let newQueryParams;
-  if (typeof queryParams.limit === 'number' || typeof queryParams.limit === 'string') {
-    newQueryParams = {
-      ...queryParams,
-      limit:
-        typeof queryParams.limit === 'number' ? queryParams.limit.toString() : queryParams.limit,
-    };
-  } else {
-    newQueryParams = { ...omit(queryParams, 'limit') };
+  const entries = Object.entries(queryParams).filter(
+    (entry): entry is [string, string | number] => entry[1] !== undefined
+  );
+
+  if (!entries.length) {
+    return '';
   }
 
-  return !!newQueryParams && !!Object.keys(newQueryParams).length
-    ? '?' + new URLSearchParams(newQueryParams).toString()
-    : '';
+  const searchParams = new URLSearchParams();
+  for (const [key, value] of entries) {
+    searchParams.set(key, typeof value === 'number' ? value.toString() : value);
+  }
+
+  return `?${searchParams.toString()}`;
 }
