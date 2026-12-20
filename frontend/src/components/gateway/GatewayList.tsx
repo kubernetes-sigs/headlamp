@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import Gateway from '../../lib/k8s/gateway';
 import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
-import { makeGatewayStatusLabel } from './ClassList';
+import { getGatewayStatusValue, makeGatewayStatusLabel } from './ClassList';
 
 export default function GatewayList() {
   const { t } = useTranslation(['glossary', 'translation']);
@@ -50,9 +50,7 @@ export default function GatewayList() {
         {
           id: 'conditions',
           label: t('translation|Conditions'),
-          getValue: (gateway: Gateway) =>
-            gateway.status?.conditions?.find(({ status }: { status: string }) => status === 'True')
-              ?.type || null,
+          getValue: (gateway: Gateway) => getGatewayStatusValue(gateway.status?.conditions),
           render: (gateway: Gateway) => makeGatewayStatusLabel(gateway.status?.conditions || null),
         },
         {

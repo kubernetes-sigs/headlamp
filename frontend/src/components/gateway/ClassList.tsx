@@ -22,37 +22,52 @@ import { StatusLabelProps } from '../common/Label';
 import ResourceListView from '../common/Resource/ResourceListView';
 import LightTooltip from '../common/Tooltip/TooltipLight';
 
+function getAcceptedCondition(conditions: any[] | null | undefined) {
+  return conditions?.find(
+    condition =>
+      condition?.type === 'Accepted' &&
+      (condition.status === 'True' ||
+        condition.status === 'False' ||
+        condition.status === 'Unknown')
+  );
+}
+
+function getAcceptedLabel(condition: { type: string; status: string }): string {
+  return condition.status === 'True' ? condition.type : `${condition.type}: ${condition.status}`;
+}
+
+export function getGatewayStatusValue(conditions: any[] | null | undefined): string | null {
+  const accepted = getAcceptedCondition(conditions);
+  if (accepted) {
+    return getAcceptedLabel(accepted);
+  }
+  return conditions?.find(condition => condition?.status === 'True')?.type || null;
+}
+
 export function makeGatewayStatusLabel(conditions: any[] | null) {
   if (!conditions) {
     return null;
   }
 
-  const conditionOptions = {
-    Accepted: {
-      status: 'success',
-      icon: 'mdi:check-bold',
-    },
-  };
-
-  const condition = conditions.find(
-    ({ status, type }: { status: string; type: string }) =>
-      type in conditionOptions && status === 'True'
-  );
+  const condition = getAcceptedCondition(conditions);
 
   if (!condition) {
     return null;
   }
 
-  const tooltip = '';
+  let status: StatusLabelProps['status'] = '';
+  if (condition.status === 'True') {
+    status = 'success';
+  } else if (condition.status === 'False') {
+    status = 'error';
+  }
 
-  const conditionInfo = conditionOptions[condition.type as 'Accepted'];
+  const tooltip = condition.message || condition.reason || '';
 
   return (
     <LightTooltip title={tooltip} interactive>
       <Box display="inline">
-        <StatusLabel status={conditionInfo.status as StatusLabelProps['status']}>
-          {condition.type}
-        </StatusLabel>
+        <StatusLabel status={status}>{getAcceptedLabel(condition)}</StatusLabel>
       </Box>
     </LightTooltip>
   );
@@ -81,9 +96,7 @@ export default function GatewayClassList() {
           id: 'conditions',
           label: t('translation|Conditions'),
           getValue: (gatewayClass: GatewayClass) =>
-            gatewayClass.status?.conditions?.find(
-              ({ status }: { status: string }) => status === 'True'
-            )?.type || null,
+            getGatewayStatusValue(gatewayClass.status?.conditions),
           render: (gatewayClass: GatewayClass) =>
             makeGatewayStatusLabel(gatewayClass.status?.conditions || null),
         },
