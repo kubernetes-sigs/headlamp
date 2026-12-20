@@ -23,6 +23,6 @@ test('announces a successful clipboard write', async () => {
   await CopySucceeded.run();
 });
 
-test('keeps the copy action available when clipboard access is denied', async () => {
+test('announces a successful retry after clipboard permission is denied', async () => {
   await ClipboardPermissionDenied.run();
 });

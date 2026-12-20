@@ -15,7 +15,7 @@
  */
 
 import { Meta, StoryFn } from '@storybook/react';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { TestContext } from '../../../test';
 import CopyButton from './CopyButton';
 
@@ -49,8 +49,12 @@ async function checkCopyFeedback(canvasElement: HTMLElement, denied: boolean) {
   const onStatusChange = fn();
   const observer = denied ? new MutationObserver(onStatusChange) : undefined;
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  const pending = denied ? Promise.withResolvers<void>() : undefined;
-  const writeText = fn(() => pending?.promise ?? Promise.resolve());
+  const deniedWrite = denied ? Promise.withResolvers<void>() : undefined;
+  const successfulWrite = Promise.withResolvers<void>();
+  const writeText = fn(() => successfulWrite.promise);
+  if (deniedWrite) {
+    writeText.mockReturnValueOnce(deniedWrite.promise);
+  }
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
@@ -59,18 +63,25 @@ async function checkCopyFeedback(canvasElement: HTMLElement, denied: boolean) {
   try {
     observer?.observe(status, { childList: true, characterData: true, subtree: true });
     await userEvent.click(await canvas.findByRole('button', { name: 'Copy to clipboard' }));
+    await expect(writeText).toHaveBeenCalledTimes(1);
     await expect(writeText).toHaveBeenCalledWith('test');
-    if (pending) {
-      await expect(status).toBeEmptyDOMElement();
+    await expect(status).toBeEmptyDOMElement();
+    if (deniedWrite) {
       const error = new DOMException('Clipboard permission denied', 'NotAllowedError');
-      pending.reject(error);
-      await expect(pending.promise).rejects.toBe(error);
+      deniedWrite.reject(error);
+      await expect(deniedWrite.promise).rejects.toBe(error);
       await expect(status).toBeEmptyDOMElement();
-      await expect(canvas.getByRole('button', { name: 'Copy to clipboard' })).toBeEnabled();
+
+      // Keep observing through the retry so a late denial update cannot look like success.
+      await userEvent.click(canvas.getByRole('button', { name: 'Copy to clipboard' }));
+      await expect(writeText).toHaveBeenNthCalledWith(2, 'test');
+      await expect(status).toBeEmptyDOMElement();
       await expect(onStatusChange).not.toHaveBeenCalled();
-    } else {
-      await expect(status).toHaveTextContent('Copied!');
+      observer?.disconnect();
     }
+    successfulWrite.resolve();
+    await waitFor(() => expect(status).toHaveTextContent('Copied!'));
+    await expect(writeText).toHaveBeenCalledTimes(denied ? 2 : 1);
   } finally {
     observer?.disconnect();
     if (clipboard) {
