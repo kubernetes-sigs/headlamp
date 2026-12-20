@@ -533,6 +533,33 @@ describe('PortForward stop handler', () => {
     }
   });
 
+  it('auto-assigns a port when Local Port is cleared while restarting', async () => {
+    localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, JSON.stringify([runningPortForward]));
+    mockListPortForward.mockResolvedValue([]);
+    mockStartPortForward.mockResolvedValue(runningPortForward);
+    renderPortForward();
+    await screen.findByLabelText(/Delete port forward/i);
+    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    const input = screen.getByLabelText('translation|Local Port');
+    expect(input).toHaveValue('8080');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
+
+    await waitFor(() =>
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        80,
+        '',
+        'default',
+        undefined,
+        'localhost',
+        'pf-1'
+      )
+    );
+  });
+
   it('ignores a pending list response after unmounting', async () => {
     let finish: (value: (typeof runningPortForward)[]) => void = () => {};
     mockListPortForward.mockReturnValue(

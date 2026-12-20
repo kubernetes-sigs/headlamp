@@ -403,7 +403,6 @@ export default function PortForwardingList() {
 
           const { cluster, namespace, pod, targetPort, service, serviceNamespace, id } =
             selectedForStart;
-          const chosenPort = portInput || selectedForStart.port;
           const address = selectedForStart.address || 'localhost';
 
           setStartDialogOpen(false);
@@ -417,7 +416,7 @@ export default function PortForwardingList() {
             targetPort,
             service,
             serviceNamespace,
-            chosenPort,
+            portInput,
             address,
             id
           )

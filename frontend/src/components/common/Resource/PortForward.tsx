@@ -280,13 +280,13 @@ function PortForwardContent(props: PortForwardProps) {
     const serviceNamespace = namespace;
     const serviceName = !isPod ? resourceName : '';
     const podName = isPod ? resourceName : pods![0].metadata.name;
-    let port = chosenPort || portForward?.port;
+    let port = chosenPort;
 
     let address = 'localhost';
     if (isDockerDesktop()) {
       address = '0.0.0.0';
 
-      if (!chosenPort && !portForward?.port) {
+      if (!chosenPort) {
         const activePorts: string[] = [];
         const parsedPortForwards = getPortForwardsFromStorage();
         parsedPortForwards.forEach((pf: PortForwardState) => {
