@@ -53,10 +53,17 @@ it('exposes the management connection only once browser routes are known and its
     },
     entryKey: 'access',
   };
-  const member: Cluster = { name: 'member', auth_type: '', meta_data: { discoveryOrigin: origin } };
+  const member: Cluster = {
+    name: 'member',
+    auth_type: '',
+    meta_data: { discoveryOrigin: origin },
+  };
   const store = configureStore({ reducer: { config: configReducer } });
   store.dispatch(
-    setConfig({ clusters: { management: hub, member }, isDynamicClusterEnabled: true })
+    setConfig({
+      clusters: { management: hub, member },
+      isDynamicClusterEnabled: true,
+    })
   );
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(Provider, { store, children });
@@ -65,13 +72,19 @@ it('exposes the management connection only once browser routes are known and its
 
   expect(currentOrigin()).toEqual({ ...origin, cluster: '' });
   act(() => {
-    store.dispatch(setStatelessConfig({ statelessClusters: { other: { ...hub, name: 'other' } } }));
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: { other: { ...hub, name: 'other' } },
+      })
+    );
   });
   expect(currentOrigin()).toEqual(origin);
   act(() => {
     store.dispatch(
       setStatelessConfig({
-        statelessClusters: { management: { ...hub, server: 'https://browser.example' } },
+        statelessClusters: {
+          management: { ...hub, server: 'https://browser.example' },
+        },
       })
     );
   });
@@ -84,6 +97,26 @@ it('exposes the management connection only once browser routes are known and its
   expect(currentOrigin()).toEqual(origin);
 });
 
+it('preserves __proto__ as an ordinary cluster map key', () => {
+  const prototypeCluster: Cluster = {
+    name: '__proto__',
+    auth_type: '',
+    server: 'https://prototype.example',
+  };
+  const statelessClusters = Object.fromEntries([['__proto__', prototypeCluster]]);
+  const store = configureStore({ reducer: { config: configReducer } });
+  store.dispatch(setConfig({ clusters: {} }));
+  store.dispatch(setStatelessConfig({ statelessClusters }));
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(Provider, { store, children });
+
+  const { result } = renderHook(() => useClustersConf(), { wrapper });
+
+  expect(Object.keys(result.current ?? {})).toContain('__proto__');
+  expect(Object.hasOwn(result.current ?? {}, '__proto__')).toBe(true);
+  expect(result.current?.__proto__).toEqual(prototypeCluster);
+});
+
 it('refreshes Home and Settings tags after a context save with unchanged names', async () => {
   const { useClusterTagStorage } = await import(
     '../../components/App/Settings/useClusterTagStorage'
@@ -91,11 +124,17 @@ it('refreshes Home and Settings tags after a context save with unchanged names',
   const original: Cluster = {
     name: 'test',
     auth_type: '',
-    meta_data: { source: 'kubeconfig', extensions: { headlamp_info: { tags: { env: 'old' } } } },
+    meta_data: {
+      source: 'kubeconfig',
+      extensions: { headlamp_info: { tags: { env: 'old' } } },
+    },
   };
   const saved: Cluster = {
     ...original,
-    meta_data: { ...original.meta_data, extensions: { headlamp_info: { tags: { env: 'new' } } } },
+    meta_data: {
+      ...original.meta_data,
+      extensions: { headlamp_info: { tags: { env: 'new' } } },
+    },
   };
   const store = configureStore({ reducer: { config: configReducer } });
   store.dispatch(
@@ -118,7 +157,11 @@ it('refreshes Home and Settings tags after a context save with unchanged names',
         const cluster = clusters?.test;
         const storage = useClusterTagStorage('test', cluster);
         const homeTags = useClusterTags(['test'], Object.values(clusters ?? {}));
-        return { storage, homeTags, settingsTags: loadClusterTags('test', cluster) };
+        return {
+          storage,
+          homeTags,
+          settingsTags: loadClusterTags('test', cluster),
+        };
       },
       { wrapper }
     );
@@ -158,9 +201,17 @@ it('publishes only the saved browser target and preserves a duplicate sibling fr
   };
   const savedA: Cluster = {
     ...a,
-    meta_data: { ...a.meta_data, extensions: { headlamp_info: { tags: { env: 'saved' } } } },
+    meta_data: {
+      ...a.meta_data,
+      extensions: { headlamp_info: { tags: { env: 'saved' } } },
+    },
   };
-  store.dispatch(setConfig({ clusters: previousConfig.clusters, isDynamicClusterEnabled: true }));
+  store.dispatch(
+    setConfig({
+      clusters: previousConfig.clusters,
+      isDynamicClusterEnabled: true,
+    })
+  );
   store.dispatch(setStatelessConfig({ statelessClusters: { a, b: displayedB } }));
   const update = vi
     .spyOn(stateless, 'updateStatelessClusterTags')
@@ -174,20 +225,32 @@ it('publishes only the saved browser target and preserves a duplicate sibling fr
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(Provider, { store, children });
   try {
-    const { result } = renderHook(() => useClusterTagStorage('a', a), { wrapper });
+    const { result } = renderHook(() => useClusterTagStorage('a', a), {
+      wrapper,
+    });
     await act(async () => {
       expect(await result.current.save({ env: 'saved' })).toBe(true);
     });
-    expect(store.getState().config.statelessClusters).toEqual({ a: savedA, b: displayedB });
+    expect(store.getState().config.statelessClusters).toEqual({
+      a: savedA,
+      b: displayedB,
+    });
   } finally {
     update.mockRestore();
     configs.mockRestore();
     parse.mockRestore();
     act(() => {
       store.dispatch(
-        setConfig({ ...previousConfig, oidcAutoLogin: previousConfig.oidcAutoLogin ?? undefined })
+        setConfig({
+          ...previousConfig,
+          oidcAutoLogin: previousConfig.oidcAutoLogin ?? undefined,
+        })
       );
-      store.dispatch(setStatelessConfig({ statelessClusters: previousConfig.statelessClusters }));
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: previousConfig.statelessClusters,
+        })
+      );
     });
     localStorage.clear();
   }
@@ -209,7 +272,11 @@ it('isolates delayed save failures and busy state across selection changes with 
   };
   const store = configureStore({ reducer: { config: configReducer } });
   store.dispatch(
-    setConfig({ clusters: { a, b }, isDynamicClusterEnabled: true, allowKubeconfigChanges: true })
+    setConfig({
+      clusters: { a, b },
+      isDynamicClusterEnabled: true,
+      allowKubeconfigChanges: true,
+    })
   );
   let failA!: (error: Error) => void;
   let finishB!: (config: { clusters: Record<string, Cluster> }) => void;
@@ -300,7 +367,9 @@ describe('Class tests', () => {
     const instance = new cls(mockK8sObject(cls.className));
 
     test(`List routes for "${cls.className}"`, () => {
-      const route = createRouteURL(instance.listRoute, { cluster: 'MyCluster' });
+      const route = createRouteURL(instance.listRoute, {
+        cluster: 'MyCluster',
+      });
       expect(route).not.toBe('');
       expect(route).not.toBe('/');
     });
@@ -466,6 +535,65 @@ describe('Label selector', () => {
   });
 });
 
+describe('useClustersConf', () => {
+  const cluster = (name: string, resourceGroup: string) =>
+    ({ name, auth_type: '', meta_data: { resourceGroup } } as Cluster);
+
+  it('updates when metadata changes without changing the cluster name', async () => {
+    const store = configureStore({ reducer: { config: configReducer } });
+    store.dispatch(
+      setConfig({
+        clusters: { 'test-cluster': cluster('test-cluster', 'old-rg') },
+      })
+    );
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store, children });
+
+    const { result } = renderHook(() => useClustersConf(), { wrapper });
+    expect(result.current?.['test-cluster'].meta_data?.resourceGroup).toBe('old-rg');
+
+    act(() => {
+      store.dispatch(
+        setConfig({
+          clusters: { 'test-cluster': cluster('test-cluster', 'new-rg') },
+        })
+      );
+    });
+
+    await waitFor(() =>
+      expect(result.current?.['test-cluster'].meta_data?.resourceGroup).toBe('new-rg')
+    );
+  });
+
+  it('waits for config and combines configured and stateless clusters', async () => {
+    const store = configureStore({ reducer: { config: configReducer } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store, children });
+    const { result } = renderHook(() => useClustersConf(), { wrapper });
+
+    expect(result.current).toBeNull();
+
+    act(() => {
+      store.dispatch(
+        setConfig({
+          clusters: { configured: cluster('configured', 'config-rg') },
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            stateless: cluster('stateless', 'stateless-rg'),
+          },
+        })
+      );
+    });
+
+    await waitFor(() =>
+      expect(Object.keys(result.current || {})).toEqual(['configured', 'stateless'])
+    );
+  });
+});
+
 describe('useClustersVersion', () => {
   let queryClient: QueryClient;
 
@@ -503,7 +631,9 @@ describe('useClustersVersion', () => {
     });
 
     const clusters = [{ name: 'available' }, { name: 'unavailable' }] as Cluster[];
-    const { result } = renderHook(() => useClustersVersion(clusters), { wrapper });
+    const { result } = renderHook(() => useClustersVersion(clusters), {
+      wrapper,
+    });
 
     await waitFor(() => expect(result.current[1].unavailable).toBeInstanceOf(Error));
 
@@ -516,7 +646,9 @@ describe('useClustersVersion', () => {
     const visibilityState = vi.spyOn(document, 'visibilityState', 'get');
     visibilityState.mockReturnValue('visible');
 
-    renderHook(() => useClustersVersion([{ name: 'cluster' }] as Cluster[]), { wrapper });
+    renderHook(() => useClustersVersion([{ name: 'cluster' }] as Cluster[]), {
+      wrapper,
+    });
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 
     visibilityState.mockReturnValue('hidden');
@@ -736,14 +868,22 @@ describe('useClustersConf reactivity', () => {
     });
     expect(result.current?.sample.auth_type).toBe('');
     act(() =>
-      store.dispatch(setConfig({ clusters: { sample: { name: 'sample', auth_type: 'oidc' } } }))
+      store.dispatch(
+        setConfig({
+          clusters: { sample: { name: 'sample', auth_type: 'oidc' } },
+        })
+      )
     );
     expect(result.current?.sample.auth_type).toBe('oidc');
     act(() =>
       store.dispatch(
         setStatelessConfig({
           statelessClusters: {
-            sample: { name: 'sample', auth_type: '', server: 'https://imported' },
+            sample: {
+              name: 'sample',
+              auth_type: '',
+              server: 'https://imported',
+            },
           },
         })
       )

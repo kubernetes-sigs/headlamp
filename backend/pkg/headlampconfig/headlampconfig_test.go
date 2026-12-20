@@ -89,6 +89,7 @@ func TestHeadlampCFGZeroValues(t *testing.T) {
 	assert.False(t, cfg.DevMode)
 	assert.False(t, cfg.Insecure)
 	assert.False(t, cfg.EnableHelm)
+	assert.Nil(t, cfg.EnableServiceProxy)
 	assert.False(t, cfg.EnableDynamicClusters)
 	assert.False(t, cfg.UnsafeUseServiceAccountToken)
 	assert.Equal(t, uint(0), cfg.Port)

@@ -3110,6 +3110,32 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
     );
   });
 
+  it('aborts pending list subscriptions on unmount and cleans up their late results', async () => {
+    let finish!: (cleanup: () => void) => void;
+    mockSubscribe.mockImplementationOnce(
+      () =>
+        new Promise<() => void>(resolve => {
+          finish = resolve;
+        })
+    );
+    const cleanup = vi.fn();
+    const hook = renderHook(
+      () =>
+        useWatchKubeObjectLists({
+          kubeObjectClass: mockClass,
+          endpointByCluster: podsEndpointEverywhere,
+          lists: [{ cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' }],
+        }),
+      { wrapper: queryClientWrapper(new QueryClient()) }
+    );
+    const signal = mockSubscribe.mock.calls[0][5].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    hook.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(cleanup));
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
   it('should subscribe to multiple clusters', () => {
     const lists = [
       { cluster: 'cluster-a', namespace: 'namespace-a', resourceVersion: '1' },

@@ -118,7 +118,7 @@
     "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
     "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
     "enable-namespace-discovery"
-    "enable-helm" "unsafe-use-service-account-token" "oidc-auto-login"
+    "enable-helm" "enable-service-proxy" "unsafe-use-service-account-token" "oidc-auto-login"
     "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
     "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
     "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
@@ -737,6 +737,9 @@ spec:
             {{- end }}
             {{- with .Values.config.enableHelm }}
             - "-enable-helm"
+            {{- end }}
+            {{- if kindIs "bool" .Values.config.enableServiceProxy }}
+            - "-enable-service-proxy={{ .Values.config.enableServiceProxy }}"
             {{- end }}
             {{- if .Values.config.watchPlugins }}
             - "-watch-plugins-changes"

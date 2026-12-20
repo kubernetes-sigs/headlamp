@@ -26,6 +26,7 @@ import {
   setAdminSettings,
 } from '../../settings/adminSettingsSlice';
 import { parseAdminSettings } from '../../settings/parseAdminSettings';
+import * as stateless from '../../stateless';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
@@ -111,6 +112,18 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
     statelessClusters: null,
   });
   expect(store.getState().config.clusters).toEqual({ hub });
+});
+
+it('starts only one stored config load for a dynamic poll', async () => {
+  const stored = vi.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
+  try {
+    await fetchClusterConfig(store.dispatch);
+    expect(stored).toHaveBeenCalledOnce();
+    expect(stored).toHaveBeenCalledWith(store.dispatch);
+  } finally {
+    stored.mockRestore();
+  }
 });
 
 it('orders delayed server polling before saves and coalesces redundant requests', async () => {

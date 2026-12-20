@@ -252,6 +252,13 @@
           "type": "string",
           "description": "Default namespace to use when creating node shell pods"
         },
+        "enableServiceProxy": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enable the Kubernetes service proxy. Null follows the effective Helm setting."
+        },
         "dynamicClusterAllowedNetworks": {
           "type": "string",
           "pattern": "^[0-9A-Fa-f.:/, ]*$",

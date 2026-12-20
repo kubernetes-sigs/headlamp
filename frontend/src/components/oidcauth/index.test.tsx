@@ -178,8 +178,15 @@ describe('OIDCAuth component', () => {
   });
 
   it('renders an error and halts navigation when sessionStorage throws in full-page mode', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError or SecurityError');
+    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockReturnValue({
+      length: 0,
+      clear: vi.fn(),
+      getItem: vi.fn(),
+      key: vi.fn(),
+      removeItem: vi.fn(),
+      setItem: vi.fn(() => {
+        throw new Error('QuotaExceededError or SecurityError');
+      }),
     });
 
     let currentPath = '/auth';
@@ -208,5 +215,6 @@ describe('OIDCAuth component', () => {
     });
 
     expect(currentPath).toBe('/auth');
+    storage.mockRestore();
   });
 });

@@ -201,9 +201,7 @@
     "name": "Kinvolk",
     "email": "hello@kinvolk.io"
   },
-  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
   "devDependencies": {
-    "@headlamp-k8s/eslint-config": "^0.6.0",
     "@headlamp-k8s/pluginctl": "file:../plugins/pluginctl",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.14.0",

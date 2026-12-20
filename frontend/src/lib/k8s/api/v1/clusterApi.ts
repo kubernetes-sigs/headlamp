@@ -19,13 +19,28 @@ import { loadClusterSettings } from '../../../../helpers/clusterSettings';
 import { ClusterTags, getClusterConfigIdentity } from '../../../../helpers/clusterTags';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
-import type { ConfigState, setConfig } from '../../../../redux/configSlice';
+import { hasClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
+import { type ConfigState, setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { storeStatelessClusterKubeconfig } from '../../../../stateless';
-import { deleteClusterKubeconfig } from '../../../../stateless/deleteClusterKubeconfig';
+import {
+  deleteClusterKubeconfig,
+  removeStatelessClusterKubeconfigRow,
+} from '../../../../stateless/deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
 import { getCluster, getSelectedClusters } from '../../../cluster';
+import {
+  appendAcceptedStoredKubeconfig,
+  assertPreparationRunForKubeconfig,
+  captureClusterConnectionKubeconfig,
+  completeClusterConnectionPreparation,
+  hasActivePreparationForKubeconfig,
+  markOrdinaryKubeconfigPending,
+  releaseImportedClusterConnection,
+  settleClusterConnectionKubeconfig,
+  settleOrdinaryKubeconfigRow,
+} from '../../../preparedClusterConnection';
 import { queryClient } from '../../../queryClient';
 import type { Cluster } from '../../cluster';
 import { getClusterConfig } from '../../clusterAuthType';
@@ -186,22 +201,96 @@ export async function setCluster(clusterReq: ClusterRequest) {
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
-    await storeStatelessClusterKubeconfig(kubeconfig);
+    const runId = clusterReq.preparationRunId;
+    if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+    const storeFirst = runId === undefined && !hasActivePreparationForKubeconfig(kubeconfig);
+    const restore = storeFirst ? captureClusterConnectionKubeconfig(kubeconfig) : undefined;
+    let storedId: number | undefined;
+    const storeDocument = () =>
+      runId === undefined
+        ? storeStatelessClusterKubeconfig(kubeconfig, undefined, false, undefined, false)
+        : storeStatelessClusterKubeconfig(kubeconfig, undefined, true, runId);
+    if (storeFirst) {
+      storedId = await storeDocument();
+      if (storedId !== undefined) markOrdinaryKubeconfigPending(storedId, kubeconfig);
+      restore?.mark();
+    }
     // Explicit user import can replace credentials even when public config is unchanged.
-    queryClient.resetQueries({ queryKey: ['auth'] });
-    return request(
-      '/parseKubeConfig',
-      {
-        method: 'POST',
-        body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
-        headers: {
-          ...headers,
-          ...getHeadlampAPIHeaders(),
+    if (storeFirst) queryClient.resetQueries({ queryKey: ['auth'] });
+    let parsed;
+    try {
+      parsed = await request(
+        '/parseKubeConfig',
+        {
+          method: 'POST',
+          body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
+          headers: {
+            ...headers,
+            ...getHeadlampAPIHeaders(),
+          },
         },
-      },
-      false,
-      false
-    );
+        false,
+        false
+      );
+    } catch (error) {
+      if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+      if (storedId !== undefined) {
+        try {
+          if (await removeStatelessClusterKubeconfigRow(storedId, kubeconfig)) restore?.rollback();
+          settleOrdinaryKubeconfigRow(storedId, kubeconfig);
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            'Kubeconfig import failed and could not be rolled back'
+          );
+        }
+      }
+      throw error;
+    }
+    if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+    if (storedId !== undefined) settleOrdinaryKubeconfigRow(storedId, kubeconfig);
+    if (!storeFirst) {
+      await storeDocument();
+      queryClient.resetQueries({ queryKey: ['auth'] });
+    }
+    if (Array.isArray(parsed?.clusters)) {
+      const publishable: Cluster[] = [];
+      for (const cluster of parsed.clusters) {
+        if (restore && !restore.isCurrent(cluster.name)) continue;
+        if (
+          runId === undefined &&
+          storedId !== undefined &&
+          (await findKubeconfigByClusterName(cluster.name)) !== kubeconfig
+        )
+          continue;
+        if (restore) settleClusterConnectionKubeconfig(kubeconfig, cluster.name);
+        publishable.push(cluster);
+      }
+      if (publishable.length && runId === undefined && !hasClusterPreOpenHooks()) {
+        const current = store.getState().config;
+        const loaded = current.statelessConfigLoaded ?? current.statelessClusters !== null;
+        if (loaded && current.statelessClusters !== null) {
+          const statelessClusters = { ...current.statelessClusters };
+          for (const cluster of publishable) {
+            statelessClusters[cluster.name] = cluster;
+            appendAcceptedStoredKubeconfig(
+              current.statelessConfigRevision ?? 0,
+              cluster.name,
+              kubeconfig
+            );
+          }
+          store.dispatch(setStatelessConfig({ statelessClusters }));
+        }
+      }
+      for (const cluster of publishable) {
+        if (!hasClusterPreOpenHooks()) {
+          completeClusterConnectionPreparation(cluster.name, { stored: true, kubeconfig });
+        } else if (runId === undefined) {
+          releaseImportedClusterConnection(cluster.name);
+        }
+      }
+    }
+    return parsed;
   }
 
   return request(
@@ -222,11 +311,11 @@ export async function setCluster(clusterReq: ClusterRequest) {
 /**
  * deleteCluster sends call to backend remove a cluster from the config.
  *
- * Note: Currently, the use for the optional clusterID is only for the clusterID for non-dynamic clusters.
- * It is not needed or used for dynamic clusters.
- * @param cluster
- * @param source
- * @param clusterID
+ * @param cluster The displayed cluster name.
+ * @param removeKubeConfig Whether to remove an administrator kubeconfig entry.
+ * @param clusterID The selected connection's stable ID.
+ * @param kubeconfigOrigin The selected connection's kubeconfig path.
+ * @param originalName The selected connection's original kubeconfig context name.
  */
 export async function deleteCluster(
   /** The name of the cluster to delete */
@@ -240,18 +329,22 @@ export async function deleteCluster(
   // /** The original name of the cluster, used for kubeconfig clusters */
   originalName?: string
 ): Promise<{ clusters: ConfigState['clusters'] }> {
-  let deleteURL;
-  const removeFromKubeConfig = `${!!removeKubeConfig}`; // Convert boolean to string for URL parameter
-
-  // If the clusterID exists and the originalName is provided, and removeKubeConfig is true,
-  // the cluster is non dynamic and we need to construct the URL differently to ensure the correct parameters are passed.
-  if (clusterID && originalName && removeKubeConfig) {
-    // for non dynamic clusters, we need to use the original name as a query parameter to find the actual context in the kubeconfig
-    // and remove it from the kubeconfig file.
-    deleteURL = `/cluster/${cluster}?removeKubeConfig=${removeFromKubeConfig}&clusterID=${clusterID}&configPath=${kubeconfigOrigin}&originalName=${originalName}`;
-  } else {
-    // for other clusters we can use the standard delete URL.
-    deleteURL = `/cluster/${cluster}`;
+  let deleteURL = `/cluster/${encodeURIComponent(cluster)}`;
+  const query = [];
+  if (removeKubeConfig) {
+    query.push('removeKubeConfig=true');
+  }
+  if (clusterID) {
+    query.push(`clusterID=${encodeURIComponent(clusterID)}`);
+  }
+  if (kubeconfigOrigin) {
+    query.push(`configPath=${encodeURIComponent(kubeconfigOrigin)}`);
+  }
+  if (originalName) {
+    query.push(`originalName=${encodeURIComponent(originalName)}`);
+  }
+  if (query.length) {
+    deleteURL += `?${query.join('&')}`;
   }
 
   if (cluster) {
