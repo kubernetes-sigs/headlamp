@@ -124,3 +124,24 @@ test('RBAC upgrades use an available image before a candidate image exists', t =
   assert.match(result.stdout, /imagePullPolicy: IfNotPresent/);
   assert.doesNotMatch(result.stdout, /headlamp:0\.47\.0-rc\.1/);
 });
+
+test('desktop workflows keep signing credentials upstream and check out the selected repository', t => {
+  const w = new Workspace(t);
+  const mac = readWorkflow(w, 'app-artifacts-mac').jobs;
+  const signing = `github.repository == '${upstream}' && inputs.signBinaries`;
+  const steps = mac['build-mac'].steps;
+  for (const name of ['Add MacOS certs', 'Build Signed and Notarized App Mac']) {
+    assert.equal(steps?.find(step => step.name === name)?.if, signing);
+  }
+  assert.equal(mac['verify-notarization'].if, signing);
+  assert.equal(
+    steps?.find(step => step.name === 'Build Unsigned App Mac')?.if,
+    `github.repository != '${upstream}' || !inputs.signBinaries`
+  );
+  const windows = readWorkflow(w, 'app-artifacts-win').jobs['build-windows'];
+  assert.equal(windows.if, `github.repository == '${upstream}' || !inputs.signBinaries`);
+  const checkout = windows.steps?.find(step => step.with?.path === 'headlamp');
+  assert.ok(checkout?.with);
+  assert.equal(checkout.with.repository, undefined);
+  assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
+});

@@ -41,7 +41,7 @@ export function sanitizeVersion(version: string): string {
 
 /**
  * Validates if a version string is a strict semantic version (no leading/trailing whitespace, no leading 'v' or '=', and no build metadata).
- * Allows standard semver (e.g. 0.24.0) and prerelease versions (e.g. 0.24.0-rc1).
+ * Accepts stable versions (e.g. 0.47.0) and prereleases (e.g. 0.47.0-rc.1).
  *
  * @param version The version string to validate
  * @returns True if valid, false otherwise
@@ -54,4 +54,14 @@ export function isValidVersion(version: string): boolean {
     return false;
   }
   return semver.valid(version) === version;
+}
+
+/**
+ * Classify a validated release version for publication and distribution.
+ *
+ * @param version Semantic version without the tag's `v` prefix.
+ * @returns True when the version has prerelease identifiers, such as `rc.1`.
+ */
+export function isPrereleaseVersion(version: string): boolean {
+  return semver.prerelease(version) !== null;
 }

@@ -82,6 +82,13 @@ The build scripts handle app signing.
 
 ### 6. Generate Apps
 
+For a maintenance release, backport the [desktop provenance changes](https://github.com/kubernetes-sigs/headlamp/commit/97e0d819c86afdbc26a55c6b487ea3871bc2604b)
+to `.github/workflows/app-artifacts-linux.yml`, `app-artifacts-mac.yml`
+and `app-artifacts-win.yml`. Desktop builds run from the release branch,
+not `main`. Before dispatching any builds, `releaser ci app --build` checks all three
+workflows at the pinned commit for attestation generation and upload of
+the `.intoto.jsonl` bundles.
+
 Generate the apps for each the Linux, Windows, and Mac platforms by running the "Build and upload PLATFORM artifact" actions against the "rc-X.Y.Z".
 Use `releaser ci app --build rc-X.Y.Z`, or select `rc-X.Y.Z` both under **Use
 workflow from** and as the build branch. The workflows only generate the build

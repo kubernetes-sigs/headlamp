@@ -18,12 +18,23 @@ import chalk from 'chalk';
 import {
   getRelease,
   checkArtifactsForRelease,
+  checkContainerImage,
   checkExtendedAssets,
+  expectedReleaseName,
   getTagVerification,
   evaluateReleaseTag,
 } from '../utils/github.js';
-import { sanitizeVersion, isValidVersion } from '../utils/version.js';
+import { sanitizeVersion, isValidVersion, isPrereleaseVersion } from '../utils/version.js';
+import { isPractice } from '../utils/repository.js';
 
+/**
+ * Check release metadata, required files and tag signing status. Drafts may
+ * precede their tag push. Published upstream prereleases require their versioned
+ * image but skip the distribution checks that apply only to stable releases.
+ * Exits nonzero if a required check fails.
+ *
+ * @param releaseVersion Release version to check, with or without the tag's `v` prefix.
+ */
 export async function checkRelease(releaseVersion: string): Promise<void> {
   const version = sanitizeVersion(releaseVersion);
   if (!isValidVersion(version)) {
@@ -37,6 +48,30 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
 
     if (!release) {
       console.error(chalk.red(`Error: No release found for version ${version}`));
+      process.exit(1);
+    }
+
+    const expectedPrerelease = isPrereleaseVersion(version);
+    if (release.prerelease !== expectedPrerelease) {
+      console.error(
+        chalk.red(
+          `Error: Release v${version} has prerelease=${release.prerelease}; ` +
+            `expected prerelease=${expectedPrerelease}.`
+        )
+      );
+      process.exit(1);
+    }
+    if (release.tag_name !== `v${version}`) {
+      console.error(
+        chalk.red(`Error: Release is tagged ${release.tag_name || '(none)'}; expected v${version}.`)
+      );
+      process.exit(1);
+    }
+    const expectedName = expectedReleaseName(version);
+    if (release.name !== expectedName) {
+      console.error(
+        chalk.red(`Error: Release is named "${release.name}"; expected "${expectedName}".`)
+      );
       process.exit(1);
     }
 
@@ -81,10 +116,35 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     }
 
     if (release.draft) {
-      console.log(chalk.green(`\nRelease draft for v${version} is ready to be published!`));
+      console.log(
+        chalk.green(
+          `\nDraft v${version} has all required files. Publish verifies their signatures and source commit.`
+        )
+      );
+    } else if (isPractice()) {
+      console.log(
+        chalk.blue('Practice release: skipping production container and distribution checks.')
+      );
+    } else if (release.prerelease) {
+      const containerImageAvailable = await checkPrereleaseContainerImage(version);
+      if (containerImageAvailable) {
+        console.log(chalk.green(`\nPrerelease v${version} is published and complete!`));
+      } else {
+        console.error(
+          chalk.red(
+            `\nPrerelease v${version} is published, but its container image could not be verified.`
+          )
+        );
+        process.exit(1);
+      }
+      console.log(chalk.blue('Stable-only distribution updates were intentionally not checked.'));
     } else {
-      // For published releases, also check extended assets
+      // For published stable releases, also check extended assets.
       const extendedAssetsStatus = await checkExtendedAssets(version);
+      if (!extendedAssetsStatus.containerImage.available) {
+        console.error(chalk.red(`Container image v${version} could not be verified.`));
+        process.exit(1);
+      }
 
       console.log(chalk.green(`\nRelease v${version} is published and complete!`));
 
@@ -127,4 +187,31 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     console.error(error);
     process.exit(1);
   }
+}
+
+/**
+ * Verifies the canonical versioned container image for a published
+ * prerelease and reports a warning when it is unavailable.
+ *
+ * @param version Prerelease version without the `v` prefix.
+ * @param checkImage Verifier that takes the unprefixed version and reports whether its image verifies.
+ * @returns Whether the image passed verification.
+ */
+export async function checkPrereleaseContainerImage(
+  version: string,
+  checkImage: (version: string) => Promise<boolean> = checkContainerImage
+): Promise<boolean> {
+  console.log(chalk.blue('\nChecking versioned prerelease container image...'));
+  const available = await checkImage(version);
+  if (available) {
+    console.log(chalk.green(`✅ Container image v${version} is available`));
+  } else {
+    console.warn(
+      chalk.yellow(
+        `⚠️  Container image v${version} is not available. ` +
+          'The prerelease image build may still be running or may have failed.'
+      )
+    );
+  }
+  return available;
 }

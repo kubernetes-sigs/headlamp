@@ -7,7 +7,11 @@ A CLI tool for managing Headlamp releases. It automates version bumping, tagging
 - **Node.js** >= 20.11.1
 - **npm** >= 10.0.0
 - **Git** (with push access to the repository)
-- **GitHub Personal Access Token** with `repo`, `workflow`, and `read:packages` scopes, set as the `GITHUB_TOKEN` environment variable
+- **Cosign v3** on `PATH` for `releaser publish` and checking published releases (see [Verifying Releases](../../docs/installation/verify-releases.md))
+- **GitHub access**: sign in once with `gh auth login --hostname github.com`.
+  The CLI uses `GITHUB_TOKEN` or `GH_TOKEN` when set (in that order),
+  otherwise it uses the active GitHub CLI account. GitHub Actions jobs
+  require an explicit token. Git pushes use your configured Git credentials.
 
 ## Setup
 
@@ -210,6 +214,11 @@ Requires the Go toolchain (for `govulncheck`) and Docker (used to run `hadolint`
 ```bash
 releaser security-check
 ```
+
+Maintenance branches also need the [desktop provenance changes](https://github.com/kubernetes-sigs/headlamp/commit/97e0d819c86afdbc26a55c6b487ea3871bc2604b)
+in `.github/workflows/app-artifacts-linux.yml`, `app-artifacts-mac.yml`
+and `app-artifacts-win.yml`. `releaser ci app --build` checks that each selected workflow generates
+and uploads an attestation before dispatching any build.
 
 ## Development
 
