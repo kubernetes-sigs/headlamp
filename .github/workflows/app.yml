@@ -18,6 +18,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     paths:

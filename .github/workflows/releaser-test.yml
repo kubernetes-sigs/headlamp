@@ -66,6 +66,14 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Install Helm for release branch tests
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v3.18.4
+
+      - name: Test release branch workflows
+        run: npm run test:integration
+
       - name: Test release verification gates
         working-directory: .
         run: python3 .github/scripts/test-release-provenance.py

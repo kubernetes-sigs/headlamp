@@ -12,6 +12,7 @@
     "format": "prettier --config ../../eslint-config/prettier-config/index.js --write \"{src,test}/**/*.{ts,js,mjs}\"",
     "format-check": "prettier --config ../../eslint-config/prettier-config/index.js --check \"{src,test}/**/*.{ts,js,mjs}\"",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
+    "test:integration": "tsc && tsc -p test && node --test \"dist/integration/*.integration.js\"",
     "start": "tsc && node dist/index.js"
   },
   "dependencies": {
