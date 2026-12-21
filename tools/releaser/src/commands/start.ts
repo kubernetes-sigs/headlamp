@@ -27,10 +27,19 @@ import {
 } from '../utils/git.js';
 import { sanitizeVersion, isValidVersion } from '../utils/version.js';
 
+/** Local branch policy for the version commit. */
 interface StartOptions {
+  /** Set to false to stay on the current branch instead of using `hl-rc-<version>`. */
   branch?: boolean;
 }
 
+/**
+ * Update the app and chart versions, regenerate Helm templates and commit locally.
+ * An existing release branch must already be checked out to resume on it.
+ *
+ * @param releaseVersion Version to commit, optionally prefixed with `v`.
+ * @param options Whether to use the release branch for the commit.
+ */
 export function startRelease(releaseVersion: string, options: StartOptions): void {
   const version = sanitizeVersion(releaseVersion);
   if (!isValidVersion(version)) {
@@ -49,7 +58,7 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
   try {
     // Create branch unless --no-branch is specified
     if (options.branch !== false) {
-      if (branchExists(branchName)) {
+      if (branchExists(`refs/heads/${branchName}`)) {
         const currentBranch = getCurrentBranch();
         if (currentBranch !== branchName) {
           throw new Error(
@@ -128,9 +137,6 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
     if (branchCreated) {
       console.log(chalk.blue(`Branch: ${branchName}`));
     }
-    console.log(
-      `You can now create a signed tag with 'releaser tag' and publish with 'releaser publish ${version}'`
-    );
   } catch (error) {
     console.error(chalk.red('Error starting release:'));
     console.error(error);

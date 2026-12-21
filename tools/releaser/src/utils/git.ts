@@ -211,6 +211,106 @@ export function validateReleaseRemote(remote: string): void {
 }
 
 /**
+ * Refuse to start a version bump with staged, unstaged or untracked changes.
+ *
+ * @returns The clean checkout's HEAD commit ID to recheck after confirmation.
+ */
+export function cleanReleaseBase(): string {
+  if (
+    execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], { encoding: 'utf8' })
+  ) {
+    throw new Error(
+      'Start from a clean worktree. Commit or stash local changes before preparing a new release.'
+    );
+  }
+  return execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * Require the branch to be absent locally and remotely and the clean base to be unchanged.
+ *
+ * @param branch Proposed release branch name without `refs/heads/`.
+ * @param remote Git remote to check for an existing branch.
+ * @param base HEAD commit ID shown to the operator before confirmation.
+ */
+export function requireNewReleaseBranch(branch: string, remote: string, base: string): void {
+  validateReleaseRemote(remote);
+  const ref = `refs/heads/${branch}`;
+  if (
+    execFileSync('git', ['ls-remote', '--heads', '--', remote, ref], { encoding: 'utf8' }).trim()
+  ) {
+    throw new Error(
+      `${remote}/${branch} already exists. Fetch and check out that branch before running prepare.`
+    );
+  }
+  if (branchExists(ref) || cleanReleaseBase() !== base) {
+    throw new Error(
+      'The release branch or base commit changed. Check your worktree and run prepare again.'
+    );
+  }
+}
+
+/**
+ * Ensure the release branch is checked out here before prompting or pushing.
+ *
+ * @param version Unprefixed release version identifying the expected branch.
+ * @returns The checked-out `hl-rc-<version>` branch name.
+ */
+export function requireReleaseBranch(version: string): string {
+  if (!isValidVersion(version)) throw new Error(`Invalid release version "${version}".`);
+  const branch = `hl-rc-${version}`;
+  const current = getCurrentBranch();
+  if (current !== branch) {
+    if (!branchExists(`refs/heads/${branch}`)) {
+      throw new Error(
+        `Local release branch ${branch} no longer exists. Run prepare again from the intended base commit.`
+      );
+    }
+    const worktree = execFileSync('git', ['branch', '--list', '--format=%(worktreepath)', branch], {
+      encoding: 'utf8',
+    }).trim();
+    const hint = worktree ? `Run prepare from ${worktree}.` : `Run 'git switch ${branch}' first.`;
+    throw new Error(`Expected ${branch}, but this checkout is on ${current}. ${hint}`);
+  }
+  return branch;
+}
+
+/**
+ * Check the committed app version, push the pinned commit and configure branch tracking.
+ *
+ * @param version Unprefixed version expected in the branch name and app manifest.
+ * @param remote Git remote that must point exclusively at the selected repository.
+ * @param createOnly Require the remote branch to still be absent, even for a fast-forward.
+ * @returns The pushed commit SHA that all desktop workflows must build.
+ */
+export function pushReleaseBranch(version: string, remote: string, createOnly = false): string {
+  const branch = requireReleaseBranch(version);
+  validateReleaseRemote(remote);
+  const ref = `refs/heads/${branch}`;
+  const commit = execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
+    encoding: 'utf8',
+  }).trim();
+  // A failed dependency install or template build can leave an uncommitted version bump.
+  const manifest = execFileSync('git', ['show', `${commit}:app/package.json`], {
+    encoding: 'utf8',
+  });
+  if (JSON.parse(manifest).version !== version) {
+    throw new Error(
+      `${branch} has no committed version bump for ${version}. Finish the bump before pushing.`
+    );
+  }
+  // An empty lease requires the remote ref to still be absent, even for a fast-forward.
+  const lease = createOnly ? [`--force-with-lease=${ref}:`] : [];
+  execFileSync('git', ['push', '--no-follow-tags', ...lease, '--', remote, `${commit}:${ref}`], {
+    stdio: 'inherit',
+  });
+  // A raw SHA refspec cannot set branch tracking through git push -u.
+  execFileSync('git', ['config', '--local', `branch.${branch}.remote`, remote]);
+  execFileSync('git', ['config', '--local', `branch.${branch}.merge`, ref]);
+  return commit;
+}
+
+/**
  * Push the exact tag checked before publication even if the local ref moves.
  *
  * @param version Unprefixed version used to form the destination tag ref.

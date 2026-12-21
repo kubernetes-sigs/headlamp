@@ -39,7 +39,80 @@ function runCli(
   );
 }
 
-test('missing or disabled upstream publication prevents all tag pushes and dispatches', t => {
+test('CLI scopes drafts and builds to the selected repository and rejects ambiguous or unready targets', t => {
+  const w = new Workspace(t);
+  /**
+   * @param options Global repository options.
+   * @param env Optional Actions context.
+   * @param success Whether the selected destination should allow dispatch.
+   * @returns Draft CLI output and status.
+   */
+  const draft = (options: string[], env: NodeJS.ProcessEnv = {}, success = false) =>
+    runCli(
+      w,
+      [...options, 'draft', '1.2.3-rc.1', '--force'],
+      { GITHUB_TOKEN: 'test', ...env },
+      success
+    );
+  for (const invalid of [
+    'example-org',
+    'example-org/..',
+    `${fork}/other`,
+    `https://github.com/${fork}`,
+  ]) {
+    assert.match(draft(['--repo', invalid]).stderr, /Invalid release repository/);
+  }
+  assert.match(draft(['--repo', fork, '--repo', upstream]).stderr, /only once/);
+  assert.match(draft(['--repo', upstream], { GITHUB_REPOSITORY: fork }).stderr, /conflicts/);
+  assert.match(draft([], { GITHUB_ACTIONS: 'true' }).stderr, /Missing GITHUB_REPOSITORY/);
+  const missing = draft(['--repo', fork], { MISSING_PUBLISHER: '1' });
+  assert.match(missing.stderr, /Install and enable publish-release\.yml/);
+  assert.ok(!existsSync(w.path('changes')));
+
+  const result = draft(['--repo', fork], {}, true);
+  assert.ok(result.stdout.includes(`https://github.com/${fork}/actions/runs/321`));
+  assert.equal(
+    w.read('changes'),
+    `dispatch /repos/${fork}/actions/workflows/draft-release.yml/dispatches\n`
+  );
+  const build = runCli(
+    w,
+    ['ci', 'app', '--build', 'hl-rc-1.2.3', '--platform', 'mac', '--repo', fork, '--force'],
+    { GITHUB_TOKEN: 'test' }
+  );
+  assert.ok(build.stdout.includes(`https://github.com/${fork}/actions/runs/322`));
+  assert.match(build.stdout, /--run-ids 322 with releaser upload/);
+  assert.doesNotMatch(build.stdout, /kubernetes-sigs/);
+});
+
+test('legacy placeholder tags require saving the same draft, not creating or publishing a release', t => {
+  const w = new Workspace(t);
+  const legacy = {
+    id: 42,
+    name: '0.47.0',
+    tag_name: 'untagged-abc',
+    draft: true,
+    prerelease: false,
+    html_url: `https://github.com/${upstream}/releases/tag/untagged-abc`,
+    body: 'keep my release notes',
+  };
+  w.write('release.json', JSON.stringify(legacy));
+  const env = { GITHUB_TOKEN: 'test', EXPECTED_REPOSITORY: upstream, READ_ONLY: '1' };
+  const result = runCli(w, ['prepare', '0.47.0', '--force'], env, false);
+  assert(result.stderr.includes(legacy.html_url));
+  assert.match(result.stderr, /Legacy draft 42/);
+  assert.match(result.stderr, /keep its notes, select v0\.47\.0 .*Save draft/);
+  assert.match(result.stderr, /Do not publish, push a Git tag or create a second draft/);
+  assert.match(result.stderr, /ci app --build hl-rc-0\.47\.0.*releaser upload 0\.47\.0/);
+  assert.deepEqual(JSON.parse(w.read('release.json')), legacy);
+  assert(!existsSync(w.path('changes')));
+  w.write('release.json', JSON.stringify({ ...legacy, tag_name: 'v0.47.0' }));
+  const canonical = runCli(w, ['prepare', '0.47.0', '--force'], env, false);
+  assert.match(canonical.stderr, /individual build and upload commands/);
+  assert.doesNotMatch(canonical.stderr, /Legacy draft/);
+});
+
+test('missing or disabled upstream publication prevents all branch and tag pushes and dispatches', t => {
   const w = new Workspace(t);
   w.git('init', '-q', '-b', 'hl-rc-1.2.3');
   w.write('app/package.json', '{"version":"1.2.3"}');
@@ -68,7 +141,7 @@ test('missing or disabled upstream publication prevents all tag pushes and dispa
     { NO_MAIN_PUBLISHER: '1' },
     { NO_DISPATCH: '1' },
   ]) {
-    for (const command of ['publish']) {
+    for (const command of ['prepare', 'publish']) {
       const result = runCli(
         w,
         [
@@ -206,6 +279,108 @@ test('verify-assets never accepts an ID pinned to another version', t => {
     false
   );
   assert.match(result.stderr, /No matching release found for tag v1\.2\.4/);
+});
+
+test('CLI prefers environment tokens and reads gh only once locally without logging credentials', t => {
+  const w = new Workspace(t);
+  w.tool(
+    'gh',
+    `
+    require('node:assert/strict').deepEqual(process.argv.slice(2), ['auth', 'token', '--hostname', 'github.com']);
+    require('node:fs').appendFileSync('token-requests', 'lookup\\n');
+    console.log('fixture-from-gh');
+    if (process.env.FAIL_AUTH) {
+      console.error('private diagnostic');
+      process.exit(1);
+    }
+  `
+  );
+  /**
+   * @param env Authentication sources for a single CLI invocation.
+   * @param success Whether authentication is expected to succeed.
+   * @returns Process output after checking that no fixture credentials leaked.
+   */
+  function draft(env: NodeJS.ProcessEnv, success = true) {
+    const result = runCli(w, ['draft', '1.2.3', '--repo', fork, '--force'], env, success);
+    for (const secret of [
+      'fixture-from-gh',
+      'fixture-env-token',
+      'fixture-gh-token',
+      'private diagnostic',
+    ]) {
+      assert.ok(!(result.stdout + result.stderr).includes(secret));
+    }
+    return result;
+  }
+  const actions = draft({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: fork }, false);
+  assert.match(actions.stderr, /Set GITHUB_TOKEN or GH_TOKEN/);
+  draft({
+    GITHUB_TOKEN: 'fixture-env-token',
+    GH_TOKEN: 'fixture-gh-token',
+    EXPECTED_AUTH: 'fixture-env-token',
+  });
+  draft({ GH_TOKEN: 'fixture-gh-token', EXPECTED_AUTH: 'fixture-gh-token' });
+  assert.ok(!existsSync(w.path('token-requests')));
+  draft({ EXPECTED_AUTH: 'fixture-from-gh' });
+  assert.equal(w.read('token-requests'), 'lookup\n');
+  assert.match(draft({ FAIL_AUTH: '1' }, false).stderr, /gh auth login/);
+  assert.equal(w.read('changes').trimEnd().split('\n').length, 3);
+});
+
+test('--repo selects only a safe Git remote for prepare and publish', t => {
+  const w = new Workspace(t);
+  w.tool('gh', `process.exit(1)`);
+  /**
+   * @param command Operation that must resolve the fork remote.
+   * @param success Whether validation should reach the confirmation prompt.
+   * @param options Additional remote selection flags.
+   * @returns Result after declining any confirmation.
+   */
+  const run = (command: string, success: boolean, ...options: string[]) =>
+    runCli(w, [command, '1.2.3', '--repo', fork, ...options], {}, success, 'n\n');
+  w.git('init', '-q', '-b', 'main');
+  w.git('add', '.');
+  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'base');
+  w.git('remote', 'add', 'origin', `https://github.com/${upstream}.git`);
+  w.git('remote', 'add', 'practice', `git@github.com:${fork}.git`);
+  const missing = run('prepare', true);
+  assert.match(missing.stdout, /Create hl-rc-1\.2\.3/);
+  assert.match(missing.stdout, /Cancelled/);
+
+  w.write('pending.txt', 'keep');
+  w.git('add', 'pending.txt');
+  assert.match(run('prepare', false, '--force').stderr, /clean worktree/);
+  assert.equal(w.read('pending.txt'), 'keep');
+  w.git('commit', '--no-gpg-sign', '-qm', 'save pending work');
+  w.git('branch', 'hl-rc-1.2.3');
+  const wrong = run('prepare', false, '--force');
+  assert.match(wrong.stderr, /git switch hl-rc-1\.2\.3/);
+  assert.doesNotMatch(wrong.stderr, /releaser start/);
+  w.git('worktree', 'add', '-q', 'release-checkout', 'hl-rc-1.2.3');
+  const elsewhere = run('prepare', false);
+  assert.ok(
+    elsewhere.stderr.includes(`Run prepare from ${realpathSync(w.path('release-checkout'))}`)
+  );
+  assert.doesNotMatch(elsewhere.stderr, /git switch/);
+  w.git('worktree', 'remove', 'release-checkout');
+  w.git('switch', '-q', 'hl-rc-1.2.3');
+  const result = run('prepare', true);
+  assert.ok(result.stdout.includes(`Push hl-rc-1.2.3 to practice (${fork})`));
+  assert.match(result.stdout, /Cancelled/);
+
+  w.git('remote', 'add', 'alternate', 'ssh://git@github.com/Example-Org/Headlamp.git');
+  for (const command of ['prepare', 'publish']) {
+    const ambiguous = run(command, false, '--force');
+    assert.ok(ambiguous.stderr.includes(`Multiple Git remotes match ${fork}`));
+    const wrongRemote = run(command, false, '--remote', 'origin');
+    assert.ok(wrongRemote.stderr.includes(`must fetch and push only ${fork}`));
+  }
+  assert.match(run('prepare', true, '--remote', 'practice').stdout, /Cancelled/);
+  w.git('remote', 'remove', 'alternate');
+  w.git('remote', 'set-url', '--push', 'practice', `https://github.com/${upstream}.git`);
+  for (const command of ['prepare', 'publish']) {
+    assert.match(run(command, false, '--force').stderr, /No Git remote/);
+  }
 });
 
 /** Actions concurrency settings used to serialize release mutations. */
