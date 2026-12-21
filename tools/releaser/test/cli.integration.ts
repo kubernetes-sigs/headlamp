@@ -6,8 +6,208 @@ import { existsSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { dist, root, workflow, Workspace } from './workspace.js';
+
 const upstream = 'kubernetes-sigs/headlamp';
 const fork = 'example-org/headlamp';
+const cli = join(dist, 'index.js');
+const fixture = new URL('./fixtures/release-api.js', import.meta.url).href;
+
+/**
+ * @param w Temporary checkout for the compiled CLI.
+ * @param args User-facing command and options.
+ * @param env Repository, authentication and API fixture overrides.
+ * @param success Expected process outcome.
+ * @param input Optional scripted confirmation response.
+ * @returns Process output and checked exit status with GitHub requests intercepted.
+ */
+function runCli(
+  w: Workspace,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  success = true,
+  input?: string
+) {
+  return w.run(
+    'node',
+    ['--import', fixture, cli, ...args],
+    {
+      EXPECTED_REPOSITORY: fork,
+      ...env,
+    },
+    success,
+    input
+  );
+}
+
+test('missing or disabled upstream publication prevents all tag pushes and dispatches', t => {
+  const w = new Workspace(t);
+  w.git('init', '-q', '-b', 'hl-rc-1.2.3');
+  w.write('app/package.json', '{"version":"1.2.3"}');
+  w.git('add', 'app');
+  w.git('commit', '--no-gpg-sign', '-qm', 'release');
+  w.git('tag', '--no-sign', '-a', 'v1.2.3', '-m', 'candidate');
+  w.git('remote', 'add', 'origin', `https://github.com/${upstream}.git`);
+  const git = w.run('which', ['git']).stdout.trim();
+  w.tool(
+    'git',
+    `
+    const args = process.argv.slice(2);
+    if (args.includes('push')) {
+      require('node:fs').appendFileSync('changes','push\\n');
+      process.exit(1);
+    }
+    const result = require('node:child_process').spawnSync(${JSON.stringify(
+      git
+    )},args,{stdio:'inherit'});
+    process.exit(result.status ?? 1);
+  `
+  );
+  for (const failure of [
+    { MISSING_PUBLISHER: '1' },
+    { PUBLISHER_STATE: 'disabled_manually' },
+    { NO_MAIN_PUBLISHER: '1' },
+    { NO_DISPATCH: '1' },
+  ]) {
+    for (const command of ['publish']) {
+      const result = runCli(
+        w,
+        [
+          command,
+          '1.2.3',
+          '--repo',
+          upstream,
+          '--force',
+          ...(command === 'publish' ? ['--allow-unsigned'] : []),
+        ],
+        {
+          EXPECTED_REPOSITORY: upstream,
+          GITHUB_TOKEN: 'test',
+          READ_ONLY: '1',
+          NO_RELEASE: '1',
+          ...failure,
+        },
+        false
+      );
+      assert.match(
+        result.stderr,
+        /Install and enable publish-release\.yml.*kubernetes-sigs\/headlamp main/
+      );
+      assert(!existsSync(w.path('changes')));
+    }
+  }
+});
+
+test('an outdated Linux workflow prevents the entire desktop build batch from starting', t => {
+  const w = new Workspace(t);
+  const result = runCli(
+    w,
+    ['ci', 'app', '--build', 'hl-rc-1.2.3', '--repo', fork, '--force'],
+    { GITHUB_TOKEN: 'test', LEGACY_PLATFORM: 'linux' },
+    false
+  );
+  assert.match(
+    result.stderr,
+    /app-artifacts-linux\.yml at tested.*provenance.*No builds dispatched/
+  );
+  assert(!existsSync(w.path('changes')));
+});
+
+test('listing a fork returns only its run, artifact and Actions URLs and keeps JSON parseable', t => {
+  const w = new Workspace(t);
+  const args = ['ci', 'app', '--list', '--platform', 'mac', '--latest', '2', '--repo', fork];
+  const env = { GITHUB_TOKEN: 'test' };
+  const base = `https://github.com/${fork}/actions`;
+  const url = `${base}/runs/322`;
+  const download = `${url}/artifacts/17`;
+  const { stdout } = runCli(w, args, env);
+  assert(stdout.includes(download));
+  assert(stdout.trimEnd().endsWith(base));
+  assert(!stdout.includes(upstream));
+  const json = runCli(w, [...args, '--output', 'json'], env);
+  const [
+    {
+      runs: [run],
+    },
+  ] = JSON.parse(json.stdout);
+  assert.equal(run.url, url);
+  assert.equal(run.artifacts[0].downloadUrl, download);
+});
+
+test('release check distinguishes a draft, a rehearsal and a publicly signed prerelease', t => {
+  const w = new Workspace(t);
+  const version = '1.2.3-rc.1';
+  const name = `headlamp-${version}`;
+  const assets = [
+    ...['arm64', 'x64'].flatMap(arch => [
+      `Headlamp-${version}-mac-${arch}.dmg`,
+      `Headlamp-${version}-win-${arch}.exe`,
+    ]),
+    ...['arm64', 'x64', 'armv7l'].flatMap(arch =>
+      ['tar.gz', 'AppImage'].map(ext => `Headlamp-${version}-linux-${arch}.${ext}`)
+    ),
+    `headlamp_${version}-1_amd64.deb`,
+    'checksums.txt',
+    'checksums.txt.sigstore.json',
+    `${name}.intoto.jsonl`,
+  ].map(name => ({ name, state: 'uploaded', size: 10 }));
+  const release = { name, tag_name: `v${version}`, draft: false, prerelease: true, assets };
+  w.tool(
+    'cosign',
+    `
+    const assert = require('node:assert/strict');
+    const args = process.argv.slice(2);
+    assert.equal(args[1], 'ghcr.io/headlamp-k8s/headlamp:v${version}');
+    assert.equal(args[args.indexOf('--certificate-github-workflow-sha')+1], 'tested');
+    require('node:fs').appendFileSync('images', args[1]+'\\n');
+    if (process.env.IMAGE_FAILED) process.exit(1);
+  `
+  );
+  /**
+   * @param repository Target of the release check.
+   * @param env Tag and image availability overrides.
+   * @param success Expected readiness decision.
+   * @returns Release diagnostics and exit status.
+   */
+  const check = (repository: string, env: NodeJS.ProcessEnv = {}, success = true) =>
+    runCli(
+      w,
+      ['check', version, '--repo', repository],
+      { GITHUB_TOKEN: 'test', EXPECTED_REPOSITORY: repository, ...env },
+      success
+    );
+  w.write('release.json', JSON.stringify({ ...release, draft: true }));
+  assert.match(check(upstream, { NO_TAG: '1' }).stdout, /Draft .*has all required files/);
+  w.write('release.json', JSON.stringify(release));
+  assert.match(check(fork).stdout, /skipping production container/);
+  assert(!existsSync(w.path('images')));
+  assert.match(check(upstream, { IMAGE_FAILED: '1' }, false).stderr, /image could not be verified/);
+  assert.match(
+    check(upstream).stdout,
+    /Stable-only distribution updates were intentionally not checked/
+  );
+  assert.equal(w.read('images').trimEnd().split('\n').length, 2);
+  for (const [change, error] of [
+    [{ prerelease: false }, /expected prerelease=true/],
+    [{ name: version }, /expected "headlamp-/],
+    [{ assets: assets.slice(1) }, /Missing asset/],
+  ] as const) {
+    w.write('release.json', JSON.stringify({ ...release, ...change }));
+    assert.match(check(upstream, {}, false).stderr, error);
+  }
+});
+
+test('verify-assets never accepts an ID pinned to another version', t => {
+  const w = new Workspace(t);
+  w.write('assets.json', '[]');
+  const result = runCli(
+    w,
+    ['ci', 'verify-assets', '--repo', fork, '--release-id', '123', '1.2.4', 'bundle.json'],
+    { GITHUB_TOKEN: 'test' },
+    false
+  );
+  assert.match(result.stderr, /No matching release found for tag v1\.2\.4/);
+});
+
 /** Actions concurrency settings used to serialize release mutations. */
 interface Queue {
   /** Lock key shared by writers. */
@@ -62,6 +262,20 @@ function readWorkflow(
   );
   return JSON.parse(result.stdout);
 }
+
+test('draft creation, uploads and publication share the same release queue', t => {
+  const w = new Workspace(t);
+  const draft = readWorkflow(w, 'draft-release').concurrency;
+  const upload = readWorkflow(w, 'push-release-assets').jobs.publish.concurrency;
+  const release = readWorkflow(w, 'publish-release');
+  assert.deepEqual(draft, { group: 'release-assets-${{ inputs.releaseName }}', queue: 'max' });
+  assert.deepEqual(upload, { group: 'release-assets-${{ inputs.release_name }}', queue: 'max' });
+  assert.deepEqual(release.concurrency, upload);
+  const publication = release.jobs.publish.concurrency;
+  assert.ok(publication);
+  assert.equal(publication.queue, 'max');
+  assert.doesNotMatch(publication.group, /\$\{\{/);
+});
 
 test('push filters accept real stable and prerelease branch names without broadening ordinary pushes', t => {
   const w = new Workspace(t);
@@ -193,34 +407,6 @@ test('rendered drafts advertise Flatpak only for stable upstream releases', t =>
   }
 });
 
-test('draft creation refuses to overwrite an existing release', t => {
-  const w = new Workspace(t);
-  w.tool(
-    'gh',
-    `
-    const assert = require('node:assert/strict');
-    assert.ok(process.argv.includes('--paginate'));
-    assert.ok(process.argv.at(-1).includes('env.RELEASE_DISPLAY_NAME'));
-    assert.ok(process.argv.at(-1).includes('env.RELEASE_TAG'));
-    console.log(process.env.MATCH);
-  `
-  );
-  for (const match of ['', '123']) {
-    const result = w.step(
-      'draft-release',
-      'Refuse to overwrite an existing release',
-      {
-        MATCH: match,
-        RELEASE_TAG: 'v1.2.3',
-        RELEASE_DISPLAY_NAME: '1.2.3',
-        GITHUB_REPOSITORY: upstream,
-      },
-      !match
-    );
-    if (match) assert.match(result.stdout, /Refusing to overwrite/);
-  }
-});
-
 test('distribution workflows gate all entry jobs on the upstream repository', t => {
   const w = new Workspace(t);
   const guard = `github.repository == '${upstream}'`;
@@ -261,6 +447,112 @@ test('forks run Scorecard without publishing external results', t => {
     analysis.with?.publish_results,
     "${{ github.repository == 'kubernetes-sigs/headlamp' }}"
   );
+});
+
+/**
+ * @param w Workspace recording downstream dispatches.
+ * @param env Release tag, repository or Latest decision overrides.
+ * @param success Expected result after all eligible channels were attempted.
+ * @returns Status and diagnostics for the publication handoff.
+ */
+function dispatch(w: Workspace, env: NodeJS.ProcessEnv, success = true) {
+  return w.step(
+    'publish-release',
+    'Dispatch stable distribution updates',
+    {
+      GITHUB_REPOSITORY: upstream,
+      RELEASE_TAG: 'v1.2.3',
+      LATEST: 'true',
+      ...env,
+    },
+    success
+  );
+}
+
+test('practice releases cannot dispatch distributions', t => {
+  const w = new Workspace(t);
+  w.tool('gh', `require('node:fs').writeFileSync('dispatched', '')`);
+  const result = dispatch(w, { GITHUB_REPOSITORY: fork }, false);
+  assert.match(result.stdout, /disabled for practice releases/);
+  assert.ok(!existsSync(w.path('dispatched')));
+});
+
+test('stable dispatches pin the promoted release', t => {
+  const w = new Workspace(t);
+  w.tool('gh', `console.log(process.argv.slice(2).join(' '))`);
+  for (const latest of ['true', 'false']) {
+    const calls = dispatch(w, { LATEST: latest }).stdout.trimEnd().split('\n');
+    const workflows = ['helm-chart-release'];
+    if (latest === 'true') {
+      workflows.push(
+        'pr-to-update-choco',
+        'trigger-flatpak-update',
+        'docker-extension-release',
+        'pr-to-update-chart'
+      );
+    }
+    assert.deepEqual(
+      calls,
+      workflows.map(
+        name => `workflow run ${name}.yml --repo ${upstream} --ref main -f release_tag=v1.2.3`
+      )
+    );
+  }
+});
+
+test('invalid and prerelease tags cannot dispatch even with latest set', t => {
+  const w = new Workspace(t);
+  w.tool('gh', `require('node:fs').writeFileSync('dispatched', '')`);
+  for (const tag of ['1.2.3', 'v1.2.3-rc.1']) {
+    assert.match(dispatch(w, { RELEASE_TAG: tag }, false).stdout, /Not a stable app release/);
+    assert.ok(!existsSync(w.path('dispatched')));
+  }
+});
+
+test('a failed dispatch still attempts the remaining stable channels', t => {
+  const w = new Workspace(t);
+  w.tool(
+    'gh',
+    `
+    console.log(process.argv[4]);
+    if (process.argv[4] === 'trigger-flatpak-update.yml') process.exitCode = 1;
+  `
+  );
+  const result = dispatch(w, {}, false);
+  assert.ok(result.stdout.split('\n').includes('pr-to-update-chart.yml'));
+  assert.ok(
+    result.stdout.includes(
+      'v1.2.3 was published. Retry these workflows separately: trigger-flatpak-update'
+    )
+  );
+});
+
+test('draft creation refuses to overwrite an existing release', t => {
+  const w = new Workspace(t);
+  w.tool(
+    'gh',
+    `
+    const assert = require('node:assert/strict');
+    assert.ok(process.argv.includes('--paginate'));
+    assert.ok(process.argv.at(-1).includes('env.RELEASE_DISPLAY_NAME'));
+    assert.ok(process.argv.at(-1).includes('env.RELEASE_TAG'));
+    console.log(process.env.MATCH);
+  `
+  );
+  for (const match of ['', '123']) {
+    const result = w.step(
+      'draft-release',
+      'Refuse to overwrite an existing release',
+      {
+        MATCH: match,
+        RELEASE_TAG: 'v1.2.3',
+        RELEASE_DISPLAY_NAME: '1.2.3',
+        GITHUB_REPOSITORY: upstream,
+      },
+      !match
+    );
+    if (match) assert.match(result.stdout, /Refusing to overwrite/);
+  }
 });
 
 test('Chocolatey receives only the published x64 installer hash', t => {

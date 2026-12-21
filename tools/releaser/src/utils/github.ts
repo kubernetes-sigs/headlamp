@@ -201,6 +201,37 @@ export function getOctokit(): Octokit {
   return octokit;
 }
 
+/** Require both an active workflow and a dispatchable definition on the selected repository's main branch. */
+export async function requirePublisher(): Promise<void> {
+  const path = '.github/workflows/publish-release.yml';
+  const octokit = getOctokit();
+  try {
+    const { data } = await octokit.actions.getWorkflow({
+      owner: OWNER,
+      repo: REPO,
+      workflow_id: 'publish-release.yml',
+      request: { redirect: 'error' },
+    });
+    if (data.state === 'active' && data.path === path) {
+      const { data: file } = await octokit.repos.getContent({
+        owner: OWNER,
+        repo: REPO,
+        path,
+        ref: 'main',
+      });
+      if ('content' in file && file.encoding === 'base64') {
+        const workflow = parseDocument(Buffer.from(file.content, 'base64').toString('utf8'));
+        if (!workflow.errors.length && workflow.hasIn(['on', 'workflow_dispatch'])) return;
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof Error && 'status' in error && error.status === 404)) throw error;
+  }
+  throw new Error(
+    `Install and enable publish-release.yml with workflow_dispatch on ${repository()} main and check token access.`
+  );
+}
+
 /**
  * Fetch a pinned release or search all release pages, preferring an exact tag
  * over a display name, including `headlamp-` names on untagged prerelease drafts.
@@ -407,38 +438,129 @@ export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Pro
   return allFound;
 }
 
-export async function publishDraftRelease(releaseId: number): Promise<void> {
-  const octokit = getOctokit();
-  await octokit.repos.updateRelease({
-    owner: OWNER,
-    repo: REPO,
-    release_id: releaseId,
+/**
+ * Choose publication metadata without promoting a prerelease or superseding a newer stable version.
+ *
+ * @param version Unprefixed version being published.
+ * @param releases Existing releases to check for newer published stable tags.
+ * @returns GitHub update fields to apply in a single publication request.
+ */
+export function releasePublicationFields(
+  version: string,
+  releases: Pick<GitHubRelease, 'draft' | 'prerelease' | 'tag_name'>[]
+): {
+  /** Canonical display name, protected with `headlamp-` for prereleases. */
+  name: string;
+  /** Version tag, including the leading `v`. */
+  tag_name: string;
+  /** Clearing the draft flag makes the release public. */
+  draft: false;
+  /** Prerelease status derived from the semantic version. */
+  prerelease: boolean;
+  /** GitHub's string flag for promoting this release to Latest. */
+  make_latest: 'true' | 'false';
+} {
+  const prerelease = Boolean(semver.prerelease(version));
+  const newerStable = releases.some(
+    release =>
+      !release.draft &&
+      !release.prerelease &&
+      /^v\d+\.\d+\.\d+$/.test(release.tag_name) &&
+      semver.valid(release.tag_name) &&
+      semver.gt(release.tag_name, version)
+  );
+  return {
+    name: expectedReleaseName(version),
+    tag_name: `v${version}`,
     draft: false,
-  });
+    prerelease,
+    make_latest: prerelease || newerStable ? 'false' : 'true',
+  };
 }
 
 /**
- * Associates a tag with a release in GitHub.
+ * Refuse to publish if the draft tag or verified assets changed. Set the
+ * display name, tag, prerelease flag and latest policy in the same request
+ * that publishes the draft, so a concurrent rename cannot expose an RC.
+ * Call only while holding the publication queue.
  *
- * @param releaseId The ID of the release
- * @param version The version to associate (without 'v' prefix)
+ * @param release Verified draft snapshot to compare with GitHub immediately before publishing.
+ * @param version Unprefixed version used to compute publication fields.
+ * @returns Whether this release should be Latest and update stable distribution channels.
  */
-export async function associateTagWithRelease(releaseId: number, version: string): Promise<void> {
+export async function publishDraftRelease(
+  release: GitHubRelease,
+  version: string
+): Promise<boolean> {
   const octokit = getOctokit();
-  const tagName = `v${version}`;
-
+  const {
+    data: current,
+  }: {
+    /** Fresh snapshot of the pinned release before the publication write. */
+    data: GitHubRelease;
+  } = await octokit.repos.getRelease({
+    owner: OWNER,
+    repo: REPO,
+    release_id: release.id,
+  });
+  /**
+   * Compare current attachments to the verified snapshot without relying on listing order.
+   *
+   * @param candidate Release fetched before publication or after an uncertain write.
+   * @returns True if the same assets are ready with unchanged IDs, names and digests.
+   */
+  const assetsMatch = (candidate: GitHubRelease) =>
+    candidate.assets.length === release.assets.length &&
+    release.assets.every(asset => {
+      const latest = candidate.assets.find(other => other.id === asset.id);
+      return (
+        latest &&
+        releaseAssetIsReady(latest) &&
+        latest.name === asset.name &&
+        latest.digest === asset.digest
+      );
+    });
+  if (!current.draft || current.tag_name !== release.tag_name || !assetsMatch(current)) {
+    throw new Error('The draft or its assets changed during verification. Recheck the release.');
+  }
+  const releases = semver.prerelease(version)
+    ? []
+    : await octokit.paginate(octokit.repos.listReleases, {
+        owner: OWNER,
+        repo: REPO,
+        per_page: 100,
+      });
+  const fields = releasePublicationFields(version, releases);
   try {
     await octokit.repos.updateRelease({
       owner: OWNER,
       repo: REPO,
-      release_id: releaseId,
-      tag_name: tagName,
+      release_id: release.id,
+      ...fields,
+      request: { signal: AbortSignal.timeout(30000) },
     });
   } catch (error) {
-    console.error(chalk.red(`Error associating tag ${tagName} with release:`));
-    console.error(error);
-    throw error;
+    if (!transientFailure(error)) throw error;
+    // Reconcile the write under the publication lock. Never issue a second PATCH.
+    const published = await getRelease(version, String(release.id));
+    if (
+      !published ||
+      published.draft ||
+      published.name !== fields.name ||
+      published.prerelease !== fields.prerelease ||
+      !assetsMatch(published)
+    ) {
+      throw error;
+    }
+    if (fields.make_latest === 'true') {
+      const { data: latest } = await octokit.repos.getLatestRelease({ owner: OWNER, repo: REPO });
+      if (latest.id !== release.id) throw error;
+    }
+    console.warn(
+      `Publication response lost. Confirmed v${version} on GitHub without resubmitting.`
+    );
   }
+  return fields.make_latest === 'true';
 }
 
 /** The result of comparing a local file with the copy attached to a release. */

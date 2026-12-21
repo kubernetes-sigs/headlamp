@@ -140,6 +140,17 @@ so `checksums.txt` receives the trusted Sigstore identity.
 
 ### 9. Push the new tag
 
+Install and enable **Publish Headlamp release** on the selected repository's
+`main` branch. The CLI checks that the workflow is active and supports
+manual dispatch before pushing a release branch or tag.
+
+**Before preparing a maintenance release**, backport the reviewed
+`.github/workflows/container-publish.yml`, `.github/actions/setup-releaser/`
+and `tools/releaser/` (including the lockfile and workflow helpers) together
+from the same `main` revision as the CLI. A tag push runs the workflow from
+the **tagged commit**, not `main`. Older workflows push GHCR `latest` even
+for maintenance releases and prereleases, before the draft is published.
+
 **Release Charts** waits for a successful tag-triggered container build for
 the chart's `appVersion`. If `main` arrives first, the matching successful
 container workflow triggers another check. Before creating any chart tag,

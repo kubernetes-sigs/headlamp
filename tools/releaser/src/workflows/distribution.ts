@@ -155,6 +155,50 @@ function selectStable(image: boolean): void {
 }
 
 /**
+ * Dispatch the upstream Helm workflow for stable `RELEASE_TAG` and the other
+ * distribution updates when `LATEST` is true. Report failures after all attempts.
+ */
+function dispatchUpdates(): void {
+  if (env('GITHUB_REPOSITORY') !== upstream) {
+    throw new Error('Distribution updates are disabled for practice releases.');
+  }
+  const tag = env('RELEASE_TAG');
+  if (!releaseTag(tag) || isPrereleaseVersion(tag.slice(1)))
+    throw new Error(`Not a stable app release: ${tag}`);
+  const workflows = ['helm-chart-release'];
+  if (env('LATEST') === 'true') {
+    workflows.push(
+      'pr-to-update-choco',
+      'trigger-flatpak-update',
+      'docker-extension-release',
+      'pr-to-update-chart'
+    );
+  }
+  const failed: string[] = [];
+  for (const name of workflows) {
+    try {
+      run(
+        'gh',
+        'workflow',
+        'run',
+        `${name}.yml`,
+        '--repo',
+        upstream,
+        '--ref',
+        'main',
+        '-f',
+        `release_tag=${tag}`
+      );
+    } catch (error) {
+      console.error(error);
+      failed.push(name);
+    }
+  }
+  if (failed.length)
+    throw new Error(`${tag} was published. Retry these workflows separately: ${failed.join(', ')}`);
+}
+
+/**
  * Block draft creation if any release in `GITHUB_REPOSITORY`, including drafts,
  * already uses `RELEASE_TAG` or `RELEASE_DISPLAY_NAME`.
  */
@@ -237,4 +281,5 @@ await step({
   'select-image': () => selectStable(true),
   'choco-checksum': chocolateyChecksum,
   'choco-pr': chocolateyPR,
+  dispatch: dispatchUpdates,
 });

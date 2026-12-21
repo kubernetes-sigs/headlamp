@@ -18,6 +18,7 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { isValidVersion } from './version.js';
+import { repository } from './repository.js';
 
 export function getRepoRoot(): string {
   try {
@@ -120,19 +121,110 @@ export function isReleaseTagSigned(version: string): boolean {
   }
 }
 
-export function pushTag(version: string): void {
-  if (!isValidVersion(version)) {
-    console.error(`Error: Invalid semantic version format "${version}".`);
-    process.exit(1);
-  }
+/**
+ * Resolve the local release tag once so a later ref change cannot redirect the push.
+ *
+ * @param version Version without the tag's `v` prefix.
+ * @returns The exact ref target and its underlying source commit.
+ */
+export function releaseTagTarget(version: string): {
+  /** Object ID to push; for a lightweight tag this is the commit itself. */
+  object: string;
+  /** Peeled commit ID that the build provenance must identify. */
+  commit: string;
+} {
+  /**
+   * Verify a Git revision without applying replacement objects.
+   *
+   * @param ref Fully qualified tag ref or commit-peeling expression.
+   * @returns The resolved object ID without Git's trailing newline.
+   */
+  const resolve = (ref: string) =>
+    execFileSync('git', ['--no-replace-objects', 'rev-parse', '--verify', ref], {
+      encoding: 'utf8',
+    }).trim();
+  const object = resolve(`refs/tags/v${version}`);
+  return { object, commit: resolve(`${object}^{commit}`) };
+}
 
-  try {
-    execFileSync('git', ['push', 'origin', `v${version}`], { stdio: 'inherit' });
-  } catch (error) {
-    console.error(`Error: Failed to push tag v${version} to origin`);
-    console.error(error);
-    process.exit(1);
+const remoteName = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/**
+ * Check the effective URLs, including Git's push-only URLs and rewrite rules.
+ *
+ * @param remote Local Git remote name to inspect.
+ * @returns True only if every fetch and push URL identifies the selected GitHub repository.
+ */
+function matchesReleaseRepository(remote: string): boolean {
+  const github =
+    /^(?:git@github\.com:|(?:https:\/\/|ssh:\/\/git@)github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i;
+  for (const flags of [[], ['--push']]) {
+    const urls = execFileSync('git', ['remote', 'get-url', '--all', ...flags, '--', remote], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split(/\r?\n/);
+    if (urls.some(url => github.exec(url)?.[1].toLowerCase() !== repository().toLowerCase()))
+      return false;
   }
+  return true;
+}
+
+/**
+ * Find the remote for an explicit repository selection without guessing between aliases.
+ *
+ * @returns The sole matching Git remote name.
+ * @throws If no eligible remote matches or the operator must choose among several.
+ */
+export function findReleaseRemote(): string {
+  const remotes = execFileSync('git', ['remote'], { encoding: 'utf8' }).split(/\r?\n/);
+  const matches = remotes.filter(name => remoteName.test(name) && matchesReleaseRepository(name));
+  if (!matches.length) {
+    throw new Error(`No Git remote fetches and pushes only ${repository()}. Check git remote -v.`);
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `Multiple Git remotes match ${repository()}: ${matches.join(
+        ', '
+      )}. Choose one with --remote <name>.`
+    );
+  }
+  return matches[0];
+}
+
+/**
+ * Reject invalid remote names and destinations outside the selected repository.
+ *
+ * @param remote Local Git remote name, not an `owner/name` pair or URL.
+ */
+export function validateReleaseRemote(remote: string): void {
+  if (!remoteName.test(remote)) {
+    throw new Error(
+      `Invalid release remote name "${remote}". Use --repo owner/name for a GitHub repository, not --remote.`
+    );
+  }
+  if (!matchesReleaseRepository(remote)) {
+    throw new Error(
+      `Remote "${remote}" must fetch and push only ${repository()}. Select the correct remote with --remote (for example, --remote upstream).`
+    );
+  }
+}
+
+/**
+ * Push the exact tag checked before publication even if the local ref moves.
+ *
+ * @param version Unprefixed version used to form the destination tag ref.
+ * @param object Object ID pinned from the local tag, not the peeled commit of an annotated tag.
+ * @param remote Git remote to revalidate against the selected repository before pushing.
+ */
+export function pushTag(version: string, object: string, remote: string): void {
+  if (!isValidVersion(version)) throw new Error(`Invalid release version "${version}".`);
+  validateReleaseRemote(remote);
+  execFileSync(
+    'git',
+    ['push', '--no-follow-tags', '--', remote, `${object}:refs/tags/v${version}`],
+    { stdio: 'inherit' }
+  );
 }
 
 export function branchExists(branchName: string): boolean {

@@ -127,6 +127,38 @@ To check the signature of a tag:
 
 ### `publish` — Publish a release
 
+Before an upstream push, `publish` checks the tagged commit's container
+workflow and its build dependencies against the reviewed Git blobs pinned
+in the CLI. Missing, unreadable or different inputs stop the push even with
+`--force --allow-unsigned`. Do not push manually. Backport the matching
+automation, rebuild and retest all platforms, and tag the corrected commit.
+Practice forks skip this check because production image publishing is disabled.
+
+Before pushing, `publish` uses Cosign to verify the checksum signature from
+the `main` upload workflow. It compares each payload's GitHub SHA-256 digest
+with the signed manifest and verifies that each payload has signed build
+provenance for the commit the local tag points to. `--force` and
+`--allow-unsigned` do not bypass these checks. If the release commit changes,
+rebuild and upload all platforms together. Once the tag exists, repairs must
+use that tagged commit, even if the release branch has moved or been deleted.
+
+After confirming and pushing the tag, the CLI starts **Publish Headlamp
+release** on `main` and waits for the run. This workflow must be installed
+on `main` before using the command. Draft creation, uploads and publication
+share one queue per version. Publication is also serialized across versions.
+The publisher rechecks the draft ID, verified asset metadata, signed contents and tag
+before deciding whether the release should become GitHub's latest.
+
+Stopping the CLI does not cancel a queued publication. Inspect the printed
+Actions URL before retrying. If only a distribution workflow dispatch fails,
+the app is already published; retry that distribution workflow separately.
+
+If the response to a write is lost, the uploader and publisher read back
+the pinned release instead of replaying the write. Uploads must match the
+expected size and SHA-256. Publication must match the verified assets,
+release status and intended Latest promotion. If the result cannot be
+confirmed, inspect the release and Actions run before retrying manually.
+
 Push the tag to the remote, associate it with the GitHub release draft, and publish the release. You will be prompted for confirmation unless `--force` is used. The release tag must exist locally and be signed (see `releaser tag`). After pushing the tag, it stops without publishing if GitHub reports the tag as missing, unsigned, or with an invalid signature (for example one made with an expired key), unless `--allow-unsigned` is passed; it only warns if GitHub can't attribute the signature to your account, for example because your signing key is not registered on your GitHub account, or couldn't check it right now.
 
 ```bash
@@ -139,12 +171,14 @@ releaser publish <release-version> [options]
 |---|---|
 | `--force` | Skip the confirmation prompt |
 | `--allow-unsigned` | Publish even if the release tag is not signed or GitHub can't verify its signature |
+| `--repo <owner/name>` | Select the GitHub repository and its matching Git remote |
+| `--remote <name>` | Choose a verified remote explicitly (default without `--repo`: `origin`) |
 
 **Example:**
 
 ```bash
-releaser publish 0.42.0
-releaser publish 0.42.0 --force
+releaser publish 0.42.0 --repo kubernetes-sigs/headlamp
+releaser publish 0.42.0 --repo kubernetes-sigs/headlamp --force
 ```
 
 ### `ci app` — Manage CI app build workflows

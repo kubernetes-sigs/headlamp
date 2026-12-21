@@ -16,28 +16,157 @@
 
 import chalk from 'chalk';
 import inquirer from 'inquirer';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import {
   getRelease,
+  checkArtifactsForRelease,
+  dispatchWorkflow,
+  expectedReleaseName,
+  getOctokit,
+  GitHubRelease,
   publishDraftRelease,
-  associateTagWithRelease,
+  requirePublisher,
   getTagVerification,
   evaluateReleaseTag,
   ReleaseTagCheck,
   TagVerification,
+  waitForWorkflows,
 } from '../utils/github.js';
-import { isReleaseTagSigned, pushTag } from '../utils/git.js';
-import { sanitizeVersion, isValidVersion } from '../utils/version.js';
+import { isReleaseTagSigned, pushTag, releaseTagTarget } from '../utils/git.js';
+import { verifyReleaseIntegrity } from '../utils/provenance.js';
+import { isPractice, OWNER, REPO, repository } from '../utils/repository.js';
+import { sanitizeVersion, isValidVersion, isPrereleaseVersion } from '../utils/version.js';
 
+/** Controls the tag push and publication checks for an existing draft. */
 interface PublishOptions {
+  /** Git remote for the tag push; defaults to `origin` and must match the selected repository. */
+  remote?: string;
+  /** Skip the irreversible publication prompt without skipping verification. */
   force?: boolean;
+  /** Accept tag signature errors, never a missing or changed remote tag. */
   allowUnsigned?: boolean;
 }
 
+// GitHub runs the tag's workflow before the queued publisher can decide Latest.
+// Pin the reviewed workflow, build inputs and distribution.ts import graph in
+// the CLI itself: neither HEAD nor the checkout running an npm link is trusted.
+const containerInputs = {
+  '.github/actions/setup-releaser/action.yml': 'a23c89e5e9a54c98df1c8643cb864c6fc0540d3f',
+  '.github/workflows/container-publish.yml': 'fc0afcac0435b646b3c61880ebce6d21f3e39470',
+  'tools/releaser/package-lock.json': 'a4d353e5817d575ccaeeaab0b719a720794df077',
+  'tools/releaser/package.json': 'df162f2977fcef72e5ef8dacff80a059ade4837f',
+  'tools/releaser/src/utils/github.ts': '3385d6d2d359d22260769b9970060e5a10ff9026',
+  'tools/releaser/src/utils/repository.ts': 'f24bb4f82e24cf32f5ed1c7cb986f36cd31d4006',
+  'tools/releaser/src/utils/version.ts': '383e3b2a8e28117f278fda32cc9daf6211d72a94',
+  'tools/releaser/src/workflows/checks.ts': '10d288a89a38c0ce40966993a72063cbeb6ce5c6',
+  'tools/releaser/src/workflows/common.ts': 'a5baa5f143c7cc9e052de0ed5b346332ff1aa94f',
+  'tools/releaser/src/workflows/distribution.ts': '62caffef58fff22772b237795389ff3287ff38fc',
+  'tools/releaser/tsconfig.json': '9c01c6b349cbb73bd9aa4337704e395315130d86',
+};
+
+/**
+ * Reject an upstream tag push unless the reviewed container automation is present unchanged.
+ *
+ * @param commit Commit resolved from the release tag, independent of the current checkout.
+ */
+function requireVersionedContainerBuild(commit: string): void {
+  const tree = execFileSync(
+    'git',
+    [
+      '--no-replace-objects',
+      'ls-tree',
+      '--full-tree',
+      commit,
+      '--',
+      ...Object.keys(containerInputs),
+    ],
+    { encoding: 'utf8' }
+  );
+  const files = new Set(tree.split('\n'));
+  for (const [path, blob] of Object.entries(containerInputs)) {
+    if (!files.has(`100644 blob ${blob}\t${path}`)) {
+      throw new Error(
+        `Refusing to push: ${commit} has missing or unsupported container automation (${path}). ` +
+          'Backport the version-only container workflow, setup action and releaser before rebuilding and tagging.'
+      );
+    }
+  }
+}
+
+/**
+ * Pin the verified uploads across the delay between local confirmation and the queued job.
+ *
+ * @param release Release snapshot with GitHub's metadata for every attached asset.
+ * @returns Hex SHA-256 of the asset metadata sorted by ID, independent of listing order.
+ */
+export function releaseAssetFingerprint(release: GitHubRelease): string {
+  const assets = [...release.assets]
+    .sort((a, b) => a.id - b.id)
+    .map(({ id, name, digest, size, state }) => [id, name, digest, size, state]);
+  return createHash('sha256').update(JSON.stringify(assets)).digest('hex');
+}
+
+/**
+ * Check draft metadata and file completeness before signature and provenance verification.
+ *
+ * @param version Expected version without the `v` prefix.
+ * @param release GitHub metadata for the candidate draft.
+ * @param artifactsComplete Whether the attachment checks passed for this release.
+ * @returns The first reason to stop, or null if verification can proceed.
+ */
+export function releaseDraftError(
+  version: string,
+  release: {
+    /** Must remain true until the queued publisher finalizes the release. */
+    draft: boolean;
+    /** Display name, including the protective `headlamp-` prefix for prereleases. */
+    name: string | null;
+    /** GitHub tag name, expected to be `v<version>`. */
+    tag_name: string;
+    /** GitHub's classification, which must agree with the version suffix. */
+    prerelease: boolean;
+  },
+  artifactsComplete: boolean
+): string | null {
+  if (!release.draft) {
+    return `Release v${version} is not a draft.`;
+  }
+  if (release.tag_name !== `v${version}`) {
+    return `Release draft is tagged ${release.tag_name || '(none)'}; expected v${version}.`;
+  }
+  const expectedPrerelease = isPrereleaseVersion(version);
+  if (release.prerelease !== expectedPrerelease) {
+    return (
+      `Release v${version} has prerelease=${release.prerelease}; ` +
+      `expected prerelease=${expectedPrerelease}.`
+    );
+  }
+  const expectedName = expectedReleaseName(version);
+  if (release.name !== expectedName) {
+    return `Release v${version} is named "${release.name}"; expected "${expectedName}".`;
+  }
+  if (!artifactsComplete) {
+    return `Release v${version} is missing required artifacts.`;
+  }
+  return null;
+}
+
+/**
+ * Verify the draft's signed checksums and build provenance against the local
+ * tag commit before pushing. After checking the remote tag, queue publication
+ * on `main` and wait for the workflow to succeed.
+ *
+ * @param releaseVersion Draft version to publish, optionally prefixed with `v`.
+ * @param options Tag destination, confirmation policy and tag signature requirements.
+ */
 export async function publishRelease(
   releaseVersion: string,
   options: PublishOptions
 ): Promise<void> {
   const version = sanitizeVersion(releaseVersion);
+  const remote = options.remote ?? 'origin';
   if (!isValidVersion(version)) {
     console.error(chalk.red(`Error: Invalid semantic version format "${version}".`));
     process.exit(1);
@@ -59,6 +188,23 @@ export async function publishRelease(
   console.log(chalk.blue(`Publishing release v${version}...`));
 
   try {
+    await requirePublisher();
+    const tag = releaseTagTarget(version);
+    if (!isPractice()) requireVersionedContainerBuild(tag.commit);
+    const releaseDraft = await getRelease(version);
+    if (!releaseDraft) {
+      console.error(chalk.red(`Error: No release draft found for version ${version}`));
+      process.exit(1);
+    }
+    const artifactsComplete = await checkArtifactsForRelease(releaseDraft);
+    const readinessError = releaseDraftError(version, releaseDraft, artifactsComplete);
+    if (readinessError) {
+      console.error(chalk.red(`Error: ${readinessError}`));
+      process.exit(1);
+    }
+    console.log(chalk.blue(`Verifying signed checksums and build provenance for ${tag.commit}...`));
+    await verifyReleaseIntegrity(releaseDraft, tag.commit);
+
     // Confirm unless --force is used
     if (!options.force) {
       const { confirmed } = await inquirer.prompt([
@@ -66,7 +212,7 @@ export async function publishRelease(
           type: 'confirm',
           name: 'confirmed',
           message: chalk.yellow(
-            `Are you sure you want to publish version ${version}? This action cannot be undone.`
+            `Push v${version} to ${remote} and publish on ${repository()}? This action cannot be undone.`
           ),
           default: false,
         },
@@ -79,30 +225,32 @@ export async function publishRelease(
     }
 
     // Push the tag
-    console.log(chalk.blue(`Pushing tag v${version} to remote...`));
-    pushTag(version);
-    console.log(chalk.green(`✅ Pushed tag v${version} to remote`));
+    console.log(chalk.blue(`Pushing tag v${version} to ${remote}...`));
+    pushTag(version, tag.object, remote);
+    console.log(chalk.green(`✅ Pushed tag v${version} to ${remote}`));
 
-    if (!(await checkPushedTag(version, Boolean(options.allowUnsigned)))) {
+    if (!(await checkPushedTag(version, tag.object, Boolean(options.allowUnsigned)))) {
       process.exit(1);
     }
 
-    // Get the release draft
-    const releaseDraft = await getRelease(version);
-    if (!releaseDraft) {
-      console.error(chalk.red(`Error: No release draft found for version ${version}`));
-      process.exit(1);
-    }
-
-    // Associate the tag with the release
-    console.log(chalk.blue(`Associating tag v${version} with the release...`));
-    await associateTagWithRelease(releaseDraft.id, version);
-    console.log(chalk.green(`✅ Associated tag v${version} with the release`));
-
-    // Publish the release
-    console.log(chalk.blue('Publishing the release...'));
-    await publishDraftRelease(releaseDraft.id);
-    console.log(chalk.green(`✅ Published release v${version}`));
+    const name = 'Publish Headlamp release';
+    const runId = await dispatchWorkflow(
+      {
+        name,
+        workflowId: 'publish-release.yml',
+        inputs: {
+          release_name: version,
+          release_id: String(releaseDraft.id),
+          tag_object: tag.object,
+          asset_fingerprint: releaseAssetFingerprint(releaseDraft),
+          allow_unsigned: String(Boolean(options.allowUnsigned)),
+        },
+      },
+      'main'
+    );
+    const url = `https://github.com/${repository()}/actions/runs/${runId}`;
+    console.log(chalk.blue(`Publication queued: ${url}. Closing this CLI will not cancel it.`));
+    await waitForWorkflows([{ name, runId, url }]);
 
     console.log(chalk.green(`\nRelease v${version} has been successfully published!`));
   } catch (error) {
@@ -110,6 +258,54 @@ export async function publishRelease(
     console.error(error);
     process.exit(1);
   }
+}
+
+/**
+ * Finalize only in the main-branch workflow holding both Actions queues.
+ * Do not trust dispatch inputs as proof of the tag, signature or payloads.
+ */
+export async function publishQueuedDraft(): Promise<void> {
+  const {
+    GITHUB_WORKFLOW_REF,
+    GITHUB_OUTPUT,
+    RELEASE_NAME: version,
+    RELEASE_ID: id,
+    TAG_OBJECT: object,
+    ASSET_FINGERPRINT: fingerprint,
+    ALLOW_UNSIGNED,
+  } = process.env;
+  if (
+    GITHUB_WORKFLOW_REF !==
+      `${repository()}/.github/workflows/publish-release.yml@refs/heads/main` ||
+    !GITHUB_OUTPUT ||
+    !version ||
+    !isValidVersion(version) ||
+    !id ||
+    !object ||
+    !fingerprint
+  ) {
+    throw new Error('Expected a pinned publication request from the main release workflow.');
+  }
+
+  const release = await getRelease(version, id);
+  if (!release || releaseAssetFingerprint(release) !== fingerprint) {
+    throw new Error(
+      `Release v${version} or its verified assets changed while waiting for publication.`
+    );
+  }
+  const error = releaseDraftError(version, release, await checkArtifactsForRelease(release));
+  if (error) throw new Error(error);
+  const { data: commit } = await getOctokit().repos.getCommit({
+    owner: OWNER,
+    repo: REPO,
+    ref: `refs/tags/v${version}`,
+  });
+  await verifyReleaseIntegrity(release, commit.sha);
+  if (!(await checkPushedTag(version, object, ALLOW_UNSIGNED === 'true'))) {
+    throw new Error(`Remote tag v${version} failed verification.`);
+  }
+  const latest = await publishDraftRelease(release, version);
+  appendFileSync(GITHUB_OUTPUT, `latest=${latest}\n`);
 }
 
 /**
@@ -135,46 +331,40 @@ export function shouldStopPublishing(
 }
 
 /**
- * Checks GitHub's verification status of the pushed tag. Prints an error and
- * returns false if publishing must stop; otherwise warns if GitHub does not
- * show the tag as verified, e.g. because the signing key is not registered as
- * a signing key on the tagger's GitHub account, and returns true.
+ * Retry a missing GitHub ref briefly, then apply the tag signing policy.
+ * A lookup failure or a different tag object aborts publication even when
+ * unsigned tags are allowed.
+ *
+ * @param version Version without the tag's `v` prefix.
+ * @param object Exact object ID pushed to the remote tag ref.
+ * @param allowUnsigned Whether to tolerate signature errors on a matching tag.
+ * @returns False if the tag stays missing or fails the selected signing policy.
  */
-async function checkPushedTag(version: string, allowUnsigned: boolean): Promise<boolean> {
+async function checkPushedTag(
+  version: string,
+  object: string,
+  allowUnsigned: boolean
+): Promise<boolean> {
   const tag = `v${version}`;
-  let verification: TagVerification | null;
-  try {
-    // Retry briefly in case GitHub's API doesn't show the just-pushed tag yet.
-    verification = await getTagVerification(version);
-    for (let attempt = 1; !verification && attempt < 3; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      verification = await getTagVerification(version);
-    }
-  } catch (error) {
-    console.warn(
-      chalk.yellow(`Warning: Could not check the verification status of tag ${tag}: ${error}`)
-    );
-    return true;
+  // Retry briefly in case GitHub's API doesn't show the just-pushed tag yet.
+  let verification = await getTagVerification(version, object);
+  for (let attempt = 1; !verification && attempt < 3; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    verification = await getTagVerification(version, object);
   }
 
   const result = evaluateReleaseTag(version, verification, false);
   if (shouldStopPublishing(verification, result, allowUnsigned)) {
     console.error(chalk.red(`Error: ${result.message}`));
-    console.error(chalk.red(`Tag ${tag} was pushed to origin, but the release was NOT published.`));
+    console.error(chalk.red(`The release for ${tag} was NOT published.`));
     if (!verification) {
       console.error(
-        chalk.red(
-          `Make sure 'origin' is kubernetes-sigs/headlamp, then run 'releaser publish ${version}' again.`
-        )
+        chalk.red(`Check that ${tag} is visible on ${repository()} before retrying publication.`)
       );
     } else {
       console.error(
         chalk.red(
-          `To re-sign the tag, delete it and create it again:\n` +
-            `  git push origin :refs/tags/${tag}\n` +
-            `  git tag -d ${tag}\n` +
-            `  releaser tag\n` +
-            `  releaser publish ${version}`
+          `Resolve the signature problem on ${tag} before retrying with the same release remote.`
         )
       );
     }
