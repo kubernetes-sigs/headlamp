@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import { Theme } from '@mui/material/styles';
@@ -46,6 +48,7 @@ import {
 import { ClusterGroupErrorMessage } from './ClusterGroupErrorMessage';
 
 const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
+const EVENTS_PAGE_SIZE = 50;
 
 export default function Overview() {
   const { t } = useTranslation(['translation']);
@@ -137,11 +140,43 @@ function EventsSection() {
     )
   );
   const namespace = useNamespaces();
-  const { items: events, errors: eventsErrors } = Event.useList({
-    limit: Event.maxLimit,
+  const namespaceScope = JSON.stringify(namespace);
+  const [browsingScope, setBrowsingScope] = React.useState<string>();
+  const [loadingScope, setLoadingScope] = React.useState<string>();
+  const {
+    items: events,
+    errors: eventsErrors,
+    hasMore,
+    loadMore,
+    remainingItemCount,
+  } = Event.useList({
+    limit: EVENTS_PAGE_SIZE,
     namespace,
-    refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS,
+    watchUpdates: false,
+    // A periodic first-page refresh would discard the continuation pages.
+    refetchInterval: browsingScope === namespaceScope ? undefined : OVERVIEW_REFETCH_INTERVAL_MS,
   });
+
+  async function handleLoadMore() {
+    if (!loadMore || loadingScope === namespaceScope) return;
+
+    setBrowsingScope(namespaceScope);
+    setLoadingScope(namespaceScope);
+    try {
+      await loadMore();
+    } finally {
+      setLoadingScope(current => (current === namespaceScope ? undefined : current));
+    }
+  }
+
+  const loadedEvents = events?.length ?? 0;
+  const eventsLoadedLabel =
+    remainingItemCount === undefined
+      ? t('{{ loaded }} loaded', { loaded: loadedEvents.toLocaleString() })
+      : t('{{ loaded }} of ~{{ total }}', {
+          loaded: loadedEvents.toLocaleString(),
+          total: (loadedEvents + remainingItemCount).toLocaleString(),
+        });
 
   const warningActionFilterFunc = React.useCallback(
     (event: Event, search?: string) => {
@@ -194,6 +229,23 @@ function EventsSection() {
       title={t('glossary|Events')}
       headerProps={{
         noNamespaceFilter: false,
+        actions: hasMore
+          ? [
+              <Box key="load-more-events" display="flex" alignItems="center" gap={1}>
+                <span>{eventsLoadedLabel}</span>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={loadingScope === namespaceScope}
+                  onClick={handleLoadMore}
+                >
+                  {loadingScope === namespaceScope
+                    ? t('translation|Loading...')
+                    : t('glossary|Load more')}
+                </Button>
+              </Box>,
+            ]
+          : undefined,
         titleSideActions: [
           <EventsLifetimeInfo key="event-lifetime-info" />,
           <FormControlLabel
