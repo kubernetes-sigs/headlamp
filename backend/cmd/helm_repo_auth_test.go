@@ -962,6 +962,12 @@ func TestHelmHTTPUsesRequestKubeconfigCredentialsOnDesktop(t *testing.T) {
 		wantStatus    int
 	}{
 		{name: "inline credentials without a bearer", user: inline, wantStatus: http.StatusOK},
+		{name: "anonymous import", user: &api.AuthInfo{}, wantStatus: http.StatusUnauthorized},
+		{name: "blank token", user: &api.AuthInfo{Token: " "}, wantStatus: http.StatusUnauthorized},
+		{
+			name: "inline basic credentials", user: &api.AuthInfo{Username: "alice", Password: "example"},
+			wantStatus: http.StatusOK,
+		},
 		{
 			name: "a sent bearer is still verified", user: inline,
 			authorization: "Bearer forged-token", wantStatus: http.StatusUnauthorized,
@@ -1572,17 +1578,13 @@ func TestResolveManualDynamicHelmContextWithoutBearerOnDesktop(t *testing.T) {
 		authInfo   *api.AuthInfo
 		wantStatus int
 	}{
+		{"stored credentials are used", &api.AuthInfo{Token: "stored-token"}, http.StatusOK},
+		{"certificate without a key", &api.AuthInfo{ClientCertificateData: []byte("cert")}, http.StatusUnauthorized},
+		{"token with a file reference", &api.AuthInfo{Token: "stored-token", TokenFile: "token"}, http.StatusUnauthorized},
 		{
-			name:       "stored credentials are used",
-			authInfo:   &api.AuthInfo{Token: "stored-token"},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "OIDC without stored credentials still needs a token",
-			authInfo: &api.AuthInfo{
-				AuthProvider: &api.AuthProviderConfig{Name: "oidc"},
-			},
-			wantStatus: http.StatusUnauthorized,
+			"OIDC without stored credentials still needs a token",
+			&api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+			http.StatusUnauthorized,
 		},
 	}
 

@@ -268,9 +268,11 @@ For clusters imported through **Load from KubeConfig** or added through the
 API, the desktop app can use inline kubeconfig credentials and the shared
 repository store without a `SelfSubjectReview`. This requires a verified
 desktop backend token, an HTTPS endpoint without embedded credentials, and
-no Kubernetes Bearer token on the request. The exception does not apply to
-WebSockets, file references, exec plugins, auth providers, or OIDC. If
-`HEADLAMP_BACKEND_TOKEN` is unset, the exception is disabled.
+no Kubernetes Bearer token on the request. The kubeconfig must contain a
+token, a username and password, or both a client certificate and its key.
+The exception does not apply to WebSockets, file references, exec plugins,
+auth providers, or OIDC. If `HEADLAMP_BACKEND_TOKEN` is unset, the exception
+is disabled.
 
 Desktop mode with persisted kubeconfigs and `--unsafe-use-service-account-token`
 keep the previous behavior: they don't verify the caller and use one shared

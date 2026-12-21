@@ -253,12 +253,22 @@ func (c *HeadlampConfig) useDesktopKubeconfigCredentials(
 	kContext *kubeconfig.Context,
 	requireBearerToken bool,
 ) bool {
+	user := kContext.AuthInfo
+	if user == nil {
+		return false
+	}
+
+	hasInlineCredentials := strings.TrimSpace(user.Token) != "" ||
+		(user.Username != "" && user.Password != "") ||
+		(len(user.ClientCertificateData) > 0 && len(user.ClientKeyData) > 0)
+
 	return !c.UseInCluster &&
 		auth.IsBackendTokenAuthenticated(r) &&
 		requireBearerToken &&
 		kContext.Source == kubeconfig.DynamicCluster &&
 		r.Header.Get("Authorization") == "" &&
 		!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+		hasInlineCredentials &&
 		!kContext.UsesHostCredentials()
 }
 
