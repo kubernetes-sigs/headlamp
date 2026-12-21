@@ -189,7 +189,11 @@ async function showDraftLink(version: string): Promise<void> {
   try {
     const release = await getRelease(version);
     if (release?.draft && release.tag_name === `v${version}` && release.html_url) {
-      console.log(chalk.cyan(`Draft release: ${release.html_url}`));
+      console.log(
+        chalk.cyan(
+          `Draft release: ${release.html_url}\nEdit the notes here, but do not publish in the GitHub UI.`
+        )
+      );
       return;
     }
     console.warn(`GitHub has not returned a draft link for v${version} on ${repository()} yet.`);
@@ -359,8 +363,10 @@ async function prepare(
   if (error) throw new Error(error);
   console.log(
     chalk.green(
-      `Draft v${version} is ready for testing. Review the release notes and test the downloads before tagging.\n` +
-        `Draft release: ${release.html_url}`
+      `Draft v${version} is ready for testing. Review the notes and test the downloads.\n` +
+        `Draft release: ${release.html_url}\n` +
+        `Do not publish in the GitHub UI. From ${branch}, sign and publish with:\n` +
+        `releaser publish ${version} --repo ${repository()}${remote ? ` --remote ${remote}` : ''}`
     )
   );
 }

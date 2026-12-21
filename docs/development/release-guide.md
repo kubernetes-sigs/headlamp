@@ -227,39 +227,41 @@ Latest release, even if a higher tag exists for an unpublished draft.
 Keep non-app display names prefixed with `headlamp-` (including
 `headlamp-pluginctl X.Y.Z`); older desktop clients parse other names as app versions.
 
-Create a **signed** tag (notice the **v** before the version number).
-Use `releaser tag`, which signs the tag by default, or:
+Configure Git with a GPG or SSH signing key
+[added to your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification)
+as a signing key. Use a verified email address for the tagger. After testing
+the draft, run these commands from the `hl-rc-X.Y.Z` checkout:
 
 ```shell
-git tag -s vX.Y.Z -m "Release X.Y.Z"
+releaser check X.Y.Z
+releaser publish X.Y.Z --repo kubernetes-sigs/headlamp
 ```
 
-Make sure your GPG or SSH signing key is
-[added to your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification)
-as a signing key, so that the tag shows as **Verified**. `releaser publish`
-refuses to push an unsigned tag, and doesn't publish the release if GitHub
-reports the pushed tag's signature as invalid. It only warns if GitHub can't
-match the signing key to your GitHub account. You can also check the tag
-yourself: look for the **Verified** label on the
-[tags page](https://github.com/kubernetes-sigs/headlamp/tags), or run
-`git tag -v vX.Y.Z` (see [Verifying Releases](../installation/verify-releases.md#source-code)).
+`publish` verifies the signed assets against the release commit, then
+creates a signed, annotated `vX.Y.Z` tag if needed. It reuses an existing
+local signed tag without moving it. Both the CLI and the queued publisher
+require GitHub to report **Verified** for that tag on the tested commit.
+If verification fails before publication, the tag can exist while the release
+remains a draft. Check the [tags page](https://github.com/kubernetes-sigs/headlamp/tags)
+and resolve the reported problem before retrying. For local verification
+see [Verifying Releases](../installation/verify-releases.md#source-code).
 
 :::warning
-Use `releaser publish` to push the signed tag **before** publishing the
-release draft. It refuses an upstream push if it cannot verify the tagged
-commit's version-only container automation. Do not push the tag manually
-to bypass this check. If the draft is published while
-the tag doesn't exist yet, GitHub creates an unsigned, lightweight tag from the
-latest commit on `main`. That commit may not be the release commit (this
-happened with v0.44.0).
+Do not click **Publish release** in GitHub or push the tag manually.
+Publishing a draft without its Git tag can create an unsigned lightweight
+tag on `main` instead of the tested release commit. A **Verified** badge
+on that commit does not mean the tag itself is verified.
 :::
 
-Then publish with `releaser publish X.Y.Z --repo kubernetes-sigs/headlamp`. Before pushing the tag, the tool
-uses Cosign v3 to verify the signed checksum manifest and signed build
-provenance against the tagged commit. It checks the remote tag and queues
+Before pushing, the CLI checks the version-only container automation and
+uses Cosign v3 to verify checksums and build provenance against the pinned
+commit. It checks the remote tag and queues
 **Publish Headlamp release** on `main`. This workflow excludes concurrent
 asset uploads for that version, repeats verification, and decides which
-stable release is latest while other publications wait. It dispatches
+stable release is latest while other publications wait. It checks the tag
+immediately before and after the release update. If the second check fails,
+the release may already be public. Inspect the tag and release before
+retrying. Only after that check succeeds does the publisher dispatch
 Chocolatey, Flatpak, image promotion and chart updates for a new latest release.
 Every stable publication also rechecks **Release Charts** on `main`. A new
 chart requires both a verified image and a published, non-prerelease GitHub
@@ -267,12 +269,9 @@ release for its exact `appVersion`. Image completion retries the same check.
 Wait for it to finish. If the CLI disconnects, inspect the Actions run
 before retrying. Publishing in the GitHub UI bypasses these safeguards.
 
-However you uploaded the assets, created the tag, or published the release, run
-`releaser check X.Y.Z` before publishing and again afterwards. It fails if the
-`checksums.txt` signature or the provenance is missing, or if the tag is not
-signed or its signature is invalid, e.g. because it was made with an expired
-key. It warns if GitHub can't match the signing key to the tagger's GitHub
-account, or couldn't check the signature at the moment.
+Run `releaser check X.Y.Z` again after the container build finishes. A
+draft can be checked before tagging, but a published release must have
+a GitHub-verified tag.
 
 ### 10. Container images and distribution channels (flathub, homebrew)
 

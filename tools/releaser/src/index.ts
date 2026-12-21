@@ -82,20 +82,17 @@ registerReleaseWorkflows(program);
 
 program
   .command('tag')
-  .description('Create a signed git tag for the release (uses your git signing configuration)')
-  .option('--no-sign', 'Create an unsigned annotated tag instead')
+  .description('Optionally create a local signed release tag before running publish')
+  .option('--no-sign', 'Create an unsigned annotated tag for a practice fork')
   .action(tagRelease);
 
 program
   .command('publish')
-  .description('Push tag, assign to release draft, and publish the release')
+  .description('Sign a missing release tag, push it, verify it on GitHub and publish the draft')
   .argument('<release-version>', 'Version to publish (e.g., 0.30.0)')
   .option('--remote <name>', 'Tag push destination (auto-selected with --repo, otherwise origin)')
   .option('--force', 'Skip confirmation prompt')
-  .option(
-    '--allow-unsigned',
-    "Publish even if the release tag is not signed or GitHub can't verify its signature"
-  )
+  .option('--allow-unsigned', 'Practice forks only: allow an unverified annotated release tag')
   .hook('preAction', selectReleaseRemote)
   .action(publishRelease);
 

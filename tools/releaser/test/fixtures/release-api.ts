@@ -118,7 +118,11 @@ globalThis.fetch = async (url, { method, body, redirect, headers } = {}) => {
     return Response.json({ object: { type: 'tag', sha: 'tag-object' } });
   }
   if (method === 'GET' && path === '/git/tags/tag-object') {
-    return Response.json({ verification: { verified: true, reason: 'valid' } });
+    return Response.json({
+      tag: 'v1.2.3-rc.1',
+      object: { type: 'commit', sha: 'tested' },
+      verification: { verified: true, reason: 'valid' },
+    });
   }
   if (method === 'GET' && path === '/commits/refs/tags/v1.2.3-rc.1') {
     return Response.json({ sha: 'tested' });

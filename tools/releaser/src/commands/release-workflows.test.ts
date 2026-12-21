@@ -398,6 +398,10 @@ test('prepare prints the draft URL after creation and again in the last message'
   assert.ok(messages.findIndex(line => line.includes('Windows succeeded:')) > success + 1);
   assert.ok(messages.at(-1)?.includes('ready for testing'));
   assert.ok(messages.at(-1)?.includes(`Draft release: ${release.html_url}`));
+  assert.ok(
+    messages.at(-1)?.includes(`releaser publish ${version} --repo kubernetes-sigs/headlamp`)
+  );
+  assert.match(messages.at(-1)!, /Do not publish in the GitHub UI/);
 });
 
 test('prepare waits for the verified link if the initial lookup only matches by name', async t => {
