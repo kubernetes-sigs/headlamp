@@ -84,34 +84,48 @@ function tagCommit(w: Workspace, ...tags: string[]) {
   for (const tag of tags) w.git('tag', '--no-sign', tag);
 }
 
-test('container checkout pins the tag and rejects a different push commit', t => {
+test('container checkout requires the pushed commit and its app version to match the tag', t => {
   const w = new Workspace(t);
-  tagCommit(w, 'v1.2.3');
+  w.git('init', '-q', '-b', 'main');
   w.git('remote', 'add', 'origin', '.');
-  const commit = w.git('rev-parse', 'HEAD');
-  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'later');
+  w.write('app/package.json', '{"version":"0.46.0"}');
+  w.git('add', 'app/package.json');
+  w.git('commit', '--no-gpg-sign', '-qm', 'stable');
+  const stable = w.git('rev-parse', 'HEAD');
+  w.git('tag', '--no-sign', 'v0.46.0');
+  w.git('tag', '--no-sign', 'v0.47.0-rc.1');
+  w.write('app/package.json', '{"version":"0.47.0-rc.2"}');
+  w.git('commit', '--no-gpg-sign', '-qam', 'candidate');
+  const candidate = w.git('rev-parse', 'HEAD');
+  w.git('tag', '--no-sign', 'v0.47.0-rc.2');
   /**
+   * @param tag Release tag requested by the event.
    * @param sha Commit reported by the push event.
-   * @param success Whether it matches the fetched release tag.
+   * @param success Whether the commit and version agree with the fetched tag.
    * @returns Checkout diagnostics and status.
    */
-  const checkout = (sha: string, success: boolean) =>
+  const checkout = (tag: string, sha: string, success: boolean) =>
     w.step(
       'container-publish',
       'checkout to build branch',
       {
         GITHUB_ENV: w.path('env'),
         GITHUB_SHA: sha,
-        BUILD_TAG: 'v1.2.3',
+        BUILD_TAG: tag,
         GITHUB_EVENT_NAME: 'push',
         GIT_ALLOW_PROTOCOL: 'file',
       },
       success
     );
-  assert.match(checkout(w.git('rev-parse', 'HEAD'), false).stdout, /release tag moved/);
+  assert.match(checkout('v0.46.0', candidate, false).stdout, /release tag moved/);
+  assert.match(checkout('v0.47.0-rc.1', stable, false).stdout, /v0\.47\.0-rc\.1.*0\.46\.0/);
   assert.ok(!existsSync(w.path('env')));
-  checkout(commit, true);
-  assert.equal(w.read('env').trim(), `HEADLAMP_SOURCE_COMMIT=${commit}`);
+  checkout('v0.46.0', stable, true);
+  checkout('v0.47.0-rc.2', candidate, true);
+  assert.equal(
+    w.read('env'),
+    `HEADLAMP_SOURCE_COMMIT=${stable}\nHEADLAMP_SOURCE_COMMIT=${candidate}\n`
+  );
 });
 
 /**
@@ -144,6 +158,30 @@ function outputs(
   if (!success) assert.match(result.stdout, /::error::/);
   return w.read('output').trim();
 }
+
+test('a manual build-only checkout uses the requested tag rather than the dispatch SHA', t => {
+  const w = new Workspace(t);
+  const tag = 'v0.47.0-rc.1';
+  tagCommit(w, tag);
+  w.git('remote', 'add', 'origin', '.');
+  const tagged = w.git('rev-parse', 'HEAD');
+  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'later main');
+  const selection = outputs(w, 'container-publish', 'Figure out the tag based on event trigger', {
+    TRIGGER: 'workflow_dispatch',
+    INPUT_BUILD_TAG: tag,
+    INPUT_CONTAINER_TAGS: '',
+    GITHUB_REF_NAME: 'main',
+  });
+  const selected = Object.fromEntries(selection.split('\n').map(line => line.split('=')));
+  assert.equal(selected.CONTAINER_TAGS, '');
+  const checkout = outputs(w, 'container-publish', 'checkout to build branch', {
+    ...selected,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_SHA: w.git('rev-parse', 'HEAD'),
+  });
+  assert.equal(checkout, `HEADLAMP_SOURCE_COMMIT=${tagged}`);
+  assert.equal(w.git('rev-parse', 'HEAD'), tagged);
+});
 
 test('draft display names prefix only valid prereleases for older desktop clients', t => {
   const w = new Workspace(t);

@@ -62,7 +62,7 @@ const containerInputs = {
   'tools/releaser/src/utils/version.ts': '383e3b2a8e28117f278fda32cc9daf6211d72a94',
   'tools/releaser/src/workflows/checks.ts': '10d288a89a38c0ce40966993a72063cbeb6ce5c6',
   'tools/releaser/src/workflows/common.ts': 'a5baa5f143c7cc9e052de0ed5b346332ff1aa94f',
-  'tools/releaser/src/workflows/distribution.ts': '62caffef58fff22772b237795389ff3287ff38fc',
+  'tools/releaser/src/workflows/distribution.ts': 'ead6a21435b0b0d4d5c6d7754e81d992e2f534e4',
   'tools/releaser/tsconfig.json': '9c01c6b349cbb73bd9aa4337704e395315130d86',
 };
 

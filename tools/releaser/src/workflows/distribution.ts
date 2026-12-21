@@ -1,6 +1,7 @@
 // Copyright 2026 The Kubernetes Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from 'node:fs';
 import { expectedReleaseName, imageVerificationArgs } from '../utils/github.js';
 import { upstream } from '../utils/repository.js';
 import { isPrereleaseVersion, isValidVersion } from '../utils/version.js';
@@ -47,14 +48,22 @@ function containerTags(): void {
 
 /**
  * Fetch tags, detach at `BUILD_TAG` and export `HEADLAMP_SOURCE_COMMIT`.
- * For push events, reject a checkout that no longer matches `GITHUB_SHA`.
+ * For tag pushes, require both the event SHA and the app version embedded
+ * by the frontend build to match the release.
  */
 function checkoutBuild(): void {
+  const tag = env('BUILD_TAG');
   run('git', 'fetch', '--tags', '--force', 'origin');
-  run('git', 'checkout', '--detach', `refs/tags/${env('BUILD_TAG')}`);
+  run('git', 'checkout', '--detach', `refs/tags/${tag}`);
   const commit = read('git', 'rev-parse', 'HEAD');
-  if (env('GITHUB_EVENT_NAME') === 'push' && commit !== env('GITHUB_SHA')) {
-    throw new Error('The release tag moved after the push.');
+  if (env('GITHUB_EVENT_NAME') === 'push') {
+    if (commit !== env('GITHUB_SHA')) throw new Error('The release tag moved after the push.');
+    const version: unknown = JSON.parse(readFileSync('app/package.json', 'utf8')).version;
+    if (version !== tag.slice(1)) {
+      throw new Error(
+        `Refusing to publish ${tag}: app/package.json at ${commit} has version ${version}.`
+      );
+    }
   }
   output('HEADLAMP_SOURCE_COMMIT', commit, 'GITHUB_ENV');
 }
@@ -263,13 +272,21 @@ function chocolateyPR(): void {
 await step({
   'container-tags': containerTags,
   checkout: checkoutBuild,
-  /** Flathub tracks stable upstream builds, not a candidate or a practice release. */
+  /** Upstream drafts use the exact image tag. Only stable releases also offer Flathub. */
   'draft-name': () => {
     const version = releaseVersion();
+    const official = env('GITHUB_REPOSITORY') === upstream;
     output('name', expectedReleaseName(version));
     output(
+      'container',
+      official
+        ? `**Container image:** :whale: \`docker pull ghcr.io/headlamp-k8s/headlamp:v${version}\` ` +
+            '([GitHub Packages](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp))'
+        : '**Practice release only. Not an official Headlamp build. macOS apps are not notarized.**'
+    );
+    output(
       'flatpak',
-      env('GITHUB_REPOSITORY') === upstream && !isPrereleaseVersion(version)
+      official && !isPrereleaseVersion(version)
         ? ':penguin:  [Flatpak / Linux (AMD64)](https://flathub.org/apps/details/io.kinvolk.Headlamp)'
         : ''
     );

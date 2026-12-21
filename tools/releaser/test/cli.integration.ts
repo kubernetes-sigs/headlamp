@@ -425,6 +425,8 @@ function readWorkflow(
 ): {
   /** Repository-wide lock, if present. */
   concurrency?: Queue;
+  /** Workflow-wide environment, including the published image coordinates. */
+  env?: Record<string, string>;
   /** Triggered and dependent jobs. */
   jobs: Record<string, Job>;
 } {
@@ -535,8 +537,11 @@ test('desktop workflows keep signing credentials upstream and check out the sele
   assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
 });
 
-test('rendered drafts advertise Flatpak only for stable upstream releases', t => {
+test('rendered drafts link to the published image and advertise Flatpak only for stable upstream releases', t => {
   const w = new Workspace(t);
+  const publisher = readWorkflow(w, 'container-publish').env;
+  assert.ok(publisher?.REGISTRY && publisher.IMAGE_NAME);
+  const [owner, image] = publisher.IMAGE_NAME.split('/');
   const draft = readWorkflow(w, 'draft-release').jobs.build.steps?.find(
     step => step.name === 'Create Release Draft'
   );
@@ -565,11 +570,25 @@ test('rendered drafts advertise Flatpak only for stable upstream releases', t =>
         .map(line => line.split('=', 2))
     );
     const body: string = draft.with.body
-      .split('**Desktop Apps:**')[1]
+      .split('<!-- end-release-notes -->')[1]
+      .replace(/\$\{\{ steps\.release_name\.outputs\.container \}\}/g, values.container)
       .replace(/\$\{\{ steps\.release_name\.outputs\.flatpak \}\}/g, values.flatpak)
       .replace(/\$\{\{ github\.repository \}\}/g, repository)
       .replace(/\$\{\{ github\.event\.inputs\.releaseName \}\}/g, version);
     assert.doesNotMatch(body, /\$\{\{|undefined/);
+    if (repository === upstream) {
+      const ref = `${publisher.REGISTRY}/${publisher.IMAGE_NAME}:v${version}`;
+      assert.ok(body.includes(`\`docker pull ${ref}\``));
+      assert.ok(
+        body.includes(
+          `[GitHub Packages](https://github.com/orgs/${owner}/packages/container/package/${image})`
+        )
+      );
+      assert.doesNotMatch(body, /Practice release only/);
+    } else {
+      assert.match(body, /Practice release only/);
+      assert.doesNotMatch(body, /ghcr\.io|\/packages\/container\//);
+    }
     assert.equal(body.includes('https://flathub.org/apps/details/io.kinvolk.Headlamp'), flatpak);
     const downloads = [
       ...body.matchAll(/https:\/\/github\.com\/([^)]*\/releases\/download\/[^)]+)/g),
