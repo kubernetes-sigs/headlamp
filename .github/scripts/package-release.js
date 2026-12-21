@@ -55,6 +55,14 @@ function isValidReleaseVersion(version) {
     .some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'));
 }
 
+/**
+ * Validate the package identity against its lockfile and repository metadata.
+ * @param {string} pkgKey - Package key in PACKAGES.
+ * @param {object} manifest - Parsed package.json at the release commit.
+ * @param {object} lock - Parsed lockfile containing the root package entry.
+ * @returns The validated package, canonical tag and archive, required files and
+ *   releaseTitle. The title, unlike the Git tag, must be ignored by legacy desktop updaters.
+ */
 function parseReleaseInfo(pkgKey, manifest, lock) {
   if (!Object.hasOwn(PACKAGES, pkgKey)) {
     throw new Error(
@@ -87,6 +95,8 @@ function parseReleaseInfo(pkgKey, manifest, lock) {
   }
   return {
     pkg: pkgKey,
+    /** Older clients ignore the `headlamp-` prefix instead of parsing this as an app version. */
+    releaseTitle: `${pkgKey === 'pluginctl' ? 'headlamp-pluginctl' : pkgKey} ${manifest.version}`,
     directory: spec.directory,
     packageName: manifest.name,
     version: manifest.version,
@@ -193,6 +203,18 @@ function command(program, args) {
   return execFileSync(program, args, { maxBuffer: 128 * 1024 * 1024, timeout: 300_000 });
 }
 
+/**
+ * Stage or verify the signed archive on a draft without making the release public.
+ * @param {object} options - Inputs from the trusted build and publishing job.
+ * @param {string} options.root - Workflow checkout used to validate the package.
+ * @param {string} options.directory - Downloaded archive, metadata and bundle directory.
+ * @param {string} options.pkgKey - Selected package key.
+ * @param {string} options.repository - GitHub owner/repository receiving the draft.
+ * @param {string} options.source - Full SHA of the workflow checkout.
+ * @param {string} [options.expectedSource] - Commit pinned by the release launcher.
+ * @param {Function} [run] - Command runner for GitHub and signature verification.
+ * @returns A promise resolving to the verified package metadata and integrity hashes.
+ */
 async function publishRelease(
   { root, directory, pkgKey, repository, source, expectedSource = '' },
   run = command
@@ -318,7 +340,7 @@ async function publishRelease(
       '-f',
       `target_commitish=${source}`,
       '-f',
-      `name=${info.pkg} ${info.version}`,
+      `name=${info.releaseTitle}`,
       '-F',
       'draft=true',
       '-F',

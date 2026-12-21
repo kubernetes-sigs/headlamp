@@ -32,7 +32,9 @@ export function tagRelease(options: TagOptions = {}): void {
     createReleaseTag(currentVersion, sign);
     console.log(
       chalk.green(
-        `✅ Created ${sign ? 'signed ' : ''}tag v${currentVersion} with message "Release ${currentVersion}"`
+        `✅ Created ${
+          sign ? 'signed ' : ''
+        }tag v${currentVersion} with message "Release ${currentVersion}"`
       )
     );
     console.log(chalk.green('\nTag created successfully!'));

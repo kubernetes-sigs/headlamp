@@ -28,6 +28,7 @@ describe('ReleaseNotes', () => {
   afterEach(() => {
     delete (window as any).desktopApi;
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -65,7 +66,15 @@ describe('ReleaseNotes', () => {
   it('checks for updates when neither is disabled', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: 'notes' }],
+      json: async () => [
+        {
+          name: '1.9.9',
+          tag_name: 'v1.9.9',
+          prerelease: false,
+          html_url: 'https://example.com',
+          body: 'notes',
+        },
+      ],
     });
     vi.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
@@ -73,6 +82,49 @@ describe('ReleaseNotes', () => {
     render(<ReleaseNotes />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  });
+
+  it('prefers the highest stable version over newer prereleases and backports', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          name: '2.0.0-rc.1',
+          tag_name: 'v2.0.0-rc.1',
+          prerelease: true,
+          html_url: 'https://example.com/rc',
+          body: '',
+        },
+        {
+          name: '1.9.1',
+          tag_name: 'v1.9.1',
+          prerelease: false,
+          html_url: 'https://example.com/backport',
+          body: '',
+        },
+        {
+          name: '1.9.9',
+          tag_name: 'v1.9.9',
+          prerelease: false,
+          html_url: 'https://example.com/stable',
+          body: '',
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.0', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(await screen.findByRole('status')).toHaveTextContent(/update is available/i);
+    act(() => screen.getByRole('button', { name: /read more/i }).click());
+    expect(open).toHaveBeenCalledWith(
+      'https://example.com/stable',
+      '_blank',
+      'noopener,noreferrer'
+    );
   });
 
   // Complements app/e2e-tests/tests/releaseNotes.spec.ts, which only covers

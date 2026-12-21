@@ -220,10 +220,36 @@ test('creates a prerelease draft for headlamp-plugin and attaches tarball, signa
   );
 });
 
+test('a display-only pluginctl title migration restores the legacy desktop release selection', async t => {
+  const f = await createFixture(t, 'pluginctl', '0.2.0');
+  const info = await releaseInfo(f.root, 'pluginctl');
+  const published = { name: 'pluginctl 0.2.0', tag: info.tag, archive: info.archive };
+  const stable = { name: '0.46.0' };
+  const feed = [
+    { name: 'headlamp-0.47.0-rc.1' },
+    published,
+    { name: 'headlamp-helm-0.46.0' },
+    stable,
+  ];
+  // v0.46.0 clients use the first title without the headlamp- prefix.
+  assert.equal(
+    feed.find(release => !release.name.startsWith('headlamp-')),
+    published
+  );
+  published.name = info.releaseTitle;
+  assert.equal(
+    feed.find(release => !release.name.startsWith('headlamp-')),
+    stable
+  );
+  assert.equal(published.tag, 'pluginctl-0.2.0');
+  assert.equal(published.archive, 'headlamp-k8s-pluginctl-0.2.0.tgz');
+});
+
 test('creates a stable draft for pluginctl with prerelease=false', async t => {
   const f = await createFixture(t, 'pluginctl', '0.3.0');
   const result = await f.publish();
   assert.equal(result.tag, 'pluginctl-0.3.0');
+  assert.ok(f.state.calls.some(call => call.args.includes('name=headlamp-pluginctl 0.3.0')));
   assert.equal(result.archive, 'headlamp-k8s-pluginctl-0.3.0.tgz');
   assert.equal(f.state.releases[0].draft, true);
   assert.equal(f.state.releases[0].prerelease, false);
