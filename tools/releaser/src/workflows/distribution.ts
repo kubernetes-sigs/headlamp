@@ -1,6 +1,7 @@
 // Copyright 2026 The Kubernetes Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from 'node:fs';
 import { expectedReleaseName, imageVerificationArgs } from '../utils/github.js';
 import { upstream } from '../utils/repository.js';
 import { isPrereleaseVersion, isValidVersion } from '../utils/version.js';
@@ -47,14 +48,22 @@ function containerTags(): void {
 
 /**
  * Fetch tags, detach at `BUILD_TAG` and export `HEADLAMP_SOURCE_COMMIT`.
- * For push events, reject a checkout that no longer matches `GITHUB_SHA`.
+ * For tag pushes, require both the event SHA and the app version embedded
+ * by the frontend build to match the release.
  */
 function checkoutBuild(): void {
+  const tag = env('BUILD_TAG');
   run('git', 'fetch', '--tags', '--force', 'origin');
-  run('git', 'checkout', '--detach', `refs/tags/${env('BUILD_TAG')}`);
+  run('git', 'checkout', '--detach', `refs/tags/${tag}`);
   const commit = read('git', 'rev-parse', 'HEAD');
-  if (env('GITHUB_EVENT_NAME') === 'push' && commit !== env('GITHUB_SHA')) {
-    throw new Error('The release tag moved after the push.');
+  if (env('GITHUB_EVENT_NAME') === 'push') {
+    if (commit !== env('GITHUB_SHA')) throw new Error('The release tag moved after the push.');
+    const version: unknown = JSON.parse(readFileSync('app/package.json', 'utf8')).version;
+    if (version !== tag.slice(1)) {
+      throw new Error(
+        `Refusing to publish ${tag}: app/package.json at ${commit} has version ${version}.`
+      );
+    }
   }
   output('HEADLAMP_SOURCE_COMMIT', commit, 'GITHUB_ENV');
 }

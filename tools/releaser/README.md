@@ -154,10 +154,13 @@ releaser publish 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 releaser check 0.47.0-rc.1
 ```
 
-The same process works for `0.47.0-alpha.1` and `0.47.0-beta.1`. A
-prerelease publishes its versioned container image and release assets. The
-draft omits Flathub because that channel provides the stable version. The
-`releaser check` command verifies that image after publication, but it skips
+The same process works for `0.47.0-alpha.1` and `0.47.0-beta.1`. The draft
+links to the [Headlamp container package](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp)
+and omits Flathub because that channel provides the stable version.
+Before building a release image, **Publish container** checks that the
+tagged commit's `app/package.json` version matches the tag without its `v`
+prefix. If they differ, the job stops before pushing or signing an image.
+`releaser check` verifies that image after publication, but it skips
 stable-only Homebrew, winget, Chocolatey, Flatpak, Helm chart, Docker extension,
 and Minikube updates. A prerelease does not advance the container's `latest`
 tag or overwrite another versioned image, even on manual dispatch.
