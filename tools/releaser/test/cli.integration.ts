@@ -535,7 +535,7 @@ test('desktop workflows keep signing credentials upstream and check out the sele
   assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
 });
 
-test('rendered drafts advertise Flatpak only for stable upstream releases', t => {
+test('draft download links use the GHCR package owner and advertise Flatpak only for stable upstream releases', t => {
   const w = new Workspace(t);
   const draft = readWorkflow(w, 'draft-release').jobs.build.steps?.find(
     step => step.name === 'Create Release Draft'
@@ -543,6 +543,10 @@ test('rendered drafts advertise Flatpak only for stable upstream releases', t =>
   assert.ok(draft?.with);
   assert.equal(draft.with.repository, '${{ github.repository }}');
   assert.equal(draft.with.prerelease, "${{ contains(github.event.inputs.releaseName, '-') }}");
+  const container = draft.with.body.match(/\[ghcr\.io\/([^/]+)\/([^:]+):v\{0\}\]\(([^)]+)\)/);
+  assert.ok(container, 'Expected a versioned container image link');
+  const [, owner, image, url] = container;
+  assert.equal(url, `https://github.com/orgs/${owner}/packages/container/package/${image}`);
   for (const [repository, version, flatpak] of [
     [upstream, '1.2.3', true],
     [upstream, '1.2.3-alpha.1', false],

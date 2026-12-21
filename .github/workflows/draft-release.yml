@@ -102,7 +102,7 @@ jobs:
             ${{ steps.release_notes.outputs.template }}
 
             <!-- end-release-notes -->
-            ${{ github.repository == 'kubernetes-sigs/headlamp' && format('**Container image:** :whale:  [ghcr.io/headlamp-k8s/headlamp:v{0}](https://github.com/kubernetes-sigs/headlamp/pkgs/container/headlamp)', inputs.releaseName) || '**Practice release only. Not an official Headlamp build. macOS apps are not notarized.**' }}
+            ${{ github.repository == 'kubernetes-sigs/headlamp' && format('**Container image:** :whale:  [ghcr.io/headlamp-k8s/headlamp:v{0}](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp)', inputs.releaseName) || '**Practice release only. Not an official Headlamp build. macOS apps are not notarized.**' }}
             **Desktop Apps:**
 
             ${{ steps.release_name.outputs.flatpak }}
