@@ -478,6 +478,16 @@ export function releasePublicationFields(
   };
 }
 
+/** The immutable Git objects and signing policy selected for one publication. */
+interface ReleaseTagPin {
+  /** Annotated tag object pushed by the CLI. */
+  object: string;
+  /** Commit covered by the verified desktop build provenance. */
+  commit: string;
+  /** Explicit opt-out for a practice fork, never for upstream. */
+  allowUnsigned: boolean;
+}
+
 /**
  * Refuse to publish if the draft tag or verified assets changed. Set the
  * display name, tag, prerelease flag and latest policy in the same request
@@ -486,11 +496,13 @@ export function releasePublicationFields(
  *
  * @param release Verified draft snapshot to compare with GitHub immediately before publishing.
  * @param version Unprefixed version used to compute publication fields.
+ * @param tag Tag and source identities required immediately before and after publication.
  * @returns Whether this release should be Latest and update stable distribution channels.
  */
 export async function publishDraftRelease(
   release: GitHubRelease,
-  version: string
+  version: string,
+  tag: ReleaseTagPin
 ): Promise<boolean> {
   const octokit = getOctokit();
   const {
@@ -531,12 +543,16 @@ export async function publishDraftRelease(
         per_page: 100,
       });
   const fields = releasePublicationFields(version, releases);
+  // The publication queue serializes releases, not Git ref updates.
+  await checkPushedTag(version, tag);
   try {
     await octokit.repos.updateRelease({
       owner: OWNER,
       repo: REPO,
       release_id: release.id,
       ...fields,
+      // If the ref disappears during the write, never default to the tip of main.
+      target_commitish: tag.commit,
       request: { signal: AbortSignal.timeout(30000) },
     });
   } catch (error) {
@@ -558,6 +574,18 @@ export async function publishDraftRelease(
     }
     console.warn(
       `Publication response lost. Confirmed v${version} on GitHub without resubmitting.`
+    );
+  }
+  // GitHub has no conditional release PATCH on a tag object ID. Do not authorize
+  // downstream jobs until the tag is confirmed, including after a lost response.
+  try {
+    await checkPushedTag(version, tag);
+  } catch (error) {
+    throw new Error(
+      `Release v${version} may already be public. Post-publication tag verification failed: ${String(
+        error
+      )} ` +
+        'Distribution updates were not dispatched. Inspect the release and tag before retrying.'
     );
   }
   return fields.make_latest === 'true';
@@ -622,12 +650,14 @@ export interface TagVerification {
  *
  * @param version Version of the tag without the `v` prefix.
  * @param expectedObject When publishing, the exact local object ID pushed to the selected remote.
+ * @param expectedCommit Commit verified against the signed desktop build provenance.
  * @returns GitHub's verification status, or null if the tag ref was not found.
- * @throws If the remote ref points to a different object or the lookup fails.
+ * @throws If the tag name, object or commit differs, or the lookup fails.
  */
 export async function getTagVerification(
   version: string,
-  expectedObject?: string
+  expectedObject?: string,
+  expectedCommit?: string
 ): Promise<TagVerification | null> {
   const octokit = getOctokit();
   let ref;
@@ -658,40 +688,31 @@ export async function getTagVerification(
     repo: REPO,
     tag_sha: ref.object.sha,
   });
+  if (
+    tag.tag !== `v${version}` ||
+    tag.object.type !== 'commit' ||
+    (expectedCommit && tag.object.sha !== expectedCommit)
+  ) {
+    throw new Error(
+      `GitHub tag v${version} does not match the expected tag name and release commit.`
+    );
+  }
 
   return {
-    verified: Boolean(tag.verification?.verified),
+    verified: tag.verification?.verified === true,
     reason: tag.verification?.reason ?? 'unknown',
   };
 }
 
 /** The result of checking whether a release tag is properly signed. */
 export interface ReleaseTagCheck {
-  /**
-   * How serious the result is: `ok` if the tag is verified, `info` if the tag
-   * of a draft release hasn't been pushed yet, `warn` if the tag is signed but
-   * GitHub can't attribute the signature to the tagger's account or couldn't
-   * check it right now, and `error` if the tag is missing, unsigned, or its
-   * signature is invalid or can't be parsed.
-   */
-  level: 'ok' | 'info' | 'warn' | 'error';
+  /** Only a draft with no tag yet is informational rather than verified or failed. */
+  level: 'ok' | 'info' | 'error';
   /** A human-readable description of the result. */
   message: string;
 }
 
-/**
- * Decides whether a release tag's signature status is acceptable.
- *
- * @param version The version of the tag (without 'v' prefix)
- * @param verification The tag's verification status, or null if it is not on GitHub
- * @param isDraft Whether the release is still a draft
- */
-/**
- * Reasons GitHub reports for a signed tag whose signature is fine, but which it
- * can't attribute to the tagger's account. Any other unverified reason,
- * including ones GitHub adds later, is treated as an error.
- * See https://docs.github.com/en/rest/git/tags
- */
+/** Reasons GitHub could not attribute the signature to the tagger's account. */
 const UNATTRIBUTED_SIGNATURE_REASONS = new Set([
   'unknown_key',
   'no_user',
@@ -710,6 +731,59 @@ const TRANSIENT_VERIFICATION_REASONS = new Set([
   'ocsp_error',
 ]);
 
+/**
+ * Enforce the same policy locally and in the queued publisher.
+ *
+ * @param verification Pushed tag verification, or null for an absent ref.
+ * @param allowUnsigned Whether the caller requested the practice-only override.
+ * @returns True if the tag cannot be used to publish the draft.
+ */
+export function shouldStopPublishing(
+  verification: TagVerification | null,
+  allowUnsigned: boolean
+): boolean {
+  if (!verification || verification.reason === 'lightweight') return true;
+  return !verification.verified && !(isPractice() && allowUnsigned);
+}
+
+/**
+ * Retry only missing refs and temporary verification failures. Check the ref
+ * again after reading the immutable annotation so the mutable name is read last.
+ *
+ * @param version Version without the leading `v`.
+ * @param tag Tag object, build commit and practice-only signature policy.
+ * @throws If the pinned tag is absent, moved, or fails the signing policy.
+ */
+export async function checkPushedTag(version: string, tag: ReleaseTagPin): Promise<void> {
+  let verification = await getTagVerification(version, tag.object, tag.commit);
+  for (let attempt = 1; attempt < 3; attempt++) {
+    if (verification && !TRANSIENT_VERIFICATION_REASONS.has(verification.reason)) break;
+    await timers.setTimeout(2000);
+    verification = await getTagVerification(version, tag.object, tag.commit);
+  }
+  const result = evaluateReleaseTag(version, verification, false);
+  if (shouldStopPublishing(verification, tag.allowUnsigned)) throw new Error(result.message);
+
+  const { data: ref } = await getOctokit().git.getRef({
+    owner: OWNER,
+    repo: REPO,
+    ref: `tags/v${version}`,
+  });
+  if (ref.object.type !== 'tag' || ref.object.sha !== tag.object) {
+    throw new Error(`Remote tag v${version} moved during verification.`);
+  }
+  if (result.level === 'ok') console.log(chalk.green(`✅ ${result.message}`));
+  else console.warn(chalk.yellow(`Warning: ${result.message}`));
+}
+
+/**
+ * Require a GitHub-verified signature once the tag exists.
+ *
+ * @param version Version without the `v` prefix.
+ * @param verification GitHub's tag status, or null if the ref is absent.
+ * @param isDraft Whether the release can still be waiting for its tag.
+ * @returns The release check status and operator guidance.
+ */
 export function evaluateReleaseTag(
   version: string,
   verification: TagVerification | null,
@@ -735,7 +809,7 @@ export function evaluateReleaseTag(
   }
   if (TRANSIENT_VERIFICATION_REASONS.has(verification.reason)) {
     return {
-      level: 'warn',
+      level: 'error',
       message:
         `GitHub could not verify the signature of tag ${tag} right now (reason: ${verification.reason}). ` +
         `Run this check again later.`,
@@ -743,10 +817,10 @@ export function evaluateReleaseTag(
   }
   if (UNATTRIBUTED_SIGNATURE_REASONS.has(verification.reason)) {
     return {
-      level: 'warn',
+      level: 'error',
       message:
         `Tag ${tag} is signed, but GitHub does not show it as verified (reason: ${verification.reason}). ` +
-        `Add the signing key to the tagger's GitHub account as a signing key: ` +
+        `Check the tagger's verified email and register the signing key on GitHub: ` +
         `https://docs.github.com/en/authentication/managing-commit-signature-verification`,
     };
   }

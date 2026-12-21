@@ -121,15 +121,15 @@ describe('evaluateReleaseTag', () => {
     }
   });
 
-  it('warns about signed tags that GitHub cannot attribute to the tagger', () => {
+  it('rejects signed tags that GitHub cannot attribute to the tagger', () => {
     for (const reason of ['unknown_key', 'no_user', 'unverified_email', 'bad_email']) {
       const result = evaluateReleaseTag('1.0.0', { verified: false, reason }, false);
-      assert.equal(result.level, 'warn', reason);
+      assert.equal(result.level, 'error', reason);
       assert.match(result.message, new RegExp(reason));
     }
   });
 
-  it('warns when GitHub could not check the signature right now', () => {
+  it('does not treat a temporary verification failure as a verified tag', () => {
     for (const reason of [
       'gpgverify_error',
       'gpgverify_unavailable',
@@ -137,7 +137,7 @@ describe('evaluateReleaseTag', () => {
       'ocsp_error',
     ]) {
       const result = evaluateReleaseTag('1.0.0', { verified: false, reason }, false);
-      assert.equal(result.level, 'warn', reason);
+      assert.equal(result.level, 'error', reason);
       assert.match(result.message, /again later/);
     }
   });

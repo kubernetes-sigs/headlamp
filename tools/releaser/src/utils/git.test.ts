@@ -23,7 +23,6 @@ import { after, before, describe, it } from 'node:test';
 import {
   createReleaseTag,
   findReleaseRemote,
-  isReleaseTagSigned,
   releaseTagTarget,
   validateReleaseRemote,
 } from './git.js';
@@ -67,35 +66,49 @@ describe('release tag signing', () => {
 
   it('signs release tags by default', () => {
     createReleaseTag('1.0.0');
-    assert.equal(isReleaseTagSigned('1.0.0'), true);
     assert.doesNotThrow(() => git('tag', '-v', 'v1.0.0'));
     const commit = git('rev-parse', 'HEAD').trim();
     git('commit', '-q', '--allow-empty', '-m', 'after release');
     assert.deepEqual(releaseTagTarget('1.0.0'), {
       object: git('rev-parse', 'refs/tags/v1.0.0').trim(),
       commit,
+      signed: true,
     });
   });
 
-  it('creates an unsigned annotated tag when signing is turned off', () => {
+  it('signs the pinned RC commit even if HEAD has advanced since verification', () => {
+    const commit = git('rev-parse', 'HEAD').trim();
+    git('commit', '-q', '--allow-empty', '-m', 'later work');
+    createReleaseTag('1.1.0-rc.1', true, commit);
+    git('verify-tag', 'v1.1.0-rc.1');
+    assert.equal(releaseTagTarget('1.1.0-rc.1')?.commit, commit);
+    git('update-ref', 'refs/tags/v1.1.0-rc.2', 'refs/tags/v1.1.0-rc.1');
+    assert.throws(() => releaseTagTarget('1.1.0-rc.2'), /annotated tag named v1\.1\.0-rc\.2/);
+  });
+
+  it('creates an unsigned annotation with --no-sign even when Git signs tags by default', t => {
+    git('config', 'tag.gpgSign', 'true');
+    t.after(() => {
+      git('config', '--unset', 'tag.gpgSign');
+    });
     createReleaseTag('1.1.0', false);
     assert.equal(git('cat-file', '-t', 'v1.1.0').trim(), 'tag');
-    assert.equal(isReleaseTagSigned('1.1.0'), false);
+    assert.equal(releaseTagTarget('1.1.0')?.signed, false);
   });
 
   it('does not treat lightweight tags as signed', () => {
     git('tag', 'v1.2.0');
-    assert.equal(isReleaseTagSigned('1.2.0'), false);
+    assert.throws(() => releaseTagTarget('1.2.0'), /annotated tag/);
   });
 
   it('does not treat a lightweight tag on a signed commit as signed', () => {
     git('commit', '-q', '--allow-empty', '-S', '-m', 'signed commit');
     git('tag', 'v1.3.0');
-    assert.equal(isReleaseTagSigned('1.3.0'), false);
+    assert.throws(() => releaseTagTarget('1.3.0'), /annotated tag/);
   });
 
   it('does not treat a missing tag as signed', () => {
-    assert.equal(isReleaseTagSigned('9.9.9'), false);
+    assert.equal(releaseTagTarget('9.9.9'), undefined);
   });
 
   it('accepts the canonical upstream but refuses a fork or any additional push destination', () => {

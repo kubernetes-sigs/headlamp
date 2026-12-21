@@ -25,7 +25,7 @@ import {
   evaluateReleaseTag,
 } from '../utils/github.js';
 import { sanitizeVersion, isValidVersion, isPrereleaseVersion } from '../utils/version.js';
-import { isPractice } from '../utils/repository.js';
+import { isPractice, repository } from '../utils/repository.js';
 
 /**
  * Check release metadata, required files and tag signing status. Drafts may
@@ -107,8 +107,8 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     }
 
     const tagCheck = evaluateReleaseTag(version, await getTagVerification(version), release.draft);
-    const tagColors = { ok: chalk.green, info: chalk.blue, warn: chalk.yellow, error: chalk.red };
-    const tagIcons = { ok: '✅', info: 'ℹ️ ', warn: '⚠️ ', error: '❌' };
+    const tagColors = { ok: chalk.green, info: chalk.blue, error: chalk.red };
+    const tagIcons = { ok: '✅', info: 'ℹ️ ', error: '❌' };
     console.log(tagColors[tagCheck.level](`${tagIcons[tagCheck.level]} ${tagCheck.message}`));
 
     if (!artifactsComplete || tagCheck.level === 'error') {
@@ -118,7 +118,7 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     if (release.draft) {
       console.log(
         chalk.green(
-          `\nDraft v${version} has all required files. Publish verifies their signatures and source commit.`
+          `\nDraft v${version} has all required files. After testing, use 'releaser publish ${version} --repo ${repository()}' to verify the files and sign the tag. Do not publish in the GitHub UI.`
         )
       );
     } else if (isPractice()) {

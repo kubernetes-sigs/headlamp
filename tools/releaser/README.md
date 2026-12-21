@@ -6,7 +6,7 @@ A CLI tool for managing Headlamp releases. It automates version bumping, tagging
 
 - **Node.js** >= 20.11.1
 - **npm** >= 10.0.0
-- **Git** (with push access to the repository)
+- **Git** with push access and a GPG or SSH [signing key registered on GitHub](https://docs.github.com/en/authentication/managing-commit-signature-verification)
 - **Cosign v3** on `PATH` for `releaser publish` and checking published releases (see [Verifying Releases](../../docs/installation/verify-releases.md))
 - **GitHub access**: sign in once with `gh auth login --hostname github.com`.
   The CLI uses `GITHUB_TOKEN` or `GH_TOKEN` when set (in that order),
@@ -65,8 +65,7 @@ releaser prepare 0.42.0 --repo kubernetes-sigs/headlamp
 # 2. Review the draft notes, download and test its apps, and check the files.
 releaser check 0.42.0
 
-# 3. Tag the exact commit you tested on hl-rc-0.42.0 and publish the draft.
-releaser tag
+# 3. From hl-rc-0.42.0, sign the tested commit's tag, verify it on GitHub and publish.
 releaser publish 0.42.0 --repo kubernetes-sigs/headlamp
 
 # 4. Wait for "Publish container" to succeed, then verify the published release.
@@ -146,8 +145,7 @@ releaser prepare 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 # Review the notes and test the draft downloads before tagging.
 releaser check 0.47.0-rc.1
 
-# Tag the tested release branch directly. Do not merge it into main.
-releaser tag
+# Publish from the tested release branch. Do not merge it into main.
 releaser publish 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 
 # Wait for the "Publish container" workflow triggered by the tag to succeed.
@@ -216,7 +214,6 @@ branch, builds and draft are real. To publish a real, public prerelease
 on the fork, review the draft and run:
 
 ```bash
-releaser tag
 releaser publish 0.47.0-rc.99 --repo example-org/headlamp
 releaser check 0.47.0-rc.99 --repo example-org/headlamp
 ```
@@ -232,7 +229,10 @@ checks there. No upstream publishing or signing credentials are needed.
 
 ### `check` — Verify a release
 
-Check whether a release exists on GitHub and verify that all required artifacts (Mac, Linux, Windows), the `checksums.txt` cosign signature (`checksums.txt.sigstore.json`), and the release provenance (`headlamp-<version>.intoto.jsonl`) are present. Once the `v<version>` tag is on GitHub, it also checks that the tag is signed (failing for unsigned or lightweight tags and invalid signatures, such as ones made with an expired key) and warns if GitHub can't match the signing key to the tagger's GitHub account or couldn't check the signature at the moment. Run it before and after publishing a release.
+Check that the desktop artifacts, signed checksums and build provenance are
+present. A draft can have no Git tag yet. Once pushed, the tag must be an
+annotated tag that GitHub reports as **Verified**. A verified commit alone
+is not a verified tag. Run this check before and after publishing.
 
 ```bash
 releaser check <release-version>
@@ -375,7 +375,9 @@ or signature is removed. A replacement writes one entry per filename.
 
 ### `tag` — Create a release tag
 
-Create a signed, annotated git tag (`v<version>`) for the current version read from `app/package.json`. The tag is signed with your configured git signing key (`git tag -s`, GPG or SSH). Make sure your signing key is [added to your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification) as a signing key, so the tag shows as **Verified**.
+Optional: create a local signed, annotated tag (`v<version>`) at HEAD using
+the version in `app/package.json`. This command does not push the tag or
+verify it on GitHub. Normally `publish` handles all three steps.
 
 ```bash
 releaser tag
@@ -385,7 +387,7 @@ releaser tag
 
 | Option | Description |
 |---|---|
-| `--no-sign` | Create an unsigned annotated tag instead. `releaser publish` refuses unsigned tags unless `--allow-unsigned` is passed |
+| `--no-sign` | Create an unsigned annotated tag for a practice fork only. |
 
 To check the signature of a tag:
 
@@ -394,6 +396,17 @@ To check the signature of a tag:
 
 ### `publish` — Publish a release
 
+**Do not click Publish release in GitHub.** If the tag does not exist,
+GitHub can create an unsigned lightweight tag from `main`, not the commit
+that produced the downloads. Use `releaser publish` from `hl-rc-<version>`
+after testing the draft.
+
+When the tag is missing, the CLI pins the release branch commit and checks
+its committed app version. After the artifact checks and your confirmation
+it signs that exact commit with `git tag -s`. An existing local annotated
+tag is reused, never overwritten. If the tag exists only on the remote,
+fetch and inspect it before retrying.
+
 Before an upstream push, `publish` checks the tagged commit's container
 workflow and its build dependencies against the reviewed Git blobs pinned
 in the CLI. Missing, unreadable or different inputs stop the push even with
@@ -401,20 +414,29 @@ in the CLI. Missing, unreadable or different inputs stop the push even with
 automation, rebuild and retest all platforms, and tag the corrected commit.
 Practice forks skip this check because production image publishing is disabled.
 
-Before pushing, `publish` uses Cosign to verify the checksum signature from
+Before signing or pushing, `publish` uses Cosign to verify the checksum signature from
 the `main` upload workflow. It compares each payload's GitHub SHA-256 digest
 with the signed manifest and verifies that each payload has signed build
-provenance for the commit the local tag points to. `--force` and
+provenance for the selected commit. `--force` and
 `--allow-unsigned` do not bypass these checks. If the release commit changes,
 rebuild and upload all platforms together. Once the tag exists, repairs must
 use that tagged commit, even if the release branch has moved or been deleted.
 
-After confirming and pushing the tag, the CLI starts **Publish Headlamp
-release** on `main` and waits for the run. This workflow must be installed
+After pushing, the CLI requires GitHub to verify the same tag object,
+name and commit before starting **Publish Headlamp release** on `main`.
+If this initial check fails, the tag may already be on GitHub but the release
+stays a draft. Check the signing key and tagger email on GitHub, or retry
+after a temporary verification failure. Do not move a published tag.
+The CLI waits for the run. This workflow must be installed
 on `main` before using the command. Draft creation, uploads and publication
 share one queue per version. Publication is also serialized across versions.
-The publisher rechecks the draft ID, verified asset metadata, signed contents and tag
-before deciding whether the release should become GitHub's latest.
+The publisher rechecks the draft and signed assets, decides whether the
+release should become GitHub's latest, then verifies the pinned tag immediately
+before the release update. GitHub cannot make a release update conditional
+on a tag object ID, so the publisher verifies the tag again after the write,
+including after a lost response is reconciled. If that check fails, the
+release may already be public. The publisher stops without dispatching
+distribution updates. Inspect the tag and release before retrying.
 
 Stopping the CLI does not cancel a queued publication. Inspect the printed
 Actions URL before retrying. If only a distribution workflow dispatch fails,
@@ -426,8 +448,6 @@ expected size and SHA-256. Publication must match the verified assets,
 release status and intended Latest promotion. If the result cannot be
 confirmed, inspect the release and Actions run before retrying manually.
 
-Push the tag to the remote, associate it with the GitHub release draft, and publish the release. You will be prompted for confirmation unless `--force` is used. The release tag must exist locally and be signed (see `releaser tag`). After pushing the tag, it stops without publishing if GitHub reports the tag as missing, unsigned, or with an invalid signature (for example one made with an expired key), unless `--allow-unsigned` is passed; it only warns if GitHub can't attribute the signature to your account, for example because your signing key is not registered on your GitHub account, or couldn't check it right now.
-
 ```bash
 releaser publish <release-version> [options]
 ```
@@ -437,7 +457,7 @@ releaser publish <release-version> [options]
 | Option | Description |
 |---|---|
 | `--force` | Skip the confirmation prompt |
-| `--allow-unsigned` | Publish even if the release tag is not signed or GitHub can't verify its signature |
+| `--allow-unsigned` | Practice forks only: allow an existing unverified annotated tag. Never bypasses upstream verification or permits lightweight tags. |
 | `--repo <owner/name>` | Select the GitHub repository and its matching Git remote |
 | `--remote <name>` | Choose a verified remote explicitly (default without `--repo`: `origin`) |
 

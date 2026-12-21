@@ -79,16 +79,35 @@ export function commitVersionChange(version: string): void {
   }
 }
 
-export function createReleaseTag(version: string, sign = true): void {
+/**
+ * Create an annotated tag without replacing an existing ref.
+ *
+ * @param version Release version without the leading `v`.
+ * @param sign Use the maintainer's configured Git signing key.
+ * @param commit Pinned build commit during publication; the standalone tag command uses HEAD.
+ */
+export function createReleaseTag(version: string, sign = true, commit = 'HEAD'): void {
   if (!isValidVersion(version)) {
     console.error(`Error: Invalid semantic version format "${version}".`);
     process.exit(1);
   }
 
   try {
-    execFileSync('git', ['tag', sign ? '-s' : '-a', `v${version}`, '-m', `Release ${version}`], {
-      stdio: 'inherit',
-    });
+    execFileSync(
+      'git',
+      [
+        'tag',
+        ...(sign ? ['-s'] : ['--no-sign', '-a']),
+        '-m',
+        `Release ${version}`,
+        '--',
+        `v${version}`,
+        commit,
+      ],
+      {
+        stdio: 'inherit',
+      }
+    );
   } catch (error) {
     console.error(`Error: Failed to create tag v${version}`);
     if (sign) {
@@ -102,49 +121,44 @@ export function createReleaseTag(version: string, sign = true): void {
   }
 }
 
-/**
- * Returns whether the local release tag is an annotated tag carrying a GPG,
- * SSH, or X.509 signature. Lightweight and unsigned annotated tags return false.
- */
-export function isReleaseTagSigned(version: string): boolean {
-  const ref = `refs/tags/v${version}`;
-  try {
-    const output = execFileSync(
-      'git',
-      ['for-each-ref', '--format=%(objecttype)%00%(contents:signature)', ref],
-      { encoding: 'utf-8' }
-    );
-    const [objectType, signature = ''] = output.split('\0');
-    return objectType === 'tag' && signature.trim() !== '';
-  } catch {
-    return false;
-  }
+/** Local annotated tag pinned independently of subsequent ref or checkout changes. */
+interface ReleaseTag {
+  /** Object ID of the annotation, not the commit it points to. */
+  object: string;
+  /** Direct commit target that the signed payloads must match. */
+  commit: string;
+  /** Signature presence only; GitHub determines whether it is verified. */
+  signed: boolean;
 }
 
 /**
- * Resolve the local release tag once so a later ref change cannot redirect the push.
+ * Read the name, target and signature from one ref snapshot. A lightweight
+ * tag on a signed commit is not itself signed.
  *
  * @param version Version without the tag's `v` prefix.
- * @returns The exact ref target and its underlying source commit.
+ * @returns The annotated tag, or undefined only when the local ref is absent.
+ * @throws If the tag is lightweight, names a different version or targets another tag.
  */
-export function releaseTagTarget(version: string): {
-  /** Object ID to push; for a lightweight tag this is the commit itself. */
-  object: string;
-  /** Peeled commit ID that the build provenance must identify. */
-  commit: string;
-} {
-  /**
-   * Verify a Git revision without applying replacement objects.
-   *
-   * @param ref Fully qualified tag ref or commit-peeling expression.
-   * @returns The resolved object ID without Git's trailing newline.
-   */
-  const resolve = (ref: string) =>
-    execFileSync('git', ['--no-replace-objects', 'rev-parse', '--verify', ref], {
-      encoding: 'utf8',
-    }).trim();
-  const object = resolve(`refs/tags/v${version}`);
-  return { object, commit: resolve(`${object}^{commit}`) };
+export function releaseTagTarget(version: string): ReleaseTag | undefined {
+  const ref = `refs/tags/v${version}`;
+  const result = execFileSync(
+    'git',
+    [
+      '--no-replace-objects',
+      'for-each-ref',
+      '--format=%(refname)%00%(objectname)%00%(tag)%00%(type)%00%(object)%00%(contents:signature)',
+      ref,
+    ],
+    { encoding: 'utf8' }
+  );
+  if (!result) return undefined;
+  const [name, object, tag, type, commit, signature] = result.split('\0');
+  if (name !== ref || tag !== `v${version}` || type !== 'commit' || !commit) {
+    throw new Error(
+      `Expected an annotated tag named v${version} pointing directly to a commit. Refusing to replace it.`
+    );
+  }
+  return { object, commit, signed: Boolean(signature.trim()) };
 }
 
 const remoteName = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
@@ -276,7 +290,39 @@ export function requireReleaseBranch(version: string): string {
 }
 
 /**
- * Check the committed app version, push the pinned commit and configure branch tracking.
+ * Pin the checked-out release branch and check its committed manifest, not working-tree edits.
+ *
+ * @param version Unprefixed version expected in the branch name and app manifest.
+ * @returns The commit SHA to build or sign.
+ */
+export function releaseBranchCommit(version: string): string {
+  const branch = requireReleaseBranch(version);
+  const ref = `refs/heads/${branch}`;
+  const commit = execFileSync(
+    'git',
+    ['--no-replace-objects', 'rev-parse', '--verify', `${ref}^{commit}`],
+    {
+      encoding: 'utf8',
+    }
+  ).trim();
+  // A failed dependency install or template build can leave an uncommitted version bump.
+  const manifest = execFileSync(
+    'git',
+    ['--no-replace-objects', 'show', `${commit}:app/package.json`],
+    {
+      encoding: 'utf8',
+    }
+  );
+  if (JSON.parse(manifest).version !== version) {
+    throw new Error(
+      `${branch} has no committed version bump for ${version}. Finish the bump before pushing.`
+    );
+  }
+  return commit;
+}
+
+/**
+ * Push the pinned release commit and configure branch tracking.
  *
  * @param version Unprefixed version expected in the branch name and app manifest.
  * @param remote Git remote that must point exclusively at the selected repository.
@@ -284,21 +330,10 @@ export function requireReleaseBranch(version: string): string {
  * @returns The pushed commit SHA that all desktop workflows must build.
  */
 export function pushReleaseBranch(version: string, remote: string, createOnly = false): string {
-  const branch = requireReleaseBranch(version);
+  const commit = releaseBranchCommit(version);
   validateReleaseRemote(remote);
+  const branch = `hl-rc-${version}`;
   const ref = `refs/heads/${branch}`;
-  const commit = execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
-    encoding: 'utf8',
-  }).trim();
-  // A failed dependency install or template build can leave an uncommitted version bump.
-  const manifest = execFileSync('git', ['show', `${commit}:app/package.json`], {
-    encoding: 'utf8',
-  });
-  if (JSON.parse(manifest).version !== version) {
-    throw new Error(
-      `${branch} has no committed version bump for ${version}. Finish the bump before pushing.`
-    );
-  }
   // An empty lease requires the remote ref to still be absent, even for a fast-forward.
   const lease = createOnly ? [`--force-with-lease=${ref}:`] : [];
   execFileSync('git', ['push', '--no-follow-tags', ...lease, '--', remote, `${commit}:${ref}`], {
