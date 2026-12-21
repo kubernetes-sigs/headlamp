@@ -24,9 +24,9 @@ installed and available on `PATH`.
 `kubeConfigImport.spec.ts` exercises multi-file import in the real Electron app
 with the real backend and isolated profiles, including anonymous contexts and
 persistence after reload. It also opens the bundled App Catalog for an imported
-cluster and verifies that **Apps > Installed** lists releases using the imported
-credentials. It uses a local Kubernetes API fixture and a stubbed Artifact Hub
-search, so it doesn't need minikube or a live cluster:
+cluster and verifies that **Apps > Installed** displays a release fetched with
+the imported credentials. It uses a local Kubernetes API fixture and a stubbed
+Artifact Hub search, so it doesn't need minikube or a live cluster:
 
 ```bash
 npm run app:test:e2e -- kubeConfigImport.spec.ts

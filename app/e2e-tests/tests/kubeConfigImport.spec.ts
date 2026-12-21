@@ -21,6 +21,7 @@ import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { _electron, ElectronApplication, Page } from 'playwright';
 import { parse } from 'yaml';
 import { dismissWelcome } from './welcome';
@@ -185,8 +186,33 @@ test('imports multiple selected files through the real backend and persists the 
   expect(parse(Buffer.from(stored, 'base64').toString('utf8'))).toMatchObject(expectedConfig);
 });
 
+function helmReleaseSecret(name: string) {
+  const release = {
+    name,
+    namespace: 'default',
+    version: 1,
+    info: { status: 'deployed', last_deployed: '2026-01-01T00:00:00Z' },
+    chart: { metadata: { name: 'sample-chart', version: '1.0.0' } },
+  };
+  // Helm stores base64-encoded gzip; the Kubernetes API encodes Secret data again.
+  const encoded = gzipSync(JSON.stringify(release)).toString('base64');
+  return {
+    apiVersion: 'v1',
+    kind: 'Secret',
+    type: 'helm.sh/release.v1',
+    metadata: {
+      name: `sh.helm.release.v1.${name}.v1`,
+      namespace: release.namespace,
+      labels: { owner: 'helm', name, status: release.info.status, version: '1' },
+    },
+    data: { release: Buffer.from(encoded).toString('base64') },
+  };
+}
+
 test('App Catalog lists Helm releases for a UI-imported kubeconfig', async () => {
   const name = 'catalog-cluster';
+  const releaseName = 'imported-release';
+  const secret = helmReleaseSecret(releaseName);
   const tls = path.resolve(appPath, '../backend/cmd/headlamp_testdata');
   let listedWithImportedToken = false;
   const cluster = createServer(
@@ -204,7 +230,7 @@ test('App Catalog lists Helm releases for a UI-imported kubeconfig', async () =>
         url.searchParams.get('labelSelector') === 'owner=helm'
       ) {
         listedWithImportedToken = req.headers.authorization === `Bearer ${name}-example-token`;
-        res.end(JSON.stringify({ kind: 'SecretList', apiVersion: 'v1', items: [] }));
+        res.end(JSON.stringify({ kind: 'SecretList', apiVersion: 'v1', items: [secret] }));
       } else {
         res.end(JSON.stringify({ kind: 'List', apiVersion: 'v1', items: [] }));
       }
@@ -257,8 +283,9 @@ test('App Catalog lists Helm releases for a UI-imported kubeconfig', async () =>
     expect(headers.authorization).toBeUndefined();
     expect(headers['x-headlamp_backend-token']).toBeTruthy();
     expect(response.status()).toBe(200);
-    expect(await response.json()).toEqual({ releases: [] });
+    expect(await response.json()).toMatchObject({ releases: [{ name: releaseName }] });
     expect(listedWithImportedToken).toBe(true);
+    await expect(page.getByRole('link', { name: releaseName, exact: true })).toBeVisible();
   } finally {
     cluster.close();
     cluster.closeAllConnections();

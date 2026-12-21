@@ -57,7 +57,7 @@
     "i18n:extract": "cd tools/i18n && npm run extract --",
     "i18n:copy": "cd tools/i18n && npm run copy --",
     "app:install": "cd app && npm install",
-    "app:prepare": "npm run frontend:build && cd app && tsx ./scripts/setup-plugins.ts",
+    "app:prepare": "npm run frontend:build && cd app && node --experimental-strip-types ./scripts/setup-plugins.ts",
     "app:build": "npm run app:prepare && cd app && npm run build",
     "app:build:dir": "npm run app:prepare && cd app && npm run build -- --dir",
     "app:package": "npm run app:prepare && cd app && npm run package -- --win --linux --mac",
