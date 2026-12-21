@@ -18,10 +18,16 @@ import { describe, expect, it } from 'vitest';
 import { getSelectedResourcesValue } from './selectedResources';
 
 describe('selectedResources', () => {
+  it('does not expand a saved selection when discovery returns different resources', () => {
+    expect(getSelectedResourcesValue(new Set(['v1/pods']), ['v1/services'])).toBe('v1/pods');
+  });
+
   it('serializes selected resources without treating an empty resource list as all', () => {
-    expect(getSelectedResourcesValue(new Set(), 0)).toBe('');
+    expect(getSelectedResourcesValue(new Set(), [])).toBe('');
     expect(getSelectedResourcesValue(new Set(), undefined)).toBe('');
-    expect(getSelectedResourcesValue(new Set(['v1/pods']), 1)).toBe('all');
-    expect(getSelectedResourcesValue(new Set(['v1/pods']), 2)).toBe('v1/pods');
+    expect(getSelectedResourcesValue(new Set(['v1/pods']), ['v1/pods'])).toBe('all');
+    expect(getSelectedResourcesValue(new Set(['v1/pods']), ['v1/pods', 'v1/services'])).toBe(
+      'v1/pods'
+    );
   });
 });
