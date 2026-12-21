@@ -19,6 +19,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -878,6 +880,186 @@ users:
 	}
 }
 
+// requestKubeconfigWithUser returns a base64 KUBECONFIG for cluster name at
+// server that authenticates with user.
+func requestKubeconfigWithUser(t *testing.T, name, server string, user *api.AuthInfo) string {
+	t.Helper()
+
+	data, err := clientcmd.Write(api.Config{
+		Clusters:       map[string]*api.Cluster{name: {Server: server, InsecureSkipTLSVerify: true}},
+		AuthInfos:      map[string]*api.AuthInfo{name: user},
+		Contexts:       map[string]*api.Context{name: {Cluster: name, AuthInfo: name}},
+		CurrentContext: name,
+	})
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+func newDesktopHelmHandler(t *testing.T) http.Handler {
+	t.Helper()
+
+	hc := newResolvedHelmTestConfig(kubeconfig.NewContextStore())
+	hc.UseInCluster = false
+	hc.EnableDynamicClusters = true
+	setTempHelmHandler(t, hc)
+
+	h := newRemainingTestHandler(t, hc)
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
+	return h
+}
+
+func TestHelmHTTPRequiresVerifiedDesktopForInlineCredentials(t *testing.T) {
+	h := newDesktopHelmHandler(t)
+	inline := &api.AuthInfo{Token: "embedded-token"}
+
+	for _, tc := range []struct {
+		name       string
+		server     string
+		configured string
+		token      string
+		wantStatus int
+	}{
+		{"standalone", "https://cluster.test", "", "", http.StatusUnauthorized},
+		{"unverified header", "https://cluster.test", "", "desktop-token", http.StatusUnauthorized},
+		{"missing token", "https://cluster.test", "desktop-token", "", http.StatusForbidden},
+		{"HTTP", "http://cluster.test", "desktop-token", "desktop-token", http.StatusBadRequest},
+		{"URL userinfo", "https://user@cluster.test", "desktop-token", "desktop-token", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HEADLAMP_BACKEND_TOKEN", tc.configured)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/supplied/helm/repositories", nil)
+			req.Header.Set("KUBECONFIG", requestKubeconfigWithUser(t, "supplied", tc.server, inline))
+			req.Header.Set("X-HEADLAMP-USER-ID", "desktop-user")
+
+			if tc.token != "" {
+				req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", tc.token)
+			}
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assert.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+// The desktop app has no Headlamp login, so its Helm requests for a cluster
+// loaded with "Load from KubeConfig" carry the kubeconfig and no bearer token.
+func TestHelmHTTPUsesRequestKubeconfigCredentialsOnDesktop(t *testing.T) {
+	k8sServer := newMockSelfSubjectReviewServer(t, map[string]string{
+		"Bearer alice-token": "alice",
+	})
+	h := newDesktopHelmHandler(t)
+	inline := &api.AuthInfo{Token: "embedded-token"}
+	execPlugin := &api.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: "plugin"}
+
+	tests := []struct {
+		name          string
+		user          *api.AuthInfo
+		authorization string
+		upgrade       string
+		wantStatus    int
+	}{
+		{name: "inline credentials without a bearer", user: inline, wantStatus: http.StatusOK},
+		{name: "anonymous import", user: &api.AuthInfo{}, wantStatus: http.StatusUnauthorized},
+		{name: "blank token", user: &api.AuthInfo{Token: " "}, wantStatus: http.StatusUnauthorized},
+		{
+			name: "inline basic credentials", user: &api.AuthInfo{Username: "alice", Password: "example"},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "a sent bearer is still verified", user: inline,
+			authorization: "Bearer forged-token", wantStatus: http.StatusUnauthorized,
+		},
+		{name: "websocket without a bearer", user: inline, upgrade: "websocket", wantStatus: http.StatusUnauthorized},
+		{
+			name: "token file without a bearer", user: &api.AuthInfo{TokenFile: writeTestTokenFile(t)},
+			wantStatus: http.StatusUnauthorized,
+		},
+		{name: "exec plugin without a bearer", user: &api.AuthInfo{Exec: execPlugin}, wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(
+				context.Background(), http.MethodGet, "/clusters/supplied/helm/repositories", nil,
+			)
+			req.Header.Set("KUBECONFIG", requestKubeconfigWithUser(t, "supplied", k8sServer.URL, tc.user))
+			req.Header.Set("X-HEADLAMP-USER-ID", "desktop-user")
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+
+			if tc.upgrade != "" {
+				req.Header.Set("Upgrade", tc.upgrade)
+			}
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assert.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+func TestHelmReleaseListUsesImportedDesktopCredentials(t *testing.T) {
+	cert, certPEM := testSelfSignedTLSAuthority(t)
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		user *api.AuthInfo
+	}{
+		{"token", &api.AuthInfo{Token: "embedded-token"}},
+		{"certificate", &api.AuthInfo{
+			ClientCertificateData: certPEM,
+			ClientKeyData:         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var listed atomic.Bool
+
+			upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+
+				switch r.URL.Path {
+				case "/version":
+					_, _ = w.Write([]byte(`{"gitVersion":"v1.34.0"}`))
+				case "/api/v1/secrets":
+					if tc.user.Token != "" {
+						assert.Equal(t, "Bearer "+tc.user.Token, r.Header.Get("Authorization"))
+					} else if assert.NotEmpty(t, r.TLS.PeerCertificates) {
+						assert.Equal(t, cert.Certificate[0], r.TLS.PeerCertificates[0].Raw)
+					}
+
+					listed.Store(true)
+
+					_, _ = w.Write([]byte(`{"kind":"SecretList","apiVersion":"v1","items":[]}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			upstream.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequestClientCert}
+			upstream.StartTLS()
+			t.Cleanup(upstream.Close)
+
+			h := newDesktopHelmHandler(t)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/supplied/helm/releases/list", nil)
+			req.Header.Set("KUBECONFIG", requestKubeconfigWithUser(t, "supplied", upstream.URL, tc.user))
+			req.Header.Set("X-HEADLAMP-USER-ID", "desktop-user")
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.True(t, listed.Load())
+		})
+	}
+}
+
 // newCountingHelmKubeconfig returns a base64 KUBECONFIG for cluster "main"
 // whose server would verify tokenToUser, and that server's request count.
 func newCountingHelmKubeconfig(t *testing.T, tokenToUser map[string]string) (string, *atomic.Int32) {
@@ -1386,6 +1568,84 @@ func TestResolveManualDynamicHelmContextRequiresCallerVerification(t *testing.T)
 	span.End()
 	require.True(t, ok)
 	assert.Equal(t, "alice", username)
+}
+
+func TestResolveManualDynamicHelmContextWithoutBearerOnDesktop(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
+	tests := []struct {
+		name       string
+		authInfo   *api.AuthInfo
+		wantStatus int
+	}{
+		{"stored credentials are used", &api.AuthInfo{Token: "stored-token"}, http.StatusOK},
+		{"certificate without a key", &api.AuthInfo{ClientCertificateData: []byte("cert")}, http.StatusUnauthorized},
+		{"token with a file reference", &api.AuthInfo{Token: "stored-token", TokenFile: "token"}, http.StatusUnauthorized},
+		{
+			"OIDC without stored credentials still needs a token",
+			&api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}},
+			http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kContext := &kubeconfig.Context{
+				Name:        "manual",
+				KubeContext: &api.Context{Cluster: "manual", AuthInfo: "manual"},
+				Cluster:     &api.Cluster{Server: "https://cluster.example.test"},
+				AuthInfo:    tc.authInfo,
+				Source:      kubeconfig.DynamicCluster,
+			}
+			hc := newResolvedHelmTestConfig(newHelmTestContextStore(t, kContext))
+			hc.UseInCluster = false
+
+			req := httptest.NewRequestWithContext(
+				context.Background(), http.MethodGet, "/clusters/manual/helm/repositories", nil,
+			)
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+			rec := httptest.NewRecorder()
+			handler := auth.NewBackendTokenMiddleware(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, span := otel.Tracer("helm-test").Start(r.Context(), "manual-dynamic-desktop")
+				defer span.End()
+
+				got, username, ok := hc.resolveHelmContextAndUser(r.Context(), span, w, r, "manual", true)
+				require.Equal(t, tc.wantStatus == http.StatusOK, ok)
+
+				if ok {
+					assert.Empty(t, username)
+					assert.Equal(t, "stored-token", got.AuthInfo.Token)
+				}
+			}))
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, tc.wantStatus, rec.Code)
+		})
+	}
+}
+
+func TestResolveHelmContextInClusterInlineCredentialsNeedBearer(t *testing.T) {
+	kContext := &kubeconfig.Context{
+		Name:        "inline",
+		KubeContext: &api.Context{Cluster: "inline", AuthInfo: "inline"},
+		Cluster:     &api.Cluster{Server: "https://cluster.example.test"},
+		AuthInfo:    &api.AuthInfo{Token: "stored-token"},
+		Source:      kubeconfig.KubeConfig,
+	}
+	hc := newResolvedHelmTestConfig(newHelmTestContextStore(t, kContext))
+	hc.UseInCluster = true
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet, "/clusters/inline/helm/repositories", nil,
+	)
+	rec := httptest.NewRecorder()
+
+	_, span := otel.Tracer("helm-test").Start(req.Context(), "in-cluster-inline")
+	_, _, ok := hc.resolveHelmContextAndUser(req.Context(), span, rec, req, "inline", true)
+	span.End()
+
+	assert.False(t, ok)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 //nolint:funlen // Exercises both ambient token-file and client-certificate cleanup.

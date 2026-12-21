@@ -23,8 +23,10 @@ installed and available on `PATH`.
 
 `kubeConfigImport.spec.ts` exercises multi-file import in the real Electron app
 with the real backend and isolated profiles, including anonymous contexts and
-persistence after reload. It uses synthetic kubeconfigs and does not require
-minikube or access to a live cluster:
+persistence after reload. It also opens the bundled App Catalog for an imported
+cluster and verifies that **Apps > Installed** displays a release fetched with
+the imported credentials. It uses a local Kubernetes API fixture and a stubbed
+Artifact Hub search, so it doesn't need minikube or a live cluster:
 
 ```bash
 npm run app:test:e2e -- kubeConfigImport.spec.ts
@@ -91,7 +93,7 @@ npm run app:test:e2e:frontend-build
 ```
 
 The Linux CI production-frontend runtime step runs this same command. It builds
-the frontend and backend, then runs both `frontendBuild.spec.ts` and
+the frontend and backend, downloads the bundled plugins, then runs both `frontendBuild.spec.ts` and
 `kubeConfigImport.spec.ts`, including anonymous imports and atomic rejection of
 unresolved named users.
 
