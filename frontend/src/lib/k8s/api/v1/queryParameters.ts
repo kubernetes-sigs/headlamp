@@ -53,7 +53,7 @@ export interface QueryParameters {
    */
   dryRun?: string;
   /**
-   * fieldSeletor restricts the list of returned objects by their fields. Defaults to everything.
+   * fieldSelector restricts the list of returned objects by their fields. Defaults to everything.
    *
    * @see https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
    */
