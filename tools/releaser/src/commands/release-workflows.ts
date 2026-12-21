@@ -41,7 +41,8 @@ import {
   requireReleaseBranch,
   validateReleaseRemote,
 } from '../utils/git.js';
-import { repository } from '../utils/repository.js';
+import { isPractice, repository } from '../utils/repository.js';
+import { releaseSigning } from '../utils/signing.js';
 
 /**
  * Reject unsupported release versions during CLI argument parsing.
@@ -291,7 +292,9 @@ async function prepare(
     else base = cleanReleaseBase();
   }
   const start = base
-    ? `Create ${branch} from ${base.slice(0, 12)} and commit the version bump. `
+    ? `Create ${branch} from ${base.slice(0, 12)} and ${
+        isPractice() ? 'commit' : 'sign'
+      } the version bump. `
     : '';
   const push = remote ? `Push ${branch} to ${remote} (${repository()}). ` : '';
   if (
@@ -324,11 +327,12 @@ async function prepare(
 
   await requirePublisher();
   if (base && remote) {
+    const signing = isPractice() ? undefined : await releaseSigning();
     requireNewReleaseBranch(branch, remote, base);
-    startRelease(version, {});
+    startRelease(version, { signing });
   }
   const pushed = remote ? pushReleaseBranch(version, remote, base !== undefined) : undefined;
-  const builds = await triggerBuildWorkflows(branch, 'all', pushed);
+  const builds = await triggerBuildWorkflows(branch, 'all', pushed, !isPractice());
   const draft = await dispatchMain(draftWorkflow(version));
   const remaining = new Set(builds);
   let checkedDraftLink = false;

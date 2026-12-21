@@ -171,8 +171,11 @@ describe('release draft validation', () => {
       git?: (args: string[]) => string
     ) {
       const previousToken = process.env.GITHUB_TOKEN;
+      const agent = process.env.SSH_AUTH_SOCK;
+      delete process.env.SSH_AUTH_SOCK;
       process.env.GITHUB_TOKEN = 'test';
       t.after(() => {
+        if (agent !== undefined) process.env.SSH_AUTH_SOCK = agent;
         if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
         else process.env.GITHUB_TOKEN = previousToken;
       });

@@ -35,6 +35,7 @@ import {
 import { createReleaseTag, pushTag, releaseBranchCommit, releaseTagTarget } from '../utils/git.js';
 import { verifyReleaseIntegrity } from '../utils/provenance.js';
 import { isPractice, OWNER, REPO, repository } from '../utils/repository.js';
+import { releaseSigning } from '../utils/signing.js';
 import { sanitizeVersion, isValidVersion, isPrereleaseVersion } from '../utils/version.js';
 
 /** Controls the tag push and publication checks for an existing draft. */
@@ -55,7 +56,7 @@ const containerInputs = {
   '.github/workflows/container-publish.yml': 'fc0afcac0435b646b3c61880ebce6d21f3e39470',
   'tools/releaser/package-lock.json': 'a4d353e5817d575ccaeeaab0b719a720794df077',
   'tools/releaser/package.json': 'df162f2977fcef72e5ef8dacff80a059ade4837f',
-  'tools/releaser/src/utils/github.ts': '63aaa69643578ef0e6de65cdee8d8866836f1108',
+  'tools/releaser/src/utils/github.ts': '39268ba2fb3303d6d864bc6ae7657e2ba378b5bf',
   'tools/releaser/src/utils/repository.ts': 'f24bb4f82e24cf32f5ed1c7cb986f36cd31d4006',
   'tools/releaser/src/utils/version.ts': '383e3b2a8e28117f278fda32cc9daf6211d72a94',
   'tools/releaser/src/workflows/checks.ts': '10d288a89a38c0ce40966993a72063cbeb6ce5c6',
@@ -221,7 +222,7 @@ export async function publishRelease(
       }
     }
 
-    if (!existing) createReleaseTag(version, true, commit);
+    if (!existing) createReleaseTag(version, true, commit, await releaseSigning());
     const tag = existing ?? releaseTagTarget(version);
     if (!tag || tag.commit !== commit || (!tag.signed && !allowUnsigned)) {
       throw new Error(`Could not confirm the signed tag v${version} at ${commit}. Nothing pushed.`);

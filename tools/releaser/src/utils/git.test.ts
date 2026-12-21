@@ -21,12 +21,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
+  commitVersionChange,
   createReleaseTag,
   findReleaseRemote,
   releaseTagTarget,
   validateReleaseRemote,
 } from './git.js';
 import { selectRepository, upstream } from './repository.js';
+import { releaseSigning } from './signing.js';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf-8', stdio: 'pipe' });
 
@@ -74,6 +76,73 @@ describe('release tag signing', () => {
       commit,
       signed: true,
     });
+  });
+
+  it('signs the version commit and pinned tag only with a unique GitHub signing key in the agent', async t => {
+    const socket = path.join(tmp, 'agent');
+    const env = ['SSH_AUTH_SOCK', 'GITHUB_ACTIONS', 'GITHUB_TOKEN', 'PATH', 'GIT_CONFIG_COUNT'];
+    const original = new Map(env.map(name => [name, process.env[name]]));
+    const agent = execFileSync('ssh-agent', ['-a', socket, '-s'], { encoding: 'utf8' });
+    const pid = /SSH_AGENT_PID=(\d+)/.exec(agent);
+    assert.ok(pid);
+    t.after(() => {
+      process.kill(Number(pid[1]));
+      for (const [name, value] of original) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      git('config', 'gpg.format', 'ssh');
+      git('config', 'user.signingkey', path.join(tmp, 'signing-key.pub'));
+    });
+    Object.assign(process.env, {
+      SSH_AUTH_SOCK: socket,
+      GITHUB_ACTIONS: 'false',
+      GITHUB_TOKEN: 'test',
+      GIT_CONFIG_COUNT: '0',
+      PATH: `${tmp}${path.delimiter}${process.env.PATH}`,
+    });
+    const gpg = path.join(tmp, 'gpg');
+    fs.writeFileSync(gpg, '#!/bin/sh\ntouch gpg-invoked\necho "sec:fixture"\n', { mode: 0o755 });
+    const keys: string[] = [];
+    const api = t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const endpoint = new URL(url).pathname;
+      if (endpoint === '/user') return Response.json({ login: 'maintainer' });
+      assert.equal(endpoint, '/users/maintainer/ssh_signing_keys');
+      return Response.json(keys.map(key => ({ key })));
+    });
+    assert.deepEqual(await releaseSigning(), {});
+    git('config', '--unset', 'user.signingkey');
+    git('config', '--unset', 'gpg.format');
+    assert.deepEqual(await releaseSigning(), {});
+    git('config', 'gpg.format', 'openpgp');
+    assert.deepEqual(await releaseSigning(), {});
+    git('config', '--unset', 'gpg.format');
+    assert.equal(api.mock.callCount(), 0);
+
+    const key = path.join(tmp, 'signing-key');
+    const other = path.join(tmp, 'other-key');
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', other]);
+    execFileSync('ssh-add', ['-q', key, other]);
+    assert.deepEqual(await releaseSigning(), {});
+    keys.push(...[key, other].map(file => fs.readFileSync(`${file}.pub`, 'utf8')));
+    await assert.rejects(releaseSigning(), /Found 2 SSH agent keys/);
+    keys.pop();
+    keys[0] = keys[0].split(' ', 2).join(' ') + ' GitHub comment';
+    const before = git('config', '--local', '--list');
+    fs.mkdirSync('app');
+    fs.mkdirSync('charts/headlamp/tests/expected_templates', { recursive: true });
+    fs.writeFileSync('app/package.json', '{"version":"1.0.1"}');
+    fs.writeFileSync('app/package-lock.json', '{"version":"1.0.1"}');
+    fs.writeFileSync('charts/headlamp/Chart.yaml', 'version: 1.0.1');
+    commitVersionChange('1.0.1', await releaseSigning());
+    git('verify-commit', 'HEAD');
+    const commit = git('rev-parse', 'HEAD').trim();
+    git('commit', '-q', '--allow-empty', '-m', 'move HEAD');
+    createReleaseTag('1.0.1', true, commit, await releaseSigning());
+    git('verify-tag', 'v1.0.1');
+    assert.equal(releaseTagTarget('1.0.1')?.commit, commit);
+    assert.equal(fs.existsSync('gpg-invoked'), false);
+    assert.equal(git('config', '--local', '--list'), before);
   });
 
   it('signs the pinned RC commit even if HEAD has advanced since verification', () => {

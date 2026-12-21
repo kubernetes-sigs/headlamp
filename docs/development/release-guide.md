@@ -66,6 +66,13 @@ cd ../..
 
 ### 3. Prepare the release branch and draft
 
+Use a verified GitHub email for the committer and tagger and a GPG or SSH
+[signing key registered on your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+Unless you configured Git signing explicitly, `prepare` and `publish`
+prefer a key in your SSH agent registered for signing on the authenticated
+GitHub account. If none match, Git uses GPG. If several match, configure
+`gpg.format=ssh` and `user.signingkey` in Git to select one.
+
 From the checkout you selected in step 1, run:
 
 ```shell
@@ -74,9 +81,15 @@ releaser prepare X.Y.Z --repo kubernetes-sigs/headlamp
 
 For a new release this creates `hl-rc-X.Y.Z`, updates `app/package.json`,
 `app/package-lock.json`, the chart's `version` and `appVersion`, and the
-expected Helm templates, then commits and pushes the version bump. The
+expected Helm templates, then signs and pushes the version commit. The
 frontend reads the app version. If the release branch already exists,
 check it out first. The releaser reuses it without another version bump.
+`prepare` refuses to push an unsigned commit. Before starting builds,
+it also requires GitHub to verify the release commit, including on
+retries. If verification fails, inspect the pushed
+commit, signing key and email before retrying. Signing a tag later does
+not sign the commit.
+
 `--repo` selects the GitHub repository and the Git remote whose fetch and
 push URLs all match. If multiple remotes match, add `--remote <name>`.
 
@@ -227,10 +240,7 @@ Latest release, even if a higher tag exists for an unpublished draft.
 Keep non-app display names prefixed with `headlamp-` (including
 `headlamp-pluginctl X.Y.Z`); older desktop clients parse other names as app versions.
 
-Configure Git with a GPG or SSH signing key
-[added to your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification)
-as a signing key. Use a verified email address for the tagger. After testing
-the draft, run these commands from the `hl-rc-X.Y.Z` checkout:
+After testing the draft, run these commands from the `hl-rc-X.Y.Z` checkout:
 
 ```shell
 releaser check X.Y.Z
