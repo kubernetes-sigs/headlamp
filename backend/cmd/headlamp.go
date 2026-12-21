@@ -1536,11 +1536,19 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 
 		defer func() { _ = resp.Body.Close() }()
 
-		// Check that the server actually sent compressed data
+		// Only gzip is decoded here and Content-Encoding is not passed on, so
+		// any other encoding (br, zstd, deflate...) would reach the caller as
+		// unreadable bytes labelled as plain. Refuse it instead. A response
+		// without a body (HEAD, 204, 304) has nothing to decode.
 		var reader io.ReadCloser
 
-		switch resp.Header.Get("Content-Encoding") {
-		case "gzip":
+		contentEncoding := ""
+		if resp.Body != http.NoBody {
+			contentEncoding = strings.ToLower(strings.TrimSpace(strings.Join(resp.Header.Values("Content-Encoding"), ",")))
+		}
+
+		switch contentEncoding {
+		case "gzip", "x-gzip":
 			reader, err = gzip.NewReader(resp.Body)
 			if err != nil {
 				logger.Log(logger.LevelError, nil, err, "reading gzip response")
@@ -1550,8 +1558,14 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			}
 
 			defer func() { _ = reader.Close() }()
-		default:
+		case "", "identity":
 			reader = resp.Body
+		default:
+			logger.Log(logger.LevelError, map[string]string{"contentEncoding": contentEncoding},
+				nil, "unsupported Content-Encoding in proxy response")
+			http.Error(w, "unsupported Content-Encoding in proxy response", http.StatusBadGateway)
+
+			return
 		}
 
 		// Read the first chunk before committing the response so early upstream
