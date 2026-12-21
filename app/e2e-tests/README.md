@@ -60,7 +60,22 @@ npm run backend:build    # -> backend/headlamp-server
 
 `backendToken.spec.ts` loads the bundled Plugin Catalog and App Catalog on a
 non-default backend port. It requires access to Artifact Hub. The App Catalog
-test clicks **Apps** and checks that at least two real chart links are visible.
+tests click **Apps** and check that at least two real chart links are visible.
+They also import a certificate-backed kubeconfig and use **Install** and
+**Installed > Release actions > Delete** to install and uninstall a small
+ConfigMap-only chart. Only that chart's Artifact Hub metadata is stubbed.
+The backend downloads the chart from a local Helm repository, and `kubectl`
+checks that the ConfigMap appears and disappears in the test namespace.
+
+To run just these cases after installing the dependencies below:
+
+```bash
+npm run app:test:e2e -- backendToken.spec.ts --grep "App Catalog"
+```
+
+By default the suite creates a disposable Minikube profile. To reuse an
+existing **test** cluster, set `HEADLAMP_APP_E2E_CONTEXT` to its context name.
+The suite creates and deletes namespaces; do not point it at a production cluster.
 
 `app/build/main.js`, the Electron entry point, is built automatically by the
 `pretest-app` script, so there is no separate step for it.
