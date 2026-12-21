@@ -18,7 +18,8 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { isValidVersion } from './version.js';
-import { repository } from './repository.js';
+import { isPractice, repository } from './repository.js';
+import type { ReleaseSigning } from './signing.js';
 
 export function getRepoRoot(): string {
   try {
@@ -45,7 +46,11 @@ export function getCurrentVersion(): string {
   }
 }
 
-export function commitVersionChange(version: string): void {
+/**
+ * @param version Version written to the app and chart.
+ * @param signing Require a signature when supplied, in addition to the DCO sign-off.
+ */
+export function commitVersionChange(version: string, signing?: ReleaseSigning): void {
   if (!isValidVersion(version)) {
     console.error(`Error: Invalid semantic version format "${version}".`);
     process.exit(1);
@@ -69,14 +74,40 @@ export function commitVersionChange(version: string): void {
       ['add', packageJsonPath, packageLockJsonPath, chartYamlPath, expectedTemplatesPath],
       { stdio: 'inherit' }
     );
-    execFileSync('git', ['commit', '--signoff', '-m', `releaser: bump version to ${version}`], {
-      stdio: 'inherit',
-    });
-  } catch (error) {
-    console.error('Error: Failed to commit version change');
-    console.error(error);
-    process.exit(1);
+  } catch {
+    throw new Error('Failed to stage version changes. Check git status and the Git error above.');
   }
+  const message = `releaser: bump version to ${version}`;
+  try {
+    execFileSync(
+      'git',
+      [...signingArgs(signing), 'commit', '--signoff', ...(signing ? ['-S'] : []), '-m', message],
+      { stdio: 'inherit' }
+    );
+  } catch {
+    // Git reports the failure on stderr. Its command line may contain an agent public key.
+    if (!signing)
+      throw new Error(
+        'Failed to commit version changes. Check git status and the Git error above.'
+      );
+    throw new Error(
+      `Failed to create the signed version commit. Nothing pushed.\n` +
+        `Check the Git error above and configure Git to use the intended signing key.\n` +
+        `Review git diff --cached and unstage unrelated changes. Only if the staged diff is the version bump, run:\n` +
+        `git commit -S --signoff -m "${message}"\n` +
+        `Then resume prepare on the release branch. Retrying prepare alone will not commit staged files.`
+    );
+  }
+}
+
+/**
+ * @param signing Optional SSH identity for this Git process only.
+ * @returns Git configuration arguments; `key::` asks Git to sign through the agent.
+ */
+function signingArgs(signing?: ReleaseSigning): string[] {
+  return signing?.sshKey
+    ? ['-c', 'gpg.format=ssh', '-c', `user.signingkey=key::${signing.sshKey}`]
+    : [];
 }
 
 /**
@@ -85,8 +116,14 @@ export function commitVersionChange(version: string): void {
  * @param version Release version without the leading `v`.
  * @param sign Use the maintainer's configured Git signing key.
  * @param commit Pinned build commit during publication; the standalone tag command uses HEAD.
+ * @param signing Command-scoped signing identity selected by publish.
  */
-export function createReleaseTag(version: string, sign = true, commit = 'HEAD'): void {
+export function createReleaseTag(
+  version: string,
+  sign = true,
+  commit = 'HEAD',
+  signing?: ReleaseSigning
+): void {
   if (!isValidVersion(version)) {
     console.error(`Error: Invalid semantic version format "${version}".`);
     process.exit(1);
@@ -96,6 +133,7 @@ export function createReleaseTag(version: string, sign = true, commit = 'HEAD'):
     execFileSync(
       'git',
       [
+        ...signingArgs(signing),
         'tag',
         ...(sign ? ['-s'] : ['--no-sign', '-a']),
         '-m',
@@ -331,6 +369,18 @@ export function releaseBranchCommit(version: string): string {
  */
 export function pushReleaseBranch(version: string, remote: string, createOnly = false): string {
   const commit = releaseBranchCommit(version);
+  if (!isPractice()) {
+    // Check only the object headers. GitHub verifies the signature after push, without
+    // requiring maintainers to configure a local SSH allowed-signers file.
+    const [headers] = execFileSync('git', ['--no-replace-objects', 'cat-file', 'commit', commit], {
+      encoding: 'utf8',
+    }).split('\n\n', 1);
+    if (!/^gpgsig(?:-sha256)? -----BEGIN /m.test(headers)) {
+      throw new Error(
+        `Release commit ${commit} is unsigned. Sign the commit before retrying. Nothing pushed.`
+      );
+    }
+  }
   validateReleaseRemote(remote);
   const branch = `hl-rc-${version}`;
   const ref = `refs/heads/${branch}`;

@@ -1986,13 +1986,15 @@ function exportsBuildProvenance(source: string): boolean {
  * @param gitRef The git ref/branch/tag to build from
  * @param platform The platform to build: 'all', 'windows', 'mac', or 'linux'
  * @param pushedCommit Local commit pinned before an optional release branch push
+ * @param requireVerifiedCommit Require GitHub verification for upstream release preparation.
  * @returns Platform names, run IDs and URLs for the requested builds.
  * @throws If a selected workflow lacks provenance, GitHub omits the run ID or the ref moves.
  */
 export async function triggerBuildWorkflows(
   gitRef: string,
   platform: string,
-  pushedCommit?: string
+  pushedCommit?: string,
+  requireVerifiedCommit = false
 ): Promise<ReleaseWorkflowRun[]> {
   const octokit = getOctokit();
   const workflows = releaseWorkflowConfigs(gitRef, platform);
@@ -2010,6 +2012,18 @@ export async function triggerBuildWorkflows(
     throw new Error(
       `${gitRef} moved after push: GitHub reports ${requestedCommit.sha}, expected ${expected}. No builds dispatched.`
     );
+  }
+  if (requireVerifiedCommit) {
+    const verification = requestedCommit.commit?.verification;
+    if (!verification?.verified) {
+      throw new Error(
+        `GitHub has not verified release commit ${expected} (${
+          verification?.reason ?? 'unknown'
+        }). ` +
+          'Check the signing key and committer email on GitHub before retrying. No builds dispatched.'
+      );
+    }
+    console.log(chalk.green(`GitHub verified release commit ${expected}.`));
   }
 
   // Finish every read before the first dispatch, even if only the last platform is outdated.

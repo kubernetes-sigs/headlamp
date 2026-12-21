@@ -251,7 +251,9 @@ to finish first. For stable releases it checks other distribution channels as we
 ### `start` — Prepare only the local version commit
 
 This standalone command is optional. `prepare --repo` performs this step
-automatically when the local release branch is missing.
+automatically when the local release branch is missing. For upstream
+releases, standalone `start` signs with Git's configured signer. Use
+`prepare` for automatic SSH agent selection.
 
 Update `app/package.json` and `charts/headlamp/Chart.yaml` with the new version, run `npm install` in the app directory, regenerate Helm expected templates via `make helm-update-template-version` (requires `make`, `bash`, and `helm` on PATH), and commit the changes. By default, a release branch named `hl-rc-<version>` is created. If that branch already exists, preparation continues only when it is checked out; otherwise the command stops before editing files. Check out the existing release branch to resume, or explicitly use `--no-branch` to prepare the release on your current branch.
 
@@ -291,6 +293,25 @@ commit you want to release. If `hl-rc-<version>` is missing locally and
 on the selected remote, `prepare` creates it, updates the app and chart
 versions, regenerates Helm templates and commits the changes. This
 requires `npm`, `make`, `bash` and `helm` on `PATH`.
+
+For upstream releases, `prepare` creates the version commit with both
+`git commit -S` (a signature) and `--signoff` (a `Signed-off-by` line).
+It selects the signer after checkout so branch-specific Git settings apply.
+Otherwise it uses the same key selection as `publish`. Use a committer email
+verified on GitHub. `prepare` rejects an unsigned commit before pushing.
+Before dispatching builds, even on resume or with
+`--force`, `prepare` requires GitHub to verify the exact release commit.
+If verification fails, the branch may already be pushed. Check the
+reported SHA, email and signing key before retrying. Fork rehearsals
+retain Git's normal commit signing behavior and skip this check.
+
+If signing fails after staging, stay on the release branch. Configure Git
+to use the intended signing key; automatic SSH selection does not persist.
+Review `git diff --cached` and unstage unrelated files. Only when the index
+contains exactly the intended bump, run the signed `git commit` command
+printed by the CLI, then repeat your original `prepare` command. If key
+selection failed before any edits, configure the signer and run
+`releaser start <release-version>` on the clean release branch first.
 
 If the branch already exists, run `prepare` in its checkout. It reuses
 the branch without repeating the version bump. For a remote-only branch,
@@ -403,9 +424,17 @@ after testing the draft.
 
 When the tag is missing, the CLI pins the release branch commit and checks
 its committed app version. After the artifact checks and your confirmation
-it signs that exact commit with `git tag -s`. An existing local annotated
+it signs a tag pointing to that exact commit with `git tag -s`. An existing local annotated
 tag is reused, never overwritten. If the tag exists only on the remote,
 fetch and inspect it before retrying.
+
+`prepare` and `publish` respect explicit Git signing settings. Otherwise,
+they prefer a key in `ssh-agent` registered as a **signing** key on the
+authenticated GitHub account, even if GPG keys exist. Authentication-only
+keys do not count. If none match, Git uses its default GPG signer. A failed
+signature is never retried with a different key. If several match, configure
+`gpg.format=ssh` and `user.signingkey` in Git to choose one. The automatic
+selection applies only to this Git command and never changes Git settings.
 
 Before an upstream push, `publish` checks the tagged commit's container
 workflow and its build dependencies against the reviewed Git blobs pinned
@@ -427,8 +456,9 @@ name and commit before starting **Publish Headlamp release** on `main`.
 If this initial check fails, the tag may already be on GitHub but the release
 stays a draft. Check the signing key and tagger email on GitHub, or retry
 after a temporary verification failure. Do not move a published tag.
-The CLI waits for the run. This workflow must be installed
-on `main` before using the command. Draft creation, uploads and publication
+The CLI waits for the run and prints the public release URL on success.
+This workflow must be installed on `main` before using the command.
+Draft creation, uploads and publication
 share one queue per version. Publication is also serialized across versions.
 The publisher rechecks the draft and signed assets, decides whether the
 release should become GitHub's latest, then verifies the pinned tag immediately

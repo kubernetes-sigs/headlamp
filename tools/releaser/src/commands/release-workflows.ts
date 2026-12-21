@@ -35,13 +35,15 @@ import { startRelease } from './start.js';
 import {
   branchExists,
   cleanReleaseBase,
+  createAndCheckoutBranch,
   findReleaseRemote,
   pushReleaseBranch,
   requireNewReleaseBranch,
   requireReleaseBranch,
   validateReleaseRemote,
 } from '../utils/git.js';
-import { repository } from '../utils/repository.js';
+import { isPractice, repository } from '../utils/repository.js';
+import { releaseSigning } from '../utils/signing.js';
 
 /**
  * Reject unsupported release versions during CLI argument parsing.
@@ -291,7 +293,9 @@ async function prepare(
     else base = cleanReleaseBase();
   }
   const start = base
-    ? `Create ${branch} from ${base.slice(0, 12)} and commit the version bump. `
+    ? `Create ${branch} from ${base.slice(0, 12)} and ${
+        isPractice() ? 'commit' : 'sign'
+      } the version bump. `
     : '';
   const push = remote ? `Push ${branch} to ${remote} (${repository()}). ` : '';
   if (
@@ -325,10 +329,19 @@ async function prepare(
   await requirePublisher();
   if (base && remote) {
     requireNewReleaseBranch(branch, remote, base);
-    startRelease(version, {});
+    createAndCheckoutBranch(branch);
+    // Git's includeIf.onbranch can select a different signer on the release branch.
+    const signing = isPractice() ? undefined : await releaseSigning();
+    requireReleaseBranch(version);
+    if (cleanReleaseBase() !== base) {
+      throw new Error(
+        'The release base changed during signing key selection. Check your worktree.'
+      );
+    }
+    startRelease(version, { branch: false, signing });
   }
   const pushed = remote ? pushReleaseBranch(version, remote, base !== undefined) : undefined;
-  const builds = await triggerBuildWorkflows(branch, 'all', pushed);
+  const builds = await triggerBuildWorkflows(branch, 'all', pushed, !isPractice());
   const draft = await dispatchMain(draftWorkflow(version));
   const remaining = new Set(builds);
   let checkedDraftLink = false;

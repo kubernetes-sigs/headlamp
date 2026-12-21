@@ -168,6 +168,7 @@ function mockPreparation(
     assets: requiredReleaseAssetNames(version).map(name => ({ name, state: 'uploaded', size: 1 })),
   };
   const initialDraft = { ...release, assets: [] };
+  const verification = { verified: true, reason: 'valid' };
   let sha = 'tested';
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const path = decodeURIComponent(new URL(url).pathname);
@@ -183,10 +184,11 @@ function mockPreparation(
       if (completed.has(105)) return Response.json([release]);
       return Response.json(completed.has(104) ? [initialDraft] : []);
     }
-    if (path.endsWith(`/commits/${branch}`)) return Response.json({ sha });
+    if (path.endsWith(`/commits/${branch}`))
+      return Response.json({ sha, commit: { verification } });
     if (pushedCommit && path.endsWith(`/commits/refs/heads/${branch}`)) {
       sha = pushedCommit();
-      return Response.json({ sha });
+      return Response.json({ sha, commit: { verification } });
     }
     const publisher = publisherResponse(url);
     if (publisher) return publisher;
@@ -239,7 +241,17 @@ function mockPreparation(
       conclusion: done ? (id === failedRun ? 'failure' : 'success') : null,
     });
   });
-  return { version, dispatched, completed, uploads, release, initialDraft, log, history };
+  return {
+    version,
+    dispatched,
+    completed,
+    uploads,
+    release,
+    initialDraft,
+    log,
+    history,
+    verification,
+  };
 }
 
 test('only the first wait estimates parallel builds and queued upload batches from successful history', async t => {
@@ -535,7 +547,10 @@ function localReleaseRepo(t: TestContext, branch: string) {
   const dir = mkdtempSync(join(tmpdir(), 'prepare-remote-'));
   const keys = [
     'GITHUB_TOKEN',
+    'GITHUB_ACTIONS',
+    'SSH_AUTH_SOCK',
     'GIT_ALLOW_PROTOCOL',
+    'GIT_CONFIG_COUNT',
     'GIT_CONFIG_GLOBAL',
     'GIT_CONFIG_NOSYSTEM',
     'PATH',
@@ -553,9 +568,12 @@ function localReleaseRepo(t: TestContext, branch: string) {
   const work = join(dir, 'work');
   mkdirSync(work);
   process.chdir(work);
+  delete process.env.SSH_AUTH_SOCK;
   Object.assign(process.env, {
     GITHUB_TOKEN: 'test',
+    GITHUB_ACTIONS: 'false',
     GIT_ALLOW_PROTOCOL: 'file',
+    GIT_CONFIG_COUNT: '0',
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: '1',
   });
@@ -589,15 +607,32 @@ exec git "$@"
 `,
     { mode: 0o755 }
   );
-  return { git, dir, remote };
+  /** @param config Optional conditional config file for the ephemeral signer. */
+  function configureSigning(config?: string) {
+    const key = join(dir, 'test-key');
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const file = config ? ['--file', config] : [];
+    git('config', ...file, 'gpg.format', 'ssh');
+    git('config', ...file, 'user.signingkey', key);
+    git('config', 'commit.gpgSign', 'false');
+    writeFileSync(
+      join(dir, 'allowed_signers'),
+      `fixture@example.com ${readFileSync(`${key}.pub`, 'utf8')}`
+    );
+  }
+  return { git, dir, remote, configureSigning };
 }
 
-test('prepare creates the branch, commits the version files and builds the pushed commit', async t => {
-  const { git, dir, remote } = localReleaseRepo(t, 'main');
-  const { version, uploads } = mockPreparation(t, undefined, {}, () =>
+/**
+ * @param t Test owning the local release checkout and mock GitHub requests.
+ * @returns A clean base with the version files and local tools needed by prepare.
+ */
+function versionBumpRepo(t: TestContext) {
+  const repo = localReleaseRepo(t, 'main');
+  const { git, dir, remote } = repo;
+  const preparation = mockPreparation(t, undefined, {}, () =>
     git(`--git-dir=${remote}`, 'rev-parse', 'refs/heads/hl-rc-0.47.0-rc.1')
   );
-  const branch = `hl-rc-${version}`;
   mkdirSync('app');
   mkdirSync('charts/headlamp/tests/expected_templates', { recursive: true });
   writeFileSync('app/package.json', '{"version":"0.46.0"}\n');
@@ -616,9 +651,28 @@ test('prepare creates the branch, commits the version files and builds the pushe
   git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD');
   git('switch', '--detach', '-q', base);
+  return { ...repo, ...preparation, base };
+}
+
+test('prepare honors the release branch signer and builds the signed, signed-off bump', async t => {
+  const { git, dir, remote, configureSigning, version, uploads, base } = versionBumpRepo(t);
+  const branch = `hl-rc-${version}`;
+  const config = join(dir, 'release-signing');
+  configureSigning(config);
+  git('config', 'includeIf.onbranch:hl-rc-*.path', config);
+  process.env.SSH_AUTH_SOCK = join(dir, 'fixture-agent');
+  writeFileSync(join(dir, 'ssh-add'), '#!/bin/sh\necho "ssh-ed25519 fixture"\n', { mode: 0o755 });
   await run('prepare', version, '--repo', 'kubernetes-sigs/headlamp', '--force');
   assert.equal(git('branch', '--show-current'), branch);
   assert.equal(git('rev-parse', 'HEAD^'), base);
+  git(
+    `--git-dir=${remote}`,
+    '-c',
+    `gpg.ssh.allowedSignersFile=${join(dir, 'allowed_signers')}`,
+    'verify-commit',
+    `refs/heads/${branch}`
+  );
+  assert.match(git('log', '-1', '--format=%B'), /^Signed-off-by: Fixture <fixture@example.com>$/m);
   assert.equal(
     git('rev-parse', 'HEAD'),
     git(`--git-dir=${remote}`, 'rev-parse', `refs/heads/${branch}`)
@@ -637,6 +691,85 @@ test('prepare creates the branch, commits the version files and builds the pushe
     uploads.map(batch => batch.ids),
     ['101,102,103']
   );
+});
+
+test('prepare does not suggest committing an incomplete bump when staging fails', async t => {
+  const { git, dir, base, configureSigning, version, dispatched } = versionBumpRepo(t);
+  configureSigning();
+  // Simulate an install that did not generate the required app lockfile.
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\nexit 0\n');
+  const errors = t.mock.method(console, 'error', () => {});
+  t.mock.method(process, 'exit', () => {
+    throw new Error('start stopped');
+  });
+  await assert.rejects(run('prepare', version, '--remote', 'origin', '--force'), /start stopped/);
+  const diagnostics = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(diagnostics, /Failed to stage/);
+  assert.doesNotMatch(diagnostics, /git commit/);
+  assert.equal(git('rev-parse', 'HEAD'), base);
+  assert.equal(git('ls-remote', '--heads', 'origin'), '');
+  assert.deepEqual(dispatched, []);
+});
+
+test('prepare leaves a failed signature for explicit recovery without committing other work', async t => {
+  const { git, dir, base, configureSigning, version, dispatched } = versionBumpRepo(t);
+  configureSigning();
+  git('config', 'gpg.ssh.program', join(dir, 'missing-signer'));
+  const errors = t.mock.method(console, 'error', () => {});
+  t.mock.method(process, 'exit', () => {
+    throw new Error('start stopped');
+  });
+  const prepare = () => run('prepare', version, '--remote', 'origin', '--force');
+  await assert.rejects(prepare(), /start stopped/);
+  const diagnostics = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(diagnostics, /git diff --cached/);
+  assert.match(diagnostics, /git commit -S --signoff/);
+  assert.match(diagnostics, /prepare/);
+  git('config', '--unset', 'gpg.ssh.program');
+  writeFileSync('unrelated', 'keep this local');
+  git('add', 'unrelated');
+  const staged = git('diff', '--cached', '--name-only');
+  assert.match(staged, /app\/package.json/);
+  await assert.rejects(prepare(), /no committed version bump/);
+  assert.equal(git('rev-parse', 'HEAD'), base);
+  assert.equal(git('diff', '--cached', '--name-only'), staged);
+  assert.equal(git('ls-remote', '--heads', 'origin'), '');
+  assert.equal(dispatched.length, 0);
+  git('restore', '--staged', 'unrelated');
+  git('commit', '-S', '--signoff', '-qm', `releaser: bump version to ${version}`);
+  await prepare();
+  assert.equal(git('status', '--porcelain'), '?? unrelated');
+  assert.equal(git('rev-parse', 'HEAD^'), base);
+  assert.ok(dispatched.includes('draft-release.yml'));
+});
+
+test('prepare refuses an unverified release commit before dispatch even on resume with --force', async t => {
+  const { version, verification, dispatched } = mockPreparation(t);
+  verification.verified = false;
+  verification.reason = 'unknown_key';
+  await assert.rejects(
+    run('prepare', version, '--force'),
+    /not verified release commit tested \(unknown_key\)/
+  );
+  assert.deepEqual(dispatched, []);
+});
+
+test('prepare does not push a signed-off but unsigned version commit on resume', async t => {
+  const { git } = localReleaseRepo(t, 'hl-rc-0.47.0-rc.1');
+  mkdirSync('app');
+  writeFileSync('app/package.json', '{"version":"0.47.0-rc.1"}\n');
+  git('add', 'app/package.json');
+  git(
+    'commit',
+    '--signoff',
+    '--no-gpg-sign',
+    '-qm',
+    'bump\n\ngpgsig -----BEGIN SSH SIGNATURE-----'
+  );
+  const { version, dispatched } = mockPreparation(t);
+  await assert.rejects(run('prepare', version, '--remote', 'origin', '--force'), /is unsigned/);
+  assert.equal(git('ls-remote', '--heads', 'origin'), '');
+  assert.deepEqual(dispatched, []);
 });
 
 test('prepare leaves a missing branch uncreated when the draft already exists', async t => {
@@ -688,11 +821,12 @@ test('prepare does not push an interrupted, uncommitted version bump', async t =
 test('prepare pushes the pinned commit and dispatches nothing if the remote advances', async t => {
   const branch = 'hl-rc-1.2.3';
   const ref = `refs/heads/${branch}`;
-  const { git, remote } = localReleaseRepo(t, branch);
+  const { git, remote, configureSigning } = localReleaseRepo(t, branch);
+  configureSigning();
   mkdirSync('app');
   writeFileSync('app/package.json', '{"version":"1.2.3"}\n');
   git('add', 'app/package.json');
-  git('commit', '-qm', 'A');
+  git('commit', '-S', '-qm', 'A');
   const pinned = git('rev-parse', 'HEAD');
   git('switch', '-qc', 'next');
   git('commit', '-qm', 'B', '--allow-empty');

@@ -66,6 +66,13 @@ cd ../..
 
 ### 3. Prepare the release branch and draft
 
+Use a verified GitHub email for the committer and tagger and a GPG or SSH
+[signing key registered on your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+Unless you configured Git signing explicitly, `prepare` and `publish`
+prefer a key in your SSH agent registered for signing on the authenticated
+GitHub account. If none match, Git uses GPG. If several match, configure
+`gpg.format=ssh` and `user.signingkey` in Git to select one.
+
 From the checkout you selected in step 1, run:
 
 ```shell
@@ -74,9 +81,21 @@ releaser prepare X.Y.Z --repo kubernetes-sigs/headlamp
 
 For a new release this creates `hl-rc-X.Y.Z`, updates `app/package.json`,
 `app/package-lock.json`, the chart's `version` and `appVersion`, and the
-expected Helm templates, then commits and pushes the version bump. The
+expected Helm templates, then signs and pushes the version commit. The
 frontend reads the app version. If the release branch already exists,
 check it out first. The releaser reuses it without another version bump.
+`prepare` refuses to push an unsigned commit. Before starting builds,
+it also requires GitHub to verify the release commit, including on
+retries. If verification fails, inspect the pushed commit, signing key
+and email before retrying. Signing a tag later does not sign the commit.
+
+If local signing failed after staging the bump, configure the intended
+signer in Git and check `git diff --cached` on `hl-rc-X.Y.Z`. Unstage
+unrelated files. Only when the staged diff contains exactly the version
+bump, run `git commit -S --signoff -m "releaser: bump version to X.Y.Z"`
+with the actual version, then rerun `prepare`. It never commits staged
+work automatically on an existing branch.
+
 `--repo` selects the GitHub repository and the Git remote whose fetch and
 push URLs all match. If multiple remotes match, add `--remote <name>`.
 
@@ -227,10 +246,7 @@ Latest release, even if a higher tag exists for an unpublished draft.
 Keep non-app display names prefixed with `headlamp-` (including
 `headlamp-pluginctl X.Y.Z`); older desktop clients parse other names as app versions.
 
-Configure Git with a GPG or SSH signing key
-[added to your GitHub account](https://docs.github.com/en/authentication/managing-commit-signature-verification)
-as a signing key. Use a verified email address for the tagger. After testing
-the draft, run these commands from the `hl-rc-X.Y.Z` checkout:
+After testing the draft, run these commands from the `hl-rc-X.Y.Z` checkout:
 
 ```shell
 releaser check X.Y.Z
@@ -241,6 +257,7 @@ releaser publish X.Y.Z --repo kubernetes-sigs/headlamp
 creates a signed, annotated `vX.Y.Z` tag if needed. It reuses an existing
 local signed tag without moving it. Both the CLI and the queued publisher
 require GitHub to report **Verified** for that tag on the tested commit.
+After the publication workflow succeeds, the CLI prints the public release URL.
 If verification fails before publication, the tag can exist while the release
 remains a draft. Check the [tags page](https://github.com/kubernetes-sigs/headlamp/tags)
 and resolve the reported problem before retrying. For local verification

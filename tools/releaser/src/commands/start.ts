@@ -26,11 +26,15 @@ import {
   getCurrentBranch,
 } from '../utils/git.js';
 import { sanitizeVersion, isValidVersion } from '../utils/version.js';
+import { isPractice } from '../utils/repository.js';
+import type { ReleaseSigning } from '../utils/signing.js';
 
 /** Local branch policy for the version commit. */
 interface StartOptions {
   /** Set to false to stay on the current branch instead of using `hl-rc-<version>`. */
   branch?: boolean;
+  /** Signer selected by prepare. Standalone start uses Git's own signing settings. */
+  signing?: ReleaseSigning;
 }
 
 /**
@@ -128,7 +132,7 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
 
     // Commit the changes
     console.log(chalk.blue('Committing changes...'));
-    commitVersionChange(version);
+    commitVersionChange(version, isPractice() ? undefined : options.signing ?? {});
     console.log(
       chalk.green(`✅ Changes committed with message "releaser: bump version to ${version}"`)
     );
