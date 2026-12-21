@@ -145,3 +145,78 @@ test('desktop workflows keep signing credentials upstream and check out the sele
   assert.equal(checkout.with.repository, undefined);
   assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
 });
+
+test('rendered drafts advertise Flatpak only for stable upstream releases', t => {
+  const w = new Workspace(t);
+  const draft = readWorkflow(w, 'draft-release').jobs.build.steps?.find(
+    step => step.name === 'Create Release Draft'
+  );
+  assert.ok(draft?.with);
+  assert.equal(draft.with.repository, '${{ github.repository }}');
+  assert.equal(draft.with.prerelease, "${{ contains(github.event.inputs.releaseName, '-') }}");
+  for (const [repository, version, flatpak] of [
+    [upstream, '1.2.3', true],
+    [upstream, '1.2.3-alpha.1', false],
+    [upstream, '1.2.3-beta.1', false],
+    [upstream, '1.2.3-rc.1', false],
+    [fork, '1.2.3', false],
+    [fork, '1.2.3-rc.1', false],
+  ] as const) {
+    w.write('output', '');
+    w.step('draft-release', 'Select release display name', {
+      GITHUB_REPOSITORY: repository,
+      RELEASE_NAME: version,
+      GITHUB_OUTPUT: w.path('output'),
+    });
+    const values = Object.fromEntries(
+      w
+        .read('output')
+        .trimEnd()
+        .split('\n')
+        .map(line => line.split('=', 2))
+    );
+    const body: string = draft.with.body
+      .split('**Desktop Apps:**')[1]
+      .replace(/\$\{\{ steps\.release_name\.outputs\.flatpak \}\}/g, values.flatpak)
+      .replace(/\$\{\{ github\.repository \}\}/g, repository)
+      .replace(/\$\{\{ github\.event\.inputs\.releaseName \}\}/g, version);
+    assert.doesNotMatch(body, /\$\{\{|undefined/);
+    assert.equal(body.includes('https://flathub.org/apps/details/io.kinvolk.Headlamp'), flatpak);
+    const downloads = [
+      ...body.matchAll(/https:\/\/github\.com\/([^)]*\/releases\/download\/[^)]+)/g),
+    ].map(m => m[1]);
+    assert.ok(downloads.length > 0);
+    for (const url of downloads)
+      assert(url.startsWith(`${repository}/releases/download/v${version}/`), url);
+    assert(downloads.some(url => url.endsWith(`/headlamp_${version}-1_amd64.deb`)));
+    assert(!downloads.some(url => url.endsWith('.msi')));
+  }
+});
+
+test('draft creation refuses to overwrite an existing release', t => {
+  const w = new Workspace(t);
+  w.tool(
+    'gh',
+    `
+    const assert = require('node:assert/strict');
+    assert.ok(process.argv.includes('--paginate'));
+    assert.ok(process.argv.at(-1).includes('env.RELEASE_DISPLAY_NAME'));
+    assert.ok(process.argv.at(-1).includes('env.RELEASE_TAG'));
+    console.log(process.env.MATCH);
+  `
+  );
+  for (const match of ['', '123']) {
+    const result = w.step(
+      'draft-release',
+      'Refuse to overwrite an existing release',
+      {
+        MATCH: match,
+        RELEASE_TAG: 'v1.2.3',
+        RELEASE_DISPLAY_NAME: '1.2.3',
+        GITHUB_REPOSITORY: upstream,
+      },
+      !match
+    );
+    if (match) assert.match(result.stdout, /Refusing to overwrite/);
+  }
+});

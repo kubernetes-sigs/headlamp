@@ -220,6 +220,10 @@ in `.github/workflows/app-artifacts-linux.yml`, `app-artifacts-mac.yml`
 and `app-artifacts-win.yml`. `releaser ci app --build` checks that each selected workflow generates
 and uploads an attestation before dispatching any build.
 
+The uploader and verification steps accept both LF and CRLF in `checksums.txt`.
+Malformed rows and duplicate filenames stop replacement before any asset
+or signature is removed. A replacement writes one entry per filename.
+
 ## Development
 
 From `tools/releaser`, run `npm ci` to install the locked tools.

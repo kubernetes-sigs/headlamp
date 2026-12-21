@@ -27,6 +27,7 @@ import { publishRelease } from './commands/publish.js';
 import { buildArtifacts } from './commands/build.js';
 import { getAppRuns } from './commands/get-app-runs.js';
 import { securityCheck } from './commands/security-check.js';
+import { selectRepository } from './utils/repository.js';
 import { verifyAssets } from './commands/verify-assets.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -42,6 +43,7 @@ const program = new Command();
 program
   .name('releaser')
   .description('Headlamp release management tool')
+  .hook('preAction', () => selectRepository())
   .version(version, '-v, --version', 'display version number');
 
 program
@@ -86,6 +88,7 @@ const ci = program.command('ci').description('CI-related commands');
 
 ci.command('verify-assets')
   .description('Check that files are attached to a release and match the local copies')
+  .option('--release-id <id>', 'GitHub release ID used for the upload')
   .argument('<release-version>', 'Release to check (e.g., 0.30.0)')
   .argument('<files...>', 'Local files to compare with the release assets')
   .action(verifyAssets);
