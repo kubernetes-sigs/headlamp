@@ -95,7 +95,15 @@ export function createReleaseTag(version: string, sign = true, commit = 'HEAD'):
   try {
     execFileSync(
       'git',
-      ['tag', sign ? '-s' : '-a', '-m', `Release ${version}`, '--', `v${version}`, commit],
+      [
+        'tag',
+        ...(sign ? ['-s'] : ['--no-sign', '-a']),
+        '-m',
+        `Release ${version}`,
+        '--',
+        `v${version}`,
+        commit,
+      ],
       {
         stdio: 'inherit',
       }

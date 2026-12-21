@@ -86,7 +86,11 @@ describe('release tag signing', () => {
     assert.throws(() => releaseTagTarget('1.1.0-rc.2'), /annotated tag named v1\.1\.0-rc\.2/);
   });
 
-  it('creates an unsigned annotated tag when signing is turned off', () => {
+  it('creates an unsigned annotation with --no-sign even when Git signs tags by default', t => {
+    git('config', 'tag.gpgSign', 'true');
+    t.after(() => {
+      git('config', '--unset', 'tag.gpgSign');
+    });
     createReleaseTag('1.1.0', false);
     assert.equal(git('cat-file', '-t', 'v1.1.0').trim(), 'tag');
     assert.equal(releaseTagTarget('1.1.0')?.signed, false);
