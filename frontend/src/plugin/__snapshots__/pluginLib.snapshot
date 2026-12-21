@@ -903,6 +903,7 @@
   "registerHomeSidebarEntryFilter": [Function],
   "registerKindIcon": [Function],
   "registerKubeObjectGlance": [Function],
+  "registerLazyRoute": [Function],
   "registerMapSource": [Function],
   "registerOverviewChartsProcessor": [Function],
   "registerPluginSettings": [Function],

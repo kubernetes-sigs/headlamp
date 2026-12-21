@@ -229,7 +229,7 @@ export function runPlugin(
   PrivateFunction: typeof Function,
   args: string[],
   values: unknown[]
-): void {
+): unknown {
   const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
   constructorArgs.length = args.length + 1;
   for (let index = 0; index < args.length; index += 1) {
@@ -239,7 +239,7 @@ export function runPlugin(
 
   try {
     const executePlugin = privateConstruct(PrivateFunction, constructorArgs) as Function;
-    privateApply(executePlugin, undefined, values);
+    return privateApply(executePlugin, undefined, values);
   } catch (error) {
     handleError(error, packageName, packageVersion);
   }

@@ -979,7 +979,48 @@ async function build(packageFolder) {
       const { pluginNameInjection } = await import('../config/vite-plugin-name-injection.mjs');
       buildConfig.plugins.push(pluginNameInjection({ pluginName }));
 
+      const lazyRoutes = packageJson.headlamp?.lazyRoutes ?? {};
+      if (typeof lazyRoutes !== 'object' || Array.isArray(lazyRoutes)) {
+        throw new Error('headlamp.lazyRoutes must map route names to source files.');
+      }
+      const lazyEntries = Object.entries(lazyRoutes).map(([name, source]) => {
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || typeof source !== 'string') {
+          throw new Error('Lazy routes need a lowercase name and a source file.');
+        }
+
+        const entry = path.resolve(source);
+        const relativeEntry = path.relative(process.cwd(), entry);
+        if (
+          relativeEntry === '..' ||
+          relativeEntry.startsWith('..' + path.sep) ||
+          path.isAbsolute(relativeEntry)
+        ) {
+          throw new Error(`Lazy route "${name}" must have a source file inside the plugin.`);
+        }
+        return { name, entry };
+      });
+
       await vite.build(buildConfig);
+      for (const { name, entry } of lazyEntries) {
+        const entryFile = `lazy-routes/${name}.js`;
+        const { build } = buildConfig;
+        await vite.build({
+          ...buildConfig,
+          build: {
+            ...build,
+            emptyOutDir: false,
+            lib: { entry, name: 'HeadlampLazyRoute', fileName: () => entryFile, formats: ['iife'] },
+            rollupOptions: {
+              ...build.rollupOptions,
+              output: {
+                ...build.rollupOptions?.output,
+                entryFileNames: entryFile,
+                exports: 'default',
+              },
+            },
+          },
+        });
+      }
 
       // Copy extra dist files after successful build
       await copyExtraDistFiles('.');

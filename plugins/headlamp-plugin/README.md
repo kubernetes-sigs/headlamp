@@ -376,6 +376,7 @@ After merging the version bump to `main`:
    and dispatches **Prepare signed package release**
    (`.github/workflows/prepare-package-release.yml`) pinned with
    `expected_source`.
+
 2. Review the staged draft GitHub Release (containing the `.tgz`,
    `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments) and publish it.
 
@@ -391,3 +392,27 @@ After merging the version bump to `main`:
 - All plugin management features from pluginctl
 
 Choose `headlamp-plugin` if you're developing plugins and need the full development toolchain, or `pluginctl` if you only need plugin management features.
+
+## Lazy plugin routes
+
+For a page with dependencies that are only needed when it is visited, declare a separate default-exported React component in the plugin's `package.json`.
+
+```json
+{
+  "headlamp": {
+    "lazyRoutes": {
+      "details": "src/Details.tsx"
+    }
+  }
+}
+```
+
+Register it from `src/index.tsx`:
+
+```tsx
+import { registerLazyRoute } from '@kinvolk/headlamp-plugin/lib';
+
+registerLazyRoute({ path: '/example-details', sidebar: null }, 'details');
+```
+
+Run `headlamp-plugin build` and install the resulting plugin as usual. The route bundle is requested on the first visit. Keep route-only dependencies out of the main entry point to defer loading them. Route components have the public plugin APIs. Desktop capabilities granted to the main entry are scoped to that entry.

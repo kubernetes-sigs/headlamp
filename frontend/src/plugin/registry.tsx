@@ -85,6 +85,7 @@ import {
   setClusterEmptyState,
 } from '../redux/clusterProviderSlice';
 import { registerClusterPreOpenHook } from './clusterPreOpen';
+import { lazyPluginRoute } from './lazyRoutes';
 export type { ClusterPreOpenContext, ClusterPreOpenHook } from '../redux/clusterProviderSlice';
 import {
   addEventCallback,
@@ -479,6 +480,18 @@ export function registerRouteFilter(filterFunc: (entry: Route) => Route | null) 
  */
 export function registerRoute(routeSpec: Route) {
   store.dispatch(setRoute(routeSpec));
+}
+
+/**
+ * Register a route whose component is built from an entry declared in
+ * `headlamp.lazyRoutes` in this plugin's package.json.
+ * Call this synchronously from the plugin's main entry point.
+ *
+ * @param routeSpec - Route properties.
+ * @param routeName - Entry name from the plugin manifest.
+ */
+export function registerLazyRoute(routeSpec: Omit<Route, 'component'>, routeName: string) {
+  registerRoute({ ...routeSpec, component: lazyPluginRoute(routeName) });
 }
 
 /**

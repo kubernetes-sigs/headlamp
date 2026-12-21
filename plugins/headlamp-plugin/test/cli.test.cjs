@@ -476,3 +476,27 @@ test('i18n configures package collections, preserves translations, and validates
   assert.equal((await run(['i18n', path.resolve('empty')])).status, 1);
   assert.equal((await run(['i18n', 'empty', '--setup'])).status, 1);
 });
+
+test('build emits declared route bundles separately from the plugin entry', async t => {
+  fixture(t);
+  plugin('.', { headlamp: { lazyRoutes: { details: 'src/details.tsx' } } });
+  fs.writeFileSync('src/details.tsx', 'export default function Details() {}');
+  const configs = [];
+  const result = await run(['build', '.'], {
+    build: async config => {
+      configs.push(config.build);
+      fs.outputFileSync(
+        path.join('dist', config.build.rollupOptions?.output?.entryFileNames ?? 'main.js'),
+        'fixture'
+      );
+    },
+  });
+
+  assert.equal(result.status, 0, result.messages.join('\n'));
+  assert.equal(configs.length, 2);
+  assert.equal(configs[0].lib.entry, path.resolve('src/index.tsx'));
+  assert.equal(configs[1].lib.entry, path.resolve('src/details.tsx'));
+  assert.equal(configs[1].lib.name, 'HeadlampLazyRoute');
+  assert.equal(configs[1].rollupOptions.output.entryFileNames, 'lazy-routes/details.js');
+  assert.equal(configs[1].emptyOutDir, false);
+});
