@@ -154,9 +154,11 @@ releaser publish 0.47.0-rc.1 --repo kubernetes-sigs/headlamp
 releaser check 0.47.0-rc.1
 ```
 
-The same process works for `0.47.0-alpha.1` and `0.47.0-beta.1`. The draft
-links to the [Headlamp container package](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp)
-and omits Flathub because that channel provides the stable version.
+The same process works for `0.47.0-alpha.1` and `0.47.0-beta.1`. After the
+image build succeeds, use the versioned `docker pull` command in the
+release notes. The [package page](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp)
+can show a signature artifact instead of the release image. Prerelease
+drafts omit Flathub because that channel provides the stable version.
 Before building a release image, **Publish container** checks that the
 tagged commit's `app/package.json` version matches the tag without its `v`
 prefix. If they differ, the job stops before pushing or signing an image.

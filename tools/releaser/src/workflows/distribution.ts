@@ -272,13 +272,21 @@ function chocolateyPR(): void {
 await step({
   'container-tags': containerTags,
   checkout: checkoutBuild,
-  /** Flathub tracks stable upstream builds, not a candidate or a practice release. */
+  /** Upstream drafts use the exact image tag. Only stable releases also offer Flathub. */
   'draft-name': () => {
     const version = releaseVersion();
+    const official = env('GITHUB_REPOSITORY') === upstream;
     output('name', expectedReleaseName(version));
     output(
+      'container',
+      official
+        ? `**Container image:** :whale: \`docker pull ghcr.io/headlamp-k8s/headlamp:v${version}\` ` +
+            '([GitHub Packages](https://github.com/orgs/headlamp-k8s/packages/container/package/headlamp))'
+        : '**Practice release only. Not an official Headlamp build. macOS apps are not notarized.**'
+    );
+    output(
       'flatpak',
-      env('GITHUB_REPOSITORY') === upstream && !isPrereleaseVersion(version)
+      official && !isPrereleaseVersion(version)
         ? ':penguin:  [Flatpak / Linux (AMD64)](https://flathub.org/apps/details/io.kinvolk.Headlamp)'
         : ''
     );
