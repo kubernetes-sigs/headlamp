@@ -2508,6 +2508,22 @@ func TestWaitForPodsGoneReportsReadErrors(t *testing.T) {
 	assert.Contains(t, stuck[0], "no get permission")
 }
 
+func TestDrainNodeReportsRequestTimeout(t *testing.T) {
+	fakeClient, c, testCache, cacheKey := drainTestSetup(t)
+	listErr := fmt.Errorf("listing pods: %w", context.DeadlineExceeded)
+
+	fakeClient.PrependReactor("list", "pods", func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+		return true, nil, listErr
+	})
+
+	c.drainNode(t.Context(), fakeClient, "test-node", "test-cluster")
+	waitForDrainToEnd(t, c, cacheKey)
+
+	status, err := testCache.Get(t.Context(), cacheKey)
+	require.NoError(t, err)
+	assert.Equal(t, "error: "+listErr.Error(), status)
+}
+
 // A drain that cannot go on says why, and leaves the node cordoned so that no new pods end up on it.
 func TestDrainNodeReportsRefusedRequests(t *testing.T) {
 	for _, tt := range []struct {
