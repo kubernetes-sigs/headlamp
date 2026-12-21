@@ -69,7 +69,7 @@
     "app:test:unit": "cd app && npm run test",
     "app:test:coverage": "node app/scripts/test-coverage.js",
     "app:test:e2e": "cd app/e2e-tests && npm run test-app --",
-    "app:test:e2e:frontend-build": "npm run frontend:build && npm run backend:build && cd app/e2e-tests && npm run test-app -- frontendBuild.spec.ts kubeConfigImport.spec.ts",
+    "app:test:e2e:frontend-build": "npm run app:prepare && npm run backend:build && cd app/e2e-tests && npm run test-app -- frontendBuild.spec.ts kubeConfigImport.spec.ts",
     "app:tsc": "cd app && npm run tsc",
     "app:i18n-check": "cd app && npm run i18n-check",
     "app:format": "cd app && npm run format",

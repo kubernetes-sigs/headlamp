@@ -15,7 +15,10 @@
  */
 
 import { expect, test, TestInfo } from '@playwright/test';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, ElectronApplication, Page } from 'playwright';
@@ -131,6 +134,7 @@ test.beforeEach(async () => {
       ELECTRON_DEV: 'true',
       HEADLAMP_CHECK_FOR_UPDATES: 'false',
       HEADLAMP_MCP_ENABLE: 'false',
+      HEADLAMP_STATIC_PLUGINS_DIR: path.resolve(appPath, '../.plugins'),
       HOME: configHome,
       KUBECONFIG: emptyConfig,
       LOCALAPPDATA: configHome,
@@ -179,6 +183,86 @@ test('imports multiple selected files through the real backend and persists the 
   await expect.poll(async () => (await storedConfigs()).length).toBe(1);
   const [stored] = await storedConfigs();
   expect(parse(Buffer.from(stored, 'base64').toString('utf8'))).toMatchObject(expectedConfig);
+});
+
+test('App Catalog lists Helm releases for a UI-imported kubeconfig', async () => {
+  const name = 'catalog-cluster';
+  const tls = path.resolve(appPath, '../backend/cmd/headlamp_testdata');
+  let listedWithImportedToken = false;
+  const cluster = createServer(
+    {
+      cert: fs.readFileSync(path.join(tls, 'headlamp.crt')),
+      key: fs.readFileSync(path.join(tls, 'headlamp.key')),
+    },
+    (req, res) => {
+      const url = new URL(req.url ?? '/', 'https://localhost');
+      res.setHeader('Content-Type', 'application/json');
+      if (url.pathname === '/version') {
+        res.end(JSON.stringify({ gitVersion: 'v1.34.0' }));
+      } else if (
+        url.pathname === '/api/v1/secrets' &&
+        url.searchParams.get('labelSelector') === 'owner=helm'
+      ) {
+        listedWithImportedToken = req.headers.authorization === `Bearer ${name}-example-token`;
+        res.end(JSON.stringify({ kind: 'SecretList', apiVersion: 'v1', items: [] }));
+      } else {
+        res.end(JSON.stringify({ kind: 'List', apiVersion: 'v1', items: [] }));
+      }
+    }
+  );
+  cluster.listen(0, '127.0.0.1');
+  await once(cluster, 'listening');
+  try {
+    const config = kubeconfig(name, `https://127.0.0.1:${(cluster.address() as AddressInfo).port}`);
+    await chooseFiles([
+      writeConfig('catalog.yaml', {
+        ...config,
+        clusters: [
+          { name, cluster: { ...config.clusters[0].cluster, 'insecure-skip-tls-verify': true } },
+        ],
+      }),
+    ]);
+    await submit([name]);
+    await page.getByRole('button', { name: 'Finish', exact: true }).click();
+    await expect.poll(async () => (await storedConfigs()).length).toBe(1);
+
+    // Keep Artifact Hub offline; the plugin's Helm request must go through the real backend.
+    await page.route('**/externalproxy', route =>
+      route.fulfill({
+        json: {
+          packages: [
+            {
+              package_id: 'sample',
+              name: 'sample-chart',
+              version: '1.0.0',
+              repository: { name: 'sample' },
+            },
+          ],
+        },
+      })
+    );
+    await page.evaluate(clusterName => {
+      window.location.hash = `/c/${clusterName}`;
+    }, name);
+    await page.getByText('Apps', { exact: true }).click();
+    await expect(page.getByRole('link', { name: 'sample-chart' })).toBeVisible();
+
+    const listed = page.waitForResponse(
+      response => new URL(response.url()).pathname === `/clusters/${name}/helm/releases/list`
+    );
+    await page.getByText('Installed', { exact: true }).click();
+    const response = await listed;
+    const headers = response.request().headers();
+    expect(headers.kubeconfig).toBeTruthy();
+    expect(headers.authorization).toBeUndefined();
+    expect(headers['x-headlamp_backend-token']).toBeTruthy();
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ releases: [] });
+    expect(listedWithImportedToken).toBe(true);
+  } finally {
+    cluster.close();
+    cluster.closeAllConnections();
+  }
 });
 
 test('imports valid files despite partial failures and clears the warning on success', async ({}, testInfo) => {
