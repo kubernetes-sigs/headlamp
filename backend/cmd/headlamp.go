@@ -5033,7 +5033,7 @@ func (c *HeadlampConfig) drainNode(
 
 		node, err := nodeClient.Get(ctx, nodeName, v1.GetOptions{})
 		if err != nil {
-			finish(drainErrorStatus(err))
+			finish(drainErrorStatus(ctx, err))
 
 			return
 		}
@@ -5043,7 +5043,7 @@ func (c *HeadlampConfig) drainNode(
 
 		_, err = nodeClient.Update(ctx, node, v1.UpdateOptions{})
 		if err != nil {
-			finish(drainErrorStatus(err))
+			finish(drainErrorStatus(ctx, err))
 
 			return
 		}
@@ -5051,7 +5051,7 @@ func (c *HeadlampConfig) drainNode(
 		pods, err := clientset.CoreV1().Pods("").List(ctx,
 			v1.ListOptions{FieldSelector: "spec.nodeName=" + nodeName})
 		if err != nil {
-			finish(drainErrorStatus(err))
+			finish(drainErrorStatus(ctx, err))
 
 			return
 		}
@@ -5060,10 +5060,10 @@ func (c *HeadlampConfig) drainNode(
 	}()
 }
 
-// drainErrorStatus is the final status for a drain that stopped because of err. It is empty if the
-// drain was cancelled, in which case no status is stored.
-func drainErrorStatus(err error) string {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+// A Kubernetes request can time out while the drain context is still active.
+// Suppress the final status only when the drain itself was cancelled.
+func drainErrorStatus(ctx context.Context, err error) string {
+	if ctx.Err() != nil {
 		return ""
 	}
 
