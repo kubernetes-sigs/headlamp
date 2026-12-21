@@ -87,6 +87,10 @@ export default function RollbackDialog(props: RollbackDialogProps) {
       return;
     }
 
+    // A preview that is still loading belongs to the previous workload, so drop its result.
+    previewRequestId.current++;
+    setPreviewLoading(false);
+
     let isActive = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);

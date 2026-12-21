@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import Deployment from '../../../lib/k8s/deployment';
@@ -169,5 +169,55 @@ describe('RollbackButton watch updates', () => {
       expect(other.getRevisionHistory).toHaveBeenCalledTimes(1);
     });
     expect(first.getRevisionHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an in-flight preview and re-enables Preview when the workload identity changes', async () => {
+    const first = makeDeployment({ uid: 'deploy-uid-1', name: 'web', resourceVersion: '1' });
+    let resolvePreview: (result: RollbackResult) => void = () => {};
+    first.rollback.mockImplementation(
+      () =>
+        new Promise<RollbackResult>(resolve => {
+          resolvePreview = resolve;
+        })
+    );
+
+    const { rerender } = render(
+      <TestContext>
+        <RollbackButton item={first.deployment} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rollback' }));
+    await screen.findByText('Revision 1');
+
+    fireEvent.click(screen.getByTestId('preview-button'));
+    expect(first.rollback).toHaveBeenCalledWith({ toRevision: 2, dryRun: true });
+    expect(screen.getByTestId('preview-button')).toBeDisabled();
+
+    const other = makeDeployment({ uid: 'deploy-uid-2', name: 'api', resourceVersion: '1' });
+    rerender(
+      <TestContext>
+        <RollbackButton item={other.deployment} />
+      </TestContext>
+    );
+
+    await waitFor(() => {
+      expect(other.getRevisionHistory).toHaveBeenCalledTimes(1);
+    });
+    await screen.findByText(/Select a revision to rollback "api" to\./);
+
+    expect(screen.getByTestId('preview-button')).toBeEnabled();
+    expect(screen.getByTestId('preview-button')).toHaveTextContent('Preview');
+
+    await act(async () => {
+      resolvePreview({
+        success: true,
+        message: '',
+        dryRunResult: { kind: 'Deployment', metadata: { name: 'web' } } as any,
+      });
+    });
+
+    expect(screen.queryByText(/Dry-Run Preview/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('preview-button')).toBeEnabled();
   });
 });
