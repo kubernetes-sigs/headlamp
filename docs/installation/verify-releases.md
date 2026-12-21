@@ -153,7 +153,7 @@ To verify the GPG signature for chart **0.47.0 and later**, download the
 Headlamp Helm chart signing key and inspect its fingerprint:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/charts/keys/C7E5F433016F14BCF11B918E61844359BB4B0BC8.asc -o headlamp-helm.asc
+curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/headlamp/c66258e85239a6d87bcd179b76d4a5eb5d9eae19/charts/keys/C7E5F433016F14BCF11B918E61844359BB4B0BC8.asc -o headlamp-helm.asc
 gpg --show-keys --fingerprint headlamp-helm.asc
 ```
 
