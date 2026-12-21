@@ -140,6 +140,7 @@
   "Job Sets": "잡셋",
   "Checking if JobSet is enabled…": "잡셋 활성화 여부 확인 중…",
   "JobSet is not enabled. <1>Learn More</1>": "잡셋이 활성화되지 않았습니다. <1>자세히 알아보기</1>",
+  "Replicated Jobs": "",
   "Leader Worker Sets": "리더 워커셋",
   "Lease": "리스",
   "LimitRange": "리미트 레인지",

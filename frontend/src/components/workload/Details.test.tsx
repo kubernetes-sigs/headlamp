@@ -53,6 +53,7 @@ vi.mock('../common/Resource', () => ({
   ConditionsSection: () => null,
   ContainersSection: () => null,
   MetadataDictGrid: () => null,
+  OwnedJobsSection: () => null,
   OwnedPodsSection: (props: any) => {
     mockOwnedPodsSection(props);
     return null;
@@ -258,5 +259,33 @@ describe('WorkloadDetails Deployment replicas', () => {
       Available: 0,
       Total: 0,
     });
+  });
+});
+
+describe('WorkloadDetails JobSet sections', () => {
+  beforeEach(() => {
+    mockDetailsGrid.mockReset();
+  });
+
+  function sectionIds(kind: string) {
+    render(
+      <TestContext>
+        <WorkloadDetails workloadKind={{ kind } as any} name="js" namespace="default" />
+      </TestContext>
+    );
+    const item = { kind, metadata: { name: 'js', namespace: 'default', uid: 'u' }, spec: {} };
+    return mockDetailsGrid.mock.calls[0][0].extraSections(item).map((s: any) => s.id);
+  }
+
+  it('shows replicated jobs instead of the generic containers section for a JobSet', () => {
+    const ids = sectionIds('JobSet');
+    expect(ids).toContain('headlamp.workload-replicated-jobs');
+    expect(ids).not.toContain('headlamp.workload-containers');
+  });
+
+  it('keeps the containers section and no replicated jobs for a Deployment', () => {
+    const ids = sectionIds('Deployment');
+    expect(ids).toContain('headlamp.workload-containers');
+    expect(ids).not.toContain('headlamp.workload-replicated-jobs');
   });
 });
