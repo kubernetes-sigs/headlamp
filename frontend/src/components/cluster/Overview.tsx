@@ -172,8 +172,8 @@ function EventsSection() {
   const loadedEvents = events?.length ?? 0;
   const eventsLoadedLabel =
     remainingItemCount === undefined
-      ? t('{{ loaded }} loaded', { loaded: loadedEvents.toLocaleString() })
-      : t('{{ loaded }} of ~{{ total }}', {
+      ? t('glossary|{{ loaded }} loaded', { loaded: loadedEvents.toLocaleString() })
+      : t('glossary|{{ loaded }} of ~{{ total }}', {
           loaded: loadedEvents.toLocaleString(),
           total: (loadedEvents + remainingItemCount).toLocaleString(),
         });
