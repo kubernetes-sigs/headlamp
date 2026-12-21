@@ -508,6 +508,20 @@ describe('useSidebarItems', () => {
     expect(item?.subtitle).toBeDefined();
   });
 
+  it('does not list CRDs when no cluster is selected', () => {
+    renderHook(() => useSidebarItems(), { wrapper: wrapper(mockStore({}, [])) });
+
+    expect(CRD.useList).toHaveBeenCalledWith({ clusters: [] });
+  });
+
+  it('lists CRDs for the selected cluster', () => {
+    vi.mocked(useSelectedClusters).mockReturnValue(['minikube']);
+
+    renderHook(() => useSidebarItems(), { wrapper: wrapper(mockStore({}, [])) });
+
+    expect(CRD.useList).toHaveBeenCalledWith({});
+  });
+
   it('should render cluster badges as subtitles for selected clusters', () => {
     const store = mockStore({}, []);
 

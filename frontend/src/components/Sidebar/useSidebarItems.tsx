@@ -41,6 +41,9 @@ import { DefaultSidebars, SidebarEntryProps, SidebarItemProps } from '.';
 import ClusterBadge from './ClusterBadge';
 
 /** Iterates over every entry in the list, including children */
+/** Stable empty list, so CRD.useList does not see a new array on every render. */
+const NO_CLUSTERS: string[] = [];
+
 const forEachEntry = (items: SidebarItemProps[], cb: (item: SidebarItemProps) => void) => {
   items.forEach(it => {
     cb(it);
@@ -85,7 +88,9 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
     [availableGatewayL4RouteKinds]
   );
 
-  const [crds, error] = CRD.useList();
+  // With no cluster selected (the home page) there are no CRDs to list, and the
+  // request would go to an empty cluster name and fail with a 404.
+  const [crds, error] = CRD.useList(selectedClusters.length > 0 ? {} : { clusters: NO_CLUSTERS });
   if (error !== null) {
     console.error('Failed to fetch CRDs:', error);
   }
