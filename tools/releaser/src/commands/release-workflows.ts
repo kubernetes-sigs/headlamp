@@ -35,6 +35,7 @@ import { startRelease } from './start.js';
 import {
   branchExists,
   cleanReleaseBase,
+  createAndCheckoutBranch,
   findReleaseRemote,
   pushReleaseBranch,
   requireNewReleaseBranch,
@@ -327,9 +328,17 @@ async function prepare(
 
   await requirePublisher();
   if (base && remote) {
-    const signing = isPractice() ? undefined : await releaseSigning();
     requireNewReleaseBranch(branch, remote, base);
-    startRelease(version, { signing });
+    createAndCheckoutBranch(branch);
+    // Git's includeIf.onbranch can select a different signer on the release branch.
+    const signing = isPractice() ? undefined : await releaseSigning();
+    requireReleaseBranch(version);
+    if (cleanReleaseBase() !== base) {
+      throw new Error(
+        'The release base changed during signing key selection. Check your worktree.'
+      );
+    }
+    startRelease(version, { branch: false, signing });
   }
   const pushed = remote ? pushReleaseBranch(version, remote, base !== undefined) : undefined;
   const builds = await triggerBuildWorkflows(branch, 'all', pushed, !isPractice());

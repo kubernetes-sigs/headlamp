@@ -74,22 +74,28 @@ export function commitVersionChange(version: string, signing?: ReleaseSigning): 
       ['add', packageJsonPath, packageLockJsonPath, chartYamlPath, expectedTemplatesPath],
       { stdio: 'inherit' }
     );
+  } catch {
+    throw new Error('Failed to stage version changes. Check git status and the Git error above.');
+  }
+  const message = `releaser: bump version to ${version}`;
+  try {
     execFileSync(
       'git',
-      [
-        ...signingArgs(signing),
-        'commit',
-        '--signoff',
-        ...(signing ? ['-S'] : []),
-        '-m',
-        `releaser: bump version to ${version}`,
-      ],
+      [...signingArgs(signing), 'commit', '--signoff', ...(signing ? ['-S'] : []), '-m', message],
       { stdio: 'inherit' }
     );
   } catch {
     // Git reports the failure on stderr. Its command line may contain an agent public key.
+    if (!signing)
+      throw new Error(
+        'Failed to commit version changes. Check git status and the Git error above.'
+      );
     throw new Error(
-      'Failed to commit version change. Check the staged files and Git signing configuration.'
+      `Failed to create the signed version commit. Nothing pushed.\n` +
+        `Check the Git error above and configure Git to use the intended signing key.\n` +
+        `Review git diff --cached and unstage unrelated changes. Only if the staged diff is the version bump, run:\n` +
+        `git commit -S --signoff -m "${message}"\n` +
+        `Then resume prepare on the release branch. Retrying prepare alone will not commit staged files.`
     );
   }
 }

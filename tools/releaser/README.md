@@ -296,13 +296,22 @@ requires `npm`, `make`, `bash` and `helm` on `PATH`.
 
 For upstream releases, `prepare` creates the version commit with both
 `git commit -S` (a signature) and `--signoff` (a `Signed-off-by` line).
-It uses the same signing key selection as `publish`. Use a committer email
+It selects the signer after checkout so branch-specific Git settings apply.
+Otherwise it uses the same key selection as `publish`. Use a committer email
 verified on GitHub. `prepare` rejects an unsigned commit before pushing.
 Before dispatching builds, even on resume or with
 `--force`, `prepare` requires GitHub to verify the exact release commit.
 If verification fails, the branch may already be pushed. Check the
 reported SHA, email and signing key before retrying. Fork rehearsals
 retain Git's normal commit signing behavior and skip this check.
+
+If signing fails after staging, stay on the release branch. Configure Git
+to use the intended signing key; automatic SSH selection does not persist.
+Review `git diff --cached` and unstage unrelated files. Only when the index
+contains exactly the intended bump, run the signed `git commit` command
+printed by the CLI, then repeat your original `prepare` command. If key
+selection failed before any edits, configure the signer and run
+`releaser start <release-version>` on the clean release branch first.
 
 If the branch already exists, run `prepare` in its checkout. It reuses
 the branch without repeating the version bump. For a remote-only branch,

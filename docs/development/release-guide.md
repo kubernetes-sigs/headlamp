@@ -86,9 +86,15 @@ frontend reads the app version. If the release branch already exists,
 check it out first. The releaser reuses it without another version bump.
 `prepare` refuses to push an unsigned commit. Before starting builds,
 it also requires GitHub to verify the release commit, including on
-retries. If verification fails, inspect the pushed
-commit, signing key and email before retrying. Signing a tag later does
-not sign the commit.
+retries. If verification fails, inspect the pushed commit, signing key
+and email before retrying. Signing a tag later does not sign the commit.
+
+If local signing failed after staging the bump, configure the intended
+signer in Git and check `git diff --cached` on `hl-rc-X.Y.Z`. Unstage
+unrelated files. Only when the staged diff contains exactly the version
+bump, run `git commit -S --signoff -m "releaser: bump version to X.Y.Z"`
+with the actual version, then rerun `prepare`. It never commits staged
+work automatically on an existing branch.
 
 `--repo` selects the GitHub repository and the Git remote whose fetch and
 push URLs all match. If multiple remotes match, add `--remote <name>`.
