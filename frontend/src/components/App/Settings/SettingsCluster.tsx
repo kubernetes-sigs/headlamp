@@ -52,6 +52,7 @@ import Loader from '../../common/Loader';
 import NameValueTable from '../../common/NameValueTable';
 import { labelMapsEqual } from '../../common/Resource/CreateResourceForm/CreateResourceForm';
 import SectionBox from '../../common/SectionBox';
+import KubeconfigDownloadDialog from '../Home/KubeconfigDownloadDialog';
 import { useClusterPreOpen } from '../useClusterPreOpen';
 import { ClusterNameEditor } from './ClusterNameEditor';
 import ClusterSelector from './ClusterSelector';
@@ -97,6 +98,7 @@ export default function SettingsCluster() {
     React.useState(allowedNamespacesSelector);
   const [colorPickerOpen, setColorPickerOpen] = React.useState(false);
   const [iconPickerOpen, setIconPickerOpen] = React.useState(false);
+  const [kubeconfigDialogOpen, setKubeconfigDialogOpen] = React.useState(false);
 
   const theme = useTheme();
 
@@ -731,6 +733,20 @@ export default function SettingsCluster() {
                 </>
               ),
             },
+            {
+              name: t('translation|Kubeconfig'),
+              value: (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => setKubeconfigDialogOpen(true)}
+                  startIcon={<Icon icon="mdi:download" />}
+                >
+                  {t('translation|Download kubeconfig')}
+                </Button>
+              ),
+              hide: !clusterInfo?.kubeconfig_download,
+            },
           ]}
         />
       </SectionBox>
@@ -773,6 +789,14 @@ export default function SettingsCluster() {
         onClose={() => setIconPickerOpen(false)}
         onSelectIcon={icon => updateAppearance({ icon })}
       />
+
+      {clusterInfo?.kubeconfig_download && (
+        <KubeconfigDownloadDialog
+          open={kubeconfigDialogOpen}
+          cluster={cluster}
+          onClose={() => setKubeconfigDialogOpen(false)}
+        />
+      )}
     </>
   );
 }

@@ -79,7 +79,9 @@ request looks like plain HTTP and the download fails.
 ## Using the kubeconfig
 
 In the cluster list, open the menu of a cluster and select
-**Download kubeconfig**. Then use the file with `kubectl`:
+**Download kubeconfig**. The same action is in the settings of each cluster,
+which you can also open when Headlamp shows only one cluster. Then use the
+file with `kubectl`:
 
 ```shell
 kubectl --kubeconfig ./my-cluster-kubeconfig.yaml get pods
