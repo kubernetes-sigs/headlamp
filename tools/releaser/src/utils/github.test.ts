@@ -48,7 +48,7 @@ describe('evaluateReleaseTag', () => {
       'ocsp_revoked',
       'expired_key',
       'not_signing_key',
-      'unknown'
+      'unknown',
     ];
     for (const reason of reasons) {
       const result = evaluateReleaseTag('1.0.0', { verified: false, reason }, false);
@@ -66,7 +66,12 @@ describe('evaluateReleaseTag', () => {
   });
 
   it('warns when GitHub could not check the signature right now', () => {
-    for (const reason of ['gpgverify_error', 'gpgverify_unavailable', 'ocsp_pending', 'ocsp_error']) {
+    for (const reason of [
+      'gpgverify_error',
+      'gpgverify_unavailable',
+      'ocsp_pending',
+      'ocsp_error',
+    ]) {
       const result = evaluateReleaseTag('1.0.0', { verified: false, reason }, false);
       assert.equal(result.level, 'warn', reason);
       assert.match(result.message, /again later/);

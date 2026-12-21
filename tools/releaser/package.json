@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "tsc",
+    "format": "prettier --config ../../eslint-config/prettier-config/index.js --write \"{src,test}/**/*.{ts,js,mjs}\"",
+    "format-check": "prettier --config ../../eslint-config/prettier-config/index.js --check \"{src,test}/**/*.{ts,js,mjs}\"",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
     "start": "tsc && node dist/index.js"
   },
@@ -23,6 +25,7 @@
     "@types/inquirer": "^8.2.10",
     "@types/node": "^20.11.16",
     "@types/semver": "^7.5.6",
+    "prettier": "2.8.8",
     "typescript": "^5.3.3"
   }
 }

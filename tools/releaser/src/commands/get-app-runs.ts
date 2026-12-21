@@ -33,19 +33,33 @@ export async function getAppRuns(options: GetAppRunsOptions): Promise<void> {
 
   // Validate platform
   if (!VALID_PLATFORMS.includes(platform)) {
-    console.error(chalk.red(`Error: Invalid platform "${platform}". Valid options are: ${VALID_PLATFORMS.join(', ')}`));
+    console.error(
+      chalk.red(
+        `Error: Invalid platform "${platform}". Valid options are: ${VALID_PLATFORMS.join(', ')}`
+      )
+    );
     process.exit(1);
   }
 
   // Validate output format
   if (output && !VALID_OUTPUT_FORMATS.includes(output)) {
-    console.error(chalk.red(`Error: Invalid output format "${output}". Valid options are: ${VALID_OUTPUT_FORMATS.join(', ')}`));
+    console.error(
+      chalk.red(
+        `Error: Invalid output format "${output}". Valid options are: ${VALID_OUTPUT_FORMATS.join(
+          ', '
+        )}`
+      )
+    );
     process.exit(1);
   }
 
   if (output !== 'json') {
     const platformDesc = platform === 'all' ? 'each platform' : platform;
-    console.log(chalk.blue(`Fetching latest ${limit} app build run${limit > 1 ? 's' : ''} for ${platformDesc}...\n`));
+    console.log(
+      chalk.blue(
+        `Fetching latest ${limit} app build run${limit > 1 ? 's' : ''} for ${platformDesc}...\n`
+      )
+    );
   }
 
   try {
@@ -68,8 +82,8 @@ export async function getAppRuns(options: GetAppRunsOptions): Promise<void> {
 
     // Simple output - just platform name and run URL
     if (output === 'simple') {
-      runs.forEach((workflowRuns) => {
-        workflowRuns.runs.forEach((run) => {
+      runs.forEach(workflowRuns => {
+        workflowRuns.runs.forEach(run => {
           console.log(`${workflowRuns.workflowName}: ${run.url}`);
         });
       });
@@ -86,15 +100,29 @@ export async function getAppRuns(options: GetAppRunsOptions): Promise<void> {
       console.log(chalk.dim('─'.repeat(60)));
 
       workflowRuns.runs.forEach((run, runIndex) => {
-        const statusIcon = run.status === 'completed'
-          ? (run.conclusion === 'success' ? '✅' : run.conclusion === 'failure' ? '❌' : '⚠️')
-          : '🔄';
+        const statusIcon =
+          run.status === 'completed'
+            ? run.conclusion === 'success'
+              ? '✅'
+              : run.conclusion === 'failure'
+              ? '❌'
+              : '⚠️'
+            : '🔄';
 
-        const statusColor = run.status === 'completed'
-          ? (run.conclusion === 'success' ? chalk.green : run.conclusion === 'failure' ? chalk.red : chalk.yellow)
-          : chalk.blue;
+        const statusColor =
+          run.status === 'completed'
+            ? run.conclusion === 'success'
+              ? chalk.green
+              : run.conclusion === 'failure'
+              ? chalk.red
+              : chalk.yellow
+            : chalk.blue;
 
-        console.log(`\n${runIndex + 1}. ${statusIcon} ${statusColor(run.status.toUpperCase())}${run.conclusion ? ` (${run.conclusion})` : ''}`);
+        console.log(
+          `\n${runIndex + 1}. ${statusIcon} ${statusColor(run.status.toUpperCase())}${
+            run.conclusion ? ` (${run.conclusion})` : ''
+          }`
+        );
         console.log(chalk.dim(`   Run ID: ${run.id}`));
         console.log(chalk.dim(`   Branch: ${run.headBranch}`));
         console.log(chalk.dim(`   Commit: ${run.headSha.substring(0, 7)}`));
@@ -132,5 +160,5 @@ function formatBytes(bytes: number): string {
   const k = 1024;
   const sizes = ['Bytes', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+  return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
 }

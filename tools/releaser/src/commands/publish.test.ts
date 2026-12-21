@@ -20,7 +20,11 @@ import { evaluateReleaseTag, TagVerification } from '../utils/github.js';
 import { shouldStopPublishing } from './publish.js';
 
 function stops(verification: TagVerification | null, allowUnsigned: boolean): boolean {
-  return shouldStopPublishing(verification, evaluateReleaseTag('1.0.0', verification, false), allowUnsigned);
+  return shouldStopPublishing(
+    verification,
+    evaluateReleaseTag('1.0.0', verification, false),
+    allowUnsigned
+  );
 }
 
 describe('shouldStopPublishing', () => {

@@ -35,7 +35,7 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise
   try {
     const response = await fetch(url, {
       ...options,
-      signal: controller.signal
+      signal: controller.signal,
     });
     clearTimeout(timeoutId);
     return response;
@@ -70,12 +70,14 @@ export function getOctokit(): Octokit {
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
     console.error(chalk.red('Error: GITHUB_TOKEN environment variable is not set'));
-    console.error('Please set the GITHUB_TOKEN environment variable with a GitHub personal access token');
+    console.error(
+      'Please set the GITHUB_TOKEN environment variable with a GitHub personal access token'
+    );
     process.exit(1);
   }
 
   return new Octokit({
-    auth: token
+    auth: token,
   });
 }
 
@@ -83,7 +85,7 @@ export async function getRelease(version: string): Promise<GitHubRelease | null>
   const octokit = getOctokit();
   const { data: releases } = await octokit.repos.listReleases({
     owner: OWNER,
-    repo: REPO
+    repo: REPO,
   });
 
   // First try to find by tag name (v{version})
@@ -120,7 +122,7 @@ export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Pro
     `headlamp_${releaseVersion}-1_amd64.deb`,
     `checksums.txt`,
     `checksums.txt.sigstore.json`,
-    `headlamp-${releaseVersion}.intoto.jsonl`
+    `headlamp-${releaseVersion}.intoto.jsonl`,
   ];
 
   // Optional assets: known/expected but not required for a release to be considered ready.
@@ -128,7 +130,7 @@ export async function checkArtifactsForRelease(releaseDraft: GitHubRelease): Pro
   // don't yet require it for every release, so it's tracked here instead of requiredAssets.
   const optionalAssets = [
     `Headlamp-${releaseVersion}-win-x64.msi`,
-    `Headlamp-${releaseVersion}-win-arm64.msi`
+    `Headlamp-${releaseVersion}-win-arm64.msi`,
   ];
 
   const assets = releaseDraft.assets || [];
@@ -186,7 +188,7 @@ export async function publishDraftRelease(releaseId: number): Promise<void> {
     owner: OWNER,
     repo: REPO,
     release_id: releaseId,
-    draft: false
+    draft: false,
   });
 }
 
@@ -205,7 +207,7 @@ export async function associateTagWithRelease(releaseId: number, version: string
       owner: OWNER,
       repo: REPO,
       release_id: releaseId,
-      tag_name: tagName
+      tag_name: tagName,
     });
   } catch (error) {
     console.error(chalk.red(`Error associating tag ${tagName} with release:`));
@@ -237,7 +239,10 @@ export function compareAsset(local: Buffer, attached: Buffer | null): AssetCheck
  * @param release The release to download the asset from
  * @param name The name of the asset
  */
-export async function downloadReleaseAsset(release: GitHubRelease, name: string): Promise<Buffer | null> {
+export async function downloadReleaseAsset(
+  release: GitHubRelease,
+  name: string
+): Promise<Buffer | null> {
   const asset = release.assets.find(a => a.name === name);
   if (!asset) {
     return null;
@@ -248,7 +253,7 @@ export async function downloadReleaseAsset(release: GitHubRelease, name: string)
     owner: OWNER,
     repo: REPO,
     asset_id: asset.id,
-    headers: { accept: 'application/octet-stream' }
+    headers: { accept: 'application/octet-stream' },
   });
   return Buffer.from(data as unknown as ArrayBuffer);
 }
@@ -279,7 +284,7 @@ export async function getTagVerification(version: string): Promise<TagVerificati
     ({ data: ref } = await octokit.git.getRef({
       owner: OWNER,
       repo: REPO,
-      ref: `tags/v${version}`
+      ref: `tags/v${version}`,
     }));
   } catch (error) {
     if ((error as { status?: number }).status === 404) {
@@ -295,12 +300,12 @@ export async function getTagVerification(version: string): Promise<TagVerificati
   const { data: tag } = await octokit.git.getTag({
     owner: OWNER,
     repo: REPO,
-    tag_sha: ref.object.sha
+    tag_sha: ref.object.sha,
   });
 
   return {
     verified: Boolean(tag.verification?.verified),
-    reason: tag.verification?.reason ?? 'unknown'
+    reason: tag.verification?.reason ?? 'unknown',
   };
 }
 
@@ -331,7 +336,12 @@ export interface ReleaseTagCheck {
  * including ones GitHub adds later, is treated as an error.
  * See https://docs.github.com/en/rest/git/tags
  */
-const UNATTRIBUTED_SIGNATURE_REASONS = new Set(['unknown_key', 'no_user', 'unverified_email', 'bad_email']);
+const UNATTRIBUTED_SIGNATURE_REASONS = new Set([
+  'unknown_key',
+  'no_user',
+  'unverified_email',
+  'bad_email',
+]);
 
 /**
  * Reasons GitHub reports when it couldn't check the signature, or its
@@ -341,7 +351,7 @@ const TRANSIENT_VERIFICATION_REASONS = new Set([
   'gpgverify_error',
   'gpgverify_unavailable',
   'ocsp_pending',
-  'ocsp_error'
+  'ocsp_error',
 ]);
 
 export function evaluateReleaseTag(
@@ -352,7 +362,10 @@ export function evaluateReleaseTag(
   const tag = `v${version}`;
   if (!verification) {
     return isDraft
-      ? { level: 'info', message: `Tag ${tag} has not been pushed yet. Run this check again after pushing it.` }
+      ? {
+          level: 'info',
+          message: `Tag ${tag} has not been pushed yet. Run this check again after pushing it.`,
+        }
       : { level: 'error', message: `Tag ${tag} was not found on GitHub.` };
   }
   if (verification.verified) {
@@ -361,7 +374,7 @@ export function evaluateReleaseTag(
   if (verification.reason === 'lightweight' || verification.reason === 'unsigned') {
     return {
       level: 'error',
-      message: `Tag ${tag} is not signed (${verification.reason}). Release tags must be signed, see the release guide.`
+      message: `Tag ${tag} is not signed (${verification.reason}). Release tags must be signed, see the release guide.`,
     };
   }
   if (TRANSIENT_VERIFICATION_REASONS.has(verification.reason)) {
@@ -369,7 +382,7 @@ export function evaluateReleaseTag(
       level: 'warn',
       message:
         `GitHub could not verify the signature of tag ${tag} right now (reason: ${verification.reason}). ` +
-        `Run this check again later.`
+        `Run this check again later.`,
     };
   }
   if (UNATTRIBUTED_SIGNATURE_REASONS.has(verification.reason)) {
@@ -378,12 +391,12 @@ export function evaluateReleaseTag(
       message:
         `Tag ${tag} is signed, but GitHub does not show it as verified (reason: ${verification.reason}). ` +
         `Add the signing key to the tagger's GitHub account as a signing key: ` +
-        `https://docs.github.com/en/authentication/managing-commit-signature-verification`
+        `https://docs.github.com/en/authentication/managing-commit-signature-verification`,
     };
   }
   return {
     level: 'error',
-    message: `Tag ${tag} has a signature that GitHub could not verify (reason: ${verification.reason}). Re-sign the tag.`
+    message: `Tag ${tag} has a signature that GitHub could not verify (reason: ${verification.reason}). Re-sign the tag.`,
   };
 }
 
@@ -399,7 +412,7 @@ export async function checkContainerImage(version: string): Promise<boolean> {
       const { data: packageInfo } = await octokit.rest.packages.getPackageForOrganization({
         package_type: 'container',
         package_name: 'headlamp',
-        org: 'headlamp-k8s'
+        org: 'headlamp-k8s',
       });
 
       // If we can get package info, try to list all versions with pagination
@@ -407,18 +420,22 @@ export async function checkContainerImage(version: string): Promise<boolean> {
       const perPage = 100;
       let foundVersion = false;
 
-      while (page <= MAX_PAGES_TO_CHECK && !foundVersion) { // Limit to MAX_PAGES_TO_CHECK pages to avoid infinite loops
+      while (page <= MAX_PAGES_TO_CHECK && !foundVersion) {
+        // Limit to MAX_PAGES_TO_CHECK pages to avoid infinite loops
         try {
-          const { data: versions } = await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-            package_type: 'container',
-            package_name: 'headlamp',
-            org: 'headlamp-k8s',
-            page: page,
-            per_page: perPage,
-            state: 'active'
-          });
+          const { data: versions } =
+            await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
+              package_type: 'container',
+              package_name: 'headlamp',
+              org: 'headlamp-k8s',
+              page: page,
+              per_page: perPage,
+              state: 'active',
+            });
 
-          console.log(chalk.blue(`   Checking page ${page}: found ${versions.length} package versions`));
+          console.log(
+            chalk.blue(`   Checking page ${page}: found ${versions.length} package versions`)
+          );
 
           for (const pkg of versions) {
             const tags = pkg.metadata?.container?.tags || [];
@@ -434,23 +451,30 @@ export async function checkContainerImage(version: string): Promise<boolean> {
           }
           page++;
         } catch (pageError: any) {
-          console.log(chalk.yellow(`   Note: Error fetching page ${page}: ${pageError?.message || pageError}`));
+          console.log(
+            chalk.yellow(`   Note: Error fetching page ${page}: ${pageError?.message || pageError}`)
+          );
           break;
         }
       }
     } catch (packageError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch package info: ${packageError?.message || packageError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch package info: ${packageError?.message || packageError}`
+        )
+      );
     }
 
     // Final fallback: try a different API endpoint to get specific version
     try {
       // Try to list all versions without pagination limits
-      const { data: allVersions } = await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-        package_type: 'container',
-        package_name: 'headlamp',
-        org: 'headlamp-k8s',
-        per_page: 100
-      });
+      const { data: allVersions } =
+        await octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
+          package_type: 'container',
+          package_name: 'headlamp',
+          org: 'headlamp-k8s',
+          per_page: 100,
+        });
 
       console.log(chalk.blue(`   Total package versions found: ${allVersions.length}`));
 
@@ -465,16 +489,24 @@ export async function checkContainerImage(version: string): Promise<boolean> {
         }
       }
     } catch (fallbackError: any) {
-      console.log(chalk.yellow(`   Note: Fallback search failed: ${fallbackError?.message || fallbackError}`));
+      console.log(
+        chalk.yellow(`   Note: Fallback search failed: ${fallbackError?.message || fallbackError}`)
+      );
     }
 
     // Manual check suggestion
-    console.log(chalk.yellow(`   Note: Container package v${version} not found via API - check manually at:`));
-    console.log(chalk.yellow(`   https://github.com/orgs/headlamp-k8s/packages/container/headlamp`));
+    console.log(
+      chalk.yellow(`   Note: Container package v${version} not found via API - check manually at:`)
+    );
+    console.log(
+      chalk.yellow(`   https://github.com/orgs/headlamp-k8s/packages/container/headlamp`)
+    );
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify container image: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify container image: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -490,7 +522,7 @@ export async function checkHomebrewFormula(version: string): Promise<boolean> {
     const { data: formulaFile } = await octokit.repos.getContent({
       owner: 'Homebrew',
       repo: 'homebrew-cask',
-      path: 'Casks/h/headlamp.rb'
+      path: 'Casks/h/headlamp.rb',
     });
 
     if ('content' in formulaFile) {
@@ -518,10 +550,18 @@ export async function checkHomebrewFormula(version: string): Promise<boolean> {
           console.log(chalk.blue(`   Homebrew formula version: ${cleanFormulaVersion}`));
           return true;
         } else if (semver.gt(cleanFormulaVersion, cleanTargetVersion)) {
-          console.log(chalk.blue(`   Homebrew formula version: ${cleanFormulaVersion} (newer than ${cleanTargetVersion})`));
+          console.log(
+            chalk.blue(
+              `   Homebrew formula version: ${cleanFormulaVersion} (newer than ${cleanTargetVersion})`
+            )
+          );
           return true;
         } else {
-          console.log(chalk.yellow(`   Homebrew formula version: ${cleanFormulaVersion} (older than ${cleanTargetVersion})`));
+          console.log(
+            chalk.yellow(
+              `   Homebrew formula version: ${cleanFormulaVersion} (older than ${cleanTargetVersion})`
+            )
+          );
           return false;
         }
       } else {
@@ -532,7 +572,9 @@ export async function checkHomebrewFormula(version: string): Promise<boolean> {
 
     return false;
   } catch (error) {
-    console.log(chalk.yellow(`   Note: Unable to verify Homebrew formula (repository may not be accessible)`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify Homebrew formula (repository may not be accessible)`)
+    );
     return false;
   }
 }
@@ -553,20 +595,22 @@ export async function checkWingetPackage(version: string): Promise<boolean> {
     try {
       const response = await fetchWithTimeout(url, {
         headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'headlamp-releaser'
-        }
+          Accept: 'application/vnd.github.v3+json',
+          'User-Agent': 'headlamp-releaser',
+        },
       });
 
       if (response.ok) {
         const contents = await response.json();
         if (Array.isArray(contents) && contents.length > 0) {
           // Found version directory, check for manifest files
-          const hasYamlFiles = contents.some((file: any) =>
-            file.name.endsWith('.yaml') || file.name.endsWith('.yml')
+          const hasYamlFiles = contents.some(
+            (file: any) => file.name.endsWith('.yaml') || file.name.endsWith('.yml')
           );
           if (hasYamlFiles) {
-            console.log(chalk.blue(`   Winget manifest directory found with ${contents.length} files`));
+            console.log(
+              chalk.blue(`   Winget manifest directory found with ${contents.length} files`)
+            );
             return true;
           }
         }
@@ -577,12 +621,18 @@ export async function checkWingetPackage(version: string): Promise<boolean> {
         console.log(chalk.yellow(`   Winget check returned status: ${response.status}`));
       }
     } catch (fetchError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch winget manifest: ${fetchError?.message || fetchError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch winget manifest: ${fetchError?.message || fetchError}`
+        )
+      );
     }
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify Winget package: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify Winget package: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -600,9 +650,9 @@ export async function checkChocolateyPackage(version: string): Promise<boolean> 
     try {
       const response = await fetchWithTimeout(url, {
         headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'headlamp-releaser'
-        }
+          Accept: 'application/json',
+          'User-Agent': 'headlamp-releaser',
+        },
       });
 
       if (response.ok) {
@@ -612,22 +662,28 @@ export async function checkChocolateyPackage(version: string): Promise<boolean> 
           console.log(chalk.blue(`   Found ${packages.length} Chocolatey package versions`));
 
           // Look for our specific version
-          const matchingPackage = packages.find((pkg: any) =>
-            pkg.Version === targetVersion || pkg.NormalizedVersion === targetVersion
+          const matchingPackage = packages.find(
+            (pkg: any) => pkg.Version === targetVersion || pkg.NormalizedVersion === targetVersion
           );
 
           if (matchingPackage) {
-            console.log(chalk.blue(`   Chocolatey package version found: ${matchingPackage.Version}`));
+            console.log(
+              chalk.blue(`   Chocolatey package version found: ${matchingPackage.Version}`)
+            );
             return true;
           }
 
           // Show available versions for debugging (first 5)
-          const availableVersions = packages
-            .map((pkg: any) => pkg.Version)
-            .slice(0, 5);
+          const availableVersions = packages.map((pkg: any) => pkg.Version).slice(0, 5);
 
           if (availableVersions.length > 0) {
-            console.log(chalk.blue(`   Available Chocolatey versions: ${availableVersions.join(', ')}${packages.length > 5 ? '...' : ''}`));
+            console.log(
+              chalk.blue(
+                `   Available Chocolatey versions: ${availableVersions.join(', ')}${
+                  packages.length > 5 ? '...' : ''
+                }`
+              )
+            );
           }
 
           return false;
@@ -638,12 +694,18 @@ export async function checkChocolateyPackage(version: string): Promise<boolean> 
         console.log(chalk.yellow(`   Chocolatey check returned status: ${response.status}`));
       }
     } catch (fetchError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch Chocolatey package info: ${fetchError?.message || fetchError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch Chocolatey package info: ${fetchError?.message || fetchError}`
+        )
+      );
     }
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify Chocolatey package: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify Chocolatey package: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -655,14 +717,15 @@ export async function checkFlatpakPackage(version: string): Promise<boolean> {
   try {
     // Check the Flathub repository for Headlamp package
     const targetVersion = version.replace(/^v/, ''); // Remove 'v' prefix if present
-    const url = 'https://api.github.com/repos/flathub/io.kinvolk.Headlamp/contents/headlamp-source.json';
+    const url =
+      'https://api.github.com/repos/flathub/io.kinvolk.Headlamp/contents/headlamp-source.json';
 
     try {
       const response = await fetchWithTimeout(url, {
         headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'headlamp-releaser'
-        }
+          Accept: 'application/vnd.github.v3+json',
+          'User-Agent': 'headlamp-releaser',
+        },
       });
 
       if (response.ok) {
@@ -677,7 +740,9 @@ export async function checkFlatpakPackage(version: string): Promise<boolean> {
             for (const source of sourceConfig) {
               if (source.url && typeof source.url === 'string') {
                 // Extract version from URL like: /download/v0.33.0/Headlamp-0.33.0-linux-x64.tar.gz
-                const versionMatch = source.url.match(/\/download\/v([0-9]+\.[0-9]+\.[0-9]+(?:-[^\/]+)?)\/Headlamp-\1-/);
+                const versionMatch = source.url.match(
+                  /\/download\/v([0-9]+\.[0-9]+\.[0-9]+(?:-[^\/]+)?)\/Headlamp-\1-/
+                );
                 if (versionMatch) {
                   const packageVersion = versionMatch[1];
                   console.log(chalk.blue(`   Flatpak package version: ${packageVersion}`));
@@ -691,7 +756,11 @@ export async function checkFlatpakPackage(version: string): Promise<boolean> {
                   try {
                     if (semver.gte(packageVersion, targetVersion)) {
                       if (semver.gt(packageVersion, targetVersion)) {
-                        console.log(chalk.blue(`   Flatpak has newer version: ${packageVersion} (target: ${targetVersion})`));
+                        console.log(
+                          chalk.blue(
+                            `   Flatpak has newer version: ${packageVersion} (target: ${targetVersion})`
+                          )
+                        );
                       }
                       return true;
                     }
@@ -703,7 +772,9 @@ export async function checkFlatpakPackage(version: string): Promise<boolean> {
             }
           }
 
-          console.log(chalk.yellow(`   Flatpak version ${targetVersion} not found in source configuration`));
+          console.log(
+            chalk.yellow(`   Flatpak version ${targetVersion} not found in source configuration`)
+          );
         }
       } else if (response.status === 404) {
         console.log(chalk.blue(`   Flatpak source configuration not found (404)`));
@@ -711,12 +782,20 @@ export async function checkFlatpakPackage(version: string): Promise<boolean> {
         console.log(chalk.yellow(`   Flatpak check returned status: ${response.status}`));
       }
     } catch (fetchError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch Flatpak source configuration: ${fetchError?.message || fetchError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch Flatpak source configuration: ${
+            fetchError?.message || fetchError
+          }`
+        )
+      );
     }
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify Flatpak package: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify Flatpak package: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -728,13 +807,14 @@ export async function checkHelmChart(version: string): Promise<boolean> {
   try {
     // Check the Helm chart in the main repository
     const targetVersion = version.replace(/^v/, ''); // Remove 'v' prefix if present
-    const url = 'https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/charts/headlamp/Chart.yaml';
+    const url =
+      'https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/charts/headlamp/Chart.yaml';
 
     try {
       const response = await fetchWithTimeout(url, {
         headers: {
-          'User-Agent': 'headlamp-releaser'
-        }
+          'User-Agent': 'headlamp-releaser',
+        },
       });
 
       if (response.ok) {
@@ -761,7 +841,11 @@ export async function checkHelmChart(version: string): Promise<boolean> {
           try {
             if (semver.gte(appVersion, targetVersion)) {
               if (semver.gt(appVersion, targetVersion)) {
-                console.log(chalk.blue(`   Helm chart has newer appVersion: ${appVersion} (target: ${targetVersion})`));
+                console.log(
+                  chalk.blue(
+                    `   Helm chart has newer appVersion: ${appVersion} (target: ${targetVersion})`
+                  )
+                );
               }
               if (chartVersionMatch) {
                 const chartVersion = chartVersionMatch[1].trim().replace(/['"]/g, '');
@@ -769,7 +853,11 @@ export async function checkHelmChart(version: string): Promise<boolean> {
               }
               return true;
             } else {
-              console.log(chalk.yellow(`   Helm chart appVersion ${appVersion} is older than target ${targetVersion}`));
+              console.log(
+                chalk.yellow(
+                  `   Helm chart appVersion ${appVersion} is older than target ${targetVersion}`
+                )
+              );
               return false;
             }
           } catch (semverError) {
@@ -786,7 +874,11 @@ export async function checkHelmChart(version: string): Promise<boolean> {
         console.log(chalk.yellow(`   Helm chart check returned status: ${response.status}`));
       }
     } catch (fetchError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch Helm Chart.yaml: ${fetchError?.message || fetchError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch Helm Chart.yaml: ${fetchError?.message || fetchError}`
+        )
+      );
     }
 
     return false;
@@ -803,13 +895,14 @@ export async function checkMinikubeAddon(version: string): Promise<boolean> {
   try {
     // Check the minikube addons.go file for Headlamp addon image version
     const targetVersion = version.replace(/^v/, ''); // Remove 'v' prefix if present
-    const url = 'https://raw.githubusercontent.com/kubernetes/minikube/master/pkg/minikube/assets/addons.go';
+    const url =
+      'https://raw.githubusercontent.com/kubernetes/minikube/master/pkg/minikube/assets/addons.go';
 
     try {
       const response = await fetchWithTimeout(url, {
         headers: {
-          'User-Agent': 'headlamp-releaser'
-        }
+          'User-Agent': 'headlamp-releaser',
+        },
       });
 
       if (response.ok) {
@@ -817,7 +910,9 @@ export async function checkMinikubeAddon(version: string): Promise<boolean> {
 
         // Look for the headlamp addon definition and extract the image version
         // Pattern: "headlamp-k8s/headlamp:v0.28.0@sha256:..."
-        const headlampAddonMatch = content.match(/"headlamp-k8s\/headlamp:v([0-9]+\.[0-9]+\.[0-9]+(?:-[^"@]+)?)(?:@[^"]+)?"/);
+        const headlampAddonMatch = content.match(
+          /"headlamp-k8s\/headlamp:v([0-9]+\.[0-9]+\.[0-9]+(?:-[^"@]+)?)(?:@[^"]+)?"/
+        );
 
         if (headlampAddonMatch) {
           const addonVersion = headlampAddonMatch[1];
@@ -832,11 +927,19 @@ export async function checkMinikubeAddon(version: string): Promise<boolean> {
           try {
             if (semver.gte(addonVersion, targetVersion)) {
               if (semver.gt(addonVersion, targetVersion)) {
-                console.log(chalk.blue(`   Minikube addon has newer version: ${addonVersion} (target: ${targetVersion})`));
+                console.log(
+                  chalk.blue(
+                    `   Minikube addon has newer version: ${addonVersion} (target: ${targetVersion})`
+                  )
+                );
               }
               return true;
             } else {
-              console.log(chalk.yellow(`   Minikube addon version ${addonVersion} is older than target ${targetVersion}`));
+              console.log(
+                chalk.yellow(
+                  `   Minikube addon version ${addonVersion} is older than target ${targetVersion}`
+                )
+              );
               return false;
             }
           } catch (semverError) {
@@ -853,12 +956,18 @@ export async function checkMinikubeAddon(version: string): Promise<boolean> {
         console.log(chalk.yellow(`   Minikube addon check returned status: ${response.status}`));
       }
     } catch (fetchError: any) {
-      console.log(chalk.yellow(`   Note: Unable to fetch minikube addons.go: ${fetchError?.message || fetchError}`));
+      console.log(
+        chalk.yellow(
+          `   Note: Unable to fetch minikube addons.go: ${fetchError?.message || fetchError}`
+        )
+      );
     }
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify minikube addon: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify minikube addon: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -871,7 +980,9 @@ export async function checkDockerExtension(version: string): Promise<boolean> {
     const targetVersion = version.replace(/^v/, '');
 
     // DockerHub API endpoint for headlamp/headlamp-docker-extension
-    const response = await fetchWithTimeout('https://hub.docker.com/v2/repositories/headlamp/headlamp-docker-extension/tags/?page_size=100');
+    const response = await fetchWithTimeout(
+      'https://hub.docker.com/v2/repositories/headlamp/headlamp-docker-extension/tags/?page_size=100'
+    );
 
     if (response.ok) {
       const data = await response.json();
@@ -880,9 +991,7 @@ export async function checkDockerExtension(version: string): Promise<boolean> {
       if (data.results && Array.isArray(data.results)) {
         // Look for tags that exactly match our version
         const versionTags = [`v${targetVersion}`, targetVersion];
-        const matchingTag = data.results.find((tag: any) =>
-          versionTags.includes(tag.name)
-        );
+        const matchingTag = data.results.find((tag: any) => versionTags.includes(tag.name));
 
         if (matchingTag) {
           console.log(chalk.blue(`   Docker extension tag found: ${matchingTag.name}`));
@@ -891,7 +1000,11 @@ export async function checkDockerExtension(version: string): Promise<boolean> {
           // Check if latest tag exists, but don't assume it's the right version
           const latestTag = data.results.find((tag: any) => tag.name === 'latest');
           if (latestTag) {
-            console.log(chalk.blue(`   Docker extension has 'latest' tag but no specific v${targetVersion} tag`));
+            console.log(
+              chalk.blue(
+                `   Docker extension has 'latest' tag but no specific v${targetVersion} tag`
+              )
+            );
           } else {
             console.log(chalk.blue(`   No Docker extension tags found for v${targetVersion}`));
           }
@@ -904,7 +1017,9 @@ export async function checkDockerExtension(version: string): Promise<boolean> {
 
     return false;
   } catch (error: any) {
-    console.log(chalk.yellow(`   Note: Unable to verify Docker extension: ${error?.message || error}`));
+    console.log(
+      chalk.yellow(`   Note: Unable to verify Docker extension: ${error?.message || error}`)
+    );
     return false;
   }
 }
@@ -929,14 +1044,62 @@ interface ExtendedAssetsStatus {
 
 // Asset configuration
 const EXTENDED_ASSETS = [
-  { key: 'containerImage', name: 'Container image', description: 'GitHub Container Registry (ghcr.io)', checkFn: checkContainerImage, isCore: true },
-  { key: 'homebrew', name: 'Homebrew formula', description: 'Homebrew/homebrew-cask', checkFn: checkHomebrewFormula, isCore: true },
-  { key: 'winget', name: 'Winget package', description: 'microsoft/winget-pkgs', checkFn: checkWingetPackage, isCore: true },
-  { key: 'chocolatey', name: 'Chocolatey package', description: 'community.chocolatey.org', checkFn: checkChocolateyPackage, isCore: true },
-  { key: 'flatpak', name: 'Flatpak package', description: 'flathub/io.kinvolk.Headlamp', checkFn: checkFlatpakPackage, isCore: true },
-  { key: 'dockerExtension', name: 'Docker extension', description: 'headlamp/headlamp-docker-extension', checkFn: checkDockerExtension, isCore: true },
-  { key: 'helm', name: 'Helm chart', description: 'kubernetes-sigs/headlamp/charts/headlamp', checkFn: checkHelmChart, isCore: false },
-  { key: 'minikube', name: 'Minikube addon', description: 'kubernetes/minikube/pkg/minikube/assets', checkFn: checkMinikubeAddon, isCore: false },
+  {
+    key: 'containerImage',
+    name: 'Container image',
+    description: 'GitHub Container Registry (ghcr.io)',
+    checkFn: checkContainerImage,
+    isCore: true,
+  },
+  {
+    key: 'homebrew',
+    name: 'Homebrew formula',
+    description: 'Homebrew/homebrew-cask',
+    checkFn: checkHomebrewFormula,
+    isCore: true,
+  },
+  {
+    key: 'winget',
+    name: 'Winget package',
+    description: 'microsoft/winget-pkgs',
+    checkFn: checkWingetPackage,
+    isCore: true,
+  },
+  {
+    key: 'chocolatey',
+    name: 'Chocolatey package',
+    description: 'community.chocolatey.org',
+    checkFn: checkChocolateyPackage,
+    isCore: true,
+  },
+  {
+    key: 'flatpak',
+    name: 'Flatpak package',
+    description: 'flathub/io.kinvolk.Headlamp',
+    checkFn: checkFlatpakPackage,
+    isCore: true,
+  },
+  {
+    key: 'dockerExtension',
+    name: 'Docker extension',
+    description: 'headlamp/headlamp-docker-extension',
+    checkFn: checkDockerExtension,
+    isCore: true,
+  },
+  {
+    key: 'helm',
+    name: 'Helm chart',
+    description: 'kubernetes-sigs/headlamp/charts/headlamp',
+    checkFn: checkHelmChart,
+    isCore: false,
+  },
+  {
+    key: 'minikube',
+    name: 'Minikube addon',
+    description: 'kubernetes/minikube/pkg/minikube/assets',
+    checkFn: checkMinikubeAddon,
+    isCore: false,
+  },
 ] as const;
 
 /**
@@ -953,11 +1116,11 @@ export async function checkExtendedAssets(version: string): Promise<ExtendedAsse
   const results = {} as ExtendedAssetsStatus;
 
   // Check all assets in parallel
-  const checks = EXTENDED_ASSETS.map(async (asset) => {
+  const checks = EXTENDED_ASSETS.map(async asset => {
     const available = await asset.checkFn(version);
     results[asset.key as keyof ExtendedAssetsStatus] = {
       available,
-      displayName: asset.name
+      displayName: asset.name,
     };
   });
 
@@ -994,7 +1157,7 @@ async function getHomebrewVersion(): Promise<string | undefined> {
     const { data: formulaFile } = await octokit.repos.getContent({
       owner: 'Homebrew',
       repo: 'homebrew-cask',
-      path: 'Casks/h/headlamp.rb'
+      path: 'Casks/h/headlamp.rb',
     });
 
     if ('content' in formulaFile) {
@@ -1017,7 +1180,11 @@ function displayExtendedAssetsResults(results: ExtendedAssetsStatus, version: st
   Object.entries(results).forEach(([key, result]) => {
     if (result.available) {
       if (key === 'homebrew' && result.isNewer) {
-        console.log(chalk.green(`↗️  ${result.displayName} updated for v${version} (v${result.version} available)`));
+        console.log(
+          chalk.green(
+            `↗️  ${result.displayName} updated for v${version} (v${result.version} available)`
+          )
+        );
       } else {
         console.log(chalk.green(`✅ ${result.displayName} found for v${version}`));
       }
@@ -1054,8 +1221,8 @@ export async function triggerBuildWorkflows(
       workflowId: 'app-artifacts-win.yml',
       inputs: {
         buildBranch: gitRef,
-        signBinaries: 'false'
-      }
+        signBinaries: 'false',
+      },
     });
   }
 
@@ -1065,8 +1232,8 @@ export async function triggerBuildWorkflows(
       workflowId: 'app-artifacts-mac.yml',
       inputs: {
         buildBranch: gitRef,
-        signBinaries: 'true'
-      }
+        signBinaries: 'true',
+      },
     });
   }
 
@@ -1075,8 +1242,8 @@ export async function triggerBuildWorkflows(
       name: 'Linux',
       workflowId: 'app-artifacts-linux.yml',
       inputs: {
-        buildBranch: gitRef
-      }
+        buildBranch: gitRef,
+      },
     });
   }
 
@@ -1094,7 +1261,7 @@ export async function triggerBuildWorkflows(
         repo: REPO,
         workflow_id: workflow.workflowId,
         ref: gitRef,
-        inputs: workflow.inputs
+        inputs: workflow.inputs,
       });
 
       // Poll for the workflow run to be created with retry mechanism
@@ -1112,7 +1279,7 @@ export async function triggerBuildWorkflows(
           owner: OWNER,
           repo: REPO,
           workflow_id: workflow.workflowId,
-          per_page: 5
+          per_page: 5,
         });
 
         // Find the most recent run (should be the one we just triggered)
@@ -1126,7 +1293,7 @@ export async function triggerBuildWorkflows(
         triggeredRuns.push({
           name: workflow.name,
           runId: latestRun.id,
-          url: latestRun.html_url
+          url: latestRun.html_url,
         });
         console.log(chalk.green(`  ✅ ${workflow.name} workflow triggered`));
         console.log(chalk.dim(`     Run ID: ${latestRun.id}`));
@@ -1185,21 +1352,21 @@ export async function getLatestAppRuns(
   if (platform === 'all' || platform === 'windows') {
     workflows.push({
       name: 'Windows',
-      workflowId: 'app-artifacts-win.yml'
+      workflowId: 'app-artifacts-win.yml',
     });
   }
 
   if (platform === 'all' || platform === 'mac') {
     workflows.push({
       name: 'Mac',
-      workflowId: 'app-artifacts-mac.yml'
+      workflowId: 'app-artifacts-mac.yml',
     });
   }
 
   if (platform === 'all' || platform === 'linux') {
     workflows.push({
       name: 'Linux',
-      workflowId: 'app-artifacts-linux.yml'
+      workflowId: 'app-artifacts-linux.yml',
     });
   }
 
@@ -1212,7 +1379,7 @@ export async function getLatestAppRuns(
         owner: OWNER,
         repo: REPO,
         workflow_id: workflow.workflowId,
-        per_page: limit
+        per_page: limit,
       });
 
       const runs = [];
@@ -1222,13 +1389,13 @@ export async function getLatestAppRuns(
         const { data: artifactsData } = await octokit.actions.listWorkflowRunArtifacts({
           owner: OWNER,
           repo: REPO,
-          run_id: run.id
+          run_id: run.id,
         });
 
         const artifacts = artifactsData.artifacts.map(artifact => ({
           name: artifact.name,
           size: artifact.size_in_bytes,
-          downloadUrl: `https://github.com/${OWNER}/${REPO}/actions/runs/${run.id}/artifacts/${artifact.id}`
+          downloadUrl: `https://github.com/${OWNER}/${REPO}/actions/runs/${run.id}/artifacts/${artifact.id}`,
         }));
 
         runs.push({
@@ -1239,13 +1406,13 @@ export async function getLatestAppRuns(
           headSha: run.head_sha,
           createdAt: run.created_at,
           url: run.html_url,
-          artifacts
+          artifacts,
         });
       }
 
       results.push({
         workflowName: workflow.name,
-        runs
+        runs,
       });
     } catch (error: any) {
       console.error(chalk.red(`Failed to fetch runs for ${workflow.name}:`));

@@ -28,7 +28,11 @@ export function sanitizeVersion(version: string): string {
   const trimmed = version.trim();
   if (/^[vV]/.test(trimmed)) {
     const sanitized = trimmed.substring(1);
-    console.log(chalk.yellow(`Warning: Version "${version}" contains a leading 'v' prefix. The prefix has been removed.`));
+    console.log(
+      chalk.yellow(
+        `Warning: Version "${version}" contains a leading 'v' prefix. The prefix has been removed.`
+      )
+    );
     console.log(chalk.yellow(`Using version "${sanitized}" instead.`));
     return sanitized;
   }

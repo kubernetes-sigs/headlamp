@@ -54,7 +54,13 @@ export function commitVersionChange(version: string): void {
   const packageJsonPath = path.join(repoRoot, 'app', 'package.json');
   const packageLockJsonPath = path.join(repoRoot, 'app', 'package-lock.json');
   const chartYamlPath = path.join(repoRoot, 'charts', 'headlamp', 'Chart.yaml');
-  const expectedTemplatesPath = path.join(repoRoot, 'charts', 'headlamp', 'tests', 'expected_templates');
+  const expectedTemplatesPath = path.join(
+    repoRoot,
+    'charts',
+    'headlamp',
+    'tests',
+    'expected_templates'
+  );
 
   try {
     execFileSync(

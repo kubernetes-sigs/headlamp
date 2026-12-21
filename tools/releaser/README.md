@@ -213,6 +213,11 @@ releaser security-check
 
 ## Development
 
+From `tools/releaser`, run `npm ci` to install the locked tools.
+Run `npm run format-check` to check source and tests with the repository's
+Prettier configuration, or `npm run format` to apply fixes. CI runs the
+same check before testing. Generated files in `dist/` are excluded.
+
 Source code is in `src/` and is organized as follows:
 
 - `src/index.ts` — CLI entry point and command definitions

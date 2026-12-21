@@ -48,7 +48,9 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
       console.log(chalk.green(`✅ Published release found for v${version}`));
       console.log(chalk.blue(`   Status: Published`));
       if (release.published_at) {
-        console.log(chalk.blue(`   Published at: ${new Date(release.published_at).toLocaleString()}`));
+        console.log(
+          chalk.blue(`   Published at: ${new Date(release.published_at).toLocaleString()}`)
+        );
       }
     }
 
@@ -60,7 +62,11 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     const artifactsComplete = await checkArtifactsForRelease(release);
 
     if (artifactsComplete) {
-      console.log(chalk.green('✅ All required artifacts (Mac, Linux, Windows, the checksums signature, and provenance) are present'));
+      console.log(
+        chalk.green(
+          '✅ All required artifacts (Mac, Linux, Windows, the checksums signature, and provenance) are present'
+        )
+      );
     } else {
       console.error(chalk.red('❌ Some required artifacts are missing from the release'));
     }
@@ -77,31 +83,42 @@ export async function checkRelease(releaseVersion: string): Promise<void> {
     if (release.draft) {
       console.log(chalk.green(`\nRelease draft for v${version} is ready to be published!`));
     } else {
-    // For published releases, also check extended assets
+      // For published releases, also check extended assets
       const extendedAssetsStatus = await checkExtendedAssets(version);
 
       console.log(chalk.green(`\nRelease v${version} is published and complete!`));
 
       if (extendedAssetsStatus) {
         // Get core and additional assets based on the new configuration
-        const coreAssets = ['containerImage', 'homebrew', 'winget', 'chocolatey', 'flatpak', 'dockerExtension'];
+        const coreAssets = [
+          'containerImage',
+          'homebrew',
+          'winget',
+          'chocolatey',
+          'flatpak',
+          'dockerExtension',
+        ];
         const additionalAssets = ['helm', 'minikube'];
 
-        const coreExtendedComplete = coreAssets.every(key =>
-          extendedAssetsStatus[key as keyof typeof extendedAssetsStatus]?.available
+        const coreExtendedComplete = coreAssets.every(
+          key => extendedAssetsStatus[key as keyof typeof extendedAssetsStatus]?.available
         );
 
-        const additionalAssetsComplete = additionalAssets.every(key =>
-          extendedAssetsStatus[key as keyof typeof extendedAssetsStatus]?.available
+        const additionalAssetsComplete = additionalAssets.every(
+          key => extendedAssetsStatus[key as keyof typeof extendedAssetsStatus]?.available
         );
 
         if (coreExtendedComplete && additionalAssetsComplete) {
           console.log(chalk.green('✅ All extended assets are available'));
         } else if (coreExtendedComplete) {
           console.log(chalk.green('✅ Core extended assets are available'));
-          console.log(chalk.yellow('ℹ️  Some additional assets (Helm/Minikube) may still be processing'));
+          console.log(
+            chalk.yellow('ℹ️  Some additional assets (Helm/Minikube) may still be processing')
+          );
         } else {
-          console.log(chalk.yellow('⚠️  Some extended assets may still be processing or unavailable'));
+          console.log(
+            chalk.yellow('⚠️  Some extended assets may still be processing or unavailable')
+          );
         }
       }
     }

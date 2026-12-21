@@ -33,7 +33,10 @@ interface PublishOptions {
   allowUnsigned?: boolean;
 }
 
-export async function publishRelease(releaseVersion: string, options: PublishOptions): Promise<void> {
+export async function publishRelease(
+  releaseVersion: string,
+  options: PublishOptions
+): Promise<void> {
   const version = sanitizeVersion(releaseVersion);
   if (!isValidVersion(version)) {
     console.error(chalk.red(`Error: Invalid semantic version format "${version}".`));
@@ -62,9 +65,11 @@ export async function publishRelease(releaseVersion: string, options: PublishOpt
         {
           type: 'confirm',
           name: 'confirmed',
-          message: chalk.yellow(`Are you sure you want to publish version ${version}? This action cannot be undone.`),
-          default: false
-        }
+          message: chalk.yellow(
+            `Are you sure you want to publish version ${version}? This action cannot be undone.`
+          ),
+          default: false,
+        },
       ]);
 
       if (!confirmed) {
@@ -146,7 +151,9 @@ async function checkPushedTag(version: string, allowUnsigned: boolean): Promise<
       verification = await getTagVerification(version);
     }
   } catch (error) {
-    console.warn(chalk.yellow(`Warning: Could not check the verification status of tag ${tag}: ${error}`));
+    console.warn(
+      chalk.yellow(`Warning: Could not check the verification status of tag ${tag}: ${error}`)
+    );
     return true;
   }
 
@@ -156,7 +163,9 @@ async function checkPushedTag(version: string, allowUnsigned: boolean): Promise<
     console.error(chalk.red(`Tag ${tag} was pushed to origin, but the release was NOT published.`));
     if (!verification) {
       console.error(
-        chalk.red(`Make sure 'origin' is kubernetes-sigs/headlamp, then run 'releaser publish ${version}' again.`)
+        chalk.red(
+          `Make sure 'origin' is kubernetes-sigs/headlamp, then run 'releaser publish ${version}' again.`
+        )
       );
     } else {
       console.error(

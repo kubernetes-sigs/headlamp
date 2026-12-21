@@ -30,7 +30,11 @@ export async function buildArtifacts(gitRef: string, options: BuildOptions): Pro
 
   // Validate platform
   if (!VALID_PLATFORMS.includes(platform)) {
-    console.error(chalk.red(`Error: Invalid platform "${platform}". Valid options are: ${VALID_PLATFORMS.join(', ')}`));
+    console.error(
+      chalk.red(
+        `Error: Invalid platform "${platform}". Valid options are: ${VALID_PLATFORMS.join(', ')}`
+      )
+    );
     process.exit(1);
   }
 
@@ -44,9 +48,11 @@ export async function buildArtifacts(gitRef: string, options: BuildOptions): Pro
         {
           type: 'confirm',
           name: 'confirmed',
-          message: chalk.yellow(`Are you sure you want to trigger build workflows for ${platform} using ref "${gitRef}"?`),
-          default: false
-        }
+          message: chalk.yellow(
+            `Are you sure you want to trigger build workflows for ${platform} using ref "${gitRef}"?`
+          ),
+          default: false,
+        },
       ]);
 
       if (!confirmed) {
