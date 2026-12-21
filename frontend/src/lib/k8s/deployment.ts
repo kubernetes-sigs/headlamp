@@ -185,6 +185,7 @@ class Deployment extends KubeObject<KubeDeployment> {
         delete template.metadata.labels['pod-template-hash'];
       }
       const patchOperations = [
+        { op: 'test' as const, path: '/metadata/uid', value: this.metadata.uid },
         {
           op: 'replace' as const,
           path: '/spec/template',

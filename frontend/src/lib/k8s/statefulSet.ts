@@ -203,6 +203,7 @@ class StatefulSet extends KubeObject<KubeStatefulSet> {
       }
 
       const patchOperations = [
+        { op: 'test' as const, path: '/metadata/uid', value: this.metadata.uid },
         {
           op: 'replace' as const,
           path: '/spec/template',
