@@ -140,6 +140,23 @@ so `checksums.txt` receives the trusted Sigstore identity.
 
 ### 9. Push the new tag
 
+**Release Charts** waits for a successful tag-triggered container build for
+the chart's `appVersion`. If `main` arrives first, the matching successful
+container workflow triggers another check. Before creating any chart tag,
+the workflow verifies the image signature against the app tag and commit.
+New charts stay in a GitHub draft until the archive, GPG `.prov`, Cosign
+bundle and build attestation have all been verified. If uploading stops,
+rerun **Release Charts** on the same commit. Do not publish the draft
+manually. The rerun can replace incomplete files in its own draft.
+
+After publication, rerun the same workflow on the same commit to repair
+missing signatures, the Pages index or OCI delivery. It uses the original
+archive and GPG provenance and refuses to overwrite conflicting digests.
+If a selected tag moves or a download differs from the archive verified
+by Cosign, delivery stops before updating Pages or GHCR.
+If a legacy public release lacks the archive or `.prov`, recover the original
+signed pair before retrying. Repackaging can change the digest.
+
 Go to the main branch and merge the rc-X.Y.Z in, then create a **signed** tag
 (notice the **v** before the version number). Use `releaser tag`, which signs
 the tag by default, or:
