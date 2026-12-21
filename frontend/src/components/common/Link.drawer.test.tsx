@@ -16,11 +16,13 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { useHistory, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { Activity } from '../activity/Activity';
 import Link from './Link';
+import DetailsDrawerRoute, { detailsDrawerSearch } from './Resource/DetailsDrawerRoute';
 
 // The resource shown by the drawer that is currently in front.
 function shownResource() {
@@ -47,9 +49,67 @@ describe('Link details drawer', () => {
     Activity.reset();
   });
 
+  it('reopens the shared drawer from the URL', () => {
+    const search = detailsDrawerSearch('?page=2', {
+      kind: 'Deployment',
+      cluster: 'sample',
+      metadata: { name: 'api', namespace: 'staging' },
+    });
+    render(
+      <TestContext
+        urlPrefix="/c/sample/deployments"
+        urlSearchParams={Object.fromEntries(new URLSearchParams(search))}
+      >
+        <DetailsDrawerRoute />
+      </TestContext>
+    );
+
+    expect(shownResource()).toMatchObject({
+      kind: 'Deployment',
+      cluster: 'sample',
+      metadata: { name: 'api', namespace: 'staging' },
+    });
+  });
+
+  it('preserves list parameters and restores the drawer with browser history', () => {
+    function Navigation() {
+      const history = useHistory();
+      const { search } = useLocation();
+      return (
+        <>
+          <button onClick={() => history.goBack()}>Back</button>
+          <button onClick={() => history.goForward()}>Forward</button>
+          <output aria-label="Current search">{search}</output>
+        </>
+      );
+    }
+
+    render(
+      <TestContext urlPrefix="/c/sample/deployments" urlSearchParams={{ page: '2' }}>
+        <DetailsDrawerRoute />
+        <Navigation />
+        <Link routeName="Deployment" params={{ name: 'api', namespace: 'staging' }}>
+          api
+        </Link>
+      </TestContext>
+    );
+
+    open('api');
+    expect(screen.getByLabelText('Current search')).toHaveTextContent('?page=2&details=');
+    expect(shownResource().metadata.name).toBe('api');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Current search')).toHaveTextContent(/^\?page=2$/);
+    expect(store.getState().activity.history).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+    expect(shownResource().metadata.name).toBe('api');
+  });
+
   it('opens a resource with the same name from another namespace', () => {
     render(
       <TestContext>
+        <DetailsDrawerRoute />
         <Link routeName="Deployment" params={{ name: 'api', namespace: 'staging' }}>
           staging api
         </Link>
@@ -74,6 +134,7 @@ describe('Link details drawer', () => {
     const params = { crName: 'flux-system', namespace: 'flux-system' };
     render(
       <TestContext>
+        <DetailsDrawerRoute />
         <Link
           routeName="customresource"
           params={{ ...params, crd: 'kustomizations.kustomize.toolkit.fluxcd.io' }}

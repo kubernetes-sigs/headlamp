@@ -46,6 +46,7 @@ import { ErrorPage, Loader } from '../common';
 import ActionsNotifier from '../common/ActionsNotifier';
 import AlertNotification from '../common/AlertNotification';
 import DetailsDrawer from '../common/Resource/DetailsDrawer';
+import DetailsDrawerRoute from '../common/Resource/DetailsDrawerRoute';
 import Sidebar, { NavigationTabs } from '../Sidebar';
 import AllowedNamespacesSelectorGate from './AllowedNamespacesSelectorGate';
 import ClusterLayout from './ClusterLayout';
@@ -365,6 +366,7 @@ export default function Layout({}: LayoutProps) {
                 </Container>
               </Box>
             </Main>
+            <DetailsDrawerRoute />
             <ActivitiesRenderer />
             <DetailsDrawer />
           </Box>

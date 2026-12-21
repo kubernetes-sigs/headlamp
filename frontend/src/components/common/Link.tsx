@@ -17,47 +17,17 @@
 import MuiLink from '@mui/material/Link';
 import { useQueryClient } from '@tanstack/react-query';
 import { parsePath } from 'history';
-import React, { useEffect, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import React from 'react';
+import { Link as RouterLink, useHistory } from 'react-router-dom';
 import { formatClusterPathParam, getCluster, getSelectedClusters } from '../../lib/cluster';
 import { kubeObjectQueryKey, useEndpoints } from '../../lib/k8s/api/v2/hooks';
 import type { KubeObject } from '../../lib/k8s/KubeObject';
 import type { RouteURLProps } from '../../lib/router/createRouteURL';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { useTypedSelector } from '../../redux/hooks';
-import { Activity } from '../activity/Activity';
 import { canRenderDetails } from '../resourceMap/details/supportedKinds';
-import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
+import { detailsDrawerSearch, focusDetailsDrawer } from './Resource/DetailsDrawerRoute';
 import { LightTooltip } from './Tooltip';
-
-type KubeObjectDetailsProps = {
-  resource: {
-    kind: string;
-    cluster?: string;
-    metadata: { name: string; namespace?: string };
-  };
-  customResourceDefinition?: string;
-};
-
-function KubeObjectDetailsLoader(props: KubeObjectDetailsProps) {
-  const [Details, setDetails] = useState<React.ElementType<KubeObjectDetailsProps> | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-
-    void import('../resourceMap/details/KubeNodeDetails').then(({ KubeObjectDetails }) => {
-      if (mounted) {
-        setDetails(() => KubeObjectDetails);
-      }
-    });
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  return Details ? <Details {...props} /> : null;
-}
 
 export interface LinkBaseProps {
   /** The tooltip to display on hover. If true, the tooltip will be the link's text. */
@@ -113,7 +83,7 @@ function KubeObjectLink(props: {
         // so that the latest version will be downloaded in the background
         client.invalidateQueries({ queryKey: key });
 
-        if (onClick) {
+        if (onClick && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
           e.preventDefault();
           onClick();
         }
@@ -192,7 +162,14 @@ function PureLink(
       }}
       {...otherProps}
       onClick={e => {
-        if (otherProps.onClick) {
+        if (
+          otherProps.onClick &&
+          e.button === 0 &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.shiftKey
+        ) {
           e.preventDefault();
           otherProps.onClick();
         }
@@ -205,9 +182,7 @@ function PureLink(
 
 export default function Link(props: React.PropsWithChildren<LinkProps | LinkObjectProps>) {
   const drawerEnabled = useTypedSelector(state => state?.drawerMode?.isDetailDrawerEnabled);
-  const drawerLocation = useTypedSelector(
-    state => state?.drawerMode?.detailsDrawerLocation ?? 'split-right'
-  );
+  const history = useHistory();
 
   const { tooltip, ...propsRest } = props as LinkObjectProps;
 
@@ -248,38 +223,13 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
                 }
               : { kind, metadata: { name, namespace }, cluster };
 
-          Activity.launch({
-            // Resources with the same name can live in other namespaces, and all custom
-            // resources share one kind, so both are part of the drawer id.
-            id: [
-              'details',
-              selectedResource.kind,
-              selectedResource.customResourceDefinition,
-              selectedResource.cluster,
-              selectedResource.metadata.namespace,
-              selectedResource.metadata.name,
-            ].join('/'),
-            kind: 'details',
-            title: selectedResource.kind + ' ' + selectedResource.metadata.name,
-            hideTitleInHeader: true,
-            location: drawerLocation,
-            cluster: selectedResource.cluster,
-            temporary: true,
-            content: (
-              <KubeObjectDetailsLoader
-                resource={{
-                  kind: selectedResource.kind,
-                  metadata: {
-                    name: selectedResource.metadata.name,
-                    namespace: selectedResource.metadata.namespace,
-                  },
-                  cluster: selectedResource.cluster,
-                }}
-                customResourceDefinition={selectedResource.customResourceDefinition}
-              />
-            ),
-            icon: <KubeIcon kind={selectedResource.kind} width="100%" height="100%" />,
-          });
+          const { pathname, search, hash, state } = history.location;
+          const drawerSearch = detailsDrawerSearch(search, selectedResource);
+          if (drawerSearch !== search) {
+            history.push({ pathname, search: drawerSearch, hash, state });
+          } else {
+            focusDetailsDrawer(selectedResource);
+          }
         }
       : undefined;
 
