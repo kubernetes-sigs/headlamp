@@ -74,7 +74,11 @@ describe('HpaDetails', () => {
     expect(props.withEvents).toBe(true);
   });
 
-  it('exposes the min/max replicas in extraInfo', () => {
+  it.each([
+    { spec: { maxReplicas: 5 }, hidden: true },
+    { spec: { minReplicas: 0, maxReplicas: 5 }, hidden: false },
+    { spec: hpa.spec, hidden: false },
+  ])('shows MinReplicas only when specified in $spec', ({ spec, hidden }) => {
     render(
       <TestContext routerMap={{ namespace: 'default', name: 'my-hpa' }}>
         <HpaDetails />
@@ -83,11 +87,12 @@ describe('HpaDetails', () => {
 
     const props = mockDetailsGrid.mock.calls[0][0];
     const byName = Object.fromEntries(
-      props.extraInfo(hpa).map((f: any) => [String(f.name).split('|').pop(), f.value])
+      props.extraInfo({ ...hpa, spec }).map((f: any) => [String(f.name).split('|').pop(), f])
     );
 
-    expect(byName['MinReplicas']).toBe(1);
-    expect(byName['MaxReplicas']).toBe(5);
+    expect(byName['MinReplicas'].hide).toBe(hidden);
+    expect(byName['MinReplicas'].value).toBe(spec.minReplicas);
+    expect(byName['MaxReplicas'].value).toBe(5);
   });
 
   it('renders a raw target reference as plain text after a group mismatch', () => {
