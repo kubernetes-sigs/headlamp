@@ -39,8 +39,8 @@ export function getUsageRatio(name: string, used: string, hard: string): number 
 
   switch (resourceType) {
     case 'cpu':
-      usedNum = parseCpu(used);
-      hardNum = parseCpu(hard);
+      usedNum = parseCpu(used.trim());
+      hardNum = parseCpu(hard.trim());
       break;
     case 'memory':
     case 'storage':
