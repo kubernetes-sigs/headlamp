@@ -73,7 +73,9 @@ function getProgressColor(ratio: number): 'success' | 'warning' | 'error' {
 export function QuotaUsageBar({ name, used, hard }: { name: string; used: string; hard: string }) {
   const { t } = useTranslation();
   const ratio = getUsageRatio(name, used, hard);
-  const percentage = Math.floor(ratio * 100);
+  // 29 / 100 * 100 is just below 29. Allow for floating-point error before flooring.
+  const percent = ratio * 100;
+  const percentage = Math.floor(percent + percent * Number.EPSILON);
   const barValue = Math.min(percentage, 100);
 
   return (

@@ -14,11 +14,31 @@
  * limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
 import App from '../../App';
-import { formatScopeSelector, getUsageRatio } from './Details';
+import { TestContext } from '../../test';
+import { formatScopeSelector, getUsageRatio, QuotaUsageBar } from './Details';
 // circular dependency fix
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
+
+describe('QuotaUsageBar', () => {
+  it.each([
+    ['29', '100', 29],
+    ['2', '3', 66],
+    ['114', '100', 114],
+  ])('displays %s of %s pods as %i%%', (used, hard, expected) => {
+    render(
+      <TestContext>
+        <QuotaUsageBar name="pods" used={used} hard={hard} />
+      </TestContext>
+    );
+    expect(screen.getByText(`${expected}%`)).toBeInTheDocument();
+    const bar = screen.getByRole('progressbar');
+    expect(bar).toHaveAttribute('aria-valuetext', `${expected}%`);
+    expect(bar).toHaveAttribute('aria-valuenow', String(Math.min(expected, 100)));
+  });
+});
 
 describe('getUsageRatio', () => {
   // CPU
