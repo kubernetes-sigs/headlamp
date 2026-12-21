@@ -159,6 +159,30 @@ function outputs(
   return w.read('output').trim();
 }
 
+test('a manual build-only checkout uses the requested tag rather than the dispatch SHA', t => {
+  const w = new Workspace(t);
+  const tag = 'v0.47.0-rc.1';
+  tagCommit(w, tag);
+  w.git('remote', 'add', 'origin', '.');
+  const tagged = w.git('rev-parse', 'HEAD');
+  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'later main');
+  const selection = outputs(w, 'container-publish', 'Figure out the tag based on event trigger', {
+    TRIGGER: 'workflow_dispatch',
+    INPUT_BUILD_TAG: tag,
+    INPUT_CONTAINER_TAGS: '',
+    GITHUB_REF_NAME: 'main',
+  });
+  const selected = Object.fromEntries(selection.split('\n').map(line => line.split('=')));
+  assert.equal(selected.CONTAINER_TAGS, '');
+  const checkout = outputs(w, 'container-publish', 'checkout to build branch', {
+    ...selected,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_SHA: w.git('rev-parse', 'HEAD'),
+  });
+  assert.equal(checkout, `HEADLAMP_SOURCE_COMMIT=${tagged}`);
+  assert.equal(w.git('rev-parse', 'HEAD'), tagged);
+});
+
 test('draft display names prefix only valid prereleases for older desktop clients', t => {
   const w = new Workspace(t);
   /**
