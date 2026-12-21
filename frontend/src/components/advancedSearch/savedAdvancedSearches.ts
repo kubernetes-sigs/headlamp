@@ -114,6 +114,23 @@ export function writeSavedAdvancedSearches(
   );
 }
 
+export function updateSavedAdvancedSearches(
+  updater: (current: SavedAdvancedSearch[]) => SavedAdvancedSearch[],
+  storage: Storage = localStorage
+) {
+  // Always start from what is in storage right now, not from a list this tab
+  // read earlier. Another tab may have saved, renamed or deleted searches in
+  // the meantime, and writing back a stale list would undo those changes.
+  const current = readSavedAdvancedSearches(storage);
+  const next = updater(current);
+  if (next === current) {
+    return current;
+  }
+
+  writeSavedAdvancedSearches(next, storage);
+  return next;
+}
+
 export function addSavedAdvancedSearch(
   searches: SavedAdvancedSearch[],
   input: SavedAdvancedSearchInput
