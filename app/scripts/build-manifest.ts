@@ -833,6 +833,72 @@ export function productPluginCommandPolicies(
 }
 
 /**
+ * Native installer metadata needs numeric versions even when the application
+ * package version is a SemVer prerelease. Keep the prerelease in package
+ * metadata and artifact names, but use its numeric core for platform versions.
+ *
+ * @typeParam T - Electron Builder configuration after applying the product manifest.
+ * @param config - Platform settings, including any explicit bundle version overrides.
+ * @param version - Effective application version, including the prerelease suffix.
+ * @returns The original stable configuration or a copy with numeric native
+ * versions and the full version in the Linux desktop entry.
+ */
+export function applyNativeBuildVersion<T extends object>(config: T, version: string): T {
+  const buildVersion = version.split(/[+-]/, 1)[0];
+  if (buildVersion === version) {
+    return config;
+  }
+
+  const configRecord = config as Record<string, unknown>;
+  const currentMac =
+    configRecord.mac && typeof configRecord.mac === 'object' && !Array.isArray(configRecord.mac)
+      ? (configRecord.mac as Record<string, unknown>)
+      : {};
+  const currentLinux =
+    configRecord.linux &&
+    typeof configRecord.linux === 'object' &&
+    !Array.isArray(configRecord.linux)
+      ? (configRecord.linux as Record<string, unknown>)
+      : {};
+  const currentDesktop =
+    currentLinux.desktop &&
+    typeof currentLinux.desktop === 'object' &&
+    !Array.isArray(currentLinux.desktop)
+      ? (currentLinux.desktop as Record<string, unknown>)
+      : {};
+  const currentDesktopEntry =
+    currentDesktop.entry &&
+    typeof currentDesktop.entry === 'object' &&
+    !Array.isArray(currentDesktop.entry)
+      ? (currentDesktop.entry as Record<string, unknown>)
+      : {};
+  const configuredBuildVersion =
+    typeof configRecord.buildVersion === 'string' && !/[+-]/.test(configRecord.buildVersion)
+      ? configRecord.buildVersion
+      : buildVersion;
+
+  return {
+    ...config,
+    buildVersion: configuredBuildVersion,
+    mac: {
+      ...currentMac,
+      bundleShortVersion: currentMac.bundleShortVersion ?? buildVersion,
+      bundleVersion: currentMac.bundleVersion ?? buildVersion,
+    },
+    linux: {
+      ...currentLinux,
+      desktop: {
+        ...currentDesktop,
+        entry: {
+          ...currentDesktopEntry,
+          'X-AppImage-Version': version,
+        },
+      },
+    },
+  } as T;
+}
+
+/**
  * Applies supported product metadata from a build manifest.
  *
  * @param config Electron Builder configuration to extend.
