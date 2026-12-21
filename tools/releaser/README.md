@@ -447,8 +447,9 @@ name and commit before starting **Publish Headlamp release** on `main`.
 If this initial check fails, the tag may already be on GitHub but the release
 stays a draft. Check the signing key and tagger email on GitHub, or retry
 after a temporary verification failure. Do not move a published tag.
-The CLI waits for the run. This workflow must be installed
-on `main` before using the command. Draft creation, uploads and publication
+The CLI waits for the run and prints the public release URL on success.
+This workflow must be installed on `main` before using the command.
+Draft creation, uploads and publication
 share one queue per version. Publication is also serialized across versions.
 The publisher rechecks the draft and signed assets, decides whether the
 release should become GitHub's latest, then verifies the pinned tag immediately

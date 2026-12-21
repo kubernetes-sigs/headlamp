@@ -253,6 +253,7 @@ export async function publishRelease(
     await waitForWorkflows([{ name, runId, url }]);
 
     console.log(chalk.green(`\nRelease v${version} has been successfully published!`));
+    console.log(`https://github.com/${repository()}/releases/tag/v${version}`);
   } catch (error) {
     console.error(chalk.red('Error publishing release:'));
     console.error(error);

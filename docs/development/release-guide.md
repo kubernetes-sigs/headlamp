@@ -251,6 +251,7 @@ releaser publish X.Y.Z --repo kubernetes-sigs/headlamp
 creates a signed, annotated `vX.Y.Z` tag if needed. It reuses an existing
 local signed tag without moving it. Both the CLI and the queued publisher
 require GitHub to report **Verified** for that tag on the tested commit.
+After the publication workflow succeeds, the CLI prints the public release URL.
 If verification fails before publication, the tag can exist while the release
 remains a draft. Check the [tags page](https://github.com/kubernetes-sigs/headlamp/tags)
 and resolve the reported problem before retrying. For local verification

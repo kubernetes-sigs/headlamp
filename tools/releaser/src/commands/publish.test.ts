@@ -224,6 +224,7 @@ describe('release draft validation', () => {
         verification: { verified: true, reason: 'valid' },
       };
       const dispatches: unknown[] = [];
+      const run = { status: 'completed', conclusion: 'success' };
       t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
         const endpoint = decodeURIComponent(new URL(url).pathname);
         assert.ok(endpoint.startsWith(`/repos/${repo}/`), `Wrong repository: ${endpoint}`);
@@ -259,7 +260,7 @@ describe('release draft validation', () => {
           return Response.json({ workflow_run_id: 27 });
         }
         if (endpoint.endsWith('/actions/runs/27')) {
-          return Response.json({ status: 'completed', conclusion: 'success' });
+          return Response.json(run);
         }
         if (endpoint.endsWith(`/commits/refs/tags/v${version}`))
           return Response.json({ sha: commit });
@@ -307,7 +308,7 @@ describe('release draft validation', () => {
           syncBuiltinESMExports();
         });
       }
-      return { release, files, current, updates, checks, tag, dispatches };
+      return { release, files, current, updates, checks, tag, dispatches, run };
     }
 
     for (const scenario of [
@@ -409,6 +410,8 @@ describe('release draft validation', () => {
 
     for (const [scenario, failure, expectedWrites, retries] of [
       ['verified', null, ['tag', 'push'], 0],
+      ['practice', null, ['tag', 'push'], 0],
+      ['workflow failure', /finished with failure/, ['tag', 'push'], 0],
       ['delayed ref', null, ['tag', 'push'], 1],
       ['temporary failure', null, ['tag', 'push'], 1],
       ['verification unavailable', /gpgverify_unavailable/, ['tag', 'push'], 2],
@@ -424,13 +427,22 @@ describe('release draft validation', () => {
         const version = '0.47.0-rc.1';
         const ref = `v${version}`;
         const branch = `hl-rc-${version}`;
+        const repo = scenario === 'practice' ? 'example/practice' : upstream;
+        const originalRepo = process.env.GITHUB_REPOSITORY;
+        process.env.GITHUB_REPOSITORY = repo;
+        selectRepository();
+        t.after(() => {
+          if (originalRepo === undefined) delete process.env.GITHUB_REPOSITORY;
+          else process.env.GITHUB_REPOSITORY = originalRepo;
+          selectRepository();
+        });
         const readGit = childProcess.execFileSync;
         const writes: string[] = [];
-        const { tag, checks, dispatches, release } = draftFixture(
+        const { tag, checks, dispatches, release, run } = draftFixture(
           t,
           version,
           scenario !== 'bad provenance',
-          upstream,
+          repo,
           args => {
             if (args.includes('for-each-ref')) {
               return writes.includes('tag')
@@ -451,7 +463,7 @@ describe('release draft validation', () => {
               writes.push('tag');
               if (scenario === 'signing failure') throw new Error('Signing key unavailable');
             } else if (args[0] === 'remote') {
-              return `https://github.com/${upstream}.git`;
+              return `https://github.com/${repo}.git`;
             } else if (args[0] === 'push') {
               assert.deepEqual(args, [
                 'push',
@@ -469,6 +481,7 @@ describe('release draft validation', () => {
           }
         );
         tag.present = scenario === 'remote only';
+        if (scenario === 'workflow failure') run.conclusion = 'failure';
         if (scenario === 'unknown key')
           tag.verification = { verified: false, reason: 'unknown_key' };
         if (scenario === 'wrong source') tag.commit = otherCommit;
@@ -482,7 +495,7 @@ describe('release draft validation', () => {
             tag.verification = { verified: true, reason: 'valid' };
         });
         const prompt = t.mock.method(inquirer, 'prompt', async () => ({ confirmed: false }));
-        t.mock.method(console, 'log', () => {});
+        const log = t.mock.method(console, 'log', () => {});
         const errors = t.mock.method(console, 'error', () => {});
         t.mock.method(process, 'exit', () => {
           throw new Error('publish stopped');
@@ -507,8 +520,17 @@ describe('release draft validation', () => {
           await assert.rejects(publish, /publish stopped/);
           const diagnostics = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
           assert.match(diagnostics, failure);
-          assert.deepEqual(dispatches, []);
+          assert.equal(dispatches.length, scenario === 'workflow failure' ? 1 : 0);
         }
+        const links = log.mock.calls
+          .map(call => String(call.arguments[0]))
+          .filter(line => line.includes('/releases/tag/'));
+        assert.deepEqual(
+          links,
+          failure || scenario === 'cancelled'
+            ? []
+            : [`https://github.com/${repo}/releases/tag/${ref}`]
+        );
         assert.equal(wait.mock.callCount(), retries);
         assert.deepEqual(writes, expectedWrites);
       });
