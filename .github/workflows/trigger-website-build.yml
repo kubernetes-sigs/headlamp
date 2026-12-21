@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   trigger_flatpak_update:
+    if: github.repository == 'kubernetes-sigs/headlamp'
     name: Trigger Headlamp website update
     runs-on: ubuntu-latest
     steps:

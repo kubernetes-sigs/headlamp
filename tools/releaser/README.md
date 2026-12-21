@@ -224,6 +224,15 @@ The uploader and verification steps accept both LF and CRLF in `checksums.txt`.
 Malformed rows and duplicate filenames stop replacement before any asset
 or signature is removed. A replacement writes one entry per filename.
 
+**Build and publish docker extension** runs after the signed image build
+and after stable publication. Both triggers share a queue. The workflow
+builds from the verified commit, signs the Docker Hub digest with the app
+tag, commit and image digest, and only then assigns a version and `latest`.
+If both events arrive after publication, the second verifies the existing
+version instead of rebuilding it. Rerun from `main` to repair a missing
+`latest` or update PR. An existing version without the matching signature
+is a conflict: inspect it rather than overwriting or re-signing it.
+
 ## Development
 
 From `tools/releaser`, run `npm ci` to install the locked tools.

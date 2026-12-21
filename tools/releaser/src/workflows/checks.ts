@@ -14,6 +14,22 @@ export function checkNotarization(runId: string, successfulJobs: string[]): void
 }
 
 /**
+ * Require exactly one valid checksum for the release's Windows x64 installer.
+ *
+ * @param version - Headlamp version without the tag's `v` prefix.
+ * @param checksums - Contents of the release's `checksums.txt`.
+ * @returns The installer's lowercase hexadecimal SHA-256 hash.
+ */
+export function windowsInstallerHash(version: string, checksums: string): string {
+  const name = `Headlamp-${version}-win-x64.exe`;
+  const matches = checksums.split(/\r?\n/).filter(line => line.slice(64) === `  ${name}`);
+  if (matches.length !== 1 || !/^[a-f0-9]{64}  /.test(matches[0])) {
+    throw new Error(`Expected one valid checksum for ${name}.`);
+  }
+  return matches[0].slice(0, 64);
+}
+
+/**
  * Reject an existing OCI manifest unless it contains exactly one matching layer
  * for each of the published chart and its original Helm provenance.
  *

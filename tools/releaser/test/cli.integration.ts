@@ -220,3 +220,95 @@ test('draft creation refuses to overwrite an existing release', t => {
     if (match) assert.match(result.stdout, /Refusing to overwrite/);
   }
 });
+
+test('distribution workflows gate all entry jobs on the upstream repository', t => {
+  const w = new Workspace(t);
+  const guard = `github.repository == '${upstream}'`;
+  for (const name of [
+    'container-publish',
+    'docker-extension-release',
+    'helm-chart-release',
+    'pr-to-update-chart',
+    'pr-to-update-choco',
+    'push-chocolatey-pkg',
+    'trigger-flatpak-update',
+    'trigger-website-build',
+  ]) {
+    for (const [job, config] of Object.entries(readWorkflow(w, name).jobs)) {
+      const condition = config.if?.trim() ?? '';
+      if (config.needs?.length) {
+        assert.doesNotMatch(condition, /always\(\)/, `${name}: ${job}`);
+        continue;
+      }
+      assert.ok(condition === guard || condition.startsWith(`${guard} &&`), `${name}: ${job}`);
+      // An ungrouped OR would let one event bypass the repository check.
+      let depth = 0;
+      for (const part of condition.split('||').slice(0, -1)) {
+        depth += part.split('(').length - part.split(')').length;
+        assert.ok(depth > 0, `${name}: ${job}`);
+      }
+    }
+  }
+});
+
+test('forks run Scorecard without publishing external results', t => {
+  const job = readWorkflow(new Workspace(t), 'scorecard-analysis').jobs.analysis;
+  assert.ok(!('if' in job));
+  const analysis = job.steps?.find(step => step.uses?.startsWith('ossf/scorecard-action@'));
+  assert.ok(analysis);
+  assert.ok(!('if' in analysis));
+  assert.equal(
+    analysis.with?.publish_results,
+    "${{ github.repository == 'kubernetes-sigs/headlamp' }}"
+  );
+});
+
+test('Chocolatey receives only the published x64 installer hash', t => {
+  const w = new Workspace(t);
+  /**
+   * @param success Whether the manifest identifies a unique Windows installer.
+   * @returns The checksum step's output and status.
+   */
+  const checksum = (success: boolean) =>
+    w.step(
+      'pr-to-update-choco',
+      'Download checksum / Set hash and checksum',
+      {
+        TAG: 'v1.2.3',
+        GITHUB_ENV: w.path('env'),
+      },
+      success
+    );
+  w.tool(
+    'curl',
+    `
+    require('node:assert/strict').ok(process.argv.at(-1).endsWith('/download/v1.2.3/checksums.txt'));
+    console.log('a'.repeat(64) + '  Headlamp-1.2.3-win-arm64.exe');
+    console.log('b'.repeat(64) + '  Headlamp-1.2.3-win-x64.exe');
+  `
+  );
+  checksum(true);
+  assert.deepEqual(w.read('env').trimEnd().split('\n'), [
+    'LATEST_HEADLAMP_TAG=1.2.3',
+    `WIN_FILE_HASH=${'b'.repeat(64)}`,
+  ]);
+  unlinkSync(w.path('env'));
+  w.tool('curl', `console.log('a'.repeat(64) + '  Headlamp-1.2.3-win-arm64.exe')`);
+  checksum(false);
+  assert.ok(!existsSync(w.path('env')));
+});
+
+test('Chocolatey PRs only assign human actors', t => {
+  const w = new Workspace(t);
+  w.tool('git', '');
+  w.tool('gh', `console.log(JSON.stringify(process.argv.slice(2)))`);
+  for (const actor of ['github-actions[bot]', 'maintainer']) {
+    const result = w.step('pr-to-update-choco', 'Create PR branch and push', {
+      LATEST_HEADLAMP_TAG: '1.2.3',
+      GITHUB_ACTOR: actor,
+    });
+    const args: string[] = JSON.parse(result.stdout);
+    if (actor === 'maintainer') assert.equal(args[args.indexOf('--assignee') + 1], actor);
+    else assert.ok(!args.includes('--assignee'));
+  }
+});

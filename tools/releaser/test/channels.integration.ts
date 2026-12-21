@@ -6,6 +6,114 @@ import { existsSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { releaseRow, Workspace } from './workspace.js';
 
+const image = 'ghcr.io/headlamp-k8s/headlamp';
+const latestStep = 'Get headlamp latest tag';
+const imageWorkflows = ['pr-to-update-chart', 'docker-extension-release'];
+const packageWorkflows = ['pr-to-update-choco', 'trigger-flatpak-update'];
+
+/**
+ * @param t Context owning the build's Actions environment file.
+ * @param tag Version tag requested by the event.
+ * @param aliases Manual aliases; undefined selects a tag push rather than a dispatch.
+ * @param success Whether the workflow should accept the request.
+ * @returns Selected container tags, or undefined when rejected.
+ */
+function selectTags(t: TestContext, tag: string, aliases?: string, success = true) {
+  const w = new Workspace(t);
+  w.step(
+    'container-publish',
+    'Figure out the tag based on event trigger',
+    {
+      REGISTRY: 'ghcr.io',
+      IMAGE_NAME: 'headlamp-k8s/headlamp',
+      TRIGGER: aliases === undefined ? 'push' : 'workflow_dispatch',
+      GITHUB_REF_NAME: tag,
+      INPUT_BUILD_TAG: tag,
+      INPUT_CONTAINER_TAGS: aliases ?? '',
+      GITHUB_ENV: w.path('env'),
+    },
+    success
+  );
+  if (!success) {
+    assert.ok(!existsSync(w.path('env')));
+    return;
+  }
+  return w.read('env').match(/^CONTAINER_TAGS=(.*)$/m)?.[1];
+}
+
+test('manual prerelease builds cannot retag stable images', t => {
+  for (const channel of ['alpha', 'beta', 'rc']) {
+    const tag = `v0.47.0-${channel}.1`;
+    assert.equal(selectTags(t, tag), `${image}:${tag}`);
+    assert.equal(selectTags(t, tag, ''), '');
+    for (const alias of [tag, 'v0.46.0', 'latest', 'test', `${tag}, v0.47.0`]) {
+      selectTags(t, tag, alias, false);
+    }
+  }
+});
+
+test('container builds cannot write latest or another release tag', t => {
+  const tag = 'v0.47.0';
+  assert.equal(selectTags(t, tag), `${image}:${tag}`);
+  assert.equal(selectTags(t, tag, ''), '');
+  assert.equal(selectTags(t, tag, 'test'), `${image}:test`);
+  for (const alias of [
+    'latest',
+    tag,
+    'v0.47.0-rc.1',
+    'v0.46.0',
+    'test, latest',
+    'bad tag',
+    'test, v0.47.0',
+    'test, v0.47.0-beta.1',
+  ]) {
+    selectTags(t, tag, alias, false);
+  }
+  for (const invalid of ['vtest', 'v0.47.0rc1', 'v0.47.0-rc.01']) {
+    selectTags(t, invalid, undefined, false);
+  }
+});
+
+/**
+ * @param w Workspace for a new local repository.
+ * @param tags Git tags to place on its initial commit.
+ */
+function tagCommit(w: Workspace, ...tags: string[]) {
+  w.git('init', '-q', '-b', 'main');
+  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'release');
+  for (const tag of tags) w.git('tag', '--no-sign', tag);
+}
+
+test('container checkout pins the tag and rejects a different push commit', t => {
+  const w = new Workspace(t);
+  tagCommit(w, 'v1.2.3');
+  w.git('remote', 'add', 'origin', '.');
+  const commit = w.git('rev-parse', 'HEAD');
+  w.git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'later');
+  /**
+   * @param sha Commit reported by the push event.
+   * @param success Whether it matches the fetched release tag.
+   * @returns Checkout diagnostics and status.
+   */
+  const checkout = (sha: string, success: boolean) =>
+    w.step(
+      'container-publish',
+      'checkout to build branch',
+      {
+        GITHUB_ENV: w.path('env'),
+        GITHUB_SHA: sha,
+        BUILD_TAG: 'v1.2.3',
+        GITHUB_EVENT_NAME: 'push',
+        GIT_ALLOW_PROTOCOL: 'file',
+      },
+      success
+    );
+  assert.match(checkout(w.git('rev-parse', 'HEAD'), false).stdout, /release tag moved/);
+  assert.ok(!existsSync(w.path('env')));
+  checkout(commit, true);
+  assert.equal(w.read('env').trim(), `HEADLAMP_SOURCE_COMMIT=${commit}`);
+});
+
 /**
  * @param w Workspace containing Git refs and local command fixtures.
  * @param workflow Workflow basename.
@@ -61,6 +169,152 @@ test('draft display names prefix only valid prereleases for older desktop client
   }
 });
 
+test('stable distributions reject malformed and prerelease tags even on stable events', t => {
+  const w = new Workspace(t);
+  w.tool('gh', `console.log('v0.47.0')`);
+  for (const workflow of [...imageWorkflows, ...packageWorkflows]) {
+    for (const tag of [
+      '',
+      'v0.47.0-alpha.1',
+      'v0.47.0-beta.1',
+      'v0.47.0-rc.1',
+      'v0.47.0rc1',
+      'vtest',
+    ]) {
+      outputs(
+        w,
+        workflow,
+        latestStep,
+        {
+          GITHUB_EVENT_NAME: imageWorkflows.includes(workflow) ? 'workflow_run' : 'release',
+          RELEASE_TAG: tag,
+          TRIGGERED_TAG: tag,
+        },
+        false
+      );
+    }
+  }
+});
+
+for (const workflow of imageWorkflows) {
+  test(`${workflow} requires publication and a signed build in either order`, t => {
+    const imageDigest = `sha256:${'a'.repeat(64)}`;
+    /**
+     * @param event Actions trigger for this selection attempt.
+     * @param latest GitHub Latest tag at the start of verification.
+     * @param runs Successful build count or an invalid API response.
+     * @param overrides Changes to the signature, expected digest or tag during selection.
+     * @returns Digest and tag outputs when eligible, otherwise an empty string.
+     */
+    function select(
+      event: string,
+      latest: string,
+      runs: number | 'invalid',
+      overrides: NodeJS.ProcessEnv = {}
+    ) {
+      const w = new Workspace(t);
+      tagCommit(w, 'v0.46.1', 'v0.47.0', 'v0.48.0');
+      w.tool(
+        'gh',
+        `
+        const args = process.argv.slice(2).join(' ');
+        const env = process.env;
+        if (args.includes('releases/latest')) {
+          console.log(require('node:fs').existsSync('verified') ? env.AFTER_VERIFY : env.LATEST);
+        } else if (/container-publish\\.yml\\/runs.*branch=v0\\.47\\.0.*head_sha=.*status=success/.test(args)) {
+          console.log(env.RUNS);
+        } else if (args.includes('commits/refs/tags/v0.47.0')) {
+          console.log(env.MOVED === 'true' ? 'changed' : env.COMMIT);
+        } else process.exit(1);
+      `
+      );
+      w.tool(
+        'cosign',
+        `
+        const assert = require('node:assert/strict');
+        const args = process.argv.slice(2);
+        assert.deepEqual(args.slice(0, 2), ['verify', '${image}:v0.47.0']);
+        assert.equal(args[args.indexOf('--certificate-github-workflow-sha') + 1], process.env.COMMIT);
+        if (process.env.SIGNED === 'false') process.exit(1);
+        require('node:fs').writeFileSync('verified', '');
+        console.log(JSON.stringify([{critical: {image: {'docker-manifest-digest': process.env.DIGEST}}}]));
+      `
+      );
+      const success =
+        runs !== 'invalid' && !overrides.DIGEST && !overrides.SIGNED && !overrides.MOVED;
+      const result = outputs(
+        w,
+        workflow,
+        latestStep,
+        {
+          GITHUB_EVENT_NAME: event,
+          TRIGGERED_TAG: 'v0.47.0',
+          COMMIT: w.git('rev-parse', 'HEAD'),
+          LATEST: latest,
+          RUNS: String(runs),
+          SIGNED: 'true',
+          AFTER_VERIFY: latest,
+          DIGEST: imageDigest,
+          MOVED: 'false',
+          ...overrides,
+        },
+        success
+      );
+      if (!result) return '';
+      const [commit, ...rest] = result.split('\n');
+      assert.match(commit, /^commit=[0-9a-f]{40}$/);
+      return rest.join('\n');
+    }
+    const ready = `digest=${imageDigest}\ntag=v0.47.0`;
+    assert.equal(select('workflow_run', 'v0.46.1', 1), '');
+    assert.equal(select('workflow_dispatch', 'v0.47.0', 1), ready);
+    assert.equal(select('workflow_dispatch', 'v0.47.0', 0), '');
+    assert.equal(select('workflow_run', 'v0.47.0', 1), ready);
+    assert.equal(select('workflow_run', 'v0.48.0', 1), '');
+    assert.equal(select('workflow_run', 'v0.47.0', 1, { AFTER_VERIFY: 'v0.48.0' }), '');
+    select('workflow_run', 'v0.47.0', 'invalid');
+    select('workflow_run', 'v0.47.0', 1, { DIGEST: 'sha256:short' });
+    select('workflow_run', 'v0.47.0', 1, { SIGNED: 'false' });
+    select('workflow_run', 'v0.47.0', 1, { MOVED: 'true' });
+  });
+}
+
+for (const workflow of packageWorkflows) {
+  test(`${workflow} follows published Latest rather than newer unpublished tags`, t => {
+    const w = new Workspace(t);
+    w.tool('gh', `console.log(process.env.LATEST)`);
+    outputs(
+      w,
+      workflow,
+      latestStep,
+      {
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        TRIGGERED_TAG: '',
+        LATEST: 'v0.47.0-rc.1',
+      },
+      false
+    );
+    tagCommit(w, 'v0.46.1', 'v0.47.0');
+    for (const [event, tag, latest, expected] of [
+      ['release', 'v0.46.1', 'v0.47.0', ''],
+      ['release', 'v0.47.0', 'v0.46.1', ''],
+      ['release', 'v0.47.0', 'v0.47.0', 'tag=v0.47.0'],
+      ['workflow_dispatch', '', 'v0.46.1', 'tag=v0.46.1'],
+      ['workflow_dispatch', 'v0.46.1', 'v0.47.0', ''],
+      ['workflow_dispatch', 'v0.47.0', 'v0.47.0', 'tag=v0.47.0'],
+    ]) {
+      assert.equal(
+        outputs(w, workflow, latestStep, {
+          GITHUB_EVENT_NAME: event,
+          TRIGGERED_TAG: tag,
+          LATEST: latest,
+        }),
+        expected
+      );
+    }
+  });
+}
+
 /**
  * @param w Workspace where the selection step reads Chart.yaml.
  * @param version Chart version as a YAML scalar.
@@ -72,6 +326,35 @@ function chart(w: Workspace, version: string, appVersion: string) {
     `name: headlamp\nversion: ${version}\nappVersion: ${appVersion}\n`
   );
 }
+
+test('chart updates skip newer chart or app versions on main', t => {
+  const w = new Workspace(t);
+  for (const [version, app] of [
+    ['0.10.0', '0.9.0'],
+    ['0.9.0', '0.10.0'],
+  ]) {
+    chart(w, `"${version}"`, app);
+    const before = w.read('charts/headlamp/Chart.yaml');
+    outputs(w, 'pr-to-update-chart', 'Update Headlamp version in charts', {
+      LATEST_HEADLAMP_TAG: 'v0.9.0',
+    });
+    assert.equal(w.read('charts/headlamp/Chart.yaml'), before);
+  }
+});
+
+test('chart updates reject invalid targets and unrelated prerelease charts', t => {
+  const w = new Workspace(t);
+  for (const tag of ['0.47.0', 'v0.47.0-rc.1', 'v0.48.0']) {
+    chart(w, '0.47.0-rc.1', '0.47.0-rc.1');
+    outputs(
+      w,
+      'pr-to-update-chart',
+      'Update Headlamp version in charts',
+      { LATEST_HEADLAMP_TAG: tag },
+      false
+    );
+  }
+});
 
 test('chart release waits for both image and app publication in either order', t => {
   const w = new Workspace(t);

@@ -16,11 +16,13 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as semver from 'semver';
 import { imageVerificationArgs } from '../utils/github.js';
 import { upstream } from '../utils/repository.js';
 import { isPrereleaseVersion, isValidVersion } from '../utils/version.js';
 import { checkChartLayers } from './checks.js';
 import { env, githubText, output, read, run, step } from './common.js';
+import { openUpdatePR } from './update-pr.js';
 import { publishChart } from './chart-release.js';
 
 const packages = '.cr-release-packages';
@@ -80,6 +82,33 @@ function charts(): Chart[] {
  */
 function stable(value: string): boolean {
   return typeof value === 'string' && isValidVersion(value) && !isPrereleaseVersion(value);
+}
+
+/**
+ * Set the chart and app versions from `LATEST_HEADLAMP_TAG`, regenerate template
+ * versions and propose a PR. Skip the update if either version is already ahead.
+ */
+function updateChart(): void {
+  const tag = env('LATEST_HEADLAMP_TAG');
+  const version = tag.slice(1);
+  const chart = charts().find(item => item.name === 'headlamp');
+  if (!chart || !tag.startsWith('v') || !stable(version))
+    throw new Error(`Invalid chart update for ${tag}`);
+  if ([chart.version, chart.appVersion].some(current => semver.gt(current, version))) {
+    console.log(`Skipping ${tag}; main already has a newer chart or app.`);
+    return;
+  }
+  if (isPrereleaseVersion(chart.version) && chart.version.split('-')[0] !== version) {
+    throw new Error(`Prerelease chart ${chart.version} does not match ${tag}`);
+  }
+  const file = `${chart.directory}/Chart.yaml`;
+  const yaml = readFileSync(file, 'utf8').replace(
+    /^(version|appVersion):[^\n]*$/gm,
+    `$1: ${version}`
+  );
+  writeFileSync(file, yaml);
+  run('make', 'helm-update-template-version');
+  openUpdatePR('chart', tag, [chart.directory]);
 }
 
 /**
@@ -636,6 +665,7 @@ function deliver(): void {
 }
 
 await step({
+  update: updateChart,
   /** Emit `has-unstable-version` if any chart or app version fails the stable version check. */
   validate: () =>
     output(

@@ -96,6 +96,106 @@ test('image completion packages unpublished charts even when main has advanced',
   assert(!existsSync(w.path(archive)));
 });
 
+/**
+ * @param t Context owning the checkout and bare remote.
+ * @param failure Optional simulated PR creation error after a successful push.
+ * @returns Workspace, command result and branch for verifying recovery guidance.
+ */
+function chartUpdate(t: TestContext, failure = '') {
+  const w = new Workspace(t);
+  w.write(chart, metadata('1.2.2'));
+  w.tool(
+    'make',
+    `
+    require('node:assert/strict').equal(process.argv[2], 'helm-update-template-version');
+    require('node:fs').writeFileSync('charts/headlamp/generated', 'regenerated');
+  `
+  );
+  w.tool(
+    'gh',
+    `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    const args = process.argv.slice(2);
+    assert.equal(args[args.indexOf('--base')+1], 'main');
+    assert.equal(args[args.indexOf('--head')+1], 'hl-ci-update_chart_headlamp_v1.2.3');
+    if (args[1] === 'list') {
+      if (fs.existsSync('existing-pr')) console.log('42');
+    } else {
+      assert.equal(args[1], 'create');
+      if (process.env.PR_ERROR === 'silent') process.exit(2);
+      if (process.env.PR_ERROR) {console.error(process.env.PR_ERROR); process.exit(1);}
+      fs.writeFileSync('pr-created', args[args.indexOf('--title')+1], {flag:'wx'});
+    }
+  `
+  );
+  w.git('init', '-q', '-b', 'main');
+  w.git('init', '--bare', '-q', 'origin.git');
+  w.git('remote', 'add', 'origin', w.path('origin.git'));
+  w.git('add', 'charts');
+  w.git('commit', '--no-gpg-sign', '-qm', 'initial');
+  /**
+   * @param success Whether the PR operation should exit normally.
+   * @returns Workflow diagnostics and status.
+   */
+  const run = (success: boolean) =>
+    w.step(
+      'pr-to-update-chart',
+      'Update Headlamp version in charts',
+      {
+        ...source,
+        LATEST_HEADLAMP_TAG: 'v1.2.3',
+        PR_ERROR: failure,
+        GITHUB_STEP_SUMMARY: w.path('summary'),
+      },
+      success
+    );
+  w.write('existing-pr', '');
+  run(true);
+  assert(!existsSync(w.path('pr-created')));
+  unlinkSync(w.path('existing-pr'));
+  const result = run(!failure || failure.includes('not permitted'));
+  if (failure) assert(!existsSync(w.path('pr-created')));
+  else {
+    assert.match(w.read('pr-created'), /v1\.2\.3/);
+    run(true);
+  }
+  const branch = 'hl-ci-update_chart_headlamp_v1.2.3';
+  assert.equal(
+    w.git('--git-dir=origin.git', 'show', `${branch}:${chart}`),
+    metadata('1.2.3').trimEnd()
+  );
+  assert.equal(
+    w.git('--git-dir=origin.git', 'show', `${branch}:charts/headlamp/generated`),
+    'regenerated'
+  );
+  return { w, result, branch };
+}
+
+test('chart update pushes both versions and opens just one PR', t => {
+  chartUpdate(t);
+});
+
+test('Actions PR policy denial preserves a reviewable chart branch and reports its compare URL', t => {
+  const { w, result, branch } = chartUpdate(
+    t,
+    'GraphQL: GitHub Actions is not permitted to create or approve pull requests'
+  );
+  const compare = `https://github.com/${repo}/compare/main...${branch}`;
+  assert(w.read('summary').includes(compare));
+  assert(
+    result.stdout.split('\n').some(line => line.startsWith('::warning::') && line.includes(compare))
+  );
+});
+
+for (const error of ['GraphQL: Resource not accessible by integration', 'silent']) {
+  test(`chart PR failures are fatal: ${error}`, t => {
+    const { w, result } = chartUpdate(t, error);
+    assert(result.stdout.includes(error === 'silent' ? 'exit code 2' : error));
+    assert(!existsSync(w.path('summary')));
+  });
+}
+
 test('chart retries verify the existing tag rather than signing and pushing twice', t => {
   const w = new Workspace(t);
   w.write(chart, 'name: headlamp\nversion: 1.2.4\nappVersion: 1.2.3\n');
