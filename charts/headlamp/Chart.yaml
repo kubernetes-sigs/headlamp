@@ -20,8 +20,8 @@ sources:
 maintainers:
   - name: kinvolk
     url: https://kinvolk.io/
-version: 0.46.0
-appVersion: 0.46.0
+version: 0.47.0
+appVersion: 0.47.0
 annotations:
   artifacthub.io/changes: |
     - kind: security
