@@ -679,7 +679,6 @@
                 class="MuiTableCell-root MuiTableCell-alignRight MuiTableCell-sizeMedium css-133cxkx-MuiTableCell-root"
               >
                 <button
-                  aria-controls="context-menuid"
                   aria-haspopup="menu"
                   aria-label="Actions"
                   class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
@@ -800,7 +799,6 @@
                 class="MuiTableCell-root MuiTableCell-alignRight MuiTableCell-sizeMedium css-133cxkx-MuiTableCell-root"
               >
                 <button
-                  aria-controls="context-menuid"
                   aria-haspopup="menu"
                   aria-label="Actions"
                   class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeSmall css-hvz71z-MuiButtonBase-root-MuiIconButton-root"
