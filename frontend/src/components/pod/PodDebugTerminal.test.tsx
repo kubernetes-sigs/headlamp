@@ -142,7 +142,7 @@ describe('PodDebugTerminal', () => {
   });
 
   it('returns null stream when no cluster is selected or pod debug is disabled', async () => {
-    const pod = makePod();
+    const pod = makePod({ cluster: '' });
     render(
       <TestContext>
         <PodDebugTerminal item={pod} />
@@ -160,6 +160,75 @@ describe('PodDebugTerminal', () => {
       variant: 'error',
     });
     expect(res.stream).toBeNull();
+  });
+
+  it("reads the settings of the pod's own cluster", async () => {
+    const pod = makePod({ cluster: 'cluster-b' });
+    render(
+      <TestContext>
+        <PodDebugTerminal item={pod} />
+      </TestContext>
+    );
+
+    mockGetCluster.mockReturnValue('cluster-a');
+    mockLoadClusterSettings.mockReturnValue({ podDebugTerminal: { isEnabled: false } });
+    const res = await terminalHookArgsRef.current.connectStream(vi.fn());
+
+    expect(mockLoadClusterSettings).toHaveBeenCalledWith('cluster-b');
+    expect(mockLoadClusterSettings).not.toHaveBeenCalledWith('cluster-a');
+    expect(res.stream).toBeNull();
+
+    // A pod with its own cluster does not need a cluster in the URL.
+    mockGetCluster.mockReturnValue(null);
+    mockLoadClusterSettings.mockClear();
+    await terminalHookArgsRef.current.connectStream(vi.fn());
+    expect(mockLoadClusterSettings).toHaveBeenCalledWith('cluster-b');
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('No cluster selected', {
+      variant: 'error',
+    });
+  });
+
+  it("creates the debug container with the pod cluster's image when it is enabled", async () => {
+    vi.useFakeTimers();
+    const pod = makePod({ cluster: 'cluster-b' });
+
+    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+      return async () => {
+        cb({
+          status: {
+            ephemeralContainerStatuses: [
+              {
+                name: pod.addEphemeralContainer.mock.calls[0][0],
+                state: { running: {} },
+              },
+            ],
+          },
+        });
+        return () => {};
+      };
+    });
+
+    render(
+      <TestContext>
+        <PodDebugTerminal item={pod} targetContainer="app" />
+      </TestContext>
+    );
+
+    // The URL cluster and the pod's cluster both have pod debug enabled, with different images.
+    mockGetCluster.mockReturnValue('cluster-a');
+    mockLoadClusterSettings.mockImplementation((cluster: string) => ({
+      podDebugTerminal: {
+        isEnabled: true,
+        debugImage: cluster === 'cluster-b' ? 'nicolaka/netshoot' : 'busybox:latest',
+      },
+    }));
+
+    const connectPromise = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(1000);
+    await connectPromise;
+
+    expect(pod.addEphemeralContainer).toHaveBeenCalledTimes(1);
+    expect(pod.addEphemeralContainer.mock.calls[0][1]).toBe('nicolaka/netshoot');
   });
 
   it('attaches to an existing running debug container without creating a new one', async () => {
