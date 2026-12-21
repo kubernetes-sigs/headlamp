@@ -114,7 +114,7 @@ describe('desktop package configuration', () => {
 
   it('prepares standard package entry points without an intermediate Builder pass', () => {
     expect(rootPackageJson.scripts['app:prepare']).toBe(
-      'npm run frontend:build && cd app && node --experimental-strip-types ./scripts/setup-plugins.ts'
+      'npm run frontend:build && cd app && tsx ./scripts/setup-plugins.ts'
     );
     for (const script of [
       'app:package',
