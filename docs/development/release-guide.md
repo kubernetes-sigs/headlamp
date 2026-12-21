@@ -11,7 +11,17 @@ The idea is that we list the steps here as a guide and automate it along the way
 
 We follow the [semantic versioning](https://semver.org/) guide.
 
-## Steps to perform a Headlamp release  
+**One-time rollout check:** Before the first prerelease, review the public
+[release feed](https://github.com/kubernetes-sigs/headlamp/releases) in
+display order. Older desktop clients skip titles starting with `headlamp-`
+and parse the first other title as an app version. Check **existing** non-app
+titles as well as new ones. For example, edit the display title of
+[pluginctl 0.2.0](https://github.com/kubernetes-sigs/headlamp/releases/tag/pluginctl-0.2.0)
+to `headlamp-pluginctl 0.2.0` if it still lacks the prefix. Leave the Git
+tag, attachments and release status unchanged. Confirm that the first
+unprefixed title is a stable app version.
+
+## Steps to perform a Headlamp release
 
 When ready to perform a release (changes worth releasing since last time is done, QA is done), then:
 
@@ -48,8 +58,6 @@ Bug fix: make a branch off the tag, and cherry pick everything in. Or make a bra
 git log v0.25.0.. --oneline
 ```
 
-
-
 ### 3. Start a release draft
 
 Start a release draft by manually running the "Create release draft" action (it's important to give it the right release name as it creates links with that number in the draft):
@@ -67,7 +75,6 @@ git log \`git describe \--abbrev=0\`..
 Then go to the release draft created in the previous step and fill it accordingly.
 
 Look at previous releases. Write for humans: no context part, like "frontend:". Put github user name in "(thanks @XXX )" at end of line for external contributors.
-
 
 ### 5. App signing
 
@@ -124,7 +131,6 @@ requested draft release by enabling **Allow non-main**; force uploads remain
 blocked outside `main`. Always rerun the workflow from `main` before publishing
 so `checksums.txt` receives the trusted Sigstore identity.
 
-
 ### 9. Push the new tag
 
 Go to the main branch and merge the rc-X.Y.Z in, then create a **signed** tag
@@ -152,7 +158,6 @@ the tag doesn't exist yet, GitHub creates an unsigned, lightweight tag from the
 latest commit on `main`. That commit may not be the release commit (this
 happened with v0.44.0).
 :::
-
 
 Push the new release commit and tags:
 

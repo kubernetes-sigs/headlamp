@@ -172,6 +172,16 @@ function verifyRemoteSignedTag(api, endpoint, tag, source, remote) {
   return { exists: true, tagSha: match.object.sha };
 }
 
+/**
+ * Start signed package preparation at the selected remote's main commit.
+ * @param {object} options - Package and Git destination to validate before writing.
+ * @param {string} options.pkgKey - Package key used to derive the tag and protected display title.
+ * @param {string} [options.remote] - Git remote for the signed tag, defaulting to origin.
+ * @param {string} [options.expectedRepository] - Required GitHub owner/repository.
+ * @param {Function} [run] - Runner for Git and GitHub CLI commands.
+ * @returns A promise resolving to the pinned source, tag and draft identifiers,
+ *   release URL and flags indicating whether an existing tag or draft was reused.
+ */
 async function startPackageRelease(
   { pkgKey, remote = 'origin', expectedRepository = CANONICAL_REPOSITORY },
   run = command
@@ -339,7 +349,7 @@ async function startPackageRelease(
         input: JSON.stringify({
           tag_name: info.tag,
           target_commitish: source,
-          name: releaseTitle,
+          name: info.releaseTitle,
           body: '',
           draft: true,
           prerelease: isPrerelease,
