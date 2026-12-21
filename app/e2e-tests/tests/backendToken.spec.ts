@@ -31,14 +31,11 @@ const isolatedConfigDir = path.join(testDir, 'config');
 const electronExecutable = process.platform === 'win32' ? 'electron.cmd' : 'electron';
 const electronPath = path.resolve(__dirname, `../../node_modules/.bin/${electronExecutable}`);
 const appPath = path.resolve(__dirname, '../../');
-const backendPath = path.resolve(appPath, '../backend/headlamp-server');
-const pluginCatalogSourcePath = path.resolve(appPath, '../.plugins/plugin-catalog');
-const electronDistPath = path.join(appPath, 'node_modules', 'electron', 'dist');
-const electronResourcesPath =
-  process.platform === 'darwin'
-    ? path.join(electronDistPath, 'Electron.app', 'Contents', 'Resources')
-    : path.join(electronDistPath, 'resources');
-const pluginCatalogPath = path.join(electronResourcesPath, '.plugins', 'plugin-catalog');
+const backendPath = path.resolve(
+  appPath,
+  process.platform === 'win32' ? '../backend/headlamp-server.exe' : '../backend/headlamp-server'
+);
+const bundledPlugins = path.resolve(appPath, '../.plugins');
 const backendProtocolPrefix = 'base64url.headlamp.backend.authorization.k8s.io.';
 const multiplexerProtocol = 'headlamp.multiplexer.k8s.io';
 const reusableClusterContext = process.env.HEADLAMP_APP_E2E_CONTEXT;
@@ -231,16 +228,30 @@ test.beforeAll(async () => {
   test.setTimeout(4 * 60 * 1000);
 
   fs.accessSync(backendPath, fs.constants.X_OK);
-  fs.cpSync(pluginCatalogSourcePath, pluginCatalogPath, { recursive: true });
+  for (const plugin of ['plugin-catalog', 'app-catalog']) {
+    fs.accessSync(path.join(bundledPlugins, plugin, 'main.js'));
+  }
   setupCertificateBackedCluster();
   electronApp = await _electron.launch({
     cwd: appPath,
     executablePath: electronPath,
-    args: ['.'],
+    args: [
+      '.',
+      '--port=4479',
+      `--kubeconfig=${appKubeconfig}`,
+      `--user-data-dir=${path.join(testDir, 'profile')}`,
+    ],
     env: {
       ...process.env,
       NODE_ENV: 'development',
       ELECTRON_DEV: 'true',
+      APPDATA: isolatedConfigDir,
+      LOCALAPPDATA: isolatedConfigDir,
+      HOME: isolatedConfigDir,
+      USERPROFILE: isolatedConfigDir,
+      HEADLAMP_STATIC_PLUGINS_DIR: bundledPlugins,
+      HEADLAMP_CHECK_FOR_UPDATES: 'false',
+      HEADLAMP_MCP_ENABLE: 'false',
       KUBECONFIG: appKubeconfig,
       XDG_CONFIG_HOME: isolatedConfigDir,
     },
@@ -254,7 +265,6 @@ test.afterAll(async () => {
   test.setTimeout(2 * 60 * 1000);
 
   await electronApp?.close();
-  fs.rmSync(pluginCatalogPath, { force: true, recursive: true });
   if (fs.existsSync(appKubeconfig)) {
     run(
       'kubectl',
@@ -459,5 +469,42 @@ test.describe('desktop backend token', () => {
         }
       ).backendTokenWatchSocket?.close();
     });
+  });
+});
+
+async function openAppCatalog(context: string) {
+  const port = await waitForBackend();
+  expect(port).not.toBe(4466);
+  await electronPage.evaluate(name => {
+    window.location.hash = `/c/${name}`;
+  }, context);
+
+  const [search] = await Promise.all([
+    electronPage.waitForRequest(request =>
+      request.headers()['forward-to']?.startsWith('https://artifacthub.io/api/v1/packages/search?')
+    ),
+    electronPage.getByText('Apps', { exact: true }).click(),
+  ]);
+  const response = await search.response();
+  const charts = electronPage
+    .locator('a[href*="/helm/"][href*="/charts/"]:visible')
+    .filter({ hasText: /\S/ });
+  const result = response?.status() ?? search.failure()?.errorText;
+  await expect
+    .poll(() => charts.count(), {
+      message: `Visible App Catalog charts on backend port ${port}; search: ${search.url()} (${result})`,
+      timeout: 15000,
+    })
+    .toBeGreaterThanOrEqual(2);
+  const proxyUrl = `http://127.0.0.1:${port}/externalproxy`;
+  expect(search.url()).toBe(proxyUrl);
+  expect(search.headers()['x-headlamp_backend-token']).toBeTruthy();
+  expect(response?.status()).toBe(200);
+  return proxyUrl;
+}
+
+test.describe('desktop App Catalog', () => {
+  test('lists live charts on the selected backend port', async () => {
+    await openAppCatalog(clusterName);
   });
 });

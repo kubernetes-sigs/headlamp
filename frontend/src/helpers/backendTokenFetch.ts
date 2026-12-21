@@ -22,8 +22,8 @@ let installed = false;
 /**
  * Wraps fetch so requests to the active local Headlamp backend include its token.
  *
- * Requests to any other protocol, host, or port are passed through unchanged to
- * avoid exposing the desktop backend token outside its intended origin.
+ * The bundled App Catalog's legacy Artifact Hub endpoint is resolved to the
+ * selected backend first. Other origins are passed through without the token.
  *
  * @param fetchImplementation - Fetch implementation to wrap.
  * @param getHeaders - Returns the current Headlamp API headers.
@@ -46,6 +46,24 @@ export function createBackendTokenFetch(
 
     const backendPort = getBackendPort();
     const token = getHeaders()[BACKEND_TOKEN_HEADER];
+    const requestHeaders = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+    let headers: Headers | undefined;
+    // App Catalog 0.10.0 hardcodes this URL even when Electron moved off port 4466.
+    if (
+      backendPort !== undefined &&
+      requestUrl === 'http://localhost:4466/externalproxy' &&
+      (init?.method ?? (input instanceof Request ? input.method : 'GET')) === 'GET'
+    ) {
+      headers = new Headers(requestHeaders);
+      // The backend gives Proxy-To precedence over the plugin's Forward-To.
+      if (
+        !headers.has('Proxy-To') &&
+        headers.get('Forward-To')?.startsWith('https://artifacthub.io/')
+      ) {
+        url.port = String(backendPort);
+      }
+    }
+
     if (
       !token ||
       backendPort === undefined ||
@@ -65,8 +83,7 @@ export function createBackendTokenFetch(
         : input instanceof URL
         ? url
         : url.toString();
-    const requestHeaders = input instanceof Request ? input.headers : undefined;
-    const headers = new Headers(init?.headers ?? requestHeaders);
+    headers ??= new Headers(requestHeaders);
     headers.set(BACKEND_TOKEN_HEADER, token);
     return fetchImplementation(backendInput, { ...init, headers });
   };

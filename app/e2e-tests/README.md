@@ -58,9 +58,9 @@ npm run app:prepare      # -> frontend/build/index.html and .plugins/
 npm run backend:build    # -> backend/headlamp-server
 ```
 
-`backendToken.spec.ts` loads the bundled Plugin Catalog from
-`.plugins/plugin-catalog`, which `app:prepare` downloads from the app build
-manifest.
+`backendToken.spec.ts` loads the bundled Plugin Catalog and App Catalog on a
+non-default backend port. It requires access to Artifact Hub. The App Catalog
+test clicks **Apps** and checks that at least two real chart links are visible.
 
 `app/build/main.js`, the Electron entry point, is built automatically by the
 `pretest-app` script, so there is no separate step for it.
