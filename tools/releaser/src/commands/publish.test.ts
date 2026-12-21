@@ -170,6 +170,8 @@ describe('release draft validation', () => {
       repo = upstream,
       git?: (args: string[]) => string
     ) {
+      // Keep CLI stdout out of Node 22's serialized test event stream.
+      const log = t.mock.method(console, 'log', () => {});
       const previousToken = process.env.GITHUB_TOKEN;
       const agent = process.env.SSH_AUTH_SOCK;
       delete process.env.SSH_AUTH_SOCK;
@@ -308,7 +310,7 @@ describe('release draft validation', () => {
           syncBuiltinESMExports();
         });
       }
-      return { release, files, current, updates, checks, tag, dispatches, run };
+      return { release, files, current, updates, checks, tag, dispatches, run, log };
     }
 
     for (const scenario of [
@@ -378,7 +380,6 @@ describe('release draft validation', () => {
         });
         if (scenario === 'legacy workflow')
           Object.assign(current, { prerelease: false, name: version });
-        t.mock.method(console, 'log', () => {});
         t.mock.method(console, 'warn', () => {});
         const errors = t.mock.method(console, 'error', () => {});
         t.mock.method(process, 'exit', () => {
@@ -438,7 +439,7 @@ describe('release draft validation', () => {
         });
         const readGit = childProcess.execFileSync;
         const writes: string[] = [];
-        const { tag, checks, dispatches, release, run } = draftFixture(
+        const { tag, checks, dispatches, release, run, log } = draftFixture(
           t,
           version,
           scenario !== 'bad provenance',
@@ -495,7 +496,6 @@ describe('release draft validation', () => {
             tag.verification = { verified: true, reason: 'valid' };
         });
         const prompt = t.mock.method(inquirer, 'prompt', async () => ({ confirmed: false }));
-        const log = t.mock.method(console, 'log', () => {});
         const errors = t.mock.method(console, 'error', () => {});
         t.mock.method(process, 'exit', () => {
           throw new Error('publish stopped');
@@ -696,6 +696,7 @@ describe('release draft validation', () => {
     }
 
     it('confirms an ambiguous publication only by reading back the exact released assets and Latest', async t => {
+      t.mock.method(console, 'log', () => {});
       const token = process.env.GITHUB_TOKEN;
       process.env.GITHUB_TOKEN = 'test';
       t.after(() => {
@@ -756,6 +757,7 @@ describe('release draft validation', () => {
     });
 
     it('queues an overlapping maintenance publication until the newer release is visible', async t => {
+      t.mock.method(console, 'log', () => {});
       const workflow = readFileSync(
         new URL('../../../../.github/workflows/publish-release.yml', import.meta.url),
         'utf8'
