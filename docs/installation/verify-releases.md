@@ -149,21 +149,31 @@ gh attestation verify headlamp-X.Y.Z.tgz \
   --cert-identity 'https://github.com/kubernetes-sigs/headlamp/.github/workflows/helm-chart-release.yml@refs/heads/main'
 ```
 
-The GPG signature (key fingerprint
-`2956 B7F7 1677 6937 0C93  730C 7264 DA7B 85D0 8A37`) can be verified with Helm:
-
-:::note
-The public key is not currently available from public keyservers (see
-[#5093](https://github.com/kubernetes-sigs/headlamp/issues/5093)), so the
-`gpg --recv-keys` command below fails until it is published.
-:::
+To verify the GPG signature for chart **0.47.0 and later**, download the
+Headlamp Helm chart signing key and inspect its fingerprint:
 
 ```shell
-gpg --keyserver hkps://keys.openpgp.org --recv-keys 2956B7F7167769370C93730C7264DA7B85D08A37
-gpg --export 2956B7F7167769370C93730C7264DA7B85D08A37 > headlamp-pubring.gpg
-helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
-helm pull headlamp/headlamp --verify --keyring headlamp-pubring.gpg
+curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/charts/keys/C7E5F433016F14BCF11B918E61844359BB4B0BC8.asc -o headlamp-helm.asc
+gpg --show-keys --fingerprint headlamp-helm.asc
 ```
+
+Continue only if the file contains a single key with fingerprint
+`C7E5 F433 016F 14BC F11B  918E 6184 4359 BB4B 0BC8`.
+Convert it to a binary keyring for Helm and replace `X.Y.Z` with the chart
+version you want to verify:
+
+```shell
+gpg --dearmor --output headlamp-pubring.gpg headlamp-helm.asc
+helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+helm pull headlamp/headlamp --version X.Y.Z --verify --keyring headlamp-pubring.gpg
+```
+
+:::note
+Chart 0.46.0 and earlier releases signed with the previous key require
+fingerprint `2956 B7F7 1677 6937 0C93  730C 7264 DA7B 85D0 8A37`.
+The new key cannot verify those signatures. The previous public key is
+unavailable from keys.openpgp.org (see [#5093](https://github.com/kubernetes-sigs/headlamp/issues/5093)).
+:::
 
 ## Plugin SDK and pluginctl
 
