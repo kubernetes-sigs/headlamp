@@ -141,7 +141,7 @@ export function PodResourcesSection({ resources }: { resources?: PodResourceRequ
   );
 }
 
-interface PodLogViewerProps extends Omit<LogViewerProps, 'logs'> {
+interface PodLogViewerProps extends Omit<LogViewerProps, 'logs' | 'onTerminalReady'> {
   item: Pod;
   initialContainer?: string;
 }
@@ -162,14 +162,20 @@ export function PodLogViewer(props: PodLogViewerProps) {
     false
   );
   const [formatJsonValues, setFormatJsonValues] = React.useState<boolean>(false);
-  const [hasJsonLogs, setHasJsonLogs] = React.useState<boolean>(false);
   const [lines, setLines] = React.useState<number>(100);
   // Time window in seconds. 0 means all time (no limit).
   const [sinceSeconds, setSinceSeconds] = React.useState<number>(0);
-  const [logs, setLogs] = React.useState<{ logs: string[]; lastLineShown: number }>({
+  const [logBatch, setLogBatch] = React.useState<{
+    logs: string[];
+    hasJsonLogs: boolean;
+    lineCount: number;
+  }>({
     logs: [],
-    lastLineShown: -1,
+    hasJsonLogs: false,
+    lineCount: 0,
   });
+  const { logs, hasJsonLogs } = logBatch;
+  const latestLogBatch = React.useRef(logBatch);
   const [showReconnectButton, setShowReconnectButton] = React.useState(false);
   // Cleanup of the active log stream (cancels the stream and its pending debounced update),
   // shared by the log effect and Reconnect.
@@ -184,26 +190,36 @@ export function PodLogViewer(props: PodLogViewerProps) {
 
   React.useEffect(() => {
     selectedSeveritiesRef.current = selectedSeverities;
-  }, [selectedSeverities]);
-
-  // Re-render xterm when selectedSeverities changes
-  React.useEffect(() => {
-    if (xtermRef.current && logs.logs.length > 0) {
-      xtermRef.current.clear();
-      const displayLogs = logs.logs.map(logEntry => {
-        if (prettifyLogs && hasJsonLogs) {
-          return colorizePrettifiedLog(logEntry);
-        }
-        return logEntry;
-      });
-      const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeverities);
-      xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
-
-      // Update lastLineShown just in case, though it shouldn't be strictly necessary here
-      setLogs(current => ({ ...current, lastLineShown: current.logs.length - 1 }));
+    if (latestLogBatch.current.lineCount > 0) {
+      repaintLogs();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSeverities]);
+
+  function updateLogBatch(batch: typeof logBatch) {
+    latestLogBatch.current = batch;
+    setLogBatch(batch);
+  }
+
+  function writeDisplayLogs(entries: string[], hasJson: boolean) {
+    const terminal = xtermRef.current;
+    if (!terminal) return;
+
+    const filtered = filterLogsBySeverity(entries, selectedSeveritiesRef.current);
+    if (filtered.length > 0) {
+      const display = prettifyLogs && hasJson ? filtered.map(colorizePrettifiedLog) : filtered;
+      terminal.write(display.join('').replaceAll('\n', '\r\n'));
+    }
+  }
+
+  function repaintLogs() {
+    if (!xtermRef.current) return;
+
+    const batch = latestLogBatch.current;
+    xtermRef.current.clear();
+    // getLogs appends to the same array between callbacks. Replay only the delivered entries.
+    writeDisplayLogs(batch.logs.slice(0, batch.lineCount), batch.hasJsonLogs);
+  }
 
   const options = { leading: true, trailing: true, maxWait: 1000 };
 
@@ -214,45 +230,18 @@ export function PodLogViewer(props: PodLogViewerProps) {
     logs: string[];
     hasJsonLogs: boolean;
   }) {
-    setHasJsonLogs(hasJsonLogs);
-
-    setLogs(current => {
-      if (current.lastLineShown >= logLines.length) {
-        // Full re-render
-        const displayLogs = logLines.map(logEntry => {
-          if (prettifyLogs && hasJsonLogs) {
-            return colorizePrettifiedLog(logEntry);
-          }
-          return logEntry;
-        });
-        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current);
-        xtermRef.current?.clear();
-        xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
-      } else {
-        // Incremental write: slice raw lines first, then format and filter
-        const newRawLines = logLines.slice(current.lastLineShown + 1);
-        const displayLogs = newRawLines.map(logEntry => {
-          if (prettifyLogs && hasJsonLogs) {
-            return colorizePrettifiedLog(logEntry);
-          }
-          return logEntry;
-        });
-        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current);
-
-        if (filteredLogs.length > 0) {
-          xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
-        }
-      }
-
-      return {
-        logs: logLines,
-        lastLineShown: logLines.length - 1,
-      };
-    });
+    const previousCount = latestLogBatch.current.lineCount;
+    const lineCount = logLines.length;
+    updateLogBatch({ logs: logLines, hasJsonLogs, lineCount });
+    if (previousCount > lineCount) {
+      repaintLogs();
+    } else {
+      writeDisplayLogs(logLines.slice(previousCount, lineCount), hasJsonLogs);
+    }
 
     // If we stopped following the logs and we have logs already,
     // then we don't need to fetch them again.
-    if (!follow && logs.logs.length > 0) {
+    if (!follow && logs.length > 0) {
       xtermRef.current?.write(
         '\n\n' +
           t('translation|Logs are paused. Click the follow button to resume following them.') +
@@ -300,8 +289,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
     () => {
       if (props.open) {
         xtermRef.current?.clear();
-        setLogs({ logs: [], lastLineShown: -1 });
-        setHasJsonLogs(false);
+        updateLogBatch({ logs: [], hasJsonLogs: false, lineCount: 0 });
 
         cancelLogsStreamRef.current = startLogsStream();
       }
@@ -327,7 +315,6 @@ export function PodLogViewer(props: PodLogViewerProps) {
 
   function handleContainerChange(event: any) {
     setContainer(event.target.value);
-    setHasJsonLogs(false);
     // The new container may never have restarted, so don't carry "Previous" over to it
     setShowPrevious(false);
   }
@@ -396,7 +383,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
       downloadName={`${item.getName()}_${container}`}
       open={open}
       onClose={onClose}
-      logs={logs.logs}
+      logs={logs}
       xtermRef={xtermRef}
       handleReconnect={handleReconnect}
       showReconnectButton={showReconnectButton}
@@ -598,6 +585,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
         ),
       ].filter(Boolean)}
       {...other}
+      onTerminalReady={repaintLogs}
     />
   );
 }

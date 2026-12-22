@@ -189,16 +189,30 @@ vi.mock('../../activity/Activity', () => ({
   },
   ActivitiesRenderer: () => null,
 }));
+let terminalLoading: Promise<void> | undefined;
 vi.mock('../LogViewer', () => ({
   LogViewer: (props: any) => {
-    const { xtermRef } = props;
+    const { xtermRef, onTerminalReady } = props;
+    const onReadyRef = React.useRef(onTerminalReady);
+    onReadyRef.current = onTerminalReady;
     React.useEffect(() => {
-      if (xtermRef) {
+      let active = true;
+      const ready = () => {
+        if (!active || !xtermRef) return;
         xtermRef.current = {
           write: mockXTermWrite,
           clear: mockXTermClear,
         };
+        onReadyRef.current?.();
+      };
+      if (terminalLoading) {
+        void terminalLoading.then(ready);
+      } else {
+        ready();
       }
+      return () => {
+        active = false;
+      };
     }, [xtermRef]);
     return (
       <div data-testid="mock-log-viewer">
@@ -283,6 +297,7 @@ describe('LogsButton', () => {
 
   afterEach(() => {
     Pod.prototype.getLogs = originalGetLogs;
+    terminalLoading = undefined;
     localStorage.clear();
   });
 
@@ -680,6 +695,34 @@ describe('LogsButton', () => {
       expect(mockXTermWrite).toHaveBeenCalledWith(expect.stringContaining('log line 1'));
     });
     expect(streamedClusters).toEqual(['test-cluster']);
+  });
+
+  it('replays a selected pod batch when the terminal becomes ready without another update', async () => {
+    const loading = Promise.withResolvers<void>();
+    terminalLoading = loading.promise;
+    localStorage.setItem('headlamp.logs.severityFilter', '["error"]');
+    mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
+    const getLogs = vi.fn<Pod['getLogs']>(() => () => {});
+    Pod.prototype.getLogs = getLogs;
+
+    render(
+      <TestContext>
+        <WorkloadLogs item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(1));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'test-pod-1' }));
+    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(2));
+
+    const onLogs = getLogs.mock.calls[1][1];
+    if (typeof onLogs !== 'function') throw new Error('Expected the selected pod log callback');
+    act(() => onLogs({ logs: ['INFO hidden\n', 'ERROR pending batch\n'], hasJsonLogs: false }));
+    expect(mockXTermWrite).not.toHaveBeenCalled();
+
+    await act(async () => loading.resolve());
+
+    expect(mockXTermWrite.mock.calls).toEqual([['ERROR pending batch\r\n']]);
   });
 
   it('streams a selected pod in chunks and ignores updates after unmount', async () => {

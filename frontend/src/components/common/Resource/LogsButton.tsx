@@ -154,6 +154,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   }, [storedSeverities]);
 
   const xtermRef = React.useRef<XTerminal | null>(null);
+  const drainPendingLogsRef = useRef<(() => void) | null>(null);
   const processLogsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processedLogsRef = useRef<{ [podName: string]: string[] } | null>(null);
   const selectedSeveritiesRef = useRef<LogSeverity[]>(selectedSeverities);
@@ -184,6 +185,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     if (xtermRef.current) {
       xtermRef.current.clear();
     }
+    processedLogsRef.current = null;
     setLogs({ logs: [], lastLineShown: -1 });
   }, []);
 
@@ -452,6 +454,13 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
           }
         };
 
+        const drainIfIdle = () => {
+          if (drainHandle === null) {
+            drain();
+          }
+        };
+        drainPendingLogsRef.current = drainIfIdle;
+
         cleanup = pod.getLogs(
           selectedContainer,
           ({ logs: newLogs }: { logs: string[]; hasJsonLogs?: boolean }) => {
@@ -460,9 +469,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
             latestLogs = newLogs;
 
             // A drain is already in flight; it picks the new entries up on its next frame.
-            if (drainHandle === null) {
-              drain();
-            }
+            drainIfIdle();
           },
           {
             tailLines: lines,
@@ -482,6 +489,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
     return () => {
       isSubscribed = false;
+      drainPendingLogsRef.current = null;
       if (cancelDrain) {
         cancelDrain();
       }
@@ -737,6 +745,13 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       logs={logs.logs}
       topActions={topActions}
       xtermRef={xtermRef}
+      onTerminalReady={() => {
+        if (selectedPodIndex === 'all' && processedLogsRef.current) {
+          processAllLogs(processedLogsRef.current);
+        } else {
+          drainPendingLogsRef.current?.();
+        }
+      }}
       handleReconnect={handleReconnect}
       showReconnectButton={showReconnectButton}
     />

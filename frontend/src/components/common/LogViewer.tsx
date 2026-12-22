@@ -41,6 +41,8 @@ export interface LogViewerProps extends DialogProps {
   topActions?: ReactNode[];
   open: boolean;
   xtermRef?: React.MutableRefObject<XTerminal | null>;
+  /** Replaces the initial log write after xterm is open and available on xtermRef. */
+  onTerminalReady?: () => void;
   /**
    * @description This is a callback function that is called when the user clicks on the reconnect button.
    * @returns void
@@ -60,6 +62,7 @@ export function LogViewer(props: LogViewerProps) {
     title = '',
     downloadName = 'log',
     xtermRef: outXtermRef,
+    onTerminalReady,
     onClose,
     topActions = [],
     handleReconnect,
@@ -74,6 +77,8 @@ export function LogViewer(props: LogViewerProps) {
   xtermThemeRef.current = xtermTheme;
   const logsRef = React.useRef(logs);
   logsRef.current = logs;
+  const onTerminalReadyRef = React.useRef(onTerminalReady);
+  onTerminalReadyRef.current = onTerminalReady;
   const xtermRef = React.useRef<XTerminal | null>(null);
   const fitAddonRef = React.useRef<any>(null);
   const searchAddonRef = React.useRef<any>(null);
@@ -192,10 +197,6 @@ export function LogViewer(props: LogViewerProps) {
         theme: xtermThemeRef.current,
       });
 
-      if (!!outXtermRef) {
-        outXtermRef.current = xtermRef.current;
-      }
-
       xtermRef.current.loadAddon(fitAddonRef.current);
       xtermRef.current.loadAddon(searchAddonRef.current);
       enableCopyPasteInXterm(xtermRef.current);
@@ -204,7 +205,15 @@ export function LogViewer(props: LogViewerProps) {
 
       fitAddonRef.current.fit();
 
-      xtermRef.current.write(logsRef.current?.join('').replaceAll('\n', '\r\n'));
+      if (outXtermRef) {
+        outXtermRef.current = xtermRef.current;
+      }
+
+      if (onTerminalReadyRef.current) {
+        onTerminalReadyRef.current();
+      } else {
+        xtermRef.current.write(logsRef.current.join('').replaceAll('\n', '\r\n'));
+      }
 
       window.addEventListener('resize', pageResizeHandler);
       resizeAttached = true;
@@ -214,7 +223,11 @@ export function LogViewer(props: LogViewerProps) {
     if (loaded) {
       initTerminal(loaded);
     } else {
-      loadXtermWithSearch().then(initTerminal);
+      loadXtermWithSearch().then(initTerminal, error => {
+        if (!cancelled) {
+          console.error('Failed to load the log viewer terminal:', error);
+        }
+      });
     }
 
     return function cleanup() {
@@ -224,10 +237,12 @@ export function LogViewer(props: LogViewerProps) {
       }
       xtermRef.current?.dispose();
       searchAddonRef.current?.dispose();
+      if (outXtermRef && outXtermRef.current === xtermRef.current) {
+        outXtermRef.current = null;
+      }
       xtermRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terminalContainerRef, xtermRef.current]);
+  }, [terminalContainerRef, outXtermRef]);
 
   React.useEffect(() => {
     if (xtermRef.current) {

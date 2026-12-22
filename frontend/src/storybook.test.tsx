@@ -155,9 +155,6 @@ describe('Storybook Tests', () => {
   beforeAll(async () => {
     await loadXtermWithSearch();
   });
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -190,6 +187,20 @@ describe('Storybook Tests', () => {
         test(
           name,
           async () => {
+            if (story.parameters?.storyshots?.fakeAnimationFrames) {
+              vi.useFakeTimers({
+                toFake: [
+                  'Date',
+                  'setTimeout',
+                  'clearTimeout',
+                  'requestAnimationFrame',
+                  'cancelAnimationFrame',
+                ],
+              });
+            } else {
+              vi.useFakeTimers();
+            }
+
             // Keep track of sent requests to wait for the to finish
             let requestsSent = 0;
             let requestsEnded = 0;
