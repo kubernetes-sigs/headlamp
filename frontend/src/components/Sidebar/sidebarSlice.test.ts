@@ -194,4 +194,17 @@ describe('setInitialSidebarOpen', () => {
 
     consoleSpy.mockRestore();
   });
+
+  it('should fall back safely when localStorage access is denied', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const getItemSpy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError');
+    });
+
+    expect(() => setInitialSidebarOpen()).not.toThrow();
+    expect(setInitialSidebarOpen().isSidebarOpenUserSelected).toBeUndefined();
+
+    getItemSpy.mockRestore();
+    consoleSpy.mockRestore();
+  });
 });
