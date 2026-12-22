@@ -152,6 +152,45 @@ describe('diagnostics helpers', () => {
     expect(diagnostics.some(item => item.id === 'pod-scheduling-condition')).toBe(false);
   });
 
+  describe('the PodReadyToStartContainers condition', () => {
+    const sandboxNotReady = {
+      type: 'PodReadyToStartContainers',
+      status: 'False',
+      reason: 'PodSandboxNotReady',
+      message: 'pod sandbox is not ready',
+    };
+    const podIn = (phase: string, conditions: any[]) =>
+      makePod({
+        status: { phase, conditions, containerStatuses: [] },
+        getDetailedStatus: () => ({
+          reason: phase === 'Failed' ? 'Error' : 'ContainerCreating',
+          message: '',
+          readyContainers: 0,
+          totalContainers: 1,
+          restarts: 0,
+        }),
+      });
+
+    it('is not reported once the pod has failed, since its sandbox is always removed', () => {
+      const diagnostics = getPodDiagnostics(
+        podIn('Failed', [
+          sandboxNotReady,
+          { type: 'Ready', status: 'False', reason: 'PodFailed' },
+          { type: 'ContainersReady', status: 'False', reason: 'PodFailed' },
+        ]),
+        []
+      );
+
+      expect(diagnostics.map(item => item.id)).toEqual(['pod-status']);
+    });
+
+    it('is reported while the pod is still waiting for its sandbox', () => {
+      const diagnostics = getPodDiagnostics(podIn('Pending', [sandboxNotReady]), []);
+
+      expect(diagnostics.map(item => item.id)).toContain('condition-PodReadyToStartContainers');
+    });
+  });
+
   it('aggregates unhealthy workload pods by dominant reason', () => {
     const crashLoopPod = makePod();
     const imagePullPod = makePod({
