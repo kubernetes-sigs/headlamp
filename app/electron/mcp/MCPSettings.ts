@@ -30,9 +30,42 @@ export interface MCPSettings {
    * List of MCP servers
    */
   servers: MCPServer[];
+  /**
+   * Set once the one-time legacy permissions migration has run for this settings file.
+   * After this is set, servers found without a `permissions` field are treated as
+   * unapproved (rather than auto-approved), since they were added after the permissions
+   * center existed.
+   */
+  permissionsMigrated?: boolean;
 }
 
-interface MCPServer {
+export interface MCPServerRestartPolicy {
+  enabled: boolean;
+  maxAttempts: number;
+  delayMs: number;
+}
+
+export interface MCPServerPermissions {
+  command: string;
+  args: string[];
+  envKeys: string[];
+  clusterDependent: boolean;
+  restart: MCPServerRestartPolicy;
+  approvedAt?: string;
+}
+
+export interface MCPServerPermissionView extends MCPServerPermissions {
+  serverName: string;
+  enabled: boolean;
+  approved: boolean;
+  recentToolUsage: Array<{
+    toolName: string;
+    lastUsed?: string;
+    usageCount: number;
+  }>;
+}
+
+export interface MCPServer {
   /**
    * Server name
    */
@@ -53,6 +86,10 @@ interface MCPServer {
    * Environment variables to explicitly pass to the MCP tool command
    */
   env?: Record<string, string>;
+  /**
+   * Last user-approved effective permissions for this server.
+   */
+  permissions?: MCPServerPermissions;
 }
 
 // The MCP SDK supplies its platform-specific baseline; only pass explicit string overrides.
@@ -82,6 +119,12 @@ function sanitizeServerEnv(serverEnv: unknown): Record<string, string> | undefin
   );
 }
 
+const DEFAULT_RESTART_POLICY: MCPServerRestartPolicy = {
+  enabled: true,
+  maxAttempts: 3,
+  delayMs: 2000,
+};
+
 /**
  * Load MCP server configuration from settings
  *
@@ -95,7 +138,66 @@ export function loadMCPSettings(settingsPath: string): MCPSettings | null {
   }
 
   const mcp = (settings as any).mcp;
-  return mcp ? (mcp as MCPSettings) : null;
+  if (!mcp) {
+    return null;
+  }
+
+  return migrateLegacyMCPServerPermissions(settingsPath, settings, mcp as MCPSettings);
+}
+
+/**
+ * One-time migration for settings.json files written before the MCP permissions center
+ * existed. Servers configured back then have no `permissions` field, and
+ * hasApprovedMCPServerPermissions() treats a missing field as "not approved", which would
+ * silently skip every previously working server after upgrading.
+ *
+ * This only auto-approves permissionless servers the *first* time it runs for a given
+ * settings file (tracked via the persisted `permissionsMigrated` marker). Without that
+ * marker, a server added later by directly editing settings.json (a supported workflow)
+ * would also have no `permissions` field, and would otherwise be silently auto-approved
+ * and started on every load, bypassing the unapproved-permission block and the
+ * confirmation dialog. Once migrated, permissionless servers are left unapproved so they
+ * go through the normal approval flow.
+ *
+ * @param settingsPath - path to settings file
+ * @param settings - the raw settings object as loaded from disk
+ * @param mcpSettings - the mcp settings parsed from `settings`
+ *
+ * @returns mcpSettings, with legacy servers migrated to have approved permissions
+ */
+function migrateLegacyMCPServerPermissions(
+  settingsPath: string,
+  settings: Record<string, any>,
+  mcpSettings: MCPSettings
+): MCPSettings {
+  if (mcpSettings.permissionsMigrated) {
+    return mcpSettings;
+  }
+
+  const servers = (mcpSettings.servers || []).map(server => {
+    if (server.permissions) {
+      return server;
+    }
+    return {
+      ...server,
+      permissions: {
+        ...getMCPServerPermissions(server),
+        approvedAt: new Date().toISOString(),
+      },
+    };
+  });
+
+  const migratedSettings: MCPSettings = {
+    ...mcpSettings,
+    servers,
+    permissionsMigrated: true,
+  };
+  settings.mcp = migratedSettings;
+  saveSettings(settingsPath, settings);
+
+  // Persist the marker even when no server needed migrating (e.g. an empty server list),
+  // so a server added afterwards isn't mistaken for a pre-existing legacy one.
+  return migratedSettings;
 }
 
 /**
@@ -106,8 +208,109 @@ export function loadMCPSettings(settingsPath: string): MCPSettings | null {
  */
 export function saveMCPSettings(settingsPath: string, mcpSettings: MCPSettings): void {
   const settings = loadSettings(settingsPath);
-  settings.mcp = mcpSettings;
+  settings.mcp = withApprovedMCPPermissions(mcpSettings);
   saveSettings(settingsPath, settings);
+}
+
+function usesCurrentCluster(args: string[] = []): boolean {
+  return args.some(arg => arg.includes('HEADLAMP_CURRENT_CLUSTER'));
+}
+
+function sortedEnvKeys(env?: Record<string, string>): string[] {
+  return Object.keys(env || {}).sort();
+}
+
+export function getMCPServerPermissions(server: MCPServer): MCPServerPermissions {
+  return {
+    command: server.command,
+    args: [...(server.args || [])],
+    envKeys: sortedEnvKeys(sanitizeServerEnv(server.env)),
+    clusterDependent: usesCurrentCluster(server.args),
+    restart: { ...DEFAULT_RESTART_POLICY },
+  };
+}
+
+function permissionArraysEqual(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function permissionArrayIncludes(approved: string[], effective: string[]): boolean {
+  return effective.every(value => approved.includes(value));
+}
+
+function restartPermissionIncludes(
+  approved?: MCPServerRestartPolicy,
+  effective?: MCPServerRestartPolicy
+): boolean {
+  if (!approved || !effective) {
+    return false;
+  }
+
+  if (!effective.enabled) {
+    return true;
+  }
+
+  return (
+    approved.enabled === effective.enabled &&
+    approved.maxAttempts >= effective.maxAttempts &&
+    approved.delayMs <= effective.delayMs
+  );
+}
+
+export function hasApprovedMCPServerPermissions(server: MCPServer): boolean {
+  if (!server.permissions) {
+    return false;
+  }
+
+  const effective = getMCPServerPermissions(server);
+  return (
+    server.permissions.command === effective.command &&
+    permissionArraysEqual(server.permissions.args || [], effective.args) &&
+    permissionArrayIncludes(server.permissions.envKeys || [], effective.envKeys) &&
+    (!effective.clusterDependent ||
+      server.permissions.clusterDependent === effective.clusterDependent) &&
+    restartPermissionIncludes(server.permissions.restart, effective.restart)
+  );
+}
+
+function permissionSnapshotsEqual(
+  left: MCPServerPermissions,
+  right: MCPServerPermissions
+): boolean {
+  return (
+    left.command === right.command &&
+    permissionArraysEqual(left.args || [], right.args || []) &&
+    permissionArraysEqual(left.envKeys || [], right.envKeys || []) &&
+    left.clusterDependent === right.clusterDependent &&
+    restartPermissionIncludes(left.restart, right.restart) &&
+    restartPermissionIncludes(right.restart, left.restart)
+  );
+}
+
+export function withApprovedMCPPermissions(mcpSettings: MCPSettings): MCPSettings {
+  return {
+    ...mcpSettings,
+    servers: (mcpSettings.servers || []).map(server => {
+      const effective = getMCPServerPermissions(server);
+      const previous = server.permissions;
+
+      // Preserve the original approval timestamp when the effective permissions
+      // for this server haven't actually changed, so unrelated saves (e.g. editing
+      // another server) don't reset it or mask when it was really approved.
+      const approvedAt =
+        previous?.approvedAt && permissionSnapshotsEqual(previous, effective)
+          ? previous.approvedAt
+          : new Date().toISOString();
+
+      return {
+        ...server,
+        permissions: {
+          ...effective,
+          approvedAt,
+        },
+      };
+    }),
+  };
 }
 
 /**
@@ -201,6 +404,11 @@ export function makeMcpServersFromSettings(
       continue;
     }
 
+    if (!hasApprovedMCPServerPermissions(server)) {
+      console.warn(`Skipping MCP server "${server.name}" because its permissions are not approved`);
+      continue;
+    }
+
     const expandedArgs = expandEnvAndResolvePaths(server.args || [], clusters[0] || null);
 
     mcpDebugLog('Expanded args for MCP server:', {
@@ -213,11 +421,7 @@ export function makeMcpServersFromSettings(
       command: server.command,
       args: expandedArgs,
       env: sanitizeServerEnv(server.env),
-      restart: {
-        enabled: true,
-        maxAttempts: 3,
-        delayMs: 2000,
-      },
+      restart: { ...DEFAULT_RESTART_POLICY },
     };
   }
 
@@ -298,6 +502,18 @@ export function settingsChanges(
         serverChanges.push(`change environment variables`);
       }
 
+      // Evaluate the next server against the saved approval with the same subset-aware
+      // helper used at load time, so narrowing (e.g. removing an env key) isn't flagged.
+      const needsApproval =
+        !currentServer.permissions ||
+        !hasApprovedMCPServerPermissions({
+          ...nextServer,
+          permissions: currentServer.permissions,
+        });
+      if (needsApproval) {
+        serverChanges.push(`request permission approval`);
+      }
+
       if (serverChanges.length > 0) {
         changes.push(`• MODIFY server "${nextServer.name}": ${serverChanges.join(', ')}`);
       }
@@ -305,6 +521,62 @@ export function settingsChanges(
   }
 
   return changes;
+}
+
+export function mcpPermissionsCenter(
+  mcpSettings: MCPSettings | null,
+  toolsConfig: Record<
+    string,
+    Record<string, { enabled?: boolean; lastUsed?: Date | string; usageCount?: number }>
+  > = {}
+): MCPServerPermissionView[] {
+  function normalizeLastUsed(lastUsed?: Date | string): string | undefined {
+    if (!lastUsed) {
+      return undefined;
+    }
+
+    const date = new Date(lastUsed);
+    if (Number.isNaN(date.getTime())) {
+      return undefined;
+    }
+
+    return date.toISOString();
+  }
+
+  return (mcpSettings?.servers || []).map(server => {
+    const permissions = getMCPServerPermissions(server);
+    const toolUsage = toolsConfig[server.name] || {};
+
+    return {
+      serverName: server.name,
+      enabled: server.enabled,
+      approved: hasApprovedMCPServerPermissions(server),
+      ...permissions,
+      approvedAt: server.permissions?.approvedAt,
+      recentToolUsage: Object.entries(toolUsage)
+        .filter(([, state]) => state.lastUsed || state.usageCount)
+        .map(([toolName, state]) => ({
+          toolName,
+          lastUsed: normalizeLastUsed(state.lastUsed),
+          usageCount: state.usageCount || 0,
+        }))
+        .sort((left, right) => {
+          const leftTime = left.lastUsed ? new Date(left.lastUsed).getTime() : 0;
+          const rightTime = right.lastUsed ? new Date(right.lastUsed).getTime() : 0;
+          return rightTime - leftTime;
+        }),
+    };
+  });
+}
+
+function permissionSummary(mcpSettings: MCPSettings | null): string[] {
+  return mcpPermissionsCenter(mcpSettings).map(server => {
+    const argsText = server.args.length > 0 ? server.args.join(' ') : 'none';
+    const envText = server.envKeys.length > 0 ? server.envKeys.join(', ') : 'none';
+    const clusterText = server.clusterDependent ? 'yes' : 'no';
+    const approvalText = server.approved ? 'approved' : 'needs approval';
+    return `• ${server.serverName}: command "${server.command}", args: ${argsText}, env: ${envText}, cluster-dependent: ${clusterText}, restart: ${server.restart.maxAttempts} attempt(s) after ${server.restart.delayMs}ms, ${approvalText}`;
+  });
 }
 
 /**
@@ -324,6 +596,7 @@ export async function showSettingsChangeDialog(
   nextSettings: MCPSettings
 ): Promise<boolean> {
   const changes = settingsChanges(currentSettings, nextSettings);
+  const permissions = permissionSummary(nextSettings);
   const result = await dialog.showMessageBox(mainWindow, {
     type: 'question',
     buttons: ['Apply Changes', 'Cancel'],
@@ -334,8 +607,12 @@ export async function showSettingsChangeDialog(
       changes.length > 0
         ? `The following changes will be applied:\n\n${changes.join(
             '\n'
+          )}\n\nEffective permissions:\n\n${permissions.join(
+            '\n'
           )}\n\nDo you want to apply these changes?`
-        : 'No changes detected in the MCP settings.\n\nDo you want to proceed anyway?',
+        : `No changes detected in the MCP settings.\n\nEffective permissions:\n\n${permissions.join(
+            '\n'
+          )}\n\nDo you want to proceed anyway?`,
   });
   return result.response === 0; // 0 is "Apply Changes"
 }
