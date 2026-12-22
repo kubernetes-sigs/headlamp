@@ -540,6 +540,31 @@ describe('Pod.resourceClaims', () => {
     ]);
   });
 
+  it('records the requests of the claim that a container is limited to', () => {
+    const limitedTo = (name: string, ...requests: string[]) => ({
+      ...using(name),
+      resources: { claims: requests.map(request => ({ name: 'devices', request })) },
+    });
+    const pod = makePod({
+      resourceClaims: [{ name: 'devices', resourceClaimName: 'multi' }],
+      containers: [
+        limitedTo('train', 'gpus'),
+        limitedTo('net', 'nic', 'gpus'),
+        using('debug', 'devices'),
+      ],
+    });
+
+    expect(pod.resourceClaims).toEqual([
+      {
+        source: 'claim',
+        podClaimName: 'devices',
+        claimName: 'multi',
+        containers: ['train', 'net', 'debug'],
+        containerRequests: { train: ['gpus'], net: ['nic', 'gpus'] },
+      },
+    ]);
+  });
+
   it('reads the name of a claim generated from a template from the status', () => {
     const pod = makePod(
       {

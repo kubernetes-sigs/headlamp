@@ -18,7 +18,7 @@ import { Meta, StoryFn } from '@storybook/react';
 import Pod from '../../lib/k8s/pod';
 import { TestContext } from '../../test';
 import PodResourceClaimsSection from './PodResourceClaimsSection';
-import { podList, podWithResourceClaims } from './storyHelper';
+import { podList, podWithClaimRequests, podWithResourceClaims } from './storyHelper';
 
 export default {
   title: 'Pod/ResourceClaimsSection',
@@ -36,6 +36,9 @@ const Template: StoryFn<{ pod: Pod }> = args => <PodResourceClaimsSection {...ar
 
 export const EveryKindOfClaim = Template.bind({});
 EveryKindOfClaim.args = { pod: new Pod(podWithResourceClaims, 'gpu-cluster') };
+
+export const ContainersLimitedToRequests = Template.bind({});
+ContainersLimitedToRequests.args = { pod: new Pod(podWithClaimRequests, 'gpu-cluster') };
 
 export const NoClaims = Template.bind({});
 NoClaims.args = { pod: new Pod(podList[0]) };

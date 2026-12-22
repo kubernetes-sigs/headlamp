@@ -83,6 +83,11 @@ export interface PodClaimReference {
   claimName?: string;
   templateName?: string;
   containers: string[];
+  /**
+   * The requests of the claim each container is limited to, by container name. A container
+   * that is not listed can use every request of the claim.
+   */
+  containerRequests?: Record<string, string[]>;
 }
 
 export interface KubePodSpec {
@@ -222,6 +227,18 @@ class Pod extends KubeObject<KubePod> {
       containers
         .filter(container => container.resources?.claims?.some(used => used.name === claim))
         .map(container => container.name);
+    // A container that names requests gets only those; one entry without a request
+    // gives it the whole claim.
+    const requestsUsed = (claim: string) => {
+      const limited = containers.flatMap(container => {
+        const uses = container.resources?.claims?.filter(used => used.name === claim) ?? [];
+        if (uses.length === 0 || uses.some(used => !used.request)) {
+          return [];
+        }
+        return [[container.name, uses.map(used => used.request!)] as const];
+      });
+      return limited.length ? { containerRequests: Object.fromEntries(limited) } : {};
+    };
 
     const references: PodClaimReference[] = (this.spec?.resourceClaims ?? []).map(claim => {
       if (claim.resourceClaimName) {
@@ -230,6 +247,7 @@ class Pod extends KubeObject<KubePod> {
           podClaimName: claim.name,
           claimName: claim.resourceClaimName,
           containers: containersUsing(claim.name),
+          ...requestsUsed(claim.name),
         };
       }
       return {
@@ -239,6 +257,7 @@ class Pod extends KubeObject<KubePod> {
           ?.resourceClaimName,
         templateName: claim.resourceClaimTemplateName,
         containers: containersUsing(claim.name),
+        ...requestsUsed(claim.name),
       };
     });
 
