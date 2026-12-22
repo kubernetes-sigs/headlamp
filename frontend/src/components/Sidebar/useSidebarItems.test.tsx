@@ -22,6 +22,7 @@ import { Provider } from 'react-redux';
 import App from '../../App';
 import { request } from '../../lib/k8s/api/v1/clusterRequests';
 import { useSelectedClusters } from '../../lib/k8s/api/v1/hooks';
+import * as useApiGroupAvailableModule from '../../lib/k8s/api/v2/useApiGroupAvailable';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
 import DeviceClass from '../../lib/k8s/deviceClass';
@@ -541,5 +542,39 @@ describe('useSidebarItems', () => {
 
     // Check that home is still present
     expect(result.current.find(it => it.name === 'home')).toBeDefined();
+  });
+
+  describe('Gateway API availability', () => {
+    const renderGatewayEntry = (available: (group: string, version: string) => boolean) => {
+      const spy = vi
+        .spyOn(useApiGroupAvailableModule, 'useApiGroupAvailable')
+        .mockImplementation((group, version) => available(group, version));
+      try {
+        const { result } = renderHook(() => useSidebarItems(), {
+          wrapper: wrapper(mockStore({}, [])),
+        });
+        return result.current.find(it => it.name === 'gatewayapi');
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it('hides the entry when no Gateway API version is served by the cluster', () => {
+      const gatewayEntry = renderGatewayEntry(() => false);
+      expect(gatewayEntry).toBeDefined();
+      expect(gatewayEntry?.hide).toBe(true);
+    });
+
+    it('shows the entry when Gateway API v1 is served by the cluster', () => {
+      const gatewayEntry = renderGatewayEntry(() => true);
+      expect(gatewayEntry).toBeDefined();
+      expect(gatewayEntry?.hide).toBeFalsy();
+    });
+
+    it('shows the entry when only the v1beta1 fallback is served by the cluster', () => {
+      const gatewayEntry = renderGatewayEntry((_group, version) => version === 'v1beta1');
+      expect(gatewayEntry).toBeDefined();
+      expect(gatewayEntry?.hide).toBeFalsy();
+    });
   });
 });
