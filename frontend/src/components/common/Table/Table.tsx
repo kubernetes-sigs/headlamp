@@ -513,10 +513,12 @@ export default function Table<RowItem extends Record<string, any>>({
   const rowsPerPageOptions = rowsPerPage || storeRowsPerPageOptions;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const defaultRowsPerPage = getTablesRowsPerPage(rowsPerPageOptions[0]);
-  const [pageSize, setPageSize] = useURLState(shouldReflectInURL ? 'perPage' : '', {
+  const [urlPageSize, setPageSize] = useURLState(shouldReflectInURL ? 'perPage' : '', {
     defaultValue: defaultRowsPerPage,
     prefix,
   });
+  const pageSize =
+    Number.isSafeInteger(urlPageSize) && urlPageSize > 0 ? urlPageSize : defaultRowsPerPage;
 
   const { t, i18n } = useTranslation();
   const theme = useTheme();

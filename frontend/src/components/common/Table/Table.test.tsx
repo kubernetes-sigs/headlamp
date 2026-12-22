@@ -32,6 +32,7 @@ const { tableMocks } = vi.hoisted(() => ({
     setRowSelection: vi.fn(),
     setTablesRowsPerPage: vi.fn(),
     setURLState: vi.fn(),
+    urlPageSize: undefined as number | undefined,
   },
 }));
 
@@ -46,8 +47,8 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('../../../lib/useShortcut', () => ({ useShortcut: vi.fn() }));
 vi.mock('../../../lib/util', () => ({
-  useURLState: (_key: string, options: { defaultValue: number }) => [
-    options.defaultValue,
+  useURLState: (key: string, options: { defaultValue: number }) => [
+    key === 'perPage' ? tableMocks.urlPageSize ?? options.defaultValue : options.defaultValue,
     tableMocks.setURLState,
   ],
 }));
@@ -723,6 +724,22 @@ describe('Table states and options', () => {
       'mrt-row-actions',
     ]);
     expect(tableMocks.options.state.showGlobalFilter).toBe(true);
+  });
+
+  it.each([
+    [0, 10],
+    [1.5, 10],
+    [Infinity, 10],
+    [2, 2],
+  ])('uses page size %s from the URL only if it is a positive integer', (urlPageSize, expected) => {
+    tableMocks.urlPageSize = urlPageSize;
+    try {
+      renderTable({ reflectInURL: true });
+
+      expect(tableMocks.options.state.pagination.pageSize).toBe(expected);
+    } finally {
+      tableMocks.urlPageSize = undefined;
+    }
   });
 
   it('renders a caller selection toolbar only when rows are selected', () => {
