@@ -21,6 +21,7 @@ import {
   readSavedAdvancedSearches,
   renameSavedAdvancedSearch,
   SAVED_ADVANCED_SEARCHES_KEY,
+  updateSavedAdvancedSearches,
 } from './savedAdvancedSearches';
 
 describe('savedAdvancedSearches', () => {
@@ -142,6 +143,73 @@ describe('savedAdvancedSearches', () => {
         namespaces: [],
       })
     ).toBe(searches);
+  });
+
+  it('keeps a search saved by another tab when adding a new one', () => {
+    // Another tab saved Search A after this tab loaded its (empty) list.
+    localStorage.setItem(
+      SAVED_ADVANCED_SEARCHES_KEY,
+      JSON.stringify([
+        {
+          id: 'search-a',
+          name: 'Search A',
+          query: 'true',
+          resources: 'all',
+          namespaces: [],
+          createdAt: 1,
+        },
+      ])
+    );
+
+    const searches = updateSavedAdvancedSearches(current =>
+      addSavedAdvancedSearch(current, {
+        name: 'Search B',
+        query: 'true',
+        resources: 'all',
+        namespaces: [],
+      })
+    );
+
+    expect(searches.map(search => search.name)).toEqual(['Search B', 'Search A']);
+    expect(readSavedAdvancedSearches().map(search => search.name)).toEqual([
+      'Search B',
+      'Search A',
+    ]);
+  });
+
+  it('keeps a search saved by another tab when renaming or deleting', () => {
+    localStorage.setItem(
+      SAVED_ADVANCED_SEARCHES_KEY,
+      JSON.stringify([
+        {
+          id: 'search-a',
+          name: 'Search A',
+          query: 'true',
+          resources: 'all',
+          namespaces: [],
+          createdAt: 1,
+        },
+        {
+          id: 'search-b',
+          name: 'Search B',
+          query: 'true',
+          resources: 'all',
+          namespaces: [],
+          createdAt: 2,
+        },
+      ])
+    );
+
+    const renamed = updateSavedAdvancedSearches(current =>
+      renameSavedAdvancedSearch(current, 'search-b', 'Search B renamed')
+    );
+    expect(renamed.map(search => search.name)).toEqual(['Search A', 'Search B renamed']);
+
+    const afterDelete = updateSavedAdvancedSearches(current =>
+      deleteSavedAdvancedSearch(current, 'search-b')
+    );
+    expect(afterDelete.map(search => search.name)).toEqual(['Search A']);
+    expect(readSavedAdvancedSearches().map(search => search.name)).toEqual(['Search A']);
   });
 
   it('renames and deletes saved searches', () => {
