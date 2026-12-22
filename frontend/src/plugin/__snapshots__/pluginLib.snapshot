@@ -131,6 +131,10 @@
     "PortForward": [Function],
     "PureNamespacesAutocomplete": [Function],
     "RESOURCE_DEFINITIONS": {
+      "ConfigMap": {
+        "class": [Function],
+        "form": [Function],
+      },
       "CronJob": {
         "class": [Function],
         "form": [Function],
@@ -243,6 +247,10 @@
       "PodLabelsEditor": [Function],
       "PortForward": [Function],
       "RESOURCE_DEFINITIONS": {
+        "ConfigMap": {
+          "class": [Function],
+          "form": [Function],
+        },
         "CronJob": {
           "class": [Function],
           "form": [Function],
