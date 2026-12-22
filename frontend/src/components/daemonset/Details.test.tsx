@@ -34,6 +34,7 @@ vi.mock('../common/Resource', () => ({
   },
   ContainersSection: () => null,
   LogsButton: () => null,
+  MatchExpressions: () => null,
   MetadataDictGrid: () => null,
   OwnedPodsSection: () => null,
   RevisionHistorySection: () => null,
