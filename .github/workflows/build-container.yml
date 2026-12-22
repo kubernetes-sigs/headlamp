@@ -32,7 +32,7 @@ jobs:
       actions: write # needed to upload artifacts
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 22.x
         cache: npm
@@ -181,7 +181,7 @@ jobs:
         test "$(cat /tmp/free-disk-space.status)" = 0
         df -h /
     - name: Set up Go for process E2E tests
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: backend/go.mod
     - name: Build image
@@ -390,7 +390,7 @@ jobs:
           exit $EXIT_CODE
         fi
     - name: Set up Helm
-      uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       with:
         version: v3.18.4
     - name: Deploy Headlamp via Helm and run plugin manager tests
