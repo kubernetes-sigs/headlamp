@@ -16,7 +16,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import App from '../../../../App';
 import { useCluster, useSelectedClusters } from '../../../../lib/k8s';
 import ClusterTrustBundle from '../../../../lib/k8s/clusterTrustBundle';
@@ -35,6 +35,7 @@ import {
 import VPA from '../../../../lib/k8s/vpa';
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
+import { GraphEmbeddedContext } from '../../useGraphNamespaces';
 import { useGetAllSources } from './sources';
 
 vi.mock('@tanstack/react-query', async importOriginal => ({
@@ -216,6 +217,39 @@ describe('useGetAllSources', () => {
     rerender();
 
     expect(result.current).toEqual({ nodes: [{ id: 'pod-1', kubeObject: pod }] });
+  });
+
+  it('ignores the global namespace filter in both built-in loaders when embedded', () => {
+    vi.mocked(useNamespaces).mockReturnValue(['kube-system']);
+    const embeddedWrapper = ({ children }: { children?: ReactNode }) => (
+      <GraphEmbeddedContext.Provider value>{children}</GraphEmbeddedContext.Provider>
+    );
+    const pod = new Pod({ metadata: { uid: 'pod-1', name: 'pod-1' } } as any, 'cluster-a');
+    const podList = vi.spyOn(Pod, 'useList').mockReturnValue([[pod]] as any);
+    const crdList = vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as any);
+
+    const { result: sources } = renderHook(() => useGetAllSources(), { wrapper: embeddedWrapper });
+    const { result: data } = renderHook(() => findLeaf(sources.current, 'Pod')!.useData(), {
+      wrapper: embeddedWrapper,
+    });
+
+    // The Pod loader and the CRD discovery loader both list from all namespaces.
+    expect(podList).toHaveBeenCalledWith({ namespace: [] });
+    expect(crdList).toHaveBeenCalledWith({ namespace: [] });
+    expect(data.current).toEqual({ nodes: [{ id: 'pod-1', kubeObject: pod }] });
+  });
+
+  it('still applies the global namespace filter to both built-in loaders when not embedded', () => {
+    vi.mocked(useNamespaces).mockReturnValue(['kube-system']);
+    const pod = new Pod({ metadata: { uid: 'pod-1', name: 'pod-1' } } as any, 'cluster-a');
+    const podList = vi.spyOn(Pod, 'useList').mockReturnValue([[pod]] as any);
+    const crdList = vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as any);
+
+    const { result: sources } = renderHook(() => useGetAllSources());
+    renderHook(() => findLeaf(sources.current, 'Pod')!.useData());
+
+    expect(podList).toHaveBeenCalledWith({ namespace: ['kube-system'] });
+    expect(crdList).toHaveBeenCalledWith({ namespace: ['kube-system'] });
   });
 
   it('adds the scheduling group only when the alpha APIs are served', () => {
