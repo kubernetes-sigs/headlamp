@@ -382,8 +382,6 @@ export interface KubeContainer {
    */
   imagePullPolicy: string;
 
-  // @todo: Add lifecycle field.
-
   /**
    * Periodic probe of container liveness. Container will be restarted if the probe fails.
    * Cannot be updated.
@@ -499,9 +497,13 @@ export interface KubeContainer {
    */
   restartPolicy?: string;
 
-  // @todo:
-  // securityContext SecurityContext	SecurityContext defines the security options the container should be run with. If set, the fields of SecurityContext override the equivalent fields of PodSecurityContext. More info: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
-  // startupProbe Probe	StartupProbe indicates that the Pod has successfully initialized. If specified, no other probes are executed until this completes successfully. If this probe fails, the Pod will be restarted, just as if the livenessProbe failed. This can be used to provide different probe parameters at the beginning of a Pod's lifecycle, when it might take a long time to load data or warm a cache, than during steady-state operation. This cannot be updated. More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes
+  /**
+   * Periodic probe of container startup. If specified, no other probes run until it succeeds.
+   * If it fails, the container restarts, as with a failed liveness probe.
+   *
+   * @see {@link https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes | more info}
+   */
+  startupProbe?: KubeContainerProbe;
 
   /**
    * Path at which the file to which the container's termination message will be written is mounted
