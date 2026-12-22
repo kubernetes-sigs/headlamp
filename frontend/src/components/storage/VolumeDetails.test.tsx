@@ -80,6 +80,27 @@ describe('VolumeSource', () => {
     expect(screen.getByText('fsType: ext4')).toBeInTheDocument();
   });
 
+  it.each([
+    ['cinder', { volumeID: 'b1c2d3', fsType: 'ext4' }, 'volumeID: b1c2d3'],
+    ['quobyte', { registry: 'quobyte.example:7861', volume: 'data' }, 'volume: data'],
+  ])('shows a %s source', (sourceType, source, field) => {
+    const pv = new PersistentVolume({
+      ...BASE_PV,
+      spec: { ...BASE_PV.spec, [sourceType]: source },
+    });
+
+    expect(pv.getSourceType()).toBe(sourceType);
+
+    render(
+      <TestContext>
+        <VolumeSource volume={pv} />
+      </TestContext>
+    );
+
+    expect(screen.getByText(sourceType)).toBeInTheDocument();
+    expect(screen.getByText(field)).toBeInTheDocument();
+  });
+
   it('renders nothing when the volume has no known source', () => {
     const { container } = render(
       <TestContext>
