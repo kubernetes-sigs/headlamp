@@ -21,6 +21,7 @@ import { stream } from './api/v1/streamingApi';
 import type { KubeContainer, KubeContainerStatus, PodCondition, Time } from './cluster';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
+import { isRestartableInitContainer } from './podContainers';
 import type { WorkloadHealthCategory } from './Workload';
 
 /** Container waiting/terminated reasons that represent a genuine failure rather than normal startup. */
@@ -511,10 +512,6 @@ class Pod extends KubeObject<KubePod> {
     return lastRestartDate;
   }
 
-  private isRestartableInitContainer(spec?: KubeContainer): boolean {
-    return !!spec && (spec as any).restartPolicy === 'Always';
-  }
-
   private isPodInitializedConditionTrue(status?: KubePod['status']): boolean {
     for (const c of status?.conditions ?? []) {
       if (c.type === 'Initialized' && c.status === 'True') {
@@ -556,7 +553,7 @@ class Pod extends KubeObject<KubePod> {
     let totalContainers = (this.spec?.containers ?? []).length;
     for (const ic of this.spec?.initContainers ?? []) {
       initContainers[ic.name] = ic;
-      if (this.isRestartableInitContainer(ic)) {
+      if (isRestartableInitContainer(ic)) {
         totalContainers++;
       }
     }
@@ -580,7 +577,7 @@ class Pod extends KubeObject<KubePod> {
         }
       }
 
-      if (this.isRestartableInitContainer(initContainers[container.name])) {
+      if (isRestartableInitContainer(initContainers[container.name])) {
         restartableInitContainerRestarts += container.restartCount;
         if (
           container.lastState?.terminated !== null &&
@@ -598,7 +595,7 @@ class Pod extends KubeObject<KubePod> {
       switch (true) {
         case container.state.terminated?.exitCode === 0:
           continue;
-        case !!container.started && this.isRestartableInitContainer(initContainers[container.name]):
+        case !!container.started && isRestartableInitContainer(initContainers[container.name]):
           if (container.ready) {
             readyContainers++;
           }
