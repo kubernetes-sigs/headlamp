@@ -74,6 +74,9 @@ import TCPRouteDetails from '../../components/gateway/TCPRouteDetails';
 import TCPRouteList from '../../components/gateway/TCPRouteList';
 import UDPRouteDetails from '../../components/gateway/UDPRouteDetails';
 import UDPRouteList from '../../components/gateway/UDPRouteList';
+import { ApiResourceList } from '../../components/genericResource/ApiResourceList';
+import { GenericResourceDetails } from '../../components/genericResource/GenericResourceDetails';
+import { GenericResourceList } from '../../components/genericResource/GenericResourceList';
 import HpaDetails from '../../components/horizontalPodAutoscaler/Details';
 import HpaList from '../../components/horizontalPodAutoscaler/List';
 import IngressClassDetails from '../../components/ingress/ClassDetails';
@@ -196,7 +199,9 @@ const defaultRoutes: { [routeName: string]: Route } = {
     useClusterURL: false,
     noAuthRequired: true,
     component: React.lazy(() =>
-      import('../../components/project/ProjectCreateFromYaml').then(m => ({ default: m.CreateNew }))
+      import('../../components/project/ProjectCreateFromYaml').then(m => ({
+        default: m.CreateNew,
+      }))
     ),
   },
   projectDetails: {
@@ -240,6 +245,34 @@ const defaultRoutes: { [routeName: string]: Route } = {
         default: it.AdvancedSearch,
       }))
     ),
+  },
+  apiResources: {
+    path: '/api-resources',
+    exact: true,
+    name: 'API Resources',
+    sidebar: 'apiResources',
+    component: () => <ApiResourceList />,
+  },
+  genericResourceList: {
+    path: '/api-resources/:group/:version/:resource',
+    exact: true,
+    name: 'Generic Resource List',
+    sidebar: 'apiResources',
+    component: () => <GenericResourceList />,
+  },
+  genericResource: {
+    path: '/api-resources/:group/:version/:resource/:namespace/:name',
+    exact: true,
+    name: 'Generic Resource',
+    sidebar: 'apiResources',
+    component: () => <GenericResourceDetails />,
+  },
+  genericClusterResource: {
+    path: '/api-resources/:group/:version/:resource/:name',
+    exact: true,
+    name: 'Generic Cluster Resource',
+    sidebar: 'apiResources',
+    component: () => <GenericResourceDetails />,
   },
   namespaces: {
     path: '/namespaces',
