@@ -325,6 +325,18 @@ func TestGetCookiePath(t *testing.T) {
 			wantPath: "/headlamp/clusters/test-cluster",
 		},
 		{
+			name:     "slash-only base URL",
+			baseURL:  "/",
+			cluster:  "test-cluster",
+			wantPath: "/clusters/test-cluster",
+		},
+		{
+			name:     "multiple slashes only base URL",
+			baseURL:  "///",
+			cluster:  "test-cluster",
+			wantPath: "/clusters/test-cluster",
+		},
+		{
 			name:     "slash-containing cluster",
 			baseURL:  "/headlamp",
 			cluster:  "team/cluster",
