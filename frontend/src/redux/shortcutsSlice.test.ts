@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('i18next', () => ({
   default: {
@@ -36,6 +36,15 @@ describe('shortcutsSlice', () => {
     shortcuts: { ...DEFAULT_SHORTCUTS },
     isShortcutsDialogOpen: false,
   };
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
 
   describe('setShortcut', () => {
     it('should update a shortcut key', () => {
@@ -135,6 +144,91 @@ describe('shortcutsSlice', () => {
     it('has unique keys across shortcuts', () => {
       const keys = Object.values(DEFAULT_SHORTCUTS).map(shortcut => shortcut.key.toLowerCase());
       expect(new Set(keys).size).toBe(keys.length);
+    });
+  });
+
+  describe('stored shortcuts loading and persistence guards', () => {
+    it.each(['null', '[]', '"invalid"', '42', '{bad-json'])(
+      'falls back to default shortcuts when localStorage contains %s',
+      async rawValue => {
+        localStorage.setItem('keyboardShortcuts', rawValue);
+        vi.resetModules();
+        const mod = await import('./shortcutsSlice');
+        const state = mod.default(undefined, { type: '@@INIT' });
+
+        expect(state.shortcuts).toEqual(mod.DEFAULT_SHORTCUTS);
+      }
+    );
+
+    it('ignores prototype keys and malformed entries while preserving valid stored overrides', async () => {
+      localStorage.setItem(
+        'keyboardShortcuts',
+        JSON.stringify({
+          toString: { key: 'ctrl+t' },
+          constructor: { key: 'ctrl+c' },
+          GLOBAL_SEARCH: null,
+          TABLE_COLUMN_FILTERS: { key: 123 },
+          LOG_VIEWER_SEARCH: { key: '   ' },
+          CLUSTER_CHOOSER: { key: 'ctrl+b' },
+        })
+      );
+
+      vi.resetModules();
+      const mod = await import('./shortcutsSlice');
+      const state = mod.default(undefined, { type: '@@INIT' });
+
+      expect(Object.prototype.hasOwnProperty.call(state.shortcuts, 'toString')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(state.shortcuts, 'constructor')).toBe(false);
+      expect(state.shortcuts.GLOBAL_SEARCH.key).toBe(mod.DEFAULT_SHORTCUTS.GLOBAL_SEARCH.key);
+      expect(state.shortcuts.TABLE_COLUMN_FILTERS.key).toBe(
+        mod.DEFAULT_SHORTCUTS.TABLE_COLUMN_FILTERS.key
+      );
+      expect(state.shortcuts.LOG_VIEWER_SEARCH.key).toBe(
+        mod.DEFAULT_SHORTCUTS.LOG_VIEWER_SEARCH.key
+      );
+      expect(state.shortcuts.CLUSTER_CHOOSER.key).toBe('ctrl+b');
+    });
+
+    it('ignores prototype shortcut IDs in setShortcut and resetShortcut', () => {
+      const afterSet = reducer(initialState, setShortcut({ id: 'toString', key: 'ctrl+t' }));
+      expect(Object.prototype.hasOwnProperty.call(afterSet.shortcuts, 'toString')).toBe(false);
+
+      const afterReset = reducer(afterSet, resetShortcut('constructor'));
+      expect(Object.prototype.hasOwnProperty.call(afterReset.shortcuts, 'constructor')).toBe(false);
+    });
+
+    it('falls back to default shortcuts when localStorage.getItem throws', async () => {
+      const getItemSpy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+
+      vi.resetModules();
+      const mod = await import('./shortcutsSlice');
+      const state = mod.default(undefined, { type: '@@INIT' });
+
+      expect(getItemSpy).toHaveBeenCalledWith('keyboardShortcuts');
+      expect(state.shortcuts).toEqual(mod.DEFAULT_SHORTCUTS);
+    });
+
+    it('does not throw when localStorage.setItem or removeItem fails', () => {
+      const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new Error('QuotaExceededError');
+      });
+      const removeItemSpy = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+
+      let state = reducer(initialState, setShortcut({ id: 'GLOBAL_SEARCH', key: 'ctrl+k' }));
+      expect(state.shortcuts.GLOBAL_SEARCH.key).toBe('ctrl+k');
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+      state = reducer(state, resetShortcut('GLOBAL_SEARCH'));
+      expect(state.shortcuts.GLOBAL_SEARCH.key).toBe('/');
+      expect(setItemSpy).toHaveBeenCalledTimes(2);
+
+      state = reducer(state, resetAllShortcuts());
+      expect(state.shortcuts).toEqual(DEFAULT_SHORTCUTS);
+      expect(removeItemSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
