@@ -15,8 +15,10 @@ package k8cache
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -28,7 +30,9 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -114,19 +118,21 @@ func TestGetResourceAttributesForNamedResource(t *testing.T) {
 func TestGetResourceAttributesForNamespaceResource(t *testing.T) {
 	tests := []resourceAttributesTestCase{
 		{
-			name:             "named namespace",
-			urlPath:          "/clusters/named-resource-test/api/v1/namespaces/default",
-			apiPath:          "api/v1/namespaces/default",
-			expectedVersion:  "v1",
-			expectedResource: "namespaces",
-			expectedName:     "default",
-			expectedVerb:     "get",
+			name:              "named namespace",
+			urlPath:           "/clusters/named-resource-test/api/v1/namespaces/default",
+			apiPath:           "api/v1/namespaces/default",
+			expectedVersion:   "v1",
+			expectedNamespace: "default",
+			expectedResource:  "namespaces",
+			expectedName:      "default",
+			expectedVerb:      "get",
 		},
 		{
 			name:                "namespace status subresource",
 			urlPath:             "/clusters/named-resource-test/api/v1/namespaces/default/status",
 			apiPath:             "api/v1/namespaces/default/status",
 			expectedVersion:     "v1",
+			expectedNamespace:   "default",
 			expectedResource:    "namespaces",
 			expectedName:        "default",
 			expectedSubresource: "status",
@@ -137,10 +143,20 @@ func TestGetResourceAttributesForNamespaceResource(t *testing.T) {
 			urlPath:             "/clusters/named-resource-test/api/v1/namespaces/default/finalize",
 			apiPath:             "api/v1/namespaces/default/finalize",
 			expectedVersion:     "v1",
+			expectedNamespace:   "default",
 			expectedResource:    "namespaces",
 			expectedName:        "default",
 			expectedSubresource: "finalize",
 			expectedVerb:        "get",
+		},
+		{
+			name:             "namespace list with fieldSelector keeps empty namespace",
+			urlPath:          "/clusters/named-resource-test/api/v1/namespaces?fieldSelector=metadata.name%3Ddefault",
+			apiPath:          "api/v1/namespaces",
+			expectedVersion:  "v1",
+			expectedResource: "namespaces",
+			expectedName:     "default",
+			expectedVerb:     "list",
 		},
 	}
 
@@ -765,4 +781,55 @@ func TestIsAllowed_WithFakeAPIServer(t *testing.T) {
 	badReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/fake-cluster/invalid", nil)
 	_, err = IsAllowed(cache, "fake-cluster", k, badReq)
 	require.Error(t, err)
+}
+
+func TestIsAllowed_NamedNamespaceRoleBinding(t *testing.T) {
+	cache := NewClientsetCache()
+
+	var capturedAttrs *authorizationv1.ResourceAttributes
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, readErr := io.ReadAll(r.Body)
+		require.NoError(t, readErr)
+
+		var review authorizationv1.SelfSubjectAccessReview
+
+		_, _, decodeErr := scheme.Codecs.UniversalDeserializer().Decode(body, nil, &review)
+		require.NoError(t, decodeErr)
+
+		capturedAttrs = review.Spec.ResourceAttributes
+		allowed := capturedAttrs != nil &&
+			capturedAttrs.Group == "" &&
+			capturedAttrs.Resource == "namespaces" &&
+			capturedAttrs.Verb == "get" &&
+			capturedAttrs.Namespace == "headlamp-cache-repro" &&
+			capturedAttrs.Name == "headlamp-cache-repro"
+
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed},
+		}))
+	}))
+	defer srv.Close()
+
+	k := &kubeconfig.Context{
+		Name:        "fake-cluster",
+		ClusterID:   "fake-cluster",
+		Cluster:     &api.Cluster{Server: srv.URL},
+		AuthInfo:    &api.AuthInfo{Token: "reader-token"},
+		KubeContext: &api.Context{Cluster: "fake-cluster"},
+	}
+
+	req := httptest.NewRequestWithContext(
+		context.Background(), http.MethodGet,
+		"/clusters/fake-cluster/api/v1/namespaces/headlamp-cache-repro", nil,
+	)
+	req = mux.SetURLVars(req, map[string]string{"api": "api/v1/namespaces/headlamp-cache-repro"})
+
+	ok, err := IsAllowed(cache, "fake-cluster", k, req)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	require.NotNil(t, capturedAttrs)
+	assert.Equal(t, "headlamp-cache-repro", capturedAttrs.Namespace)
+	assert.Equal(t, "headlamp-cache-repro", capturedAttrs.Name)
 }
