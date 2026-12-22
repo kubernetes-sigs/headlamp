@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright 2025 The Kubernetes Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +18,28 @@ import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHea
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { clusterFetch } from '../v2/fetch';
 import { JSON_HEADERS } from './constants';
+
+async function parseDrainResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let message = 'Something went wrong';
+    try {
+      const errorData = await response.json();
+      if (errorData && typeof errorData === 'object') {
+        const detail =
+          (errorData as { message?: string; error?: string }).message ??
+          (errorData as { message?: string; error?: string }).error;
+        if (detail) {
+          message = detail;
+        }
+      }
+    } catch {
+      // Keep the default error message when the error response is not valid JSON.
+    }
+    throw new Error(message);
+  }
+
+  return response.json() as Promise<T>;
+}
 
 /**
  * Drain a node
@@ -46,14 +68,7 @@ export function drainNode(cluster: string, nodeName: string) {
       cluster,
       nodeName,
     }),
-  }).then(response => {
-    return response.json().then(data => {
-      if (!response.ok) {
-        throw new Error('Something went wrong');
-      }
-      return data;
-    });
-  });
+  }).then(response => parseDrainResponse(response));
 }
 
 /**
@@ -87,12 +102,5 @@ export function drainNodeStatus(cluster: string, nodeName: string): Promise<Drai
     cluster,
     method: 'GET',
     headers: headers,
-  }).then(response => {
-    return response.json().then((data: DrainNodeStatus) => {
-      if (!response.ok) {
-        throw new Error('Something went wrong');
-      }
-      return data;
-    });
-  });
+  }).then(response => parseDrainResponse<DrainNodeStatus>(response));
 }
