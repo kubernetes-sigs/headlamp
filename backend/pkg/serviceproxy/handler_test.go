@@ -19,13 +19,17 @@ package serviceproxy //nolint:testpackage // Tests exercise unexported service p
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -198,10 +202,216 @@ func TestHandleServiceProxyDoesNotWriteErrorAfterPartialStream(t *testing.T) {
 		},
 	}
 
-	handleServiceProxy(context.Background(), conn, "/test", w)
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		handleServiceProxy(context.Background(), conn, "/test", w)
+	})
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "partial", w.Body.String())
+}
+
+// newServiceProxyTestServer serves handleServiceProxy for upstream over a real
+// HTTP server, so tests see what a client receives.
+func newServiceProxyTestServer(t *testing.T, upstream *httptest.Server) *httptest.Server {
+	t.Helper()
+
+	conn := NewConnection(&proxyService{URIPrefix: upstream.URL})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleServiceProxy(r.Context(), conn, "/", w)
+	}))
+	t.Cleanup(proxy.Close)
+
+	return proxy
+}
+
+// getServiceProxyTestServer returns the status code and body that a client
+// receives from proxy, and any error reading the body.
+func getServiceProxyTestServer(t *testing.T, proxy *httptest.Server) (int, []byte, error) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, proxy.URL, nil)
+	require.NoError(t, err)
+
+	resp, err := proxy.Client().Do(req)
+	require.NoError(t, err)
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+
+	return resp.StatusCode, body, err
+}
+
+func useResponseHeaderTimeout(t *testing.T, timeout time.Duration) {
+	t.Helper()
+
+	original := serviceTransport
+	serviceTransport = newServiceTransport(timeout)
+
+	t.Cleanup(func() {
+		serviceTransport.CloseIdleConnections()
+
+		serviceTransport = original
+	})
+}
+
+func TestHandleServiceProxyAbortsWhenUpstreamDropsMidBody(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "131072")
+		w.WriteHeader(http.StatusOK)
+
+		// Send half of the body, enough that the proxy has already sent the status
+		// and part of the body to its client. The server then closes the connection.
+		_, _ = w.Write([]byte(strings.Repeat("x", 65536)))
+	}))
+	defer upstream.Close()
+
+	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+
+	assert.Equal(t, http.StatusOK, statusCode)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "a truncated response must not look complete")
+	assert.NotContains(t, string(body), "streaming response")
+}
+
+func TestHandleServiceProxyStreamsBodyPastResponseHeaderTimeout(t *testing.T) {
+	useResponseHeaderTimeout(t, 100*time.Millisecond)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("first,"))
+		_ = http.NewResponseController(w).Flush()
+
+		time.Sleep(300 * time.Millisecond)
+
+		_, _ = w.Write([]byte("second"))
+	}))
+	defer upstream.Close()
+
+	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, statusCode)
+	assert.Equal(t, "first,second", string(body))
+}
+
+func TestServiceClientHasNoWholeRequestTimeout(t *testing.T) {
+	cli := newServiceClient()
+
+	assert.Zero(t, cli.Timeout, "a whole-request timeout would truncate long response bodies")
+	assert.Same(t, serviceTransport, cli.Transport)
+	assert.Positive(t, serviceTransport.ResponseHeaderTimeout)
+}
+
+func TestHandleServiceProxyFollowsRedirectWithStalledBody(t *testing.T) {
+	release := make(chan struct{})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			_, _ = w.Write([]byte("redirected"))
+
+			return
+		}
+
+		w.Header().Set("Location", "/target")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusFound)
+		_ = http.NewResponseController(w).Flush()
+
+		// Stall the redirect body until the test finishes.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	type result struct {
+		statusCode int
+		body       []byte
+		err        error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		done <- result{statusCode, body, err}
+	}()
+
+	select {
+	case res := <-done:
+		require.NoError(t, res.err)
+		assert.Equal(t, http.StatusOK, res.statusCode)
+		assert.Equal(t, "redirected", string(res.body))
+	case <-time.After(5 * time.Second):
+		t.Fatal("redirect with a stalled body blocked the request")
+	}
+}
+
+func TestHandleServiceProxyStopsAfterTooManyRedirects(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/loop", http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusInternalServerError, statusCode)
+	assert.Contains(t, string(body), "stopped after 10 redirects")
+}
+
+func TestHandleServiceProxyStopsAtRedirectLimitWithStalledBody(t *testing.T) {
+	release := make(chan struct{})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/loop")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusFound)
+		_ = http.NewResponseController(w).Flush()
+
+		// Stall every redirect body, including the one that reaches the limit.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	type result struct {
+		statusCode int
+		body       []byte
+		err        error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		done <- result{statusCode, body, err}
+	}()
+
+	select {
+	case res := <-done:
+		require.NoError(t, res.err)
+		assert.Equal(t, http.StatusInternalServerError, res.statusCode)
+		assert.Contains(t, string(res.body), "stopped after 10 redirects")
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled redirect body at the redirect limit blocked the request")
+	}
+}
+
+func TestHandleServiceProxyTimesOutWaitingForResponseHeaders(t *testing.T) {
+	useResponseHeaderTimeout(t, 100*time.Millisecond)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+
+	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusInternalServerError, statusCode)
+	assert.Contains(t, string(body), "timeout awaiting response headers")
 }
 
 func TestHandleServiceProxyWritesErrorBeforeStreamStarts(t *testing.T) {
