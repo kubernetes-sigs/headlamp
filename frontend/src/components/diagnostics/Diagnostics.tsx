@@ -595,6 +595,9 @@ function getPodDominantReason(pod: PodLike) {
 
   const readyCondition = pod.status?.conditions?.find(condition => condition.type === 'Ready');
   if (readyCondition?.status && readyCondition.status !== 'True') {
+    if (readyCondition.reason === 'PodFailed' && pod.status?.reason) {
+      return pod.status.reason;
+    }
     return readyCondition.reason || 'NotReady';
   }
 

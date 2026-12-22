@@ -206,6 +206,62 @@ describe('diagnostics helpers', () => {
     );
   });
 
+  it.each([true, false])('keeps the eviction reason with PodFailed readiness=%s', hasCondition => {
+    const pod = makePod({
+      status: {
+        phase: 'Failed',
+        reason: 'Evicted',
+        conditions: [
+          { type: 'PodScheduled', status: 'True' },
+          ...(hasCondition ? [{ type: 'Ready', status: 'False', reason: 'PodFailed' }] : []),
+        ],
+        containerStatuses: [],
+      },
+      getDetailedStatus: undefined,
+    });
+    const workload = {
+      kind: 'Deployment',
+      metadata: { name: 'web', namespace: 'default' },
+      spec: { replicas: 1 },
+      status: { readyReplicas: 0, unavailableReplicas: 1 },
+    } as any;
+
+    const diagnostics = getWorkloadDiagnostics(workload, [pod]);
+
+    expect(diagnostics.find(item => item.id === 'workload-pods-Evicted')).toMatchObject({
+      title: '1 pod is failing with Evicted',
+      message: expect.stringContaining('node resource pressure'),
+    });
+    expect(diagnostics.some(item => item.id === 'workload-pods-PodFailed')).toBe(false);
+  });
+
+  it('reports OOMKilled ahead of the pod eviction reason', () => {
+    const pod = makePod({
+      status: {
+        phase: 'Failed',
+        reason: 'Evicted',
+        conditions: [
+          { type: 'PodScheduled', status: 'True' },
+          { type: 'Ready', status: 'False', reason: 'PodFailed' },
+        ],
+        containerStatuses: [
+          { name: 'gadget', state: { terminated: { reason: 'OOMKilled', exitCode: 137 } } },
+        ],
+      },
+      getDetailedStatus: undefined,
+    });
+    const workload = {
+      kind: 'Deployment',
+      metadata: { name: 'web', namespace: 'default' },
+      spec: { replicas: 1 },
+      status: { readyReplicas: 0, unavailableReplicas: 1 },
+    } as any;
+
+    const ids = getWorkloadDiagnostics(workload, [pod]).map(item => item.id);
+    expect(ids).toContain('workload-pods-OOMKilled');
+    expect(ids).not.toContain('workload-pods-Evicted');
+  });
+
   it('surfaces ReplicaFailure=True controller condition when ReplicaSet is blocked by quota with no pods', () => {
     const replicaSet = {
       kind: 'ReplicaSet',
