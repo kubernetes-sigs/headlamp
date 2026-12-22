@@ -101,6 +101,7 @@ export function parseCpu(value: string) {
   if (value.endsWith('n')) return number;
   if (value.endsWith('u')) return number * 1000;
   if (value.endsWith('m')) return number * 1000 * 1000;
+  if (value.endsWith('k')) return number * 1000 * TO_ONE_CPU;
   return number * 1000 * 1000 * 1000;
 }
 
