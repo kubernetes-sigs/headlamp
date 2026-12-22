@@ -76,7 +76,7 @@ describe('RoleBindingList service accounts column', () => {
     expect(link.getAttribute('href')).toContain('my-cluster');
   });
 
-  it('prefers the namespace of the subject over the one of the binding', () => {
+  it('shows the subject namespace and links there for a cross-namespace binding', () => {
     const column = serviceAccountColumn();
     const binding = makeBinding(
       [{ kind: 'ServiceAccount', name: 'node-viewer', namespace: 'kube-system' }],
@@ -85,9 +85,25 @@ describe('RoleBindingList service accounts column', () => {
 
     render(<TestContext>{column.render(binding)}</TestContext>);
 
-    expect(screen.getByRole('link', { name: 'node-viewer' }).getAttribute('href')).toContain(
-      '/serviceaccounts/kube-system/node-viewer'
-    );
+    expect(
+      screen.getByRole('link', { name: 'node-viewer (kube-system)' }).getAttribute('href')
+    ).toContain('/serviceaccounts/kube-system/node-viewer');
+  });
+
+  it('distinguishes same-named accounts in a ClusterRoleBinding', () => {
+    const column = serviceAccountColumn();
+    const binding = makeBinding([
+      { kind: 'ServiceAccount', name: 'builder', namespace: 'ci' },
+      { kind: 'ServiceAccount', name: 'builder', namespace: 'ops' },
+    ]);
+
+    render(<TestContext>{column.render(binding)}</TestContext>);
+
+    for (const namespace of ['ci', 'ops']) {
+      const link = screen.getByRole('link', { name: `builder (${namespace})` });
+      expect(link.getAttribute('href')).toContain(`/serviceaccounts/${namespace}/builder`);
+    }
+    expect(column.getValue(binding)).toBe('builder (ci) builder (ops)');
   });
 
   it('leaves a subject without any namespace as plain text', () => {
@@ -159,7 +175,7 @@ describe('RoleBindingList service accounts column', () => {
     expect(column.sort(alpha, alpha)).toBe(0);
   });
 
-  it('keeps the column value as plain names for search and export', () => {
+  it('keeps local account names unqualified for search and export', () => {
     const column = serviceAccountColumn();
     const binding = makeBinding(
       [
