@@ -58,6 +58,17 @@ describe('TimezoneSelect', () => {
     expect(input).toHaveValue('(UTC+9) Asia/Tokyo');
   });
 
+  it('keeps a valid saved fixed-offset zone that Intl does not enumerate', () => {
+    const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+
+    rerender(<TimezoneSelect initialTimezone="Etc/GMT+5" onChange={vi.fn()} />);
+
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveValue('(UTC-5) Etc/GMT+5');
+    fireEvent.mouseDown(input);
+    expect(screen.getByRole('option', { name: '(UTC-5) Etc/GMT+5' })).toBeVisible();
+  });
+
   it('renders with empty value if initialTimezone does not match any option', () => {
     render(<TimezoneSelect initialTimezone="Invalid/Non_Existent" onChange={vi.fn()} />);
 

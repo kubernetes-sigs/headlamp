@@ -42,7 +42,7 @@ export interface TimezoneSelectorProps {
 export default function TimezoneSelect(props: TimezoneSelectorProps) {
   const { onChange, initialTimezone, nameLabelID, disabled } = props;
   const { i18n, t } = useTranslation();
-  const timezoneOptions = React.useMemo(() => {
+  const baseOptions = React.useMemo(() => {
     const supported =
       typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
     const timezoneNames = Array.from(new Set([...EXTRA_TIMEZONE_NAMES, ...supported]));
@@ -53,6 +53,23 @@ export default function TimezoneSelect(props: TimezoneSelectorProps) {
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i18n.language]);
+  const timezoneOptions = React.useMemo(() => {
+    if (!initialTimezone || baseOptions.some(option => option.name === initialTimezone)) {
+      return baseOptions;
+    }
+
+    // Intl can format fixed-offset zones and aliases that it does not enumerate.
+    try {
+      return [
+        ...baseOptions,
+        { name: initialTimezone, offset: getTimezoneOffsetHours(initialTimezone) },
+      ];
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      console.warn('Unsupported saved timezone:', initialTimezone);
+      return baseOptions;
+    }
+  }, [baseOptions, initialTimezone]);
 
   return (
     <Autocomplete
