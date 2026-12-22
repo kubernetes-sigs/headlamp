@@ -269,7 +269,7 @@ export default function CronJobDetails(props: {
             />
           )}
         </AuthVisible>,
-        <AuthVisible authVerb="update" item={cronJob}>
+        <AuthVisible authVerb="patch" item={cronJob}>
           <ActionButton
             description={isCronSuspended ? t('translation|Resume') : t('translation|Suspend')}
             onClick={() => applySuspend(cronJob, !isCronSuspended)}
