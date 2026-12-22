@@ -35,6 +35,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isElectron } from '../../helpers/isElectron';
 import { getDefaultContainer, resolveContainerName } from '../../helpers/podContainer';
+import type { StreamHandle } from '../../lib/k8s/api/v1/streamingApi';
 import Pod from '../../lib/k8s/pod';
 import { Dialog } from './Dialog';
 import { getXtermTheme } from './xtermTheme';
@@ -70,15 +71,13 @@ interface XTerminalConnected {
   reconnectOnEnter: boolean;
 }
 
-type execReturn = ReturnType<Pod['exec']>;
-
 export default function Terminal(props: TerminalProps) {
   const { item, onClose, isAttach, noDialog, initialContainer, ...other } = props;
   const [terminalContainerRef, setTerminalContainerRef] = React.useState<HTMLElement | null>(null);
   const [container, setContainer] = useState<string | null>(() =>
     resolveContainerName(item, initialContainer)
   );
-  const execOrAttachRef = React.useRef<execReturn | null>(null);
+  const execOrAttachRef = React.useRef<StreamHandle | null>(null);
   const fitAddonRef = React.useRef<FitAddon | null>(null);
   const xtermRef = React.useRef<XTerminalConnected | null>(null);
   // One streaming decoder per channel of the current connection.
@@ -99,7 +98,6 @@ export default function Terminal(props: TerminalProps) {
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
   const isDesktopApp = isElectron();
 
-  // @todo: Give the real exec type when we have it.
   function setupTerminal(containerRef: HTMLElement, xterm: XTerminal, fitAddon: FitAddon) {
     if (!containerRef) {
       return;
