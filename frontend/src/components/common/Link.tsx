@@ -84,12 +84,15 @@ export interface LinkObjectProps extends LinkBaseProps {
   [prop: string]: any;
 }
 
-function KubeObjectLink(props: {
+interface KubeObjectLinkProps {
+  children?: React.ReactNode;
   kubeObject: KubeObject;
   /** if onClick callback is provided navigation is disabled */
-  onClick?: () => void;
+  onClick?: (e?: any) => void;
   [prop: string]: any;
-}) {
+}
+
+const KubeObjectLink = React.forwardRef<HTMLAnchorElement, KubeObjectLinkProps>((props, ref) => {
   const { kubeObject, onClick, ...otherProps } = props;
 
   const client = useQueryClient();
@@ -98,6 +101,7 @@ function KubeObjectLink(props: {
 
   return (
     <MuiLink
+      ref={ref}
       onClick={e => {
         const key = kubeObjectQueryKey({
           cluster: kubeObject.cluster,
@@ -115,27 +119,30 @@ function KubeObjectLink(props: {
 
         if (onClick) {
           e.preventDefault();
-          onClick();
+          onClick(e);
         }
       }}
       component={RouterLink}
       to={parsePath(kubeObject.getDetailsLink())}
       {...otherProps}
     >
-      {props.children || kubeObject!.getName()}
+      {props.children || kubeObject.getName()}
     </MuiLink>
   );
+});
+
+interface PureLinkProps extends LinkBaseProps {
+  children?: React.ReactNode;
+  kubeObject?: KubeObject | null;
+  /** if onClick callback is provided navigation is disabled */
+  onClick?: (e?: any) => void;
+  [prop: string]: any;
 }
 
-function PureLink(
-  props: React.PropsWithChildren<LinkProps | LinkObjectProps> & {
-    /** if onClick callback is provided navigation is disabled */
-    onClick?: () => void;
-  }
-) {
-  if ((props as LinkObjectProps).kubeObject) {
-    const { kubeObject, ...otherProps } = props as LinkObjectProps;
-    return <KubeObjectLink kubeObject={kubeObject!} {...otherProps} />;
+const PureLink = React.forwardRef<HTMLAnchorElement, PureLinkProps>((props, ref) => {
+  if (props.kubeObject) {
+    const { kubeObject, ...otherProps } = props;
+    return <KubeObjectLink ref={ref} kubeObject={kubeObject} {...otherProps} />;
   }
   const {
     routeName,
@@ -180,6 +187,7 @@ function PureLink(
 
   return (
     <MuiLink
+      ref={ref}
       component={RouterLink}
       to={{
         ...destination,
@@ -194,14 +202,14 @@ function PureLink(
       onClick={e => {
         if (otherProps.onClick) {
           e.preventDefault();
-          otherProps.onClick();
+          otherProps.onClick(e);
         }
       }}
     >
       {props.children}
     </MuiLink>
   );
-}
+});
 
 export default function Link(props: React.PropsWithChildren<LinkProps | LinkObjectProps>) {
   const drawerEnabled = useTypedSelector(state => state?.drawerMode?.isDetailDrawerEnabled);
@@ -283,14 +291,21 @@ export default function Link(props: React.PropsWithChildren<LinkProps | LinkObje
         }
       : undefined;
 
-  const link = <PureLink {...propsRest} onClick={openDrawer} />;
+  const handleClick = openDrawer
+    ? (e: any) => {
+        openDrawer();
+        propsRest.onClick?.(e);
+      }
+    : propsRest.onClick;
+
+  const link = <PureLink {...propsRest} onClick={handleClick} />;
 
   if (tooltip) {
     let tooltipText = '';
     if (typeof tooltip === 'string') {
       tooltipText = tooltip;
     } else if ((props as LinkObjectProps).kubeObject) {
-      tooltipText = (props as LinkObjectProps).getName();
+      tooltipText = (props as LinkObjectProps).kubeObject?.getName() ?? '';
     } else if (typeof props.children === 'string') {
       tooltipText = props.children;
     }
