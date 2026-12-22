@@ -137,7 +137,7 @@ func (h spaHandler) serveStatic(w http.ResponseWriter, r *http.Request, root *os
 }
 
 func (h spaHandler) tryServeSidecar(w http.ResponseWriter, r *http.Request, root *os.Root, rel string) bool {
-	encoding := pickEncoding(r.Header.Get("Accept-Encoding"))
+	encoding := pickRequestEncoding(r)
 	if encoding == "" {
 		return false
 	}
