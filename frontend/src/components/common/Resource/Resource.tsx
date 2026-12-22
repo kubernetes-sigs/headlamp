@@ -655,7 +655,7 @@ export function SecretField(props: SecretFieldProps) {
             fullWidth
             multiline={showPassword}
             maxRows="20"
-            value={showPassword ? Base64.decode(value as string) : '••••••••'}
+            value={showPassword ? Base64.decode(secret) : '••••••••'}
             {...other}
           />
         </PasswordForm>
