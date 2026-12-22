@@ -15,6 +15,7 @@
  */
 
 import type { DynamicStructuredTool } from '@langchain/core/dist/tools/index';
+import type { ToolHooks } from '@langchain/mcp-adapters';
 import { type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { isTrustedDocumentUrl } from '../secureStorage';
 import { mcpDebugInfo, mcpDebugLog } from './debug';
@@ -34,6 +35,27 @@ import {
   showToolsConfigConfirmationDialog,
   validateToolArgs,
 } from './MCPToolStateStore';
+
+/**
+ * Keeps a tool's structured content and metadata in the result sent over IPC.
+ *
+ * Adapter 2.x returns them only as artifacts, which `tool.invoke(args)` drops.
+ * As with 1.x, they are added to results that have a single text block.
+ */
+const keepStructuredContent: ToolHooks['afterToolCall'] = ({ result: [content, artifacts] }) => {
+  const structured = artifacts.find(({ type }) => type === 'mcp_structured_content');
+  const meta = artifacts.find(({ type }) => type === 'mcp_meta');
+  if (typeof content !== 'string' || (!structured && !meta)) {
+    return;
+  }
+  const block = {
+    type: 'text',
+    text: content,
+    ...(structured && { structuredContent: structured.data }),
+    ...(meta && { meta: meta.data }),
+  };
+  return { result: [[block], artifacts] };
+};
 
 /**
  * MCPClient
@@ -208,14 +230,20 @@ export default class MCPClient {
       const { MultiServerMCPClient } = await import('./MCPAdapter');
       const client = new MultiServerMCPClient({
         throwOnLoadError: false, // Don't throw on load error to allow partial initialization
-        prefixToolNameWithServerName: true, // Prefix to avoid name conflicts
-        additionalToolNamePrefix: '',
-        useStandardContentBlocks: true,
+        prefixToolNameWithServerName: false, // Names are added below
         mcpServers,
         defaultToolTimeout: 2 * 60 * 1000, // 2 minutes
+        afterToolCall: keepStructuredContent,
       });
-      // Get and cache the tools
-      const clientTools = await client.getTools();
+      // Get and cache the tools. Adapter 2.x joins names with a single `_`, but
+      // saved tool settings use `server__tool`.
+      const toolsets = await client.listToolsets();
+      const clientTools = Object.entries(toolsets).flatMap(([serverName, tools]) =>
+        tools.map(tool => {
+          tool.name = `${serverName}__${tool.name}`;
+          return tool;
+        })
+      );
       this.client = client;
       this.clientTools = clientTools;
       this.mcpToolState?.initConfigFromClientTools(this.clientTools);
