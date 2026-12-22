@@ -17,7 +17,7 @@
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -114,6 +114,9 @@ describe('Settings theme', () => {
         { type: HeadlampEventType.SETTINGS_VIEW, data: { theme: 'light' } },
       ]);
     });
+
+    act(() => store.dispatch(setTheme('dark')));
+    expect(events.filter(e => e.type === HeadlampEventType.SETTINGS_VIEW)).toHaveLength(1);
   });
 
   it('dispatches CLUSTER_SETTINGS_VIEW with the cluster from the URL', async () => {
