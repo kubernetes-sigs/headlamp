@@ -11,6 +11,8 @@ requirements and operational expectations for deploying and running Headlamp.
 
 For vulnerability reporting and supported versions, see the
 [Security Policy](https://github.com/kubernetes-sigs/headlamp/blob/main/SECURITY.md).
+For the threat model and the argument that Headlamp meets these requirements,
+see the [security assurance case](../development/assurance-case.md).
 
 ## Deployment modes and network exposure
 
