@@ -141,8 +141,15 @@ function EventsSection() {
   );
   const namespace = useNamespaces();
   const namespaceScope = JSON.stringify(namespace);
-  const [browsingScope, setBrowsingScope] = React.useState<string>();
-  const [loadingScope, setLoadingScope] = React.useState<string>();
+  const [pagination, setPagination] = React.useState<{
+    namespaceScope: string;
+    phase: 'idle' | 'loading' | 'browsing';
+  }>({ namespaceScope, phase: 'idle' });
+
+  // Forget the previous visit, even if the user later returns to the same namespace.
+  if (pagination.namespaceScope !== namespaceScope) {
+    setPagination({ namespaceScope, phase: 'idle' });
+  }
   const {
     items: events,
     errors: eventsErrors,
@@ -154,18 +161,18 @@ function EventsSection() {
     namespace,
     watchUpdates: false,
     // A periodic first-page refresh would discard the continuation pages.
-    refetchInterval: browsingScope === namespaceScope ? undefined : OVERVIEW_REFETCH_INTERVAL_MS,
+    refetchInterval: pagination.phase === 'idle' ? OVERVIEW_REFETCH_INTERVAL_MS : undefined,
   });
 
   async function handleLoadMore() {
-    if (!loadMore || loadingScope === namespaceScope) return;
+    if (!loadMore || pagination.phase === 'loading') return;
 
-    setBrowsingScope(namespaceScope);
-    setLoadingScope(namespaceScope);
+    const request = { namespaceScope, phase: 'loading' } as const;
+    setPagination(request);
     try {
       await loadMore();
     } finally {
-      setLoadingScope(current => (current === namespaceScope ? undefined : current));
+      setPagination(current => (current === request ? { ...request, phase: 'browsing' } : current));
     }
   }
 
@@ -236,10 +243,10 @@ function EventsSection() {
                 <Button
                   size="small"
                   variant="outlined"
-                  disabled={loadingScope === namespaceScope}
+                  disabled={pagination.phase === 'loading'}
                   onClick={handleLoadMore}
                 >
-                  {loadingScope === namespaceScope
+                  {pagination.phase === 'loading'
                     ? t('translation|Loading...')
                     : t('glossary|Load more')}
                 </Button>

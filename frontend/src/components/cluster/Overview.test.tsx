@@ -137,7 +137,7 @@ describe('Overview', () => {
     });
   });
 
-  it('loads another Events page on demand and restarts the first-page refresh for a new namespace', async () => {
+  it('loads another Events page on demand and restarts the first-page refresh when changing namespaces and returning', async () => {
     const loadMore = vi.fn(async () => {});
     eventUseList.mockReturnValue({ items: [], errors: null, hasMore: true, loadMore });
     const app = (
@@ -170,6 +170,15 @@ describe('Overview', () => {
       expect(eventUseList).toHaveBeenLastCalledWith({
         limit: 50,
         namespace: ['staging'],
+        watchUpdates: false,
+        refetchInterval: 60_000,
+      });
+
+      namespaces.mockReturnValue([]);
+      rerender(app);
+      expect(eventUseList).toHaveBeenLastCalledWith({
+        limit: 50,
+        namespace: [],
         watchUpdates: false,
         refetchInterval: 60_000,
       });
