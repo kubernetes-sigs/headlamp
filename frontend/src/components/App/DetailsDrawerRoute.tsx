@@ -125,12 +125,15 @@ function readResource(value: string | null): DetailsResource | undefined {
 export default function DetailsDrawerRoute() {
   const location = useLocation();
   const history = useHistory();
+  const drawerEnabled = useTypedSelector(state => state?.drawerMode?.isDetailDrawerEnabled);
   const drawerLocation = useTypedSelector(
-    state => state.drawerMode.detailsDrawerLocation ?? 'split-right'
+    state => state?.drawerMode?.detailsDrawerLocation ?? 'split-right'
   );
   const details = new URLSearchParams(location.search).get(detailsParam);
 
   useEffect(() => {
+    if (!drawerEnabled) return;
+
     const resource = readResource(details);
     if (!resource) return;
 
@@ -170,7 +173,7 @@ export default function DetailsDrawerRoute() {
         Activity.close(id);
       }
     };
-  }, [details, drawerLocation, history]);
+  }, [details, drawerEnabled, drawerLocation, history]);
 
   return null;
 }

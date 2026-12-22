@@ -18,6 +18,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
+import { setDetailDrawerEnabled } from '../../redux/drawerModeSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { Activity } from '../activity/Activity';
@@ -49,27 +50,39 @@ describe('Link details drawer', () => {
     Activity.reset();
   });
 
-  it('reopens the shared drawer from the URL', () => {
-    const search = detailsDrawerSearch('?page=2', {
-      kind: 'Deployment',
-      cluster: 'sample',
-      metadata: { name: 'api', namespace: 'staging' },
-    });
-    render(
-      <TestContext
-        urlPrefix="/c/sample/deployments"
-        urlSearchParams={Object.fromEntries(new URLSearchParams(search))}
-      >
-        <DetailsDrawerRoute />
-      </TestContext>
-    );
+  it.each([true, false])(
+    'respects the drawer preference for a shared URL (enabled=%s)',
+    enabled => {
+      store.dispatch(setDetailDrawerEnabled(enabled));
+      const search = detailsDrawerSearch('?page=2', {
+        kind: 'Deployment',
+        cluster: 'sample',
+        metadata: { name: 'api', namespace: 'staging' },
+      });
+      render(
+        <TestContext
+          urlPrefix="/c/sample/deployments"
+          urlSearchParams={Object.fromEntries(new URLSearchParams(search))}
+        >
+          <DetailsDrawerRoute />
+        </TestContext>
+      );
 
-    expect(shownResource()).toMatchObject({
-      kind: 'Deployment',
-      cluster: 'sample',
-      metadata: { name: 'api', namespace: 'staging' },
-    });
-  });
+      try {
+        if (enabled) {
+          expect(shownResource()).toMatchObject({
+            kind: 'Deployment',
+            cluster: 'sample',
+            metadata: { name: 'api', namespace: 'staging' },
+          });
+          act(() => store.dispatch(setDetailDrawerEnabled(false)));
+        }
+        expect(store.getState().activity.history).toHaveLength(0);
+      } finally {
+        act(() => store.dispatch(setDetailDrawerEnabled(true)));
+      }
+    }
+  );
 
   it('preserves list parameters and restores the drawer with browser history', () => {
     function Navigation() {
