@@ -507,6 +507,46 @@ describe('LogsButton', () => {
       await waitFor(() => expect(previousStreams).toContainEqual(['restarted-worker', 'worker']));
     });
 
+    it('streams init container logs in both pod modes and offers previous logs', async () => {
+      await openLogs([
+        {
+          ...leaderPod,
+          spec: { ...leaderPod.spec, initContainers: [{ name: 'setup', image: 'busybox' }] },
+          status: { initContainerStatuses: [{ name: 'setup', restartCount: 1 }] },
+        },
+        workerPod,
+      ]);
+      expect(streams).toEqual([['leader', 'leader']]);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'setup (Restarted)' }));
+      await waitFor(() =>
+        expect(streams).toEqual([
+          ['leader', 'leader'],
+          ['leader', 'setup'],
+        ])
+      );
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'leader' }));
+      await waitFor(() =>
+        expect(streams.slice(1)).toEqual([
+          ['leader', 'setup'],
+          ['leader', 'setup'],
+        ])
+      );
+
+      const previousSwitch = screen.getByRole('checkbox', { name: 'Show previous' });
+      expect(previousSwitch).toBeEnabled();
+      fireEvent.click(previousSwitch);
+      await waitFor(() => expect(previousStreams).toEqual([['leader', 'setup']]));
+      fireEvent.click(previousSwitch);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'worker' }));
+      await waitFor(() => expect(streams.at(-1)).toEqual(['worker', 'worker']));
+    });
+
     it("switches to the selected pod's container when it lacks the selected one", async () => {
       await openLogs();
       streams.length = 0;
