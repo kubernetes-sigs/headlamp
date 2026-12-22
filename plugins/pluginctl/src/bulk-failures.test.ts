@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type MultiPluginManagerType from './multi-plugin-management';
 import type { BulkProgressCallback } from './multi-plugin-management';
 import type { PluginManager as PluginManagerType } from './plugin-management';
@@ -30,13 +31,13 @@ const PluginManager: typeof PluginManagerType =
 let directory: string;
 beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-failures-'));
-  jest.spyOn(global, 'setTimeout').mockImplementation(callback => {
+  vi.spyOn(global, 'setTimeout').mockImplementation(callback => {
     callback();
     return {} as NodeJS.Timeout;
   });
 });
 afterEach(() => {
-  jest.restoreAllMocks();
+  vi.restoreAllMocks();
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -53,9 +54,9 @@ for (const parallel of [false, true]) {
             : callbackKind === 'quiet'
             ? () => {}
             : event => events.push(event);
-        const fetchMock = jest.spyOn(global, 'fetch');
+        const fetchMock = vi.spyOn(global, 'fetch');
         // Every request in these cases fails, so skip fetchWithRetry's backoff delays.
-        jest.spyOn(global, 'setTimeout').mockImplementation(cb => {
+        vi.spyOn(global, 'setTimeout').mockImplementation(cb => {
           cb();
           return {} as NodeJS.Timeout;
         });
@@ -78,7 +79,7 @@ for (const parallel of [false, true]) {
               )
             )
             .mockResolvedValue({ ok: false, status: 503 } as Response);
-          jest.spyOn(os, 'tmpdir').mockReturnValue(directory);
+          vi.spyOn(os, 'tmpdir').mockReturnValue(directory);
         }
         const configPath = path.join(directory, 'config.json');
         fs.writeFileSync(
@@ -96,7 +97,7 @@ for (const parallel of [false, true]) {
           })
         );
         const manager = new MultiPluginManager(path.join(directory, 'installed'), '', callback);
-        const install = jest.spyOn(PluginManager, 'install');
+        const install = vi.spyOn(PluginManager, 'install');
         expect(await manager.installFromConfig(configPath)).toEqual({
           total: 2,
           failed: 1,
@@ -122,15 +123,15 @@ for (const parallel of [false, true]) {
   test(`mixed ${
     parallel ? 'parallel' : 'sequential'
   } batch counts independent success`, async () => {
-    jest
-      .spyOn(PluginManager, 'install')
-      .mockImplementation(async (source, folder, version, progress) => {
+    vi.spyOn(PluginManager, 'install').mockImplementation(
+      async (source, folder, version, progress) => {
         progress?.(
           source.endsWith('/broken')
             ? { type: 'error', message: 'Install failed' }
             : { type: 'success', message: 'Plugin Installed' }
         );
-      });
+      }
+    );
     const configPath = path.join(directory, 'mixed.json');
     fs.writeFileSync(
       configPath,
@@ -153,7 +154,7 @@ for (const parallel of [false, true]) {
     parallel ? 'parallel' : 'sequential'
   } batch keeps its totals and progress`, async () => {
     const events: Array<Record<string, unknown>> = [];
-    jest.spyOn(PluginManager, 'install').mockImplementation(async (...args) => {
+    vi.spyOn(PluginManager, 'install').mockImplementation(async (...args) => {
       args[3]?.({ type: 'success', message: 'Plugin Installed' });
     });
     const configPath = path.join(directory, 'success.json');

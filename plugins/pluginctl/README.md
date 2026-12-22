@@ -137,7 +137,7 @@ From this directory:
 
 ```bash
 npm ci
-npm run test:unit -- --runInBand
+npm run test:unit
 npm run test:cli
 npm run test:coverage
 ```
@@ -146,7 +146,7 @@ npm run test:coverage
 argument validation, listing, and removal. Fixtures use temporary directories and
 do not require network access, a global npm link, or an installed Headlamp app.
 
-`test:coverage` combines the existing Jest unit suite, those CLI tests, and the
+`test:coverage` combines the existing Vitest unit suite, those CLI tests, and the
 compiled `dist/src/plugin-management.e2e.js` install/update/uninstall workflow. The unit
 suite and that existing workflow **require access to Artifact Hub and its plugin
 archive host**; this is not an offline or deterministic-network test command.
@@ -158,7 +158,7 @@ The report covers the compiled package entrypoint (`dist/index.js`), CLI
 (`dist/bin/**/*.js`), and implementation (`dist/src/**/*.js`), excluding
 compiled test and E2E files.
 All four production files remain in the denominator, even if unexecuted.
-Istanbul coverage from Jest and
+Istanbul coverage from Vitest and
 instrumented CLI subprocesses is merged by source location, not by averaging
 percentages. Production code and existing test behavior are not excluded to
 improve the score.

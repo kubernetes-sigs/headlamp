@@ -5,7 +5,7 @@ Read `plugins/pluginctl/README.md` and nearby tests before changing behavior.
 
 Run from `plugins/pluginctl/`:
 
-- `npm run test:unit -- --runInBand`
+- `npm run test:unit`
 - `npm run test:cli`
 
 Run `npm run test:coverage` only when broad coverage validation is needed.
