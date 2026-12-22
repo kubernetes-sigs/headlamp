@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { TestContext } from '../../../test';
 import { MainInfoSection } from '../../common/Resource/MainInfoSection/MainInfoSection';
@@ -41,11 +42,13 @@ function DetailsPanel() {
 describe('details panel back links', () => {
   it('hides back links on details and custom resource panels', () => {
     render(
-      <TestContext>
-        <DetailsGridContext.Provider value={{ isInPanel: true }}>
-          <DetailsPanel />
-        </DetailsGridContext.Provider>
-      </TestContext>
+      <QueryClientProvider client={new QueryClient()}>
+        <TestContext>
+          <DetailsGridContext.Provider value={{ isInPanel: true }}>
+            <DetailsPanel />
+          </DetailsGridContext.Provider>
+        </TestContext>
+      </QueryClientProvider>
     );
 
     expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
