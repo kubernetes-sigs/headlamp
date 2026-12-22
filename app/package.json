@@ -249,6 +249,7 @@
     "zod": "4.6.7",
     "i18next": "$i18next",
     "css-what": "^8.1.0",
+    "plist": "5.2.2",
     "app-builder-lib": {
       "semver@7": "^7.8.6",
       "tar": "8.0.4",
