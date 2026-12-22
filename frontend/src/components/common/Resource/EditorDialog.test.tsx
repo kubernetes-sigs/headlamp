@@ -938,6 +938,50 @@ describe('EditorDialog', () => {
     expect(setOpen).toHaveBeenCalledWith(true);
   });
 
+  it.each(['Dry Run', 'Save & Apply'])(
+    'blocks %s for multiple documents in a single-resource editor',
+    async action => {
+      const yaml = await vi.importActual<typeof import('js-yaml')>('js-yaml');
+      mockLoadAll.mockImplementation(yaml.loadAll);
+      const onSave = vi.fn();
+      renderEditorDialog({ singleResource: true, onSave });
+      const editor = screen.getByRole('textbox', { name: /code/i });
+      const first = 'apiVersion: v1\nkind: Node\nmetadata:\n  name: node-1';
+      const draft = first + '\n---\n' + first.replace('node-1', 'node-2');
+      fireEvent.change(editor, { target: { value: draft } });
+      fireEvent.click(screen.getByRole('button', { name: action }));
+
+      expect(mockClusterAction).not.toHaveBeenCalled();
+      expect(onSave).not.toHaveBeenCalled();
+      expect(editor).toHaveValue(draft);
+      expect(screen.getByText(/Edit one resource at a time/)).toBeInTheDocument();
+
+      fireEvent.change(editor, { target: { value: first } });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save & Apply' }));
+      expect(onSave).toHaveBeenCalledWith(yaml.loadAll(first));
+    }
+  );
+
+  it('rejects a JSON array of resources when editing a single resource', () => {
+    const onSave = vi.fn();
+    renderEditorDialog({ singleResource: true, onSave });
+    const resources = ['node-1', 'node-2'].map(name => ({
+      apiVersion: 'v1',
+      kind: 'Node',
+      metadata: { name },
+    }));
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: JSON.stringify(resources) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Apply' }));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(/Edit one resource at a time/)).toBeInTheDocument();
+  });
+
   describe('close confirmation', () => {
     const confirmText =
       'You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?';
