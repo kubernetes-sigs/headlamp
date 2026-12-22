@@ -23,7 +23,7 @@ import type { OptionsObject as SnackbarProps } from 'notistack';
  * See components/common/ActionsNotifier.tsx for a user of cluster actions.
  */
 
-type ActionState = 'start' | 'complete' | 'error';
+type ActionState = 'start' | 'running' | 'complete' | 'error';
 
 /**
  * A button to display on the action.
@@ -273,6 +273,20 @@ export const executeClusterAction = createAsyncThunk(
         })
       );
     }
+    function dispatchRunning() {
+      dispatch(
+        updateClusterAction({
+          id: actionKey,
+          key: `${actionKey}-running`,
+          message: startMessage,
+          state: 'running',
+          url: undefined,
+          buttons: undefined,
+          dismissSnackbar: actionKey,
+          snackbarProps: startOptions,
+        })
+      );
+    }
     function dispatchSuccess() {
       dispatch(
         updateClusterAction({
@@ -359,6 +373,7 @@ export const executeClusterAction = createAsyncThunk(
     }
 
     async function cancellableActionLogic() {
+      let started = false;
       dispatchStart();
       try {
         await new Promise((resolve, reject) => {
@@ -372,6 +387,13 @@ export const executeClusterAction = createAsyncThunk(
         if (controller.signal.aborted) {
           return rejectWithValue('Action cancelled');
         }
+        // Once the grace period elapses and the request starts, cancellation can
+        // no longer abort the operation; lock out late cancel actions and hide
+        // the Cancel button.
+        started = true;
+        controllers.delete(actionKey);
+        dispatchRunning();
+
         if (callbackArgs === undefined) {
           await Promise.resolve(callback());
         } else {
@@ -387,7 +409,7 @@ export const executeClusterAction = createAsyncThunk(
         }
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        if (error.message === 'Action cancelled' || controller.signal.aborted) {
+        if (!started && (error.message === 'Action cancelled' || controller.signal.aborted)) {
           dispatchCancelled();
 
           if (cancelCallback) {
@@ -453,6 +475,9 @@ const clusterActionSlice = createSlice({
      */
     cancelClusterAction: (state, action: PayloadAction<string>) => {
       const actionKey = action.payload;
+      if (state[actionKey]?.state === 'running') {
+        return;
+      }
       const controller = controllers.get(actionKey);
 
       if (controller) {
