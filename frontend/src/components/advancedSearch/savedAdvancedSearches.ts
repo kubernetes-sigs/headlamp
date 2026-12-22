@@ -82,7 +82,23 @@ export function normalizeSavedSearchInput(
   };
 }
 
-export function readSavedAdvancedSearches(storage: Storage = localStorage): SavedAdvancedSearch[] {
+function getLocalStorage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    // Accessing storage throws a SecurityError when site data is blocked;
+    // treat that as "no storage" instead of failing the component.
+    return undefined;
+  }
+}
+
+export function readSavedAdvancedSearches(
+  storage: Storage | undefined = getLocalStorage()
+): SavedAdvancedSearch[] {
+  if (!storage) {
+    return [];
+  }
+
   try {
     const saved = storage.getItem(SAVED_ADVANCED_SEARCHES_KEY);
     if (!saved) {
@@ -106,8 +122,12 @@ export function readSavedAdvancedSearches(storage: Storage = localStorage): Save
 
 export function writeSavedAdvancedSearches(
   searches: SavedAdvancedSearch[],
-  storage: Storage = localStorage
+  storage: Storage | undefined = getLocalStorage()
 ) {
+  if (!storage) {
+    return;
+  }
+
   storage.setItem(
     SAVED_ADVANCED_SEARCHES_KEY,
     JSON.stringify(searches.slice(0, MAX_SAVED_ADVANCED_SEARCHES))

@@ -21,6 +21,7 @@ import {
   readSavedAdvancedSearches,
   renameSavedAdvancedSearch,
   SAVED_ADVANCED_SEARCHES_KEY,
+  writeSavedAdvancedSearches,
 } from './savedAdvancedSearches';
 
 describe('savedAdvancedSearches', () => {
@@ -34,6 +35,54 @@ describe('savedAdvancedSearches', () => {
     localStorage.setItem(SAVED_ADVANCED_SEARCHES_KEY, '{invalid json');
 
     expect(readSavedAdvancedSearches()).toEqual([]);
+  });
+
+  it('keeps working when access to window.localStorage is denied', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Access denied', 'SecurityError');
+      },
+    });
+
+    try {
+      expect(readSavedAdvancedSearches()).toEqual([]);
+      expect(() => writeSavedAdvancedSearches([])).not.toThrow();
+
+      // An explicitly supplied storage keeps working without browser storage.
+      const data = new Map<string, string>();
+      const memoryStorage = {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          data.set(key, value);
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+        clear: () => data.clear(),
+        key: (index: number) => Array.from(data.keys())[index] ?? null,
+        get length() {
+          return data.size;
+        },
+      } as Storage;
+      const saved = [
+        {
+          id: 'saved-1',
+          name: 'Pods',
+          query: 'status.phase',
+          resources: 'v1/pods',
+          namespaces: [],
+          createdAt: 1,
+        },
+      ];
+      writeSavedAdvancedSearches(saved, memoryStorage);
+      expect(readSavedAdvancedSearches(memoryStorage)).toEqual(saved);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(window, 'localStorage', descriptor);
+      }
+    }
   });
 
   it('filters invalid saved searches from localStorage', () => {
