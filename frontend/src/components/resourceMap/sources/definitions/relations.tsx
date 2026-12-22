@@ -27,6 +27,7 @@ import CronJob from '../../../../lib/k8s/cronJob';
 import DaemonSet from '../../../../lib/k8s/daemonSet';
 import Deployment from '../../../../lib/k8s/deployment';
 import DeviceClass from '../../../../lib/k8s/deviceClass';
+import DisaggregatedSet from '../../../../lib/k8s/disaggregatedSet';
 import Endpoints from '../../../../lib/k8s/endpoints';
 import EndpointSlice from '../../../../lib/k8s/endpointSlices';
 import Gateway from '../../../../lib/k8s/gateway';
@@ -553,6 +554,27 @@ const statefulSetToLeaderWorkerSet = makeRelation(
     statefulSet.metadata.labels?.[LEADER_WORKER_SET_NAME_LABEL] === leaderWorkerSet.metadata.name
 );
 
+// A disaggregated set owns a leader worker set per role and slice, so the chain
+// in the map is DisaggregatedSet -> LWS -> StatefulSet -> Pod. When the CRDs can be
+// listed, the owner relation of discovered custom resources links the same pairs, so
+// this builds the same edges as that relation, which then count once.
+const disaggregatedSetOwnerRelation = makeOwnerRelationReversed(DisaggregatedSet);
+const disaggregatedSetToLeaderWorkerSets: Relation = {
+  ...disaggregatedSetOwnerRelation,
+  id: 'disaggregatedset-leaderworkerset',
+  toSource: makeKubeSourceId(LeaderWorkerSet),
+  // Only link LeaderWorkerSets: other children are left to the owner relation of
+  // discovered custom resources, so their edges don't follow the LeaderWorkerSet source.
+  buildEdgesWithIndex(fromNodes, nodesByUid) {
+    const leaderWorkerSets = new Map(
+      [...nodesByUid].filter(
+        ([, node]) => node.kubeObject && LeaderWorkerSet.isClassOf(node.kubeObject)
+      )
+    );
+    return disaggregatedSetOwnerRelation.buildEdgesWithIndex!(fromNodes, leaderWorkerSets);
+  },
+};
+
 const gatewayToGatewayClass = makeRelation(
   'gateway-gatewayclass',
   Gateway,
@@ -717,6 +739,7 @@ const staticRelations = [
   jobToCronJob,
   jobToJobSet,
   statefulSetToLeaderWorkerSet,
+  disaggregatedSetToLeaderWorkerSets,
   gatewayToGatewayClass,
   httpRouteToGateway,
   httpRouteToService,
