@@ -141,6 +141,30 @@ describe('CronJobDetails: Spawn Job', () => {
     expect(mockApply.mock.calls[0][1]).toBe(OWNER_CLUSTER);
   });
 
+  it('owns the Job by the CronJob without blocking owner deletion, like kubectl', async () => {
+    render(
+      <TestContext>
+        <CronJobDetails name="test-cronjob" namespace="default" cluster={OWNER_CLUSTER} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByLabelText('translation|Spawn Job'));
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Spawn' }));
+    await capturedAction.current!();
+
+    // blockOwnerDeletion needs update permission on cronjobs/finalizers when the
+    // OwnerReferencesPermissionEnforcement admission plugin is enabled.
+    expect(mockApply.mock.calls[0][0].metadata.ownerReferences).toEqual([
+      {
+        apiVersion: 'batch/v1',
+        controller: true,
+        kind: 'CronJob',
+        name: 'test-cronjob',
+        uid: 'cronjob-uid-1',
+      },
+    ]);
+  });
+
   it('prefers the cluster prop over the one on a rebuilt CronJob object', async () => {
     // A watched object can come back rebuilt without its cluster, in which case
     // KubeObject falls back to getCluster() — the URL cluster, which is not the
