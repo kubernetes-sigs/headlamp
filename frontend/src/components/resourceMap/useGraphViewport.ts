@@ -148,8 +148,7 @@ export const useGraphViewport = () => {
 
       console.error('Unknown zoom mode', mode);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flow, zoomMode, reactFlowWidth, reactFlowHeight]
+    [flow, zoomMode, setZoomMode, reactFlowWidth, reactFlowHeight]
   );
 
   return useMemo(() => ({ updateViewport, aspectRatio }), [updateViewport, aspectRatio]);
