@@ -39,14 +39,6 @@ const encodedClusterPrefix = `${serverBase}/encoded-clusters/`.replace(
 );
 
 export default defineConfig({
-  resolve: {
-    alias: [
-      {
-        find: /^@mui\/x-date-pickers\/(DatePicker|DateTimePicker|TimePicker)$/,
-        replacement: lazyDatePickersPath,
-      },
-    ],
-  },
   define: {
     global: 'globalThis',
     'import.meta.env.UNDER_TEST': JSON.stringify(underTest),
@@ -58,6 +50,10 @@ export default defineConfig({
       {
         find: /^history$/,
         replacement: resolve(process.cwd(), 'src/lib/router/history.ts'),
+      },
+      {
+        find: /^@mui\/x-date-pickers\/(DatePicker|DateTimePicker|TimePicker)$/,
+        replacement: lazyDatePickersPath,
       },
     ],
   },
