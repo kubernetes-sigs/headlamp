@@ -56,11 +56,7 @@ for dir in */; do
   # keeps the local tarball out of the example's dependency declarations.
   # Keep package-lock enabled so npm does not re-resolve pinned transitive
   # dependencies while installing the tarball.
-  tests=
-  if [ "$dir" = "change-logo" ] || [ "$dir" = "pod-counter" ]; then
-    tests=" && CI=true npm run test"
-  fi
-  set -- "$@" "cd '$dir' && npm ci && npm install --no-save \"\$TARBALL\" && npm run lint && npm run format && npm run build && npm run tsc$tests"
+  set -- "$@" "cd '$dir' && npm ci && npm install --no-save \"\$TARBALL\" && npm run lint && npm run format && npm run build && npm run tsc && ([ -z \"\$(find src -maxdepth 4 -name '*.test.*' -print -quit)\" ] || CI=true npm run test)"
 done
 
 [ -n "$names" ] || { echo "Error: no example directories found in $(pwd)" >&2; exit 1; }
