@@ -285,6 +285,34 @@ describe('buildNodeUpgradeStates', () => {
       expect(state.currentStage).toBe('drain');
     });
 
+    it('clears a previous drain failure after the upgrade succeeds', () => {
+      const nodes = [makeNode('node-1')];
+      const events = [
+        makeEvent({
+          reason: 'Drain',
+          message: 'Error draining node node-1',
+          type: 'Warning',
+          creationTimestamp: '2025-01-01T00:00:00Z',
+        }),
+        makeEvent({
+          reason: 'Drain',
+          message: 'Draining node node-1',
+          creationTimestamp: '2025-01-01T00:01:00Z',
+        }),
+        makeEvent({
+          reason: 'Upgrade',
+          message: 'Successfully upgraded node node-1',
+          creationTimestamp: '2025-01-01T00:02:00Z',
+        }),
+      ];
+
+      expect(buildNodeUpgradeStates(nodes, events).get('node-1')).toMatchObject({
+        currentStage: 'completed',
+        failedStage: null,
+        failureMessage: null,
+      });
+    });
+
     it('sets failedStage for delete Warning', () => {
       const nodes = [makeNode('node-1')];
       const events = [
