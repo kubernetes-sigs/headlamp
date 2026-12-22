@@ -44,7 +44,7 @@ Before packaging and publishing, make sure your plugin passes each of the follow
 | 1 | Code is formatted consistently | `npm run format` | Consistent style; required by ESLint |
 | 2 | No linting errors | `npm run lint` | Catches bugs and code-quality issues |
 | 3 | TypeScript compiles without errors | `npm run tsc` | Catches type errors before they reach users |
-| 4 | All tests pass | `npm run test` | Confirms no regressions |
+| 4 | All tests pass, if the plugin has tests | `npm run test` | Confirms no regressions |
 | 5 | Version number is correct | edit `package.json` | Determines the filename of the tarball |
 | 6 | Build succeeds | `npm run build` | Creates the production `dist/main.js` |
 | 7 | Package succeeds | `npm run package` | Creates the `.tar.gz` ready for upload |
@@ -88,10 +88,10 @@ Here is what each script does:
 | `tsc` | Runs the TypeScript compiler in check-only mode to find type errors |
 | `storybook` | Starts a Storybook development server for building component stories |
 | `storybook-build` | Builds a static Storybook site |
-| `test` | Runs unit tests with Jest |
+| `test` | Runs unit tests with Vitest |
 | `i18n` | Extracts translatable strings for internationalisation |
 
-The four scripts you will run every time before a release are: **`format`**, **`lint`**, **`tsc`**, and **`test`** — followed by **`build`** and **`package`**.
+Before each release, run **`format`**, **`lint`**, and **`tsc`**. If your plugin has tests, run **`test`** as well. Then run **`build`** and **`package`**.
 
 ---
 
@@ -180,25 +180,22 @@ Fix all TypeScript errors before continuing. Type errors are the most common cau
 
 ## Running Tests
 
-If you have written unit tests (or plan to), run them now:
+If your plugin has unit tests, run them from the plugin directory:
 
 ```bash
 npm run test
 ```
 
-This runs Jest, discovers all `*.test.ts(x)` and `*.spec.ts(x)` files in `src/`, and reports the results:
+The template's `test` script calls `headlamp-plugin test`, which runs Vitest. Vitest reports how many test files and tests passed:
 
 ```
-PASS  src/components/MyPage.test.tsx
-  MyPage
-    ✓ renders without crashing (23 ms)
-    ✓ displays cluster name (18 ms)
+ ✓ src/components/MyPage.test.tsx (2 tests)
 
-Test Suites: 1 passed, 1 total
-Tests:       2 passed, 2 total
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
 ```
 
-All tests must pass before you proceed.
+All tests must pass before you proceed. If Vitest stays open in watch mode, press `q` after checking the results.
 
 ---
 
@@ -539,8 +536,9 @@ When you make changes and want to publish a new version:
 npm run format
 npm run lint
 npm run tsc
-npm run test
 ```
+
+If your plugin has tests, also run `npm run test`.
 
 ### Bump the version
 
@@ -624,7 +622,7 @@ npm run format      # auto-format with Prettier
 npm run lint        # check for code issues with ESLint
 npm run lint-fix    # auto-fix what ESLint can
 npm run tsc         # type-check with TypeScript (no output on success)
-npm run test        # run Jest unit tests
+npm run test        # run Vitest unit tests if present
 ```
 
 ### Release commands
