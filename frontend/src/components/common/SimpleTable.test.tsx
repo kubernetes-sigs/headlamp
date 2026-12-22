@@ -494,4 +494,45 @@ describe('SimpleTable', () => {
       );
     });
   });
+
+  it('clamps out-of-bounds page when data length is a multiple of rowsPerPage', async () => {
+    renderTable({
+      columns,
+      data: [{ value: 'first' }, { value: 'second' }],
+      page: 1,
+      rowsPerPage: [2],
+      showPagination: true,
+    });
+
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first', 'second']));
+  });
+
+  it('clamps page when filtering leaves an exact multiple of rowsPerPage', async () => {
+    const data = [{ value: 'first' }, { value: 'second' }, { value: 'third' }];
+    const { rerender } = renderTable({
+      columns,
+      data,
+      rowsPerPage: [2],
+      showPagination: true,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'next page' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['third']));
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SimpleTable
+            columns={columns}
+            data={data}
+            rowsPerPage={[2]}
+            showPagination
+            filterFunction={(row: { value: string }) => row.value !== 'third'}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first', 'second']));
+  });
 });
