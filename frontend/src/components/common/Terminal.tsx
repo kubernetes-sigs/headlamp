@@ -35,6 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { isElectron } from '../../helpers/isElectron';
 import { getDefaultContainer, resolveContainerName } from '../../helpers/podContainer';
 import Pod from '../../lib/k8s/pod';
+import { XTERM_DEFAULT_OPTIONS } from '../../lib/xterm/options';
 import { Dialog } from './Dialog';
 import {
   getLoadedXtermCore,
@@ -360,12 +361,9 @@ export default function Terminal(props: TerminalProps) {
         decodersRef.current = {};
         xtermRef.current = {
           xterm: new XTerminal({
-            cursorBlink: true,
-            cursorStyle: 'underline',
-            scrollback: 10000,
+            ...XTERM_DEFAULT_OPTIONS,
             rows: 30, // initial rows before fit
             windowsMode: isWindows,
-            allowProposedApi: true,
             theme: xtermThemeRef.current,
           }),
           connected: false,
