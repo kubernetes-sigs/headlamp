@@ -1596,3 +1596,44 @@ func TestStartPortForward_OpenChunkedBodyTimeout(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
+
+type getAllErrorCache struct {
+	cache.Cache[interface{}]
+	err error
+}
+
+func (c getAllErrorCache) GetAll(context.Context, cache.Matcher) (map[string]interface{}, error) {
+	return nil, c.err
+}
+
+func TestGetPortForwardList_CacheErrorReturnsEmptySlice(t *testing.T) {
+	t.Parallel()
+
+	baseCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { assert.NoError(t, baseCache.Close()) })
+
+	errCache := getAllErrorCache{
+		Cache: baseCache,
+		err:   errors.New("cache unavailable"),
+	}
+
+	list := getPortForwardList(errCache, "test-cluster")
+	require.NotNil(t, list)
+	assert.Empty(t, list)
+
+	req := httptest.NewRequest(http.MethodGet, "/clusters/test-cluster/portforward/list", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "test-cluster"})
+	rec := httptest.NewRecorder()
+
+	GetPortForwards(errCache, "test-cluster", rec, req)
+
+	res := rec.Result()
+	defer func() { _ = res.Body.Close() }()
+
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", string(body))
+}
