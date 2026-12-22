@@ -33,6 +33,8 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Internal to the restart buttons, kept out of the plugin API.
+  'restartStrategy',
 ];
 
 const checkExports = [

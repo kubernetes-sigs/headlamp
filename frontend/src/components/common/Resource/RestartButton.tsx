@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -32,6 +33,7 @@ import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
 import AuthVisible from './AuthVisible';
+import { usesOnDeleteStrategy } from './restartStrategy';
 
 export type RestartableResource = Deployment | StatefulSet | DaemonSet;
 
@@ -120,9 +122,21 @@ function RestartButtonInner(
       <ConfirmDialog
         open={openDialog}
         title={t('translation|Restart')}
-        description={t('translation|Are you sure you want to restart {{ itemName }}?', {
-          itemName: item.metadata.name,
-        })}
+        description={
+          <>
+            {t('translation|Are you sure you want to restart {{ itemName }}?', {
+              itemName: item.metadata.name,
+            })}
+            {usesOnDeleteStrategy(item) && (
+              <Alert severity="warning" sx={{ mt: 2 }}>
+                {t(
+                  'translation|{{ itemName }} uses the OnDelete update strategy, so its pods are not replaced. Each pod restarts only when you delete it.',
+                  { itemName: item.metadata.name }
+                )}
+              </Alert>
+            )}
+          </>
+        }
         handleClose={() => setOpenDialog(false)}
         onConfirm={() => {
           dispatchRestartEvent({
