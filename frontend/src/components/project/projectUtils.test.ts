@@ -235,6 +235,16 @@ describe('toKubernetesName', () => {
     expect(toKubernetesName(longName).length).toBeLessThanOrEqual(63);
   });
 
+  it('keeps a long name when truncation ends on a dash', () => {
+    const longName = 'a'.repeat(62) + ' team';
+    expect(toKubernetesName(longName)).toBe('a'.repeat(62));
+  });
+
+  it('keeps all 63 characters when a letters-only name is truncated', () => {
+    const longName = 'a'.repeat(64);
+    expect(toKubernetesName(longName)).toBe('a'.repeat(63));
+  });
+
   it('returns empty string for invalid names', () => {
     expect(toKubernetesName('---')).toBe('');
   });
