@@ -28,6 +28,17 @@ describe('savedAdvancedSearches', () => {
     localStorage.clear();
   });
 
+  it('returns an empty list when the browser denies access to localStorage', () => {
+    const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError');
+    });
+    try {
+      expect(readSavedAdvancedSearches()).toEqual([]);
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
   it('reads an empty list when localStorage is empty or invalid', () => {
     expect(readSavedAdvancedSearches()).toEqual([]);
 

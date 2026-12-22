@@ -82,9 +82,9 @@ export function normalizeSavedSearchInput(
   };
 }
 
-export function readSavedAdvancedSearches(storage: Storage = localStorage): SavedAdvancedSearch[] {
+export function readSavedAdvancedSearches(storage?: Storage): SavedAdvancedSearch[] {
   try {
-    const saved = storage.getItem(SAVED_ADVANCED_SEARCHES_KEY);
+    const saved = (storage ?? localStorage).getItem(SAVED_ADVANCED_SEARCHES_KEY);
     if (!saved) {
       return [];
     }
