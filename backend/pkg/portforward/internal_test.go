@@ -47,7 +47,6 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/client-go/tools/portforward"
 	streamhttp "k8s.io/streaming/pkg/httpstream"
 )
 
@@ -490,7 +489,7 @@ func TestBuildPortForwardDialer(t *testing.T) {
 			d := buildPortForwardDialer(tt.rConf, fullURL, nil, nil)
 			require.NotNil(t, d)
 
-			_, isFallback := d.(*portforward.FallbackDialer)
+			_, isFallback := d.(podNotFoundFallbackDialer)
 			assert.Equal(t, tt.wantFallback, isFallback)
 		})
 	}
@@ -1009,8 +1008,8 @@ func TestStartPortForward_ConcurrentRequests(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, conflicts, "expected exactly one 409 Conflict from the in-flight lock")
-	assert.Contains(t, statusCodes, http.StatusInternalServerError,
-		"expected the winning request to return 500 for denied permission")
+	assert.Contains(t, statusCodes, http.StatusForbidden,
+		"expected the winning request to return 403 for denied permission")
 }
 
 func newTestClientset(t *testing.T, handler http.HandlerFunc) *kubernetes.Clientset {
@@ -1195,7 +1194,7 @@ func TestCheckIfPodIsRunning(t *testing.T) {
 }
 
 func TestInitPortForwarder(t *testing.T) {
-	fwd, stopChan, readyChan, errOut, err := initPortForwarder(
+	fwd, stopChan, readyChan, errOut, upgradeErr, err := initPortForwarder(
 		&rest.Config{Host: "https://127.0.0.1:6443"}, "default", "web-0", "8080:80", "80",
 	)
 	require.NoError(t, err)
@@ -1203,8 +1202,9 @@ func TestInitPortForwarder(t *testing.T) {
 	assert.NotNil(t, stopChan)
 	assert.NotNil(t, readyChan)
 	assert.NotNil(t, errOut)
+	assert.NotNil(t, upgradeErr)
 
-	fwd, stopChan, readyChan, errOut, err = initPortForwarder(
+	fwd, stopChan, readyChan, errOut, upgradeErr, err = initPortForwarder(
 		&rest.Config{Host: "://bad"}, "default", "web-0", "8080:80", "80",
 	)
 	require.Error(t, err)
@@ -1212,6 +1212,7 @@ func TestInitPortForwarder(t *testing.T) {
 	assert.Nil(t, stopChan)
 	assert.Nil(t, readyChan)
 	assert.Nil(t, errOut)
+	assert.Nil(t, upgradeErr)
 }
 
 func TestHandlePortForwardReadinessBranches(t *testing.T) {

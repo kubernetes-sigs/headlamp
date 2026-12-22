@@ -434,7 +434,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 			bytes.NewBufferString(body),
 		)
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recRBAC, reqRBAC)
-		assert.Equal(t, http.StatusInternalServerError, recRBAC.Code)
+		assert.Equal(t, http.StatusForbidden, recRBAC.Code)
 
 		recUnauth := httptest.NewRecorder()
 		reqUnauth := httptest.NewRequestWithContext(
