@@ -859,3 +859,42 @@ test("macOS workflow prepares before certificate import and packages without reb
     });
   }
 });
+
+test(
+  "image:build honors DOCKER_IMAGE_VERSION and IMAGE_BASE",
+  { skip: spawnSync("sh", ["-c", "true"]).status !== 0 },
+  (t) => {
+    const stubs = fs.mkdtempSync(path.join(os.tmpdir(), "headlamp-image-"));
+    t.after(() => fs.rmSync(stubs, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(stubs, "docker"), '#!/bin/sh\necho "$@"\n', {
+      mode: 0o755,
+    });
+    const { scripts } = require("../package.json");
+    const env = { ...process.env };
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
+    env[pathKey] = `${stubs}${path.delimiter}${env[pathKey]}`;
+    delete env.DOCKER_IMAGE_VERSION;
+    delete env.IMAGE_BASE;
+    const dockerArguments = (overrides) => {
+      const result = spawnSync(scripts["image:build"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...env, ...overrides },
+        shell: true,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+
+    const defaults = dockerArguments({});
+    assert.match(defaults, /-t ghcr\.io\/headlamp-k8s\/headlamp:\S+ -f/);
+    assert.doesNotMatch(defaults, /IMAGE_BASE/);
+
+    const overridden = dockerArguments({
+      DOCKER_IMAGE_VERSION: "development",
+      IMAGE_BASE: "debian:latest",
+    });
+    assert.match(overridden, /--build-arg IMAGE_BASE=debian:latest /);
+    assert.match(overridden, /-t ghcr\.io\/headlamp-k8s\/headlamp:development /);
+  },
+);

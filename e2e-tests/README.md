@@ -696,7 +696,7 @@ export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(command -v chromium)"
 
    - Tag your Docker image and push it using ttl.sh:
      ```
-     docker tag headlamp-k8s/headlamp ttl.sh/headlamp-k8s/headlamp
+     docker tag ghcr.io/headlamp-k8s/headlamp:latest ttl.sh/headlamp-k8s/headlamp
      docker push ttl.sh/headlamp-k8s/headlamp
      ```
 
