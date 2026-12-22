@@ -1324,6 +1324,35 @@ func (c *Context) SourceStr() string {
 	}
 }
 
+// wrapExecTransport adds the retry and the login gate to base, the transport of
+// conf, when client-go uses conf's exec plugin. Otherwise it returns base.
+func wrapExecTransport(conf *rest.Config, base http.RoundTripper) (http.RoundTripper, error) {
+	withoutExec := rest.CopyConfig(conf)
+	withoutExec.ExecProvider = nil
+
+	transportConf, err := withoutExec.TransportConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	// client-go never runs the plugin when the user also has one of these.
+	if transportConf.HasTokenAuth() || transportConf.HasBasicAuth() || transportConf.HasCertAuth() {
+		return base, nil
+	}
+
+	callerTransport, err := transport.New(transportConf)
+	if err != nil {
+		return nil, err
+	}
+
+	return &execLoginGateRoundTripper{
+		// The gate goes outside the retry so that both attempts share one slot.
+		base:            &execCredentialRetryRoundTripper{base: base},
+		callerTransport: callerTransport,
+		slot:            execLoginSlot,
+	}, nil
+}
+
 // setupProxyTransport configures the reverse proxy transport. The REST config
 // already points at the API proxy when one is configured, so the same
 // transport serves both cases.
@@ -1368,10 +1397,11 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		return fmt.Errorf("build proxy transport: %w", err)
 	}
 
-	// Static bearer/basic auth takes precedence over exec in client-go.
-	if restConf.ExecProvider != nil &&
-		restConf.BearerToken == "" && restConf.BearerTokenFile == "" && restConf.Username == "" {
-		roundTripper = &execCredentialRetryRoundTripper{base: roundTripper}
+	if restConf.ExecProvider != nil {
+		roundTripper, err = wrapExecTransport(restConf, roundTripper)
+		if err != nil {
+			return fmt.Errorf("build exec proxy transport: %w", err)
+		}
 	}
 
 	// Wrap the round tripper to add Headlamp User-Agent
