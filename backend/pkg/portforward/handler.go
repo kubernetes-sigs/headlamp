@@ -337,7 +337,7 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		kContext.AuthInfo = &api.AuthInfo{Token: token}
 	}
 
-	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName)
+	err := startPortForward(r.Context(), kContext, cache, p, token, cacheKey, requestClusterName)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
 
@@ -359,8 +359,12 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 // checkPortForwardPermission checks if the current user has permission to create pods/portforward.
 // It uses SelfSubjectAccessReview to verify RBAC permissions for the specified namespace and pod.
 // Returns an error if permission is denied or if the permission check fails.
-func checkPortForwardPermission(clientset *kubernetes.Clientset, namespace, podName string) error {
-	ctx := context.Background()
+func checkPortForwardPermission(ctx context.Context, clientset *kubernetes.Clientset,
+	namespace, podName string,
+) error {
+	// The readiness timer starts only after the permission check completes.
+	ctx, cancel := context.WithTimeout(ctx, PortForwardReadinessTimeout)
+	defer cancel()
 
 	// Create a SelfSubjectAccessReview to check permissions
 	ssar := &authv1.SelfSubjectAccessReview{
@@ -922,7 +926,7 @@ func runAndMonitorPortForward(
 
 // startPortForward starts a port forward. This is the internal function that was refactored.
 // It sets up Kubernetes clients, initializes the port forwarder, and manages its lifecycle.
-func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
+func startPortForward(ctx context.Context, kContext *kubeconfig.Context, cache cache.Cache[interface{}],
 	p portForwardRequest, token string, clusterName string, requestClusterName string,
 ) error {
 	clientset, rConf, err := getKubeClientAndConfig(kContext, token)
@@ -931,7 +935,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 	}
 
 	// Check RBAC permissions before attempting port forward
-	err = checkPortForwardPermission(clientset, p.Namespace, p.Pod)
+	err = checkPortForwardPermission(ctx, clientset, p.Namespace, p.Pod)
 	if err != nil {
 		return fmt.Errorf("permission check failed: %w", err)
 	}
