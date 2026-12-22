@@ -530,8 +530,10 @@ Use `["*"]` only when discovery has equivalent cluster-wide permissions.
 | securityContext.privileged | bool | `false` | Run container in privileged mode |
 | securityContext.runAsUser | int | `100` | User ID to run container |
 | securityContext.runAsGroup | int | `101` | Group ID to run container |
-| securityContext.capabilities | object | `{}` | Container capabilities (e.g., drop: [ALL]) |
-| securityContext.readOnlyRootFilesystem | bool | `false` | Mount root filesystem as read-only |
+| securityContext.allowPrivilegeEscalation | bool | `false` | Allow a process to gain more privileges than its parent |
+| securityContext.capabilities | object | `{"drop":["ALL"]}` | Container capabilities |
+| securityContext.seccompProfile.type | string | `"RuntimeDefault"` | Seccomp profile |
+| securityContext.readOnlyRootFilesystem | bool | `true` | Mount root filesystem as read-only |
 
 NOTE: for `hostUsers=false` user namespaces must be supported. See: https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
 
