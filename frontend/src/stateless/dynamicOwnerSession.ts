@@ -89,7 +89,7 @@ async function serverClusterNames(): Promise<string[]> {
 async function tryEstablishDynamicOwnerSession(generation: number): Promise<boolean> {
   for (const cluster of await serverClusterNames()) {
     try {
-      const endpoint = appUrl(`clusters/${cluster}/dynamic-owner-session`);
+      const endpoint = appUrl(`clusters/${encodeURIComponent(cluster)}/dynamic-owner-session`);
       let response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'include',

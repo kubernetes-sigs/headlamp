@@ -14,6 +14,14 @@
  * limitations under the License.
  */
 
+function decodeClusterSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /**
  * Handles the logic for updating the URL after a user logs out from a cluster.
  * If the user logs out from a specific cluster in a multi-cluster context,
@@ -33,10 +41,15 @@ export function handleLogoutPathUpdate(
     if (clusterSegmentMatch) {
       const currentClusterParam = clusterSegmentMatch[1];
       const clustersInPath = currentClusterParam.split('+');
-      const remainingClustersInPath = clustersInPath.filter(c => c !== clusterToLogout);
+      const remainingClustersInPath = clustersInPath.filter(
+        c => decodeClusterSegment(c) !== clusterToLogout
+      );
       if (remainingClustersInPath.length > 0) {
         const newClusterParam = remainingClustersInPath.join('+');
-        const newPath = currentPath.replace(`/c/${currentClusterParam}`, `/c/${newClusterParam}`);
+        const newPath = currentPath.replace(
+          `/c/${currentClusterParam}`,
+          () => `/c/${newClusterParam}`
+        );
         historyPush(newPath);
         return;
       }
