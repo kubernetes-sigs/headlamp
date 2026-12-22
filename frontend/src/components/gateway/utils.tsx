@@ -432,6 +432,16 @@ export function GatewayParentStatusSection(props: {
                   value: reference.group,
                 },
                 {
+                  name: t('translation|Section Name'),
+                  value: reference.sectionName,
+                  hide: reference.sectionName === undefined,
+                },
+                {
+                  name: t('translation|Port'),
+                  value: reference.port,
+                  hide: reference.port === undefined,
+                },
+                {
                   name: t('glossary|Controller'),
                   value: parent.controllerName,
                 },
