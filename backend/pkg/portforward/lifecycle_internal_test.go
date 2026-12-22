@@ -37,6 +37,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/utils/ptr"
 )
 
 func newMockPodClientset(t *testing.T, handler http.HandlerFunc) *kubernetes.Clientset {
@@ -351,7 +352,7 @@ func TestStoredPortForwardReconnect(t *testing.T) {
 		})
 		pf := &portForward{
 			mu: &sync.Mutex{}, ID: "pf-rec", Pod: "p1", Namespace: "default",
-			Service: "svc1", ServiceNamespace: "default", closeChan: make(chan struct{}),
+			Service: "svc1", ServiceNamespace: "default", servicePortName: ptr.To(""), closeChan: make(chan struct{}),
 		}
 		ok, abort := tryReconnectOnce(cs, c, pf, map[string]string{"id": "pf-rec"})
 		assert.False(t, ok)
@@ -361,10 +362,11 @@ func TestStoredPortForwardReconnect(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 
 			body := `{"kind":"EndpointSliceList","apiVersion":"discovery.k8s.io/v1","items":` +
-				`[{"endpoints":[{"conditions":{"ready":true},"targetRef":{"kind":"Pod","name":"pod-1","namespace":"ns-1"}}]}]}`
+				`[{"ports":[{"port":80}],"endpoints":[{"conditions":{"ready":true},` +
+				`"targetRef":{"kind":"Pod","name":"pod-1","namespace":"ns-1"}}]}]}`
 			_, _ = w.Write([]byte(body))
 		})
-		podName, podNS, err := resolveServicePod(csReady, "default", "svc1")
+		podName, podNS, _, err := resolveServicePod(csReady, "default", "svc1", ptr.To(""))
 		require.NoError(t, err)
 		assert.Equal(t, "pod-1", podName)
 		assert.Equal(t, "ns-1", podNS)
