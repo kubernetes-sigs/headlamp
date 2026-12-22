@@ -14,6 +14,7 @@
 package k8cache
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -518,4 +520,47 @@ func TestWatchConsumeAndLoadEdgeCases(t *testing.T) {
 		require.ErrorIs(t, err, ErrHandled)
 		require.True(t, called)
 	})
+}
+
+type cacheEventCounts struct {
+	stores, invalidations atomic.Int32
+}
+
+func (c *cacheEventCounts) RecordCacheStore(context.Context)        { c.stores.Add(1) }
+func (c *cacheEventCounts) RecordCacheInvalidation(context.Context) { c.invalidations.Add(1) }
+
+func TestCacheObserverCountsOnlyWritesAndEffectiveWatchEvents(t *testing.T) {
+	a, c, _, key := newWatchFixture(t, "/api/v1/namespaces/team/pods")
+	observer := &cacheEventCounts{}
+	authCache := NewClientsetCache()
+	connection := a.connection()
+
+	var read *CacheRead
+
+	require.Eventually(t, func() bool {
+		read = BeginCacheReadWithObserver(c, key, connection, "user", authCache, observer)
+		return read.Ready()
+	}, 5*time.Second, 5*time.Millisecond)
+
+	response := NewResponseCapture(httptest.NewRecorder())
+	response.Header().Set("Cache-Control", "no-store")
+	_, err := response.Write([]byte(`{"kind":"PodList","items":[]}`))
+	require.NoError(t, err)
+	require.NoError(t, read.Store(response))
+	require.Zero(t, observer.stores.Load())
+
+	storePod(t, read)
+	require.EqualValues(t, 1, observer.stores.Load())
+
+	// Drain two changes synchronously. Only the first has a response to remove.
+	stream := watch.NewRaceFreeFake()
+	pod := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "team"}}
+	stream.Modify(pod)
+	stream.Delete(pod)
+	stream.Stop()
+	require.NoError(t, read.watcher.consume(t.Context(), stream))
+	require.EqualValues(t, 1, observer.invalidations.Load())
+
+	storePod(t, read)
+	require.EqualValues(t, 1, observer.stores.Load(), "a late fill must not count as a store")
 }
