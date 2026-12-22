@@ -49,6 +49,10 @@ export async function metrics(
         console.debug('k8s/apiProxy@metrics', { err, url });
       }
 
+      if (err instanceof Error && !(err as ApiError).cluster && clusterName) {
+        (err as ApiError).cluster = clusterName;
+      }
+
       if (onError) {
         onError(err as ApiError);
       }
