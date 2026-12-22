@@ -50,6 +50,7 @@ import Sidebar, { NavigationTabs } from '../Sidebar';
 import AllowedNamespacesSelectorGate from './AllowedNamespacesSelectorGate';
 import ClusterLayout from './ClusterLayout';
 import { ClusterPreOpenStatus } from './ClusterPreOpenGate';
+import DetailsDrawerRoute from './DetailsDrawerRoute';
 import { fetchClusterConfig } from './fetchClusterConfig';
 import ResourceShortcuts from './ResourceShortcuts';
 import RouteSwitcher from './RouteSwitcher';
@@ -365,6 +366,7 @@ export default function Layout({}: LayoutProps) {
                 </Container>
               </Box>
             </Main>
+            <DetailsDrawerRoute />
             <ActivitiesRenderer />
             <DetailsDrawer />
           </Box>

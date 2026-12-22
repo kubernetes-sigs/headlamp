@@ -21,6 +21,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
+import DetailsDrawerRoute from '../App/DetailsDrawerRoute';
 import EndpointDetails from './Details';
 
 const { endpoints, mockActivityLaunch } = vi.hoisted(() => ({
@@ -38,7 +39,11 @@ vi.mock('../../lib/k8s/endpoints', () => ({ default: { kind: 'Endpoints' } }));
 
 // With the details drawer on (the default), Link opens the Pod through Activity.launch.
 vi.mock('../activity/Activity', () => ({
-  Activity: { launch: (...args: any[]) => mockActivityLaunch(...args) },
+  Activity: {
+    launch: (...args: any[]) => mockActivityLaunch(...args),
+    close: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 
 // DetailsGrid normally fetches the Endpoints. Render its extra sections for a fixed item.
@@ -74,6 +79,7 @@ describe('EndpointDetails target links', () => {
     };
     render(
       <TestContext>
+        <DetailsDrawerRoute />
         <ThemeProvider theme={theme}>
           <EndpointDetails name="web" namespace="apps" cluster="cluster-b" />
         </ThemeProvider>

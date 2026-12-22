@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { getDefaultRoutes, setDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { TestContext } from '../../test';
+import DetailsDrawerRoute from '../App/DetailsDrawerRoute';
 import ServiceAccountDetails from './Details';
 
 const { serviceAccount, mockActivityLaunch, roleList, clusterRoleList } = vi.hoisted(() => ({
@@ -60,7 +61,11 @@ vi.mock('../common/SimpleTable', () => ({
 
 // With the details drawer on (the default), Link opens the Secret through Activity.launch.
 vi.mock('../activity/Activity', () => ({
-  Activity: { launch: (...args: any[]) => mockActivityLaunch(...args) },
+  Activity: {
+    launch: (...args: any[]) => mockActivityLaunch(...args),
+    close: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 
 // DetailsGrid normally fetches the ServiceAccount. Render its extra info rows for a fixed item.
@@ -105,6 +110,7 @@ describe('ServiceAccountDetails secret links', () => {
     };
     view = render(
       <TestContext>
+        <DetailsDrawerRoute />
         <ServiceAccountDetails name="builder" namespace="sa-check" cluster="cluster-b" />
       </TestContext>
     );
