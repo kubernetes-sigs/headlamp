@@ -29,6 +29,30 @@ const initialState: ActivityState = {
   activities: {},
 };
 
+/**
+ * Sets the panel that Back in activity `id` returns to. An ID that is not open (e.g. a
+ * temporary panel that was just replaced) or is `id` itself means no Back. A panel
+ * further down that chain which pointed back at `id` loses its link, so Back can never
+ * loop between panels.
+ */
+function setPreviousId(state: ActivityState, id: string, previousId: string | undefined) {
+  const activity = state.activities[id];
+  if (!previousId || previousId === id || !state.activities[previousId]) {
+    delete activity.previousId;
+    return;
+  }
+  activity.previousId = previousId;
+  const seen = new Set([id]);
+  for (let it: Activity | undefined = state.activities[previousId]; it && !seen.has(it.id); ) {
+    seen.add(it.id);
+    if (it.previousId === id) {
+      delete it.previousId;
+      break;
+    }
+    it = it.previousId ? state.activities[it.previousId] : undefined;
+  }
+}
+
 export const activitySlice = createSlice({
   name: 'activity',
   initialState,
@@ -49,8 +73,8 @@ export const activitySlice = createSlice({
       });
 
       if (!state.activities[action.payload.id]) {
-        // New activity, add it to the state
-        state.activities[action.payload.id] = action.payload;
+        // New activity, add it to the state. Copy it so the caller's object is not changed.
+        state.activities[action.payload.id] = { ...action.payload };
       } else {
         // Existing activity, un-minimize it.
         state.activities[action.payload.id].minimized = false;
@@ -63,6 +87,11 @@ export const activitySlice = createSlice({
           state.activities[action.payload.id].location = action.payload.location;
         }
       }
+
+      // Back in a panel returns to the panel it was opened from. The launch site passes
+      // that panel as previousId, so reopening a panel also refreshes its return target,
+      // and one opened from the page gets none.
+      setPreviousId(state, action.payload.id, action.payload.previousId);
 
       // Keep explicit medium windows floating; all other activities retain the existing behavior.
       // Redux reducers can also run in non-browser environments (e.g. during tests).
@@ -89,6 +118,12 @@ export const activitySlice = createSlice({
       state.history = state.history.filter(it => it !== action.payload);
       // Remove from state
       delete state.activities[action.payload];
+      // Forget it as a previous panel, so a later activity with the same ID is not one.
+      Object.values(state.activities).forEach(activity => {
+        if (activity.previousId === action.payload) {
+          delete activity.previousId;
+        }
+      });
     },
     update(state, action: PayloadAction<Partial<Activity> & { id: string }>) {
       // Ignore updates for activities that no longer exist — e.g. a content
