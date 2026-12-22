@@ -196,6 +196,26 @@ export async function testClusterHealth(cluster?: string) {
   return Promise.all(healthChecks);
 }
 
+export interface ClusterPreview {
+  applicable: boolean;
+  allowed: boolean;
+  reason?: string;
+}
+
+/** Check a proposed import before it is saved. The server checks policy again on use. */
+export function previewCluster(kubeconfig: string): Promise<ClusterPreview> {
+  return request(
+    '/cluster/preview',
+    {
+      method: 'POST',
+      body: JSON.stringify({ kubeconfig }),
+      headers: { ...addBackstageAuthHeaders(JSON_HEADERS), ...getHeadlampAPIHeaders() },
+    },
+    false,
+    false
+  );
+}
+
 export async function setCluster(clusterReq: ClusterRequest) {
   const kubeconfig = clusterReq.kubeconfig;
   const headers = addBackstageAuthHeaders(JSON_HEADERS);

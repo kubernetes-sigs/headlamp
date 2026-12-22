@@ -4810,6 +4810,8 @@ func (c *HeadlampConfig) addClusterSetupRoute(r *mux.Router) {
 	// Get stateless cluster
 	r.Handle("/parseKubeConfig", c.authenticatedHandler(
 		http.HandlerFunc(c.parseKubeConfig))).Methods("POST")
+	r.Handle("/cluster/preview", c.authenticatedHandler(
+		http.HandlerFunc(c.previewCluster))).Methods("POST")
 
 	// POST a cluster
 	r.HandleFunc("/cluster", c.addCluster).Methods("POST")

@@ -19,9 +19,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import * as yaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../../helpers/base64';
 import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
-import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
+import { previewCluster, setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../lib/themes';
-import { setStatelessConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import {
   fingerprintStatelessConfig,
@@ -33,6 +33,7 @@ import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader
 vi.mock('../../lib/k8s/api/v1/clusterApi', async importOriginal => ({
   ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterApi')>()),
   setCluster: vi.fn(),
+  previewCluster: vi.fn(),
 }));
 
 const { mockGetAccepted, mockRememberImported } = vi.hoisted(() => ({
@@ -89,13 +90,56 @@ describe('KubeConfigLoader', () => {
   beforeEach(() => {
     vi.mocked(setCluster).mockReset();
     vi.mocked(setCluster).mockResolvedValue({ clusters: [] });
+    vi.mocked(previewCluster).mockReset();
+    vi.mocked(previewCluster).mockResolvedValue({ applicable: true, allowed: true });
     mockGetAccepted.mockReset();
     mockGetAccepted.mockReturnValue([]);
     mockRememberImported.mockReset();
     mockRememberImported.mockImplementation((_previous, _next, kubeconfig) => [kubeconfig]);
   });
 
+  it('shows a policy denial before saving and allows another preview', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    vi.mocked(previewCluster)
+      .mockResolvedValueOnce({ applicable: true, allowed: false, reason: 'blocked_port' })
+      .mockResolvedValueOnce({ applicable: true, allowed: true });
+    const { input } = renderLoader();
+    await importFiles(input, [file('preview.yaml', config('preview'))]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('The cluster server uses a port that is not allowed here.');
+    expect(setCluster).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Add clusters' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText(
+      'This connection meets the current policy. It will be checked again when used.'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add clusters' }));
+    await screen.findByText('Clusters successfully set up!');
+    expect(setCluster).toHaveBeenCalledOnce();
+  });
+
+  it('stops the import if the policy changes after the preview', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    vi.mocked(previewCluster)
+      .mockResolvedValueOnce({ applicable: true, allowed: true })
+      .mockResolvedValueOnce({ applicable: true, allowed: false, reason: 'blocked_destination' });
+    const { input } = renderLoader();
+    await importFiles(input, [file('changed.yaml', config('changed'))]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText(
+      'This connection meets the current policy. It will be checked again when used.'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add clusters' }));
+    await screen.findByText('The cluster server destination is not allowed here.');
+    expect(setCluster).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: false }));
     vi.restoreAllMocks();
   });
 
