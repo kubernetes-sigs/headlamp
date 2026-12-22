@@ -51,11 +51,30 @@ const createMockItem = (name: string, namespace: string = 'default', kind: strin
 
 const Template: StoryFn<typeof DeleteMultipleButton> = args => <DeleteMultipleButton {...args} />;
 
-/** Clicks the button it wraps once rendered, to open the confirmation dialog. */
+/** Clicks the button it wraps once rendered, to open the confirmation dialog. The button
+ *  only appears after the permission checks pass, so it waits for it. */
 function OpenDialogOnMount({ children }: { children: React.ReactNode }) {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    ref.current?.querySelector('button')?.click();
+    const container = ref.current;
+    if (!container) {
+      return;
+    }
+    const clickButton = () => {
+      const button = container.querySelector('button');
+      button?.click();
+      return !!button;
+    };
+    if (clickButton()) {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (clickButton()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, []);
   return <div ref={ref}>{children}</div>;
 }
