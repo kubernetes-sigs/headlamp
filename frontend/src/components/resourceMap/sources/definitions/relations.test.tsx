@@ -907,6 +907,26 @@ describe('useGetAllRelations', () => {
     });
     expect(relation.edgeAttributes?.(node(pvc(['ReadWriteOnce'])), node(matchingPod))).toEqual({});
   });
+
+  it('links a Pod to the claim of its generic ephemeral volume', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, 'pvc-pod');
+    const scratchPod = pod(
+      { uid: 'pod', name: 'web', namespace: 'namespace-a' },
+      { volumes: [{ name: 'scratch', ephemeral: { volumeClaimTemplate: { spec: {} } } }] }
+    );
+    const claim = (name: string) =>
+      new PersistentVolumeClaim(
+        { metadata: { uid: name, name, namespace: 'namespace-a' }, spec: {} } as any,
+        'cluster-a'
+      );
+
+    // Kubernetes names the claim <pod name>-<volume name>.
+    expect(relation.predicate(node(claim('web-scratch')), node(scratchPod))).toBeTruthy();
+    expect(relation.predicate(node(claim('scratch')), node(scratchPod))).toBeFalsy();
+    expect(relation.predicate(node(claim('web-data')), node(scratchPod))).toBeFalsy();
+  });
 });
 
 describe('DRA relations', () => {
