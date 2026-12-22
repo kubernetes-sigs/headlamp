@@ -67,20 +67,21 @@ export function PodsStatusCircleChart(props: { items: Pod[] | null }) {
       return [];
     }
 
+    // The Pods page keeps its table search in the plain `filter` query param.
     return [
       {
         name: 'ready',
         label: t('translation|Ready'),
         value: podsReady.length,
         fill: theme.palette.success.main,
-        onClick: () => history.push(createRouteURL('pods') + '?podsfilter=Ready'),
+        onClick: () => history.push(createRouteURL('pods') + '?filter=Ready'),
       },
       {
         name: 'notReady',
         label: t('translation|Not Ready'),
         value: items.length - podsReady.length,
         fill: theme.palette.error.main,
-        onClick: () => history.push(createRouteURL('pods') + '?podsfilter=NotReady'),
+        onClick: () => history.push(createRouteURL('pods') + '?filter=NotReady'),
       },
     ];
   }
