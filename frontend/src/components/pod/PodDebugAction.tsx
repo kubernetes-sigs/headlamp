@@ -91,7 +91,7 @@ export function PodDebugAction(props: PodDebugActionProps) {
     return null;
   }
 
-  const containers = item.spec.containers || [];
+  const containers = item.spec?.containers || [];
 
   function launchDebugTerminal(targetContainer?: string) {
     const activityId = getActivityId();
