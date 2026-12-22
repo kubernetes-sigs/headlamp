@@ -36,6 +36,44 @@ describe('savedAdvancedSearches', () => {
     expect(readSavedAdvancedSearches()).toEqual([]);
   });
 
+  it('reads an empty list when accessing localStorage itself throws', () => {
+    const explicitStorage = localStorage;
+    explicitStorage.setItem(
+      SAVED_ADVANCED_SEARCHES_KEY,
+      JSON.stringify([
+        {
+          id: 'saved-1',
+          name: 'Existing',
+          query: 'true',
+          resources: 'all',
+          namespaces: [],
+          createdAt: 1,
+        },
+      ])
+    );
+    const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError');
+    });
+
+    try {
+      expect(readSavedAdvancedSearches()).toEqual([]);
+      expect(readSavedAdvancedSearches(explicitStorage)).toHaveLength(1);
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it('reads an empty list when storage.getItem throws', () => {
+    const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError');
+    });
+    try {
+      expect(readSavedAdvancedSearches()).toEqual([]);
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
   it('filters invalid saved searches from localStorage', () => {
     localStorage.setItem(
       SAVED_ADVANCED_SEARCHES_KEY,
