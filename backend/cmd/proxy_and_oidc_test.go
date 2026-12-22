@@ -181,6 +181,87 @@ func TestExternalProxyHandlerResponses(t *testing.T) {
 	})
 }
 
+// newContentEncodingServer sends one Content-Encoding header line for every
+// "encoding" query parameter. The body is real gzip only when the first one
+// says gzip.
+func newContentEncodingServer() *httptest.Server {
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte("hello"))
+	_ = gz.Close()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encodings := r.URL.Query()["encoding"]
+		for _, encoding := range encodings {
+			w.Header().Add("Content-Encoding", encoding)
+		}
+
+		if len(encodings) > 0 && strings.HasSuffix(strings.ToLower(encodings[0]), "gzip") {
+			_, _ = w.Write(buf.Bytes())
+			return
+		}
+
+		_, _ = w.Write([]byte("hello"))
+	}))
+}
+
+func TestExternalProxyHandlerContentEncoding(t *testing.T) {
+	upstream := newContentEncodingServer()
+	defer upstream.Close()
+
+	c := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: kubeconfig.NewContextStore(),
+				ProxyURLs:       []string{upstream.URL + "/*"},
+			},
+			Cache: cache.New[interface{}](),
+		},
+	}
+
+	handler := newRemainingTestHandler(t, c)
+
+	tests := []struct {
+		query  string
+		method string
+		status int
+	}{
+		{"", http.MethodGet, http.StatusOK},
+		{"encoding=identity", http.MethodGet, http.StatusOK},
+		{"encoding=gzip", http.MethodGet, http.StatusOK},
+		{"encoding=GZip", http.MethodGet, http.StatusOK},
+		{"encoding=x-gzip", http.MethodGet, http.StatusOK},
+		{"encoding=br", http.MethodGet, http.StatusBadGateway},
+		{"encoding=zstd", http.MethodGet, http.StatusBadGateway},
+		{"encoding=deflate", http.MethodGet, http.StatusBadGateway},
+		{"encoding=gzip,br", http.MethodGet, http.StatusBadGateway},
+		{"encoding=gzip&encoding=br", http.MethodGet, http.StatusBadGateway},
+		{"encoding=identity&encoding=br", http.MethodGet, http.StatusBadGateway},
+		{"encoding=br", http.MethodHead, http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.method+" ?"+tc.query, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, "/externalproxy", nil)
+			req.Header.Set("proxy-to", upstream.URL+"/?"+tc.query)
+			// Asking for the encoding keeps Go's transport from decoding it for us.
+			req.Header.Set("Accept-Encoding", "gzip, br, zstd")
+
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, tc.status, rec.Code)
+
+			if tc.status == http.StatusOK && tc.method == http.MethodGet {
+				assert.Equal(t, "hello", rec.Body.String())
+			} else {
+				assert.NotContains(t, rec.Body.String(), "hello")
+			}
+		})
+	}
+}
+
 func TestSetupGracefulShutdownAndFileHelpers(t *testing.T) {
 	t.Run("serverDone cancels context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
