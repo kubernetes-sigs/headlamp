@@ -33,6 +33,7 @@
   "No resources selected": "沒有資源被選擇",
   "Loaded {{0}} items": "載入 {{0}} 項目",
   "Some resources failed to load": "部分資源載入失敗",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "找到 {{0}} 結果。顯示前 {{1}}",
   "Name": "名稱",
   "Cluster": "叢集",

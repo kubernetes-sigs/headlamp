@@ -33,6 +33,7 @@
   "No resources selected": "Ресурсы не выбраны",
   "Loaded {{0}} items": "Загружено элементов: {{0}}",
   "Some resources failed to load": "Некоторые ресурсы не удалось загрузить",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "Найдено результатов: {{0}}. Показаны первые {{1}}",
   "Name": "Имя",
   "Cluster": "Кластер",

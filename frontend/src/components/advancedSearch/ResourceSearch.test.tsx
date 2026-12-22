@@ -103,16 +103,16 @@ function makeItem(ctor: any, name: string, apiVersion: string): KubeObject {
   );
 }
 
-function renderSearch() {
+function renderSearch(initialQuery = 'true') {
   const queryClient = new QueryClient();
-  return render(
+  const search = (rawQuery: string) => (
     <QueryClientProvider client={queryClient}>
       <TestContext>
         <ThemeProvider theme={theme}>
           <ResourceSearch
             resources={[builtinPodResource, crdPodResource, vpaResource]}
             selectedClusters={['test-cluster']}
-            rawQuery="true"
+            rawQuery={rawQuery}
             maxItemsPerResource={100}
             refetchIntervalMs={60000}
             setRawQuery={() => {}}
@@ -121,6 +121,8 @@ function renderSearch() {
       </TestContext>
     </QueryClientProvider>
   );
+  const view = render(search(initialQuery));
+  return { updateQuery: (query: string) => view.rerender(search(query)) };
 }
 
 describe('ResourceSearch result-link eligibility (issue #7321)', () => {
@@ -177,5 +179,26 @@ describe('ResourceSearch result-link eligibility (issue #7321)', () => {
       'href',
       expectedVpaHref
     );
+  });
+
+  it('identifies previous results while preserving the table until the next search completes', async () => {
+    const { updateQuery } = renderSearch();
+    await screen.findByText('matched-pod');
+    const table = screen.getByRole('table');
+
+    updateQuery('metadata.name === "genuine-vpa"');
+
+    expect(
+      screen.getByText('Showing results from the previous query while searching…')
+    ).toBeInTheDocument();
+    expect(screen.getByText('matched-pod')).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBe(table);
+
+    await waitFor(() => expect(screen.queryByText('matched-pod')).not.toBeInTheDocument());
+    expect(screen.getByText('genuine-vpa')).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBe(table);
+    expect(
+      screen.queryByText('Showing results from the previous query while searching…')
+    ).not.toBeInTheDocument();
   });
 });

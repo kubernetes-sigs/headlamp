@@ -33,6 +33,7 @@
   "No resources selected": "Er zijn geen resources geselecteerd",
   "Loaded {{0}} items": "{{0}} items geladen",
   "Some resources failed to load": "Sommige resources zijn niet geladen",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} resultaten gevonden. Eerste {{1}} weergeven...",
   "Name": "Naam",
   "Cluster": "Cluster",

@@ -33,6 +33,7 @@
   "No resources selected": "Aucune ressource sélectionnée",
   "Loaded {{0}} items": "{{0}} éléments chargés",
   "Some resources failed to load": "Certaines ressources n'ont pas pu être chargées",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} résultats trouvés. Affichage des {{1}} premiers",
   "Name": "Nom",
   "Cluster": "Cluster",

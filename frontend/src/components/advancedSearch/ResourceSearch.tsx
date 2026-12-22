@@ -129,13 +129,14 @@ export function ResourceSearch({
     }
   }, [fullTypeDefinition, monaco]);
 
+  const isQueryPending = deferredResults.query !== rawQuery;
   const shouldHideTable =
     // When items are still loading
     isLoading ||
     // When there's no query
     rawQuery.trim().length === 0 ||
     // Or results are not ready yet
-    (deferredResults.items.length === 0 && deferredResults.query !== rawQuery);
+    (deferredResults.items.length === 0 && isQueryPending);
 
   function handleEditorWillMount(monaco: Monaco) {
     monaco.languages.typescript.javascriptDefaults.setCompilerOptions({
@@ -246,6 +247,13 @@ export function ResourceSearch({
           </Tooltip>
         )}
       </Box>
+
+      {!shouldHideTable && isQueryPending && (
+        <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+          <CircularProgress size={16} aria-hidden />
+          <Trans>Showing results from the previous query while searching…</Trans>
+        </Box>
+      )}
 
       {deferredResults.items.length > maxResults && (
         <Alert

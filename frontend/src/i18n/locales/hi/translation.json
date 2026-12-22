@@ -33,6 +33,7 @@
   "No resources selected": "कोई संसाधन नहीं चुना गया",
   "Loaded {{0}} items": "{{0}} आइटम लोड किए गए",
   "Some resources failed to load": "कुछ संसाधन लोड नहीं हो सके",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} परिणाम मिले। पहले {{1}} दिखाए जा रहे हैं",
   "Name": "नाम",
   "Cluster": "क्लस्टर",

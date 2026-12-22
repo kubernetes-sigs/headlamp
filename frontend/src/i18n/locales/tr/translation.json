@@ -33,6 +33,7 @@
   "No resources selected": "Kaynak seçilmedi",
   "Loaded {{0}} items": "{{0}} öğe yüklendi",
   "Some resources failed to load": "Bazı kaynaklar yüklenemedi",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} sonuç bulundu. İlk {{1}} gösteriliyor",
   "Name": "Ad",
   "Cluster": "Küme",

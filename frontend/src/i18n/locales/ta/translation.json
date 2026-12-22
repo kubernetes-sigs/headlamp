@@ -33,6 +33,7 @@
   "No resources selected": "எந்த ரிசோர்ஸும் தேர்வு செய்யப்படவில்லை",
   "Loaded {{0}} items": "{{0}} உருப்படிகள் ஏற்றப்பட்டன",
   "Some resources failed to load": "சில ரிசோர்ஸ்களை ஏற்ற முடியவில்லை",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "{{0}} முடிவுகள் கண்டுபிடிக்கப்பட்டன. முதலில் {{1}} காட்டப்படுகின்றன",
   "Name": "பெயர்",
   "Cluster": "க்ளஸ்டர்",

@@ -33,6 +33,7 @@
   "No resources selected": "Nevybral se žádný prostředek.",
   "Loaded {{0}} items": "Načetl se tento počet položek: {{0}}.",
   "Some resources failed to load": "Některé prostředky se nepovedlo načíst.",
+  "Showing results from the previous query while searching…": "",
   "Found {{0}} results. Showing first {{1}}": "Nalezené výsledky: {{0}} Zobrazuje se prvních {{1}}",
   "Name": "Název",
   "Cluster": "Cluster",
